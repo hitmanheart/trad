@@ -1,0 +1,19 @@
+{
+    "stock_pool": {
+        "st_threshold": true,
+        "loss_threshold": 2,
+        "float_cap_threshold": 12,
+        "avg_volume_threshold": 5000,
+        "price_threshold": 5,
+        "delisting_risk": true,
+        "update_frequency": 30
+    },
+    "data_sources": {
+        "tushare_token": "5f870e6f169ba3ba43fec95ef3c4fc55f6ddc1249eb93d51553244a5",
+        "priority": ["tushare", "akshare", "baostock"]
+    },
+    "cache": {
+        "enabled": true,
+        "expiration_days": 1
+    }
+}

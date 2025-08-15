@@ -1,0 +1,285 @@
+"""
+统一配置管理器
+整合项目中各个模块的配置，提供单一配置入口
+"""
+
+import json
+import os
+
+from datetime import datetime
+from typing import Any, Dict, Optional
+
+from config.config_validator import ConfigValidator
+from config.env_loader import config as env_config
+from utils.logger import Logger
+
+logger = Logger("config_manager")
+
+
+class ConfigManager:
+    """
+    统一配置管理器
+    负责整合所有模块的配置，提供统一的配置访问接口
+    """
+
+    _instance = None
+    _config = None
+
+    def __new__(cls):
+        """单例模式"""
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
+
+    def __init__(self):
+        if self._config is None:
+            self._load_unified_config()
+
+    def _load_unified_config(self):
+        """加载统一配置"""
+        logger.info("开始加载统一配置...")
+
+        # 基础配置来源于env_loader
+        base_config = env_config.copy()
+
+        # 扩展缓存相关配置
+        cache_config = self._build_cache_config(base_config)
+        base_config["cache"] = cache_config
+
+        # 扩展数据库连接配置
+        db_config = self._build_database_config(base_config)
+        base_config.update(db_config)
+
+        # 扩展回测配置
+        backtest_config = self._build_backtest_config(base_config)
+        base_config["backtest"].update(backtest_config)
+
+        # 扩展训练配置
+        training_config = self._build_training_config(base_config)
+        base_config["training"].update(training_config)
+
+        # 扩展风险管理配置
+        risk_config = self._build_risk_config(base_config)
+        base_config["risk_management"].update(risk_config)
+
+        # 扩展系统配置
+        system_config = self._build_system_config(base_config)
+        base_config["system"].update(system_config)
+
+        # 验证配置
+        validator = ConfigValidator()
+        is_valid, errors, validated_config = validator.validate_and_fix_config(base_config)
+
+        if not is_valid:
+            logger.warning(f"配置验证存在问题: {', '.join(errors)}")
+        else:
+            logger.info("配置验证通过")
+
+        # 保存配置
+        self._config = validated_config
+        logger.info("统一配置加载完成")
+
+    def _build_cache_config(self, base_config: Dict[str, Any]) -> Dict[str, Any]:
+        """构建缓存配置"""
+        cache_dir = base_config.get("data_cache_path", "./data/cache")
+
+        return {
+            "cache_dir": cache_dir,
+            "expire_days": {"stock": 7, "index": 14, "financial": 30, "news": 3, "policy": 5},
+            "max_cache_size_mb": 1000,
+            "memory_cache_capacity": 100,
+            "enable_mongodb": True,
+            "enable_file_cache": True,
+            "cleanup_interval_hours": 1,
+            "target_hit_ratio": 0.70,  # 目标命中率 70%
+            "performance_benchmark": {
+                "max_load_time_ms": 1000,  # 最大加载时间1秒
+                "target_improvement": 0.40,  # 目标性能提升40%
+            },
+        }
+
+    def _build_database_config(self, base_config: Dict[str, Any]) -> Dict[str, Any]:
+        """构建数据库配置"""
+        mongodb_config = base_config.get("mongodb", {})
+        redis_config = base_config.get("redis", {})
+
+        return {
+            "mongodb_uri": f"mongodb://{mongodb_config.get('host', 'localhost')}:{mongodb_config.get('port', 27017)}/",
+            "mongodb_database": mongodb_config.get("database", "trading_system"),
+            "redis_host": redis_config.get("host", "localhost"),
+            "redis_port": redis_config.get("port", 6379),
+            "connection_timeout": 5000,
+            "retry_attempts": 3,
+        }
+
+    def _build_backtest_config(self, base_config: Dict[str, Any]) -> Dict[str, Any]:
+        """构建回测配置"""
+        backtest_base = base_config.get("backtest", {})
+
+        return {
+            "output_dir": "./results",
+            "parallel_workers": backtest_base.get("max_workers", 4),
+            "memory_limit_mb": 2048,
+            "checkpoint_interval": 100,
+            "enable_progress_bar": True,
+            "save_intermediate_results": True,
+        }
+
+    def _build_training_config(self, base_config: Dict[str, Any]) -> Dict[str, Any]:
+        """构建训练配置"""
+        training_base = base_config.get("training", {})
+
+        return {
+            "checkpoint_dir": "./models/checkpoints",
+            "tensorboard_dir": "./logs/tensorboard",
+            "early_stopping_patience": 10,
+            "model_validation_split": 0.2,
+            "enable_gpu": True,
+            "mixed_precision": True,
+        }
+
+    def _build_risk_config(self, base_config: Dict[str, Any]) -> Dict[str, Any]:
+        """构建风险管理配置"""
+        risk_base = base_config.get("risk_management", {})
+
+        return {
+            "enable_real_time_monitoring": True,
+            "alert_thresholds": {"portfolio_loss": 0.05, "single_stock_loss": 0.10, "volatility_spike": 2.0},
+            "auto_stop_loss": True,
+            "position_sizing_method": "kelly",
+        }
+
+    def _build_system_config(self, base_config: Dict[str, Any]) -> Dict[str, Any]:
+        """构建系统配置"""
+        system_base = base_config.get("system", {})
+
+        return {
+            "enable_metrics": True,
+            "metrics_retention_days": 30,
+            "health_check_interval": 60,
+            "auto_restart_on_failure": True,
+            "log_rotation_size_mb": 100,
+        }
+
+    def get_config(self) -> Dict[str, Any]:
+        """获取完整配置"""
+        return self._config.copy()
+
+    def get_cache_config(self) -> Dict[str, Any]:
+        """获取缓存配置"""
+        return self._config.get("cache", {})
+
+    def get_database_config(self) -> Dict[str, Any]:
+        """获取数据库配置"""
+        return {
+            "mongodb_uri": self._config.get("mongodb_uri"),
+            "mongodb_database": self._config.get("mongodb_database"),
+            "redis_host": self._config.get("redis_host"),
+            "redis_port": self._config.get("redis_port"),
+            "connection_timeout": self._config.get("connection_timeout"),
+            "retry_attempts": self._config.get("retry_attempts"),
+        }
+
+    def get_backtest_config(self) -> Dict[str, Any]:
+        """获取回测配置"""
+        return self._config.get("backtest", {})
+
+    def get_training_config(self) -> Dict[str, Any]:
+        """获取训练配置"""
+        return self._config.get("training", {})
+
+    def get_risk_config(self) -> Dict[str, Any]:
+        """获取风险管理配置"""
+        return self._config.get("risk_management", {})
+
+    def get_system_config(self) -> Dict[str, Any]:
+        """获取系统配置"""
+        return self._config.get("system", {})
+
+    def get_data_source_config(self) -> Dict[str, Any]:
+        """获取数据源配置"""
+        return self._config.get("data_sources", {})
+
+    def get_strategies_config(self) -> Dict[str, Any]:
+        """获取策略配置"""
+        return self._config.get("strategies", {})
+
+    def update_config(self, path: str, value: Any):
+        """更新配置项"""
+        keys = path.split(".")
+        config = self._config
+
+        # 导航到最后一级的父配置
+        for key in keys[:-1]:
+            if key not in config:
+                config[key] = {}
+            config = config[key]
+
+        # 设置值
+        config[keys[-1]] = value
+
+        logger.info(f"已更新配置项: {path} = {value}")
+
+    def save_config_to_file(self, file_path: Optional[str] = None):
+        """保存配置到文件"""
+        if file_path is None:
+            file_path = os.path.join(os.path.dirname(__file__), "unified_config.json")
+
+        try:
+            # 添加保存时间戳
+            config_to_save = self._config.copy()
+            config_to_save["_metadata"] = {"saved_at": datetime.now().isoformat(), "version": "1.0.0"}
+
+            with open(file_path, "w", encoding="utf-8") as f:
+                json.dump(config_to_save, f, ensure_ascii=False, indent=4)
+
+            logger.info(f"配置已保存到: {file_path}")
+            return True
+        except Exception as e:
+            logger.error(f"保存配置失败: {e}")
+            return False
+
+    def reload_config(self):
+        """重新加载配置"""
+        logger.info("重新加载配置...")
+        self._config = None
+        self._load_unified_config()
+
+
+# 创建全局配置管理器实例
+config_manager = ConfigManager()
+
+
+# 导出常用函数
+def get_config() -> Dict[str, Any]:
+    """获取完整配置"""
+    return config_manager.get_config()
+
+
+def get_cache_config() -> Dict[str, Any]:
+    """获取缓存配置"""
+    return config_manager.get_cache_config()
+
+
+def get_database_config() -> Dict[str, Any]:
+    """获取数据库配置"""
+    return config_manager.get_database_config()
+
+
+if __name__ == "__main__":
+    # 测试配置管理器
+    print("=== 统一配置管理器测试 ===")
+
+    config = get_config()
+    print(f"配置版本: {config.get('_metadata', {}).get('version', '未知')}")
+
+    cache_config = get_cache_config()
+    print(f"缓存目录: {cache_config.get('cache_dir')}")
+    print(f"目标命中率: {cache_config.get('target_hit_ratio', 0):.1%}")
+
+    db_config = get_database_config()
+    print(f"MongoDB URI: {db_config.get('mongodb_uri')}")
+
+    # 保存配置到文件
+    success = config_manager.save_config_to_file()
+    print(f"配置保存: {'成功' if success else '失败'}")

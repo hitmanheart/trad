@@ -1,0 +1,59 @@
+version: '3.8'
+
+services:
+  # 主应用服务 (注释掉，本地运行)
+  # app:
+  #   build: .
+  #   volumes:
+  #     - .:/app
+  #     - ./logs:/app/logs
+  #     - model_data:/app/models  # 挂载模型数据卷
+  #   environment:
+  #     - PYTHONUNBUFFERED=1
+  #     - TZ=Asia/Shanghai
+  #     - LOG_LEVEL=INFO
+  #     - MONGO_URI=mongodb://mongo:27017/trade_db
+  #     - REDIS_HOST=redis
+  #     - REDIS_PORT=6379
+  #   ports:
+  #     - "8501:8501"
+  #   depends_on:
+  #     - mongo
+  #     - redis
+  #   restart: unless-stopped
+
+  # MongoDB服务
+  mongo:
+    image: mongo:6-jammy
+    volumes:
+      - mongo_data:/data/db
+    environment:
+      - MONGO_INITDB_DATABASE=trade_db
+    ports:
+      - "27017:27017"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.runCommand({ping: 1})"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Redis服务
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+# 数据卷配置
+volumes:
+  mongo_data:
+  redis_data:
+  model_data:  # 用于存储训练模型和结果
