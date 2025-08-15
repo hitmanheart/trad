@@ -1,0 +1,48 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+TRAD.VENV/
+
+# Distribution / packaging
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Test & coverage
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Logs & results
+logs/
+*.log
+results/
+backtest/results/
+backtest/data/cache/
+cache/
+
+# Data & temp
+*.sqlite
+*.db
+*.db-journal
+/tmp/
+.DS_Store
+Thumbs.db
+
+# Project specific
+.env
+.env.local
+.env.*.local
+
+# IDE / editor
+.vscode/
+.idea/

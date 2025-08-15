@@ -1,0 +1,120 @@
+[project]
+name = "trad-quant-system"
+version = "0.1.0"
+description = "Intelligent Quantitative Trading System with SSOT Architecture"
+requires-python = ">=3.8"
+
+[tool.ruff]
+# Core settings (new-style sections for lint live under [tool.ruff.lint])
+target-version = "py38"
+line-length = 120
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort
+    "B",    # flake8-bugbear
+    "C4",   # flake8-comprehensions
+    "UP",   # pyupgrade
+    "RUF",  # Ruff-specific rules
+    "N",    # pep8-naming
+    "S",    # flake8-bandit (security)
+    "PIE",  # flake8-pie
+    "SIM",  # flake8-simplify
+    "TCH",  # flake8-type-checking
+]
+ignore = [
+    "E501",   # line too long (handled by formatter)
+    "B008",   # do not perform function calls in argument defaults
+    "S101",   # use of assert detected (allowed in tests)
+    "S603",   # subprocess call: check for execution of untrusted input
+    "S607",   # starting a process with a partial executable path
+    "RUF001", # 临时忽略字符串字面量中的全角/混淆字符（中文日志等）
+    "RUF002", # Allow ambiguous unicode in docstrings (e.g., 全角标点)
+    "RUF003", # Allow ambiguous unicode in comments  (e.g., 全角标点)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"test_*.py" = ["S101", "S105", "S106"]  # Allow assert and hardcoded passwords in tests
+"tests/*.py" = ["S101", "S105", "S106"]
+"examples/*.py" = ["S101"]
+"**/test_*.py" = ["S101"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["data", "strategies", "core", "config", "utils", "backtest"]
+force-single-line = false
+lines-between-types = 1
+combine-as-imports = true
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "auto"
+
+[tool.mypy]
+python_version = "3.8"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = false  # Set to true when ready for strict typing
+disallow_incomplete_defs = true
+check_untyped_defs = true
+disallow_untyped_decorators = false
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_no_return = true
+warn_unreachable = true
+strict_equality = true
+show_error_codes = true
+
+[[tool.mypy.overrides]]
+module = [
+    "tushare.*",
+    "pymongo.*",
+    "redis.*",
+    "torch.*",
+    "torchvision.*",
+    "pandas.*",
+    "numpy.*",
+    "sklearn.*",
+    "matplotlib.*",
+    "seaborn.*",
+]
+ignore_missing_imports = true
+
+# Keep pytest configuration in pytest.ini to avoid conflicts
+
+[tool.bandit]
+exclude_dirs = ["tests", "test_*.py", ".venv", "venv"]
+skips = ["B101", "B601"]  # Allow assert statements and shell=True in specific contexts
+
+[tool.coverage.run]
+source = ["."]
+omit = [
+    "tests/*",
+    "**/test_*.py",
+    ".venv/*",
+    "setup.py",
+    "conftest.py",
+    "ui/*",
+    "docs/*",
+    "examples/*",
+    "tushare_api_docs/*",
+]
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "def __repr__",
+    "if self.debug:",
+    "if settings.DEBUG",
+    "raise AssertionError",
+    "raise NotImplementedError",
+    "if 0:",
+    "if __name__ == .__main__.:",
+    "class .*\\bProtocol\\):",
+    "@(abc\\.)?abstractmethod",
+]
