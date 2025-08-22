@@ -9,7 +9,7 @@ from sklearn.preprocessing import StandardScaler
 
 from core.evaluation.ssot_evaluator import SSOTEvaluator
 from strategies.market_env_judge import MarketEnvJudge
-from strategies.risk_manager_strategy import RiskManager
+from strategies.risk.risk_manager import RiskManager
 from utils.logger import get_logger
 
 
@@ -93,13 +93,23 @@ class EnvironmentThresholdMapper:
         Returns:
             包含组合风险特征的字典
         """
-        portfolio_risk = self.risk_manager.get_current_risk_metrics()
+        # get_current_risk_metrics 已被重构, 使用 get_risk_report 替代
+        portfolio_risk_report = self.risk_manager.get_risk_report()
+
+        # 从报告中提取所需指标，如果不存在则使用默认值
+        # 注意：这里的 'trader_performance' 可能需要根据实际场景选择正确的交易员
+        # 此处简化处理，直接获取，或从 risk_parameters 中获取
+        trader_performance = portfolio_risk_report.get("trader_performance", {})
+        # Assuming single trader for now or aggregated performance
+        perf_values = next(iter(trader_performance.values())) if trader_performance else {}
+
+        risk_params = portfolio_risk_report.get("risk_parameters", {})
 
         return {
-            "portfolio_vol": portfolio_risk.get("volatility", 0.0),
-            "portfolio_var": portfolio_risk.get("var_95", 0.0),
-            "portfolio_cvar": portfolio_risk.get("cvar_95", 0.0),
-            "portfolio_mdd": portfolio_risk.get("mdd", 0.0),
+            "portfolio_vol": risk_params.get("volatility_target", 0.0),
+            "portfolio_var": risk_params.get("var_max", 0.0),
+            "portfolio_cvar": risk_params.get("cvar_max", 0.0),
+            "portfolio_mdd": perf_values.get("max_drawdown", 0.0),
         }
 
     def _get_sector_features(self) -> Dict[str, Dict[str, float]]:
@@ -189,7 +199,7 @@ class EnvironmentThresholdMapper:
             调整后的风险阈值字典
         """
         # 获取基础阈值
-        base_thresholds = self.risk_manager.get_risk_thresholds()
+        base_thresholds = self.risk_manager.config
 
         # 生成缩放系数
         var_scaler, single_name_scaler = self._generate_scaling_factors()

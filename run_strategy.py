@@ -7,9 +7,10 @@ import sys
 logging.basicConfig(level=logging.DEBUG, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("run_strategy")
 
-from strategies.market_env_judge import MarketEnvJudge
-from strategies.model_tester import ModelTester
-from strategies.trader_stable import ConservativeTrader
+# 延迟导入策略相关模块，避免在仅做服务检查时引入可选依赖（如 gymnasium）
+# from strategies.market_env_judge import MarketEnvJudge
+# from strategies.model_tester import ModelTester
+# from strategies.trader_stable import ConservativeTrader
 
 # 添加项目根目录到Python路径
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
@@ -17,11 +18,17 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import json
 
 from services.service_health import wait_for_services
+# 统一配置入口
+from config.config_manager import get_database_config
 
 
 def run_test(duration_hours):
     """运行模型测试"""
     try:
+        # 局部导入，避免无关路径触发重依赖
+        from strategies.trader_stable import ConservativeTrader  # noqa: WPS433
+        from strategies.model_tester import ModelTester  # noqa: WPS433
+
         logger.info(f"开始{duration_hours}小时模型测试...")
         # 初始化交易员
         config = {"risk_params": {"max_drawdown": 0.1, "max_position": 0.2, "stop_loss": 0.05, "take_profit": 0.1}}
@@ -61,26 +68,23 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    # 在严格模式下，启动前进行服务健康检查
+    # 在严格模式下，启动前进行服务健康检查（统一配置）
     if args.require_services:
-        config_path = os.path.join(os.path.dirname(__file__), "config", "config.json")
         try:
-            with open(config_path, encoding="utf-8") as f:
-                cfg = json.load(f)
+            db_cfg = get_database_config()
         except Exception as e:
-            logger.error(f"读取配置文件失败: {e}")
+            logger.error(f"读取统一配置失败: {e}")
             sys.exit(1)
-        mongodb_host = cfg.get("mongodb", {}).get("host", "localhost")
-        mongodb_port = cfg.get("mongodb", {}).get("port", 27017)
-        mongodb_database = cfg.get("mongodb", {}).get("database", "trading_system")
-        mongodb_uri = f"mongodb://{mongodb_host}:{mongodb_port}/{mongodb_database}"
-        redis_host = cfg.get("redis", {}).get("host", "localhost")
-        redis_port = cfg.get("redis", {}).get("port", 6379)
+        mongodb_uri = db_cfg.get("mongodb_uri")
+        redis_host = db_cfg.get("redis_host", "localhost")
+        redis_port = db_cfg.get("redis_port", 6379)
         wait_for_services(mongodb_uri, redis_host, redis_port, strict_mode=True)
 
     if args.test:
         run_test(args.duration)
     else:
-        # 原始功能
+        # 原始功能：延迟导入，避免服务检查路径引入可选依赖
+        from strategies.market_env_judge import MarketEnvJudge  # noqa: WPS433
+
         judge = MarketEnvJudge()
         print("Market environment judge initialized successfully!")

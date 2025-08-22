@@ -16,6 +16,17 @@ from utils.logger import Logger
 logger = Logger("config_manager")
 
 
+def _in_docker() -> bool:
+    """简单判断是否运行在容器内。
+    - /.dockerenv 存在一般表示在 Docker 容器内
+    - 或者通过环境变量 IN_DOCKER=1 显式指定
+    """
+    try:
+        return os.path.exists("/.dockerenv") or os.getenv("IN_DOCKER") == "1"
+    except Exception:
+        return False
+
+
 class ConfigManager:
     """
     统一配置管理器
@@ -24,6 +35,19 @@ class ConfigManager:
 
     _instance = None
     _config = None
+
+    @classmethod
+    def get_instance(cls):
+        """获取ConfigManager的单例实例。"""
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
+
+    @classmethod
+    def reset_instance(cls):
+        """重置单例实例，仅用于测试。"""
+        cls._instance = None
+        cls._config = None
 
     def __new__(cls):
         """单例模式"""
@@ -66,6 +90,10 @@ class ConfigManager:
         system_config = self._build_system_config(base_config)
         base_config["system"].update(system_config)
 
+        # 从外部文件加载分钟数据配置
+        minute_data_config_path = os.path.join(os.path.dirname(__file__), "minute_data_config.json")
+        self.update_config_from_file(minute_data_config_path, section="minute_data")
+
         # 验证配置
         validator = ConfigValidator()
         is_valid, errors, validated_config = validator.validate_and_fix_config(base_config)
@@ -103,11 +131,24 @@ class ConfigManager:
         mongodb_config = base_config.get("mongodb", {})
         redis_config = base_config.get("redis", {})
 
+        # 读取原始主机与端口
+        mongo_host = mongodb_config.get("host", "localhost")
+        mongo_port = mongodb_config.get("port", 27017)
+        redis_host = redis_config.get("host", "localhost")
+        redis_port = redis_config.get("port", 6379)
+
+        # 在容器内：将本地回环地址映射到 compose 服务名，避免连到容器自身回环
+        if _in_docker():
+            if str(mongo_host) in ("localhost", "127.0.0.1"):
+                mongo_host = "mongo"
+            if str(redis_host) in ("localhost", "127.0.0.1"):
+                redis_host = "redis"
+
         return {
-            "mongodb_uri": f"mongodb://{mongodb_config.get('host', 'localhost')}:{mongodb_config.get('port', 27017)}/",
+            "mongodb_uri": f"mongodb://{mongo_host}:{mongo_port}/",
             "mongodb_database": mongodb_config.get("database", "trading_system"),
-            "redis_host": redis_config.get("host", "localhost"),
-            "redis_port": redis_config.get("port", 6379),
+            "redis_host": redis_host,
+            "redis_port": redis_port,
             "connection_timeout": 5000,
             "retry_attempts": 3,
         }
@@ -203,6 +244,35 @@ class ConfigManager:
     def get_strategies_config(self) -> Dict[str, Any]:
         """获取策略配置"""
         return self._config.get("strategies", {})
+
+    def update_config_from_file(self, file_path: str, section: Optional[str] = None):
+        """从文件更新配置。
+
+        Args:
+            file_path: 配置文件的路径。
+            section: 可选，将文件内容合并到此配置节点下。
+        """
+        if not os.path.exists(file_path):
+            logger.error(f"配置文件不存在: {file_path}")
+            return
+
+        try:
+            with open(file_path, "r", encoding="utf-8") as f:
+                file_config = json.load(f)
+
+            if section:
+                if section not in self._config:
+                    self._config[section] = {}
+                self._config[section].update(file_config)
+                logger.info(f"已从 {file_path} 加载配置到节点 '{section}'")
+            else:
+                self._config.update(file_config)
+                logger.info(f"已从 {file_path} 加载并合并根配置")
+
+        except json.JSONDecodeError:
+            logger.error(f"解析配置文件失败 (JSON格式错误): {file_path}")
+        except Exception as e:
+            logger.error(f"从文件加载配置失败: {file_path}, 错误: {e}")
 
     def update_config(self, path: str, value: Any):
         """更新配置项"""

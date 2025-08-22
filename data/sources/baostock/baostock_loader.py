@@ -70,11 +70,16 @@ class BaostockLoader:
             return ("sh." if code.startswith("6") else "sz.") + code
         return symbol
 
-    def load_daily(self, symbol: str, start_date: str, end_date: str) -> pd.DataFrame:
+    def load_daily(self, symbol: str, start_date: str, end_date: str, adjust: str = "qfq") -> pd.DataFrame:
         try:
             if not self.bs_connected and not self._ensure_baostock_connection():
                 logger.error("BaostockLoader: not connected")
                 return pd.DataFrame()
+
+            # 映射 adjust 参数到 Baostock 的 adjustflag
+            # 1:后复权, 2:前复权, 3:不复权
+            adjust_map = {"hfq": "1", "qfq": "2"}
+            adjustflag = adjust_map.get(adjust, "3")
 
             bs_symbol = self._convert_to_baostock_symbol(symbol)
             rs = bs.query_history_k_data_plus(
@@ -83,7 +88,7 @@ class BaostockLoader:
                 start_date=start_date,
                 end_date=end_date,
                 frequency="d",
-                adjustflag="3",
+                adjustflag=adjustflag,  # 使用映射后的复权标志
             )
             if rs.error_code != '0':
                 logger.error(f"BaostockLoader: query failed: {rs.error_msg}")

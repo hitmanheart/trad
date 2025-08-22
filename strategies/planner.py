@@ -5,7 +5,7 @@ from typing import Any, Dict, Optional
 import pandas as pd
 
 from strategies.rebalance_policy import RebalancePolicy
-from strategies.risk_manager_strategy import RiskManager
+from strategies.risk.risk_manager import RiskManager
 from utils.log_config import get_logger
 
 # 配置日志

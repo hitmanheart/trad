@@ -39,3 +39,7 @@ pytest-xdist>=3.5
 pytest-timeout>=2.1
 pytest-randomly>=3.12
 hypothesis>=6.0
+
+# 静态检查
+ruff>=0.1.0
+mypy>=1.6.0

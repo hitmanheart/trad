@@ -1,4 +1,4 @@
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 import numpy as np
 import pandas as pd
@@ -80,6 +80,98 @@ class RebalancePolicy:
                     return True
 
         return False
+
+    def check_rebalance_needed(self, portfolio: Dict[str, float], signals: Dict[str, Dict[str, Any]], market_data: pd.DataFrame) -> bool:
+        """
+        兼容包装：检查是否需要再平衡。
+        - 将实际持仓结构聚合为资产类别视图（stock/cash），复用 should_rebalance 逻辑。
+        - 最小入侵：不引入新依赖，不修改外部契约。
+        """
+        try:
+            # 推断当前日期（优先使用市场数据中最近一行的日期列或索引）
+            if isinstance(market_data.index, pd.DatetimeIndex) and len(market_data.index) > 0:
+                current_date = pd.Timestamp(market_data.index[-1])
+            else:
+                current_date = pd.Timestamp.now()
+
+            # 组合聚合：将股票明细聚合成 stock，总现金为 cash
+            agg_portfolio: Dict[str, float] = {}
+            if isinstance(portfolio, dict) and "assets" in portfolio:
+                cash_val = float(portfolio.get("cash", 0.0))
+                assets = portfolio.get("assets", {}) or {}
+                stock_val = 0.0
+                for _sym, pos in assets.items():
+                    try:
+                        qty = float(pos.get("quantity", 0.0))
+                        price = float(pos.get("price", 0.0))
+                        stock_val += qty * price
+                    except Exception:
+                        continue
+                agg_portfolio = {"stock": stock_val, "cash": cash_val}
+            else:
+                # 已是聚合视图或简单视图，直接复用
+                agg_portfolio = {k: float(v) for k, v in portfolio.items()}
+
+            return self.should_rebalance(current_date, agg_portfolio)
+        except Exception:
+            # 任何异常均回退为不强制再平衡，保持稳健
+            return False
+
+    def adjust_for_rebalance(self, portfolio: Dict[str, float], signals: Dict[str, Dict[str, Any]], market_data: pd.DataFrame) -> Dict[str, Dict[str, Any]]:
+        """
+        兼容包装：基于 calculate_rebalance 的结果对 signals 进行最小化调整。
+        规则：
+        - 仅调整各标的的 signal["target_position"], 不修改其它字段与键集合。
+        - 统一按比例缩放到目标股票权重，不改变相对权重结构。
+        """
+        try:
+            # 组合聚合
+            if isinstance(portfolio, dict) and "assets" in portfolio:
+                cash_val = float(portfolio.get("cash", 0.0))
+                assets = portfolio.get("assets", {}) or {}
+                stock_val = 0.0
+                for _sym, pos in assets.items():
+                    try:
+                        qty = float(pos.get("quantity", 0.0))
+                        price = float(pos.get("price", 0.0))
+                        stock_val += qty * price
+                    except Exception:
+                        continue
+                agg_portfolio = {"stock": stock_val, "cash": cash_val}
+            else:
+                agg_portfolio = {k: float(v) for k, v in portfolio.items()}
+
+            total_value = sum(agg_portfolio.values()) or 1.0
+            # 缺省使用 normal 环境
+            adjustments = self.calculate_rebalance(agg_portfolio, "normal")
+
+            # 目标股票价值（基于环境调整后的目标配置推断）
+            # 这里使用 _adjust_target_for_market_env 与 target_allocation 一致性：
+            adjusted_target = self._adjust_target_for_market_env("normal")
+            target_stock_value = total_value * float(adjusted_target.get("stock", 0.0))
+
+            # 当前 signals 计划的股票总价值（按目标仓位）
+            planned_stock_value = 0.0
+            for _sym, sig in signals.items():
+                planned_stock_value += total_value * float(sig.get("target_position", 0.0))
+
+            # 计算缩放因子：将计划股票价值缩放至目标股票价值
+            scale = 1.0
+            if planned_stock_value > 0:
+                scale = max(0.0, min(1.5, target_stock_value / planned_stock_value))
+
+            # 仅缩放 target_position，保持其它字段不变且不增删标的
+            adjusted_signals: Dict[str, Dict[str, Any]] = {}
+            for sym, sig in signals.items():
+                new_sig = sig.copy()
+                if "target_position" in new_sig:
+                    new_sig["target_position"] = max(0.0, float(new_sig["target_position"]) * scale)
+                adjusted_signals[sym] = new_sig
+
+            return adjusted_signals
+        except Exception:
+            # 出错回退：不做调整
+            return signals
 
     def calculate_rebalance(self, portfolio: Dict[str, float], market_env: str = "normal") -> Dict[str, float]:
         """

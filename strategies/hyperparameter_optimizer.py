@@ -7,7 +7,112 @@ from datetime import datetime
 from typing import Dict, Optional, Tuple
 
 import numpy as np
-import optuna
+# Optuna 为可选依赖：若不可用，使用轻量级兼容层降级，保证测试与核心功能可运行
+try:
+    import optuna as _optuna  # 优先使用真实optuna
+    optuna = _optuna
+    _OPTUNA_AVAILABLE = True
+except Exception:
+    _OPTUNA_AVAILABLE = False
+    import random
+
+    class _SimpleTrial:
+        """最小实现的 Trial 对象，提供 suggest_* 与 set_user_attr 接口"""
+        def __init__(self, number: int, rng: Optional[random.Random] = None):
+            self.number = number
+            self._user_attrs = {}
+            self._rng = rng or random.Random()
+            # 兼容：objective可能需要回读最近一次参数
+            self._last_params = None
+
+        def suggest_float(self, name: str, low: float, high: float) -> float:
+            val = self._rng.uniform(low, high)
+            return val
+
+        def suggest_int(self, name: str, low: int, high: int) -> int:
+            return self._rng.randint(low, max(low, high))
+
+        def suggest_categorical(self, name: str, choices):
+            # choices 可能是list/tuple/np.ndarray
+            seq = list(choices)
+            return self._rng.choice(seq) if hasattr(self._rng, "choice") else seq[self._rng.randrange(len(seq))]
+
+        def set_user_attr(self, key: str, value):
+            self._user_attrs[key] = value
+            if key == "params" and isinstance(value, dict):
+                # 记录最近一次参数，便于 SimpleStudy 在未设置时兜底
+                self._last_params = value
+
+    class _SimpleStudy:
+        """最小实现的 Study 对象，提供 optimize、best_params、best_value、trials、direction 属性"""
+        def __init__(self, direction: str = "maximize", study_name: Optional[str] = None, pruner=None, sampler=None):
+            self.direction = direction
+            self.study_name = study_name or "simple_study"
+            self.pruner = pruner
+            self.sampler = sampler
+            self.best_params = None
+            self.best_value = float("-inf") if direction == "maximize" else float("inf")
+            self.trials = []
+
+        def optimize(self, objective_fn, n_trials: int = 10, timeout: Optional[int] = None, n_jobs: int = 1):
+            # 为保证确定性，固定随机种子
+            rng = random.Random(42)
+            start = time.time()
+            trial_num = 0
+            while trial_num < n_trials:
+                if timeout is not None and (time.time() - start) >= timeout:
+                    break
+                trial = _SimpleTrial(number=trial_num, rng=rng)
+                score = objective_fn(trial)
+                # 从 trial 的 user_attrs 里读取 params（objective 中会写入）
+                params = getattr(trial, "_user_attrs", {}).get("params")
+                # 方向判断
+                is_better = (self.direction == "maximize" and score > self.best_value) or (
+                    self.direction == "minimize" and score < self.best_value
+                )
+                if is_better:
+                    self.best_value = score
+                    # 若 objective 未写入 params，则尝试使用 _last_params；否则置空字典
+                    self.best_params = params if isinstance(params, dict) else (trial._last_params or {})
+                # 记录 trial（最小信息）
+                self.trials.append(trial)
+                trial_num += 1
+
+        # 兼容：某些代码可能检查 get_param_importance 是否存在
+        def get_param_importance(self):  # pragma: no cover - 简化实现
+            class _Dummy:
+                def to_dict(self_inner):
+                    return {}
+            return _Dummy()
+
+    class _Pruners:
+        class SuccessiveHalvingPruner:
+            pass
+
+        class MedianPruner:
+            pass
+
+    class _Samplers:
+        class TPESampler:
+            pass
+
+        class RandomSampler:
+            pass
+
+        class GridSampler:
+            def __init__(self, grid_space):
+                self.grid_space = grid_space
+
+    class _SimpleOptunaModule:
+        pruners = _Pruners()
+        samplers = _Samplers()
+        Trial = _SimpleTrial
+
+        def create_study(self, direction: str = "maximize", pruner=None, sampler=None, study_name: Optional[str] = None):
+            return _SimpleStudy(direction=direction, study_name=study_name, pruner=pruner, sampler=sampler)
+
+    # 将 shim 暴露为 optuna，以兼容后续类型注解与调用
+    optuna = _SimpleOptunaModule()
 
 from strategies.evolutionary_optimizer import AIEvolutionaryFramework
 from strategies.market_env_judge import MarketEnvJudge
@@ -58,6 +163,9 @@ class HyperparameterOptimizer:
             logger.info("MarketEnvJudge integration enabled")
         if evolutionary_framework:
             logger.info("AIEvolutionaryFramework integration enabled")
+        if not _OPTUNA_AVAILABLE:
+            # 降级提示，但不中断流程
+            logger.warning("optuna 不可用，已启用内置轻量级优化器（随机采样），功能将受限但测试可运行")
 
     def setup_hyperparameter_optimization(
         self,
@@ -105,7 +213,7 @@ class HyperparameterOptimizer:
         else:
             logger.info("No pruning enabled")
 
-        # 创建采样器
+        # 创建采样器（降级模式下仅用于兼容，无实际作用）
         sampler = None
         if sampler_type == "tpe":
             sampler = optuna.samplers.TPESampler()
@@ -114,7 +222,6 @@ class HyperparameterOptimizer:
             sampler = optuna.samplers.RandomSampler()
             logger.info("Using RandomSampler for sampling")
         elif sampler_type == "grid":
-            # 网格采样器需要参数空间为离散的
             sampler = optuna.samplers.GridSampler(self._convert_to_grid_space())
             logger.info("Using GridSampler for sampling")
 

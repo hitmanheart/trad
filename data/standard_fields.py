@@ -12,6 +12,7 @@ class FieldUsageInfo:
     """字段使用信息"""
 
     name: str
+    dtype: str  # 'float', 'int', 'string', 'datetime'
     category: str  # 'price', 'volume', 'financial', 'market', 'tech', 'date'
     importance: str  # 'critical', 'important', 'optional'
     primary_users: List[str]  # 主要使用该字段的角色或模块
@@ -23,95 +24,95 @@ class StandardFieldsPool:
 
     # 核心价格字段
     PRICE_FIELDS = {
-        "date": FieldUsageInfo("date", "date", "critical", ["all"], "日期"),
-        "symbol": FieldUsageInfo("symbol", "basic", "critical", ["all"], "股票代码"),
-        "open": FieldUsageInfo("open", "price", "critical", ["trend_trader", "stable_trader"], "开盘价"),
-        "high": FieldUsageInfo("high", "price", "critical", ["trend_trader", "market_env"], "最高价"),
-        "low": FieldUsageInfo("low", "price", "critical", ["trend_trader", "market_env"], "最低价"),
-        "close": FieldUsageInfo("close", "price", "critical", ["all"], "收盘价"),
-        "pre_close": FieldUsageInfo("pre_close", "price", "optional", [], "前收盘价（可计算得出）"),
-        "change": FieldUsageInfo("change", "price", "optional", [], "涨跌幅（可计算得出）"),
-        "pct_chg": FieldUsageInfo("pct_chg", "price", "important", ["market_env", "trend_trader"], "涨跌幅百分比"),
+        "date": FieldUsageInfo("date", "datetime", "date", "critical", ["all"], "日期"),
+        "symbol": FieldUsageInfo("symbol", "string", "basic", "critical", ["all"], "股票代码"),
+        "open": FieldUsageInfo("open", "float", "price", "critical", ["trend_trader", "stable_trader"], "开盘价"),
+        "high": FieldUsageInfo("high", "float", "price", "critical", ["trend_trader", "market_env"], "最高价"),
+        "low": FieldUsageInfo("low", "float", "price", "critical", ["trend_trader", "market_env"], "最低价"),
+        "close": FieldUsageInfo("close", "float", "price", "critical", ["all"], "收盘价"),
+        "pre_close": FieldUsageInfo("pre_close", "float", "price", "optional", [], "前收盘价（可计算得出）"),
+        "change": FieldUsageInfo("change", "float", "price", "optional", [], "涨跌幅（可计算得出）"),
+        "pct_chg": FieldUsageInfo("pct_chg", "float", "price", "important", ["market_env", "trend_trader"], "涨跌幅百分比"),
     }
 
     # 成交量/成交额字段
     VOLUME_FIELDS = {
-        "volume": FieldUsageInfo("volume", "volume", "critical", ["opportunity_trader", "market_env"], "成交量"),
-        "amount": FieldUsageInfo("amount", "volume", "important", ["opportunity_trader"], "成交额"),
-        "turnover_rate": FieldUsageInfo("turnover_rate", "volume", "important", ["opportunity_trader"], "换手率"),
+        "volume": FieldUsageInfo("volume", "float", "volume", "critical", ["opportunity_trader", "market_env"], "成交量"),
+        "amount": FieldUsageInfo("amount", "float", "volume", "important", ["opportunity_trader"], "成交额"),
+        "turnover_rate": FieldUsageInfo("turnover_rate", "float", "volume", "important", ["opportunity_trader"], "换手率"),
     }
 
     # 财务核心字段
     FINANCIAL_FIELDS = {
-        "report_date": FieldUsageInfo("report_date", "date", "critical", ["stable_trader"], "财报发布日期"),
-        "total_assets": FieldUsageInfo("total_assets", "financial", "important", ["stable_trader"], "总资产"),
-        "total_liabilities": FieldUsageInfo("total_liabilities", "financial", "important", ["stable_trader"], "总负债"),
-        "revenue": FieldUsageInfo("revenue", "financial", "critical", ["stable_trader"], "营业收入"),
-        "net_profit": FieldUsageInfo("net_profit", "financial", "critical", ["stable_trader"], "净利润"),
-        "eps": FieldUsageInfo("eps", "financial", "critical", ["stable_trader"], "每股收益"),
-        "roe": FieldUsageInfo("roe", "financial", "critical", ["stable_trader"], "净资产收益率"),
-        "pe_ratio": FieldUsageInfo("pe_ratio", "financial", "important", ["stable_trader"], "市盈率"),
-        "pb_ratio": FieldUsageInfo("pb_ratio", "financial", "important", ["stable_trader"], "市净率"),
+        "report_date": FieldUsageInfo("report_date", "datetime", "date", "critical", ["stable_trader"], "财报发布日期"),
+        "total_assets": FieldUsageInfo("total_assets", "float", "financial", "important", ["stable_trader"], "总资产"),
+        "total_liabilities": FieldUsageInfo("total_liabilities", "float", "financial", "important", ["stable_trader"], "总负债"),
+        "revenue": FieldUsageInfo("revenue", "float", "financial", "critical", ["stable_trader"], "营业收入"),
+        "net_profit": FieldUsageInfo("net_profit", "float", "financial", "critical", ["stable_trader"], "净利润"),
+        "eps": FieldUsageInfo("eps", "float", "financial", "critical", ["stable_trader"], "每股收益"),
+        "roe": FieldUsageInfo("roe", "float", "financial", "critical", ["stable_trader"], "净资产收益率"),
+        "pe_ratio": FieldUsageInfo("pe_ratio", "float", "financial", "important", ["stable_trader"], "市盈率"),
+        "pb_ratio": FieldUsageInfo("pb_ratio", "float", "financial", "important", ["stable_trader"], "市净率"),
     }
 
     # 资金流向字段（机会型交易员关注）
     MONEY_FLOW_FIELDS = {
         "main_net_inflow": FieldUsageInfo(
-            "main_net_inflow", "money_flow", "critical", ["opportunity_trader"], "主力净流入"
+            "main_net_inflow", "float", "money_flow", "critical", ["opportunity_trader"], "主力净流入"
         ),
         "super_large_net_inflow": FieldUsageInfo(
-            "super_large_net_inflow", "money_flow", "important", ["opportunity_trader"], "超大单净流入"
+            "super_large_net_inflow", "float", "money_flow", "important", ["opportunity_trader"], "超大单净流入"
         ),
         "large_net_inflow": FieldUsageInfo(
-            "large_net_inflow", "money_flow", "important", ["opportunity_trader"], "大单净流入"
+            "large_net_inflow", "float", "money_flow", "important", ["opportunity_trader"], "大单净流入"
         ),
         "medium_net_inflow": FieldUsageInfo(
-            "medium_net_inflow", "money_flow", "optional", ["opportunity_trader"], "中单净流入"
+            "medium_net_inflow", "float", "money_flow", "optional", ["opportunity_trader"], "中单净流入"
         ),
         "small_net_inflow": FieldUsageInfo(
-            "small_net_inflow", "money_flow", "optional", ["opportunity_trader"], "小单净流入"
+            "small_net_inflow", "float", "money_flow", "optional", ["opportunity_trader"], "小单净流入"
         ),
     }
 
     # 技术指标字段（计算字段）
     TECHNICAL_FIELDS = {
-        "ma5": FieldUsageInfo("ma5", "tech", "important", ["trend_trader"], "5日均线"),
-        "ma10": FieldUsageInfo("ma10", "tech", "important", ["trend_trader"], "10日均线"),
-        "ma20": FieldUsageInfo("ma20", "tech", "important", ["trend_trader"], "20日均线"),
-        "rsi": FieldUsageInfo("rsi", "tech", "important", ["trend_trader"], "相对强弱指标"),
-        "macd": FieldUsageInfo("macd", "tech", "important", ["trend_trader"], "MACD指标"),
-        "volatility": FieldUsageInfo("volatility", "tech", "important", ["market_env"], "波动率"),
+        "ma5": FieldUsageInfo("ma5", "float", "tech", "important", ["trend_trader"], "5日均线"),
+        "ma10": FieldUsageInfo("ma10", "float", "tech", "important", ["trend_trader"], "10日均线"),
+        "ma20": FieldUsageInfo("ma20", "float", "tech", "important", ["trend_trader"], "20日均线"),
+        "rsi": FieldUsageInfo("rsi", "float", "tech", "important", ["trend_trader"], "相对强弱指标"),
+        "macd": FieldUsageInfo("macd", "float", "tech", "important", ["trend_trader"], "MACD指标"),
+        "volatility": FieldUsageInfo("volatility", "float", "tech", "important", ["market_env"], "波动率"),
         # 新增：布林带指标
         "bb_upper": FieldUsageInfo(
-            "bb_upper", "tech", "important", ["trend_trader", "opportunity_trader"], "布林带上轨"
+            "bb_upper", "float", "tech", "important", ["trend_trader", "opportunity_trader"], "布林带上轨"
         ),
         "bb_middle": FieldUsageInfo(
-            "bb_middle", "tech", "important", ["trend_trader", "opportunity_trader"], "布林带中轨"
+            "bb_middle", "float", "tech", "important", ["trend_trader", "opportunity_trader"], "布林带中轨"
         ),
         "bb_lower": FieldUsageInfo(
-            "bb_lower", "tech", "important", ["trend_trader", "opportunity_trader"], "布林带下轨"
+            "bb_lower", "float", "tech", "important", ["trend_trader", "opportunity_trader"], "布林带下轨"
         ),
         # 新增：EMA指标（作为MACD计算基础）
-        "ema_12": FieldUsageInfo("ema_12", "tech", "important", ["trend_trader"], "12日指数移动平均"),
-        "ema_26": FieldUsageInfo("ema_26", "tech", "important", ["trend_trader"], "26日指数移动平均"),
+        "ema_12": FieldUsageInfo("ema_12", "float", "tech", "important", ["trend_trader"], "12日指数移动平均"),
+        "ema_26": FieldUsageInfo("ema_26", "float", "tech", "important", ["trend_trader"], "26日指数移动平均"),
         # 新增：MACD分解指标
-        "dif": FieldUsageInfo("dif", "tech", "important", ["trend_trader"], "MACD DIF线"),
-        "dea": FieldUsageInfo("dea", "tech", "important", ["trend_trader"], "MACD DEA线"),
+        "dif": FieldUsageInfo("dif", "float", "tech", "important", ["trend_trader"], "MACD DIF线"),
+        "dea": FieldUsageInfo("dea", "float", "tech", "important", ["trend_trader"], "MACD DEA线"),
         # 新增：环境指标
-        "amount_pulse": FieldUsageInfo("amount_pulse", "tech", "critical", ["market_env"], "成交额脉冲指标"),
+        "amount_pulse": FieldUsageInfo("amount_pulse", "float", "tech", "critical", ["market_env"], "成交额脉冲指标"),
         "rs_relative_strength": FieldUsageInfo(
-            "rs_relative_strength", "tech", "critical", ["market_env"], "相对强度指标"
+            "rs_relative_strength", "float", "tech", "critical", ["market_env"], "相对强度指标"
         ),
-        "parkinson_vol": FieldUsageInfo("parkinson_vol", "tech", "critical", ["market_env"], "Parkinson波动率"),
-        "heat_score": FieldUsageInfo("heat_score", "tech", "critical", ["market_env"], "市场热度得分"),
+        "parkinson_vol": FieldUsageInfo("parkinson_vol", "float", "tech", "critical", ["market_env"], "Parkinson波动率"),
+        "heat_score": FieldUsageInfo("heat_score", "float", "tech", "critical", ["market_env"], "市场热度得分"),
     }
 
     # 市场环境字段
     MARKET_ENV_FIELDS = {
-        "market_cap": FieldUsageInfo("market_cap", "market", "important", ["market_env", "stable_trader"], "总市值"),
-        "circ_mv": FieldUsageInfo("circ_mv", "market", "important", ["market_env"], "流通市值"),
-        "industry": FieldUsageInfo("industry", "market", "important", ["market_env"], "所属行业"),
-        "concept": FieldUsageInfo("concept", "market", "optional", ["market_env"], "概念板块"),
+        "market_cap": FieldUsageInfo("market_cap", "float", "market", "important", ["market_env", "stable_trader"], "总市值"),
+        "circ_mv": FieldUsageInfo("circ_mv", "float", "market", "important", ["market_env"], "流通市值"),
+        "industry": FieldUsageInfo("industry", "string", "market", "important", ["market_env"], "所属行业"),
+        "concept": FieldUsageInfo("concept", "string", "market", "optional", ["market_env"], "概念板块"),
     }
 
     @classmethod

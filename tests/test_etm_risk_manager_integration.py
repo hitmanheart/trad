@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from strategies.env_threshold_mapper import EnvironmentThresholdMapper
-from strategies.risk_manager_strategy import RiskManager
+from strategies.risk.risk_manager import RiskManager
 
 
 class TestETMRiskManagerIntegration(unittest.TestCase):
@@ -17,18 +17,22 @@ class TestETMRiskManagerIntegration(unittest.TestCase):
         self.mock_evaluator = Mock()
 
         # 配置模拟对象的返回值
-        self.mock_risk_manager.get_risk_thresholds.return_value = {
+        self.mock_risk_manager.config = {
             "var_max": 0.05,
             "cvar_max": 0.07,
             "single_name_max": 0.10,
             "volatility_target": 0.15,
         }
 
-        self.mock_risk_manager.get_current_risk_metrics.return_value = {
-            "volatility": 0.12,
-            "var_95": 0.04,
-            "cvar_95": 0.06,
-            "mdd": 0.15,
+        self.mock_risk_manager.get_risk_report.return_value = {
+            "risk_parameters": {
+                "volatility_target": 0.12,
+                "var_max": 0.04,
+                "cvar_max": 0.06,
+            },
+            "trader_performance": {
+                "trader1": {"max_drawdown": 0.15}
+            },
         }
 
         self.mock_market_env_judge.get_current_regime.return_value = "bull"
@@ -81,7 +85,7 @@ class TestETMRiskManagerIntegration(unittest.TestCase):
         }
 
         self.assertEqual(adjusted_thresholds, expected_thresholds)
-        self.mock_risk_manager.get_risk_thresholds.assert_called_once()
+
 
     def test_get_sector_boosts(self):
         """测试获取板块加成系数"""
@@ -108,7 +112,7 @@ class TestETMRiskManagerIntegration(unittest.TestCase):
     def test_integration_with_risk_manager(self):
         """测试ETM层与风险管理器的集成"""
         # 测试ETM层是否能正确获取风险管理器的阈值
-        base_thresholds = self.mock_risk_manager.get_risk_thresholds()
+        base_thresholds = self.mock_risk_manager.config
         self.assertEqual(base_thresholds["var_max"], 0.05)
         self.assertEqual(base_thresholds["single_name_max"], 0.10)
 

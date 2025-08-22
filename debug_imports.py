@@ -44,7 +44,7 @@ except Exception as e:
 
 try:
     print("Step 3: Import manager")
-    from strategies.risk.manager import RiskManager
+    from strategies.risk.risk_manager import RiskManager
 
     print("✓ manager imported successfully")
     rm = RiskManager()

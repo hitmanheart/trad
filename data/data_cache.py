@@ -2,7 +2,7 @@ import hashlib
 import logging
 import os
 import time
-
+from datetime import datetime
 from collections import defaultdict
 from threading import Lock
 
@@ -51,6 +51,22 @@ class DataCache:
     - 现在内存层使用支持TTL的MemoryCache替代LRUCache
     - 支持业务适配层：为缓存消费方提供抽象层，同时兼容legacy接口
     """
+
+    _instances = {}
+
+    @classmethod
+    def get_instance(cls, config=None) -> 'DataCache':
+        """获取DataCache的单例实例。"""
+        # 使用调用者的类作为键，支持子类化
+        if cls not in cls._instances:
+            cls._instances[cls] = cls(config=config)
+        return cls._instances[cls]
+
+    @classmethod
+    def reset_instance(cls):
+        """重置单例实例，仅用于测试。"""
+        if cls in cls._instances:
+            del cls._instances[cls]
 
     def __init__(self, cache_dir="./data/cache", mongodb_uri="mongodb://localhost:27017/", db_name="stock_data", config=None):
         # 使用配置参数初始化缓存组件
@@ -124,14 +140,26 @@ class DataCache:
         # 缓存统计
         self.cache_stats = defaultdict(int)
         self._load_cache_stats()
+        # 预初始化业务统计项，确保键存在（便于测试直接断言键存在）
+        for _k in [
+            "biz_total_requests","biz_kv_hits","biz_legacy_hits","biz_misses","biz_backfills",
+            "biz_kv_writes","biz_legacy_writes","biz_write_success","biz_write_failures","biz_errors"
+        ]:
+            _ = self.cache_stats[_k]  # defaultdict(int) 触发默认0
 
-        # 数据类型TTL映射（天数）
-        self.data_type_ttl_days = {
-            "stock": 7,     # 股票数据7天
-            "index": 3,     # 指数数据3天
-            "financial": 30, # 财务数据30天
-            "news": 1       # 新闻数据1天
+        # 数据类型TTL映射（天数），允许通过配置覆盖默认值
+        default_ttl_days = {
+            "stock": 7,      # 股票数据默认7天
+            "index": 3,      # 指数数据默认3天
+            "financial": 30, # 财务数据默认30天
+            "news": 1,       # 新闻数据默认1天
+            "meta": 7,       # 元数据默认7天
         }
+        cfg_ttl = (config or {}).get("data_type_ttl_days")
+        if isinstance(cfg_ttl, dict):
+            # 使用配置覆盖默认TTL天数
+            default_ttl_days.update(cfg_ttl)
+        self.data_type_ttl_days = default_ttl_days
 
         # 连接锁
         self._mongo_lock = Lock()
@@ -159,6 +187,29 @@ class DataCache:
         """生成缓存键名"""
         key_string = f"{source}:{stock_code}:{start_date}:{end_date}:{adjust}"
         return hashlib.md5(key_string.encode()).hexdigest()
+
+    def save_quality_report(self, report: 'DataQualityReport'):
+        """
+        将数据质量报告的摘要保存到MongoDB。
+
+        Args:
+            report (DataQualityReport): 数据质量报告对象。
+        """
+        if not self.mongo_cache:
+            logger.warning("MongoDB缓存未启用，无法保存数据质量报告。")
+            return
+
+        try:
+            report_summary = report.get_summary()
+            report_summary["timestamp"] = datetime.utcnow()
+            
+            # 使用MongoDB缓存实例来插入文档
+            collection_name = "data_quality_reports"
+            self.mongo_cache.set(collection_name, report_summary, is_df=False)
+            logger.info(f"数据质量报告已保存到MongoDB collection '{collection_name}'。")
+
+        except Exception as e:
+            logger.error(f"保存数据质量报告到MongoDB时出错: {e}")
 
     def _load_cache_stats(self):
         """加载缓存统计"""
@@ -675,10 +726,12 @@ class DataCache:
 
     def __del__(self):
         """析构函数，保存统计数据"""
-        try:
-            self._save_cache_stats()
-        except Exception:
-            pass
+        # 确保cache_stats已初始化，避免在__init__失败时出错
+        if hasattr(self, 'cache_stats'):
+            try:
+                self._save_cache_stats()
+            except Exception:
+                pass
 
 
 # 快速测试

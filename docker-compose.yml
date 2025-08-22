@@ -1,26 +1,27 @@
 version: '3.8'
 
 services:
-  # 主应用服务 (注释掉，本地运行)
-  # app:
-  #   build: .
-  #   volumes:
-  #     - .:/app
-  #     - ./logs:/app/logs
-  #     - model_data:/app/models  # 挂载模型数据卷
-  #   environment:
-  #     - PYTHONUNBUFFERED=1
-  #     - TZ=Asia/Shanghai
-  #     - LOG_LEVEL=INFO
-  #     - MONGO_URI=mongodb://mongo:27017/trade_db
-  #     - REDIS_HOST=redis
-  #     - REDIS_PORT=6379
-  #   ports:
-  #     - "8501:8501"
-  #   depends_on:
-  #     - mongo
-  #     - redis
-  #   restart: unless-stopped
+  # 主应用服务
+  app:
+    build: .
+    volumes:
+      - .:/app
+      - ./logs:/app/logs
+      - model_data:/app/models  # 挂载模型数据卷
+      - pip_cache:/root/.cache/pip # 挂载pip缓存
+    environment:
+      - PYTHONUNBUFFERED=1
+      - TZ=Asia/Shanghai
+      - LOG_LEVEL=INFO
+      - MONGO_URI=mongodb://mongo:27017/trade_db
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+    ports:
+      - "8501:8501"
+    depends_on:
+      - mongo
+      - redis
+    restart: unless-stopped
 
   # MongoDB服务
   mongo:
@@ -57,3 +58,9 @@ volumes:
   mongo_data:
   redis_data:
   model_data:  # 用于存储训练模型和结果
+  pip_cache: # 用于缓存pip下载的包
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: G:\GP\software\.pip_cache

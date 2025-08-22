@@ -14,7 +14,7 @@ from backtest.utils.logger import get_default_logger
 from data.data_loader import DataLoader
 from data.stock_pool_manager import StockPoolManager
 from strategies.market_env_judge import MarketEnvJudge
-from strategies.risk_manager_strategy import RiskManager
+from strategies.risk.risk_manager import RiskManager
 from strategies.trader_opportunistic import OpportunisticTrader
 from strategies.trader_stable import ConservativeTrader
 from strategies.trader_trend import TrendTrader

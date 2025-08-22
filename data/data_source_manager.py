@@ -7,6 +7,7 @@ import time
 
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
+from config.config_manager import ConfigManager
 
 # DataCache import moved to lazy loading
 
@@ -20,8 +21,31 @@ class DataSourceManager:
     数据源管理器，负责评估、选择和管理数据源
     """
 
-    def __init__(self, config: Optional[Dict] = None):
-        self.config = config or {}
+    _instances = {}
+
+    @classmethod
+    def get_instance(cls, config_manager: Optional[ConfigManager] = None) -> 'DataSourceManager':
+        """获取DataSourceManager的单例实例。"""
+        # 使用调用者的类作为键，支持子类化
+        if cls not in cls._instances:
+            cls._instances[cls] = cls(config_manager=config_manager)
+        return cls._instances[cls]
+
+    @classmethod
+    def reset_instance(cls):
+        """重置单例实例，仅用于测试。"""
+        if cls in cls._instances:
+            del cls._instances[cls]
+
+    def __init__(self, config_manager: Optional[ConfigManager] = None):
+        if config_manager and isinstance(config_manager, ConfigManager):
+            self.cm = config_manager
+        else:
+            logger.info("No ConfigManager provided, creating a new one.")
+            self.cm = ConfigManager()
+        
+        self.config = self.cm.get_config()
+        
         # 使用配置中的MongoDB连接信息，如果没有则使用默认值
         mongodb_uri = self.config.get("mongo_uri", "mongodb://localhost:27017/")
         # 从连接字符串中提取数据库名称
@@ -116,7 +140,8 @@ class DataSourceManager:
             # 动态导入以避免循环依赖
             from data.data_loader import DataLoader
 
-            self._data_loader = DataLoader(self.config)
+            # 传递自身的ConfigManager实例
+            self._data_loader = DataLoader(config_manager=self.cm)
         return self._data_loader
 
     @property

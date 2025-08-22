@@ -144,7 +144,10 @@ class TrendTradingEnv:
         # Execute action
         if action == 1 and self.balance > current_price:  # Buy
             # 检查仓位限制
-            max_position_size = self.risk_params.get("max_position_size", 0.3)  # 默认30%
+            # 优先使用风险参数；若未提供，则从 risk_manager.config 读取统一的 max_position_size（安全回退 0.1）
+            max_position_size = self.risk_params.get("max_position_size") if hasattr(self, "risk_params") else None
+            if max_position_size is None:
+                max_position_size = float(getattr(self.risk_manager, "config", {}).get("max_position_size", 0.1))
 
             # 应用板块加成（如果有）
             current_sector = "technology"  # 示例板块，实际应动态获取

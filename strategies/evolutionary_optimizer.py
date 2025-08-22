@@ -24,7 +24,69 @@ def sharpe_ratio(returns, risk_free_rate=0.0, periods=252):
 import random
 import time
 
-from stable_baselines3.common.evaluation import evaluate_policy
+# 兼容降级：stable_baselines3 可能未安装，提供 evaluate_policy 的回退实现
+try:
+    # 优先使用 SB3 的官方评估函数
+    from stable_baselines3.common.evaluation import evaluate_policy as _sb3_evaluate_policy  # type: ignore
+    _SB3_AVAILABLE = True
+except Exception:
+    _SB3_AVAILABLE = False
+
+
+def evaluate_policy(model, env, n_eval_episodes: int = 5):
+    """通用评估函数
+    - 若环境安装了 stable_baselines3，则调用其官方 evaluate_policy
+    - 否则使用轻量级回退逻辑：按 episode 运行 env，基于 model.predict 或 make_decision 选择动作
+
+    返回 (mean_reward, std_reward)
+    """
+    if _SB3_AVAILABLE:  # 优先走 SB3，保持行为一致
+        return _sb3_evaluate_policy(model, env, n_eval_episodes=n_eval_episodes)
+
+    # 轻量级回退实现，避免引入重依赖，保证测试与基础功能可运行
+    totals = []
+    for _ in range(max(1, int(n_eval_episodes))):
+        try:
+            obs = env.reset()
+        except Exception:
+            obs = None
+        done = False
+        steps = 0
+        total = 0.0
+        max_steps = int(getattr(env, "max_steps", 100))
+        while not done and steps < max_steps:
+            # 选择动作：优先使用 model.predict，其次使用策略的 make_decision，最后使用默认动作 0
+            if hasattr(model, "predict"):
+                try:
+                    pred = model.predict(obs)
+                    action = pred[0] if isinstance(pred, tuple) else pred
+                except Exception:
+                    action = 0
+            elif hasattr(model, "make_decision"):
+                try:
+                    action = model.make_decision(obs)
+                except Exception:
+                    action = 0
+            else:
+                action = 0
+
+            step_out = env.step(action)
+            # 兼容 gym 与 gymnasium 两种返回格式
+            if isinstance(step_out, (list, tuple)) and len(step_out) == 4:
+                obs, reward, done, _ = step_out
+            elif isinstance(step_out, (list, tuple)) and len(step_out) == 5:
+                obs, reward, terminated, truncated, _ = step_out
+                done = bool(terminated or truncated)
+            else:
+                reward = 0.0
+                done = True
+            total += float(reward)
+            steps += 1
+        totals.append(total)
+
+    mean = float(np.mean(totals)) if totals else 0.0
+    std = float(np.std(totals)) if totals else 0.0
+    return mean, std
 
 # 配置日志
 from utils.log_config import get_logger

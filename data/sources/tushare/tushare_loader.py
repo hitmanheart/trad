@@ -31,12 +31,13 @@ class TushareLoader:
             time.sleep(self.call_interval - (now - self.last_call_ts))
         self.last_call_ts = time.time()
 
-    def load_daily(self, symbol: str, start_date: str, end_date: str) -> pd.DataFrame:
+    def load_daily(self, symbol: str, start_date: str, end_date: str, adjust: str = "qfq") -> pd.DataFrame:
         if not self.pro:
             return pd.DataFrame()
         ts_symbol = self._to_ts_symbol(symbol)
         self._wait_rate_limit()
-        df = self.pro.daily(ts_code=ts_symbol, start_date=start_date.replace("-", ""), end_date=end_date.replace("-", ""))
+        # Tushare pro.daily的adj参数映射：'qfq' -> 'qfq', 'hfq' -> 'hfq', None -> None
+        df = self.pro.daily(ts_code=ts_symbol, start_date=start_date.replace("-", ""), end_date=end_date.replace("-", ""), adj=adjust)
         df = TushareMapper.map_price(df)
         return StandardDataFormat.standardize_data(df, StandardDataFormat.get_stock_fields_mapping())
 

@@ -3,7 +3,7 @@ import unittest
 import pandas as pd
 
 from strategies.planner import Planner
-from strategies.risk_manager_strategy import RiskManager
+from strategies.risk.risk_manager import RiskManager
 
 
 class TestPlanner(unittest.TestCase):

@@ -17,7 +17,7 @@ from stable_baselines3.common.evaluation import evaluate_policy
 
 from data.data_cache import DataCache
 from data.data_loader import DataLoader
-from strategies.risk_manager_strategy import RiskManager
+from strategies.risk.risk_manager import RiskManager
 from utils.log_config import get_logger
 
 # 统一日志
@@ -155,7 +155,10 @@ class TradingEnv(gym.Env):
             # 计算当前投资组合价值
             portfolio_value = self.balance + self.shares_held * current_price
             # 检查仓位限制
-            max_position_size = self.risk_params.get("max_position_size", 0.15)  # 保守策略默认15%
+            # 优先使用风险参数；若未提供，则从 risk_manager.config 读取统一的 max_position_size（安全回退 0.1）
+            max_position_size = self.risk_params.get("max_position_size") if hasattr(self, "risk_params") else None
+            if max_position_size is None:
+                max_position_size = float(getattr(self.risk_manager, "config", {}).get("max_position_size", 0.1))
             base_position_size = 0.1  # 基础买入比例
 
             # 获取板块加成系数

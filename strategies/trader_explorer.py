@@ -7,7 +7,7 @@ from sklearn.preprocessing import StandardScaler
 
 from strategies.base_trader import BaseTrader
 from strategies.reinforcement_learning import RLAgent
-from strategies.risk_manager_strategy import RiskManager
+from strategies.risk.risk_manager import RiskManager
 from strategies.stock_selector import StockSelector
 from utils.logger import Logger
 

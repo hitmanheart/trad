@@ -1,18 +1,28 @@
-# 使用官方Python镜像作为基础，选择更轻量级的alpine版本
-FROM python:3.11-alpine
+# 使用官方Python镜像作为基础，选择兼容性更好的slim版本
+FROM python:3.11-slim
 
 # 设置工作目录
 WORKDIR /app
 
-# 安装系统依赖
-RUN apk update && apk add --no-cache \
+# 更新apt包列表并安装编译TA-Lib所需的依赖
+# gcc/g++ for c/c++ compiler, wget for downloading ta-lib, build-essential for basic build tools
+RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     g++ \
-    musl-dev \
-    linux-headers \
-    libressl-dev \
-    libffi-dev \
-    && rm -rf /var/cache/apk/*
+    wget \
+    build-essential \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# 下载并安装TA-Lib
+RUN wget http://prdownloads.sourceforge.net/ta-lib/ta-lib-0.4.0-src.tar.gz && \
+    tar -xzf ta-lib-0.4.0-src.tar.gz && \
+    cd ta-lib/ && \
+    ./configure --prefix=/usr && \
+    make && \
+    make install && \
+    cd .. && \
+    rm -r ta-lib ta-lib-0.4.0-src.tar.gz
 
 # 复制requirements.txt并安装Python依赖
 COPY requirements.txt .
@@ -31,7 +41,7 @@ RUN mkdir -p /app/logs
 
 # 添加健康检查
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
-    CMD python -c "import requests; response = requests.get('http://localhost:8000/health', timeout=5); exit(0 if response.status_code == 200 else 1)" || exit 1
+    CMD curl --fail http://localhost:8501/_stcore/health || exit 1
 
 # 暴露Streamlit默认端口
 EXPOSE 8501

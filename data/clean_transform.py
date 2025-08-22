@@ -7,6 +7,8 @@ import pandas as pd
 
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
+from data.standard_fields import StandardFieldsPool # 引入标准字段池
+
 # 配置日志
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -25,44 +27,100 @@ class DataCleaner:
         self.config = config or {}
         # 初始化标准化器
         self.scalers = {"standard": StandardScaler(), "minmax": MinMaxScaler()}
+        self.field_definitions = StandardFieldsPool.get_all_fields()
 
-    def handle_missing_values(
-        self, df: pd.DataFrame, method: str = "fill", fill_value: Union[float, str] = "mean"
-    ) -> pd.DataFrame:
+    def enforce_data_types(self, df: pd.DataFrame) -> pd.DataFrame:
         """
-        处理缺失值
+        根据 standard_fields.py 中的定义，强制转换DataFrame中各列的数据类型。
+        
+        :param df: 输入的DataFrame
+        :return: 经过类型转换后的DataFrame
+        """
+        df_typed = df.copy()
+        for col in df_typed.columns:
+            if col in self.field_definitions:
+                field_info = self.field_definitions[col]
+                target_dtype = field_info.dtype
+                
+                try:
+                    if target_dtype == 'float':
+                        df_typed[col] = pd.to_numeric(df_typed[col], errors='coerce')
+                    elif target_dtype == 'int':
+                        # 先转为float再转为Int64，可以处理NaN
+                        df_typed[col] = pd.to_numeric(df_typed[col], errors='coerce').astype('Int64')
+                    elif target_dtype == 'datetime':
+                        df_typed[col] = pd.to_datetime(df_typed[col], errors='coerce')
+                    elif target_dtype == 'string':
+                        df_typed[col] = df_typed[col].astype(str)
+                except Exception as e:
+                    logger.warning(f"Could not convert column {col} to {target_dtype}: {e}")
+        
+        logger.info("Data type enforcement completed.")
+        return df_typed
+
+    def handle_missing_values(self, df: pd.DataFrame, config: Dict) -> pd.DataFrame:
+        """
+        根据提供的配置处理缺失值。
+        支持按字段指定不同策略，例如均值、中位数、众数、常量填充或前后向填充。
+
         :param df: 输入DataFrame
-        :param method: 处理方法，'drop'删除缺失值，'fill'填充缺失值
-        :param fill_value: 填充值，'mean'、'median'或具体数值
+        :param config: 缺失值处理配置，应包含 default_strategy 和 per_field_strategy。
+                       例如：{'default_strategy': 'mean', 'per_field_strategy': {'some_field': 'median'}}
+                       或者：{'default_strategy': {'method': 'constant', 'value': 0}, 'per_field_strategy': ...}
         :return: 处理后的DataFrame
         """
         df_clean = df.copy()
+        default_strategy_config = config.get("default_strategy", "drop")
+        per_field_strategy = config.get("per_field_strategy", {})
 
-        if method == "drop":
+        # 全局策略：如果默认是drop，则直接执行并返回
+        if default_strategy_config == "drop":
             df_clean = df_clean.dropna()
-            logger.info(f"Dropped missing values, shape: {df_clean.shape}")
-        elif method == "fill":
-            # 对数值型列填充
-            numeric_cols = df_clean.select_dtypes(include=["number"]).columns
-            for col in numeric_cols:
-                if fill_value == "mean":
-                    value = df_clean[col].mean()
-                elif fill_value == "median":
-                    value = df_clean[col].median()
-                else:
-                    value = fill_value
-                df_clean[col] = df_clean[col].fillna(value)
-                logger.info(f"Filled missing values in {col} with {value}")
+            logger.info("Dropped all rows with missing values based on default strategy.")
+            return df_clean
 
-            # 对非数值型列填充
-            non_numeric_cols = df_clean.select_dtypes(exclude=["number"]).columns
-            for col in non_numeric_cols:
-                # 使用最频繁值填充
-                value = df_clean[col].mode().iloc[0] if not df_clean[col].mode().empty else ""
-                df_clean[col] = df_clean[col].fillna(value)
-                logger.info(f"Filled missing values in {col} with mode value: {value}")
-        else:
-            raise ValueError(f"Unsupported missing value handling method: {method}")
+        for col in df_clean.columns:
+            if df_clean[col].isnull().any():
+                # 优先使用字段特定策略，否则回退到默认策略
+                strategy_config = per_field_strategy.get(col, default_strategy_config)
+
+                # 解析策略配置
+                if isinstance(strategy_config, str):
+                    strategy = strategy_config
+                    params = {}
+                elif isinstance(strategy_config, dict):
+                    strategy = strategy_config.get("method")
+                    params = {k: v for k, v in strategy_config.items() if k != "method"}
+                else:
+                    logger.warning(f"Invalid strategy format for column {col}. Skipping.")
+                    continue
+
+                fill_value = None
+                if strategy == "mean":
+                    if pd.api.types.is_numeric_dtype(df_clean[col]):
+                        fill_value = df_clean[col].mean()
+                elif strategy == "median":
+                    if pd.api.types.is_numeric_dtype(df_clean[col]):
+                        fill_value = df_clean[col].median()
+                elif strategy == "mode":
+                    if not df_clean[col].mode().empty:
+                        fill_value = df_clean[col].mode().iloc[0]
+                elif strategy == "ffill":
+                    df_clean[col] = df_clean[col].ffill()
+                elif strategy == "bfill":
+                    df_clean[col] = df_clean[col].bfill()
+                elif strategy == "constant":
+                    fill_value = params.get("value", 0)
+                else:
+                    logger.warning(f"Unsupported missing value strategy '{strategy}' for column {col}.")
+                    continue
+
+                if fill_value is not None:
+                    df_clean[col] = df_clean[col].fillna(fill_value)
+                    log_val = f"{fill_value:.4f}" if isinstance(fill_value, float) else fill_value
+                    logger.info(f"Filled missing values in '{col}' with {strategy} (value: {log_val}).")
+                elif strategy in ["ffill", "bfill"]:
+                    logger.info(f"Filled missing values in '{col}' with {strategy}.")
 
         return df_clean
 
@@ -218,27 +276,30 @@ class DataCleaner:
         :return: 清洗转换后的DataFrame
         """
         config = config or self.config
+        
+        # 1. 强制数据类型转换
+        df = self.enforce_data_types(df)
 
-        # 处理缺失值
+        # 2. 处理缺失值
         if "missing_values" in config:
             df = self.handle_missing_values(df, **config["missing_values"])
         else:
             # 默认填充缺失值
             df = self.handle_missing_values(df)
 
-        # 处理异常值
+        # 3. 处理异常值
         if "outliers" in config:
             df = self.handle_outliers(df, **config["outliers"])
 
-        # 创建技术指标
+        # 4. 创建技术指标
         if config.get("create_indicators"):
             df = self.create_technical_indicators(df)
 
-        # 标准化数据
+        # 5. 标准化数据
         if "normalization" in config:
             df = self.normalize_data(df, **config["normalization"])
 
-        # 确保最终无缺失值：技术指标和标准化可能引入NaN，进行前后向填充并在最后兜底
+        # 6. 确保最终无缺失值：技术指标和标准化可能引入NaN，进行前后向填充并在最后兜底
         if df.isna().any().any():
             df = df.ffill().bfill()
             # 对仍可能存在的开头/结尾NaN，用0兜底（测试用例期望无NaN）

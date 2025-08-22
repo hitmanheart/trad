@@ -226,7 +226,10 @@ class OpportunityTradingEnv:
         # 0: 持有, 1: 买入, 2: 卖出
         if action == 1 and self.shares_held == 0:  # 买入
             # 检查仓位限制
-            max_position_size = self.risk_params.get("max_position_size", 0.2)  # 默认20%
+            # 优先使用风险参数；若未提供，则从 risk_manager.config 读取统一的 max_position_size（安全回退 0.1）
+            max_position_size = self.risk_params.get("max_position_size") if hasattr(self, "risk_params") else None
+            if max_position_size is None:
+                max_position_size = float(getattr(self.risk_manager, "config", {}).get("max_position_size", 0.1))
 
             # 获取板块加成系数
             sector_boost = 1.0

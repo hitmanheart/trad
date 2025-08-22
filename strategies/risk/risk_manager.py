@@ -12,6 +12,7 @@ import numpy as np
 AUDIT_LOG_PATH = "logs/governance_audit.log"
 
 # 导入自定义异常和优化器
+from config.config_manager import ConfigManager
 from strategies.risk.exceptions import RiskException, handle_exception
 from strategies.risk.optimizer import RiskParameterOptimizer
 
@@ -22,21 +23,14 @@ class RiskManager:
     支持动态风险参数调整、多级风险评估等功能
     """
 
-    def __init__(self, config: Dict = None):
-        self.config = config or {
-            "max_position_size": 0.1,
-            "daily_loss_limit": 0.05,
-            "stop_loss_threshold": 0.03,
-            "take_profit_threshold": 0.06,
-            "liquidity_threshold": 10000,
-            "max_drawdown": 0.2,
-        }
+    def __init__(self):
+        self.config = ConfigManager().get_risk_config()
         self.logger = logging.getLogger("risk_manager")
         self.logger.info("初始化风险管理模块")
 
         # 尝试初始化优化器，如果失败则使用默认策略
         try:
-            self.optimizer = RiskParameterOptimizer(config)
+            self.optimizer = RiskParameterOptimizer(self.config)
         except Exception as e:
             self.logger.warning(f"优化器初始化失败，使用默认策略: {e!s}")
             self.optimizer = None

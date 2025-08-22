@@ -323,7 +323,7 @@ class PersonalQualityChecker:
             files_to_check = list(target_path.rglob('*.py'))
             # 排除虚拟环境和缓存目录
             files_to_check = [f for f in files_to_check
-                            if not any(part.startswith('.') or part in ['venv', '__pycache__', 'node_modules']
+                            if not any(part.startswith('.') or part in ['__pycache__', 'node_modules']
                                      for part in f.parts)]
 
         print(f"🔍 开始检查 {len(files_to_check)} 个 Python 文件...")

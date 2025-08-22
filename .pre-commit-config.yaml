@@ -37,7 +37,7 @@ repos:
     hooks:
       - id: mypy
         name: mypy
-        entry: python -X utf8 -m mypy
+        entry: docker compose exec app mypy
         language: system
         types: [python]
         require_serial: true
@@ -46,7 +46,7 @@ repos:
         exclude: "(tests/|examples/|ui/|docs/|tushare_api_docs/|tools/)"
       - id: pyright
         name: pyright
-        entry: pyright
+        entry: docker compose exec app pyright
         language: system
         types: [python]
         pass_filenames: false

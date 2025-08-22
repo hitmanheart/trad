@@ -71,17 +71,11 @@ class BacktestEngine:
         """确保所有组件已加载"""
         if self.risk_manager is None:
             try:
-                from strategies.risk.manager import RiskManager
-
+                from strategies.risk.risk_manager import RiskManager
                 self.risk_manager = RiskManager(self.config)
             except ImportError:
-                try:
-                    from strategies.risk_manager_strategy import RiskManager  # 兼容旧路径
-
-                    self.risk_manager = RiskManager()
-                except ImportError:
-                    self.risk_manager = None
-                    logger.warning("无法加载RiskManager，风险管理功能不可用")
+                self.risk_manager = None
+                logger.warning("无法加载RiskManager，风险管理功能不可用")
 
         if self.strategy_evaluator is None:
             try:

@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 # 导入RiskManager
-from strategies.risk_manager_strategy import RiskManager
+from strategies.risk.risk_manager import RiskManager
 
 
 class TestRiskManagerExpectedReturn(unittest.TestCase):

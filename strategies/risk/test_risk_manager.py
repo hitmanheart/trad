@@ -1,10 +1,11 @@
 import json
 import os
 import unittest
+from unittest.mock import patch
 
 from datetime import datetime
 
-from strategies.risk.manager import RiskManager
+from strategies.risk.risk_manager import RiskManager
 
 
 class TestRiskManagerNewFeatures(unittest.TestCase):
@@ -16,27 +17,25 @@ class TestRiskManagerNewFeatures(unittest.TestCase):
             "liquidity_threshold": 1000000,  # 流动性阈值保持为100万，与代码默认值一致
             "stop_loss_threshold": 0.05,
         }
-        # 创建风险管理器实例
-        self.risk_manager = RiskManager(config=self.config)
-        # 测试日志文件路径
+        
+        # Mock ConfigManager to control config values for tests
+        self.mock_get_config = patch('strategies.risk.risk_manager.ConfigManager.get_config').start()
+        self.mock_get_config.return_value = self.config
+
+        # Mock AUDIT_LOG_PATH to use a test-specific log file
         self.test_audit_log = "logs/test_governance_audit.log"
+        self.mock_audit_log_path = patch('strategies.risk.risk_manager.AUDIT_LOG_PATH', self.test_audit_log).start()
+
+        # 创建风险管理器实例
+        self.risk_manager = RiskManager()
+        
         # 确保测试日志文件不存在
         if os.path.exists(self.test_audit_log):
             os.remove(self.test_audit_log)
-        # 临时修改审计日志路径
-        from strategies.risk.manager import AUDIT_LOG_PATH as MANAGER_AUDIT_LOG_PATH
-
-        self.original_audit_log_path = MANAGER_AUDIT_LOG_PATH
-        # 修改模块级别的审计日志路径
-        import strategies.risk.manager
-
-        strategies.risk.manager.AUDIT_LOG_PATH = self.test_audit_log
 
     def tearDown(self):
-        # 恢复原始审计日志路径
-        import strategies.risk.manager
-
-        strategies.risk.manager.AUDIT_LOG_PATH = getattr(self, "original_audit_log_path", "logs/governance_audit.log")
+        # Stop all patches
+        patch.stopall()
         # 清理测试日志文件
         if os.path.exists(self.test_audit_log):
             os.remove(self.test_audit_log)

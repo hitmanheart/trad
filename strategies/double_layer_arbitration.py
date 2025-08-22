@@ -1,6 +1,7 @@
 import logging
 import os
 import sys
+import uuid
 
 from typing import Any, Dict, Optional, Tuple
 
@@ -14,8 +15,13 @@ if project_root not in sys.path:
 
 from strategies.planner import Planner
 from strategies.rebalance_policy import RebalancePolicy
-from strategies.risk_manager_strategy import RiskManager
-from strategies.strategy_evaluator_selector import StrategySelector
+from strategies.risk.risk_manager import RiskManager
+# from strategies.strategy_evaluator_selector import StrategySelector  # 避免运行时导入重依赖
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from strategies.strategy_evaluator_selector import StrategySelector
+else:
+    StrategySelector = Any  # 运行时降级，避免引入 stable_baselines3 等重依赖
 
 # 配置日志
 logger = logging.getLogger("DoubleLayerArbitration")
@@ -179,6 +185,33 @@ class DoubleLayerArbitrator:
             json.dump(self.arbitration_history, f, indent=2)
             logger.info(f"仲裁历史保存到 {file_path}")
 
+    def _cap_positions(self, signals: Dict[str, Dict[str, Any]], max_cap: float, tol: float = 1e-6) -> Dict[str, Any]:
+        """
+        对输入信号集按单票上限进行封顶，仅修改 target_position 字段。
+        - 若 target_position 非有限或为负数，则跳过（由 Guard 与 Gate 处理）。
+        - 仅当 tp > max_cap + tol 时才执行封顶，避免重复缩小与浮点误差反复处理。
+        返回：{"changed": bool, "count": int}
+        """
+        changed = False
+        count = 0
+        if not isinstance(signals, dict):
+            return {"changed": False, "count": 0}
+        for sym, sig in signals.items():
+            try:
+                tp = float(sig.get("target_position", 0.0))
+            except Exception:
+                # 无法解析为浮点，交由后续 Guard 处理
+                continue
+            # 非有限或负数，交由 Guard/Gate 处理，这里不做改动
+            if not np.isfinite(tp) or tp < 0.0:
+                continue
+            # 超过上限（考虑容差）才封顶
+            if tp > max_cap + tol:
+                sig["target_position"] = max_cap
+                changed = True
+                count += 1
+        return {"changed": changed, "count": count}
+
     def generate_trading_signals(self) -> Dict[str, Dict[str, Any]]:
         """
         生成交易信号，考虑当前持股和现金数量
@@ -213,27 +246,144 @@ class DoubleLayerArbitrator:
                     best_strategy, strategy_params, market_data, portfolio
                 )
 
+                # 入口 Guard 校验：记录原始信号是否存在非法 target_position（负值或非有限）
+                entry_guard_invalid = any(
+                    (not np.isfinite(float(sig.get("target_position", 0.0)))) or (float(sig.get("target_position", 0.0)) < 0.0)
+                    for sig in signals.values()
+                )
+
                 # 应用风险验证结果调整信号
                 if risk_validation["adjusted_params"]:
                     logger.info(f"应用调整后的策略参数: {risk_validation['adjusted_params']}")
                     for symbol, signal in signals.items():
-                        # 根据风险调整目标仓位
+                        # 根据风险调整目标仓位（这里只做缩放，不在此处封顶，交由统一封顶函数处理）
                         if "target_position" in signal:
                             signal["target_position"] *= risk_validation["adjusted_params"].get(
                                 "position_adjustment", 1.0
                             )
-                            # 确保目标仓位在合理范围内
-                            signal["target_position"] = max(
-                                0, min(signal["target_position"], 0.2)
-                            )  # 限制单票最大仓位为20%
+
+                # 统一来源的上限参数与容差
+                rm_conf = getattr(self.risk_manager, "config", {}) or {}
+                tol = 1e-6  # 统一容差：绝对误差<=1e-6 视为已达上限
+                fallback_used = False
+                try:
+                    max_cap = float(rm_conf.get("max_position_size", 0.1))
+                except Exception:
+                    max_cap = 0.1
+                    fallback_used = True
+                # 非法配置兜底
+                if (not np.isfinite(max_cap)) or (max_cap <= 0.0) or (max_cap > 1.0):
+                    max_cap = 0.1
+                    fallback_used = True
+
+                # 再平衡前：第一次封顶（双保险的第一道）
+                pre_cap = self._cap_positions(signals, max_cap=max_cap, tol=tol)
 
                 # 使用再平衡策略检查是否需要再平衡
                 rebalance_needed = self.rebalance_policy.check_rebalance_needed(portfolio, signals, market_data)
                 if rebalance_needed:
                     logger.info("投资组合需要再平衡")
-                    # 应用再平衡调整
+                    # 应用再平衡调整（仅影响 target_position）
                     signals = self.rebalance_policy.adjust_for_rebalance(portfolio, signals, market_data)
 
+                # 再平衡后：第二次封顶（可配置回滚开关，默认启用）
+                enable_post_cap = bool(rm_conf.get("enable_post_rebalance_cap", True))
+                post_cap = {"changed": False, "count": 0}
+                if enable_post_cap:
+                    post_cap = self._cap_positions(signals, max_cap=max_cap, tol=tol)
+
+                # ---- Gate 三态与治理审计（仅在信号级，且仅调整 target_position）----
+                try:
+                    trace_id = str(uuid.uuid4())
+                    gross_before = float(sum(max(0.0, float(sig.get("target_position", 0.0))) for sig in signals.values()))
+                    before_summary = {
+                        "symbols": len(signals),
+                        "gross_exposure": round(gross_before, 6),
+                        "max_target": round(max((float(sig.get("target_position", 0.0)) for sig in signals.values()), default=0.0), 6),
+                        "max_cap": max_cap,
+                    }
+                    cap_info = {
+                        "tol": tol,
+                        "max_cap": max_cap,
+                        "pre_cap_count": int(pre_cap.get("count", 0)),
+                        "post_cap_count": int(post_cap.get("count", 0)),
+                        "fallback_used": bool(fallback_used),
+                        "enable_post_rebalance_cap": bool(enable_post_cap),
+                    }
+                    # 审计：before
+                    try:
+                        self.risk_manager._log_governance_audit(
+                            audit_type="rebalance_signals",
+                            status="before",
+                            message="rebalance signals (before gate)",
+                            details={"stage": "rebalance_signals", "trace_id": trace_id, "summary": before_summary, "cap_info": cap_info},
+                        )
+                    except Exception:
+                        pass
+
+                    # Gate 决策：优先检查是否需要降级；仅在再平衡后的结果上操作
+                    decision = "PASS"
+                    adjusted = bool(post_cap.get("changed", False))
+
+                    # 组合层总体敞口收敛（保持原有行为）
+                    gross = float(sum(max(0.0, float(sig.get("target_position", 0.0))) for sig in signals.values()))
+                    if gross > 1.0 + 1e-9:
+                        scale = 1.0 / gross
+                        for sym, sig in signals.items():
+                            sig["target_position"] = max(0.0, float(sig.get("target_position", 0.0)) * scale)
+                        adjusted = True
+
+                    # 决策
+                    if adjusted:
+                        decision = "WARN"
+                    # 入口 Guard 触发：若原始信号存在非法值，直接 BLOCK
+                    if entry_guard_invalid:
+                        decision = "BLOCK"
+                        signals = {}
+                    # 异常兜底：若仍不合规或出现无效值，则 BLOCK
+                    if not signals or any(not np.isfinite(float(sig.get("target_position", 0.0))) or float(sig.get("target_position", 0.0)) < 0.0 for sig in signals.values()):
+                        decision = "BLOCK"
+                        signals = {}
+
+                    # 审计：gate_decision
+                    try:
+                        self.risk_manager._log_governance_audit(
+                            audit_type="gate_decision",
+                            status=decision,
+                            message="gate decision after signal-level rebalance",
+                            details={
+                                "stage": "rebalance_signals",
+                                "trace_id": trace_id,
+                                "reason": "scaled to cap/gross" if decision == "WARN" else "ok" if decision == "PASS" else "blocked-invalid",
+                            },
+                        )
+                    except Exception:
+                        pass
+
+                    # 审计：after（仅当非BLOCK时记录 after 摘要）
+                    if decision != "BLOCK":
+                        gross_after = float(sum(max(0.0, float(sig.get("target_position", 0.0))) for sig in signals.values()))
+                        after_summary = {
+                            "symbols": len(signals),
+                            "gross_exposure": round(gross_after, 6),
+                            "max_target": round(max((float(sig.get("target_position", 0.0)) for sig in signals.values()), default=0.0), 6),
+                            "max_cap": max_cap,
+                        }
+                        try:
+                            self.risk_manager._log_governance_audit(
+                                audit_type="rebalance_signals",
+                                status="after",
+                                message="rebalance signals (after gate)",
+                                details={"stage": "rebalance_signals", "trace_id": trace_id, "summary": after_summary, "cap_info": cap_info},
+                            )
+                        except Exception:
+                            pass
+                    else:
+                        # BLOCK：直接返回空信号
+                        return {}
+                except Exception:
+                    # Gate异常不阻断交易计划生成流程
+                    logger.exception("Gate 或审计流程出现异常，已忽略但建议检查实现与输入数据。")
                 # 确保生成的信号考虑当前持股和现金状况
                 for symbol, signal in signals.items():
                     # 计算目标持仓金额

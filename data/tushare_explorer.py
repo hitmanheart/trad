@@ -17,6 +17,9 @@ import concurrent.futures as futures
 
 from concurrent.futures import ThreadPoolExecutor
 
+from config.config_manager import ConfigManager
+from data.data_cache import DataCache
+
 # 全局请求计数器和锁
 request_counter = 0
 counter_lock = threading.Lock()
@@ -63,7 +66,6 @@ class TushareExplorer:
         custom_apis=None,
         discovery_mode=True,
         official_fields_path=None,
-        use_cache=True,
     ):
         """初始化Tushare探索器
         Args:
@@ -72,7 +74,6 @@ class TushareExplorer:
             custom_apis (list, optional): 自定义API接口列表，如果提供则使用该列表进行探索
             discovery_mode (bool): 是否启用自动发现模式，自动发现所有可用API接口
             official_fields_path (str, optional): 官方字段表CSV文件路径
-            use_cache (bool): 是否启用缓存机制
         """
         self.token = token
         self.output_dir = output_dir
@@ -83,8 +84,16 @@ class TushareExplorer:
         self.all_apis = []  # 存储所有发现的API接口
         self.official_fields_path = official_fields_path
         self.official_fields = {}  # 存储官方字段信息
-        self.use_cache = use_cache  # 缓存机制开关
-        logger.info(f"初始化Tushare探索器，自动发现模式: {self.discovery_mode}, 缓存机制: {self.use_cache}")
+        # 统一缓存
+        try:
+            cm = ConfigManager()
+            self.cache = DataCache(config=cm.get_config())
+            logger.info("DataCache初始化成功")
+        except Exception as e:
+            logger.error(f"DataCache初始化失败，将不使用缓存: {e}")
+            self.cache = None
+
+        logger.info(f"初始化Tushare探索器，自动发现模式: {self.discovery_mode}")
 
     def _initialize_api_list(self):
         """初始化API列表，包含预设的常见接口"""
@@ -443,55 +452,27 @@ class TushareExplorer:
         Returns:
             dict: API信息字典
         """
-        # 如果禁用缓存，直接探索API
-        if not self.use_cache:
+        # 如果缓存不可用，直接探索API
+        if not self.cache:
             return self.explore_api(api_name, **kwargs)
 
         # 尝试从缓存获取数据
-        cache_key = f"{api_name}_info"
-        cached_data = self._get_cached_data(cache_key)
+        # 使用业务缓存，并为探索结果设置一个合理的TTL（例如1天）
+        cache_key = f"tushare_explorer:{api_name}"
+        cached_data = self.cache.get_business_cache(cache_key, business_type='api_discovery')
         if cached_data:
+            logger.info(f"从缓存获取数据: {cache_key}")
             return cached_data
 
         # 缓存未命中，探索API
         api_info = self.explore_api(api_name, **kwargs)
 
         # 保存到缓存
-        self._save_to_cache(cache_key, api_info)
+        if api_info.get("success"):
+            self.cache.save_business_cache(cache_key, api_info, business_type='api_discovery', ttl_seconds=86400) # 缓存一天
+            logger.info(f"数据已保存到缓存: {cache_key}")
+
         return api_info
-
-    def _get_cached_data(self, cache_key):
-        """从缓存获取数据
-        Args:
-            cache_key (str): 缓存键
-        Returns:
-            dict or None: 缓存的数据，如果不存在返回None
-        """
-        cache_path = os.path.join(self.output_dir, "cache", f"{cache_key}.json")
-        if os.path.exists(cache_path):
-            try:
-                with open(cache_path, encoding="utf-8") as f:
-                    logger.info(f"从缓存获取数据: {cache_key}")
-                    return json.load(f)
-            except Exception as e:
-                logger.error(f"读取缓存失败: {e}")
-        return None
-
-    def _save_to_cache(self, cache_key, data):
-        """保存数据到缓存
-        Args:
-            cache_key (str): 缓存键
-            data (dict): 要缓存的数据
-        """
-        cache_dir = os.path.join(self.output_dir, "cache")
-        os.makedirs(cache_dir, exist_ok=True)
-        cache_path = os.path.join(cache_dir, f"{cache_key}.json")
-        try:
-            with open(cache_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-                logger.info(f"数据已保存到缓存: {cache_key}")
-        except Exception as e:
-            logger.error(f"保存缓存失败: {e}")
 
         # 保存所有API信息到JSON文件
         json_path = os.path.join(self.output_dir, f"tushare_free_api_info_{timestamp}.json")

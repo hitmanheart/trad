@@ -4,6 +4,12 @@ import logging
 import numpy as np
 import pandas as pd
 
+from data.clean_transform import DataCleaner
+from data.missing_value_handler import MissingValueHandler
+from data.outlier_detector import OutlierDetector
+from data.quality_report import DataQualityReport
+from data.alerting_manager import AlertingManager
+
 # DataCache will be imported lazily in __new__
 
 logger = logging.getLogger(__name__)
@@ -24,12 +30,24 @@ class DataProcessor:
                     from data.data_cache import DataCache
                     from config.config_manager import get_config
 
-                    # 使用统一配置初始化 DataCache
+                    # 使用统一配置初始化
                     unified_config = get_config()
                     cls._instance.cache = DataCache(config=unified_config)
-                except Exception:
+                    
+                    # 初始化数据质量工具
+                    dq_config = unified_config.get('data_quality', {})
+                    cls._instance.missing_value_handler = MissingValueHandler(dq_config.get('missing_values', {}))
+                    cls._instance.outlier_detector = OutlierDetector(dq_config.get('outliers', {}))
+                    cls._instance.duplicate_check_config = dq_config.get('duplicate_check', {})
+                    cls._instance.alerting_manager = AlertingManager(dq_config.get('alerting', {}))
+                    cls._instance.data_cleaner = DataCleaner(dq_config)
+
+                except Exception as e:
+                    logger.error(f"Failed to initialize DataProcessor components: {e}")
                     # 降级：没有缓存也不影响数据清洗功能
                     cls._instance.cache = None
+                    cls._instance.missing_value_handler = None
+                    cls._instance.data_cleaner = DataCleaner() # 使用默认配置
                 cls._lock = False
         return cls._instance
 
@@ -44,6 +62,10 @@ class DataProcessor:
         if df.empty:
             return df
 
+        # 创建数据质量报告
+        report = DataQualityReport(data_type, self.config.get('data_quality', {}).get('report', {}))
+        report.record_initial_state(df)
+
         # 数据质量验证检查
         self._validate_data_quality(df, data_type)
 
@@ -57,8 +79,37 @@ class DataProcessor:
             # 提取日期作为trade_date
             df["trade_date"] = df["trade_time"].dt.date
 
-        # 去除重复值
-        df = df.drop_duplicates()
+        # Based on the configuration, perform duplicate checks.
+        before_count = len(df)
+        if self.duplicate_check_config.get('enabled', False):
+            unique_keys = self.duplicate_check_config.get('by_data_type', {}).get(data_type, self.duplicate_check_config.get('default_unique_keys', []))
+            if unique_keys:
+                # Check if all keys are in the dataframe columns
+                if all(key in df.columns for key in unique_keys):
+                    df = df.drop_duplicates(subset=unique_keys, keep='first')
+                else:
+                    logger.warning(f"Not all unique keys {unique_keys} found in columns for data_type {data_type}. Skipping duplicate check.")
+            else:
+                 df = df.drop_duplicates()
+        else:
+            # Fallback to the old logic if not enabled
+            df = df.drop_duplicates()
+        after_count = len(df)
+        report.record_duplicates(before_count, after_count)
+
+        # 使用 DataCleaner 进行类型转换和标准化
+        if self.data_cleaner:
+            df = self.data_cleaner.enforce_data_types(df)
+
+        # 使用 MissingValueHandler 处理缺失值
+        if self.missing_value_handler:
+            df, missing_info = self.missing_value_handler.handle(df)
+            report.record_missing_values(missing_info)
+
+        # 使用 OutlierDetector 处理异常值
+        if self.outlier_detector:
+            df, outlier_info = self.outlier_detector.handle(df)
+            report.record_outliers(outlier_info)
 
         # 根据数据类型进行特定清洗
         if data_type == "daily":
@@ -113,6 +164,18 @@ class DataProcessor:
             for col in numeric_cols:
                 if col in df.columns:
                     df[col] = pd.to_numeric(df[col], errors="coerce")
+
+        # 记录最终状态并保存报告
+        report.record_final_state(df)
+        report.save()
+
+        # 将报告写入数据库
+        if self.cache:
+            self.cache.save_quality_report(report)
+
+        # 检查告警
+        if self.alerting_manager:
+            self.alerting_manager.check_alerts(report)
 
         return df
 

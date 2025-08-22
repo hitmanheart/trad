@@ -88,21 +88,21 @@ ignore_missing_imports = true
 # Keep pytest configuration in pytest.ini to avoid conflicts
 
 [tool.bandit]
-exclude_dirs = ["tests", "test_*.py", ".venv", "venv"]
+exclude_dirs = ["tests", "test_*.py"]
 skips = ["B101", "B601"]  # Allow assert statements and shell=True in specific contexts
 
 [tool.coverage.run]
 source = ["."]
-omit = [
+omitomit = [
     "tests/*",
     "**/test_*.py",
-    ".venv/*",
     "setup.py",
     "conftest.py",
     "ui/*",
     "docs/*",
     "examples/*",
     "tushare_api_docs/*",
+]
 ]
 
 [tool.coverage.report]

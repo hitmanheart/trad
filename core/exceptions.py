@@ -38,6 +38,36 @@ class StrategyException(TradingSystemException):
         super().__init__(message, error_code, details)
 
 
+class TraderError(StrategyException):
+    """交易员相关错误的基类"""
+    pass
+
+
+class DataValidationError(TraderError):
+    """当输入数据验证失败时引发"""
+    pass
+
+
+class TraderStatusError(TraderError):
+    """当交易员状态转换无效时引发"""
+    pass
+
+
+class TraderConfigError(TraderError):
+    """当交易员配置无效时引发"""
+    pass
+
+
+class TraderInitializationError(TraderError):
+    """当交易员初始化失败时引发"""
+    pass
+
+
+class DecisionLogicError(TraderError):
+    """当交易决策逻辑失败时引发"""
+    pass
+
+
 class BacktestException(TradingSystemException):
     """回测相关异常"""
 

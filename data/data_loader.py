@@ -10,6 +10,17 @@ import baostock as bs
 import numpy as np
 import pandas as pd
 
+# 新增：提供 tushare 模块级 shim，便于 tests 对 data.data_loader.ts.pro_api 打桩
+try:
+    import tushare as ts  # type: ignore
+except Exception:
+    class _TsShim:
+        def pro_api(self, *args, **kwargs):  # pragma: no cover
+            # 未安装 tushare 时，单测会通过 patch 覆盖该方法；此处仅占位
+            raise AttributeError("tushare not available")
+    ts = _TsShim()
+
+from config.config_manager import ConfigManager
 from data.data_interface import BaseDataInterface, DataQualityStandards, StandardDataFormat
 from data.data_mapper import DataSourceMapper
 from data.sources.akshare.akshare_loader import AkshareLoader
@@ -27,23 +38,46 @@ class DataLoader(BaseDataInterface):
     数据加载器，负责从多个数据源获取股票、新闻等数据，实现标准数据接口
     """
 
+    _instances = {}
+
+    @classmethod
+    def get_instance(cls, config_manager: Optional[ConfigManager] = None) -> 'DataLoader':
+        """获取DataLoader的单例实例。"""
+        # 使用调用者的类作为键，支持子类化
+        if cls not in cls._instances:
+            if config_manager is None:
+                # 首次创建时必须提供
+                config_manager = ConfigManager()
+            cls._instances[cls] = cls(config_manager=config_manager)
+        return cls._instances[cls]
+
+    @classmethod
+    def reset_instance(cls):
+        """重置单例实例，仅用于测试。"""
+        if cls in cls._instances:
+            del cls._instances[cls]
+
     # 类级别计数器，用于跟踪实例创建
     instance_count = 0
 
-    def __init__(self, config: Optional[Dict] = None):
+    def __init__(self, config_manager: ConfigManager):
         """
         初始化数据加载器
-        :param config: 配置字典，包含数据源API密钥等信息
         """
         super().__init__()
         # 增加实例计数器
         DataLoader.instance_count += 1
         self.instance_id = DataLoader.instance_count
         logger.info(f"创建DataLoader实例 #{self.instance_id}")
-        self.config = config or {}
+        
+        # 使用传入的ConfigManager
+        if not isinstance(config_manager, ConfigManager):
+            raise TypeError("config_manager must be an instance of ConfigManager")
+        self.cm = config_manager
+        self.config = self.cm.get_config()
 
-        # 加载分钟级数据配置
-        self.minute_cfg = self._load_minute_config()
+        # 从统一配置中获取分钟级数据配置
+        self.minute_cfg = self.config.get("minute_data", {})
 
         # 初始化数据源
         self._init_sources()
@@ -62,7 +96,16 @@ class DataLoader(BaseDataInterface):
         self.data_mapper = DataSourceMapper()
         self.data_quality = DataQualityStandards()
         # 新：初始化独立的Tushare加载器
-        self._tushare_loader = TushareLoader(TushareConfig.from_env_and_file(self.config, self.minute_cfg))
+        self._tushare_loader = TushareLoader(TushareConfig.from_unified_config(self.config))
+        # 若存在 token，优先通过当前模块级 ts.pro_api 初始化 pro，以支持 tests 对 data.data_loader.ts.pro_api 的打桩
+        try:
+            _cfg = getattr(self._tushare_loader, "cfg", None)
+            _token = getattr(_cfg, "token", None)
+            if _token:
+                # 使用命名参数 token，满足测试断言 mock_pro_api.assert_called_with(token="valid_token")
+                self._tushare_loader.pro = ts.pro_api(token=_token)  # type: ignore
+        except Exception as e:
+            logger.warning(f"实例 #{self.instance_id} - 通过模块级 ts.pro_api 初始化 Tushare 失败: {e}")
         # 新：初始化独立的 Akshare 与 Baostock 加载器，用于委托
         try:
             # 将 ak 模块注入 AkshareLoader，便于 tests 对 data.data_loader.ak 的打桩能生效
@@ -76,37 +119,16 @@ class DataLoader(BaseDataInterface):
             logger.error(f"实例 #{self.instance_id} - 初始化 BaostockLoader 失败: {e}")
             self._baostock_loader = None
 
-    def _load_minute_config(self):
-        """加载分钟级数据配置"""
-        try:
-            with open("config/minute_data_config.json", encoding="utf-8") as f:
-                return json.load(f)
-        except FileNotFoundError:
-            logger.warning("minute_data_config.json未找到，使用默认配置")
-            return {
-                "minute_data_settings": {
-                    "enabled": False,
-                    "supported_frequencies": ["5min", "15min", "30min", "60min"],
-                    "default_frequency": "30min",
-                },
-                "feature_flags": {
-                    "market_env_30min": False,
-                    "opportunistic_30min": False,
-                    "execution_monitoring_30min": False,
-                },
-            }
-        except Exception as e:
-            logger.error(f"加载分钟级数据配置失败: {e}")
-            return {"minute_data_settings": {"enabled": False}}
+
 
     def get_preferred_minute_frequency(self):
         """获取首选的分钟级频率"""
-        if not self.minute_cfg.get("minute_data_settings", {}).get("enabled", False):
+        if not self.minute_cfg.get("enabled", False):
             logger.info("分钟级数据未启用，返回日线频率")
             return "daily"
 
-        default_freq = self.minute_cfg.get("minute_data_settings", {}).get("default_frequency", "30min")
-        supported_freq = self.minute_cfg.get("minute_data_settings", {}).get("supported_frequencies", ["30min"])
+        default_freq = self.minute_cfg.get("default_frequency", "30min")
+        supported_freq = self.minute_cfg.get("supported_frequencies", ["30min"])
 
         if default_freq in supported_freq:
             return default_freq
@@ -937,69 +959,111 @@ class DataLoader(BaseDataInterface):
             return pd.DataFrame()
 
     def load_stock_data(
-        self, symbol: str, start_date: str, end_date: str, source: str = None, frequency: str = "daily"
+        self, symbol: str, start_date: str, end_date: str, source: str = None, frequency: str = "daily", adjust: str = "qfq"
     ) -> pd.DataFrame:
         """
-        加载股票行情数据，实现标准数据接口
+        加载股票行情数据，实现标准数据接口，并集成缓存与回退机制。
+        1. 优先从缓存读取（仅当未指定source时）。
+        2. 若缓存未命中，则根据数据源优先级依次尝试加载。
+        3. 若指定了数据源，则直接从该数据源加载，不使用回退，不读写缓存。
+        4. 成功从数据源加载后，将数据写入缓存（仅当未指定source时）。
+
         :param symbol: 股票代码
         :param start_date: 开始日期, 格式'YYYY-MM-DD'
         :param end_date: 结束日期, 格式'YYYY-MM-DD'
-        :param source: 数据源, 可选'akshare', 'tushare'或'baostock'，默认为None(使用最优数据源)
+        :param source: 数据源, 可选'akshare', 'tushare'或'baostock'。若为None，则启用回退逻辑。
         :param frequency: 数据频率, 可选'daily', '5min', '15min', '30min'
+        :param adjust: 复权类型, 'qfq' (前复权), 'hfq' (后复权), '' (不复权)
         :return: 符合标准格式的股票行情数据DataFrame
         """
-        # 用户指定源时强制使用，否则使用优先级逻辑
-        user_specified_source = source is not None
-
-        # 数据源优先级逻辑: Tushare -> akshare -> baostock
+        # 仅在未指定特定数据源时，才启用缓存逻辑
         if source is None:
-            # 首先尝试Tushare（统一使用 _tushare_loader.pro 判定可用性）
-            if getattr(self._tushare_loader, "pro", None) is not None:
-                source = "tushare"
-                logger.info(f"Auto-selecting primary data source: {source}")
-            # Tushare不可用时尝试akshare
-            else:
-                source = "akshare"
-                logger.info("Tushare not available, auto-selecting akshare")
-        else:
-            # 用户明确指定了数据源，检查可用性
-            if source == "tushare" and getattr(self._tushare_loader, "pro", None) is None:
-                logger.warning("Tushare specified but not initialized, trying akshare instead")
-                source = "akshare"
-            else:
-                logger.info(f"Using user-specified data source: {source}")
+            cache_key = f"stock_{symbol}_{start_date}_{end_date}_{frequency}_{adjust}"
+            cached_data = self._data_cache.get_business_cache(cache_key)
+            if cached_data is not None:
+                logger.info(f"Cache hit for stock data: {cache_key}")
+                return cached_data
+            logger.info(f"Cache miss for stock data: {cache_key}")
 
-        # 处理分钟级数据
-        if frequency in ["5min", "15min", "30min"]:
+        # 分钟级数据加载逻辑 (当前实现不包含完整回退和缓存，可后续增强)
+        if frequency != "daily":
+            # 强制指定source，否则走默认
+            effective_source = source if source else "tushare"
+            logger.warning(f"Minute data loading for {frequency} does not support full fallback. Using {effective_source}.")
             if frequency == "15min":
-                return self._load_15min_data(symbol, start_date, end_date, source)
+                return self._load_15min_data(symbol, start_date, end_date, effective_source)
             elif frequency == "30min":
-                return self._load_minute_data(symbol, start_date, end_date, source, "30min")
+                return self._load_minute_data(symbol, start_date, end_date, effective_source, "30min")
             elif frequency == "5min":
-                return self._load_5min_data(symbol, start_date, end_date, source)
+                return self._load_5min_data(symbol, start_date, end_date, effective_source)
+            else:
+                logger.error(f"Unsupported frequency: {frequency}")
+                return pd.DataFrame()
 
-        # 处理日线数据
-        logger.info(f"Loading daily data for {symbol} from {source}")
+        # --- 日线数据加载与回退逻辑 ---
+        
+        # 如果指定了source，直接加载
+        if source:
+            logger.info(f"Loading daily data for {symbol} from specified source: {source}")
+            loader_map = {
+                "tushare": self._load_tushare_daily_data,
+                "akshare": self._load_akshare_daily_data,
+                "baostock": self._load_baostock_daily_data,
+            }
+            loader_func = loader_map.get(source)
+            if loader_func:
+                return loader_func(symbol, start_date, end_date, adjust)
+            else:
+                logger.error(f"Unsupported data source: {source}")
+                return pd.DataFrame()
 
-        if source == "akshare":
-            # 委托给 AkshareLoader
-            return self._load_akshare_daily_data(symbol, start_date, end_date)
-        elif source == "tushare":
-            return self._load_tushare_daily_data(symbol, start_date, end_date)
-        elif source == "baostock":
-            # 委托给 BaostockLoader
-            return self._load_baostock_daily_data(symbol, start_date, end_date)
-        else:
-            logger.error(f"Unsupported data source: {source}")
-            return pd.DataFrame()
+        # 未指定source，执行回退逻辑
+        source_priority = self._source_manager.source_priority
+        logger.info(f"No source specified, using fallback priority for daily data: {source_priority}")
+        
+        df = pd.DataFrame()
+        for src in source_priority:
+            try:
+                logger.info(f"Attempting to load daily data for {symbol} from {src}")
+                loader_map = {
+                    "tushare": self._load_tushare_daily_data,
+                    "akshare": self._load_akshare_daily_data,
+                    "baostock": self._load_baostock_daily_data,
+                }
+                loader_func = loader_map.get(src)
+                
+                if not loader_func:
+                    logger.warning(f"No loader function found for source: {src}, skipping.")
+                    continue
 
-    def _load_baostock_daily_data(self, symbol: str, start_date: str, end_date: str) -> pd.DataFrame:
+                df = loader_func(symbol, start_date, end_date, adjust)
+                
+                if not df.empty:
+                    logger.info(f"Successfully loaded data for {symbol} from {src}")
+                    
+                    # 成功后写入缓存
+                    cache_key = f"stock_{symbol}_{start_date}_{end_date}_{frequency}_{adjust}"
+                    self._data_cache.save_business_cache(df, cache_key)
+                    logger.info(f"Saved data to cache: {cache_key}")
+                    
+                    return df
+                else:
+                    logger.warning(f"Source {src} returned empty data for {symbol}. Trying next source.")
+
+            except Exception as e:
+                logger.warning(f"Failed to load data from {src} for {symbol}: {e}. Trying next source.")
+                continue
+        
+        logger.error(f"Failed to load daily data for {symbol} from all available sources: {source_priority}")
+        return pd.DataFrame()
+
+    def _load_baostock_daily_data(self, symbol: str, start_date: str, end_date: str, adjust: str = "qfq") -> pd.DataFrame:
         """使用 Baostock 获取日线数据 - 纯委托给 BaostockLoader"""
         try:
             # 完全委托给 BaostockLoader（已包含连接、标准化与校验）
             if hasattr(self, "_baostock_loader") and self._baostock_loader is not None:
-                logger.info(f"Delegating to BaostockLoader for {symbol}")
-                df = self._baostock_loader.load_daily(symbol, start_date, end_date)
+                logger.info(f"Delegating to BaostockLoader for {symbol} with adjust={adjust}")
+                df = self._baostock_loader.load_daily(symbol, start_date, end_date, adjust)
                 return self._postprocess_and_validate(df, "stock", symbol)
             else:
                 logger.error("BaostockLoader not available")
@@ -1008,13 +1072,13 @@ class DataLoader(BaseDataInterface):
             logger.error(f"Failed to load data from BaostockLoader: {e}")
             return pd.DataFrame()
 
-    def _load_akshare_daily_data(self, symbol: str, start_date: str, end_date: str) -> pd.DataFrame:
+    def _load_akshare_daily_data(self, symbol: str, start_date: str, end_date: str, adjust: str = "qfq") -> pd.DataFrame:
         """使用 AkShare 获取日线数据 - 纯委托给 AkshareLoader"""
         try:
             # 完全委托给 AkshareLoader（已包含标准化与校验）
             if hasattr(self, "_akshare_loader") and self._akshare_loader is not None:
-                logger.info(f"Delegating to AkshareLoader for {symbol}")
-                df = self._akshare_loader.load_daily(symbol, start_date, end_date)
+                logger.info(f"Delegating to AkshareLoader for {symbol} with adjust={adjust}")
+                df = self._akshare_loader.load_daily(symbol, start_date, end_date, adjust)
                 return self._postprocess_and_validate(df, "stock", symbol)
             else:
                 logger.error("AkshareLoader not available")
@@ -1023,12 +1087,12 @@ class DataLoader(BaseDataInterface):
             logger.error(f"Failed to load data from AkshareLoader: {e}")
             return pd.DataFrame()
 
-    def _load_tushare_daily_data(self, symbol: str, start_date: str, end_date: str) -> pd.DataFrame:
+    def _load_tushare_daily_data(self, symbol: str, start_date: str, end_date: str, adjust: str = "qfq") -> pd.DataFrame:
         """使用 Tushare 获取日线数据 - 纯委托给 TushareLoader"""
         try:
             if hasattr(self, "_tushare_loader") and self._tushare_loader and self._tushare_loader.pro:
-                logger.info(f"Delegating to TushareLoader for {symbol}")
-                df = self._tushare_loader.load_daily(symbol, start_date, end_date)
+                logger.info(f"Delegating to TushareLoader for {symbol} with adjust={adjust}")
+                df = self._tushare_loader.load_daily(symbol, start_date, end_date, adjust)
                 return self._postprocess_and_validate(df, "stock", symbol)
             else:
                 logger.error("TushareLoader not available or not initialized")

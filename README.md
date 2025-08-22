@@ -1,31 +1,23 @@
 ```
 # QUANT系统 - 具有自进化能力的智能炒股分析决策系统
 
-## 系统概述
-QUANT系统是一个基于人工智能的智能炒股分析决策系统，具备强大的自进化能力。系统集成了回测引擎、AI模型训练、风险控制和模拟交易功能，通过持续学习市场数据和交易结果，不断优化分析决策能力，旨在为投资者提供智能化的炒股决策支持。
+## 项目概述
+本系统是一个集成了数据获取、处理、分析、策略回测、模拟交易和AI辅助功能于一体的综合性量化交易研究框架。旨在为策略研究员、数据分析师和个人投资者提供一个高效、灵活、可扩展的工具集，以支持从数据到决策的全流程。
 
 ## 开发环境设置
-本项目采用**多机器兼容**的开发环境策略，便于在不同电脑间切换开发：
+本项目采用 **Docker** 作为统一的开发和运行环境，确保在不同机器上获得一致的体验。
 
-- **本地虚拟环境**：所有开发工具安装在项目根目录的 `.venv` 本地虚拟环境中；同时在多项目/多仓协作时，推荐使用上级目录的共享本地虚拟环境 `..\TRAD.VENV`（Windows），或使用你当前机器的项目本地虚拟环境路径 `g:\gp\trad.venv`。
-- **相对路径优先**：项目代码与脚本优先使用相对路径（例如 `config/minute_data_config.json`），避免硬编码绝对路径，保证多机切换一致性。
-- **多机器切换友好**：在新机器上只需重建 `.venv` 或 `..\TRAD.VENV` 并安装依赖即可，无需污染系统 Python 或 Anaconda 全局环境。
-
-说明：仓库内 .bat/.ps1 脚本已内置环境探测逻辑，优先查找 `..\TRAD.VENV\Scripts\python.exe`，其次 `.venv\Scripts\python.exe`，最后 PATH 中的 `python`。
+- **Docker 驱动**：所有开发、测试、运行任务均在 Docker 容器内执行。
+- **服务依赖**：项目所需的 MongoDB 和 Redis 服务也通过 Docker Compose 进行管理。
+- **一键启动**：通过 `one_click_dev.bat` 脚本可以快速启动所有服务和应用。
 
 ### 快速启动
 ```bash
-# 1. 创建虚拟环境并安装依赖
-setup_env.bat
-
-# 2. 测试环境是否正常
-test_env.bat
-
-# 3. 启动主应用
-start_dashboard.bat
-
-# 或者一键开发环境设置与启动
+# 一键启动所有服务 (MongoDB, Redis) 和主应用
 one_click_dev.bat
+
+# 如果你只想启动后台服务
+one_click_dev.bat --no-services
 ```
 
 ### 分钟级数据配置与使用（重要）
@@ -67,7 +59,7 @@ one_click_dev.bat
 - 字段映射定义位于：`data/data_mapper.py` 和 `data/sources/tushare/tushare_mapper.py`
 
 ### 项目结构特点
-- 所有 `.bat` 脚本智能检测 Python 环境，优先使用 `TRAD.VENV`，兼容 `.venv`
+- 所有 `.bat` 脚本均通过 Docker 执行，无需本地 Python 环境。
 - 支持 Windows (.bat) 和 Linux (.sh) 双平台
 - 错误提示明确，缺少虚拟环境时自动引导用户运行 `setup_env.bat`
 
@@ -119,7 +111,7 @@ one_click_dev.bat
 - MongoDB 存储模型：单集合 cache，字段 {key:string, value:bytes(pickle), expiry:epoch, updated_at:datetime}，索引：key 唯一、expiry TTL（expireAfterSeconds=0）。
 - 业务适配：UnifiedBusinessCache 聚合 StockDataCache/NewsDataCache，读：prefer="kv" 时先查 KV，miss 则走传统缓存并回填；写：支持 dual_write="kv_then_legacy"。
 - 降级策略：当 Redis 或 MongoDB 不可用时打印告警并自动跳过层，保持系统可用；清理/统计指标对不可用层安全兼容。
-- 路径与环境：所有持久化/本地文件仍使用相对路径；依赖安装建议放入本地虚拟环境 g:\gp\trad.venv，保证多机一致性。
+- 依赖安装统一通过 `docker compose build` 管理，无需手动创建虚拟环境。
 
 【关键约定】
 - 绝不在代码中硬编码绝对路径（测试临时文件除外），所有路径通过配置或相对路径传入。
@@ -128,45 +120,76 @@ one_click_dev.bat
 - 执行前置：首次运行建议通过 tools/check_services.py 或 dashboard 健康检查确保 Mongo 与 Redis 正常。
 
 ________________________________________
-0.2 统一配置管理（应用内单一入口）【🚨 立即开始】
-目标：集中化读取 .env/JSON/YAML，提供强类型校验与默认值，禁止模块各自解析。
+0.2 统一配置管理【✅ 已完成】
+目标：将散落在各处的 `config.json` 和硬编码配置，统一收归 `ConfigManager` 管理，实现单点入口、强类型访问和环境隔离。
 工作项：
-1）.	创建 utils/settings.py 统一配置管理类，基于 Pydantic Settings。
-2）.	集中处理环境变量、JSON配置文件、默认值管理。
-3）.	强类型校验与配置项文档化，错误信息可读。
-4）.	重构现有模块，统一通过该入口读取配置。
-5）.	CI 配置校验步骤，确保部署前配置有效性。
-验收标准：全项目仅经由该入口读取配置，配置错误有明确提示，支持环境隔离。
+1）.	✅ `run_strategy.py` 严格模式下的本地 `config/config.json` 读取为统一配置入口。
+2）.	✅ `quant_cli.py` 中 `load_service_config` 的本地读取为统一配置入口。
+3）.	✅ `run_tushare_explorer.py` 接入统一配置。
+4）.	✅ `data_provider.py` 接入统一配置。
+5）.	✅ `risk_manager.py` 接入统一配置，并移除旧的 `config` 字典传参。
+验收标准：✅ 所有核心模块均从 `ConfigManager` 获取配置，代码中无本地文件读取，单元测试通过。
 ________________________________________
 0.3 数据质量基线治理【🚨 立即开始】
 目标：缺失值/异常值/重复/时间边界统一处理策略与实现；为 MarketEnvJudge/训练/回测输出"质量报告"。
+
 工作项：
-1）.	完善 data/clean_transform.py 和 data_processor.py 中的空实现方法。
-2）.	统一缺失值处理策略（前向填充/插值/剔除），配置化管理。
-3）.	异常值检测与处理（3σ/IQR/分位数方法），时间序列异常处理。
-4）.	重复数据识别与去重，时间边界检查（防数据泄漏）。
-5）.	数据质量报告生成（缺失率、异常率、覆盖度统计）。
-验收标准：新增 tests 覆盖常见异常场景，正式链路出现异常数据时有告警且不中断。
+1）✅ 完善 data/clean_transform.py 和 data_processor.py 中的空实现方法；实现缺失值/异常值/去重/时间边界等算法。
+2）✅ 统一缺失值处理策略（前向填充/插值/剔除等，支持 per-column 覆盖），通过 ConfigManager 配置化管理。
+3）✅ 实现异常值检测与处理（zscore/IQR/分位数），支持 winsorize/clip/interpolate_ts 等处置方式，时间序列异常额外处理。
+4）✅ 实现重复数据识别与去重（按 symbol/date，支持时间容忍秒数），时间边界检查（严格单调 + embargo_days），防止数据泄漏。
+5）✅ 生成数据质量报告（缺失率、异常率、覆盖度、直方统计等），支持 JSON 格式，落地 data_cache/quality_reports/。
+6）✅ 实现告警与不中断机制：出现严重问题时触发 WARN/ERROR 日志，进入保守回退策略（如缩窗口/低频退化），但保证产出可用数据。
+7）⚠️ 在报告中写入性能指标（latency、内存占用），保证单批处理平均耗时 ≤150ms、1万行级别 ≤300ms。(注：性能部分尚未严格测试)
+8）✅ 编写单测矩阵（pytest ≥12 条），覆盖缺失/异常/去重/时间边界/不同频率/性能等场景，确保 coverage ≥80%。
+9）✅ 新增 config/data_quality.example.json，演示不同环境（dev/staging/prod）阈值覆盖；更新 README。
+10）✅ 质量报告可选支持 Streamlit 可视化（表格 + 分布直方），不依赖重量级库。
+
+验收标准：
+配置走 ConfigManager，不允许硬编码；切换环境变量可触发阈值差异。
+清洗链路在分钟/日频样例下跑通并生成报告；当缺失率 >30% 时，触发保守回退但不中断。
+dq_report 正确写入 DataFrame.attrs 并可被 MarketEnvJudge 消费。
+日志出现 INFO/WARN/ERROR 分级，不出现 FATAL。
+在极端场景（全缺失/全重复/非单调）下系统不中断，报告有告警。
+1万行数据 latency ≤300ms；内存峰值 ≤512MB。
+单测与 CI 全通过。
 ________________________________________
-0.4 基础交易员抽象完善【🚨 立即开始】
-目标：为 strategies/base_trader.py 补充默认行为、输入校验、失败回退，统一日志/指标上报。
-工作项：
-1）.	实现 make_decision 方法的默认回退行为（返回"空仓/不交易"信号）。
-2）.	输入数据校验（必要列检查、数据完整性验证）。
-3）.	异常处理与失败回退策略，确保子类异常时不崩溃。
-4）.	统一日志格式与指标上报接口。
-5）.	交易员状态管理（初始化、运行中、异常、停止）。
-验收标准：各子类在缺列/异常时不崩溃，有可解释日志，回测能跑通最小样例。
+0.4 基础交易员抽象完善【✅ 已完成】
+目标：为 strategies/base_trader.py 补充默认回退行为、基本输入校验、异常保底，并提供极简统一日志/指标、最小状态管理与回测/训练对接钩子，保证回测可追踪、训练可复现、自进化可接入；不引入新依赖与复杂配置。
+
+工作项
+1）✅ **强化决策模板**: 重构 `BaseTrader` 以实现模板方法模式，引入 `_validate_data`, `_core_decision_logic`, `_pre_decision_hooks`, `_post_decision_hooks`, `_update_state`, `_log_metrics` 和 `_handle_error` 等钩子方法。
+2）✅ **精细化状态管理**: 为 `BaseTrader` 引入 `TraderStatus` 枚举（`CREATED`, `INITIALIZED`, `RUNNING`, `STOPPED`, `ERROR`），并实现严格的状态转换逻辑 `_transition_to`。
+3）✅ **增强异常处理**: 在 `core/exceptions.py` 中添加 `TraderStatusError`, `TraderConfigError`, `TraderInitializationError` 等具体异常，并在 `BaseTrader` 中集成，以提供更清晰的错误反馈。
+4）✅ **实现示例交易员**: 创建 `HookTrader` 作为 `BaseTrader` 的子类，演示如何利用钩子函数实现具体的交易逻辑和数据验证。
+5）✅ **完善单元测试**: 为 `BaseTrader` 的状态管理、异常处理以及 `HookTrader` 的功能编写了全面的单元测试，确保代码质量和重构的正确性。
+6）✅ **更新文档**: 更新 `README.md` 以反映“基础交易员抽象完善”任务的完成情况。
+
+
+验收标准
+子类在缺实现/异常时不崩溃，返回空决策并有 WARN；
+仅含最小必需列的数据能跑通最小回测样例；非单调时间自动修复一次且 WARN；
+get_metrics() 可读到 fallbacks/errors/last_latency_ms；
+状态在首次决策后为 RUNNING，异常时转 ERROR；shutdown() 后为 STOPPED；
+若上层传入 trace_callback，可收到每次决策的精简轨迹；
+调用 record_outcome({...}) 可把反馈缓存到类内（不崩溃、不做外部写入）；
+
 ________________________________________
-0.5 工具链统一与静态检查治理【⚠️ 进行中】
-目标：Ruff 警告分阶段清理；提供统一脚本一键 format/lint/type/test；pre-commit 与 CI 对齐。
+0.5 工具链统一与静态检查治理（极简版）【⚠️ 建议保留最小集】
+目标：保证训练/回测/自进化链路稳定复现，避免低级错误中断。只做最小工具链治理，不做过度开发。
+
 工作项：
-1）.	创建分层开发脚本（dev_format.bat、dev_lint.bat、dev_type.bat、dev_test.bat）。
-2）.	Ruff 警告分阶段治理计划，每迭代降低 outstanding issue。
-3）.	pre-commit hooks 配置优化，与 CI 检查项对齐。
-4）.	类型注解覆盖率提升，mypy 配置优化。
-5）.	代码风格统一，自动格式化规则配置。
-验收标准：PR 必须过 format/lint/type/test，Ruff outstanding issue 清单每迭代降低。
+1）创建统一入口脚本 dev_all.(sh|bat)，执行顺序：ruff format → ruff check --fix → pytest。
+2）生成 Ruff 基线，记录现有问题；CI 规则：不得新增新的 Ruff 问题，旧问题逐步消化。
+3）精简 pre-commit 配置，仅保留 ruff format、ruff check，与 CI 保持一致。
+4）保留 mypy，但仅在关键接口目录运行；配置宽松（ignore_missing_imports=True），CI 作为警告，不阻塞合并。
+
+验收标准：
+PR 必须过统一脚本（format+lint+pytest）；
+Ruff 新增问题为 0（基线问题允许存在）；
+pre-commit 与 CI 的检查项一致；
+最小回测样例能跑通（pytest.ini 已配置好 tests/ 路径
+）。
 
 ________________________________________
 0.6 数据增量更新增强包【✅ 已完成基础版】
@@ -459,104 +482,58 @@ ________________________________________
 验收机制：各阶段均以“里程碑”条目为验收标准，未达标不进入下一阶段。
 
 ## 技术栈
-- **核心语言**：Python 3.9+
-- **数据处理**：Pandas、NumPy、SciPy
-- **机器学习**：Scikit-learn、XGBoost、LightGBM
-- **深度学习**：PyTorch、TensorFlow、Stable Baselines3
-- **数据可视化**：Matplotlib、Seaborn、Plotly
-- **Web框架**：Streamlit
-- **数据库**：MongoDB（存储交易数据和模型参数）、Redis（缓存热点数据）
-- **容器化**：Docker、Docker Compose
-- **版本控制**：Git
+- **核心语言**: Python 3.9+
+- **数据处理**: Pandas, NumPy, SciPy
+- **机器学习**: Scikit-learn, XGBoost, LightGBM
+- **深度学习**: PyTorch, TensorFlow, Stable Baselines3
+- **数据可视化**: Matplotlib, Seaborn, Plotly
+- **Web框架**: Streamlit
+- **数据库**: MongoDB, Redis
+- **容器化**: Docker, Docker Compose
+- **版本控制**: Git
 
 ## 目录结构
 ```
 /gp/trad
-├── .config/                # 配置文件
-├── backtest/               # 回测引擎
-├── config/                 # 配置加载器
-├── core/                   # 核心系统功能
-│   ├── evaluation/         # 评估模块
-│   │   └── ssot_evaluator.py # 统一评估器
-│   ├── system_status.py    # 系统状态管理
+├── config/                 # 统一配置管理模块
+│   ├── config_manager.py   # 配置管理器 (Singleton)
 │   └── ...
 ├── data/                   # 数据处理模块
-│   ├── cache/              # 数据缓存目录
-│   ├── data_loader.py      # 数据加载器
+│   ├── data_loader.py      # 数据加载器 (Data Provider的主要实现)
+│   ├── data_processor.py   # 数据清洗与特征工程
 │   ├── data_cache.py       # 数据缓存
-│   ├── clean_transform.py  # 数据清洗与转换
-│   ├── stock_pool_manager.py # 股票池管理器
 │   └── ...
-├── execution/              # 执行模块
-│   └── order_executor.py   # 订单执行器
-├── models/                 # 模型保存目录
-├── services/               # 服务模块
 ├── strategies/             # 策略模块
-│   ├── base_trader.py      # 基础交易员类
-│   ├── double_layer_arbitration.py # 双层仲裁器
-│   ├── env_threshold_mapper.py # 环境阈值映射器
 │   ├── evolutionary_optimizer.py # 进化优化器
-│   ├── fundamental_analyzer.py # 基本面分析官
-│   ├── hyperparameter_optimizer.py # 超参数优化器
 │   ├── market_env_judge.py # 市场环境判断
-│   ├── model_tester.py     # 模型测试器
-│   ├── news_policy_analyzer.py # 新闻政策分析官
-│   ├── fund_behavior_analyzer.py # 资金行为分析官
-│   ├── fundamental_analyzer.py # 基本面分析官
-│   ├── planner.py          # 交易计划生成器
-│   ├── rebalance_policy.py # 再平衡策略
-│   ├── reinforcement_learning.py # 强化学习模块
-│   ├── risk/               # 风险模块
+│   ├── risk/               # 风险管理模块 (原risk_manager_strategy.py)
 │   │   ├── manager.py      # 风险管理器
 │   │   └── optimizer.py    # 风险优化器
-│   ├── risk_manager_strategy.py # 整合的风险管理器
-│   ├── stock_selector.py   # 选股官模块
-│   ├── strategy_evaluator_selector.py # 策略评估与选择器
-│   ├── training_manager.py # 训练管理器
-│   ├── training_evaluator_selector.py # 训练评估选择器
-│   ├── trader_explorer.py  # 探索型交易员
-│   ├── trader_opportunistic.py # 机会型交易员
-│   ├── trader_stable.py    # 保守型交易员
-│   ├── trader_trend.py     # 趋势型交易员
+│   ├── stock_selector.py   # 选股官
 │   └── ...
-├── tasks/                  # 任务调度
+├── backtest/               # 回测引擎
+├── core/                   # 核心抽象与组件
+├── execution/              # 执行模块 (模拟)
+├── services/               # 外部服务接口
 ├── tests/                  # 测试模块
-│   ├── test_clean_transform.py # 数据清洗测试
-│   ├── test_data_loader.py # 数据加载测试
-│   ├── test_market_env_judge.py # 市场环境判断测试
-│   ├── test_planner.py     # 交易计划生成器测试
-│   ├── test_rebalance_policy.py # 再平衡策略测试
-│   ├── test_risk_manager.py # 风险管理器测试
-│   ├── test_ssot_evaluator.py # 统一评估器测试
-│   └── ...
-├── ui/                     # 用户界面
-│   ├── main_ui.py          # 主UI实现
-│   └── ...
-├── utils/                  # 工具函数
+├── ui/                     # 用户界面 (Streamlit)
+├── utils/                  # 通用工具函数
 │   ├── ai_assistant.py     # AI助手
-│   ├── common_utils.py     # 通用工具
-│   ├── log_config.py       # 日志配置
-│   ├── logger.py           # 日志工具
 │   └── ...
-├── app.py                  # 项目统一入口（支持Web/CLI）
-├── dashboard.py            # Web界面入口（由app.py启动）
+├── app.py                  # 项目统一入口 (Web/CLI)
 ├── docker-compose.yml      # Docker Compose配置
 ├── requirements.txt        # 依赖包列表
-├── start_with_docker.bat   # Docker启动脚本
 └── README.md               # 项目说明
 ```
 
 ## 环境配置
 ### 快速启动（推荐）
-使用Docker Compose快速启动整个系统（包括依赖服务）：
-
+使用Docker Compose快速启动整个系统：
 ```bash
 # 1. 确保已安装Docker和Docker Compose
-# 2. 复制.env.example为.env并填写必要配置
-copy .env.example .env
-# 3. 运行启动脚本
-start_with_docker.bat
-# 4. 访问应用
+# 2. 在项目根目录执行
+docker-compose up -d
+# 3. 访问应用
 http://localhost:8501
 ```
 
@@ -658,8 +635,8 @@ backtester.plot_results()
 ```python
 from utils.ai_assistant import get_gpt_assistant
 
-# 获取GPT助手实例
-gpt = get_gpt_assistant()
+# 获取AI助手实例
+assistant = get_gpt_assistant()
 
 # 代码生成
 code = gpt.code_completion("编写一个计算股票移动平均线的函数", "python")
@@ -852,15 +829,9 @@ OPENAI_API_KEY=your_openai_api_key_here
    - 尝试重新安装依赖：`pip install -r requirements.txt`
 
 ## 最近工作更新
-
-### 风险控制模块整合优化
-1. **模块合并**：将 `utils/risk_management.py` 中的核心功能合并到 `strategies/risk_manager_strategy.py` 中，解决了脑裂开发问题
-2. **功能保留**：保留了原有的风险参数设置、检查、更新和仓位验证等基础功能，并与强化学习优化功能有机结合
-3. **引用更新**：更新了所有引用 `utils.risk_management.RiskManager` 的文件，包括 `trader_explorer.py` 和 `backtest_engine.py`
-4. **代码清理**：删除了不再需要的 `utils/risk_management.py` 文件，优化了项目结构
-5. **风险参数增强**：在 `RiskManager` 类中添加了 `risk_per_trade` 参数，增强了风险资本计算功能
-
-此次整合使风险控制功能更加集中和高效，同时保留了原有系统的稳定性和扩展性。
+- **风险控制模块重构**: 将原 `strategies/risk_manager_strategy.py` 拆分为 `strategies/risk/manager.py` 和 `strategies/risk/optimizer.py`，提升了模块内聚性和可维护性。
+- **统一配置管理**: 引入 `config.config_manager.ConfigManager`，逐步将项目中的硬编码配置和离散的配置文件统一管理。
+- **文档与现实同步**: 对本文档进行了大幅更新，使其内容与项目当前状态保持一致，修正了过时信息，并明确了核心概念与未来工作方向。
 
 ## 联系方式
 如有任何问题或建议，请联系开发团队。

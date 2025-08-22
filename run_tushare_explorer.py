@@ -1,44 +1,62 @@
 import json
 import os
 import sys
-
 from datetime import datetime
 
-# 添加data目录到Python路径
-sys.path.append(os.path.join(os.path.dirname(__file__), "data"))
+# 添加项目根目录到Python路径，以便导入其他模块
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+
+from config.config_manager import ConfigManager
+from common.data_cache import DataCache
 
 # 导入TushareExplorer类
 try:
-    from tushare_explorer import TushareExplorer
-
+    from data.tushare_explorer import TushareExplorer
     print("成功导入TushareExplorer类")
 except ImportError as e:
-    print(f"导入TushareExplorer类失败: {e}")
+    print(f"导入TushareExplorer类失败: {e}, 请确保项目结构正确。")
     sys.exit(1)
 
 
 def get_tushare_token():
     """获取Tushare token
-    优先从环境变量获取，若不存在则从配置文件读取，最后提示用户输入
+    优先从统一配置、环境变量获取，若不存在则从旧配置文件读取，最后提示用户输入
     """
-    # 1. 尝试从环境变量获取
+    # 1. 尝试从统一配置获取
+    try:
+        config_manager = ConfigManager()
+        # 兼容两种可能的key: tushare_token 或 data_sources.tushare.token
+        token = config_manager.get_config().get("tushare_token")
+        if not token:
+            token = config_manager.get_data_source_config().get("tushare", {}).get("token")
+
+        if token:
+            print("从统一配置获取Tushare token成功")
+            return token
+    except Exception as e:
+        # 统一配置失败是正常情况（例如尚未配置），静默处理
+        pass
+
+    # 2. 尝试从环境变量获取
     token = os.environ.get("TUSHARE_TOKEN")
     if token:
+        print("从环境变量获取Tushare token成功")
         return token
 
-    # 2. 尝试从配置文件读取
+    # 3. 尝试从旧配置文件读取 (兼容)
     config_path = os.path.join(os.path.dirname(__file__), "config", "config.json")
-    try:
-        with open(config_path) as f:
-            config = json.load(f)
-            token = config.get("tushare_token")
-            if token:
-                print("从配置文件获取Tushare token成功")
-                return token
-    except Exception as e:
-        print(f"从配置文件读取token失败: {e}")
+    if os.path.exists(config_path):
+        try:
+            with open(config_path) as f:
+                config = json.load(f)
+                token = config.get("tushare_token")
+                if token:
+                    print("从旧配置文件获取Tushare token成功")
+                    return token
+        except Exception as e:
+            print(f"从旧配置文件读取token失败: {e}")
 
-    # 3. 提示用户输入
+    # 4. 提示用户输入
     print("请输入您的Tushare API Token（获取地址：https://tushare.pro/user/setting/token）:")
     token = input().strip()
     if not token:
@@ -59,33 +77,51 @@ def main():
     # 获取Tushare token
     token = get_tushare_token()
 
-    # 自动化设置，无需用户输入
-    use_discovery = True  # 启用API自动发现模式
-    use_custom = False  # 不使用自定义API列表
-    custom_apis = []
-    print("将使用API自动发现模式探索所有可用接口")
+    # --- 从统一配置加载参数 ---
+    try:
+        cm = ConfigManager()
+        explorer_config = cm.get_config().get('tushare_explorer', {})
+        print("成功从统一配置加载tushare_explorer设置")
+    except Exception as e:
+        print(f"无法从统一配置加载设置，将使用默认值: {e}")
+        explorer_config = {}
+
+    # 自动化设置，优先从配置读取，否则使用默认值
+    use_discovery = explorer_config.get('use_discovery', True)
+    use_custom = explorer_config.get('use_custom', False)
+    custom_apis = explorer_config.get('custom_apis', [])
+    print(f"将使用API自动发现模式探索所有可用接口: {'是' if use_discovery else '否'}")
 
     # 使用官方字段表进行对比
-    use_official_fields = True
+    use_official_fields = explorer_config.get('use_official_fields', True)
     default_path = os.path.join(os.path.dirname(__file__), "tushare_doc_fields.csv")
-    if os.path.exists(default_path):
-        official_fields_path = default_path
+    official_fields_path = explorer_config.get('official_fields_path', default_path)
+    if use_official_fields and os.path.exists(official_fields_path):
         print(f"将使用官方字段表: {official_fields_path}")
-    else:
-        print(f"错误：官方字段表文件 {default_path} 不存在")
+    elif use_official_fields:
+        print(f"警告：官方字段表文件 {official_fields_path} 不存在，已禁用对比功能")
         use_official_fields = False
 
     # 生成权限报告
-    generate_permission_report = use_official_fields
+    generate_permission_report = explorer_config.get('generate_permission_report', use_official_fields)
 
     # 使用并发请求加速探索
-    use_concurrent = True
-    max_workers = 5  # 默认线程数
+    use_concurrent = explorer_config.get('use_concurrent', True)
+    max_workers = explorer_config.get('max_workers', 5)
     print(f"将使用并发请求，最大工作线程数: {max_workers}")
 
-    # 启用缓存机制
-    use_cache = True
-    print("将启用缓存机制避免重复请求")
+    # --- 配置并初始化数据缓存 ---
+    # 假设 DataCache 已从 common.data_cache 导入
+    cache_config = cm.get_config().get('data_cache', {})
+    cache_enabled = cache_config.get('enabled', True)
+    if cache_enabled:
+        cache_path = cache_config.get('path', 'cache')
+        cache_ttl = cache_config.get('ttl', 86400)
+        print(f"数据缓存已启用。路径: {cache_path}, TTL: {cache_ttl}秒")
+        cache = DataCache(cache_dir=cache_path, default_ttl=cache_ttl, enabled=True)
+    else:
+        print("数据缓存已禁用。")
+        cache = DataCache(enabled=False)
 
     # 创建探索器实例
     explorer = TushareExplorer(
@@ -93,7 +129,7 @@ def main():
         custom_apis=custom_apis,
         discovery_mode=use_discovery,
         official_fields_path=official_fields_path if use_official_fields else None,
-        use_cache=use_cache,
+        cache=cache,
     )
 
     # 初始化API连接

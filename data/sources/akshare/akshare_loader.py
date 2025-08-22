@@ -15,13 +15,14 @@ class AkshareLoader:
         # 允许依赖注入 ak 模块，便于测试时在上层打桩
         self.ak = ak_module if ak_module is not None else ak
 
-    def load_daily(self, symbol: str, start_date: str, end_date: str) -> pd.DataFrame:
+    def load_daily(self, symbol: str, start_date: str, end_date: str, adjust: str = "qfq") -> pd.DataFrame:
         """
         加载日线股票数据，确保输出符合标准契约
         """
         try:
-            logger.info(f"AkshareLoader: loading daily data for {symbol}")
-            df = self.ak.stock_zh_a_daily(symbol=symbol, start_date=start_date, end_date=end_date)
+            logger.info(f"AkshareLoader: loading daily data for {symbol} with adjust={adjust}")
+            # Akshare 的 adjust 参数："" (不复权), "qfq" (前复权), "hfq" (后复权)
+            df = self.ak.stock_zh_a_daily(symbol=symbol, start_date=start_date, end_date=end_date, adjust=adjust)
 
             if df.empty:
                 logger.warning(f"AkshareLoader: no data returned for {symbol}")

@@ -6,9 +6,6 @@ import time
 
 from datetime import datetime, timedelta
 
-# 导入板块轮动分析器
-from strategies.sector_rotation_analyzer import SectorRotationAnalyzer
-
 # 添加项目根目录到Python路径
 project_root = os.path.abspath(os.path.dirname(__file__))
 if project_root not in sys.path:
@@ -19,25 +16,41 @@ from utils.log_config import get_logger
 
 logger = get_logger("Main")
 
-# 导入回测和训练相关组件
-from backtest.configs.config_loader import BacktestConfigLoader
-from backtest.data.data_manager import BacktestDataManager
-from backtest.engine.backtest_engine import BacktestEngine
-from backtest.results.result_analyzer import BacktestResultAnalyzer
-from core.backtest_training_control_center import BacktestTrainingControlCenter
+# 轻量依赖可保留顶层导入
 from services.service_health import wait_for_services
-from strategies.training_manager import TrainingManager
+# 统一配置入口
+from config.config_manager import get_config, get_database_config
 
 
 def load_service_config():
-    """加载服务配置，避免完整QuantSystem初始化"""
-    config_path = os.path.join(project_root, "config/config.json")
+    """加载服务配置，避免完整QuantSystem初始化
+    - 统一配置入口：优先从 ConfigManager 获取
+    - 返回结构保持兼容：仅包含 mongodb 与 redis 两块
+    - 在容器内时，沿用统一配置中的主机名映射（mongo/redis）
+    """
     try:
-        with open(config_path, encoding="utf-8") as f:
-            config = json.load(f)
-        return config
+        cfg_full = get_config()
+        db_cfg = get_database_config()
+        # 解析 mongodb_uri 获取 host/port
+        mongo_uri = str(db_cfg.get("mongodb_uri", "mongodb://localhost:27017/"))
+        try:
+            hp = mongo_uri.split("mongodb://", 1)[1].split("/", 1)[0]  # host:port
+            m_host, m_port = hp.split(":", 1)
+            m_port = int(m_port)
+        except Exception:
+            m_host, m_port = "localhost", 27017
+        redis_host = db_cfg.get("redis_host", "localhost")
+        redis_port = int(db_cfg.get("redis_port", 6379))
+        return {
+            "mongodb": {
+                "host": m_host,
+                "port": m_port,
+                "database": cfg_full.get("mongodb", {}).get("database", db_cfg.get("mongodb_database", "trading_system")),
+            },
+            "redis": {"host": redis_host, "port": redis_port},
+        }
     except Exception as e:
-        logger.warning(f"加载配置文件失败: {e}，使用默认配置")
+        logger.warning(f"加载统一配置失败: {e}，使用默认配置")
         return {
             "mongodb": {"host": "localhost", "port": 27017, "database": "trading_system"},
             "redis": {"host": "localhost", "port": 6379},
@@ -57,9 +70,20 @@ class QuantSystem:
         self.initialize_components()
 
     def initialize_components(self):
-        """初始化系统组件"""
+        """初始化系统组件（延迟导入重型依赖，避免仅调用轻量函数时失败）"""
         logger.info("开始初始化量化系统组件...")
         start_time = time.time()
+
+        # 延迟导入：回测与数据模块
+        from backtest.configs.config_loader import BacktestConfigLoader
+        from backtest.data.data_manager import BacktestDataManager
+        from backtest.engine.backtest_engine import BacktestEngine
+        from backtest.results.result_analyzer import BacktestResultAnalyzer
+        # 延迟导入：板块轮动分析器与训练管理器
+        from strategies.sector_rotation_analyzer import SectorRotationAnalyzer
+        from strategies.training_manager import TrainingManager
+        # 延迟导入：回测训练管控中心
+        from core.backtest_training_control_center import BacktestTrainingControlCenter
 
         # 初始化配置加载器
         self.config_loader = BacktestConfigLoader()
@@ -81,7 +105,7 @@ class QuantSystem:
         self.result_analyzer = BacktestResultAnalyzer()
         logger.info("结果分析器初始化完成")
 
-        # 初始化训练管理器
+        # 初始化训练管理器（注意：其依赖 gymnasium，若缺失将于实际使用时报错）
         self.training_manager = TrainingManager()
         self.training_manager.setup(self.data_manager.data_loader, self.data_manager.data_loader.stock_pool_manager)
         logger.info("训练管理器初始化完成")
@@ -100,7 +124,7 @@ class QuantSystem:
         logger.info("系统状态和任务管理器初始化完成")
 
         # 初始化风险管理器
-        from strategies.risk.manager import RiskManager
+        from strategies.risk.risk_manager import RiskManager
 
         self.risk_manager = RiskManager(self.config_loader.config)
         logger.info("风险管理器初始化完成")

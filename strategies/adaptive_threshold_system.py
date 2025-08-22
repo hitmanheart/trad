@@ -70,15 +70,24 @@ class AdaptiveThresholdSystem:
                     self.market_data = pd.DataFrame(
                         np.random.randn(100, 5), columns=["open", "high", "low", "close", "volume"]
                     )
+                    # 增加环境步数计数，避免无限循环
+                    self.step_count = 0  # 已执行的步数
+                    self.max_steps = 10  # 每个episode的最大步数
 
                 def get_market_data(self):
                     return self.market_data
 
                 def reset(self):
+                    # 重置步数计数，并返回一个观测向量
+                    self.step_count = 0
                     return np.random.randn(10)
 
                 def step(self, action):
-                    return np.random.randn(10), np.random.randn(), False, {}
+                    # 递增步数，达到最大步数后结束episode
+                    self.step_count += 1
+                    done = self.step_count >= self.max_steps
+                    # 返回下一个观测、即时奖励、是否结束以及info
+                    return np.random.randn(10), np.random.randn(), done, {}
 
             return MockEnv()
 
@@ -260,23 +269,22 @@ class AdaptiveThresholdSystem:
         self, market_data: pd.DataFrame, risk_metrics: pd.DataFrame, threshold_data: pd.DataFrame
     ):
         """
-        根据需要更新模型
+        根据更新频率判断是否需要更新模型
         :param market_data: 市场数据
         :param risk_metrics: 风险指标
         :param threshold_data: 阈值数据
         """
-        if self.update_count % self.config["update_frequency"] == 0:
-            logger.info("Time to update adaptive threshold models")
+        if self.update_count >= self.config["update_frequency"]:
+            logger.info("Update frequency reached, retraining models...")
             self.train_model(market_data, risk_metrics, threshold_data)
         else:
             logger.info(
-                f"Models not due for update. Current count: {self.update_count}, Frequency: {self.config['update_frequency']}"
+                f"No update needed. Current count: {self.update_count}/{self.config['update_frequency']}"
             )
 
 
-# 测试代码
 if __name__ == "__main__":
-    # 创建示例数据
+    # 示例运行
     dates = pd.date_range(start="2023-01-01", end="2023-12-31", freq="B")
     n_days = len(dates)
 
@@ -303,24 +311,20 @@ if __name__ == "__main__":
 
     threshold_data = pd.DataFrame({"trade_date": dates, "target_threshold": np.random.rand(n_days) * 0.1 + 0.02})
 
-    # 初始化系统
     config = {"model_type": "ridge", "train_ratio": 0.7, "hyperopt_trials": 30, "update_frequency": 10}
     system = AdaptiveThresholdSystem(config)
 
-    # 设置超参数优化
     param_space = {
         "alpha": {"type": "float", "low": 0.1, "high": 10.0},
         "fit_intercept": {"type": "categorical", "choices": [True, False]},
     }
     system.setup_optimizer(param_space)
 
-    # 优化超参数
+    # 运行示例优化与训练
     system.optimize_hyperparameters(20)
 
-    # 训练模型
     system.train_model(market_data, risk_metrics, threshold_data)
 
-    # 获取当前阈值
     current_market_data = market_data.tail(1)
     current_risk_metrics = risk_metrics.tail(1)
     threshold, info = system.get_adaptive_threshold(current_market_data, current_risk_metrics)
