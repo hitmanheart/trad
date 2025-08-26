@@ -1,0 +1,8 @@
+{
+    "study_name": "mock_study",
+    "direction": "maximize",
+    "param_space": {
+        "learning_rate": ["float", 1e-5, 1e-3],
+        "batch_size": ["int", 32, 128]
+    }
+}

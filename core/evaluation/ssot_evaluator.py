@@ -9,6 +9,8 @@ import pandas as pd
 
 from scipy.stats import ttest_ind, wilcoxon
 
+from core.governance.version_control import get_current_timestamp, get_git_commit_hash
+
 # 配置日志
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("SSOT-Evaluator")
@@ -278,16 +280,64 @@ class SSOTEvaluator:
         # 这里简化处理，实际应用中可能需要添加特定的模型评估逻辑
         return self.evaluate_strategy(model_name, model_performance)
 
-    def evaluate_trader(self, trader_id: str, trader_performance: Dict[str, Any]) -> Dict[str, float]:
+    def evaluate_trader(self, trader_id: str, performance_history: List[Dict[str, Any]]) -> Dict[str, float]:
         """
-        评估交易员的性能
+        评估交易员的长期性能，包括稳定性和趋势。
         :param trader_id: 交易员ID
-        :param trader_performance: 交易员表现数据
-        :return: 包含各种评估指标的字典
+        :param performance_history: 交易员一段时间内的表现数据列表
+        :return: 包含各种聚合评估指标的字典
         """
-        # 交易员评估与策略评估类似，但可能关注不同的指标
-        # 这里简化处理，实际应用中可能需要添加特定的交易员评估逻辑
-        return self.evaluate_strategy(trader_id, trader_performance)
+        logger.info(f"开始评估交易员: {trader_id}")
+
+        if not performance_history:
+            logger.warning(f"交易员 {trader_id} 没有表现历史数据，无法评估。")
+            return {}
+
+        # 提取每期的奖励分数
+        reward_scores = [self.reward_mechanism.calculate_reward(**perf) for perf in performance_history]
+
+        if not reward_scores:
+            logger.warning(f"无法为交易员 {trader_id} 计算任何奖励得分。")
+            return {}
+
+        # --- 计算聚合指标 ---
+        # 1. 平均奖励得分
+        avg_reward_score = np.mean(reward_scores)
+
+        # 2. 奖励得分稳定性 (标准差)
+        reward_stability = np.std(reward_scores)
+
+        # 3. 表现趋势 (简单线性回归斜率)
+        x = np.arange(len(reward_scores))
+        if len(x) > 1:
+            # y = mx + c
+            m, c = np.polyfit(x, reward_scores, 1)
+            performance_trend = m
+        else:
+            performance_trend = 0.0
+
+        # 4. 其他聚合指标 (例如，平均胜率、最大回撤的均值等)
+        avg_win_rate = np.mean([p.get("win_rate", 0) for p in performance_history])
+        avg_max_drawdown = np.mean([p.get("max_drawdown", 0) for p in performance_history])
+
+        evaluation = {
+            "trader_id": trader_id,
+            "avg_reward_score": avg_reward_score,
+            "reward_stability": reward_stability,  # 越低越稳定
+            "performance_trend": performance_trend,  # 正数表示进步
+            "avg_win_rate": avg_win_rate,
+            "avg_max_drawdown": avg_max_drawdown,
+            "num_evaluations": len(performance_history)
+        }
+
+        # 更新历史记录
+        if trader_id not in self.metrics_history:
+            self.metrics_history[trader_id] = []
+        self.metrics_history[trader_id].append(evaluation)
+
+        logger.info(f"交易员 {trader_id} 评估完成: 平均分={avg_reward_score:.4f}, 稳定性={reward_stability:.4f}, 趋势={performance_trend:.4f}")
+
+        return evaluation
 
     def get_strategy_ranking(self) -> List[Tuple[str, float]]:
         """
@@ -352,7 +402,6 @@ class SSOTEvaluator:
                 # 计算训练、清洗和测试区间
                 train_start = 0
                 train_end = i * fold_length
-                purge_start = train_end
                 purge_end = train_end + purge_days
                 test_start = purge_end
                 test_end = test_start + fold_length
@@ -513,7 +562,8 @@ class SSOTEvaluator:
             # 生成Markdown报告
             with open(report_path, "w", encoding="utf-8") as f:
                 f.write("# 策略评估报告\n\n")
-                f.write(f"生成时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n")
+                f.write(f"生成时间: {get_current_timestamp()}\n")
+                f.write(f"Git Commit: {get_git_commit_hash()}\n\n")
 
                 # 策略排名
                 ranking = self.get_strategy_ranking()

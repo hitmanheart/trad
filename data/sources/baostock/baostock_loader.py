@@ -48,8 +48,16 @@ class BaostockLoader:
         if len(symbol) == 6 and symbol.isdigit():
             if symbol.startswith("000"):
                 major_sh_indices = [
-                    "000001","000002","000003","000008","000009","000010",
-                    "000016","000300","000905","000852"
+                    "000001",
+                    "000002",
+                    "000003",
+                    "000008",
+                    "000009",
+                    "000010",
+                    "000016",
+                    "000300",
+                    "000905",
+                    "000852",
                 ]
                 if symbol in major_sh_indices:
                     return f"sh.{symbol}"
@@ -59,11 +67,12 @@ class BaostockLoader:
                 return f"sz.{symbol}"
             elif symbol.startswith("6"):
                 return f"sh.{symbol}"
-            elif symbol.startswith(("0","2","3")):
+            elif symbol.startswith(("0", "2", "3")):
                 return f"sz.{symbol}"
             else:
                 return f"sh.{symbol}"
         import re
+
         numbers = re.findall(r"\d+", symbol)
         if numbers:
             code = numbers[0]
@@ -90,7 +99,7 @@ class BaostockLoader:
                 frequency="d",
                 adjustflag=adjustflag,  # 使用映射后的复权标志
             )
-            if rs.error_code != '0':
+            if rs.error_code != "0":
                 logger.error(f"BaostockLoader: query failed: {rs.error_msg}")
                 return pd.DataFrame()
 
@@ -98,8 +107,8 @@ class BaostockLoader:
             if df.empty:
                 return pd.DataFrame()
 
-            for col in ["open","high","low","close","volume","amount"]:
-                df[col] = pd.to_numeric(df[col], errors='coerce')
+            for col in ["open", "high", "low", "close", "volume", "amount"]:
+                df[col] = pd.to_numeric(df[col], errors="coerce")
 
             # 字段映射与标准化
             df = self.data_mapper.map_baostock_fields(df)
@@ -130,7 +139,7 @@ class BaostockLoader:
                 frequency="d",
                 adjustflag="3",
             )
-            if rs.error_code != '0':
+            if rs.error_code != "0":
                 logger.error(f"BaostockLoader: index query failed: {rs.error_msg}")
                 return pd.DataFrame()
 
@@ -138,8 +147,8 @@ class BaostockLoader:
             if df.empty:
                 return pd.DataFrame()
 
-            for col in ["open","high","low","close","volume","amount"]:
-                df[col] = pd.to_numeric(df[col], errors='coerce')
+            for col in ["open", "high", "low", "close", "volume", "amount"]:
+                df[col] = pd.to_numeric(df[col], errors="coerce")
 
             # 字段映射与标准化
             df = self.data_mapper.map_baostock_index_fields(df)

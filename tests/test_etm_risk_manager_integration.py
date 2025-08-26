@@ -30,9 +30,7 @@ class TestETMRiskManagerIntegration(unittest.TestCase):
                 "var_max": 0.04,
                 "cvar_max": 0.06,
             },
-            "trader_performance": {
-                "trader1": {"max_drawdown": 0.15}
-            },
+            "trader_performance": {"trader1": {"max_drawdown": 0.15}},
         }
 
         self.mock_market_env_judge.get_current_regime.return_value = "bull"
@@ -85,7 +83,6 @@ class TestETMRiskManagerIntegration(unittest.TestCase):
         }
 
         self.assertEqual(adjusted_thresholds, expected_thresholds)
-
 
     def test_get_sector_boosts(self):
         """测试获取板块加成系数"""

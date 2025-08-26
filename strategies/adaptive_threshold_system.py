@@ -7,6 +7,8 @@ from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_squared_error
 from sklearn.model_selection import train_test_split
 
+from backtest.engine.backtest_engine import BacktestEngine
+from core.evaluation.ssot_evaluator import SSOTEvaluator
 from strategies.hyperparameter_optimizer import HyperparameterOptimizer
 from strategies.market_env_judge import MarketEnvJudge
 from utils.log_config import get_logger
@@ -21,7 +23,7 @@ class AdaptiveThresholdSystem:
     结合市场环境判断和机器学习模型，动态调整风险阈值
     """
 
-    def __init__(self, config: Optional[Dict] = None):
+    def __init__(self, config: Optional[Dict] = None, backtest_engine=None, evaluator=None):
         """
         初始化自适应阈值系统
         :param config: 配置字典
@@ -43,6 +45,10 @@ class AdaptiveThresholdSystem:
         # 阈值缓存 - 按市场状态分类
         self.threshold_cache = {"trend_up": {}, "trend_down": {}, "volatile": {}, "range_bound": {}, "unknown": {}}
 
+        # 依赖注入
+        self.backtest_engine = backtest_engine
+        self.evaluator = evaluator
+
         logger.info("AdaptiveThresholdSystem initialized")
         logger.info(f"Configuration: {self.config}")
 
@@ -57,95 +63,68 @@ class AdaptiveThresholdSystem:
             logger.warning(f"Unsupported model type: {self.config['model_type']}, using Ridge instead")
             return Ridge(alpha=1.0)
 
-    def setup_optimizer(self, param_space: Dict):
+    def setup_optimizer(self, param_space: Dict, results_path: str = "hpo_results/adaptive_threshold"):
         """
         设置超参数优化器
         :param param_space: 参数空间
+        :param results_path: HPO 结果的保存路径
         """
+        if not self.backtest_engine or not self.evaluator:
+            logger.error("BacktestEngine and SSOTEvaluator must be provided during initialization.")
+            self.optimizer = None
+            return
 
-        def env_creator():
-            # 创建模拟环境用于超参数优化
-            class MockEnv:
-                def __init__(self):
-                    self.market_data = pd.DataFrame(
-                        np.random.randn(100, 5), columns=["open", "high", "low", "close", "volume"]
-                    )
-                    # 增加环境步数计数，避免无限循环
-                    self.step_count = 0  # 已执行的步数
-                    self.max_steps = 10  # 每个episode的最大步数
-
-                def get_market_data(self):
-                    return self.market_data
-
-                def reset(self):
-                    # 重置步数计数，并返回一个观测向量
-                    self.step_count = 0
-                    return np.random.randn(10)
-
-                def step(self, action):
-                    # 递增步数，达到最大步数后结束episode
-                    self.step_count += 1
-                    done = self.step_count >= self.max_steps
-                    # 返回下一个观测、即时奖励、是否结束以及info
-                    return np.random.randn(10), np.random.randn(), done, {}
-
-            return MockEnv()
-
-        def strategy_creator(params):
-            # 创建模拟策略用于超参数优化
-            class MockStrategy:
-                def __init__(self, params):
-                    self.params = params
-
-                def make_decision(self, obs):
-                    return np.random.choice([0, 1], p=[0.5, 0.5])
-
-            return MockStrategy(params)
-
-        # 初始化优化器
+        self.param_space = param_space
         self.optimizer = HyperparameterOptimizer(
-            env_creator=env_creator,
-            strategy_creator=strategy_creator,
-            param_space=param_space,
-            market_judge=self.market_judge,
+            backtest_engine=self.backtest_engine,
+            evaluator=self.evaluator,
+            results_path=results_path,
         )
-
-        # 设置优化配置
-        self.optimizer.setup_hyperparameter_optimization(
-            objective_type="sharpe", direction="maximize", pruner_type="asha", sampler_type="tpe", market_adaptive=True
-        )
-
         logger.info("Hyperparameter optimizer setup complete")
 
-    def optimize_hyperparameters(self, n_trials: Optional[int] = None):
+    def optimize_hyperparameters(self, data: pd.DataFrame, n_trials: int = 100):
         """
-        优化模型超参数
-        :param n_trials: 试验次数
+        运行超参数优化
+        :param data: 训练数据
+        :param n_trials: 优化试验次数
+        :return: 最佳参数
         """
-        if not self.optimizer:
-            logger.error("Optimizer not setup. Call setup_optimizer first.")
+        if self.optimizer is None:
+            logger.error("Optimizer not set up. Call setup_optimizer first.")
             return None
 
-        n_trials = n_trials or self.config["hyperopt_trials"]
-        logger.info(f"Starting hyperparameter optimization with {n_trials} trials")
+        # 定义一个简化的策略创建器，用于优化
+        def strategy_creator(params):
+            from strategies.base_trader import BaseTrader
+
+            class MockTrader(BaseTrader):
+                def __init__(self, **kwargs):
+                    super().__init__(**kwargs)
+                    self.params = params
+
+                def generate_trading_signals(self, data):
+                    # 模拟信号生成
+                    signals = pd.DataFrame(index=data.index)
+                    signals['signal'] = np.random.randint(0, 2, size=len(data))
+                    signals['target_position'] = signals['signal']
+                    return signals
+
+            return MockTrader
+
+        logger.info(f"Starting hyperparameter optimization with {n_trials} trials...")
 
         # 运行优化
-        self.optimizer.study.optimize(self.optimizer.objective, n_trials=n_trials)
+        best_params, study = self.optimizer.run_optimization(
+            strategy_creator=strategy_creator,
+            param_space=self.param_space,
+            n_trials=n_trials,
+            data=data,  # 传递数据给回测引擎
+        )
 
-        # 获取最佳参数
-        best_params = self.optimizer.study.best_params
-        best_score = self.optimizer.study.best_value
-
-        logger.info(f"Hyperparameter optimization complete. Best score: {best_score:.4f}")
-        logger.info(f"Best parameters: {best_params}")
-
-        # 更新模型参数
-        if hasattr(self.model, "set_params"):
-            try:
-                self.model.set_params(**best_params)
-                logger.info("Model parameters updated with best hyperparameters")
-            except Exception as e:
-                logger.error(f"Failed to update model parameters: {e}")
+        if best_params:
+            logger.info(f"Hyperparameter optimization finished. Best params: {best_params}")
+        else:
+            logger.warning("Hyperparameter optimization did not find best parameters.")
 
         return best_params
 
@@ -183,25 +162,25 @@ class AdaptiveThresholdSystem:
                     continue
 
                 # 准备特征和目标
-                X = state_data.drop(["trade_date", "market_state", "target_threshold"], axis=1)
+                x = state_data.drop(["trade_date", "market_state", "target_threshold"], axis=1)
                 y = state_data["target_threshold"]
 
                 # 划分训练集和测试集
-                X_train, X_test, y_train, y_test = train_test_split(
-                    X, y, train_size=self.config["train_ratio"], random_state=42
+                x_train, x_test, y_train, y_test = train_test_split(
+                    x, y, train_size=self.config["train_ratio"], random_state=42
                 )
 
                 # 训练模型
                 model = self._initialize_model()
-                model.fit(X_train, y_train)
+                model.fit(x_train, y_train)
 
                 # 评估模型
-                y_pred = model.predict(X_test)
+                y_pred = model.predict(x_test)
                 mse = mean_squared_error(y_test, y_pred)
                 logger.info(f"Model for state {state} - MSE: {mse:.4f}")
 
                 # 保存模型和特征列
-                self.threshold_cache[state] = {"model": model, "feature_columns": X.columns.tolist()}
+                self.threshold_cache[state] = {"model": model, "feature_columns": x.columns.tolist()}
 
             self.update_count += 1
             logger.info("Adaptive threshold models trained successfully")
@@ -236,11 +215,11 @@ class AdaptiveThresholdSystem:
             # 准备输入特征
             model_data = pd.merge(market_data, risk_metrics, on="trade_date", how="inner")
             feature_columns = self.threshold_cache[market_state]["feature_columns"]
-            X = model_data[feature_columns].fillna(0)
+            x = model_data[feature_columns].fillna(0)
 
             # 预测阈值
             model = self.threshold_cache[market_state]["model"]
-            threshold = model.predict(X)[0]
+            threshold = model.predict(x)[0]
 
             # 确保阈值在合理范围内
             threshold = max(0.01, min(0.2, threshold))
@@ -278,9 +257,7 @@ class AdaptiveThresholdSystem:
             logger.info("Update frequency reached, retraining models...")
             self.train_model(market_data, risk_metrics, threshold_data)
         else:
-            logger.info(
-                f"No update needed. Current count: {self.update_count}/{self.config['update_frequency']}"
-            )
+            logger.info(f"No update needed. Current count: {self.update_count}/{self.config['update_frequency']}")
 
 
 if __name__ == "__main__":

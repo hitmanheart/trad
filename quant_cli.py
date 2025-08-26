@@ -1,25 +1,23 @@
 import argparse
-import json
 import os
 import sys
 import time
 
 from datetime import datetime, timedelta
 
+from config.config_manager import get_config, get_database_config
+from services.service_health import wait_for_services
+from strategies.strategy_evaluator_selector import StrategySelector
+from utils.log_config import get_logger
+import pandas as pd
+from core.data.structures import MarketData
+
 # 添加项目根目录到Python路径
 project_root = os.path.abspath(os.path.dirname(__file__))
 if project_root not in sys.path:
     sys.path.append(project_root)
 
-# 导入自定义日志器
-from utils.log_config import get_logger
-
 logger = get_logger("Main")
-
-# 轻量依赖可保留顶层导入
-from services.service_health import wait_for_services
-# 统一配置入口
-from config.config_manager import get_config, get_database_config
 
 
 def load_service_config():
@@ -45,7 +43,9 @@ def load_service_config():
             "mongodb": {
                 "host": m_host,
                 "port": m_port,
-                "database": cfg_full.get("mongodb", {}).get("database", db_cfg.get("mongodb_database", "trading_system")),
+                "database": cfg_full.get("mongodb", {}).get(
+                    "database", db_cfg.get("mongodb_database", "trading_system")
+                ),
             },
             "redis": {"host": redis_host, "port": redis_port},
         }
@@ -57,16 +57,22 @@ def load_service_config():
         }
 
 
+from core.session import TradingSession
+
+
 class QuantSystem:
     """量化分析决策系统主类"""
 
-    def __init__(self):
+    def __init__(self, session: TradingSession = None):
+        self.session = session
         self.backtest_engine = None
         self.data_manager = None
+        self.strategy_manager = None
         self.config_loader = None
         self.result_analyzer = None
         self.control_center = None
         self.training_manager = None
+        self.config_manager = None
         self.initialize_components()
 
     def initialize_components(self):
@@ -79,26 +85,39 @@ class QuantSystem:
         from backtest.data.data_manager import BacktestDataManager
         from backtest.engine.backtest_engine import BacktestEngine
         from backtest.results.result_analyzer import BacktestResultAnalyzer
-        # 延迟导入：板块轮动分析器与训练管理器
-        from strategies.sector_rotation_analyzer import SectorRotationAnalyzer
-        from strategies.training_manager import TrainingManager
+
         # 延迟导入：回测训练管控中心
         from core.backtest_training_control_center import BacktestTrainingControlCenter
 
+        # 延迟导入：板块轮动分析器与训练管理器
+        from strategies.sector_rotation_analyzer import SectorRotationAnalyzer
+        from strategies.training_manager import TrainingManager
+
         # 初始化配置加载器
         self.config_loader = BacktestConfigLoader()
+        self.config = self.config_loader.load_config()  # 加载默认配置
         logger.info("配置加载器初始化完成")
 
         # 初始化板块轮动分析器
         self.sector_rotation_analyzer = SectorRotationAnalyzer()
         logger.info("板块轮动分析器初始化完成")
 
+        # 初始化配置管理器
+        from config.config_manager import ConfigManager
+        self.config_manager = ConfigManager()
+        logger.info("配置管理器初始化完成")
+
+        # 初始化策略管理器
+        from strategies.strategy_manager import StrategyManager
+        self.strategy_manager = StrategyManager(strategy_dir="strategies", config=self.config)
+        logger.info("策略管理器初始化完成")
+
         # 初始化数据管理器
         self.data_manager = BacktestDataManager()
         logger.info("数据管理器初始化完成")
 
         # 初始化回测引擎
-        self.backtest_engine = BacktestEngine(config_loader=self.config_loader, data_manager=self.data_manager)
+        self.backtest_engine = BacktestEngine(config_manager=self.config_manager, data_manager=self.data_manager)
         logger.info("回测引擎初始化完成")
 
         # 初始化结果分析器
@@ -126,7 +145,7 @@ class QuantSystem:
         # 初始化风险管理器
         from strategies.risk.risk_manager import RiskManager
 
-        self.risk_manager = RiskManager(self.config_loader.config)
+        self.risk_manager = RiskManager()
         logger.info("风险管理器初始化完成")
 
         # 初始化策略评估器
@@ -141,56 +160,218 @@ class QuantSystem:
         self.market_judge = MarketEnvJudge()
         logger.info("市场环境判断器初始化完成")
 
-        # 保存配置引用
-        self.config = self.config_loader.config
+        # 初始化AI进化框架
+        from strategies.evolutionary_optimizer import AIEvolutionaryFramework
+
+        self.evolutionary_framework = AIEvolutionaryFramework(
+            strategy_classes={},  # 暂时为空，后续动态填充
+            data_provider=self.data_manager,
+            backtest_engine=self.backtest_engine,
+        )
+        logger.info("AI进化框架初始化完成")
+
+        # 初始化超参数优化器
+        from strategies.hyperparameter_optimizer import HyperparameterOptimizer
+        self.hyperparameter_optimizer = HyperparameterOptimizer(
+            backtest_engine=self.backtest_engine,
+            evaluator=self.strategy_evaluator
+        )
+        logger.info("超参数优化器初始化完成")
+
+        self.strategy_selector = StrategySelector(
+            evaluator=self.strategy_evaluator,
+            market_judge=self.market_judge,
+            evolutionary_framework=self.evolutionary_framework,
+        )
+        logger.info("策略选择器初始化完成")
 
         end_time = time.time()
         logger.info(f"所有组件初始化完成，耗时: {end_time - start_time:.2f}秒")
 
-    def run_backtest(self, config_name=None):
-        """运行回测
-        :param config_name: 配置名称
+    def run_evaluation_pipeline(self, config_name=None, start_date=None, end_date=None):
         """
-        logger.info(f"开始运行回测{' (' + config_name + ')' if config_name else ''}...")
+        运行策略自动评估工作流.
+        该工作流包含四个自动流转的阶段，旨在全面、系统地评估一个策略的
+        可行性、稳健性、优化潜力与最终表现。
+
+        :param config_name: 策略配置文件名
+        :param start_date: 开始日期 (YYYY-MM-DD), 可选, 用于覆盖配置
+        :param end_date: 结束日期 (YYYY-MM-DD), 可选, 用于覆盖配置
+        """
+        log_prefix = f"EvaluationPipeline(config={config_name})"
+        logger.info(f"启动策略自动评估工作流: {config_name}")
+        if self.session:
+            self.session.add_log(f"{log_prefix}: Starting.")
+
         try:
-            # 加载配置
+            # --- 通用设置：加载配置 ---
             if config_name:
                 config = self.config_loader.load_config(config_name)
             else:
                 config = self.config_loader.load_default_config()
 
-            # 运行回测
-            result = self.backtest_engine.run_backtest(strategy_or_config=config)
-            logger.info("回测运行完成")
+            # 验证配置是否加载成功
+            if config is None:
+                logger.error("配置加载失败，评估流程终止。")
+                return
 
-            # 生成回测报告
-            report_path = self.backtest_engine.generate_report()
-            logger.info(f"回测报告已生成: {report_path}")
+            if start_date:
+                config['start_date'] = start_date
+                logger.info(f"使用命令行参数覆盖评估开始日期: {start_date}")
+            if end_date:
+                config['end_date'] = end_date
+                logger.info(f"使用命令行参数覆盖评估结束日期: {end_date}")
 
-            # 返回结果包含指标和报告路径
-            analysis_result = {
-                "metrics": result.get("metrics", {}),
-                "report_path": report_path,
-                "total_return": result.get("metrics", {}).get("total_return", 0),
-                "sharpe_ratio": result.get("metrics", {}).get("sharpe_ratio", 0),
-                "max_drawdown": result.get("metrics", {}).get("max_drawdown", 0),
-            }
-            logger.info(f"回测结果分析完成: 累计收益率: {analysis_result['total_return']:.2%}")
+            # --- 阶段一：可行性快筛 (标准事件驱动回测) ---
+            logger.info("--- [阶段 1/4] 开始: 可行性快筛 (标准回测) ---")
+            if self.session: self.session.add_log(f"{log_prefix}: Stage 1/4 - Feasibility Quick-Screen started.")
 
-            return analysis_result
+            # 从配置创建策略和市场数据
+            strategies_config = config.get('strategies', {})
+            if not strategies_config:
+                logger.error("阶段一评估失败：配置中未找到 'strategies' 部分。")
+                return None
+
+            # 假设评估流程只针对配置文件中的第一个策略
+            strategy_name = list(strategies_config.keys())[0]
+            strategy_config = strategies_config[strategy_name]
+
+            symbols = strategy_config.get('symbols')
+            if not symbols:
+                logger.error(f"阶段一评估失败：策略 '{strategy_name}' 配置中未找到 'symbols'。")
+                return None
+            
+            # 假设评估只针对第一个symbol
+            symbol = symbols[0]
+
+            # 使用统一的数据加载方式
+            start_date_from_config = config.get('backtest', {}).get('start_date')
+            end_date_from_config = config.get('backtest', {}).get('end_date')
+
+            data = self.data_manager.get_data(
+                symbol, 
+                start_date=start_date_from_config, 
+                end_date=end_date_from_config
+            )
+            if data.empty:
+                logger.error(f"阶段一评估失败：无法加载 {symbol} 的数据。")
+                return None
+            
+            # 将单符号DataFrame转换为多级索引格式以创建MarketData对象
+            data.columns = pd.MultiIndex.from_product([[symbol], data.columns])
+            market_data = MarketData(data)
+
+            # 获取策略实例
+            strategy = self.strategy_manager.get_strategy(strategy_name)
+            if not strategy:
+                logger.error(f"创建策略实例失败: 策略 '{strategy_name}' 未在 StrategyManager 中加载。")
+                return None
+
+            results_stage1_df = self.backtest_engine.run_backtest_event_driven(
+                market_data=market_data, 
+                strategy=strategy
+            )
+            
+            # 从返回的DataFrame中提取指标
+            # TODO: 这里的转换逻辑依赖于 run_backtest_event_driven 的返回格式，需要确认
+            # 假设返回的 DataFrame 的最后一行的 'total_value' 是最终资产
+            initial_capital = self.backtest_engine.initial_capital
+            final_value = results_stage1_df['total_value'].iloc[-1] if not results_stage1_df.empty else initial_capital
+            total_return = (final_value - initial_capital) / initial_capital
+
+            # 评估标准：总回报为正
+            if total_return <= 0:
+                logger.warning(f"阶段一评估失败：策略初始回报为负或零 ({total_return:.2%})，评估流程终止。")
+                if self.session: self.session.add_log(f"{log_prefix}: Stage 1 failed. Initial return is not positive. Pipeline stopped.")
+                return None
+            logger.info(f"--- [阶段 1/4] 完成: 策略通过初步可行性验证 (回报率: {total_return:.2%})。 ---")
+            if self.session: self.session.add_log(f"{log_prefix}: Stage 1/4 passed.")
+
+            # --- 阶段二：稳健性压力测试 (滚动回测) ---
+            logger.info("--- [阶段 2/4] 开始: 稳健性压力测试 (滚动回测) ---")
+            if self.session: self.session.add_log(f"{log_prefix}: Stage 2/4 - Robustness Stress Test started.")
+
+            results_stage2 = self.backtest_engine.run_rolling_backtest(
+                strategy=strategy,
+                market_data=market_data
+            )
+            
+            # 评估标准：滚动回测的一致性评分（假设存在）需高于阈值
+            # 注意：'consistency_score' 是一个示例字段，需要根据滚动回测的实际输出来确定
+            if not results_stage2 or results_stage2.get("consistency_score", 0) < 0.6:
+                 logger.warning("阶段二评估失败：策略在滚动回测中表现不一致，稳健性不足，评估流程终止。")
+                 if self.session: self.session.add_log(f"{log_prefix}: Stage 2 failed. Strategy lacks robustness. Pipeline stopped.")
+                 return None
+            logger.info("--- [阶段 2/4] 完成: 策略通过稳健性测试。 ---")
+            if self.session: self.session.add_log(f"{log_prefix}: Stage 2/4 passed.")
+
+            # --- 阶段三：潜力挖掘与参数寻优 (HPO) ---
+            logger.info("--- [阶段 3/4] 开始: 潜力挖掘与参数寻优 (HPO) ---")
+            if self.session: self.session.add_log(f"{log_prefix}: Stage 3/4 - HPO started.")
+
+            hpo_config_name = config.get("hpo_config")
+            if not hpo_config_name:
+                logger.warning("阶段三评估失败：策略配置中未指定 'hpo_config'，无法进行超参数优化，评估流程终止。")
+                if self.session: self.session.add_log(f"{log_prefix}: Stage 3 failed. 'hpo_config' not found. Pipeline stopped.")
+                return None
+
+            try:
+                best_params, best_score = self.hyperparameter_optimizer.run_optimization(
+                    strategy_config_name=config_name,
+                    hpo_config_name=hpo_config_name,
+                    n_trials=config.get("hpo_trials", 50), # 允许在配置中指定试验次数
+                    n_jobs=config.get("hpo_n_jobs", 1)      # 允许在配置中指定并行数
+                )
+            except Exception as e:
+                logger.error(f"阶段三 HPO 过程中发生严重错误: {e}", exc_info=True)
+                if self.session: self.session.add_log(f"{log_prefix}: Stage 3 failed with critical error during HPO. Pipeline stopped.")
+                return None
+
+            if not best_params:
+                logger.warning("阶段三评估失败：未能找到优化参数，评估流程终止。")
+                if self.session: self.session.add_log(f"{log_prefix}: Stage 3 failed. Could not find optimal parameters. Pipeline stopped.")
+                return None
+            
+            # 更新配置为最优参数，用于下一阶段
+            config["strategy"]["parameters"].update(best_params)
+            logger.info(f"已找到最优参数: {best_params}，将用于最终验证。")
+            logger.info("--- [阶段 3/4] 完成: 已找到潜在优化参数。 ---")
+            if self.session: self.session.add_log(f"{log_prefix}: Stage 3/4 passed.")
+
+            # --- 阶段四：最终验证 (标准回测) ---
+            logger.info("--- [阶段 4/4] 开始: 使用最优参数进行最终验证 ---")
+            if self.session: self.session.add_log(f"{log_prefix}: Stage 4/4 - Final Validation started.")
+            
+            # 使用更新了最优参数的 config 运行最终回测
+            final_results = self.backtest_engine.run_backtest_event_driven(config)
+            
+            logger.info("--- [阶段 4/4] 完成: 策略评估流程全部完成。 ---")
+            if self.session:
+                self.session.add_log(f"{log_prefix}: Completed successfully.")
+
+            return final_results
+
         except Exception as e:
-            logger.error(f"回测运行失败: {e}")
+            logger.error(f"策略评估工作流期间发生错误: {e}", exc_info=True)
+            if self.session:
+                self.session.add_log(f"{log_prefix}: Failed with error: {e}")
             return None
 
     def run_training(self, model_type="all"):
         """运行模型训练
         :param model_type: 模型类型 ('all', 'stable', 'trend', 'opportunistic', 'market')
         """
+        log_prefix = f"Training(model_type={model_type})"
+        if self.session:
+            self.session.add_log(f"{log_prefix}: Starting.")
+
         logger.info(f"开始训练{model_type}模型...")
         try:
             # 使用默认日期（过去3年）
             end_date = datetime.now().strftime("%Y-%m-%d")
             start_date = (datetime.now() - timedelta(days=3 * 365)).strftime("%Y-%m-%d")
+            if self.session:
+                self.session.add_log(f"{log_prefix}: Date range set from {start_date} to {end_date}.")
 
             # 运行训练
             if model_type == "all":
@@ -199,9 +380,13 @@ class QuantSystem:
                 result = self.training_manager.train_model(model_type, start_date, end_date)
 
             logger.info("模型训练完成")
+            if self.session:
+                self.session.add_log(f"{log_prefix}: Training completed successfully.")
             return result
         except Exception as e:
             logger.error(f"模型训练失败: {e}")
+            if self.session:
+                self.session.add_log(f"{log_prefix}: FAILED with error: {e}")
             return None
 
     def run_auto_trading(self):
@@ -224,51 +409,95 @@ class QuantSystem:
         """运行回测和训练一体化流程"""
         logger.info("开始回测和训练一体化流程...")
         try:
-            # 先运行回测
-            backtest_result = self.run_backtest(config_name)
-            if not backtest_result:
-                logger.error("回测失败，终止一体化流程")
+            # 阶段1: 执行回测
+            logger.info("--- 阶段1: 执行回测 ---")
+            if not config_name:
+                logger.error("必须提供配置文件名才能运行一体化流程。")
                 return None
 
-            # 再运行训练
-            training_result = self.run_training()
+            self.config_manager.update_config_from_file(config_name)
+            config = self.config_manager.get_config()
+            if not config:
+                logger.error(f"无法加载配置 '{config_name}'，终止一体化流程。")
+                return None
+
+            strategy_config = config.get('strategy', {})
+            symbol = strategy_config.get('symbol')
+            if not symbol:
+                logger.error("回测失败: 策略配置中未找到 'symbol'。")
+                return None
+
+            data_config = config.get('data', {})
+            start_date = data_config.get('start_date')
+            end_date = data_config.get('end_date')
+
+            data = self.data_manager.get_data(symbol, start_date, end_date, data_config=data_config)
+            if data.empty:
+                logger.error(f"回测失败: 无法加载 {symbol} 的数据。")
+                return None
+            
+            # 获取策略实例
+            strategy_name = strategy_config.get('name')
+            strategy = self.strategy_manager.get_strategy(strategy_name)
+            if not strategy:
+                logger.error(f"策略 '{strategy_name}' 未找到或未启用。")
+                return None
+
+            # 将单符号DataFrame转换为多级索引格式以创建MarketData对象
+            data.columns = pd.MultiIndex.from_product([[symbol], data.columns])
+            market_data = MarketData(data)
+
+            # 运行事件驱动回测
+            backtest_result = self.backtest_engine.run_backtest_event_driven(
+                market_data=market_data,
+                strategy=strategy
+            )
+            
+            if backtest_result is None or backtest_result.empty:
+                logger.error("回测失败，终止一体化流程")
+                return None
+            
+            logger.info("回测完成，准备开始模型训练。")
+
+            # 阶段2: 执行训练
+            logger.info("--- 阶段2: 执行模型训练 ---")
+            training_result = self.run_training(
+                start_date=start_date, 
+                end_date=end_date
+            )
             if not training_result:
                 logger.error("训练失败，终止一体化流程")
                 return None
 
             logger.info("回测和训练一体化流程完成")
-            return {"backtest_result": backtest_result, "training_result": training_result}
+            return {"backtest_result": backtest_result.to_dict(), "training_result": training_result}
         except Exception as e:
-            logger.error(f"回测和训练一体化流程失败: {e}")
+            logger.error(f"回测和训练一体化流程失败: {e}", exc_info=True)
             return None
 
+    def run_hpo(self, strategy_config_name, hpo_config_name):
+        """运行超参数优化流程"""
+        log_prefix = f"HPO(strategy_config={strategy_config_name}, hpo_config={hpo_config_name})"
+        logger.info(f"启动超参数优化流程: {log_prefix}")
+        if self.session:
+            self.session.add_log(f"{log_prefix}: Starting.")
 
-def main():
+        try:
+            self.hyperparameter_optimizer.run_optimization(
+                strategy_config_name=strategy_config_name,
+                hpo_config_name=hpo_config_name
+            )
+            logger.info("超参数优化流程完成")
+            if self.session:
+                self.session.add_log(f"{log_prefix}: HPO completed successfully.")
+        except Exception as e:
+            logger.error(f"超参数优化流程失败: {e}", exc_info=True)
+            if self.session:
+                self.session.add_log(f"{log_prefix}: FAILED with error: {e}")
+
+
+def main(args, session: TradingSession = None):
     """主函数"""
-    # 创建命令行参数解析器
-    parser = argparse.ArgumentParser(description="量化分析决策系统")
-    parser.add_argument(
-        "--mode",
-        type=str,
-        default="backtest",
-        choices=["backtest", "training", "auto", "all"],
-        help="运行模式: backtest(回测), training(训练), auto(自动交易), all(回测+训练)",
-    )
-    parser.add_argument("--config", type=str, help="回测配置名称")
-    parser.add_argument(
-        "--model-type",
-        type=str,
-        default="all",
-        choices=["all", "stable", "trend", "opportunistic", "market"],
-        help="训练模型类型",
-    )
-    parser.add_argument(
-        "--require-services", action="store_true", help="严格模式：启动前强制检查 MongoDB/Redis 服务健康，不通过则退出"
-    )
-
-    # 解析命令行参数
-    args = parser.parse_args()
-
     # 如果严格要求服务，则先进行服务健康检查（轻量级，避免重复初始化）
     if args.require_services:
         config = load_service_config()
@@ -282,20 +511,52 @@ def main():
         wait_for_services(mongodb_uri, redis_host, redis_port, strict_mode=True)
 
     # 初始化量化系统
-    quant_system = QuantSystem()
+    quant_system = QuantSystem(session=session)
 
     # 根据模式运行
-    if args.mode == "backtest":
-        quant_system.run_backtest(args.config)
+    if args.mode == "evaluate":
+        quant_system.run_evaluation_pipeline(args.config, getattr(args, 'start_date', None), getattr(args, 'end_date', None))
     elif args.mode == "training":
         quant_system.run_training(args.model_type)
     elif args.mode == "auto":
         quant_system.run_auto_trading()
     elif args.mode == "all":
         quant_system.run_backtest_and_training(args.config)
+    elif args.mode == "hpo":
+        if not args.strategy_config or not args.hpo_config:
+            logger.error("在 HPO 模式下，必须同时提供 --strategy-config 和 --hpo-config 参数。")
+            sys.exit(1)
+        quant_system.run_hpo(args.strategy_config, args.hpo_config)
     else:
         logger.error(f"未知的运行模式: {args.mode}")
 
 
 if __name__ == "__main__":
-    main()
+    # 创建命令行参数解析器
+    parser = argparse.ArgumentParser(description="量化分析决策系统")
+    parser.add_argument(
+        "--mode",
+        type=str,
+        default="evaluate",
+        choices=["evaluate", "training", "auto", "all", "hpo"],
+        help="运行模式: evaluate(策略评估), training(训练), auto(自动交易), all(评估+训练), hpo(超参数优化)",
+    )
+    parser.add_argument("--config", type=str, help="策略评估的配置名称")
+    parser.add_argument("--start_date", type=str, help="评估开始日期 (YYYY-MM-DD)")
+    parser.add_argument("--end_date", type=str, help="评估结束日期 (YYYY-MM-DD)")
+    parser.add_argument(
+        "--model-type",
+        type=str,
+        default="all",
+        choices=["all", "stable", "trend", "opportunistic", "market"],
+        help="训练模型类型",
+    )
+    parser.add_argument(
+        "--require-services", action="store_true", help="严格模式：启动前强制检查 MongoDB/Redis 服务健康，不通过则退出"
+    )
+    parser.add_argument("--strategy-config", type=str, help="HPO模式下待优化策略的基础配置文件名")
+    parser.add_argument("--hpo-config", type=str, help="HPO模式下的优化器配置文件名")
+
+    # 解析命令行参数
+    cli_args = parser.parse_args()
+    main(cli_args)

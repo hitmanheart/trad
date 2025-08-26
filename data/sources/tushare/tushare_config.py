@@ -25,30 +25,24 @@ class TushareConfig:
         else:
             token = os.environ.get("TUSHARE_TOKEN", "")
         minute_enabled = (minute_cfg or {}).get("minute_data_settings", {}).get("enabled", False)
-        supported = (minute_cfg or {}).get("minute_data_settings", {}).get(
-            "supported_frequencies", ["30min"]
-        )
+        supported = (minute_cfg or {}).get("minute_data_settings", {}).get("supported_frequencies", ["30min"])
         default_freq = (minute_cfg or {}).get("minute_data_settings", {}).get("default_frequency", "30min")
-        return TushareConfig(token=token, minute_enabled=minute_enabled, supported_frequencies=supported, default_frequency=default_freq)
+        return TushareConfig(
+            token=token, minute_enabled=minute_enabled, supported_frequencies=supported, default_frequency=default_freq
+        )
 
     @staticmethod
     def from_unified_config(config: dict) -> "TushareConfig":
         tushare_conf = config.get("tushare", {})
-        
+
         # 优先从tushare配置节获取token，其次是环境变量
-        if "token" in tushare_conf:
-            token = tushare_conf.get("token")
-        else:
-            token = os.environ.get("TUSHARE_TOKEN", "")
+        token = tushare_conf.get("token") if "token" in tushare_conf else os.environ.get("TUSHARE_TOKEN", "")
 
         minute_settings = config.get("minute_data_settings", {})
         minute_enabled = minute_settings.get("enabled", False)
         supported = minute_settings.get("supported_frequencies", ["30min"])
         default_freq = minute_settings.get("default_frequency", "30min")
-        
+
         return TushareConfig(
-            token=token, 
-            minute_enabled=minute_enabled, 
-            supported_frequencies=supported, 
-            default_frequency=default_freq
+            token=token, minute_enabled=minute_enabled, supported_frequencies=supported, default_frequency=default_freq
         )

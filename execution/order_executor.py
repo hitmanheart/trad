@@ -86,10 +86,7 @@ class OrderExecutor:
             return False
 
         # 验证订单类型
-        if order["order_type"] not in ["market", "limit", "stop"]:
-            return False
-
-        return True
+        return order["order_type"] in ["market", "limit", "stop"]
 
     def _execution_loop(self):
         """执行循环"""
@@ -125,7 +122,7 @@ class OrderExecutor:
         logger.info(f"开始执行一批订单，共 {len(self.order_queue)} 个订单")
 
         # 获取最新15分钟数据用于成交率监控
-        tickers = list(set([order["ticker"] for order in self.order_queue]))
+        tickers = list({order["ticker"] for order in self.order_queue})
         latest_15min_data = {}
 
         for ticker in tickers:

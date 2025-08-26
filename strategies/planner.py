@@ -72,9 +72,6 @@ class Planner:
         # 生成订单
         orders = self._generate_orders(signals, portfolio, market_data)
 
-        # 分配现金
-        cash_allocation = self._allocate_cash(signals, portfolio)
-
         # 优化执行批次
         batched_orders = self._optimize_execution_batches(orders, market_data)
 
@@ -111,22 +108,20 @@ class Planner:
             position_diff = signal["position_difference"]
 
             # 计算需要交易的数量
-            if abs(position_diff) < 1:  # 金额太小，跳过
-                quantity = 0
-            else:
-                quantity = int(position_diff / price)
+            quantity = 0 if abs(position_diff) < 1 else int(position_diff / price)
 
             # 持有信号的特殊处理 - 只有变化超过一定阈值才产生订单
-            if signal["signal_type"] == "持有":
-                if abs(position_diff) < 1000:  # 变化小于1000元不交易（匹配测试期望：600036 约864应不交易）
-                    quantity = 0
+            if signal["signal_type"] == "持有" and abs(position_diff) < 1000:  # 变化小于1000元不交易（匹配测试期望：600036 约864应不交易）
+                quantity = 0
 
-            orders[symbol] = {
-                "signal_type": signal["signal_type"],
+            # 订单信息应该继承自信号，并补充订单特有字段
+            order = signal.copy()
+            order.update({
                 "quantity": quantity,
                 "price": price,
                 "value": quantity * price,
-            }
+            })
+            orders[symbol] = order
 
         return orders
 
@@ -147,9 +142,6 @@ class Planner:
         buy_signals = {
             symbol: signal for symbol, signal in signals.items() if signal["signal_type"] in ["买入", "加仓"]
         }
-
-        # 计算总需求
-        total_needed = sum(signal["position_difference"] for signal in buy_signals.values())
 
         # 所有正向需求总额（包含持有等带来正向缺口）
         total_positive_needed = sum(

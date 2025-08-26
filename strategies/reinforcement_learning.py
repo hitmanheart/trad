@@ -8,6 +8,7 @@ import pandas as pd
 # 尝试导入 TensorFlow；若不可用则进入轻量级 Numpy 回退实现
 try:
     from tensorflow.keras import layers, models, optimizers  # type: ignore
+
     TF_AVAILABLE = True
 except Exception:  # 宽松兜底，任何导入异常都视为不可用
     layers = models = optimizers = None  # 占位，防止名称未定义
@@ -100,7 +101,7 @@ class RLAgent:
         - 在回退模式下 predict 由线性近似器实现，维持接口一致
         """
         if np.random.rand() <= self.config["epsilon"]:
-            return random.randrange(self.action_size)
+            return random.randrange(self.action_size)  # noqa: S311
         # 统一使用模型的 predict 接口
         act_values = self.model.predict(state, verbose=0)
         return int(np.argmax(act_values[0]))
@@ -221,12 +222,12 @@ class _SimpleQModel:
         # 计算梯度（MSE 对 W, b 的梯度）
         for _ in range(max(1, epochs)):
             pred = self.predict(state)
-            error = (pred - target)  # 形状 (1, action_size)
+            error = pred - target  # 形状 (1, action_size)
             # dL/dW = state.T @ error
-            grad_W = np.dot(state.T, error)
+            grad_w = np.dot(state.T, error)
             grad_b = error.reshape(-1)
             # SGD 更新
-            self.W -= self.learning_rate * grad_W
+            self.W -= self.learning_rate * grad_w
             self.b -= self.learning_rate * grad_b
 
     def get_weights(self):
@@ -235,8 +236,8 @@ class _SimpleQModel:
 
     def set_weights(self, weights):
         """与 Keras 接口对齐：从列表设置权重"""
-        W, b = weights
-        self.W = np.array(W, dtype=float, copy=True)
+        w, b = weights
+        self.W = np.array(w, dtype=float, copy=True)
         self.b = np.array(b, dtype=float, copy=True)
 
 
@@ -302,7 +303,6 @@ class EvolutionManager:
         # 简化的评估逻辑，实际应用中应该更复杂
         decisions = []
         for i in range(1, len(market_data)):
-            state = market_data.iloc[:i].values
             decision = trader.make_decision(market_data.iloc[:i])
             decisions.append(decision)
 

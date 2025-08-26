@@ -1,9 +1,9 @@
 import json
 import os
 import unittest
-from unittest.mock import patch
 
 from datetime import datetime
+from unittest.mock import patch
 
 from strategies.risk.risk_manager import RiskManager
 
@@ -17,18 +17,18 @@ class TestRiskManagerNewFeatures(unittest.TestCase):
             "liquidity_threshold": 1000000,  # 流动性阈值保持为100万，与代码默认值一致
             "stop_loss_threshold": 0.05,
         }
-        
+
         # Mock ConfigManager to control config values for tests
-        self.mock_get_config = patch('strategies.risk.risk_manager.ConfigManager.get_config').start()
+        self.mock_get_config = patch("strategies.risk.risk_manager.ConfigManager.get_config").start()
         self.mock_get_config.return_value = self.config
 
         # Mock AUDIT_LOG_PATH to use a test-specific log file
         self.test_audit_log = "logs/test_governance_audit.log"
-        self.mock_audit_log_path = patch('strategies.risk.risk_manager.AUDIT_LOG_PATH', self.test_audit_log).start()
+        self.mock_audit_log_path = patch("strategies.risk.risk_manager.AUDIT_LOG_PATH", self.test_audit_log).start()
 
         # 创建风险管理器实例
         self.risk_manager = RiskManager()
-        
+
         # 确保测试日志文件不存在
         if os.path.exists(self.test_audit_log):
             os.remove(self.test_audit_log)

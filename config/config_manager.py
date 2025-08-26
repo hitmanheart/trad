@@ -7,10 +7,11 @@ import json
 import os
 
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, ClassVar, Dict, Optional
 
 from config.config_validator import ConfigValidator
 from config.env_loader import config as env_config
+from core.governance.version_control import get_git_commit_hash
 from utils.logger import Logger
 
 logger = Logger("config_manager")
@@ -33,31 +34,68 @@ class ConfigManager:
     负责整合所有模块的配置，提供统一的配置访问接口
     """
 
-    _instance = None
-    _config = None
+    _instance: Optional['ConfigManager'] = None
+    _config: ClassVar[Dict[str, Any]] = {}
+    _initialized: bool = False
+    _config_dir: ClassVar[str] = os.path.dirname(__file__)
+
+    @property
+    def config_dir(self) -> str:
+        """返回配置文件的根目录。"""
+        return self._config_dir
 
     @classmethod
-    def get_instance(cls):
+    def get_instance(cls) -> "ConfigManager":
         """获取ConfigManager的单例实例。"""
         if cls._instance is None:
-            cls._instance = super().__new__(cls)
+            cls._instance = cls()
         return cls._instance
 
     @classmethod
     def reset_instance(cls):
         """重置单例实例，仅用于测试。"""
         cls._instance = None
-        cls._config = None
+        cls._config = {}
+        cls._initialized = False
 
-    def __new__(cls):
+    @classmethod
+    def reset_for_testing(cls):
+        """仅用于测试！重置单例实例。"""
+        cls._instance = None
+        cls._config = {}
+        cls._initialized = False
+
+    @classmethod
+    def update_from_dict(cls, new_config: Dict[str, Any]):
+        """
+        从字典更新配置，用于测试或动态调整。
+        """
+        if not isinstance(new_config, dict):
+            logger.warning("update_from_dict需要一个字典作为输入。")
+            return
+
+        def deep_update(d, u):
+            for k, v in u.items():
+                if isinstance(v, dict):
+                    d[k] = deep_update(d.get(k, {}), v)
+                else:
+                    d[k] = v
+            return d
+
+        deep_update(cls._config, new_config)
+        logger.info(f"配置已通过字典更新。更新的顶级键: {list(new_config.keys())}")
+
+    def __new__(cls) -> "ConfigManager":
         """单例模式"""
         if cls._instance is None:
             cls._instance = super().__new__(cls)
         return cls._instance
 
     def __init__(self):
-        if self._config is None:
+        """初始化配置，确保只加载一次。"""
+        if not self.__class__._initialized:
             self._load_unified_config()
+            self.__class__._initialized = True
 
     def _load_unified_config(self):
         """加载统一配置"""
@@ -92,7 +130,18 @@ class ConfigManager:
 
         # 从外部文件加载分钟数据配置
         minute_data_config_path = os.path.join(os.path.dirname(__file__), "minute_data_config.json")
-        self.update_config_from_file(minute_data_config_path, section="minute_data")
+        if os.path.exists(minute_data_config_path):
+            try:
+                with open(minute_data_config_path, encoding="utf-8") as f:
+                    file_config = json.load(f)
+                if "minute_data" not in base_config:
+                    base_config["minute_data"] = {}
+                base_config["minute_data"].update(file_config)
+                logger.info(f"已从 {minute_data_config_path} 加载配置到节点 'minute_data'")
+            except json.JSONDecodeError:
+                logger.error(f"解析配置文件失败 (JSON格式错误): {minute_data_config_path}")
+            except Exception as e:
+                logger.error(f"从文件加载配置失败: {minute_data_config_path}, 错误: {e}")
 
         # 验证配置
         validator = ConfigValidator()
@@ -171,12 +220,12 @@ class ConfigManager:
         training_base = base_config.get("training", {})
 
         return {
-            "checkpoint_dir": "./models/checkpoints",
-            "tensorboard_dir": "./logs/tensorboard",
-            "early_stopping_patience": 10,
-            "model_validation_split": 0.2,
-            "enable_gpu": True,
-            "mixed_precision": True,
+            "checkpoint_dir": training_base.get("checkpoint_dir", "./models/checkpoints"),
+            "tensorboard_dir": training_base.get("tensorboard_dir", "./logs/tensorboard"),
+            "early_stopping_patience": training_base.get("early_stopping_patience", 10),
+            "model_validation_split": training_base.get("model_validation_split", 0.2),
+            "enable_gpu": training_base.get("enable_gpu", True),
+            "mixed_precision": training_base.get("mixed_precision", True),
         }
 
     def _build_risk_config(self, base_config: Dict[str, Any]) -> Dict[str, Any]:
@@ -184,10 +233,12 @@ class ConfigManager:
         risk_base = base_config.get("risk_management", {})
 
         return {
-            "enable_real_time_monitoring": True,
-            "alert_thresholds": {"portfolio_loss": 0.05, "single_stock_loss": 0.10, "volatility_spike": 2.0},
-            "auto_stop_loss": True,
-            "position_sizing_method": "kelly",
+            "enable_real_time_monitoring": risk_base.get("enable_real_time_monitoring", True),
+            "alert_thresholds": risk_base.get(
+                "alert_thresholds", {"portfolio_loss": 0.05, "single_stock_loss": 0.10, "volatility_spike": 2.0}
+            ),
+            "auto_stop_loss": risk_base.get("auto_stop_loss", True),
+            "position_sizing_method": risk_base.get("position_sizing_method", "kelly"),
         }
 
     def _build_system_config(self, base_config: Dict[str, Any]) -> Dict[str, Any]:
@@ -195,11 +246,11 @@ class ConfigManager:
         system_base = base_config.get("system", {})
 
         return {
-            "enable_metrics": True,
-            "metrics_retention_days": 30,
-            "health_check_interval": 60,
-            "auto_restart_on_failure": True,
-            "log_rotation_size_mb": 100,
+            "enable_metrics": system_base.get("enable_metrics", True),
+            "metrics_retention_days": system_base.get("metrics_retention_days", 30),
+            "health_check_interval": system_base.get("health_check_interval", 60),
+            "auto_restart_on_failure": system_base.get("auto_restart_on_failure", True),
+            "log_rotation_size_mb": system_base.get("log_rotation_size_mb", 100),
         }
 
     def get_config(self) -> Dict[str, Any]:
@@ -257,7 +308,7 @@ class ConfigManager:
             return
 
         try:
-            with open(file_path, "r", encoding="utf-8") as f:
+            with open(file_path, encoding="utf-8") as f:
                 file_config = json.load(f)
 
             if section:
@@ -298,7 +349,11 @@ class ConfigManager:
         try:
             # 添加保存时间戳
             config_to_save = self._config.copy()
-            config_to_save["_metadata"] = {"saved_at": datetime.now().isoformat(), "version": "1.0.0"}
+            config_to_save["_metadata"] = {
+                "saved_at": datetime.now().isoformat(),
+                "version": "1.0.0",
+                "git_commit_hash": get_git_commit_hash(),
+            }
 
             with open(file_path, "w", encoding="utf-8") as f:
                 json.dump(config_to_save, f, ensure_ascii=False, indent=4)
@@ -312,7 +367,8 @@ class ConfigManager:
     def reload_config(self):
         """重新加载配置"""
         logger.info("重新加载配置...")
-        self._config = None
+        self.__class__._config = {}
+        self.__class__._initialized = False
         self._load_unified_config()
 
 

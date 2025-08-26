@@ -1,14 +1,15 @@
-from datetime import datetime
 import logging
+
+from datetime import datetime
 
 import numpy as np
 import pandas as pd
 
+from data.alerting_manager import AlertingManager
 from data.clean_transform import DataCleaner
 from data.missing_value_handler import MissingValueHandler
 from data.outlier_detector import OutlierDetector
 from data.quality_report import DataQualityReport
-from data.alerting_manager import AlertingManager
 
 # DataCache will be imported lazily in __new__
 
@@ -20,26 +21,27 @@ class DataProcessor:
     _lock = False
 
     def __new__(cls, cache_dir="./data/cache"):
-        if cls._instance is None:
-            # 确保线程安全的简单实现
-            if not cls._lock:
+        if cls._instance is None and not cls._lock:
                 cls._lock = True
-                cls._instance = super(DataProcessor, cls).__new__(cls)
+                cls._instance = super().__new__(cls)
                 # 初始化实例属性
                 try:
-                    from data.data_cache import DataCache
                     from config.config_manager import get_config
+                    from data.data_cache import DataCache
 
                     # 使用统一配置初始化
                     unified_config = get_config()
                     cls._instance.cache = DataCache(config=unified_config)
-                    
+
                     # 初始化数据质量工具
-                    dq_config = unified_config.get('data_quality', {})
-                    cls._instance.missing_value_handler = MissingValueHandler(dq_config.get('missing_values', {}))
-                    cls._instance.outlier_detector = OutlierDetector(dq_config.get('outliers', {}))
-                    cls._instance.duplicate_check_config = dq_config.get('duplicate_check', {})
-                    cls._instance.alerting_manager = AlertingManager(dq_config.get('alerting', {}))
+                    dq_config = unified_config.get("data_quality", {})
+                    default_policy_name = dq_config.get("default_policy", "strict")
+                    policy_config = dq_config.get("policies", {}).get(default_policy_name, {})
+
+                    cls._instance.missing_value_handler = MissingValueHandler(policy_config.get("missing_value", {}))
+                    cls._instance.outlier_detector = OutlierDetector(policy_config.get("outlier", {}))
+                    cls._instance.duplicate_check_config = dq_config.get("duplicate_check", {})
+                    cls._instance.alerting_manager = AlertingManager(dq_config.get("alerting", {}))
                     cls._instance.data_cleaner = DataCleaner(dq_config)
 
                 except Exception as e:
@@ -47,7 +49,7 @@ class DataProcessor:
                     # 降级：没有缓存也不影响数据清洗功能
                     cls._instance.cache = None
                     cls._instance.missing_value_handler = None
-                    cls._instance.data_cleaner = DataCleaner() # 使用默认配置
+                    cls._instance.data_cleaner = DataCleaner()  # 使用默认配置
                 cls._lock = False
         return cls._instance
 
@@ -63,7 +65,7 @@ class DataProcessor:
             return df
 
         # 创建数据质量报告
-        report = DataQualityReport(data_type, self.config.get('data_quality', {}).get('report', {}))
+        report = DataQualityReport(data_type, self.config.get("data_quality", {}).get("report", {}))
         report.record_initial_state(df)
 
         # 数据质量验证检查
@@ -81,16 +83,20 @@ class DataProcessor:
 
         # Based on the configuration, perform duplicate checks.
         before_count = len(df)
-        if self.duplicate_check_config.get('enabled', False):
-            unique_keys = self.duplicate_check_config.get('by_data_type', {}).get(data_type, self.duplicate_check_config.get('default_unique_keys', []))
+        if self.duplicate_check_config.get("enabled", False):
+            unique_keys = self.duplicate_check_config.get("by_data_type", {}).get(
+                data_type, self.duplicate_check_config.get("default_unique_keys", [])
+            )
             if unique_keys:
                 # Check if all keys are in the dataframe columns
                 if all(key in df.columns for key in unique_keys):
-                    df = df.drop_duplicates(subset=unique_keys, keep='first')
+                    df = df.drop_duplicates(subset=unique_keys, keep="first")
                 else:
-                    logger.warning(f"Not all unique keys {unique_keys} found in columns for data_type {data_type}. Skipping duplicate check.")
+                    logger.warning(
+                        f"Not all unique keys {unique_keys} found in columns for data_type {data_type}. Skipping duplicate check."
+                    )
             else:
-                 df = df.drop_duplicates()
+                df = df.drop_duplicates()
         else:
             # Fallback to the old logic if not enabled
             df = df.drop_duplicates()
@@ -128,15 +134,15 @@ class DataProcessor:
         elif data_type == "15min":
             # 创建数据副本避免SettingWithCopyWarning
             df = df.copy()
-            
+
             # 确保必要字段存在
             if "ts_code" not in df.columns:
                 df["ts_code"] = "000001.SZ"  # 添加默认股票代码
-            
+
             # 如果没有amount列但有volume和close，使用近似值
             if "amount" not in df.columns and "volume" in df.columns and "close" in df.columns:
                 df["amount"] = df["volume"] * df["close"]
-            
+
             # 确保数据按时间排序
             df = df.sort_values(["ts_code", "trade_time"])
 
@@ -195,7 +201,7 @@ class DataProcessor:
                     negative_count = (df[col] <= 0).sum()
                     if negative_count > 0:
                         logger.warning(f"数据类型 {data_type}: {col} 列发现 {negative_count} 个非正值")
-                    
+
                     # 检查异常高值
                     if col in df.columns and not df[col].empty:
                         q99 = df[col].quantile(0.99)
@@ -204,9 +210,8 @@ class DataProcessor:
                             logger.warning(f"数据类型 {data_type}: {col} 列发现 {extreme_count} 个极值")
 
         # 时间序列完整性检查（仅对时间序列数据）
-        if data_type in ["daily", "15min"] and "trade_date" in df.columns:
-            if not df["trade_date"].is_monotonic_increasing:
-                logger.warning(f"数据类型 {data_type}: 时间序列非单调递增")
+        if data_type in ["daily", "15min"] and "trade_date" in df.columns and not df["trade_date"].is_monotonic_increasing:
+            logger.warning(f"数据类型 {data_type}: 时间序列非单调递增")
 
     def calculate_technical_indicators(self, df, frequency="daily"):
         """计算常用技术指标
@@ -218,10 +223,7 @@ class DataProcessor:
             return df
 
         # 根据频率排序数据
-        if frequency == "daily":
-            df = df.sort_values("trade_date")
-        else:  # 30min, 15min or 5min
-            df = df.sort_values("trade_time")
+        df = df.sort_values("trade_date") if frequency == "daily" else df.sort_values("trade_time")
 
         # 移动平均线 - 针对不同频率使用不同窗口
         if frequency == "daily":
@@ -316,14 +318,20 @@ class DataProcessor:
         df = self.add_ema_indicators(df)
         df = self.add_macd_components(df)
 
+        # 新增：ATR, KDJ, ROC, CCI
+        df = self.add_atr(df)
+        df = self.add_kdj(df)
+        df = self.add_roc(df)
+        df = self.add_cci(df)
+
         return df
 
     def add_parkinson_volatility(self, df: pd.DataFrame, window: int = 20) -> pd.DataFrame:
         """计算Parkinson波动率"""
         try:
             df = df.copy()
-            log_ratio = np.log(df['high'] / df['low'])
-            df['parkinson_vol'] = np.sqrt(log_ratio.rolling(window=window).mean() / (4 * np.log(2)))
+            log_ratio = np.log(df["high"] / df["low"])
+            df["parkinson_vol"] = np.sqrt(log_ratio.rolling(window=window).mean() / (4 * np.log(2)))
             return df
         except Exception as e:
             logger.warning(f"计算Parkinson波动率失败: {e}")
@@ -337,36 +345,38 @@ class DataProcessor:
         """
         try:
             df = df.copy()
-            
+
             # 计算总的流入和流出（根据净流入反推）
             # 假设总净流入 = 主力净流入 + 散户净流入
-            if 'main_net_inflow' in df.columns:
-                df['net_flow'] = df['main_net_inflow']
+            if "main_net_inflow" in df.columns:
+                df["net_flow"] = df["main_net_inflow"]
             else:
                 # 使用细粒度字段计算
-                flow_columns = ['super_large_net_inflow', 'large_net_inflow', 'medium_net_inflow', 'small_net_inflow']
+                flow_columns = ["super_large_net_inflow", "large_net_inflow", "medium_net_inflow", "small_net_inflow"]
                 available_columns = [col for col in flow_columns if col in df.columns]
                 if available_columns:
-                    df['net_flow'] = df[available_columns].sum(axis=1)
+                    df["net_flow"] = df[available_columns].sum(axis=1)
                 else:
                     logger.warning("资金流数据缺失，使用默认值0")
-                    df['net_flow'] = 0
-            
+                    df["net_flow"] = 0
+
             # 计算资金流比率（需要市值数据）
-            if 'market_cap' in df.columns:
-                df['flow_ratio'] = df['net_flow'] / df['market_cap']
+            if "market_cap" in df.columns:
+                df["flow_ratio"] = df["net_flow"] / df["market_cap"]
             else:
                 logger.warning("缺少市值数据，无法计算flow_ratio")
-                df['flow_ratio'] = 0
-                
+                df["flow_ratio"] = 0
+
             # 计算主力资金占比
-            if all(col in df.columns for col in ['super_large_net_inflow', 'large_net_inflow']):
-                df['main_inflow_ratio'] = (df['super_large_net_inflow'] + df['large_net_inflow']) / (df['net_flow'].abs() + 1e-8)
-            
+            if all(col in df.columns for col in ["super_large_net_inflow", "large_net_inflow"]):
+                df["main_inflow_ratio"] = (df["super_large_net_inflow"] + df["large_net_inflow"]) / (
+                    df["net_flow"].abs() + 1e-8
+                )
+
             # 计算散户资金占比
-            if 'small_net_inflow' in df.columns:
-                df['retail_inflow_ratio'] = df['small_net_inflow'] / (df['net_flow'].abs() + 1e-8)
-            
+            if "small_net_inflow" in df.columns:
+                df["retail_inflow_ratio"] = df["small_net_inflow"] / (df["net_flow"].abs() + 1e-8)
+
             return df
         except Exception as e:
             logger.error(f"计算资金流指标失败: {e}")
@@ -376,17 +386,17 @@ class DataProcessor:
         """计算布林带指标"""
         try:
             df = df.copy()
-            if 'close' not in df.columns:
+            if "close" not in df.columns:
                 logger.warning("缺少close列，无法计算布林带")
                 return df
-                
-            rolling_mean = df['close'].rolling(window=window).mean()
-            rolling_std = df['close'].rolling(window=window).std()
-            
-            df['bb_upper'] = rolling_mean + (rolling_std * num_std)
-            df['bb_middle'] = rolling_mean
-            df['bb_lower'] = rolling_mean - (rolling_std * num_std)
-            
+
+            rolling_mean = df["close"].rolling(window=window).mean()
+            rolling_std = df["close"].rolling(window=window).std()
+
+            df["bb_upper"] = rolling_mean + (rolling_std * num_std)
+            df["bb_middle"] = rolling_mean
+            df["bb_lower"] = rolling_mean - (rolling_std * num_std)
+
             return df
         except Exception as e:
             logger.error(f"计算布林带指标失败: {e}")
@@ -396,33 +406,110 @@ class DataProcessor:
         """计算EMA指标"""
         try:
             df = df.copy()
-            if 'close' not in df.columns:
+            if "close" not in df.columns:
                 logger.warning("缺少close列，无法计算EMA")
                 return df
-                
-            df['ema_12'] = df['close'].ewm(span=12, adjust=False).mean()
-            df['ema_26'] = df['close'].ewm(span=26, adjust=False).mean()
-            
+
+            df["ema_12"] = df["close"].ewm(span=12, adjust=False).mean()
+            df["ema_26"] = df["close"].ewm(span=26, adjust=False).mean()
+
             return df
         except Exception as e:
             logger.error(f"计算EMA指标失败: {e}")
+            return df
+
+    def add_atr(self, df: pd.DataFrame, window: int = 14) -> pd.DataFrame:
+        """计算ATR指标"""
+        try:
+            df = df.copy()
+            if not all(col in df.columns for col in ["high", "low", "close"]):
+                logger.warning("缺少 high, low, close 列，无法计算ATR")
+                return df
+
+            high_low = df["high"] - df["low"]
+            high_close = np.abs(df["high"] - df["close"].shift())
+            low_close = np.abs(df["low"] - df["close"].shift())
+
+            tr_df = pd.DataFrame({'high_low': high_low, 'high_close': high_close, 'low_close': low_close})
+            tr = tr_df.max(axis=1)
+            # 第一个TR值是未定义的，因为它依赖于前一个收盘价
+            tr.iloc[0] = np.nan
+            # 使用min_periods=window确保只有在完整的TR窗口可用时才计算第一个ATR值
+            df["atr"] = tr.rolling(window=window, min_periods=window).mean()
+            
+            return df
+        except Exception as e:
+            logger.error(f"计算ATR指标失败: {e}")
+            return df
+
+    def add_kdj(self, df: pd.DataFrame, n: int = 9, m1: int = 3, m2: int = 3) -> pd.DataFrame:
+        """计算KDJ指标"""
+        try:
+            df = df.copy()
+            if not all(col in df.columns for col in ["high", "low", "close"]):
+                logger.warning("缺少 high, low, close 列，无法计算KDJ")
+                return df
+
+            low_list = df["low"].rolling(window=n).min()
+            high_list = df["high"].rolling(window=n).max()
+            rsv = (df["close"] - low_list) / (high_list - low_list) * 100
+            df["kdj_k"] = rsv.ewm(com=m1 - 1).mean()
+            df["kdj_d"] = df["kdj_k"].ewm(com=m2 - 1).mean()
+            df["kdj_j"] = 3 * df["kdj_k"] - 2 * df["kdj_d"]
+
+            return df
+        except Exception as e:
+            logger.error(f"计算KDJ指标失败: {e}")
+            return df
+
+    def add_roc(self, df: pd.DataFrame, n: int = 12) -> pd.DataFrame:
+        """计算ROC指标"""
+        try:
+            df = df.copy()
+            if "close" not in df.columns:
+                logger.warning("缺少 close 列，无法计算ROC")
+                return df
+
+            df["roc"] = (df["close"] - df["close"].shift(n)) / df["close"].shift(n) * 100
+
+            return df
+        except Exception as e:
+            logger.error(f"计算ROC指标失败: {e}")
+            return df
+
+    def add_cci(self, df: pd.DataFrame, n: int = 14) -> pd.DataFrame:
+        """计算CCI指标"""
+        try:
+            df = df.copy()
+            if not all(col in df.columns for col in ["high", "low", "close"]):
+                logger.warning("缺少 high, low, close 列，无法计算CCI")
+                return df
+
+            tp = (df["high"] + df["low"] + df["close"]) / 3
+            ma = tp.rolling(window=n).mean()
+            md = (tp - ma).abs().rolling(window=n).mean()
+            df["cci"] = (tp - ma) / (0.015 * md)
+
+            return df
+        except Exception as e:
+            logger.error(f"计算CCI指标失败: {e}")
             return df
 
     def add_macd_components(self, df: pd.DataFrame) -> pd.DataFrame:
         """计算MACD分解指标（DIF、DEA）"""
         try:
             df = df.copy()
-            
+
             # 先计算EMA如果没有的话
-            if 'ema_12' not in df.columns or 'ema_26' not in df.columns:
+            if "ema_12" not in df.columns or "ema_26" not in df.columns:
                 df = self.add_ema_indicators(df)
-            
+
             # 计算DIF线
-            df['dif'] = df['ema_12'] - df['ema_26']
-            
+            df["dif"] = df["ema_12"] - df["ema_26"]
+
             # 计算DEA线（DIF的9日EMA）
-            df['dea'] = df['dif'].ewm(span=9, adjust=False).mean()
-            
+            df["dea"] = df["dif"].ewm(span=9, adjust=False).mean()
+
             return df
         except Exception as e:
             logger.error(f"计算MACD分解指标失败: {e}")
@@ -446,7 +533,7 @@ class DataProcessor:
         df["trade_time"] = pd.to_datetime(df["trade_time"], errors="coerce")
         market_index_df["trade_time"] = pd.to_datetime(market_index_df["trade_time"], errors="coerce")
         df = df.dropna(subset=["trade_time"])
-        market_index_df = market_index_df.dropna(subset=["trade_time"]) 
+        market_index_df = market_index_df.dropna(subset=["trade_time"])
 
         # 计算板块相对强度 RS (Relative Strength)
         if "pct_chg" in df.columns and "pct_chg" in market_index_df.columns:
@@ -535,7 +622,6 @@ class DataProcessor:
     def get_market_env_data(self, index_df, concept_df, limit_list_df, start_date=None, end_date=None):
         """为市场环境官提供数据"""
         # 尝试从缓存获取数据
-        cache_key = f"market_env_data_{start_date}_{end_date}"
         cached_data = self.get_cached_data("market_env", start_date=start_date, end_date=end_date)
 
         if cached_data is not None:
@@ -581,7 +667,6 @@ class DataProcessor:
     def get_trading_data(self, daily_df, market_env_data=None, stock_code="all", start_date=None, end_date=None):
         """为交易策略模块提供数据"""
         # 尝试从缓存获取数据
-        cache_key = f"trading_data_{stock_code}_{start_date}_{end_date}"
         cached_df = self.get_cached_data("daily", stock_code=stock_code, start_date=start_date, end_date=end_date)
 
         if cached_df is not None:
@@ -616,7 +701,6 @@ class DataProcessor:
     ):
         """为资金行为分析官提供数据"""
         # 尝试从缓存获取数据
-        cache_key = f"fund_behavior_data_{stock_code}_{start_date}_{end_date}"
         cached_data = self.get_cached_data(
             "fund_behavior", stock_code=stock_code, start_date=start_date, end_date=end_date
         )
@@ -662,7 +746,6 @@ class DataProcessor:
     ):
         """为基本面分析模块提供数据"""
         # 尝试从缓存获取数据
-        cache_key = f"fundamental_data_{stock_code}_{start_date}_{end_date}"
         cached_data = self.get_cached_data(
             "fundamental", stock_code=stock_code, start_date=start_date, end_date=end_date
         )
@@ -704,7 +787,6 @@ class DataProcessor:
     ):
         """为风险控制模块提供数据"""
         # 尝试从缓存获取数据
-        cache_key = f"risk_data_{stock_code}_{start_date}_{end_date}"
         cached_data = self.get_cached_data("risk", stock_code=stock_code, start_date=start_date, end_date=end_date)
 
         if cached_data is not None:
@@ -740,7 +822,7 @@ class DataProcessor:
 
 def main():
     # 示例用法
-    processor = DataProcessor()
+    DataProcessor()
     logger.info("数据处理模块初始化完成")
 
 

@@ -1,6 +1,8 @@
-import pandas as pd
+from typing import Any, Dict, List
+
 import numpy as np
-from typing import Dict, Any, List
+import pandas as pd
+
 
 class OutlierDetector:
     """
@@ -16,13 +18,13 @@ class OutlierDetector:
                                       It should contain a default 'method' and parameters,
                                       and an optional 'override' list for field-specific rules.
         """
-        if not config or 'method' not in config:
+        if not config or "method" not in config:
             raise ValueError("Outlier detection config must be provided and contain a 'method'.")
         self.config = config
-        self.default_method = config.get('method', 'iqr')
-        self.default_iqr_multiplier = config.get('iqr_multiplier', 1.5)
-        self.default_z_score_threshold = config.get('z_score_threshold', 3.0)
-        self.overrides = {item['field']: item for item in config.get('override', [])}
+        self.default_method = config.get("method", "iqr")
+        self.default_iqr_multiplier = config.get("iqr_multiplier", 1.5)
+        self.default_z_score_threshold = config.get("z_score_threshold", 3.0)
+        self.overrides = {item["field"]: item for item in config.get("override", [])}
 
     def handle(self, df: pd.DataFrame) -> (pd.DataFrame, Dict[str, List[int]]):
         """
@@ -43,7 +45,7 @@ class OutlierDetector:
         df_clean = df.copy()
 
         # 获取要检查的列
-        columns_to_check = self.config.get('columns', [])
+        columns_to_check = self.config.get("columns", [])
         if not columns_to_check:
             columns_to_check = [col for col in df.columns if pd.api.types.is_numeric_dtype(df[col])]
 
@@ -51,12 +53,12 @@ class OutlierDetector:
             if not pd.api.types.is_numeric_dtype(df[col]):
                 continue
 
-            method = self.config.get('method', self.default_method)
-            if method == 'iqr':
-                iqr_multiplier = self.config.get('threshold', self.default_iqr_multiplier)
+            method = self.config.get("method", self.default_method)
+            if method == "iqr":
+                iqr_multiplier = self.config.get("threshold", self.default_iqr_multiplier)
                 outliers = self._detect_iqr(df[col], iqr_multiplier)
-            elif method == 'z_score':
-                z_score_threshold = self.config.get('threshold', self.default_z_score_threshold)
+            elif method == "z_score":
+                z_score_threshold = self.config.get("threshold", self.default_z_score_threshold)
                 outliers = self._detect_z_score(df[col], z_score_threshold)
             else:
                 continue
@@ -65,7 +67,7 @@ class OutlierDetector:
                 outlier_info[col] = outliers.index.tolist()
 
         # 如果配置了处理策略，则处理异常值
-        if self.config.get('handle_method') == 'clip':
+        if self.config.get("handle_method") == "clip":
             for col, indices in outlier_info.items():
                 if indices:
                     q1 = df_clean[col].quantile(0.25)

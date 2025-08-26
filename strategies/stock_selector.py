@@ -2,9 +2,13 @@ from typing import Dict, List, Optional
 
 import numpy as np
 import pandas as pd
+import torch
 
+from config.config_manager import ConfigManager
 from data.data_loader import DataLoader
+from data.data_processor import DataProcessor
 from data.stock_pool_manager import StockPoolManager
+from strategies.gating_network import GatingNetwork
 from strategies.market_env_judge import MarketEnvJudge
 from utils.log_config import get_logger
 from utils.logger import Logger
@@ -24,22 +28,24 @@ class StockSelector:
         初始化选股官
         :param config: 配置字典
         """
-        self.config = config or {
-            "stable_stocks_limit": 10,
-            "trend_stocks_limit": 10,
-            "opportunistic_stocks_limit": 10,
-            "explorer_stocks_sample_size": 50,  # 探索型交易员的股票样本量
-            "feature_importance_threshold": 0.01,  # 特征重要性阈值
-        }
+        self.config = config or {}
+        self.use_moe = self.config.get("use_moe", True)  # 默认启用MoE
         self.logger = Logger("StockSelector")
+        self.config_manager = ConfigManager()
         self.market_judge = MarketEnvJudge()
-        # 动态导入以避免循环依赖
-
-        self.data_loader = DataLoader(config)
-        self.stock_pool_manager = StockPoolManager(config)
+        self.data_loader = DataLoader.get_instance()
+        self.data_processor = DataProcessor()
+        self.stock_pool_manager = StockPoolManager(self.config_manager)
         self.stock_pool = None
         self.feature_importance = {"stable": {}, "trend": {}, "opportunistic": {}, "explorer": {}}
         self._initialize_feature_importance()
+
+        # MoE (Mixture of Experts) components
+        self.num_experts = 4  # stable, trend, opportunistic, explorer
+        # 5 (market env probs) + 10 (stock features)
+        self.input_dim = 15
+        self.gating_network = GatingNetwork(input_dim=self.input_dim, num_experts=self.num_experts)
+        self.expert_map = {0: "stable", 1: "trend", 2: "opportunistic", 3: "explorer"}
 
     def _initialize_feature_importance(self):
         """
@@ -102,22 +108,140 @@ class StockSelector:
                 logger.error("股票池为空，无法选择股票")
                 return []
 
-        # 分析当前市场环境
-        market_env = self.market_judge.analyze_market_environment(market_data)
-        logger.info(f"当前市场环境分析: {market_env}")
-
-        # 根据交易员类型选择股票
-        if trader_type == "stable":
-            return self._select_stable_stocks(market_env)
-        elif trader_type == "trend":
-            return self._select_trend_stocks(market_env)
-        elif trader_type == "opportunistic":
-            return self._select_opportunistic_stocks(market_env)
-        elif trader_type == "explorer":
-            return self._select_explorer_stocks(market_env)
+        if self.use_moe:
+            logger.info("使用 MoE 架构选择股票")
+            all_selections = self._select_stocks_with_moe(market_data)
+            return all_selections.get(trader_type, [])
         else:
-            logger.error(f"未知的交易员类型: {trader_type}")
-            return []
+            logger.info("使用传统架构选择股票")
+            # 分析当前市场环境
+            market_env = self.market_judge.analyze_market_environment(market_data)
+            logger.info(f"当前市场环境分析: {market_env}")
+
+            # 根据交易员类型选择股票
+            if trader_type == "stable":
+                return self._select_stable_stocks(market_env)
+            elif trader_type == "trend":
+                return self._select_trend_stocks(market_env)
+            elif trader_type == "opportunistic":
+                return self._select_opportunistic_stocks(market_env)
+            elif trader_type == "explorer":
+                return self._select_explorer_stocks(market_env)
+            else:
+                logger.error(f"未知的交易员类型: {trader_type}")
+                return []
+
+    def _select_stocks_with_moe(self, market_data: pd.DataFrame) -> Dict[str, List[str]]:
+        """
+        使用MoE架构为所有交易员类型选择股票。
+        为股票池中的每只股票分配最合适的交易员，然后返回分类结果。
+        """
+        # 1. 分析市场环境
+        market_env = self.market_judge.analyze_market_environment(market_data)
+        market_state_probs = market_env.get("probabilities", [0.2] * 5)
+
+        # 2. 获取所有股票的特征数据
+        all_stocks = self.stock_pool["ts_code"].tolist()
+        fundamental_data = self._get_fundamental_data(all_stocks)
+        technical_data = self._get_technical_data(all_stocks)
+        event_data = self._get_event_data(all_stocks)
+
+        # 3. 为每只股票分配专家
+        assignments = {trader_type: [] for trader_type in self.expert_map.values()}
+
+        for stock_code in all_stocks:
+            # 4. 构建输入向量
+            stock_features = self._get_unified_features_for_stock(
+                stock_code, fundamental_data, technical_data, event_data
+            )
+
+            if stock_features is None:
+                logger.warning(f"无法为 {stock_code} 获取统一特征，已跳过")
+                continue
+
+            input_tensor = self._prepare_gating_input(market_state_probs, stock_features)
+
+            # 5. 通过门控网络获取权重
+            with torch.no_grad():
+                expert_weights = self.gating_network(input_tensor)
+
+            # 6. 分配给权重最高的专家
+            best_expert_idx = torch.argmax(expert_weights).item()
+            assigned_trader = self.expert_map[best_expert_idx]
+            assignments[assigned_trader].append(stock_code)
+
+        log_info = {k: len(v) for k, v in assignments.items()}
+        logger.info(f"MoE 分配结果: {log_info}")
+
+        # 7. 对每个专家的股票列表进行排序和筛选 (TODO: 后续版本实现)
+        # 当前版本直接返回分配结果
+        final_selection = {}
+        for trader_type, stock_list in assignments.items():
+            limit = self.config.get(f"{trader_type}_stocks_limit", 10)
+            final_selection[trader_type] = stock_list[:limit]
+
+        return final_selection
+
+    def _get_unified_features_for_stock(
+        self, stock_code: str, fundamental_data: pd.DataFrame, technical_data: pd.DataFrame, event_data: pd.DataFrame
+    ) -> Optional[Dict[str, float]]:
+        """
+        为单个股票提取统一的特征字典。
+        """
+        features = {}
+        # Fundamental features
+        f_data = fundamental_data[fundamental_data["ts_code"] == stock_code]
+        if not f_data.empty:
+            f_data = f_data.iloc[0]
+            features["pe_ttm"] = f_data.get("pe_ttm", 0.0)
+            features["pb_mrq"] = f_data.get("pb", 0.0)
+            features["dividend_yield"] = f_data.get("dv_ratio", 0.0)
+            features["debt_to_equity"] = f_data.get("debt_to_assets", 0.0)
+        else:
+            return None
+
+        # Technical features
+        t_data = technical_data[technical_data["ts_code"] == stock_code]
+        if not t_data.empty:
+            t_data = t_data.iloc[0]
+            features["rsi"] = t_data.get("rsi", 50.0)
+            features["macd"] = t_data.get("macd", 0.0)
+            features["cci"] = t_data.get("cci", 0.0)
+            features["atr"] = t_data.get("atr", 0.0)
+            features["momentum"] = t_data.get("mom", 0.0)
+        else:
+            return None
+
+        # Event features
+        e_data = event_data[event_data["ts_code"] == stock_code]
+        if not e_data.empty:
+            features["news_sentiment_score"] = e_data["sentiment_score"].mean()
+        else:
+            features["news_sentiment_score"] = 0.0
+
+        return features
+
+    def _prepare_gating_input(self, market_probs: List[float], stock_features: Dict[str, float]) -> torch.Tensor:
+        """
+        准备门控网络的输入张量。
+        """
+        feature_order = [
+            "pe_ttm", "pb_mrq", "dividend_yield", "debt_to_equity",
+            "rsi", "macd", "cci", "atr", "momentum",
+            "news_sentiment_score",
+        ]
+        stock_feature_values = [stock_features.get(f, 0.0) for f in feature_order]
+        stock_feature_values = np.nan_to_num(stock_feature_values, nan=0.0, posinf=0.0, neginf=0.0).tolist()
+
+        combined_features = market_probs + stock_feature_values
+        
+        if len(combined_features) != self.input_dim:
+            padding = [0.0] * (self.input_dim - len(combined_features))
+            combined_features.extend(padding)
+            combined_features = combined_features[:self.input_dim]
+
+
+        return torch.tensor(combined_features, dtype=torch.float32).unsqueeze(0)
 
     def _select_stable_stocks(self, market_env: Dict) -> List[str]:
         """
@@ -283,27 +407,84 @@ class StockSelector:
 
     def _get_fundamental_data(self, stock_codes: List[str]) -> pd.DataFrame:
         """
-        获取股票基本面数据
+        获取并处理基本面数据
+        :param stock_codes: 股票代码列表
+        :return: 处理后的基本面数据
         """
-        # 实际应用中，这里应该调用数据接口获取基本面数据
-        # 为简化实现，这里返回模拟数据
-        return pd.DataFrame()
+        try:
+            # 1. 从 DataLoader 获取原始数据
+            financial_df = self.data_loader.get_financial_data(stock_codes)
+            top10_holders_df = self.data_loader.load_top10_holders(stock_codes)
+            stock_company_df = self.data_loader.load_stock_company(stock_codes)
+
+            # 2. 使用 DataProcessor 处理数据
+            fundamental_data = self.data_processor.get_fundamental_data(
+                fina_indicator_df=financial_df,
+                top10_holders_df=top10_holders_df,
+                stock_company_df=stock_company_df,
+            )
+
+            if fundamental_data.empty:
+                logger.warning("处理后的基本面数据为空")
+                return pd.DataFrame()
+
+            logger.info(f"成功获取并处理了 {len(stock_codes)} 只股票的基本面数据")
+            return fundamental_data
+
+        except Exception as e:
+            logger.error(f"获取基本面数据失败: {e}", exc_info=True)
+            return pd.DataFrame()
 
     def _get_technical_data(self, stock_codes: List[str]) -> pd.DataFrame:
         """
-        获取股票技术面数据
+        获取并处理技术面数据
+        :param stock_codes: 股票代码列表
+        :return: 处理后的技术面数据
         """
-        # 实际应用中，这里应该调用数据接口获取技术面数据
-        # 为简化实现，这里返回模拟数据
-        return pd.DataFrame()
+        try:
+            # 1. 从 DataLoader 获取日线数据
+            daily_data = self.data_loader.load_daily_data(stock_codes)
+            if not isinstance(daily_data, dict) or not daily_data:
+                logger.warning("加载的日线数据为空或格式不正确")
+                return pd.DataFrame()
+
+            all_technical_data = []
+            for code, df in daily_data.items():
+                if df.empty:
+                    continue
+                # 2. 使用 DataProcessor 计算技术指标
+                df_with_indicators = self.data_processor.calculate_technical_indicators(df)
+                df_with_indicators['ts_code'] = code
+                all_technical_data.append(df_with_indicators.iloc[-1:])  # 只取最新数据
+
+            if not all_technical_data:
+                logger.warning("未能为任何股票计算技术指标")
+                return pd.DataFrame()
+
+            # 合并所有股票的最新技术数据
+            technical_data_df = pd.concat(all_technical_data, ignore_index=True)
+
+            logger.info(f"成功获取并处理了 {len(stock_codes)} 只股票的技术面数据")
+            return technical_data_df
+
+        except Exception as e:
+            logger.error(f"获取技术面数据失败: {e}", exc_info=True)
+            return pd.DataFrame()
 
     def _get_event_data(self, stock_codes: List[str]) -> pd.DataFrame:
         """
         获取股票事件驱动数据
         """
-        # 实际应用中，这里应该调用数据接口获取事件数据
-        # 为简化实现，这里返回模拟数据
-        return pd.DataFrame()
+        try:
+            # 从DataLoader获取新闻数据
+            # 注意：当前load_news是一个占位符实现
+            event_df = self.data_loader.load_news(stock_codes)
+            if event_df.empty:
+                logger.info("未获取到事件驱动数据.")
+            return event_df
+        except Exception as e:
+            logger.error(f"获取事件数据失败: {e}", exc_info=True)
+            return pd.DataFrame()
 
     def _get_stock_info(self, stock_codes: List[str]) -> pd.DataFrame:
         """

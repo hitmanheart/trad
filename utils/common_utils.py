@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 import time
 
 from datetime import datetime
@@ -241,13 +242,8 @@ def validate_symbol(symbol):
         return False
 
     # A股股票代码格式: 6位数字 + .SH或.SZ
-    import re
-
     pattern = r"^[0-9]{6}\.(SH|SZ)$"
-    if re.match(pattern, symbol):
-        return True
-
-    return False
+    return bool(re.match(pattern, symbol))
 
 
 def format_date(date_str, input_format="%Y-%m-%d", output_format="%Y%m%d"):

@@ -178,11 +178,9 @@ class ConfigValidator:
             fixed_config = config.copy()
 
             # 尝试修复一些常见问题
-            if not is_valid:
-                # 修复日志级别
-                if config["log_level"] not in self.valid_log_levels:
-                    fixed_config["log_level"] = "INFO"
-                    self.logger.warning("修复无效的日志级别为 'INFO'")
+            if not is_valid and config.get("log_level") not in self.valid_log_levels:
+                fixed_config["log_level"] = "INFO"
+                self.logger.warning("修复无效的日志级别为 'INFO'")
 
             # 重新验证修复后的配置
             is_valid, errors = self.validate_config(fixed_config)

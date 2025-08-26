@@ -1,0 +1,13 @@
+{
+    "strategy": {
+        "name": "MockStrategy",
+        "class": "MockStrategy",
+        "params": {
+            "fast_ma": 10,
+            "slow_ma": 30
+        }
+    },
+    "data": {
+        "path": "g:/gp/trad/data/mock_data.csv"
+    }
+}

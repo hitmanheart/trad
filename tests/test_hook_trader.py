@@ -1,12 +1,10 @@
 import unittest
-from unittest.mock import patch
-import pandas as pd
 
-from strategies.hook_trader import HookTrader
 from core.exceptions import DecisionLogicError
+from strategies.hook_trader import HookTrader
+
 
 class TestHookTrader(unittest.TestCase):
-
     def setUp(self):
         """Set up a HookTrader instance for testing."""
         self.trader = HookTrader(config={"name": "TestHookTrader"})
@@ -20,9 +18,9 @@ class TestHookTrader(unittest.TestCase):
 
     def test_decision_logic(self):
         """Test the core decision logic under various price conditions."""
-        self.assertEqual(self.trader._core_decision_logic({"price": 200})['action'], "sell")
-        self.assertEqual(self.trader._core_decision_logic({"price": 30})['action'], "buy")
-        self.assertEqual(self.trader._core_decision_logic({"price": 100})['action'], "hold")
+        self.assertEqual(self.trader._core_decision_logic({"price": 200})["action"], "sell")
+        self.assertEqual(self.trader._core_decision_logic({"price": 30})["action"], "buy")
+        self.assertEqual(self.trader._core_decision_logic({"price": 100})["action"], "hold")
 
     def test_decision_logic_error(self):
         """Test that decision logic raises an error if price is missing."""
@@ -41,5 +39,6 @@ class TestHookTrader(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.trader._validate_data({"wrong_key": 100})
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     unittest.main()

@@ -1,9 +1,8 @@
-import json
 import threading
 import time
 
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional
+from typing import ClassVar, Dict, List, Optional
 
 import akshare as ak
 import baostock as bs
@@ -14,20 +13,24 @@ import pandas as pd
 try:
     import tushare as ts  # type: ignore
 except Exception:
+
     class _TsShim:
         def pro_api(self, *args, **kwargs):  # pragma: no cover
             # 未安装 tushare 时，单测会通过 patch 覆盖该方法；此处仅占位
             raise AttributeError("tushare not available")
+
     ts = _TsShim()
 
-from config.config_manager import ConfigManager
-from data.data_interface import BaseDataInterface, DataQualityStandards, StandardDataFormat
+from utils.settings import settings
+from data.data_interface import BaseDataInterface, StandardDataFormat
 from data.data_mapper import DataSourceMapper
+from data.data_validator import DataValidator
 from data.sources.akshare.akshare_loader import AkshareLoader
 from data.sources.baostock.baostock_loader import BaostockLoader
 from data.sources.tushare.tushare_config import TushareConfig
 from data.sources.tushare.tushare_loader import TushareLoader
 from utils.log_config import get_logger
+from config.config_manager import ConfigManager
 
 # 使用统一日志系统
 logger = get_logger(__name__)
@@ -38,17 +41,14 @@ class DataLoader(BaseDataInterface):
     数据加载器，负责从多个数据源获取股票、新闻等数据，实现标准数据接口
     """
 
-    _instances = {}
+    _instances: ClassVar[dict[type, "DataLoader"]] = {}
 
     @classmethod
-    def get_instance(cls, config_manager: Optional[ConfigManager] = None) -> 'DataLoader':
+    def get_instance(cls) -> "DataLoader":
         """获取DataLoader的单例实例。"""
         # 使用调用者的类作为键，支持子类化
         if cls not in cls._instances:
-            if config_manager is None:
-                # 首次创建时必须提供
-                config_manager = ConfigManager()
-            cls._instances[cls] = cls(config_manager=config_manager)
+            cls._instances[cls] = cls()
         return cls._instances[cls]
 
     @classmethod
@@ -60,7 +60,7 @@ class DataLoader(BaseDataInterface):
     # 类级别计数器，用于跟踪实例创建
     instance_count = 0
 
-    def __init__(self, config_manager: ConfigManager):
+    def __init__(self):
         """
         初始化数据加载器
         """
@@ -69,12 +69,12 @@ class DataLoader(BaseDataInterface):
         DataLoader.instance_count += 1
         self.instance_id = DataLoader.instance_count
         logger.info(f"创建DataLoader实例 #{self.instance_id}")
-        
-        # 使用传入的ConfigManager
-        if not isinstance(config_manager, ConfigManager):
-            raise TypeError("config_manager must be an instance of ConfigManager")
-        self.cm = config_manager
-        self.config = self.cm.get_config()
+
+        # 使用全局 settings 对象
+        self.settings = settings
+        # 兼容旧的 self.config 字典用法
+        self.config = settings.model_dump(exclude_none=True)
+        self.cm = ConfigManager.get_instance()
 
         # 从统一配置中获取分钟级数据配置
         self.minute_cfg = self.config.get("minute_data", {})
@@ -88,13 +88,13 @@ class DataLoader(BaseDataInterface):
         # 延迟加载对象
         self._source_manager = None
         self._stock_pool_manager = None
+        self._data_cache = None
         # 启动增量更新
         self._start_incremental_update()
 
         # 初始化标准数据格式和数据源映射
         self.standard_format = StandardDataFormat()
         self.data_mapper = DataSourceMapper()
-        self.data_quality = DataQualityStandards()
         # 新：初始化独立的Tushare加载器
         self._tushare_loader = TushareLoader(TushareConfig.from_unified_config(self.config))
         # 若存在 token，优先通过当前模块级 ts.pro_api 初始化 pro，以支持 tests 对 data.data_loader.ts.pro_api 的打桩
@@ -118,8 +118,6 @@ class DataLoader(BaseDataInterface):
         except Exception as e:
             logger.error(f"实例 #{self.instance_id} - 初始化 BaostockLoader 失败: {e}")
             self._baostock_loader = None
-
-
 
     def get_preferred_minute_frequency(self):
         """获取首选的分钟级频率"""
@@ -175,8 +173,17 @@ class DataLoader(BaseDataInterface):
             # 动态导入以避免循环依赖
             from data.stock_pool_manager import StockPoolManager
 
-            self._stock_pool_manager = StockPoolManager(self.config.get("stock_pool", {}))
+            self._stock_pool_manager = StockPoolManager(config_manager=self.cm)
+            self._stock_pool_manager.data_loader = self
         return self._stock_pool_manager
+
+    @property
+    def data_cache(self):
+        """通过 source_manager 访问共享的 DataCache 实例"""
+        if self._data_cache is None:
+            # 依赖 source_manager 来获取或创建 cache 实例
+            self._data_cache = self.source_manager.data_cache
+        return self._data_cache
 
     @property
     def ts_pro(self):
@@ -237,25 +244,30 @@ class DataLoader(BaseDataInterface):
 
     def _postprocess_and_validate(self, df: pd.DataFrame, data_type: str, symbol: str) -> pd.DataFrame:
         """
-        统一的数据后置处理和校验钩子，仅做校验，不改变数据结构
+        统一的数据后置处理和校验钩子
         """
         if df.empty:
-            logger.warning(f"Empty dataframe for {data_type} {symbol}")
+            logger.warning(f"Skipping validation for empty dataframe of {data_type} {symbol}")
             return df
-        try:
-            if data_type == "stock":
-                if not self.data_quality.validate_stock_data(df):
-                    logger.warning(f"Data quality validation failed for stock {symbol}")
-                    df = self.data_quality.clean_stock_data(df)
-            elif data_type == "index":
-                if not self.data_quality.validate_index_data(df):
-                    logger.warning(f"Data quality validation failed for index {symbol}")
-                    df = self.data_quality.clean_index_data(df)
-            logger.info(f"Post-processed {data_type} data for {symbol}: {len(df)} rows, columns: {list(df.columns)}")
+
+        # 获取数据质量总开关和配置
+        dq_config = self.config.get("data_quality", {})
+        is_enabled = dq_config.get("enabled", False)
+
+        if not is_enabled:
+            logger.info(f"Data validation is disabled for {data_type} {symbol}. Skipping.")
             return df
-        except Exception as e:
-            logger.error(f"Post-processing failed for {data_type} {symbol}: {e}")
-            return df
+        
+        # 实例化 Validator
+        validator = DataValidator(data_type, dq_config)
+
+        logger.info(f"Running data validation for {data_type} {symbol}...")
+        validated_df, report = validator.validate(df, symbol)
+
+        # 打印报告摘要
+        logger.info(f"Data validation report for {symbol}:\n{report.get_summary()}")
+
+        return validated_df
 
     def _ensure_baostock_connection(self):
         """确保 Baostock 连接状态，必要时重连"""
@@ -541,11 +553,8 @@ class DataLoader(BaseDataInterface):
                 return pd.DataFrame()
 
             # 转换股票代码格式为Baostock标准格式
-            if not (symbol.startswith("sh.") or symbol.startswith("sz.")):
-                if symbol.startswith("6"):
-                    bs_symbol = f"sh.{symbol}"
-                else:
-                    bs_symbol = f"sz.{symbol}"
+            if not symbol.startswith(("sh.", "sz.")):
+                bs_symbol = f"sh.{symbol}" if symbol.startswith("6") else f"sz.{symbol}"
             else:
                 bs_symbol = symbol
 
@@ -786,7 +795,7 @@ class DataLoader(BaseDataInterface):
             return pd.DataFrame()
 
     def _load_index_minute_data(
-        self, index_code: str, start_date: str, end_date: str, frequency: str, source: str = None
+        self, index_code: str, start_date: str, end_date: str, frequency: str, source: str | None = None
     ) -> pd.DataFrame:
         """
         加载指数分钟级K线数据，纯委托模式，优先级 Tushare > Akshare（当前仅实际提供30分钟，其他频率预留由配置控制）。
@@ -959,27 +968,35 @@ class DataLoader(BaseDataInterface):
             return pd.DataFrame()
 
     def load_stock_data(
-        self, symbol: str, start_date: str, end_date: str, source: str = None, frequency: str = "daily", adjust: str = "qfq"
+        self,
+        symbol: str,
+        start_date: str,
+        end_date: str,
+        frequency: str = "daily",
+        adjust: str = "qfq",
+        data_config: dict | None = None,
     ) -> pd.DataFrame:
         """
         加载股票行情数据，实现标准数据接口，并集成缓存与回退机制。
-        1. 优先从缓存读取（仅当未指定source时）。
-        2. 若缓存未命中，则根据数据源优先级依次尝试加载。
-        3. 若指定了数据源，则直接从该数据源加载，不使用回退，不读写缓存。
-        4. 成功从数据源加载后，将数据写入缓存（仅当未指定source时）。
+        1.  如果提供了 `data_config` 且 source 为 `local_csv`，则直接从本地文件加载。
+        2.  否则，优先从缓存读取（仅当未指定source时）。
+        3.  若缓存未命中，则根据数据源优先级依次尝试加载。
+        4.  若指定了数据源，则直接从该数据源加载，不使用回退，不读写缓存。
+        5.  成功从数据源加载后，将数据写入缓存（仅当未指定source时）。
 
         :param symbol: 股票代码
         :param start_date: 开始日期, 格式'YYYY-MM-DD'
         :param end_date: 结束日期, 格式'YYYY-MM-DD'
-        :param source: 数据源, 可选'akshare', 'tushare'或'baostock'。若为None，则启用回退逻辑。
         :param frequency: 数据频率, 可选'daily', '5min', '15min', '30min'
         :param adjust: 复权类型, 'qfq' (前复权), 'hfq' (后复权), '' (不复权)
+        :param data_config: 数据源配置字典
         :return: 符合标准格式的股票行情数据DataFrame
         """
+        source = data_config.get("source") if data_config else None
         # 仅在未指定特定数据源时，才启用缓存逻辑
         if source is None:
             cache_key = f"stock_{symbol}_{start_date}_{end_date}_{frequency}_{adjust}"
-            cached_data = self._data_cache.get_business_cache(cache_key)
+            cached_data = self.data_cache.get_business_cache(cache_key)
             if cached_data is not None:
                 logger.info(f"Cache hit for stock data: {cache_key}")
                 return cached_data
@@ -989,7 +1006,9 @@ class DataLoader(BaseDataInterface):
         if frequency != "daily":
             # 强制指定source，否则走默认
             effective_source = source if source else "tushare"
-            logger.warning(f"Minute data loading for {frequency} does not support full fallback. Using {effective_source}.")
+            logger.warning(
+                f"Minute data loading for {frequency} does not support full fallback. Using {effective_source}."
+            )
             if frequency == "15min":
                 return self._load_15min_data(symbol, start_date, end_date, effective_source)
             elif frequency == "30min":
@@ -1001,10 +1020,18 @@ class DataLoader(BaseDataInterface):
                 return pd.DataFrame()
 
         # --- 日线数据加载与回退逻辑 ---
-        
+
         # 如果指定了source，直接加载
         if source:
             logger.info(f"Loading daily data for {symbol} from specified source: {source}")
+            
+            if source == "local_csv":
+                file_path = data_config.get("path") if data_config else None
+                if not file_path:
+                    logger.error("`file_path` must be provided in data_config for `local_csv` source.")
+                    return pd.DataFrame()
+                return self._load_local_csv_data(file_path, start_date, end_date)
+
             loader_map = {
                 "tushare": self._load_tushare_daily_data,
                 "akshare": self._load_akshare_daily_data,
@@ -1020,7 +1047,7 @@ class DataLoader(BaseDataInterface):
         # 未指定source，执行回退逻辑
         source_priority = self._source_manager.source_priority
         logger.info(f"No source specified, using fallback priority for daily data: {source_priority}")
-        
+
         df = pd.DataFrame()
         for src in source_priority:
             try:
@@ -1031,21 +1058,21 @@ class DataLoader(BaseDataInterface):
                     "baostock": self._load_baostock_daily_data,
                 }
                 loader_func = loader_map.get(src)
-                
+
                 if not loader_func:
                     logger.warning(f"No loader function found for source: {src}, skipping.")
                     continue
 
                 df = loader_func(symbol, start_date, end_date, adjust)
-                
+
                 if not df.empty:
                     logger.info(f"Successfully loaded data for {symbol} from {src}")
-                    
+
                     # 成功后写入缓存
                     cache_key = f"stock_{symbol}_{start_date}_{end_date}_{frequency}_{adjust}"
-                    self._data_cache.save_business_cache(df, cache_key)
+                    self.data_cache.save_business_cache(df, cache_key)
                     logger.info(f"Saved data to cache: {cache_key}")
-                    
+
                     return df
                 else:
                     logger.warning(f"Source {src} returned empty data for {symbol}. Trying next source.")
@@ -1053,11 +1080,13 @@ class DataLoader(BaseDataInterface):
             except Exception as e:
                 logger.warning(f"Failed to load data from {src} for {symbol}: {e}. Trying next source.")
                 continue
-        
+
         logger.error(f"Failed to load daily data for {symbol} from all available sources: {source_priority}")
         return pd.DataFrame()
 
-    def _load_baostock_daily_data(self, symbol: str, start_date: str, end_date: str, adjust: str = "qfq") -> pd.DataFrame:
+    def _load_baostock_daily_data(
+        self, symbol: str, start_date: str, end_date: str, adjust: str = "qfq"
+    ) -> pd.DataFrame:
         """使用 Baostock 获取日线数据 - 纯委托给 BaostockLoader"""
         try:
             # 完全委托给 BaostockLoader（已包含连接、标准化与校验）
@@ -1072,7 +1101,9 @@ class DataLoader(BaseDataInterface):
             logger.error(f"Failed to load data from BaostockLoader: {e}")
             return pd.DataFrame()
 
-    def _load_akshare_daily_data(self, symbol: str, start_date: str, end_date: str, adjust: str = "qfq") -> pd.DataFrame:
+    def _load_akshare_daily_data(
+        self, symbol: str, start_date: str, end_date: str, adjust: str = "qfq"
+    ) -> pd.DataFrame:
         """使用 AkShare 获取日线数据 - 纯委托给 AkshareLoader"""
         try:
             # 完全委托给 AkshareLoader（已包含标准化与校验）
@@ -1087,7 +1118,9 @@ class DataLoader(BaseDataInterface):
             logger.error(f"Failed to load data from AkshareLoader: {e}")
             return pd.DataFrame()
 
-    def _load_tushare_daily_data(self, symbol: str, start_date: str, end_date: str, adjust: str = "qfq") -> pd.DataFrame:
+    def _load_tushare_daily_data(
+        self, symbol: str, start_date: str, end_date: str, adjust: str = "qfq"
+    ) -> pd.DataFrame:
         """使用 Tushare 获取日线数据 - 纯委托给 TushareLoader"""
         try:
             if hasattr(self, "_tushare_loader") and self._tushare_loader and self._tushare_loader.pro:
@@ -1099,6 +1132,18 @@ class DataLoader(BaseDataInterface):
                 return pd.DataFrame()
         except Exception as e:
             logger.error(f"Failed to load data from TushareLoader: {e}")
+            return pd.DataFrame()
+
+    def _load_local_csv_data(self, file_path: str, start_date: str, end_date: str) -> pd.DataFrame:
+        """从本地CSV文件加载数据"""
+        try:
+            df = pd.read_csv(file_path)
+            df['date'] = pd.to_datetime(df['date'])
+            df = df[(df['date'] >= start_date) & (df['date'] <= end_date)]
+            df.set_index('date', inplace=True)
+            return self._postprocess_and_validate(df, "stock", file_path)
+        except Exception as e:
+            logger.error(f"Failed to load data from local CSV file {file_path}: {e}")
             return pd.DataFrame()
 
     def _fallback_to_other_sources(
@@ -1286,7 +1331,7 @@ class DataLoader(BaseDataInterface):
             return pd.DataFrame()
 
     def load_index_data(
-        self, index_code: str, start_date: str, end_date: str, frequency: str = "daily", source: str = None
+        self, index_code: str, start_date: str, end_date: str, frequency: str = "daily", source: str | None = None
     ) -> pd.DataFrame:
         """
         加载指数数据，实现标准数据接口，支持日线和分钟级数据
@@ -1383,18 +1428,19 @@ class DataLoader(BaseDataInterface):
         return self.get_financial_data(symbol, report_type)
 
     # 实现抽象方法
-    def get_stock_data(self, symbol: str, start_date: str, end_date: str) -> pd.DataFrame:
+    def get_stock_data(self, symbol: str, start_date: str, end_date: str, data_config=None) -> pd.DataFrame:
         """获取股票数据
 
         Args:
             symbol: 股票代码
             start_date: 开始日期，格式'YYYY-MM-DD'
             end_date: 结束日期，格式'YYYY-MM-DD'
+            data_config: 数据源配置
 
         Returns:
             股票数据DataFrame
         """
-        return self.load_stock_data(symbol, start_date, end_date)
+        return self.load_stock_data(symbol, start_date, end_date, data_config=data_config)
 
     def get_index_data(self, index_code: str, start_date: str, end_date: str) -> pd.DataFrame:
         """获取指数数据
@@ -1465,7 +1511,76 @@ class DataLoader(BaseDataInterface):
             logger.error(f"Failed to load financial report for {symbol}: {e}")
             return pd.DataFrame()
 
-    def load_moneyflow_data(self, symbol: str = None, start_date: str = None, end_date: str = None) -> pd.DataFrame:
+    def load_top10_holders(self, symbol: str, period: str | None = None) -> pd.DataFrame:
+        """
+        加载十大股东信息
+        :param symbol: 股票代码
+        :param period: 报告期，格式YYYYMMDD，e.g. 20231231
+        :return: 十大股东数据DataFrame
+        """
+        if not getattr(self._tushare_loader, "pro", None):
+            logger.error("Tushare not initialized, cannot load top 10 holders")
+            return pd.DataFrame()
+
+        try:
+            self._wait_for_tushare_rate_limit()
+            params = {'ts_code': symbol}
+            if period:
+                params['period'] = period
+                
+            df = self._tushare_loader.pro.top10_holders(**params)
+
+            if df.empty:
+                logger.warning(f"No top 10 holders data returned for {symbol} with period {period}")
+                return pd.DataFrame()
+
+            # 字段映射与标准化
+            df = self.data_mapper.map_tushare_top10_holders_fields(df)
+            holders_fields = StandardDataFormat.get_top10_holders_fields_mapping()
+            df = StandardDataFormat.standardize_data(df, holders_fields)
+            
+            # 数据质量校验
+            if not StandardDataFormat.validate_standard_schema(df, kind="top10_holders"):
+                logger.warning(f"Top 10 holders data schema validation failed for {symbol}")
+
+            return df
+        except Exception as e:
+            logger.error(f"Failed to load top 10 holders for {symbol}: {e}")
+            return pd.DataFrame()
+
+    def load_stock_company(self, symbol: str) -> pd.DataFrame:
+        """
+        加载上市公司基本信息
+        :param symbol: 股票代码
+        :return: 公司基本信息DataFrame
+        """
+        if not getattr(self._tushare_loader, "pro", None):
+            logger.error("Tushare not initialized, cannot load stock company info")
+            return pd.DataFrame()
+
+        try:
+            self._wait_for_tushare_rate_limit()
+            df = self._tushare_loader.pro.stock_company(ts_code=symbol)
+
+            if df.empty:
+                logger.warning(f"No stock company data returned for {symbol}")
+                return pd.DataFrame()
+
+            # 字段映射与标准化
+            df = self.data_mapper.map_tushare_stock_company_fields(df)
+            company_fields = StandardDataFormat.get_stock_company_fields_mapping()
+            df = StandardDataFormat.standardize_data(df, company_fields)
+
+            # 数据质量校验
+            if not StandardDataFormat.validate_standard_schema(df, kind="stock_company"):
+                logger.warning(f"Stock company data schema validation failed for {symbol}")
+
+            return df
+        except Exception as e:
+            logger.error(f"Failed to load stock company info for {symbol}: {e}")
+            return pd.DataFrame()
+
+    def load_moneyflow_data(self, symbol: str | None = None, start_date: str | None = None, end_date: str | None = None) -> pd.DataFrame:
         """
         加载资金流向数据
         :param symbol: 股票代码，格式如'000001.SZ'
@@ -1586,7 +1701,7 @@ class DataLoader(BaseDataInterface):
             logger.error(f"Failed to load moneyflow data: {error_msg}")
             return pd.DataFrame()
 
-    def load_fund_flow_data(self, symbol: str = None, start_date: str = None, end_date: str = None) -> pd.DataFrame:
+    def load_fund_flow_data(self, symbol: str | None = None, start_date: str | None = None, end_date: str | None = None) -> pd.DataFrame:
         """
         加载资金流向数据 - load_moneyflow_data的别名，为了保持向后兼容性
         :param symbol: 股票代码，支持6位代码或完整格式
@@ -1659,7 +1774,7 @@ class DataLoader(BaseDataInterface):
         for date in all_dates:
             for col in ["open", "high", "low", "close"]:
                 values = []
-                for source, df in data_sources.items():
+                for _source, df in data_sources.items():
                     if date in df.index and col in df.columns:
                         values.append(df.loc[date, col])
 
@@ -1677,7 +1792,7 @@ class DataLoader(BaseDataInterface):
         return result_df
 
     def load_data_with_fallback(
-        self, symbol: str, start_date: str, end_date: str, preferred_sources: List[str] = None
+        self, symbol: str, start_date: str, end_date: str, preferred_sources: list[str] | None = None
     ) -> pd.DataFrame:
         """
         加载数据并带有数据源 fallback 机制

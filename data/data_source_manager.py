@@ -1,4 +1,5 @@
 import concurrent.futures
+import contextlib
 import json
 import logging
 import os
@@ -6,7 +7,8 @@ import threading
 import time
 
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Tuple
+from typing import ClassVar, Dict, List, Optional, Tuple
+
 from config.config_manager import ConfigManager
 
 # DataCache import moved to lazy loading
@@ -21,10 +23,10 @@ class DataSourceManager:
     数据源管理器，负责评估、选择和管理数据源
     """
 
-    _instances = {}
+    _instances: ClassVar[Dict] = {}
 
     @classmethod
-    def get_instance(cls, config_manager: Optional[ConfigManager] = None) -> 'DataSourceManager':
+    def get_instance(cls, config_manager: Optional[ConfigManager] = None) -> "DataSourceManager":
         """获取DataSourceManager的单例实例。"""
         # 使用调用者的类作为键，支持子类化
         if cls not in cls._instances:
@@ -43,9 +45,9 @@ class DataSourceManager:
         else:
             logger.info("No ConfigManager provided, creating a new one.")
             self.cm = ConfigManager()
-        
+
         self.config = self.cm.get_config()
-        
+
         # 使用配置中的MongoDB连接信息，如果没有则使用默认值
         mongodb_uri = self.config.get("mongo_uri", "mongodb://localhost:27017/")
         # 从连接字符串中提取数据库名称
@@ -74,11 +76,9 @@ class DataSourceManager:
 
         # 与 SystemStatus 集成（如果可用）
         self._system_status = None
-        try:
-            pass
+        with contextlib.suppress(Exception):
             # 这里不创建新的实例，尝试通过外部注入或在 DataLoader 持有
             # 允许外部通过 set_system_status 注入
-        except Exception:
             pass
 
         # 数据源性能指标
@@ -218,7 +218,7 @@ class DataSourceManager:
         logger.info("Started periodic data source performance tester")
 
     def test_single_source_performance(
-        self, source: str, test_stocks: List[str] = None, time_range: Tuple[str, str] = None
+        self, source: str, test_stocks: Optional[List[str]] = None, time_range: Optional[Tuple[str, str]] = None
     ) -> Dict:
         """
         测试单个数据源的性能
@@ -305,7 +305,7 @@ class DataSourceManager:
     def test_all_sources_performance(self) -> Dict:
         """测试所有数据源的性能"""
         results = {}
-        for source in self.source_performance.keys():
+        for source in self.source_performance:
             try:
                 results[source] = self.test_single_source_performance(source)
             except Exception as e:
@@ -344,7 +344,8 @@ class DataSourceManager:
     # 内部：业务缓存键构建
     def _build_progress_key(self, task_scope: Dict) -> List[str]:
         # task_scope 示例：{"scope": "daily_incremental", "start": "2024-01-01", "end": "2024-08-01"}
-        parts = self._progress_biz_key_prefix + [
+        parts = [
+            *self._progress_biz_key_prefix,
             task_scope.get("scope", "daily_incremental"),
             task_scope.get("start", ""),
             task_scope.get("end", ""),
@@ -567,10 +568,9 @@ class DataSourceManager:
 
             for future in concurrent.futures.as_completed(futures):
                 try:
-                    result = future.result()
+                    _ = future.result()
                 except Exception as e:
                     logger.error(f"Task failed: {e}")
-                    result = {"success": False, "error": str(e)}
                 finally:
                     with counter_lock:
                         completed_counter += 1

@@ -1,0 +1,24 @@
+{
+    "metadata": {
+        "data_type": "stock",
+        "report_time": "2025-08-24T17:44:00.276939",
+        "status": "completed"
+    },
+    "summary": {
+        "initial_rows": 242,
+        "initial_cols": 7,
+        "final_rows": 242,
+        "final_cols": 7
+    },
+    "details": {
+        "initial_columns": [
+            "date",
+            "open",
+            "high",
+            "low",
+            "close",
+            "volume",
+            "amount"
+        ]
+    }
+}

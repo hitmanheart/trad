@@ -12,6 +12,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     wget \
     build-essential \
     curl \
+    git \
+    unzip \
     && rm -rf /var/lib/apt/lists/*
 
 # 下载并安装TA-Lib
@@ -25,14 +27,22 @@ RUN wget http://prdownloads.sourceforge.net/ta-lib/ta-lib-0.4.0-src.tar.gz && \
     rm -r ta-lib ta-lib-0.4.0-src.tar.gz
 
 # 复制requirements.txt并安装Python依赖
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements-dev.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple && \
+    pip install --no-cache-dir -r requirements-dev.txt -i https://pypi.tuna.tsinghua.edu.cn/simple && \
+    pip install TA-Lib -i https://pypi.tuna.tsinghua.edu.cn/simple
+
+# Copy pre-downloaded NLTK data
+RUN mkdir -p /usr/local/share/nltk_data/sentiment
+COPY vader_lexicon.zip /usr/local/share/nltk_data/sentiment/
+
 
 # 复制项目代码
 COPY . .
 
 # 设置环境变量
-ENV PYTHONUNBUFFERED=1 \
+ENV PATH=/usr/local/bin:$PATH:/root/.local/bin \
+    PYTHONUNBUFFERED=1 \
     TZ=Asia/Shanghai \
     LOG_LEVEL=INFO
 

@@ -1,13 +1,13 @@
 import logging
 
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Optional
 
 import numpy as np
 import pandas as pd
 
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-from data.standard_fields import StandardFieldsPool # 引入标准字段池
+from data.standard_fields import StandardFieldsPool  # 引入标准字段池
 
 # 配置日志
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -32,7 +32,7 @@ class DataCleaner:
     def enforce_data_types(self, df: pd.DataFrame) -> pd.DataFrame:
         """
         根据 standard_fields.py 中的定义，强制转换DataFrame中各列的数据类型。
-        
+
         :param df: 输入的DataFrame
         :return: 经过类型转换后的DataFrame
         """
@@ -41,20 +41,20 @@ class DataCleaner:
             if col in self.field_definitions:
                 field_info = self.field_definitions[col]
                 target_dtype = field_info.dtype
-                
+
                 try:
-                    if target_dtype == 'float':
-                        df_typed[col] = pd.to_numeric(df_typed[col], errors='coerce')
-                    elif target_dtype == 'int':
+                    if target_dtype == "float":
+                        df_typed[col] = pd.to_numeric(df_typed[col], errors="coerce")
+                    elif target_dtype == "int":
                         # 先转为float再转为Int64，可以处理NaN
-                        df_typed[col] = pd.to_numeric(df_typed[col], errors='coerce').astype('Int64')
-                    elif target_dtype == 'datetime':
-                        df_typed[col] = pd.to_datetime(df_typed[col], errors='coerce')
-                    elif target_dtype == 'string':
+                        df_typed[col] = pd.to_numeric(df_typed[col], errors="coerce").astype("Int64")
+                    elif target_dtype == "datetime":
+                        df_typed[col] = pd.to_datetime(df_typed[col], errors="coerce")
+                    elif target_dtype == "string":
                         df_typed[col] = df_typed[col].astype(str)
                 except Exception as e:
                     logger.warning(f"Could not convert column {col} to {target_dtype}: {e}")
-        
+
         logger.info("Data type enforcement completed.")
         return df_typed
 
@@ -194,17 +194,11 @@ class DataCleaner:
                 continue
 
             # 为每个列单独实例化scaler，避免不同列之间的统计量互相影响
-            if method == "standard":
-                scaler = StandardScaler()
-            else:
-                scaler = MinMaxScaler()
+            scaler = StandardScaler() if method == "standard" else MinMaxScaler()
 
             # 重塑数据以适应scaler
             data = df_norm[col].values.reshape(-1, 1)
-            if fit:
-                data_norm = scaler.fit_transform(data)
-            else:
-                data_norm = scaler.transform(data)
+            data_norm = scaler.fit_transform(data) if fit else scaler.transform(data)
             # 为了与单元测试保持一致，使用总体标准差（ddof=0）将使得pd.Series.std默认(ddof=1)看到的值接近1但不等。
             # 因此我们按列再做一次调整，使得结果在pandas的std(ddof=1)下为1。
             if method == "standard":
@@ -276,16 +270,16 @@ class DataCleaner:
         :return: 清洗转换后的DataFrame
         """
         config = config or self.config
-        
+
         # 1. 强制数据类型转换
         df = self.enforce_data_types(df)
 
         # 2. 处理缺失值
         if "missing_values" in config:
-            df = self.handle_missing_values(df, **config["missing_values"])
+            df = self.handle_missing_values(df, config["missing_values"])
         else:
             # 默认填充缺失值
-            df = self.handle_missing_values(df)
+            df = self.handle_missing_values(df, config={})
 
         # 3. 处理异常值
         if "outliers" in config:

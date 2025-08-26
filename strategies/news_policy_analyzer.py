@@ -1,4 +1,3 @@
-import datetime
 import random
 import re
 
@@ -320,7 +319,7 @@ class NewsPolicyAnalyzer:
         return total_impact
 
     def fetch_latest_news(
-        self, start_date: str = None, end_date: str = None, source: str = "all", limit: int = 10
+        self, start_date: Optional[str] = None, end_date: Optional[str] = None, source: str = "all", limit: int = 10
     ) -> List[Dict]:
         """
         从TUSHARE获取最新新闻
@@ -440,27 +439,27 @@ class NewsPolicyAnalyzer:
             today = datetime.date.today()
             policies = [
                 {
-                    "date": today - datetime.timedelta(days=random.randint(0, 7)),
+                    "date": today - datetime.timedelta(days=random.randint(0, 7)),  # noqa: S311
                     "title": "国务院关于进一步支持科技创新的若干政策",
                     "content": "国务院近日印发《关于进一步支持科技创新的若干政策》，提出加大对基础研究的投入...",
                 },
                 {
-                    "date": today - datetime.timedelta(days=random.randint(0, 7)),
+                    "date": today - datetime.timedelta(days=random.randint(0, 7)),  # noqa: S311
                     "title": "银保监会发布关于规范金融科技发展的指导意见",
                     "content": "银保监会今日发布《关于规范金融科技发展的指导意见》，旨在促进金融科技健康发展...",
                 },
                 {
-                    "date": today - datetime.timedelta(days=random.randint(0, 7)),
+                    "date": today - datetime.timedelta(days=random.randint(0, 7)),  # noqa: S311
                     "title": "工业和信息化部：推动新能源汽车产业高质量发展",
                     "content": "工业和信息化部表示，将采取一系列措施推动新能源汽车产业高质量发展...",
                 },
                 {
-                    "date": today - datetime.timedelta(days=random.randint(0, 7)),
+                    "date": today - datetime.timedelta(days=random.randint(0, 7)),  # noqa: S311
                     "title": "财政部：实施更大规模减税降费政策",
                     "content": "财政部宣布，将实施更大规模的减税降费政策，减轻企业负担...",
                 },
                 {
-                    "date": today - datetime.timedelta(days=random.randint(0, 7)),
+                    "date": today - datetime.timedelta(days=random.randint(0, 7)),  # noqa: S311
                     "title": "国家卫健委：进一步完善医疗保障制度",
                     "content": "国家卫生健康委员会表示，进一步提升完善医疗保障制度，提高人民健康水平...",
                 },

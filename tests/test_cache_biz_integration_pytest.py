@@ -29,6 +29,7 @@ def temp_dir():
     yield d
     shutil.rmtree(d, ignore_errors=True)
 
+
 @pytest.fixture()
 def cache(temp_dir):
     cfg = {
@@ -46,7 +47,7 @@ def cache(temp_dir):
 
 
 def test_biz_cache_enabled(cache):
-    assert cache.enable_biz_cache is True
+    assert cache.enable_biz_cache
     assert cache.biz_cache_prefer == "kv"
     assert cache.biz_cache_dual_write == "kv_then_legacy"
     assert cache.biz_cache_key_version == "v1"
@@ -58,33 +59,63 @@ def test_build_business_cache_key(cache):
     assert cache._build_business_cache_key("simple_key", "stock") == "biz:v1:stock:simple_key"
     key2 = cache._build_business_cache_key(["akshare", "000001", "2024-01-01"], "stock")
     assert key2 == "biz:v1:stock:akshare:000001:2024-01-01"
-    key_parts = {"source": "akshare", "stock_code": "000001", "start_date": "2024-01-01", "end_date": "2024-01-31", "adjust": "qfq"}
-    assert cache._build_business_cache_key(key_parts, "stock") == "biz:v1:stock:akshare:000001:2024-01-01:2024-01-31:qfq"
+    key_parts = {
+        "source": "akshare",
+        "stock_code": "000001",
+        "start_date": "2024-01-01",
+        "end_date": "2024-01-31",
+        "adjust": "qfq",
+    }
+    assert (
+        cache._build_business_cache_key(key_parts, "stock") == "biz:v1:stock:akshare:000001:2024-01-01:2024-01-31:qfq"
+    )
 
 
 def test_business_cache_basic_operations(cache):
-    key_parts = {"source": "manual", "stock_code": "all", "start_date": "2024-01-01", "end_date": "2024-01-31", "adjust": ""}
+    key_parts = {
+        "source": "manual",
+        "stock_code": "all",
+        "start_date": "2024-01-01",
+        "end_date": "2024-01-31",
+        "adjust": "",
+    }
     assert cache.get_business_cache(key_parts, data_type="meta") is None
     payload = {"stocks": ["000001", "000002"], "ts": "2024-01-15"}
-    assert cache.save_business_cache(key_parts, payload, data_type="meta") is True
+    assert cache.save_business_cache(key_parts, payload, data_type="meta")
     assert cache.get_business_cache(key_parts, data_type="meta") == payload
     assert cache.cache_stats["biz_total_requests"] > 0
 
 
 def test_dual_write_strategy(cache):
     df = pd.DataFrame({"date": pd.date_range("2024-01-01", periods=2), "close": [1.0, 2.0]}).set_index("date")
-    parts = {"source": "akshare", "stock_code": "000001", "start_date": "2024-01-01", "end_date": "2024-01-02", "adjust": "qfq"}
+    parts = {
+        "source": "akshare",
+        "stock_code": "000001",
+        "start_date": "2024-01-01",
+        "end_date": "2024-01-02",
+        "adjust": "qfq",
+    }
     s0 = dict(cache.cache_stats)
-    assert cache.save_business_cache(parts, df, data_type="stock", dual_write="kv_then_legacy") is True
+    assert cache.save_business_cache(parts, df, data_type="stock", dual_write="kv_then_legacy")
     s1 = cache.cache_stats
-    assert (s1.get("biz_write_success", 0) > s0.get("biz_write_success", 0)) or (s1["biz_kv_writes"] > s0["biz_kv_writes"]) or (s1["biz_legacy_writes"] > s0["biz_legacy_writes"])  # 允许禁用KV
+    assert (
+        (s1.get("biz_write_success", 0) > s0.get("biz_write_success", 0))
+        or (s1["biz_kv_writes"] > s0["biz_kv_writes"])
+        or (s1["biz_legacy_writes"] > s0["biz_legacy_writes"])
+    )  # 允许禁用KV
 
 
 def test_fallback_mechanism(cache):
     # 先通过传统接口保存
     df = pd.DataFrame({"date": pd.date_range("2024-02-01", periods=2), "close": [2.0, 3.0]}).set_index("date")
     cache.save_data_to_cache("stock", "000002", "2024-02-01", "2024-02-02", "qfq", df)
-    parts = {"source": "akshare", "stock_code": "000002", "start_date": "2024-02-01", "end_date": "2024-02-02", "adjust": "qfq"}
+    parts = {
+        "source": "akshare",
+        "stock_code": "000002",
+        "start_date": "2024-02-01",
+        "end_date": "2024-02-02",
+        "adjust": "qfq",
+    }
     s0_legacy = cache.cache_stats["biz_legacy_hits"]
     val = cache.get_business_cache(parts, data_type="stock", fallback=True)
     assert (val is not None and cache.cache_stats["biz_legacy_hits"] > s0_legacy) or val is None
@@ -103,16 +134,21 @@ def test_ttl_and_expiration(cache, temp_dir):
     cache.clear_expired_cache()
     stock_dir = os.path.join(temp_dir, "stock")
     if os.path.exists(stock_dir):
-        files_left = [f for f in os.listdir(stock_dir) if not f.endswith('.meta')]
-        assert True  # 仅验证流程可执行
-    delattr(cache, 'expire_days')
+        _ = [f for f in os.listdir(stock_dir) if not f.endswith(".meta")]
+    delattr(cache, "expire_days")
 
 
 def test_cache_statistics(cache):
     s0 = dict(cache.cache_stats)
     keys = []
     for i in range(3):
-        parts = {"source": "test", "stock_code": f"00000{i+1}", "start_date": "2024-01-01", "end_date": "2024-01-01", "adjust": ""}
+        parts = {
+            "source": "test",
+            "stock_code": f"00000{i + 1}",
+            "start_date": "2024-01-01",
+            "end_date": "2024-01-01",
+            "adjust": "",
+        }
         keys.append(parts)
         cache.get_business_cache(parts, data_type="stock")
         cache.save_business_cache(parts, {"test": f"data_{i}"}, data_type="stock")
@@ -127,6 +163,12 @@ def test_cache_statistics(cache):
 def test_disabled_biz_cache(temp_dir):
     cfg = {"enable_biz_cache": False, "disable_kv": True, "disable_mongo": True, "disable_redis": True}
     dc = DataCache(cache_dir=os.path.join(temp_dir, "disabled"), config=cfg)
-    parts = {"source": "test", "stock_code": "000001", "start_date": "2024-01-01", "end_date": "2024-01-01", "adjust": ""}
+    parts = {
+        "source": "test",
+        "stock_code": "000001",
+        "start_date": "2024-01-01",
+        "end_date": "2024-01-01",
+        "adjust": "",
+    }
     assert dc.get_business_cache(parts, data_type="stock") is None
     assert dc.save_business_cache(parts, {"x": 1}, data_type="stock") is False

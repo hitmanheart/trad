@@ -53,14 +53,23 @@ class AkshareLoader:
         """
         try:
             logger.info(f"AkshareLoader: loading index daily data for {index_code}")
-            df = self.ak.index_zh_a_daily(symbol=index_code, start_date=start_date, end_date=end_date)
+            df = self.ak.stock_zh_index_daily(symbol=index_code)
 
             if df.empty:
                 logger.warning(f"AkshareLoader: no index data returned for {index_code}")
                 return pd.DataFrame()
 
+            # The date column from akshare is string, so we can filter directly
+            # before converting to datetime objects for performance.
+            df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
+            df = df[(df["date"] >= start_date) & (df["date"] <= end_date)]
+
+            if df.empty:
+                logger.warning(f"AkshareLoader: no index data for {index_code} in range {start_date}-{end_date}")
+                return pd.DataFrame()
+
             # 指数字段映射标准化
-            df = self.data_mapper.map_akshare_index_fields(df)
+            df = self.data_mapper.map_akshare_index_fields(pd.DataFrame(df))
 
             # 标准化数据格式：date 作为普通列，升序排序
             index_fields = StandardDataFormat.get_index_fields_mapping()

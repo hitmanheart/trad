@@ -1,6 +1,8 @@
 from abc import ABC, abstractmethod
+from datetime import date, datetime
 from typing import Any, Dict, List
 
+from .i_order import IOrder
 from .i_trade import ITrade
 
 
@@ -17,13 +19,9 @@ class IPortfolio(ABC):
         """
 
     @abstractmethod
-    def update_with_trades(self, trades: List[ITrade]) -> None:
-        """
-        通过成交更新持仓
-
-        Args:
-            trades: 成交列表
-        """
+    def update_on_fill(self, order: IOrder, execution_time: datetime, fill_quantity: float) -> None:
+        """在订单成交时更新投资组合状态"""
+        pass
 
     @abstractmethod
     def get_position(self, symbol: str) -> float:
@@ -56,6 +54,41 @@ class IPortfolio(ABC):
         """
 
     @abstractmethod
+    def get_available_cash(self) -> float:
+        """获取可用现金"""
+        pass
+
+    @abstractmethod
+    def freeze_cash(self, amount: float) -> None:
+        """冻结现金"""
+        pass
+
+    @abstractmethod
+    def unfreeze_cash(self, amount: float) -> None:
+        """解冻现金"""
+        pass
+
+    @abstractmethod
+    def get_available_position(self, symbol: str, current_date: date) -> float:
+        """获取可卖出的持仓数量 (T+1)"""
+        pass
+
+    @abstractmethod
+    def freeze_position(self, symbol: str, quantity: float, current_date: date) -> None:
+        """冻结持仓"""
+        pass
+
+    @abstractmethod
+    def unfreeze_position(self, symbol: str, quantity: float) -> None:
+        """解冻持仓"""
+        pass
+
+    @abstractmethod
+    def create_performance_report(self) -> Dict[str, Any]:
+        """生成绩效报告"""
+        pass
+
+    @abstractmethod
     def to_dict(self) -> Dict[str, Any]:
         """
         将持仓转换为字典
@@ -63,3 +96,13 @@ class IPortfolio(ABC):
         Returns:
             持仓字典表示
         """
+
+    def get_decision_value(self) -> float:
+        """
+        获取用于决策的资金基准值。
+        这个值通常用于计算目标持仓价值，默认使用初始资金作为基准。
+
+        Returns:
+            float: 决策基准值
+        """
+        return self.initial_capital

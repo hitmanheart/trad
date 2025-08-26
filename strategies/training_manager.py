@@ -61,9 +61,13 @@ class TrainingManager:
         self.stock_pool_manager = stock_pool_manager if stock_pool_manager else StockPoolManager(self.data_loader)
         self.market_judge = MarketEnvJudge()  # 替换
         self.risk_manager = RiskManager()
+        
+        from config.config_manager import get_config
+        unified_config = get_config()
+
         self.traders = {
-            "stable": ConservativeTrader(pd.DataFrame(), initial_balance=100000),  # 替换
-            "trend": TrendTrader(),
+            "stable": ConservativeTrader(config=unified_config),
+            "trend": TrendTrader(config=unified_config),
             "opportunistic": OpportunisticTrader(),
         }
         return self

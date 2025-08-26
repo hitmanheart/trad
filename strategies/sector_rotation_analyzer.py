@@ -1,18 +1,18 @@
 import logging
 
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import numpy as np
 import pandas as pd
 
+from utils.logger import Logger
+
 # 设置日志
 logger = logging.getLogger(__name__)
 
-from utils.logger import Logger
-
 
 class SectorRotationAnalyzer:
-    def __init__(self, config: Dict = None):
+    def __init__(self, config: Optional[Dict] = None):
         self.config = config or {}
         self.sector_data = None
         self.analysis_results = {}

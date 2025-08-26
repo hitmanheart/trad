@@ -81,7 +81,9 @@ class RebalancePolicy:
 
         return False
 
-    def check_rebalance_needed(self, portfolio: Dict[str, float], signals: Dict[str, Dict[str, Any]], market_data: pd.DataFrame) -> bool:
+    def check_rebalance_needed(
+        self, portfolio: Dict[str, float], signals: Dict[str, Dict[str, Any]], market_data: pd.DataFrame
+    ) -> bool:
         """
         兼容包装：检查是否需要再平衡。
         - 将实际持仓结构聚合为资产类别视图（stock/cash），复用 should_rebalance 逻辑。
@@ -105,7 +107,8 @@ class RebalancePolicy:
                         qty = float(pos.get("quantity", 0.0))
                         price = float(pos.get("price", 0.0))
                         stock_val += qty * price
-                    except Exception:
+                    except Exception as e:
+                        logger.warning(f"Error processing position for {_sym} in check_rebalance_needed: {e}")
                         continue
                 agg_portfolio = {"stock": stock_val, "cash": cash_val}
             else:
@@ -117,7 +120,9 @@ class RebalancePolicy:
             # 任何异常均回退为不强制再平衡，保持稳健
             return False
 
-    def adjust_for_rebalance(self, portfolio: Dict[str, float], signals: Dict[str, Dict[str, Any]], market_data: pd.DataFrame) -> Dict[str, Dict[str, Any]]:
+    def adjust_for_rebalance(
+        self, portfolio: Dict[str, float], signals: Dict[str, Dict[str, Any]], market_data: pd.DataFrame
+    ) -> Dict[str, Dict[str, Any]]:
         """
         兼容包装：基于 calculate_rebalance 的结果对 signals 进行最小化调整。
         规则：
@@ -135,15 +140,14 @@ class RebalancePolicy:
                         qty = float(pos.get("quantity", 0.0))
                         price = float(pos.get("price", 0.0))
                         stock_val += qty * price
-                    except Exception:
+                    except Exception as e:
+                        logger.warning(f"Error processing position for {_sym} in adjust_for_rebalance: {e}")
                         continue
                 agg_portfolio = {"stock": stock_val, "cash": cash_val}
             else:
                 agg_portfolio = {k: float(v) for k, v in portfolio.items()}
 
             total_value = sum(agg_portfolio.values()) or 1.0
-            # 缺省使用 normal 环境
-            adjustments = self.calculate_rebalance(agg_portfolio, "normal")
 
             # 目标股票价值（基于环境调整后的目标配置推断）
             # 这里使用 _adjust_target_for_market_env 与 target_allocation 一致性：

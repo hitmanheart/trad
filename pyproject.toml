@@ -87,6 +87,29 @@ ignore_missing_imports = true
 
 # Keep pytest configuration in pytest.ini to avoid conflicts
 
+[tool.pyright]
+include = ["."]
+exclude = [
+    "tests",
+    "examples",
+    "ui",
+    "docs",
+    "tushare_api_docs",
+    "tools",
+    ".ruff_cache",
+    ".pytest_cache",
+    ".mypy_cache",
+    "**/__pycache__",
+    ".venv",
+]
+pythonVersion = "3.11"
+pythonPlatform = "Linux"
+reportMissingImports = "warning"
+reportUnusedVariable = "warning"
+reportUnusedImport = "warning"
+reportPrivateUsage = "none"
+reportUnnecessaryIsInstance = "warning"
+
 [tool.bandit]
 exclude_dirs = ["tests", "test_*.py"]
 skips = ["B101", "B601"]  # Allow assert statements and shell=True in specific contexts
@@ -102,7 +125,6 @@ omitomit = [
     "docs/*",
     "examples/*",
     "tushare_api_docs/*",
-]
 ]
 
 [tool.coverage.report]

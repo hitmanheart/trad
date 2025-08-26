@@ -1,0 +1,91 @@
+{
+    "hpo_settings": {
+        "study_name": "opportunistic_trader_hpo",
+        "storage": "sqlite:///hpo_study.db",
+        "direction": "maximize",
+        "n_trials": 100,
+        "timeout": null,
+        "n_jobs": 1,
+        "load_if_exists": true,
+        "results_path": "hpo_results/opportunistic_trader"
+    },
+    "strategy_to_optimize": "trader_opportunistic",
+    "param_space": {
+        "env_config": {
+            "window_size": {
+                "type": "int",
+                "low": 5,
+                "high": 30,
+                "step": 5
+            },
+            "transaction_cost": {
+                "type": "float",
+                "low": 0.0001,
+                "high": 0.001,
+                "step": 0.0001
+            },
+            "indicators": {
+                "volatility_window": {"type": "int", "low": 10, "high": 40, "step": 5},
+                "mom_window": {"type": "int", "low": 10, "high": 40, "step": 5},
+                "rsi_window": {"type": "int", "low": 7, "high": 21, "step": 7},
+                "macd_fast": {"type": "int", "low": 8, "high": 16, "step": 4},
+                "macd_slow": {"type": "int", "low": 20, "high": 32, "step": 6},
+                "macd_signal": {"type": "int", "low": 7, "high": 11, "step": 2},
+                "bb_window": {"type": "int", "low": 15, "high": 25, "step": 5},
+                "bb_std": {"type": "float", "low": 1.5, "high": 2.5, "step": 0.5},
+                "market_trend_window": {"type": "int", "low": 30, "high": 70, "step": 10},
+                "sector_mom_window": {"type": "int", "low": 10, "high": 40, "step": 5}
+            }
+        },
+        "ppo_train_config": {
+            "n_steps": {
+                "type": "int",
+                "low": 1024,
+                "high": 4096,
+                "step": 1024
+            },
+            "batch_size": {
+                "type": "categorical",
+                "values": [32, 64, 128]
+            },
+            "n_epochs": {
+                "type": "int",
+                "low": 5,
+                "high": 20,
+                "step": 5
+            },
+            "learning_rate": {
+                "type": "float",
+                "low": 1e-5,
+                "high": 1e-3,
+                "log": true
+            }
+        },
+        "sac_train_config": {
+            "batch_size": {
+                "type": "categorical",
+                "values": [64, 128, 256]
+            },
+            "learning_rate": {
+                "type": "float",
+                "low": 1e-4,
+                "high": 1e-2,
+                "log": true
+            }
+        },
+        "action_discretization": {
+            "buy_threshold": {
+                "type": "float",
+                "low": 0.1,
+                "high": 0.5,
+                "step": 0.1
+            },
+            "sell_threshold": {
+                "type": "float",
+                "low": -0.5,
+                "high": -0.1,
+                "step": 0.1
+            }
+        }
+    }
+}

@@ -2,11 +2,42 @@ import logging
 import os
 import sys
 import threading
+import json
 
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 
 from config.env_loader import config as env_config
+from core.exceptions import handle_exception
+from core.governance.version_control import get_git_commit_hash
+
+
+class JsonFormatter(logging.Formatter):
+    """自定义JSON格式化器，用于结构化日志记录"""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.commit_hash = get_git_commit_hash()
+
+    def format(self, record):
+        """将日志记录格式化为JSON字符串"""
+        log_object = {
+            "timestamp": datetime.utcfromtimestamp(record.created).isoformat() + "Z",
+            "level": record.levelname,
+            "message": record.getMessage(),
+            "logger_name": record.name,
+            "commit_hash": self.commit_hash,
+        }
+
+        # 添加额外的数据字段
+        if hasattr(record, 'extra_data') and isinstance(record.extra_data, dict):
+            log_object.update(record.extra_data)
+
+        # 记录异常信息
+        if record.exc_info:
+            log_object['exc_info'] = self.formatException(record.exc_info)
+
+        return json.dumps(log_object, ensure_ascii=False)
 
 
 class LogConfig:
@@ -18,7 +49,7 @@ class LogConfig:
     def __new__(cls):
         with cls._lock:
             if cls._instance is None:
-                cls._instance = super(LogConfig, cls).__new__(cls)
+                cls._instance = super().__new__(cls)
                 cls._instance._initialize()
             return cls._instance
 
@@ -33,8 +64,11 @@ class LogConfig:
         log_level_str = env_config.get("log_level", "INFO").upper()
         self.default_level = self._get_log_level(log_level_str)
 
+        # 获取 Git Commit Hash
+        commit_hash = get_git_commit_hash()
+
         # 定义日志格式
-        self.log_format = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+        self.log_format = f"%(asctime)s - [{commit_hash}] - %(name)s - %(levelname)s - %(message)s"
         self.date_format = "%Y-%m-%d %H:%M:%S"
 
         # 清除已有的日志处理器
@@ -49,6 +83,7 @@ class LogConfig:
 
         # 添加文件处理器
         self._setup_file_handler()
+        self._setup_decision_handler()
         logging.info(f"日志系统初始化完成，日志级别: {logging.getLevelName(self.default_level)}")
 
     def _get_log_level(self, level_str):
@@ -96,9 +131,32 @@ class LogConfig:
         file_handler.setFormatter(formatter)
         self.root_logger.addHandler(file_handler)
 
-    def get_logger(self, name):
-        """获取指定名称的日志记录器"""
-        return logging.getLogger(name)
+    def _setup_decision_handler(self):
+        """设置决策日志处理器，使用JSON格式"""
+        decision_log_file = os.path.join(self.log_dir, "decision.log")
+        decision_handler = RotatingFileHandler(
+            decision_log_file,
+            maxBytes=10 * 1024 * 1024,  # 10MB
+            backupCount=7,
+            encoding="utf-8",
+        )
+        decision_handler.setLevel(logging.INFO)
+
+        # 使用JSON格式化器
+        formatter = JsonFormatter()
+        decision_handler.setFormatter(formatter)
+
+        # 获取并配置决策日志记录器
+        decision_logger = logging.getLogger('decision')
+        if not decision_logger.handlers:
+            decision_logger.addHandler(decision_handler)
+        decision_logger.setLevel(logging.INFO)
+        decision_logger.propagate = False  # 避免将日志向上传递给根记录器
+
+    def get_decision_logger(self):
+        """获取决策日志记录器"""
+        return logging.getLogger('decision')
+
 
     def set_level(self, level):
         """设置全局日志级别"""
@@ -108,20 +166,20 @@ class LogConfig:
             handler.setLevel(level)
 
 
-# 添加线程模块的导入
-import threading
-
 # 创建全局日志配置实例
 log_config = LogConfig()
 
 
 def get_logger(name):
     """快捷函数：获取日志记录器"""
-    return log_config.get_logger(name)
+    # log_config实例已在模块加载时配置了根记录器
+    # logging.getLogger(name)会获取或创建记录器，并继承根记录器的配置
+    return logging.getLogger(name)
 
 
-# 配置默认的异常处理日志
-from core.exceptions import handle_exception
+def get_decision_logger():
+    """快捷函数：获取决策日志记录器"""
+    return log_config.get_decision_logger()
 
 
 def log_exception(e, logger=None, level=logging.ERROR, additional_context=None):

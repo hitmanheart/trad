@@ -85,7 +85,7 @@ class ModelTester:
 
         # 简单模拟交易决策过程
         # 注意：这是简化版，实际测试应使用更复杂的模拟
-        for code, data in test_data.items():
+        for _code, data in test_data.items():
             if len(data) < 30:  # 确保有足够的数据
                 continue
             # 假设交易员有决策方法

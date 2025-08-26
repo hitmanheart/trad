@@ -5,4 +5,4 @@ from .akshare.akshare_loader import AkshareLoader
 from .baostock.baostock_loader import BaostockLoader
 from .tushare.tushare_loader import TushareLoader
 
-__all__ = ['AkshareLoader', 'BaostockLoader', 'TushareLoader']
+__all__ = ["AkshareLoader", "BaostockLoader", "TushareLoader"]

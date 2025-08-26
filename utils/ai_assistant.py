@@ -244,35 +244,6 @@ class GPTAssistant:
         except Exception as e:
             logger.error(f"市场趋势分析失败: {e!s}")
             return None
-        except Exception as e:
-            logger.error(f"代码bug修复失败: {e!s}")
-            return None
-
-    def documentation(self, code: str, language: str = "python") -> Optional[str]:
-        """
-        请求GPT-5为代码生成文档
-        :param code: 要生成文档的代码
-        :param language: 编程语言
-        :return: 生成的文档或None
-        """
-        if not self.api_key:
-            logger.error("API密钥未设置，无法使用文档生成功能")
-            return None
-
-        try:
-            response = openai.ChatCompletion.create(
-                model="gpt-5",
-                messages=[
-                    {"role": "system", "content": f"你是一个精通{language}的高级开发工程师，擅长编写清晰详细的文档。"},
-                    {"role": "user", "content": f"请为以下{language}代码生成详细文档:\n{code}"},
-                ],
-            )
-            doc = response["choices"][0]["message"]["content"]
-            logger.info("成功生成代码文档")
-            return doc
-        except Exception as e:
-            logger.error(f"文档生成失败: {e!s}")
-            return None
 
 
 # 单例模式实例化

@@ -37,7 +37,9 @@ class TushareLoader:
         ts_symbol = self._to_ts_symbol(symbol)
         self._wait_rate_limit()
         # Tushare pro.daily的adj参数映射：'qfq' -> 'qfq', 'hfq' -> 'hfq', None -> None
-        df = self.pro.daily(ts_code=ts_symbol, start_date=start_date.replace("-", ""), end_date=end_date.replace("-", ""), adj=adjust)
+        df = self.pro.daily(
+            ts_code=ts_symbol, start_date=start_date.replace("-", ""), end_date=end_date.replace("-", ""), adj=adjust
+        )
         df = TushareMapper.map_price(df)
         return StandardDataFormat.standardize_data(df, StandardDataFormat.get_stock_fields_mapping())
 
@@ -46,7 +48,9 @@ class TushareLoader:
             return pd.DataFrame()
         ts_symbol = self._to_ts_symbol(index_code)
         self._wait_rate_limit()
-        df = self.pro.index_daily(ts_code=ts_symbol, start_date=start_date.replace("-", ""), end_date=end_date.replace("-", ""))
+        df = self.pro.index_daily(
+            ts_code=ts_symbol, start_date=start_date.replace("-", ""), end_date=end_date.replace("-", "")
+        )
         df = TushareMapper.map_index(df)
         return StandardDataFormat.standardize_data(df, StandardDataFormat.get_index_fields_mapping())
 
@@ -73,13 +77,15 @@ class TushareLoader:
         else:
             return pd.DataFrame()
         df = df.assign(_dt=dt)
-        df = df[(
-            ((df._dt.dt.hour == 9) & (df._dt.dt.minute >= 30)) |
-            (df._dt.dt.hour == 10) |
-            ((df._dt.dt.hour == 11) & (df._dt.dt.minute <= 30)) |
-            (df._dt.dt.hour >= 13) & (df._dt.dt.hour < 15) |
-            ((df._dt.dt.hour == 15) & (df._dt.dt.minute == 0))
-        )]
+        df = df[
+            (
+                ((df._dt.dt.hour == 9) & (df._dt.dt.minute >= 30))
+                | (df._dt.dt.hour == 10)
+                | ((df._dt.dt.hour == 11) & (df._dt.dt.minute <= 30))
+                | (df._dt.dt.hour >= 13) & (df._dt.dt.hour < 15)
+                | ((df._dt.dt.hour == 15) & (df._dt.dt.minute == 0))
+            )
+        ]
         df = df.drop(columns=["_dt"])
         df = TushareMapper.map_minute(df)
         # 使用与日线一致的标准化（minute与stock字段一致）

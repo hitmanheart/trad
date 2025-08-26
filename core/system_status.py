@@ -1,4 +1,5 @@
 import logging
+import os
 import threading
 
 from datetime import datetime, timedelta
@@ -404,11 +405,9 @@ class TaskManager:
             # 检查是否覆盖训练
             if override_training:
                 # 删除训练状态文件
-                import os
-
-                TRAINING_STATUS_FILE = os.path.join(config["model_save_path"], "training_status.json")
-                if os.path.exists(TRAINING_STATUS_FILE):
-                    os.remove(TRAINING_STATUS_FILE)
+                training_status_file = os.path.join(config["model_save_path"], "training_status.json")
+                if os.path.exists(training_status_file):
+                    os.remove(training_status_file)
                     logger.info("已删除训练状态文件，开始新的训练")
 
             # 检查是否继续训练

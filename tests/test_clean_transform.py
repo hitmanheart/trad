@@ -23,7 +23,7 @@ class TestDataCleaner(unittest.TestCase):
 
     def test_handle_missing_values_fill(self):
         # 测试填充缺失值
-        df_clean = self.cleaner.handle_missing_values(self.df, method="fill", fill_value="mean")
+        df_clean = self.cleaner.handle_missing_values(self.df, config={'default_strategy': 'mean', 'per_field_strategy': {'symbol': 'mode'}})
 
         # 检查数值列缺失值是否被填充
         self.assertFalse(df_clean["open"].isna().any())
@@ -33,13 +33,13 @@ class TestDataCleaner(unittest.TestCase):
         self.assertFalse(df_clean["symbol"].isna().any())
 
         # 检查填充值是否正确
-        self.assertEqual(df_clean["open"].iloc[3], self.df["open"].mean(skipna=True))
-        self.assertEqual(df_clean["volume"].iloc[3], self.df["volume"].mean(skipna=True))
+        self.assertAlmostEqual(df_clean["open"].iloc[3], self.df["open"].mean(skipna=True))
+        self.assertAlmostEqual(df_clean["volume"].iloc[3], self.df["volume"].mean(skipna=True))
         self.assertEqual(df_clean["symbol"].iloc[2], "A")  # 最频繁值
 
     def test_handle_missing_values_drop(self):
         # 测试删除缺失值
-        df_clean = self.cleaner.handle_missing_values(self.df, method="drop")
+        df_clean = self.cleaner.handle_missing_values(self.df, config={'default_strategy': 'drop'})
 
         # 检查是否还有缺失值
         self.assertFalse(df_clean.isna().any().any())

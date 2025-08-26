@@ -3,7 +3,7 @@ import logging
 from typing import Any, Dict, Optional
 
 
-class TradingSystemException(Exception):
+class TradingSystemError(Exception):
     """交易系统基础异常类"""
 
     def __init__(self, message: str, error_code: int = 500, details: Optional[Dict[str, Any]] = None):
@@ -17,79 +17,73 @@ class TradingSystemException(Exception):
         return {"error_code": self.error_code, "message": self.message, "details": self.details}
 
 
-class ConfigException(TradingSystemException):
+class ConfigError(TradingSystemError):
     """配置相关异常"""
 
     def __init__(self, message: str, error_code: int = 400, details: Optional[Dict[str, Any]] = None):
         super().__init__(message, error_code, details)
 
 
-class DataException(TradingSystemException):
+class DataError(TradingSystemError):
     """数据相关异常"""
 
     def __init__(self, message: str, error_code: int = 404, details: Optional[Dict[str, Any]] = None):
         super().__init__(message, error_code, details)
 
 
-class StrategyException(TradingSystemException):
+class StrategyError(TradingSystemError):
     """策略相关异常"""
 
     def __init__(self, message: str, error_code: int = 501, details: Optional[Dict[str, Any]] = None):
         super().__init__(message, error_code, details)
 
 
-class TraderError(StrategyException):
+class TraderError(StrategyError):
     """交易员相关错误的基类"""
-    pass
 
 
 class DataValidationError(TraderError):
     """当输入数据验证失败时引发"""
-    pass
 
 
 class TraderStatusError(TraderError):
     """当交易员状态转换无效时引发"""
-    pass
 
 
 class TraderConfigError(TraderError):
     """当交易员配置无效时引发"""
-    pass
 
 
 class TraderInitializationError(TraderError):
     """当交易员初始化失败时引发"""
-    pass
 
 
 class DecisionLogicError(TraderError):
     """当交易决策逻辑失败时引发"""
-    pass
 
 
-class BacktestException(TradingSystemException):
+class BacktestError(TradingSystemError):
     """回测相关异常"""
 
     def __init__(self, message: str, error_code: int = 502, details: Optional[Dict[str, Any]] = None):
         super().__init__(message, error_code, details)
 
 
-class ModelException(TradingSystemException):
+class ModelError(TradingSystemError):
     """模型相关异常"""
 
     def __init__(self, message: str, error_code: int = 503, details: Optional[Dict[str, Any]] = None):
         super().__init__(message, error_code, details)
 
 
-class APIException(TradingSystemException):
+class APIError(TradingSystemError):
     """API调用相关异常"""
 
     def __init__(self, message: str, error_code: int = 504, details: Optional[Dict[str, Any]] = None):
         super().__init__(message, error_code, details)
 
 
-class RiskException(TradingSystemException):
+class RiskError(TradingSystemError):
     """风险控制相关异常"""
 
     def __init__(self, message: str, error_code: int = 403, details: Optional[Dict[str, Any]] = None):
@@ -112,7 +106,7 @@ def handle_exception(
     additional_context = additional_context or {}
 
     # 根据异常类型记录不同级别的日志
-    if isinstance(e, TradingSystemException):
+    if isinstance(e, TradingSystemError):
         # 增强异常信息
         error_info = e.to_dict()
         error_info.update(additional_context)
@@ -128,7 +122,7 @@ def handle_exception(
 
 def convert_exception(
     e: Exception, error_code: int = 500, additional_details: Optional[Dict[str, Any]] = None
-) -> TradingSystemException:
+) -> TradingSystemError:
     """
     将普通异常转换为交易系统异常
     :param e: 原始异常
@@ -136,12 +130,12 @@ def convert_exception(
     :param additional_details: 额外详情
     :return: 交易系统异常
     """
-    if isinstance(e, TradingSystemException):
+    if isinstance(e, TradingSystemError):
         return e
 
     additional_details = additional_details or {}
     additional_details["original_exception"] = str(e)
 
-    return TradingSystemException(
+    return TradingSystemError(
         message=f"{type(e).__name__}: {e!s}", error_code=error_code, details=additional_details
     )

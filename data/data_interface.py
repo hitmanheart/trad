@@ -1,5 +1,7 @@
 # 标准数据接口定义
 
+import logging
+
 from abc import ABC, abstractmethod
 from typing import Dict, List, Union
 
@@ -92,24 +94,25 @@ class StandardDataFormat:
             standard_fields = list(field_spec)
 
         # 只保留标准字段中实际存在的列，保持既有顺序
-        standardized_df = standardized_df[[col for col in standard_fields if col in standardized_df.columns]]
+        cols_to_keep = [col for col in standard_fields if col in standardized_df.columns]
+        standardized_df = pd.DataFrame(standardized_df[cols_to_keep])
 
         # 按日期排序（date作为普通列）
         if "date" in standardized_df.columns:
             try:
                 if not pd.api.types.is_datetime64_any_dtype(standardized_df["date"]):
                     standardized_df["date"] = pd.to_datetime(standardized_df["date"], errors="coerce")
-            except Exception:
-                pass
-            standardized_df = standardized_df.sort_values("date")
+            except Exception as e:
+                logging.warning(f"Failed to convert date column to datetime: {e}")
+            standardized_df = standardized_df.sort_values(by=["date"])
             standardized_df = standardized_df.reset_index(drop=True)
         elif "report_date" in standardized_df.columns:
             try:
                 if not pd.api.types.is_datetime64_any_dtype(standardized_df["report_date"]):
                     standardized_df["report_date"] = pd.to_datetime(standardized_df["report_date"], errors="coerce")
-            except Exception:
-                pass
-            standardized_df = standardized_df.sort_values("report_date")
+            except Exception as e:
+                logging.warning(f"Failed to convert report_date column to datetime: {e}")
+            standardized_df = standardized_df.sort_values(by=["report_date"])
             standardized_df = standardized_df.reset_index(drop=True)
 
         return standardized_df
@@ -145,32 +148,22 @@ class StandardDataFormat:
             return False
 
         # 检查关键列的数据类型
-        if "date" in df.columns:
-            if not pd.api.types.is_datetime64_any_dtype(df["date"]):
-                return False
+        if "date" in df.columns and not pd.api.types.is_datetime64_any_dtype(df["date"]):
+            return False
 
-        if "symbol" in df.columns:
-            if not df["symbol"].dtype == "object":
-                return False
+        if "symbol" in df.columns and df["symbol"].dtype != "object":
+            return False
 
         # 检查主键去重
         if kind in ["stock", "index"] and "symbol" in df.columns and "date" in df.columns:
             if df.duplicated(subset=["symbol", "date"]).any():
                 return False
-        elif kind == "index" and "date" in df.columns and "symbol" not in df.columns:
-            if df.duplicated(subset=["date"]).any():
-                return False
-        elif kind == "financial" and "symbol" in df.columns and "report_date" in df.columns:
-            if df.duplicated(subset=["symbol", "report_date"]).any():
-                return False
+        elif (kind == "index" and "date" in df.columns and "symbol" not in df.columns and df.duplicated(subset=["date"]).any()) or (kind == "financial" and "symbol" in df.columns and "report_date" in df.columns and df.duplicated(subset=["symbol", "report_date"]).any()):
+            return False
 
         # 检查排序（按 date 升序）
         date_col = "date" if "date" in df.columns else "report_date" if "report_date" in df.columns else None
-        if date_col:
-            if not df[date_col].is_monotonic_increasing:
-                return False
-
-        return True
+        return (not date_col) or df[date_col].is_monotonic_increasing
 
 
 # 数据质量标准
@@ -200,7 +193,8 @@ class DataQualityStandards:
                 return False
 
         # 检查缺失值
-        missing_rate = df[required_fields].isnull().mean().max()
+        missing_values = df[required_fields].isnull().mean()
+        missing_rate = missing_values.max() if isinstance(missing_values, pd.Series) else missing_values
         if missing_rate > DataQualityStandards.MISSING_VALUE_TOLERANCE:
             return False
 
@@ -235,11 +229,9 @@ class DataQualityStandards:
                 return False
 
         # 检查缺失值
-        missing_rate = df[required_fields].isnull().mean().max()
-        if missing_rate > DataQualityStandards.MISSING_VALUE_TOLERANCE:
-            return False
-
-        return True
+        missing_values = df[required_fields].isnull().mean()
+        missing_rate = missing_values.max() if isinstance(missing_values, pd.Series) else missing_values
+        return missing_rate <= DataQualityStandards.MISSING_VALUE_TOLERANCE
 
     @staticmethod
     def validate_financial_data(df: pd.DataFrame) -> bool:
@@ -258,11 +250,9 @@ class DataQualityStandards:
                 return False
 
         # 检查缺失值
-        missing_rate = df[required_fields].isnull().mean().max()
-        if missing_rate > DataQualityStandards.MISSING_VALUE_TOLERANCE:
-            return False
-
-        return True
+        missing_values = df[required_fields].isnull().mean()
+        missing_rate = missing_values.max() if isinstance(missing_values, pd.Series) else missing_values
+        return missing_rate <= DataQualityStandards.MISSING_VALUE_TOLERANCE
 
     @staticmethod
     def clean_stock_data(df: pd.DataFrame) -> pd.DataFrame:
@@ -345,7 +335,8 @@ class DataQualityStandards:
         report = {}
 
         # 检查缺失值
-        missing_rate = df.isnull().mean().max()
+        missing_values = df.isnull().mean()
+        missing_rate = missing_values.max() if isinstance(missing_values, pd.Series) else missing_values
         report["missing_rate"] = missing_rate
         report["passed_missing_check"] = missing_rate <= DataQualityStandards.MISSING_VALUE_TOLERANCE
 

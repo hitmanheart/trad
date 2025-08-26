@@ -1,0 +1,17 @@
+{
+    "strategy": {
+        "name": "SimpleTrader",
+        "class": "SimpleTrader",
+        "symbol": "mock_stock",
+        "params": {
+            "short_window": 10,
+            "long_window": 30
+        }
+    },
+    "data": {
+        "source": "local_csv",
+        "path": "g:/gp/trad/data/mock_data.csv",
+        "start_date": "2023-01-01",
+        "end_date": "2023-12-31"
+    }
+}

@@ -2,22 +2,15 @@ from datetime import datetime
 
 import streamlit as st
 
-# 设置页面配置 - 这必须是第一个Streamlit命令
-st.set_page_config(page_title="AI智能炒股系统", page_icon="📈", layout="wide")
-
-# 设置中文字体支持
-import matplotlib.pyplot as plt
-
-plt.rcParams["font.family"] = ["SimHei", "WenQuanYi Micro Hei", "Heiti TC"]
-plt.rcParams["axes.unicode_minus"] = False  # 解决负号显示问题
-
-# 导入主系统类
 from core.exceptions import handle_exception
 from quant_cli import QuantSystem
+from services.service_health import wait_for_services
+from ui.main_ui import MainUI
+from utils.log_config import get_logger
 
 # 初始化日志系统
 quant_system = QuantSystem()
-logger = quant_system.logger
+logger = get_logger("Dashboard")
 logger.info("Dashboard启动")
 
 # 获取系统组件
@@ -53,7 +46,6 @@ def update_trading_signals():
 
 
 # 导入UI模块
-from ui.main_ui import MainUI
 
 # 初始化UI
 main_ui = MainUI(system_status, task_manager, config)
@@ -72,10 +64,13 @@ redis_host = config.get("redis", {}).get("host", "localhost")
 redis_port = config.get("redis", {}).get("port", 6379)
 
 # 检查服务健康状态
-from services.service_health import wait_for_services
 
 # 严格模式：Dashboard 必须依赖 MongoDB/Redis，服务未就绪则抛错并阻止继续渲染
 redis_status, mongo_status = wait_for_services(mongodb_uri, redis_host, redis_port, strict_mode=True)
+
+# 检查并初始化 session_state 属性，解决 pyright(reportAttributeAccessIssue)
+if "selected_tab" not in st.session_state:
+    st.session_state.selected_tab = "任务中心"
 
 # 渲染UI（不包括set_page_config）
 logger.info("开始渲染UI...")

@@ -2,9 +2,16 @@ import hashlib
 import logging
 import os
 import time
-from datetime import datetime
+
 from collections import defaultdict
 from threading import Lock
+from typing import Any, ClassVar, Dict, Optional
+
+# 尝试导入数据质量报告模块
+try:
+    from data.quality_report import DataQualityReport
+except Exception:
+    DataQualityReport = None
 
 # 尝试导入缓存模块（支持多种导入路径）
 try:
@@ -22,15 +29,17 @@ except Exception:
 try:
     from pymongo import MongoClient
     from pymongo.errors import ConnectionFailure, PyMongoError
+
     PYMONGO_AVAILABLE = True
 except ImportError:
     PYMONGO_AVAILABLE = False
+
     # Mock类以确保代码可以运行
     class MongoClient:
         def __init__(self, *args, **kwargs):
             pass
 
-    class ConnectionFailure(Exception):
+    class ConnectionError(Exception):
         pass
 
     class PyMongoError(Exception):
@@ -52,10 +61,10 @@ class DataCache:
     - 支持业务适配层：为缓存消费方提供抽象层，同时兼容legacy接口
     """
 
-    _instances = {}
+    _instances: ClassVar[Dict[Any, "DataCache"]] = {}
 
     @classmethod
-    def get_instance(cls, config=None) -> 'DataCache':
+    def get_instance(cls, config=None) -> "DataCache":
         """获取DataCache的单例实例。"""
         # 使用调用者的类作为键，支持子类化
         if cls not in cls._instances:
@@ -68,10 +77,17 @@ class DataCache:
         if cls in cls._instances:
             del cls._instances[cls]
 
-    def __init__(self, cache_dir="./data/cache", mongodb_uri="mongodb://localhost:27017/", db_name="stock_data", config=None):
+    def __init__(
+        self,
+        cache_dir: str = "./data/cache",
+        mongodb_uri: Optional[str] = "mongodb://localhost:27017/",
+        db_name: str = "stock_data",
+        config: Optional[Dict[str, Any]] = None,
+    ):
         # 使用配置参数初始化缓存组件
         config = config or {}
         self.cache_dir = cache_dir
+        self.expire_days: Optional[Dict[str, int]] = None  # For testing overrides
 
         # 确保Mongo连接参数作为实例属性存在，避免在其他方法中访问时报未定义
         self.mongodb_uri = mongodb_uri
@@ -116,18 +132,26 @@ class DataCache:
             self.mongo_cache = None
             logger.info("MongoDB缓存已禁用或不可用")
         else:
-            mongo_host = mongo_config.get("host", "localhost")
-            mongo_port = mongo_config.get("port", 27017)
-            mongo_db = mongo_config.get("db", db_name)
-            mongo_username = mongo_config.get("username", None)
-            mongo_password = mongo_config.get("password", None)
-            mongo_uri = f"mongodb://{mongo_host}:{mongo_port}/"
-            if mongo_username and mongo_password:
-                mongo_uri = f"mongodb://{mongo_username}:{mongo_password}@{mongo_host}:{mongo_port}/"
-            self.mongo_cache = MongoCache(mongo_uri=mongo_uri, db_name=mongo_db)
+            # 优先直接使用顶层已经拼接好的URI
+            final_mongo_uri = config.get("mongodb_uri")
+            final_db_name = config.get("mongodb_database", db_name)
+
+            if not final_mongo_uri:
+                logger.warning("配置中未找到 'mongodb_uri'，尝试从 'mongodb' 节点构建")
+                mongo_config = config.get("mongodb", {})  # 修正: 使用 'mongodb'
+                mongo_host = mongo_config.get("host", "localhost")
+                mongo_port = mongo_config.get("port", 27017)
+                final_db_name = mongo_config.get("database", db_name) # 修正: 使用 'database'
+                mongo_username = mongo_config.get("username", None)
+                mongo_password = mongo_config.get("password", None)
+                final_mongo_uri = f"mongodb://{mongo_host}:{mongo_port}/"
+                if mongo_username and mongo_password:
+                    final_mongo_uri = f"mongodb://{mongo_username}:{mongo_password}@{mongo_host}:{mongo_port}/"
+
+            self.mongo_cache = MongoCache(mongo_uri=final_mongo_uri, db_name=final_db_name)
             # 同步更新到实例属性，供 _connect_mongodb 等方法使用
-            self.mongodb_uri = mongo_uri
-            self.db_name = mongo_db
+            self.mongodb_uri = final_mongo_uri
+            self.db_name = final_db_name
 
         # 业务缓存适配层配置（兼容新测试框架）
         self.enable_biz_cache = config.get("enable_biz_cache", True)
@@ -142,18 +166,26 @@ class DataCache:
         self._load_cache_stats()
         # 预初始化业务统计项，确保键存在（便于测试直接断言键存在）
         for _k in [
-            "biz_total_requests","biz_kv_hits","biz_legacy_hits","biz_misses","biz_backfills",
-            "biz_kv_writes","biz_legacy_writes","biz_write_success","biz_write_failures","biz_errors"
+            "biz_total_requests",
+            "biz_kv_hits",
+            "biz_legacy_hits",
+            "biz_misses",
+            "biz_backfills",
+            "biz_kv_writes",
+            "biz_legacy_writes",
+            "biz_write_success",
+            "biz_write_failures",
+            "biz_errors",
         ]:
             _ = self.cache_stats[_k]  # defaultdict(int) 触发默认0
 
         # 数据类型TTL映射（天数），允许通过配置覆盖默认值
         default_ttl_days = {
-            "stock": 7,      # 股票数据默认7天
-            "index": 3,      # 指数数据默认3天
-            "financial": 30, # 财务数据默认30天
-            "news": 1,       # 新闻数据默认1天
-            "meta": 7,       # 元数据默认7天
+            "stock": 7,  # 股票数据默认7天
+            "index": 3,  # 指数数据默认3天
+            "financial": 30,  # 财务数据默认30天
+            "news": 1,  # 新闻数据默认1天
+            "meta": 7,  # 元数据默认7天
         }
         cfg_ttl = (config or {}).get("data_type_ttl_days")
         if isinstance(cfg_ttl, dict):
@@ -164,6 +196,11 @@ class DataCache:
         # 连接锁
         self._mongo_lock = Lock()
 
+    @property
+    def kv_cache(self):
+        """提供对KV缓存层的访问，主要是Redis。"""
+        return self.redis_cache
+
     def _connect_mongodb(self):
         """连接MongoDB数据库"""
         try:
@@ -173,7 +210,7 @@ class DataCache:
 
             client = MongoClient(self.mongodb_uri, serverSelectionTimeoutMS=5000)
             # 测试连接
-            client.admin.command('ping')
+            client.admin.command("ping")
             db = client[self.db_name]
             return db
         except ConnectionFailure:
@@ -186,9 +223,9 @@ class DataCache:
     def _generate_cache_key(self, stock_code, start_date, end_date, adjust, source="akshare"):
         """生成缓存键名"""
         key_string = f"{source}:{stock_code}:{start_date}:{end_date}:{adjust}"
-        return hashlib.md5(key_string.encode()).hexdigest()
+        return hashlib.sha256(key_string.encode()).hexdigest()
 
-    def save_quality_report(self, report: 'DataQualityReport'):
+    def save_quality_report(self, report: "DataQualityReport"):
         """
         将数据质量报告的摘要保存到MongoDB。
 
@@ -200,16 +237,12 @@ class DataCache:
             return
 
         try:
-            report_summary = report.get_summary()
-            report_summary["timestamp"] = datetime.utcnow()
-            
-            # 使用MongoDB缓存实例来插入文档
-            collection_name = "data_quality_reports"
-            self.mongo_cache.set(collection_name, report_summary, is_df=False)
-            logger.info(f"数据质量报告已保存到MongoDB collection '{collection_name}'。")
-
+            # 使用数据类型和时间戳作为键
+            key = f"quality_report:{report.data_type}:{int(time.time())}"
+            self.mongo_cache.set(key, report.to_dict(), ttl=24 * 3600 * 30)  # 保存30天
+            logger.info(f"数据质量报告已保存: {key}")
         except Exception as e:
-            logger.error(f"保存数据质量报告到MongoDB时出错: {e}")
+            logger.error(f"保存数据质量报告失败: {e}")
 
     def _load_cache_stats(self):
         """加载缓存统计"""
@@ -217,6 +250,7 @@ class DataCache:
             stats_file = f"{self.cache_dir}/cache_stats.json"
             import json
             import os
+
             if os.path.exists(stats_file):
                 with open(stats_file) as f:
                     saved_stats = json.load(f)
@@ -229,9 +263,10 @@ class DataCache:
         try:
             import json
             import os
+
             os.makedirs(self.cache_dir, exist_ok=True)
             stats_file = f"{self.cache_dir}/cache_stats.json"
-            with open(stats_file, 'w') as f:
+            with open(stats_file, "w") as f:
                 json.dump(dict(self.cache_stats), f, indent=2)
         except Exception as e:
             logger.warning(f"Failed to save cache stats: {e}")
@@ -401,15 +436,15 @@ class DataCache:
         if self.redis_cache is not None:
             try:
                 self.redis_cache.delete(key)
-            except Exception as e:
-                logger.error(f"Failed to delete from Redis: {e}")
+            except Exception:
+                logger.error("Failed to delete from Redis", exc_info=True)
 
         # 从MongoDB删除
         if self.mongo_cache is not None:
             try:
                 self.mongo_cache.delete(key)
-            except Exception as e:
-                logger.error(f"Failed to delete from MongoDB: {e}")
+            except Exception:
+                logger.error("Failed to delete from MongoDB", exc_info=True)
 
     def clear_cache(self):
         """清理所有缓存"""
@@ -440,36 +475,20 @@ class DataCache:
         """清理过期缓存"""
         logger.info("Clearing expired cache entries...")
 
-        # 清理过期的数据类型相关缓存
-        current_time = time.time()
-        for data_type, priority in DATA_TYPE_PRIORITY.items():
-            # 根据优先级决定是否清理
-            if priority <= 2:  # 高优先级数据，较少清理
-                if current_time % (24 * 3600) == 0:  # 每天清理一次
-                    self.clear_cache()
-
-        # 清理各层缓存的过期项
-        if self.memory_cache is not None and hasattr(self.memory_cache, 'cleanup_expired'):
-            self.memory_cache.cleanup_expired()
-
-        if self.redis_cache is not None and hasattr(self.redis_cache, 'cleanup_expired'):
-            try:
-                self.redis_cache.cleanup_expired()
-            except Exception as e:
-                logger.warning(f"Redis cleanup_expired 失败: {e}")
-
-        if self.mongo_cache is not None and hasattr(self.mongo_cache, 'cleanup_expired'):
-            try:
-                self.mongo_cache.cleanup_expired()
-            except Exception as e:
-                logger.warning(f"MongoCache cleanup_expired 失败: {e}")
+        # 统一清理各层缓存的过期项
+        for cache_instance in [self.memory_cache, self.redis_cache, self.mongo_cache]:
+            if cache_instance is not None and hasattr(cache_instance, "cleanup_expired"):
+                try:
+                    cache_instance.cleanup_expired()
+                except Exception as e:
+                    logger.warning(f"{type(cache_instance).__name__} cleanup_expired 失败: {e}")
 
     def _get_cache_size(self):
         """获取当前缓存目录大小（MB）"""
         try:
             total_size = 0
             if os.path.exists(self.cache_dir):
-                for dirpath, dirnames, filenames in os.walk(self.cache_dir):
+                for dirpath, _, filenames in os.walk(self.cache_dir):
                     for filename in filenames:
                         filepath = os.path.join(dirpath, filename)
                         if os.path.exists(filepath):
@@ -481,27 +500,26 @@ class DataCache:
             logger.warning(f"计算缓存大小失败: {e}")
             return 0.0
 
-    def _clear_cache_by_type(self, data_type):
+    def _clear_cache_by_type(self, data_type: str):
         """根据数据类型清理缓存"""
         try:
             # 清理业务缓存（按数据类型前缀）
             cache_key_pattern = f"biz:{self.biz_cache_key_version}:{data_type}:"
 
             # 清理Redis中匹配的键
-            if self.redis_cache is not None and hasattr(self.redis_cache, '_client') and self.redis_cache._connected:
+            if self.redis_cache is not None and self.redis_cache.is_connected():
                 try:
                     pattern = f"{self.redis_cache.key_prefix}{cache_key_pattern}*"
-                    keys = self.redis_cache._client.keys(pattern)
+                    keys: list[str] = [key.decode('utf-8') for key in self.redis_cache.keys(pattern)]
                     if keys:
-                        self.redis_cache._client.delete(*keys)
+                        self.redis_cache.delete(*keys)
                         logger.debug(f"清理Redis中{data_type}类型缓存: {len(keys)}个键")
                 except Exception as e:
                     logger.warning(f"清理Redis缓存失败: {e}")
 
             # 清理MongoDB中匹配的键
-            if self.mongo_cache is not None:
+            if self.mongo_cache is not None and self.mongo_cache.col is not None:
                 try:
-                    # MongoDB的键格式可能不同，这里提供基本实现
                     pattern = {"key": {"$regex": f"^{cache_key_pattern}"}}
                     result = self.mongo_cache.col.delete_many(pattern)
                     logger.debug(f"清理MongoDB中{data_type}类型缓存: {result.deleted_count}个键")
@@ -533,35 +551,22 @@ class DataCache:
         data_type_part = data_type or "default"
         return f"biz:{self.biz_cache_key_version}:{data_type_part}:{key_base}"
 
-    def _get_ttl_for_data_type(self, data_type, ttl_hint=None):
+    def _get_ttl_for_data_type(self, data_type: str, ttl_hint: int | None = None) -> int:
         """获取数据类型对应的TTL（秒）
         优先级：ttl_hint > expire_days 覆盖 > data_type_ttl_days 默认
-        - expire_days 可为 dict 或 标量（用于测试兼容）：
-          - 若对应数据类型为 0，则立即过期（返回 0）
-          - 若为正数，按天转换为秒
         """
         if ttl_hint is not None:
             return ttl_hint
 
         # 兼容测试：支持通过 self.expire_days 覆盖 TTL 行为
-        if hasattr(self, 'expire_days'):
-            try:
-                exp = self.expire_days
-                if isinstance(exp, dict):
-                    if data_type in exp:
-                        days = exp[data_type]
-                        if days == 0:
-                            return 0
-                        if isinstance(days, (int, float)) and days > 0:
-                            return int(days * 24 * 3600)
-                elif isinstance(exp, (int, float)):
-                    if exp == 0:
-                        return 0
-                    if exp > 0:
-                        return int(exp * 24 * 3600)
-            except Exception:
-                # 覆盖失败时，退回到默认逻辑
-                pass
+        if hasattr(self, "expire_days"):
+            exp = getattr(self, "expire_days", None)
+            if isinstance(exp, dict):
+                days = exp.get(data_type)
+                if isinstance(days, (int, float)) and days >= 0:
+                    return int(days * 24 * 3600)
+            elif isinstance(exp, (int, float)) and exp > 0:
+                return int(exp * 24 * 3600)
 
         ttl_days = self.data_type_ttl_days.get(data_type, 7)  # 默认7天
         return int(ttl_days * 24 * 3600)  # 转换为秒
@@ -665,22 +670,24 @@ class DataCache:
                         self.cache_stats["biz_write_failures"] += 1
                         return False
 
-            if strategy in ("kv_then_legacy", "legacy_only", "legacy_then_kv"):
-                # 写入MongoDB
-                if self.mongo_cache is not None:
-                    mongo_success = self.mongo_cache.set(cache_key, data, ttl=None)
-                    if mongo_success:
-                        self.cache_stats["biz_legacy_writes"] += 1
+            if strategy in ("kv_then_legacy", "legacy_only", "legacy_then_kv") and self.mongo_cache is not None:
+                mongo_success = self.mongo_cache.set(cache_key, data, ttl=None)
+                if mongo_success:
+                    self.cache_stats["biz_legacy_writes"] += 1
 
-            if strategy == "legacy_then_kv":
-                # 先写MongoDB，再写Redis
-                if self.redis_cache is not None and mongo_success:
-                    redis_success = self.redis_cache.set(cache_key, data, ttl_seconds)
-                    if redis_success:
-                        self.cache_stats["biz_kv_writes"] += 1
+            if strategy == "legacy_then_kv" and self.redis_cache is not None and mongo_success:
+                redis_success = self.redis_cache.set(cache_key, data, ttl_seconds)
+                if redis_success:
+                    self.cache_stats["biz_kv_writes"] += 1
 
             # 如果外部层均不可用，使用内存层作为降级写入
-            if not redis_success and not mongo_success and self.redis_cache is None and self.mongo_cache is None and self.memory_cache is not None:
+            if (
+                not redis_success
+                and not mongo_success
+                and self.redis_cache is None
+                and self.mongo_cache is None
+                and self.memory_cache is not None
+            ):
                 # 内存降级写入，按业务TTL
                 self.memory_cache.set(cache_key, data, ttl=ttl_seconds if ttl_seconds is not None else 3600)
                 self.cache_stats["biz_write_success"] += 1
@@ -702,24 +709,24 @@ class DataCache:
     def get_cache_metrics(self):
         """获取缓存指标"""
         metrics = {
-            'global': {
-                'hit_ratio': self.get_cache_hit_ratio(),
-                'total_requests': self.cache_stats.get('total_requests', 0),
-                'redis_hits': self.cache_stats.get('redis_hits', 0),
-                'mongo_hits': self.cache_stats.get('mongo_hits', 0),
-                'cache_misses': self.cache_stats.get('cache_misses', 0),
+            "global": {
+                "hit_ratio": self.get_cache_hit_ratio(),
+                "total_requests": self.cache_stats.get("total_requests", 0),
+                "redis_hits": self.cache_stats.get("redis_hits", 0),
+                "mongo_hits": self.cache_stats.get("mongo_hits", 0),
+                "cache_misses": self.cache_stats.get("cache_misses", 0),
                 # 业务适配层指标（兼容测试期望）
-                'biz_enabled': self.enable_biz_cache,
-                'biz_total_requests': self.cache_stats.get('biz_total_requests', 0),
-                'biz_kv_hits': self.cache_stats.get('biz_kv_hits', 0),
-                'biz_legacy_hits': self.cache_stats.get('biz_legacy_hits', 0),
-                'biz_misses': self.cache_stats.get('biz_misses', 0),
-                'biz_kv_writes': self.cache_stats.get('biz_kv_writes', 0),
-                'biz_legacy_writes': self.cache_stats.get('biz_legacy_writes', 0),
-                'biz_backfills': self.cache_stats.get('biz_backfills', 0),
-                'biz_write_success': self.cache_stats.get('biz_write_success', 0),
-                'biz_write_failures': self.cache_stats.get('biz_write_failures', 0),
-                'biz_errors': self.cache_stats.get('biz_errors', 0),
+                "biz_enabled": self.enable_biz_cache,
+                "biz_total_requests": self.cache_stats.get("biz_total_requests", 0),
+                "biz_kv_hits": self.cache_stats.get("biz_kv_hits", 0),
+                "biz_legacy_hits": self.cache_stats.get("biz_legacy_hits", 0),
+                "biz_misses": self.cache_stats.get("biz_misses", 0),
+                "biz_kv_writes": self.cache_stats.get("biz_kv_writes", 0),
+                "biz_legacy_writes": self.cache_stats.get("biz_legacy_writes", 0),
+                "biz_backfills": self.cache_stats.get("biz_backfills", 0),
+                "biz_write_success": self.cache_stats.get("biz_write_success", 0),
+                "biz_write_failures": self.cache_stats.get("biz_write_failures", 0),
+                "biz_errors": self.cache_stats.get("biz_errors", 0),
             }
         }
         return metrics
@@ -727,11 +734,11 @@ class DataCache:
     def __del__(self):
         """析构函数，保存统计数据"""
         # 确保cache_stats已初始化，避免在__init__失败时出错
-        if hasattr(self, 'cache_stats'):
+        if hasattr(self, "cache_stats"):
             try:
                 self._save_cache_stats()
-            except Exception:
-                pass
+            except Exception as e:
+                logging.error(f"Failed to save cache stats in __del__: {e}")
 
 
 # 快速测试
@@ -740,7 +747,7 @@ if __name__ == "__main__":
     config = {
         "redis": {"host": "localhost", "port": 6379, "db": 0},
         "mongo": {"host": "localhost", "port": 27017, "db": "test_db"},
-        "memory_capacity": 100
+        "memory_capacity": 100,
     }
 
     cache = DataCache(config=config)
@@ -756,7 +763,13 @@ if __name__ == "__main__":
     print(f"缓存数据: {cached_data}")
 
     # 业务适配层测试
-    biz_key = {"source": "yahoo", "stock_code": "AAPL", "start_date": "2024-01-01", "end_date": "2024-01-31", "adjust": "none"}
+    biz_key = {
+        "source": "yahoo",
+        "stock_code": "AAPL",
+        "start_date": "2024-01-01",
+        "end_date": "2024-01-31",
+        "adjust": "none",
+    }
     biz_success = cache.save_business_cache(biz_key, test_data, data_type="stock")
     print(f"业务缓存写入: {biz_success}")
 

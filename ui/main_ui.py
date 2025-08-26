@@ -1,3 +1,4 @@
+import json
 import os
 
 from datetime import datetime, timedelta
@@ -299,9 +300,9 @@ class MainUI:
                     self.system_status.set_trading_status("running", 0, "交易已启动")
                     st.success("交易已启动")
 
-            st.subheader("交易参数")
-            trading_capital = st.number_input("交易资金", value=1000000, min_value=100000)
-            position_limit = st.slider("单股持仓限制 (%)", 1, 20, 10)
+            # TODO: 将交易参数连接到实际的交易逻辑
+            # trading_capital = st.number_input("交易资金", value=1000000, min_value=100000)
+            # position_limit = st.slider("单股持仓限制 (%)", 1, 20, 10)
 
             st.info("注意: 实盘交易功能需要额外配置和授权")
 
@@ -584,7 +585,9 @@ class MainUI:
                             lambda x: (
                                 "background-color: #CCFFCC"
                                 if x == "高"
-                                else "background-color: #FFFFCC" if x == "中" else "background-color: #FFCCCC"
+                                else "background-color: #FFFFCC"
+                                if x == "中"
+                                else "background-color: #FFCCCC"
                             ),
                             subset=["信号强度"],
                         )

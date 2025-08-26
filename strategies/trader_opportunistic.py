@@ -1,5 +1,6 @@
 import os
 import random
+import json
 
 from collections import deque
 from datetime import datetime
@@ -13,18 +14,15 @@ import torch.optim as optim
 
 from sklearn.preprocessing import StandardScaler
 
+from config.config_manager import ConfigManager
 from data.clean_transform import DataCleaner
 from data.data_loader import DataLoader
 from data.data_processor import DataProcessor
 from utils.log_config import get_logger
+from core.governance.version_control import get_git_commit_hash
 
 # 配置logger
 logger = get_logger(__name__)
-
-# 设置随机种子，保证可复现性
-np.random.seed(42)
-random.seed(42)
-torch.manual_seed(42)
 
 gpu_available = torch.cuda.is_available()
 
@@ -45,15 +43,15 @@ class OpportunityTradingEnv:
         fund_flow_data,
         risk_manager=None,
         trader_id=None,
-        window_size=60,
-        transaction_cost=0.0015,
+        config=None,
     ):
+        self.config = config or {}
         self.stock_data = stock_data
         self.market_data = market_data
         self.sector_data = sector_data
         self.fund_flow_data = fund_flow_data
-        self.window_size = window_size
-        self.transaction_cost = transaction_cost
+        self.window_size = self.config.get("window_size", 60)
+        self.transaction_cost = self.config.get("transaction_cost", 0.0015)
         self.current_step = self.window_size
         self.total_steps = len(stock_data) - 1
         self.portfolio_value = 1.0  # 初始资产值
@@ -64,7 +62,21 @@ class OpportunityTradingEnv:
         self.win_rate = 0
         self.wins = 0
         self.trades = 0
-        self.risk_free_rate = 0.02 / 252  # 日无风险利率
+        
+        # 从配置中读取指标参数
+        indicator_config = self.config.get("indicators", {})
+        self.volatility_window = indicator_config.get("volatility_window", 20)
+        self.mom_window = indicator_config.get("mom_window", 20)
+        self.rsi_window = indicator_config.get("rsi_window", 14)
+        self.macd_fast = indicator_config.get("macd_fast", 12)
+        self.macd_slow = indicator_config.get("macd_slow", 26)
+        self.macd_signal = indicator_config.get("macd_signal", 9)
+        self.bb_window = indicator_config.get("bb_window", 20)
+        self.bb_std = indicator_config.get("bb_std", 2)
+        self.market_trend_window = indicator_config.get("market_trend_window", 50)
+        self.sector_mom_window = indicator_config.get("sector_mom_window", 20)
+        
+        self.risk_free_rate = self.config.get("risk_free_rate_annual", 0.02) / 252  # 日无风险利率
 
         # 风险管理器相关
         self.risk_manager = risk_manager
@@ -89,26 +101,33 @@ class OpportunityTradingEnv:
         """计算各种技术指标，包括大盘、板块和个股层面"""
         # 个股指标
         self.stock_data["return"] = self.stock_data["close"].pct_change()
-        self.stock_data["volatility"] = self.stock_data["return"].rolling(20).std() * np.sqrt(252)
-        self.stock_data["mom"] = self.stock_data["close"].pct_change(20)
-        self.stock_data["rsi"] = self._calculate_rsi(self.stock_data["close"], 14)
-        self.stock_data["macd"], self.stock_data["macd_signal"], _ = self._calculate_macd(self.stock_data["close"])
-        upper, middle, lower = self._calculate_bollinger_bands(self.stock_data["close"])
+        self.stock_data["volatility"] = self.stock_data["return"].rolling(self.volatility_window).std() * np.sqrt(252)
+        self.stock_data["mom"] = self.stock_data["close"].pct_change(self.mom_window)
+        self.stock_data["rsi"] = self._calculate_rsi(self.stock_data["close"], self.rsi_window)
+        self.stock_data["macd"], self.stock_data["macd_signal"], _ = self._calculate_macd(
+            self.stock_data["close"],
+            fast_window=self.macd_fast,
+            slow_window=self.macd_slow,
+            signal_window=self.macd_signal,
+        )
+        upper, middle, lower = self._calculate_bollinger_bands(
+            self.stock_data["close"], window=self.bb_window, num_std=self.bb_std
+        )
         self.stock_data["bb_upper"] = upper
         self.stock_data["bb_middle"] = middle
         self.stock_data["bb_lower"] = lower
 
         # 大盘指标
         self.market_data["return"] = self.market_data["close"].pct_change()
-        self.market_data["volatility"] = self.market_data["return"].rolling(20).std() * np.sqrt(252)
+        self.market_data["volatility"] = self.market_data["return"].rolling(self.volatility_window).std() * np.sqrt(252)
         self.market_data["trend"] = np.where(
-            self.market_data["close"] > self.market_data["close"].rolling(50).mean(), 1, 0
+            self.market_data["close"] > self.market_data["close"].rolling(self.market_trend_window).mean(), 1, 0
         )
 
         # 板块指标
         self.sector_data["return"] = self.sector_data["close"].pct_change()
         self.sector_data["relative_strength"] = self.sector_data["return"] - self.market_data["return"]
-        self.sector_data["momentum"] = self.sector_data["close"].pct_change(20)
+        self.sector_data["momentum"] = self.sector_data["close"].pct_change(self.sector_mom_window)
 
         # 资金流指标（优先使用派生字段，兜底回退到 in/out 计算）
         if "net_flow" not in self.fund_flow_data.columns:
@@ -367,7 +386,7 @@ class EnhancedPPO(nn.Module):
     """增强型PPO模型，专为机会型交易设计"""
 
     def __init__(self, state_dim, action_dim, hidden_dim=256, lr=3e-4):
-        super(EnhancedPPO, self).__init__()
+        super().__init__()
 
         # 特征提取网络
         self.feature_extractor = nn.Sequential(
@@ -420,7 +439,7 @@ class SAC(nn.Module):
     """软Actor-Critic模型，用于机会型交易的补充"""
 
     def __init__(self, state_dim, action_dim, hidden_dim=256, lr=3e-4, alpha=0.2):
-        super(SAC, self).__init__()
+        super().__init__()
 
         self.actor = nn.Sequential(
             nn.Linear(state_dim, hidden_dim),
@@ -489,10 +508,7 @@ class SAC(nn.Module):
         mean, std = self.forward(state)
         dist = torch.distributions.Normal(mean, std)
 
-        if deterministic:
-            action = mean
-        else:
-            action = dist.rsample()
+        action = mean if deterministic else dist.rsample()
 
         log_prob = dist.log_prob(action).sum(dim=-1, keepdim=True)
         action = torch.tanh(action)
@@ -523,7 +539,7 @@ class Memory:
         del self.is_terminals[:]
 
 
-class OpportunityTrader:
+class OpportunisticTrader:
     """
     机会型交易员类，专注于高盈亏比和相对高确定性的交易机会
     综合大盘、板块、资金和个股数据进行决策
@@ -534,8 +550,38 @@ class OpportunityTrader:
         self.market_index = market_index
         self.sector_index = sector_index if sector_index else market_index
         self.use_ensemble = use_ensemble
-        self.config = config or {}
-        self.data_loader = DataLoader(config=self.config)
+        
+        # --- HPO 参数化改造 ---
+        # 为强化学习相关的关键参数提供默认值，并允许外部配置覆盖
+        default_config = {
+            # OpportunityTradingEnv
+            "window_size": 60,
+            "transaction_cost": 0.0015,
+            # PPO training
+            "ppo_episodes": 1000,
+            "ppo_max_steps": 1000,
+            "ppo_update_timestep": 200,
+            "ppo_gamma": 0.99,
+            "ppo_eps_clip": 0.2,
+            "ppo_k_epochs": 4,
+            "ppo_beta_entropy": 0.01,
+            # SAC training
+            "sac_episodes": 1000,
+            "sac_max_steps": 1000,
+            "sac_batch_size": 64,
+            "sac_gamma": 0.99,
+            "sac_tau": 0.005,
+            "sac_update_interval": 1,
+            # continuous_to_discrete
+            "action_threshold_sell": -0.33,
+            "action_threshold_buy": 0.33,
+        }
+        passed_config = config or {}
+        self.config = {**default_config, **passed_config}
+        # --- HPO 参数化改造 END ---
+
+        self.cm = ConfigManager.get_instance()
+        self.data_loader = DataLoader()
         self.data_cleaner = DataCleaner()
         self.data_processor = DataProcessor()
         self.models = {}
@@ -545,8 +591,32 @@ class OpportunityTrader:
         self.model_dir = os.path.join("models", "opportunistic_trader")
         os.makedirs(self.model_dir, exist_ok=True)
 
+    def save_model(self, model_type="ppo"):
+        """保存模型及其元数据"""
+        if model_type not in self.models:
+            logger.error(f"不支持的模型类型: {model_type}")
+            return
+
+        model = self.models[model_type]
+        model_path = os.path.join(self.model_dir, f"{model_type}_best.pth")
+        torch.save(model.state_dict(), model_path)
+        logger.info(f"模型已保存至: {model_path}")
+
+        # 保存元数据
+        metadata = {
+            "saved_at": datetime.now().isoformat(),
+            "git_commit_hash": get_git_commit_hash(),
+            "model_class": model.__class__.__name__,
+            "config": self.config,
+        }
+        meta_path = os.path.join(self.model_dir, f"{model_type}_best_meta.json")
+        with open(meta_path, "w") as f:
+            json.dump(metadata, f, indent=4)
+        logger.info(f"模型元数据已保存至: {meta_path}")
+
     def prepare_data(self, start_date="2018-01-01", end_date=None):
         """准备交易数据，包括个股、大盘、板块的日线和分钟级数据以及资金流数据"""
+
         end_date = end_date or datetime.now().strftime("%Y-%m-%d")
 
         # 获取配置化的分钟频率，默认使用30分钟（如果启用）
@@ -559,6 +629,7 @@ class OpportunityTrader:
 
         # 获取个股数据（日线和分钟级）
         stock_daily_data = self.data_loader.load_stock_data(self.ticker, start_date, end_date, frequency="daily")
+
         stock_minute_data = None
         if minute_freq:
             try:
@@ -591,26 +662,24 @@ class OpportunityTrader:
                 logger.warning(f"板块分钟级数据加载失败: {e}")
 
         # 获取资金流数据
-        try:
-            fund_flow_data = self.data_loader.load_fund_flow_data(self.ticker, start_date, end_date)
-            fund_flow_data = self.data_processor.clean_data(fund_flow_data, data_type="margin")
-            # 使用数据处理器统一计算资金流派生指标
-            fund_flow_data = self.data_processor.add_moneyflow_indicators(fund_flow_data)
-        except:
-            # 如果没有资金流数据，创建模拟数据（亿元尺度）
-            dates = pd.date_range(start=start_date, end=end_date, freq="B")
-            fund_flow_data = pd.DataFrame(
-                {
-                    "in_flow": np.random.uniform(0, 30, len(dates)),
-                    "out_flow": np.random.uniform(0, 25, len(dates)),
-                    "market_cap": np.random.uniform(100, 5000, len(dates)),
-                },
-                index=dates,
-            )
-            # 对模拟数据也计算派生字段
-            fund_flow_data = self.data_processor.add_moneyflow_indicators(fund_flow_data)
+        fund_flow_data = None  # Default to None
 
-        # 清洗数据
+        try:
+            logger.info("Attempting to load and clean fund flow data.")
+            fund_flow_data_raw = self.data_loader.load_fund_flow_data(self.ticker, start_date, end_date)
+            fund_flow_data = self.data_processor.clean_data(fund_flow_data_raw, data_type="margin")
+            logger.info("Successfully loaded and cleaned fund flow data.")
+        except Exception as e:
+            logger.warning(f"Fund flow data loading/cleaning failed: {e}. Using fallback data.")
+            # 如果没有资金流数据，创建一个与股票数据索引对齐的空DataFrame
+            fund_flow_data = pd.DataFrame(
+                0, index=stock_daily_data.index, columns=["in_flow", "out_flow", "market_cap"]
+            )
+
+        # 统一计算资金流派生指标
+        fund_flow_data = self.data_processor.add_moneyflow_indicators(fund_flow_data)
+
+        # 清洗其他数据
         stock_daily_data = self.data_processor.clean_data(stock_daily_data, data_type="daily")
         market_daily_data = self.data_processor.clean_data(market_daily_data, data_type="index_daily")
         sector_daily_data = self.data_processor.clean_data(sector_daily_data, data_type="index_daily")
@@ -647,16 +716,12 @@ class OpportunityTrader:
     ):
         """创建交易环境"""
         self.env = OpportunityTradingEnv(
-            stock_daily_data=stock_daily_data,
-            stock_15min_data=stock_15min_data,
-            market_daily_data=market_daily_data,
-            market_15min_data=market_15min_data,
-            sector_daily_data=sector_daily_data,
-            sector_15min_data=sector_15min_data,
+            stock_data=stock_daily_data,
+            market_data=market_daily_data,
+            sector_data=sector_daily_data,
             fund_flow_data=fund_flow_data,
             trader_id="B",  # 标识为Trader B
-            window_size=self.config.get("window_size", 60),
-            transaction_cost=self.config.get("transaction_cost", 0.0015),
+            config=self.config,  # 传递完整的配置字典
         )
         return self.env
 
@@ -677,7 +742,7 @@ class OpportunityTrader:
         update_timestep=200,
         gamma=0.99,
         eps_clip=0.2,
-        K_epochs=4,
+        k_epochs=4,
         beta_entropy=0.01,
     ):
         """训练PPO模型"""
@@ -693,7 +758,7 @@ class OpportunityTrader:
             state = self.env.reset()
             episode_reward = 0
 
-            for step in range(max_steps):
+            for _ in range(max_steps):
                 timestep += 1
 
                 # 选择动作
@@ -709,7 +774,7 @@ class OpportunityTrader:
 
                 # 更新PPO模型
                 if timestep % update_timestep == 0:
-                    self._update_ppo(gamma, eps_clip, K_epochs, beta_entropy)
+                    self._update_ppo(gamma, eps_clip, k_epochs, beta_entropy)
                     self.memory.clear_memory()
                     timestep = 0
 
@@ -726,12 +791,12 @@ class OpportunityTrader:
             # 保存最佳模型
             if avg_reward > self.best_reward:
                 self.best_reward = avg_reward
-                torch.save(ppo.state_dict(), os.path.join(self.model_dir, "ppo_best.pth"))
+                self.save_model("ppo")
 
         # 绘制训练曲线
         self._plot_training_curve(total_rewards, "PPO Training Curve")
 
-    def _update_ppo(self, gamma, eps_clip, K_epochs, beta_entropy):
+    def _update_ppo(self, gamma, eps_clip, k_epochs, beta_entropy):
         """更新PPO模型"""
         ppo = self.models["ppo"]
 
@@ -754,7 +819,7 @@ class OpportunityTrader:
         old_logprobs = torch.stack(self.memory.logprobs).to(global_device).detach()
 
         # 优化策略，进行K次迭代
-        for _ in range(K_epochs):
+        for _ in range(k_epochs):
             # 评估旧策略
             logprobs, state_values = ppo(old_states)
             state_values = torch.squeeze(state_values)
@@ -834,17 +899,23 @@ class OpportunityTrader:
             # 保存最佳模型
             if avg_reward > self.best_reward:
                 self.best_reward = avg_reward
-                torch.save(sac.state_dict(), os.path.join(self.model_dir, "sac_best.pth"))
+                self.save_model("sac")
 
         # 绘制训练曲线
         self._plot_training_curve(total_rewards, "SAC Training Curve")
 
     def _continuous_to_discrete(self, action):
         """将连续动作转换为离散动作"""
+        # --- HPO 参数化改造 ---
+        # 使用配置化的阈值进行决策
+        sell_threshold = self.config.get("action_threshold_sell", -0.33)
+        buy_threshold = self.config.get("action_threshold_buy", 0.33)
+        # --- HPO 参数化改造 END ---
+
         # 假设action是一个标量，范围在[-1, 1]
-        if action < -0.33:
+        if action < sell_threshold:
             return 2  # 卖出
-        elif action > 0.33:
+        elif action > buy_threshold:
             return 1  # 买入
         else:
             return 0  # 持有
@@ -853,7 +924,7 @@ class OpportunityTrader:
         """更新SAC模型"""
         sac = self.models["sac"]
 
-        # 从回放缓冲区采样
+        # 从回ymptotic_utils.py中采样
         batch = random.sample(replay_buffer, batch_size)
         states, actions, rewards, next_states, dones = zip(*batch)
 
@@ -942,15 +1013,36 @@ class OpportunityTrader:
     def load_model(self, model_type="ppo"):
         """加载预训练模型"""
         if model_type not in self.models:
-            print(f"不支持的模型类型: {model_type}")
+            logger.error(f"不支持的模型类型: {model_type}")
             return
 
         model_path = os.path.join(self.model_dir, f"{model_type}_best.pth")
-        if os.path.exists(model_path):
-            self.models[model_type].load_state_dict(torch.load(model_path, map_location=global_device))
-            print(f"成功加载{model_type}模型")
+        meta_path = os.path.join(self.model_dir, f"{model_type}_best_meta.json")
+
+        if not os.path.exists(model_path):
+            logger.error(f"未找到模型文件: {model_path}")
+            return
+
+        if os.path.exists(meta_path):
+            with open(meta_path, "r") as f:
+                metadata = json.load(f)
+            logger.info(f"已加载模型元数据: {meta_path}")
+
+            # 版本校验
+            saved_commit_hash = metadata.get("git_commit_hash")
+            current_commit_hash = get_git_commit_hash()
+            if saved_commit_hash and saved_commit_hash != current_commit_hash:
+                logger.warning(
+                    f"Git commit hash 不匹配! 模型保存在 {saved_commit_hash}, 当前为 {current_commit_hash}."
+                )
         else:
-            print(f"未找到{model_type}模型文件")
+            logger.warning(f"未找到元数据文件: {meta_path}. 将跳过版本校验。")
+
+        try:
+            self.models[model_type].load_state_dict(torch.load(model_path, map_location=global_device))
+            logger.info(f"成功加载 {model_type} 模型")
+        except Exception as e:
+            logger.error(f"加载模型失败 {model_path}: {e}")
 
     def make_decision(self, state):
         """根据当前状态做出交易决策"""
@@ -1032,62 +1124,3 @@ class OpportunityTrader:
         print(f"奖励提升幅度: {reward_improvement:.2f}%")
 
         return improved_performance
-
-
-# 向后兼容：旧代码可能从本模块导入 Opportu nisticTrader
-OpportunisticTrader = OpportunityTrader
-
-# 测试代码
-if __name__ == "__main__":
-    # 初始化机会型交易员
-    trader = OpportunityTrader("600519", "000001", "399106")
-
-    # 准备数据
-    print("准备数据...")
-    (
-        stock_daily_data,
-        stock_15min_data,
-        market_daily_data,
-        market_15min_data,
-        sector_daily_data,
-        sector_15min_data,
-        fund_flow_data,
-    ) = trader.prepare_data("2018-01-01", "2023-12-31")
-
-    # 创建环境
-    print("创建交易环境...")
-    env = trader.create_environment(
-        stock_daily_data,
-        stock_15min_data,
-        market_daily_data,
-        market_15min_data,
-        sector_daily_data,
-        sector_15min_data,
-        fund_flow_data,
-    )
-
-    # 初始化模型
-    print("初始化模型...")
-    state_dim = len(env.reset())
-    trader.initialize_models(state_dim, action_dim=3)
-
-    # 训练模型
-    print("开始训练PPO模型...")
-    trader.train_ppo(episodes=300)
-
-    print("开始训练SAC模型...")
-    trader.train_sac(episodes=300)
-
-    # 加载最佳模型
-    trader.load_model("ppo")
-    trader.load_model("sac")
-
-    # 评估策略
-    print("评估策略...")
-    performance = trader.evaluate_strategy()
-
-    # 自我提升
-    print("自我提升...")
-    improved_performance = trader.self_improve(episodes=100)
-
-    print(f"平均奖励提升: {improved_performance['avg_reward'] - performance['avg_reward']:.2f}")

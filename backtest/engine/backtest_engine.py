@@ -1,4 +1,6 @@
 import concurrent.futures
+import logging
+logger = logging.getLogger(__name__)
 import os
 import threading
 
@@ -9,15 +11,18 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-# 调整导入路径以适应新的目录结构
-# 移除无效的顶层导入，使用延迟加载避免循环依赖和导入错误
-# from strategies.strategy_evaluator_selector import StrategyEvaluator
-# from strategies.risk_manager_strategy import RiskManager
+from backtest.configs.config_loader import BacktestConfigLoader
+from backtest.data.data_manager import BacktestDataManager
+from backtest.results.standard_report import StandardReport
 from backtest.utils.logger import Logger
+from core.signal_to_order import SignalConverter
+from core.execution.paper_trading import PaperTradingPortfolio as Portfolio
+from core.data.structures import MarketData, Signal
+from core.execution.i_order import OrderType
+from strategies.base_trader import TraderStatus
+from utils.settings import settings  # 导入统一的配置对象
 
 logger = Logger("backtest_engine")
-from backtest.configs.config_loader import BacktestConfigLoader  # 导入配置加载器
-from backtest.data.data_manager import BacktestDataManager  # 使用新的数据管理器
 
 # 线程本地存储，用于多线程回测
 thread_local = threading.local()
@@ -29,104 +34,98 @@ class BacktestEngine:
     功能包括：向量化回测、多线程处理、优化的数据加载和预处理
     """
 
-    def __init__(self, config_loader=None, data_manager=None):
-        # 兼容多种初始化方式
-        if config_loader is None:
-            self.config_loader = BacktestConfigLoader()
-            self.config = self.config_loader.load_config()
+    def __init__(self, config_manager=None, data_manager=None):
+        self.config_manager = config_manager
+        if config_manager:
+            self.config = config_manager.get_config()
         else:
-            self.config_loader = config_loader
-            self.config = config_loader.config if hasattr(config_loader, "config") else config_loader.load_config()
+            # 使用统一的配置对象
+            self.config = settings.model_dump(exclude_none=True)
 
-        if self.config is None:
-            logger.error("配置加载失败，使用默认参数")
-            self.initial_capital = 100000.0
-            self.max_workers = 4
-            self.commission_rate = 0.00015
-            self.slippage_rate = 0.0002
-            self.cache_data = True
-        else:
-            backtest_config = self.config.get("backtest", {})
-            self.initial_capital = backtest_config.get("initial_capital", 100000.0)
-            self.max_workers = backtest_config.get("max_workers", 4)
-            self.commission_rate = backtest_config.get("commission_rate", 0.00015)
-            self.slippage_rate = backtest_config.get("slippage_rate", 0.0002)
-            self.cache_data = backtest_config.get("cache_data", True)
+        backtest_config = self.config.get("backtest", {})
+        self.initial_capital = backtest_config.get("initial_capital", 100000.0)
+        self.max_workers = backtest_config.get("max_workers", 4)
+        self.commission_rate = backtest_config.get("commission_rate", 0.00015)
+        self.slippage_rate = backtest_config.get("slippage_rate", 0.0002)
+        self.cache_data = backtest_config.get("cache_data", True)
 
         # 初始化数据管理器
         if data_manager is None:
-            self.data_manager = BacktestDataManager(cache_dir="backtest/data/cache")
+            self.data_manager = BacktestDataManager(data_cache_dir="backtest/data/cache")
         else:
             self.data_manager = data_manager
+        
+        # 初始化信号转换器
+        signal_converter_config = backtest_config.get("signal_converter", {})
+        self.signal_converter = SignalConverter(
+            price_field=signal_converter_config.get("price_field", "close"),
+            min_trade_value=signal_converter_config.get("min_trade_value", 200.0)
+        )
 
         # 初始化其他组件（延迟加载，避免循环导入）
         self.risk_manager = None
         self.strategy_evaluator = None
         self.results = {}
         self.metrics = {}
+        self.report = None
         self.data_cache = {}  # 数据缓存
         self.lock = threading.Lock()  # 线程锁，用于保护共享资源
+        self.strategy = None
+        if self.config.get("strategy", {}).get("name"):
+            self.strategy = self._create_strategy_from_config(self.config)
 
     def _ensure_components_loaded(self):
         """确保所有组件已加载"""
         if self.risk_manager is None:
             try:
                 from strategies.risk.risk_manager import RiskManager
-                self.risk_manager = RiskManager(self.config)
+
+                self.risk_manager = RiskManager()
             except ImportError:
                 self.risk_manager = None
                 logger.warning("无法加载RiskManager，风险管理功能不可用")
 
         if self.strategy_evaluator is None:
             try:
-                from strategies.strategy_evaluator_selector import StrategyEvaluator
-
-                self.strategy_evaluator = StrategyEvaluator()
+                from core.evaluation.ssot_evaluator import SSOTEvaluator
+                self.strategy_evaluator = SSOTEvaluator()
             except ImportError:
-                logger.warning("无法加载策略评估器，某些功能可能不可用")
+                logger.warning("无法加载SSOTEvaluator，策略评估功能不可用")
 
     def _create_strategy_from_config(self, config: Dict):
         """根据配置创建策略实例"""
+        from strategies.simple_trader import SimpleTrader
+        from strategies.mock_strategy import MockStrategy
+        # Future strategies can be added here
+        STRATEGY_MAPPING = {
+            'SimpleTrader': SimpleTrader,
+            'MockStrategy': MockStrategy,
+        }
+        
         try:
             strategy_config = config.get("strategy", {})
-            strategy_name = strategy_config.get("name", "default_strategy")
+            strategy_name = strategy_config.get("name")
 
-            # 创建一个简单的默认策略
-            class DefaultStrategy:
-                def __init__(self, params=None):
-                    self.params = params or {}
+            if not strategy_name:
+                raise ValueError("Config must contain a 'strategy.name'")
 
-                def generate_signals(self, data):
-                    """生成简单的移动平均策略信号"""
-                    if len(data) < 20:
-                        return pd.Series(0, index=data.index)
+            strategy_class = STRATEGY_MAPPING.get(strategy_name)
 
-                    short_ma = data["close"].rolling(window=5).mean()
-                    long_ma = data["close"].rolling(window=20).mean()
+            if not strategy_class:
+                raise ValueError(f"Unknown strategy: {strategy_name}")
 
-                    signals = pd.Series(0, index=data.index)
-                    signals[short_ma > long_ma] = 1  # 买入信号
-                    signals[short_ma <= long_ma] = -1  # 卖出信号
-
-                    return signals
-
-            return DefaultStrategy(strategy_config.get("parameters", {}))
+            # The strategy config is passed, which contains the 'params'
+            return strategy_class(config=strategy_config)
 
         except Exception as e:
-            logger.error(f"创建策略失败: {e}")
-
-            # 返回一个最基础的买入持有策略
-            class BuyHoldStrategy:
-                def generate_signals(self, data):
-                    return pd.Series(1, index=data.index)
-
-            return BuyHoldStrategy()
+            logger.error(f"Failed to create strategy from config: {e}", exc_info=True)
+            raise
 
     def load_data(
         self,
         symbol: str,
-        start_date: str = None,
-        end_date: str = None,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
         data_source: str = "csv",
         force_refresh: bool = False,
     ) -> pd.DataFrame:
@@ -189,8 +188,7 @@ class BacktestEngine:
                 else:
                     # 回退：尝试寻找可能的日期列
                     candidate_cols = [
-                        c for c in data.columns
-                        if any(k in c.lower() for k in ["date", "日期", "time", "datetime"])
+                        c for c in data.columns if any(k in c.lower() for k in ["date", "日期", "time", "datetime"])
                     ]
                     if candidate_cols:
                         cand = candidate_cols[0]
@@ -205,9 +203,7 @@ class BacktestEngine:
                             if new_index.notna().all():
                                 data.index = new_index
                             else:
-                                logger.warn(
-                                    "数据缺少可识别的日期列且索引无法完全解析为日期，保持原样以避免数据损坏"
-                                )
+                                logger.warn("数据缺少可识别的日期列且索引无法完全解析为日期，保持原样以避免数据损坏")
                         except Exception:
                             logger.warn("数据索引日期解析失败，保持原样")
         except Exception as e:
@@ -216,15 +212,15 @@ class BacktestEngine:
         # 排序数据（若索引可排序）
         try:
             data.sort_index(inplace=True)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"排序数据失败: {e}")
 
         # 填充缺失值
         try:
             data.ffill(inplace=True)
             data.bfill(inplace=True)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"填充缺失值失败: {e}")
 
         # 计算常用技术指标（在必要列存在时进行）
         try:
@@ -237,241 +233,153 @@ class BacktestEngine:
 
         return data
 
-    def run_backtest(
-        self,
-        strategy_or_config,
-        data: pd.DataFrame = None,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
-        commission: float = None,
-        slippage: float = None,
-    ) -> Dict:
+    def run_backtest_event_driven(self, market_data: MarketData) -> pd.DataFrame:
         """
-        运行回测 (向量化优化版本)
+        执行事件驱动回测。
 
         Args:
-            strategy_or_config: 策略对象或配置字典
-            data: 回测数据（可选，将根据配置加载）
-            start_date: 开始日期
-            end_date: 结束日期
-            commission: 交易佣金率
-            slippage: 滑点率
+            market_data (MarketData): 包含所有标的历史市场数据的对象。
 
         Returns:
-            回测结果字典
+            pd.DataFrame: 包含每日投资组合价值和性能指标的回测结果。
         """
-        self._ensure_components_loaded()
+        from core.execution.paper_trading import PaperTradingPortfolio, PaperTradingVenue
 
-        # 支持直接传入配置而非策略对象
-        if isinstance(strategy_or_config, dict):
-            config = strategy_or_config
-            # 从配置创建默认策略
-            strategy = self._create_strategy_from_config(config)
-            logger.info(f"从配置创建策略: {config.get('strategy', {}).get('name', 'default')}")
-        else:
-            strategy = strategy_or_config
-            config = self.config
-            logger.info(f"使用策略对象: {strategy.__class__.__name__}")
+        # 1. 初始化
+        # 重置关键组件以确保回测环境的纯净
+        self.portfolio = PaperTradingPortfolio(initial_cash=self.initial_capital)
+        backtest_config = self.config.get("backtest", {})
+        signal_converter_config = backtest_config.get("signal_converter", {})
+        self.signal_converter = SignalConverter(
+            price_field=signal_converter_config.get("price_field", "close"),
+            min_trade_value=signal_converter_config.get("min_trade_value", 200.0)
+        )
+        self.execution_handler = PaperTradingVenue(
+            venue_id="paper_trading_venue",
+            config=backtest_config.get("execution", {}),
+            portfolio=self.portfolio,
+            _match_on_send=False
+        )
+        self.portfolio.execution_handler = self.execution_handler
 
-        # 如果没有提供数据，从配置加载
-        if data is None:
-            symbol = config.get("symbol", "000001.SZ")  # 默认符号
-            data = self.load_data(
-                symbol=symbol,
-                start_date=start_date or config.get("backtest", {}).get("start_date"),
-                end_date=end_date or config.get("backtest", {}).get("end_date"),
-            )
-            if data.empty:
-                raise ValueError(f"无法加载数据: {symbol}")
+        # 使用 self 的组件
+        portfolio = self.portfolio
+        signal_converter = self.signal_converter
+        execution_handler = self.execution_handler
+        strategy = self.strategy
+        
+        if not strategy.get_status() in [TraderStatus.INITIALIZED, TraderStatus.RUNNING]:
+            logger.warning(f"策略 {strategy.name} 未初始化，现在进行初始化。")
+            strategy.initialize()
 
-        # 使用配置中的佣金和滑点如果没有提供
-        if commission is None:
-            commission = self.commission_rate if hasattr(self, "commission_rate") else 0.00015
-        if slippage is None:
-            slippage = self.slippage_rate if hasattr(self, "slippage_rate") else 0.0002
+        logger.info(f"开始事件驱动回测... 初始资金: {portfolio.initial_capital}")
+        
+        # 2. 回测循环
+        all_dates = list(market_data.iter_dates())
+        if not all_dates:
+            logger.warning("市场数据为空，无法进行回测。")
+            return portfolio.get_daily_portfolio_history()
 
-        # 筛选日期范围
-        if start_date and end_date:
-            data = data[(data.index >= start_date) & (data.index <= end_date)]
-        elif start_date:
-            data = data[data.index >= start_date]
-        elif end_date:
-            data = data[data.index <= end_date]
+        previous_market_snapshot = None
+        for timestamp, market_snapshot in all_dates:
+            logger.info(f"--- New Day: {timestamp.date()} ---")
+            
+            # 1. 使用当前的市场快照更新组合价值，作为今天决策的基准
+            portfolio.update_market_value(market_snapshot)
 
-        # 向量化生成所有信号
-        try:
-            signals = strategy.generate_signals(data)  # 假设策略已实现向量化信号生成
-        except Exception as e:
-            logger.error(f"策略信号生成失败: {e}")
-            # 创建默认的买入持有信号
-            signals = pd.Series(1, index=data.index)
+            # 提取所有资产的收盘价，并设置为前一交易日收盘价
+            # 这是为了满足交易所的涨跌停板和市价单估价要求
+            close_prices = {
+                asset: data['close']
+                for asset, data in market_snapshot.items()
+                if 'close' in data and pd.notna(data['close'])
+            }
+            self.execution_handler.set_previous_close_prices(close_prices)
+            
+            logger.info(f"[Decision Base] Portfolio Value for {timestamp.date()}: {portfolio.total_value:.2f}, Cash: {portfolio.cash:.2f}")
 
-        # 初始化回测参数
-        portfolio_value = np.zeros(len(data) + 1)
-        portfolio_value[0] = self.initial_capital
-        position = 0
-        cash = self.initial_capital
-        trades = []
+            # 2. 为每个资产生成交易信号
+            signal_objects: List[Signal] = []
+            logger.info(f"Processing market snapshot for {timestamp.date()}: {market_snapshot}")
+            
+            for symbol, asset_data in market_snapshot.items():
+                logger.info(f"Making decision for {symbol} with data: {asset_data}")
+                decision = strategy.make_decision(asset_data, self.portfolio)
+                logger.info(f"Got decision for {symbol}: {decision}")
+                
+                if decision and decision.get("action") != "hold" and "target_position" in decision:
+                    signal_obj = Signal(
+                        symbol=symbol,
+                        target_position=decision["target_position"],
+                        signal_source=strategy.name,
+                        timestamp=timestamp
+                    )
+                    signal_objects.append(signal_obj)
+            
+            if signal_objects:
+                logger.info(f"Generated signals: {[s.__dict__ for s in signal_objects]}")
 
-        # 使用向量化操作识别交易信号
-        buy_signals = (signals == 1) & (np.roll(signals, 1) != 1)  # 避免连续买入
-        sell_signals = (signals == -1) & (np.roll(signals, 1) != -1)  # 避免连续卖出
-
-        # 执行交易 (向量化优化)
-        # 1. 找出所有买入和卖出点
-        buy_indices = np.where(buy_signals)[0]
-        sell_indices = np.where(sell_signals)[0]
-
-        # 2. 匹配买入和卖出点
-        matched_trades = []
-        buy_ptr = 0
-        sell_ptr = 0
-
-        while buy_ptr < len(buy_indices) and sell_ptr < len(sell_indices):
-            buy_idx = buy_indices[buy_ptr]
-            sell_idx = sell_indices[sell_ptr]
-
-            if buy_idx < sell_idx:
-                # 有效的买入卖出对
-                matched_trades.append((buy_idx, sell_idx))
-                buy_ptr += 1
-                sell_ptr += 1
-            elif sell_ptr < len(sell_indices) - 1:
-                # 跳过无效的卖出信号
-                sell_ptr += 1
-            else:
-                # 没有更多有效的卖出信号
-                break
-
-        # 3. 计算交易结果
-        for buy_idx, sell_idx in matched_trades:
-            buy_date = data.index[buy_idx]
-            sell_date = data.index[sell_idx]
-            buy_price = data["close"].iloc[buy_idx] * (1 + slippage)
-            sell_price = data["close"].iloc[sell_idx] * (1 - slippage)
-
-            # 计算交易量
-            shares = cash / buy_price
-            buy_commission = shares * buy_price * commission
-            sell_commission = shares * sell_price * commission
-
-            # 计算利润
-            profit = (shares * sell_price - sell_commission) - (shares * buy_price + buy_commission)
-
-            # 更新现金
-            cash = cash - shares * buy_price - buy_commission + shares * sell_price - sell_commission
-
-            # 记录交易
-            trades.append(
-                {
-                    "date": buy_date,
-                    "type": "buy",
-                    "price": buy_price,
-                    "shares": shares,
-                    "cost": shares * buy_price + buy_commission,
-                }
-            )
-
-            trades.append(
-                {
-                    "date": sell_date,
-                    "type": "sell",
-                    "price": sell_price,
-                    "shares": shares,
-                    "revenue": shares * sell_price - sell_commission,
-                    "profit": profit,
-                }
-            )
-
-        # 4. 计算投资组合价值曲线
-        for i in range(len(data)):
-            current_price = data["close"].iloc[i]
-            # 检查是否在最后一次买入后没有卖出
-            last_buy = next((t for t in reversed(trades) if t["type"] == "buy"), None)
-
-            if last_buy and not any(t["type"] == "sell" and t["date"] > last_buy["date"] for t in trades):
-                # 未平仓
-                position = last_buy["shares"]
-            else:
-                position = 0
-
-            portfolio_value[i + 1] = cash + position * current_price
-
-        # 计算回测指标
-        self.results = {"portfolio_value": portfolio_value.tolist(), "trades": trades, "dates": data.index.tolist()}
-
-        self.metrics = self.calculate_metrics(portfolio_value, trades)
-
-        logger.info(f"回测完成: {strategy.__class__.__name__}")
-        logger.info(f"总回报: {self.metrics['total_return']:.2%}, 夏普比率: {self.metrics['sharpe_ratio']:.2f}")
-
-        return {"results": self.results, "metrics": self.metrics}
-
-    def run_multithread_backtest(
-        self,
-        strategies: List[Any],
-        data: pd.DataFrame,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
-        commission: float = 0.00015,
-        slippage: float = 0.0002,
-    ) -> Dict[str, Dict]:
-        """
-        多线程运行多个策略的回测
-
-        Args:
-            strategies: 策略列表
-            data: 回测数据
-            start_date: 开始日期
-            end_date: 结束日期
-            commission: 交易佣金率
-            slippage: 滑点率
-
-        Returns:
-            各策略回测结果字典
-        """
-        logger.info(f"开始多线程回测，共 {len(strategies)} 个策略")
-
-        # 筛选日期范围
-        if start_date and end_date:
-            data = data[(data.index >= start_date) & (data.index <= end_date)]
-        elif start_date:
-            data = data[data.index >= start_date]
-        elif end_date:
-            data = data[data.index <= end_date]
-
-        # 为每个线程创建回测函数
-        def backtest_task(strategy):
-            # 线程本地初始化
-            self._ensure_components_loaded()
-            try:
-                thread_local.risk_manager = (
-                    type(self.risk_manager)(self.config) if self.risk_manager is not None else None
+                # 2. 如果有信号，则统一转换为订单
+                orders = self.signal_converter.convert(
+                    portfolio=self.portfolio,
+                    signals=signal_objects,
+                    latest_market_data=market_snapshot,
                 )
-            except Exception:
-                thread_local.risk_manager = self.risk_manager
 
-            # 运行回测
-            result = self.run_backtest(strategy_or_config=strategy, data=data, commission=commission, slippage=slippage)
+                # 调试日志：检查生成的订单
+                if orders:
+                    logger.info(f"[DEBUG] Generated {len(orders)} orders for timestamp {timestamp}.")
+                    for i, order in enumerate(orders):
+                        logger.info(f"[DEBUG]   Order #{i+1}: {str(order)}")
 
-            return strategy.__class__.__name__, result
+                    logger.info(f"Converted to orders: {[str(o) for o in orders]}")
+                    logger.info(f"--> Sending {len(orders)} orders to execution handler...")
+                    # 3. 发送所有生成的订单
+                    for order in orders:
+                        self.execution_handler.send_order(order=order)
+                    logger.info(f"--> Finished sending orders.")
+                else:
+                    logger.info(f"[DEBUG] No orders generated for timestamp {timestamp}.")
 
-        # 使用线程池运行回测
-        results = {}
-        with concurrent.futures.ThreadPoolExecutor(max_workers=self.max_workers) as executor:
-            futures = {executor.submit(backtest_task, strategy): strategy for strategy in strategies}
+            # 处理订单执行
+            logger.info(f"--> Processing orders for timestamp {timestamp.date()}...")
+            trades = execution_handler.process_orders(timestamp, market_snapshot)
+            logger.info(f"--> Finished processing orders.")
 
-            for future in concurrent.futures.as_completed(futures):
-                strategy_name, result = future.result()
-                results[strategy_name] = result
+            # The portfolio is updated within process_orders. Here, we just log the trades.
+            if trades:
+                logger.info(f"Received {len(trades)} trades from execution handler.")
+                for trade in trades:
+                    logger.info(f"  Trade processed: {trade}")
+                logger.info("Finished logging trades for this timestamp.")
 
-        logger.info("多线程回测完成")
-        return results
+            # 在处理完所有事务后再次更新和记录最终状态
+            portfolio.update_market_value(market_snapshot)
+            logger.info(f"[After] Portfolio Value: {portfolio.total_value:.2f}, Cash: {portfolio.cash:.2f}")
+            
+            # 记录每日投资组合快照
+            portfolio.record_daily_snapshot(timestamp.date())
+            positions_summary = {p: q for p, q in portfolio.get_all_positions().items()}
+            logger.info(f"[After] Positions: {positions_summary}")
+
+            # 为下一次循环准备数据
+            previous_market_snapshot = market_snapshot
+
+
+
+
+
+        # 3. 完成与返回
+        logger.info("回测完成。正在生成性能报告...")
+        portfolio.create_performance_report()
+        return portfolio.get_daily_portfolio_history()
+
+
 
     def run_rolling_backtest(
         self,
         strategy,
-        data: pd.DataFrame,
+        market_data: MarketData,
         window_size: int = 252,
         step_size: int = 63,
         commission: float = 0.0003,
@@ -493,6 +401,16 @@ class BacktestEngine:
         """
         logger.info(f"开始滚动回测: {strategy.__class__.__name__}")
 
+        if len(market_data.data) != 1:
+            raise ValueError("滚动回测目前只支持单一资产的 MarketData")
+        
+        symbol = list(market_data.data.keys())[0]
+        data = market_data.get_data_for_symbol(symbol)
+
+        if data is None or data.empty:
+            logger.error("滚动回测的数据为空。")
+            return {}
+
         total_days = len(data)
         results = []
 
@@ -510,9 +428,12 @@ class BacktestEngine:
 
             window_data = data.iloc[start_idx:end_idx]
 
+            # 为窗口创建一个新的 MarketData 对象
+            window_market_data = MarketData(data={symbol: window_data})
+
             # 运行回测
-            result = self.run_backtest(
-                strategy_or_config=strategy, data=window_data, commission=commission, slippage=slippage
+            result = self.run_backtest_event_driven(
+                market_data=window_market_data, strategy=strategy
             )
 
             return {
@@ -535,51 +456,9 @@ class BacktestEngine:
         logger.info("滚动回测完成")
         return {"windows": results, "window_size": window_size, "step_size": step_size}
 
-    def calculate_metrics(self, portfolio_value: List[float], trades: List[Dict]) -> Dict:
-        """
-        计算回测指标
 
-        Args:
-            portfolio_value: 组合价值序列
-            trades: 交易记录
 
-        Returns:
-            指标字典
-        """
-        # 计算每日收益率
-        returns = np.diff(portfolio_value) / portfolio_value[:-1]
-
-        # 基本指标
-        total_return = (portfolio_value[-1] - portfolio_value[0]) / portfolio_value[0]
-        annualized_return = (1 + total_return) ** (252 / len(returns)) - 1 if len(returns) > 0 else 0
-        volatility = np.std(returns) * np.sqrt(252) if len(returns) > 0 else 0
-        sharpe_ratio = annualized_return / volatility if volatility != 0 else 0
-
-        # 最大回撤
-        cum_returns = np.cumprod(1 + returns) - 1
-        running_max = np.maximum.accumulate(cum_returns)
-        drawdown = cum_returns - running_max
-        max_drawdown = np.min(drawdown) if len(drawdown) > 0 else 0
-
-        # 胜率
-        winning_trades = [t for t in trades if t["type"] == "sell" and t["profit"] > 0]
-        win_rate = len(winning_trades) / len(trades) if len(trades) > 0 else 0
-
-        # 风险调整后回报
-        risk_adjusted_return = annualized_return / (abs(max_drawdown) + 1e-8) if max_drawdown != 0 else 0
-
-        return {
-            "total_return": total_return,
-            "annualized_return": annualized_return,
-            "volatility": volatility,
-            "sharpe_ratio": sharpe_ratio,
-            "max_drawdown": max_drawdown,
-            "win_rate": win_rate,
-            "risk_adjusted_return": risk_adjusted_return,
-            "num_trades": len(trades),
-        }
-
-    def generate_report(self, output_dir: str = None, report_name: Optional[str] = None) -> str:
+    def generate_report(self, output_dir: Optional[str] = None, report_name: Optional[str] = None) -> str:
         """
         生成回测报告
 
@@ -590,15 +469,13 @@ class BacktestEngine:
         Returns:
             报告文件路径
         """
-        if not self.results or not self.metrics:
-            raise ValueError("请先运行回测")
+        if not self.report:
+            raise ValueError("请先运行回测并生成报告对象")
 
         # 使用配置中的输出目录如果没有提供
         if output_dir is None:
-            if self.config and "reporting" in self.config and "output_dir" in self.config["reporting"]:
-                output_dir = self.config["reporting"]["output_dir"]
-            else:
-                output_dir = "backtest/results"
+            reporting_config = settings.backtest.get("reporting", {})
+            output_dir = reporting_config.get("output_dir", "backtest/results")
 
         # 创建输出目录/报告目录
         os.makedirs(output_dir, exist_ok=True)
@@ -607,26 +484,33 @@ class BacktestEngine:
         report_dir = os.path.join(output_dir, report_name)
         os.makedirs(report_dir, exist_ok=True)
 
-        # 保存标准命名的指标、交易、权益曲线，便于系统消费与分析器加载
-        metrics_df = pd.DataFrame([self.metrics])
+        # --- 使用 self.report 对象生成报告 ---
+
+        # 1. 保存完整的标准化报告为 JSON，用于归档和精确分析
+        full_report_path = os.path.join(report_dir, "standard_report.json")
+        self.report.to_json(full_report_path)
+
+        # 2. 保存与旧版本兼容的 CSV 和 PNG 文件，以支持 BacktestResultAnalyzer
+        
+        # 保存指标
+        metrics_df = pd.DataFrame([self.report.metrics])
         metrics_path = os.path.join(report_dir, "metrics.csv")
         metrics_df.to_csv(metrics_path, index=False)
 
-        if self.results["trades"]:
-            trades_df = pd.DataFrame(self.results["trades"])
+        # 保存交易记录
+        if self.report.trades:
+            trades_df = pd.DataFrame(self.report.trades)
             trades_path = os.path.join(report_dir, "trades.csv")
             trades_df.to_csv(trades_path, index=False)
-        else:
-            trades_path = None
 
-        # 保存权益曲线
-        equity_df = pd.DataFrame({"date": self.results["dates"], "equity": self.results["portfolio_value"][1:]})
+        # 保存权益曲线数据
+        equity_df = self.report.portfolio_df.reset_index()
         equity_curve_path = os.path.join(report_dir, "equity_curve.csv")
         equity_df.to_csv(equity_curve_path, index=False)
 
-        # 绘制并保存标准命名的权益曲线图，供分析器引用
+        # 绘制并保存权益曲线图
         plt.figure(figsize=(12, 6))
-        plt.plot(self.results["dates"], self.results["portfolio_value"][1:])
+        plt.plot(self.report.portfolio_df.index, self.report.portfolio_df['equity'])
         plt.title("组合价值曲线")
         plt.xlabel("日期")
         plt.ylabel("组合价值")
@@ -635,15 +519,18 @@ class BacktestEngine:
         plt.savefig(equity_curve_png)
         plt.close()
 
-        # 使用结果分析器生成更详细的报告（会基于标准文件名加载）
-        from backtest.results.result_analyzer import BacktestResultAnalyzer
+        # 3. (可选) 调用结果分析器生成更详细的可视化报告
+        try:
+            from backtest.results.result_analyzer import BacktestResultAnalyzer
+            analyzer = BacktestResultAnalyzer(report_dir)
+            report_path = analyzer.generate_report(output_dir=report_dir)
+            logger.info(f"详细分析报告已生成: {report_path}")
+        except ImportError:
+            logger.warning("无法导入 BacktestResultAnalyzer，跳过详细报告生成。")
+        except Exception as e:
+            logger.error(f"生成详细分析报告时出错: {e}")
 
-        analyzer = BacktestResultAnalyzer(report_dir)
-        report_path = analyzer.generate_report(output_dir=report_dir)
-
-        logger.info(f"回测报告已生成: {report_path}")
-
-        return report_path
+        return report_dir
 
 
 class MultiStrategyBacktester:

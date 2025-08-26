@@ -1,21 +1,15 @@
+import concurrent.futures as futures
 import json
 import logging
 import os
 import threading
 import time
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
 import pandas as pd
 import tushare as ts
-
-try:
-    from collections.abc import Queue
-except ImportError:
-    pass
-import concurrent.futures as futures
-
-from concurrent.futures import ThreadPoolExecutor
 
 from config.config_manager import ConfigManager
 from data.data_cache import DataCache
@@ -365,7 +359,7 @@ class TushareExplorer:
                 concept_df = self.pro.concept()
                 if not concept_df.empty:
                     params = {"id": concept_df.iloc[0]["code"]}
-            except:
+            except Exception:
                 params = {"id": "TS013"}
 
         # 合并用户提供的额外参数
@@ -395,10 +389,9 @@ class TushareExplorer:
         Returns:
             dict: 所有API的探索结果
         """
-        if not self.pro:
-            if not self.init_api():
-                logger.error("API初始化失败，无法继续探索")
-                return {}
+        if not self.pro and not self.init_api():
+            logger.error("API初始化失败，无法继续探索")
+            return {}
 
         if not self.create_output_dir():
             return {}
@@ -442,38 +435,6 @@ class TushareExplorer:
                 api_info = self._explore_api_with_cache(api_name)
                 all_api_info[api_name] = api_info
 
-        return all_api_info
-
-    def _explore_api_with_cache(self, api_name, **kwargs):
-        """带缓存的API探索
-        Args:
-            api_name (str): API接口名称
-            **kwargs: 调用API的额外参数
-        Returns:
-            dict: API信息字典
-        """
-        # 如果缓存不可用，直接探索API
-        if not self.cache:
-            return self.explore_api(api_name, **kwargs)
-
-        # 尝试从缓存获取数据
-        # 使用业务缓存，并为探索结果设置一个合理的TTL（例如1天）
-        cache_key = f"tushare_explorer:{api_name}"
-        cached_data = self.cache.get_business_cache(cache_key, business_type='api_discovery')
-        if cached_data:
-            logger.info(f"从缓存获取数据: {cache_key}")
-            return cached_data
-
-        # 缓存未命中，探索API
-        api_info = self.explore_api(api_name, **kwargs)
-
-        # 保存到缓存
-        if api_info.get("success"):
-            self.cache.save_business_cache(cache_key, api_info, business_type='api_discovery', ttl_seconds=86400) # 缓存一天
-            logger.info(f"数据已保存到缓存: {cache_key}")
-
-        return api_info
-
         # 保存所有API信息到JSON文件
         json_path = os.path.join(self.output_dir, f"tushare_free_api_info_{timestamp}.json")
         try:
@@ -496,6 +457,38 @@ class TushareExplorer:
             logger.warning("未加载官方字段表，无法生成权限报告")
 
         return all_api_info
+
+    def _explore_api_with_cache(self, api_name, **kwargs):
+        """带缓存的API探索
+        Args:
+            api_name (str): API接口名称
+            **kwargs: 调用API的额外参数
+        Returns:
+            dict: API信息字典
+        """
+        # 如果缓存不可用，直接探索API
+        if not self.cache:
+            return self.explore_api(api_name, **kwargs)
+
+        # 尝试从缓存获取数据
+        # 使用业务缓存，并为探索结果设置一个合理的TTL（例如1天）
+        cache_key = f"tushare_explorer:{api_name}"
+        cached_data = self.cache.get_business_cache(cache_key, business_type="api_discovery")
+        if cached_data:
+            logger.info(f"从缓存获取数据: {cache_key}")
+            return cached_data
+
+        # 缓存未命中，探索API
+        api_info = self.explore_api(api_name, **kwargs)
+
+        # 保存到缓存
+        if api_info.get("success"):
+            self.cache.save_business_cache(
+                cache_key, api_info, business_type="api_discovery", ttl_seconds=86400
+            )  # 缓存一天
+            logger.info(f"数据已保存到缓存: {cache_key}")
+
+        return api_info
 
     def compare_with_official_fields(self, api_info_dict):
         """对比实际获取的字段与官方字段表

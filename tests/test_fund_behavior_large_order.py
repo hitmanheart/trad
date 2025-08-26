@@ -14,11 +14,11 @@ def test_large_order_uses_amount_over_volume_close():
     data = {
         "capital_type": [1, 2, 0],
         "market_cap": [100.0, 100.0, 100.0],  # 亿元
-        "in_flow": [5.0, 1.0, 0.5],           # 亿元
-        "out_flow": [2.0, 1.2, 0.4],          # 亿元
-        "amount": [2e9, 4e7, np.nan],         # 元（第一条20亿，第二条0.4亿）
+        "in_flow": [5.0, 1.0, 0.5],  # 亿元
+        "out_flow": [2.0, 1.2, 0.4],  # 亿元
+        "amount": [2e9, 4e7, np.nan],  # 元（第一条20亿，第二条0.4亿）
         "volume": [np.nan, np.nan, 100_000],  # 股
-        "close": [np.nan, np.nan, 10.0],      # 元
+        "close": [np.nan, np.nan, 10.0],  # 元
     }
     df = pd.DataFrame(data)
 

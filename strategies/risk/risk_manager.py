@@ -4,17 +4,16 @@ import logging
 import time
 
 from datetime import datetime
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-# 审计日志文件路径
-AUDIT_LOG_PATH = "logs/governance_audit.log"
-
-# 导入自定义异常和优化器
 from config.config_manager import ConfigManager
 from strategies.risk.exceptions import RiskException, handle_exception
 from strategies.risk.optimizer import RiskParameterOptimizer
+
+# 审计日志文件路径
+AUDIT_LOG_PATH = "logs/governance_audit.log"
 
 
 class RiskManager:
@@ -41,6 +40,11 @@ class RiskManager:
         self.asset_specific_risk = {}
         self.risk_budget = {}
 
+        # 初始化用于接收评估指标的属性
+        self.current_sharpe_ratio = 0.0
+        self.current_max_drawdown = 0.0
+        self.current_cvar = 0.0
+
     def update_risk_parameters(self, params: Dict):
         """
         更新风险参数
@@ -50,9 +54,8 @@ class RiskManager:
             # 验证参数
             for key, value in params.items():
                 if key in self.config:
-                    if isinstance(self.config[key], (int, float)):
-                        if not isinstance(value, (int, float)):
-                            raise RiskException(f"参数 {key} 必须是数字")
+                    if isinstance(self.config[key], (int, float)) and not isinstance(value, (int, float)):
+                        raise RiskException(f"参数 {key} 必须是数字")
                     self.config[key] = value
                     self.logger.info(f"更新风险参数: {key} = {value}")
                 else:
@@ -279,7 +282,7 @@ class RiskManager:
             )
             return False, error_msg
 
-    def _log_governance_audit(self, audit_type: str, status: str, message: str, details: Dict = None):
+    def _log_governance_audit(self, audit_type: str, status: str, message: str, details: Optional[Dict] = None):
         """
         记录治理审计日志
         :param audit_type: 审计类型
@@ -316,12 +319,17 @@ class RiskManager:
             # 计算组合风险评分
             # 这里使用简化的风险评分计算方法
             total_risk = 0
-            total_value = sum(portfolio.values())
+            # Correctly calculate total value from the portfolio dictionary, which contains asset details.
+            total_value = sum(
+                asset.get("position_size", 0) * asset.get("entry_price", 0) for asset in portfolio.values()
+            )
 
-            for asset_id, position in portfolio.items():
-                position_size = position / total_value
-                asset_risk = self.asset_specific_risk.get(asset_id, {}).get("risk_score", 0.1)
-                total_risk += position_size * asset_risk
+            if total_value > 0:
+                for asset_id, asset_data in portfolio.items():
+                    position_value = asset_data.get("position_size", 0) * asset_data.get("entry_price", 0)
+                    position_weight = position_value / total_value
+                    asset_risk = self.asset_specific_risk.get(asset_id, {}).get("risk_score", 0.1)
+                    total_risk += position_weight * asset_risk
 
             # 考虑市场风险
             market_risk = self.config.get("market_risk", 0.1)
@@ -336,34 +344,63 @@ class RiskManager:
             handle_exception(RiskException(f"更新组合风险评分失败: {e!s}", 4009), self.logger)
             return 0.5  # 默认风险评分
 
-    def _check_portfolio_risk_limits(self, portfolio: Dict) -> Tuple[bool, str]:
+    def _check_portfolio_risk_limits(self, portfolio: Dict) -> Dict[str, Any]:
         """
         检查组合风险限制
         :param portfolio: 投资组合
-        :return: (是否合规, 消息)
+        :return: 包含详细风险检查结果的字典
         """
+        result = {"is_compliant": True, "message": "组合风险检查通过", "details": {"breaches": []}}
         try:
             # 更新组合风险评分
             risk_score = self._update_portfolio_risk_score(portfolio)
+            risk_limit = self.config.get("max_risk_score", 0.5)
+            result["details"]["risk_score"] = risk_score
+            result["details"]["risk_limit"] = risk_limit
 
             # 检查风险评分是否超过阈值
-            risk_limit = self.config.get("max_risk_score", 0.5)
             if risk_score > risk_limit:
-                return False, f"组合风险评分 ({risk_score:.4f}) 超过阈值 ({risk_limit})"
+                result["is_compliant"] = False
+                message = f"组合风险评分 ({risk_score:.4f}) 超过阈值 ({risk_limit})"
+                result["message"] = message
+                result["details"]["breaches"].append(
+                    {"type": "portfolio_risk_score", "message": message, "value": risk_score, "limit": risk_limit}
+                )
 
             # 检查单只股票仓位限制
             max_position_size = self.config.get("max_position_size", 0.1)
-            total_value = sum(portfolio.values())
-            for asset_id, position in portfolio.items():
-                position_size = position / total_value
-                if position_size > max_position_size:
-                    return False, f"资产 {asset_id} 仓位 ({position_size:.4f}) 超过最大限制 ({max_position_size})"
+            total_value = sum(
+                asset.get("position_size", 0) * asset.get("entry_price", 0)
+                for asset in portfolio.values()
+            )
+            result["details"]["max_position_size"] = max_position_size
 
-            return True, "组合风险检查通过"
+            if total_value > 0:
+                for asset_id, asset_data in portfolio.items():
+                    position_value = asset_data.get("position_size", 0) * asset_data.get("entry_price", 0)
+                    position_weight = position_value / total_value
+                    if position_weight > max_position_size:
+                        result["is_compliant"] = False
+                        message = f"资产 {asset_id} 仓位 ({position_weight:.4f}) 超过最大限制 ({max_position_size})"
+                        # Update the main message if it's still the default one
+                        if result["message"] == "组合风险检查通过":
+                            result["message"] = "组合风险限制检查失败"
+                        result["details"]["breaches"].append(
+                            {
+                                "type": "asset_position_size",
+                                "asset_id": asset_id,
+                                "message": message,
+                                "value": position_weight,
+                                "limit": max_position_size,
+                            }
+                        )
+
+            return result
 
         except Exception as e:
+            error_msg = f"检查组合风险限制时发生错误: {e!s}"
             handle_exception(RiskException(f"检查组合风险限制失败: {e!s}", 4010), self.logger)
-            return False, f"检查组合风险限制时发生错误: {e!s}"
+            return {"is_compliant": False, "message": error_msg, "details": {"error": str(e)}}
 
     def _check_risk_limits(self, asset_id: str, position_size: float) -> Tuple[bool, str]:
         """
@@ -468,7 +505,25 @@ class RiskManager:
         # 复用风险限制检查
         return self._check_risk_limits(asset_id, position_size)
 
-    def get_risk_report(self, portfolio: Dict = None) -> Dict:
+    def update_with_evaluation_metrics(self, metrics: Dict[str, Any]):
+        """
+        使用 SSOTEvaluator 的评估指标更新风险管理器的内部状态。
+
+        Args:
+            metrics (Dict[str, Any]): 从评估器获取的指标字典。
+        """
+        if not isinstance(metrics, dict):
+            self.logger.warning(f"接收到的评估指标不是字典格式，已跳过。类型: {type(metrics)}")
+            return
+
+        # 更新夏普比率、最大回撤等关键风险指标
+        self.current_sharpe_ratio = metrics.get("mean_sharpe_ratio", self.current_sharpe_ratio)
+        self.current_max_drawdown = metrics.get("mean_max_drawdown", self.current_max_drawdown)
+        self.current_cvar = metrics.get("mean_cvar", self.current_cvar)
+        
+        self.logger.info(f"RiskManager 已通过评估指标更新: 夏普率={self.current_sharpe_ratio}, 最大回撤={self.current_max_drawdown}, CVaR={self.current_cvar}")
+
+    def get_risk_report(self, portfolio: Optional[Dict] = None) -> Dict:
         """
         生成风险报告
         :param portfolio: 投资组合

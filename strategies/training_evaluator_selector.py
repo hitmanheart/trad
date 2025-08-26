@@ -6,10 +6,12 @@ from typing import Dict
 
 import numpy as np
 
+from config.config_manager import ConfigManager
 from data.data_loader import DataLoader
 from data.stock_pool_manager import StockPoolManager
-from strategies.evolutionary_optimizer import RewardMechanism
-from strategies.strategy_evaluator_selector import StrategyEvaluator, StrategySelector
+from strategies.evolutionary_optimizer import AIEvolutionaryFramework, RewardMechanism
+from core.trading_engine_structs import SSOTEvaluator
+from strategies.strategy_evaluator_selector import StrategySelector
 from strategies.training_manager import TrainingManager
 from utils.log_config import get_logger
 
@@ -39,9 +41,24 @@ class TrainingEvaluatorSelector:
         self.reward_mechanism = RewardMechanism()
         self._initialize_default_rewards()
 
+        # 初始化进化框架
+        strategy_classes = {name: trader.__class__ for name, trader in self.traders.items()}
+        self.evolutionary_framework = AIEvolutionaryFramework(
+            strategy_classes=strategy_classes,
+            data_provider=self.data_loader,
+            backtest_engine=None,  # 在此上下文中，回测引擎不是必需的
+        )
+
         # 初始化策略评估器和选择器
-        self.evaluator = StrategyEvaluator(self.reward_mechanism, self.market_judge)
-        self.selector = StrategySelector(self.evaluator, self.market_judge)
+        if self.market_judge is None:
+            raise ValueError("MarketEnvJudge is not initialized in TrainingManager")
+        
+        # 初始化 SSOT 评估器
+        sso_evaluator = SSOTEvaluator(reward_mechanism=self.reward_mechanism)
+        
+        # 使用 SSOT 评估器初始化策略选择器
+        self.evaluator = sso_evaluator
+        self.selector = StrategySelector(self.evaluator, self.market_judge, self.evolutionary_framework)
 
         # 评估结果存储路径
         self.evaluation_results_path = os.path.join(self.models_path, "evaluation_results.json")
@@ -103,6 +120,10 @@ class TrainingEvaluatorSelector:
         """
         logger.info(f"开始评估训练结果: {test_start_date} 至 {test_end_date}")
 
+        if not self.stock_pool_manager or not self.data_loader:
+            logger.error("TrainingManager 未正确设置，缺少 data_loader 或 stock_pool_manager。")
+            return {}
+
         # 获取测试数据
         stock_pool = self.stock_pool_manager.get_stock_pool()
         if stock_pool.empty:
@@ -159,7 +180,7 @@ class TrainingEvaluatorSelector:
 
         return evaluation_results
 
-    def select_best_models(self, evaluation_results: Dict = None) -> Dict:
+    def select_best_models(self, evaluation_results: Dict | None = None) -> Dict:
         """
         选择最佳模型
         :param evaluation_results: 评估结果字典，如果为None则从文件加载
@@ -180,6 +201,10 @@ class TrainingEvaluatorSelector:
             else:
                 logger.error("没有评估结果可供加载")
                 return {}
+
+        if evaluation_results is None:
+            logger.error("评估结果为 None，无法选择最佳模型")
+            return {}
 
         # 过滤掉评估失败的模型
         valid_results = {name: metrics for name, metrics in evaluation_results.items() if "error" not in metrics}
@@ -271,12 +296,15 @@ class TrainingEvaluatorSelector:
 
 # 示例用法
 if __name__ == "__main__":
+    # 初始化配置管理器
+    config_manager = ConfigManager()
     # 初始化数据加载器
-    data_loader = DataLoader()
+    data_loader = DataLoader.get_instance(config_manager)
     # 初始化股票池管理器
-    stock_pool_manager = StockPoolManager(data_loader)
+    stock_pool_manager = StockPoolManager(config_manager=config_manager)
     # 初始化训练管理器
-    training_manager = TrainingManager(data_loader, stock_pool_manager)
+    training_manager = TrainingManager()
+    training_manager.setup(data_loader, stock_pool_manager)
     # 初始化训练评估选择器
     evaluator_selector = TrainingEvaluatorSelector(training_manager)
 

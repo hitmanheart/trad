@@ -3,9 +3,9 @@ import os
 import random
 
 from collections import deque
-from typing import Dict, List
+from typing import Dict, List, Optional
 
-from core.exceptions import TradingSystemException, handle_exception
+from core.exceptions import TradingSystemError as TradingSystemException, handle_exception
 
 # 使用统一的日志和异常处理
 from utils.log_config import get_logger, log_exception
@@ -16,7 +16,7 @@ class RiskParameterOptimizer:
     风险参数优化器，基于强化学习模型优化风险参数
     """
 
-    def __init__(self, config: Dict = None):
+    def __init__(self, config: Optional[Dict] = None):
         self.config = config or {}
         self.model = None
         self.train_history = []
@@ -114,12 +114,9 @@ class RiskParameterOptimizer:
                 # 随机采样一批经验
                 minibatch = random.sample(self.memory, self.batch_size)
 
-                for state_t, action_t, reward_t, next_state_t, done_t in minibatch:
+                for state_t, _action_t, reward_t, next_state_t, done_t in minibatch:
                     # 计算目标Q值
-                    if done_t:
-                        target = reward_t
-                    else:
-                        target = reward_t + self.gamma * torch.max(self.model(next_state_t))
+                    target = reward_t if done_t else reward_t + self.gamma * torch.max(self.model(next_state_t))
 
                     # 计算当前Q值
                     current_q = self.model(state_t)

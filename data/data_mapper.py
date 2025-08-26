@@ -1,3 +1,4 @@
+import contextlib
 import logging
 
 import pandas as pd
@@ -96,8 +97,8 @@ class DataSourceMapper:
                             df = df.rename(columns={col: "date"})
                             logger.info(f"Successfully renamed {col} to 'date'")
                             break
-                        except:
-                            logger.warning(f"Column {col} cannot be converted to datetime, skipping")
+                        except Exception as e:
+                            logger.warning(f"Column {col} cannot be converted to datetime, skipping: {e}")
                 else:
                     logger.error("No potential date column found in akshare data")
                     # 创建一个基于索引的日期列作为最后的手段
@@ -107,16 +108,13 @@ class DataSourceMapper:
                         try:
                             df["date"] = pd.to_datetime(df["date"])
                             logger.info("Successfully converted index to 'date' column")
-                        except:
-                            logger.error("Failed to convert index to 'date' column")
+                        except Exception as e:
+                            logger.error(f"Failed to convert index to 'date' column: {e}")
 
             # 确保date列是datetime类型
             if "date" in df.columns:
-                try:
+                with contextlib.suppress(Exception):
                     df["date"] = pd.to_datetime(df["date"])
-                    logger.info("Converted 'date' column to datetime")
-                except Exception as e:
-                    logger.error(f"Failed to convert 'date' column to datetime: {e}")
 
             return df
         except Exception as e:
@@ -195,10 +193,8 @@ class DataSourceMapper:
                 df = df.rename(columns=self.akshare_mapping)
             # 规范日期
             if "date" in df.columns:
-                try:
+                with contextlib.suppress(Exception):
                     df["date"] = pd.to_datetime(df["date"])
-                except Exception:
-                    pass
             return df
         except Exception as e:
             logger.error(f"Error mapping akshare index fields: {e}")
@@ -222,10 +218,8 @@ class DataSourceMapper:
             df = df.rename(columns=index_mapping)
             # 规范日期
             if "date" in df.columns:
-                try:
+                with contextlib.suppress(Exception):
                     df["date"] = pd.to_datetime(df["date"])
-                except Exception:
-                    pass
             return df
         except Exception as e:
             logger.error(f"Error mapping tushare index fields: {e}")
@@ -249,10 +243,8 @@ class DataSourceMapper:
             df = df.rename(columns=index_mapping)
             # 规范日期
             if "date" in df.columns:
-                try:
+                with contextlib.suppress(Exception):
                     df["date"] = pd.to_datetime(df["date"])
-                except Exception:
-                    pass
             return df
         except Exception as e:
             logger.error(f"Error mapping baostock index fields: {e}")
@@ -270,6 +262,10 @@ class DataSourceMapper:
             logger.info(
                 f"Mapped tushare financial fields: {list(TushareMapper.financial_mapping.keys())} -> {list(TushareMapper.financial_mapping.values())}"
             )
+            # 规范日期
+            if "end_date" in df.columns:
+                with contextlib.suppress(Exception):
+                    df["end_date"] = pd.to_datetime(df["end_date"])
             return df
         except Exception as e:
             logger.error(f"Error mapping tushare financial fields: {e}")

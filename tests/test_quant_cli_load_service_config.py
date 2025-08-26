@@ -1,4 +1,3 @@
-import os
 import importlib
 
 
@@ -16,12 +15,15 @@ def test_quant_cli_load_service_config_in_docker(monkeypatch):
 
     # 重新加载 env_loader 与 config_manager 以应用新的环境变量
     import config.env_loader as env_loader
+
     importlib.reload(env_loader)
     import config.config_manager as config_manager
+
     config_manager = importlib.reload(config_manager)
 
     # 再加载 quant_cli
     import quant_cli
+
     quant_cli = importlib.reload(quant_cli)
 
     cfg = quant_cli.load_service_config()

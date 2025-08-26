@@ -798,9 +798,11 @@ class MarketEnvJudge:
                 "rs_relative_strength": float(merged_data.iloc[-1].get("rs_relative_strength", 0)),
                 "market_breadth": float(latest_breadth),
                 "amount_pulse": float(merged_data.iloc[-1].get("amount_pulse", 0)),
-                "parkinson_vol": float(merged_data.iloc[-1].get("parkinson_vol", np.nan))
-                if not np.isnan(latest_parkinson_vol)
-                else None,
+                "parkinson_vol": (
+                    float(merged_data.iloc[-1].get("parkinson_vol", np.nan))
+                    if not np.isnan(latest_parkinson_vol)
+                    else None
+                ),
             }
             self.fifteen_min_signals.append(signal_result)
             return signal_result

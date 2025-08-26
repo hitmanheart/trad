@@ -33,7 +33,7 @@ class TestSectorRotationAnalyzer(unittest.TestCase):
             base_price = 100 if sector == "科技" else 90 if sector == "金融" else 80
             trend = 0.02 if sector == "科技" else 0.01 if sector == "金融" else 0.005
             prices = []
-            for i, date in enumerate(dates):
+            for i, _ in enumerate(dates):
                 noise = np.random.normal(0, 0.01)
                 price = base_price * (1 + trend) ** i * (1 + noise)
                 prices.append(price)

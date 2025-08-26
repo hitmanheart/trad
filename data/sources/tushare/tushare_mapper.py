@@ -1,4 +1,4 @@
-from typing import Dict
+from typing import ClassVar, Dict
 
 import pandas as pd
 
@@ -7,7 +7,7 @@ class TushareMapper:
     """Tushare 字段到标准字段的映射器"""
 
     # 行情/指数核心字段
-    price_mapping: Dict[str, str] = {
+    price_mapping: ClassVar[Dict[str, str]] = {
         "trade_date": "date",
         "ts_code": "symbol",
         "open": "open",
@@ -19,13 +19,13 @@ class TushareMapper:
     }
 
     # 分钟k线特有字段
-    minute_extra_mapping: Dict[str, str] = {
+    minute_extra_mapping: ClassVar[Dict[str, str]] = {
         "trade_time": "date",
         "volume": "volume",
     }
 
     # 财务指标映射（示例，后续补齐）
-    financial_mapping: Dict[str, str] = {
+    financial_mapping: ClassVar[Dict[str, str]] = {
         "end_date": "report_date",
         "eps": "eps",
         "roe": "roe",

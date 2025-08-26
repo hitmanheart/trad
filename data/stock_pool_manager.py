@@ -1,11 +1,14 @@
 import logging
 
 from datetime import datetime, timedelta
-from typing import Dict, Optional
+from typing import TYPE_CHECKING, Dict
 
 import pandas as pd
 
 from data.data_cache import DataCache
+
+if TYPE_CHECKING:
+    from config.config_manager import ConfigManager
 
 # 配置日志
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -17,16 +20,21 @@ class StockPoolManager:
     股票池管理器，负责筛选非垃圾股并维护股票池
     """
 
-    def __init__(self, config: Optional[Dict] = None):
+    def __init__(self, config_manager: "ConfigManager"):
         """
         初始化股票池管理器
-        :param config: 配置字典
+        :param config_manager: 配置管理器实例
         """
         # 动态导入以避免循环依赖
+        from config.config_manager import ConfigManager
         from data.data_loader import DataLoader
 
-        self.data_loader = DataLoader(config)
-        self.config = config or {
+        if not isinstance(config_manager, ConfigManager):
+            raise TypeError("config_manager must be an instance of ConfigManager")
+
+        self.cm = config_manager
+        self.data_loader = None  # 将由DataLoader在创建后注入
+        self.config = self.cm.get_config().get("strategies") or {
             # 垃圾股筛选参数
             "st_threshold": True,  # 排除ST/*ST股票
             "loss_threshold": 2,  # 排除连续亏损年数
@@ -38,9 +46,7 @@ class StockPoolManager:
             "update_frequency": 30,
         }
         # 初始化数据缓存（统一配置）
-        from config.config_manager import get_config
-        unified_config = get_config()
-        self.cache = DataCache(config=unified_config)
+        self.cache = DataCache(config=self.cm.get_config())
         self.stock_pool = pd.DataFrame()
         self.last_update_date = None
 

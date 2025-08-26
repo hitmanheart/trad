@@ -6,8 +6,10 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
+from core.governance.version_control import get_git_commit_hash
 from data.data_loader import DataLoader
 from utils.logger import Logger
+from utils.settings import settings
 
 
 class BacktestDataManager:
@@ -17,8 +19,8 @@ class BacktestDataManager:
 
     def __init__(self, data_cache_dir=None):
         self.logger = Logger("backtest_data_manager")
-        self.data_loader = DataLoader()
-        self.data_cache_dir = data_cache_dir or os.path.join(os.path.dirname(__file__), "cache")
+        self.data_loader = DataLoader.get_instance()
+        self.data_cache_dir = data_cache_dir or settings.backtest.get("data_cache_dir", os.path.join(os.path.dirname(__file__), "cache"))
         os.makedirs(self.data_cache_dir, exist_ok=True)
         self.cache_metadata = self._load_cache_metadata()
 
@@ -42,7 +44,7 @@ class BacktestDataManager:
         except Exception as e:
             self.logger.error(f"保存缓存元数据失败: {e}")
 
-    def get_data(self, symbol, start_date, end_date, use_cache=True, force_refresh=False):
+    def get_data(self, symbol, start_date, end_date, use_cache=True, force_refresh=False, data_config=None):
         """
         获取回测数据
 
@@ -52,6 +54,7 @@ class BacktestDataManager:
             end_date: 结束日期
             use_cache: 是否使用缓存
             force_refresh: 是否强制刷新缓存
+            data_config: 数据源配置
 
         Returns:
             处理后的DataFrame
@@ -63,13 +66,19 @@ class BacktestDataManager:
         if use_cache and not force_refresh and cache_key in self.cache_metadata and os.path.exists(cache_path):
             self.logger.info(f"从缓存加载数据: {symbol}")
             try:
+                # 版本校验
+                cached_hash = self.cache_metadata.get(cache_key, {}).get("git_commit_hash")
+                current_hash = get_git_commit_hash()
+                if cached_hash and cached_hash != current_hash:
+                    self.logger.warning(f"数据版本不一致: 缓存版本 ({cached_hash[:7]}) 与当前代码版本 ({current_hash[:7]}) 不同。")
+                
                 return pd.read_csv(cache_path, index_col="date", parse_dates=["date"])
             except Exception as e:
                 self.logger.error(f"加载缓存数据失败: {e}")
 
         # 加载新数据
         self.logger.info(f"加载新数据: {symbol}")
-        data = self.data_loader.get_stock_data(symbol=symbol, start_date=start_date, end_date=end_date)
+        data = self.data_loader.get_stock_data(symbol=symbol, start_date=start_date, end_date=end_date, data_config=data_config)
 
         # 数据预处理
         data = self._preprocess_data(data)
@@ -83,6 +92,7 @@ class BacktestDataManager:
                     "start_date": start_date,
                     "end_date": end_date,
                     "last_updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "git_commit_hash": get_git_commit_hash(),
                 }
                 self._save_cache_metadata()
                 self.logger.info(f"数据已缓存: {symbol}")
@@ -175,7 +185,7 @@ class BacktestDataManager:
         """
         if symbol:
             # 清除特定股票的缓存
-            keys_to_remove = [k for k in self.cache_metadata.keys() if k.startswith(symbol)]
+            keys_to_remove = [k for k in self.cache_metadata if k.startswith(symbol)]
             for key in keys_to_remove:
                 cache_path = os.path.join(self.data_cache_dir, f"{key}.csv")
                 if os.path.exists(cache_path):

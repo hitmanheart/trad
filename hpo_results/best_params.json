@@ -1,0 +1,6 @@
+{
+    "short_window": 9,
+    "long_window": 28,
+    "buy_threshold": 0.006614002368317551,
+    "sell_threshold": -0.015565681835073397
+}

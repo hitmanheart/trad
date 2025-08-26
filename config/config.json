@@ -25,11 +25,11 @@
     "model_save_path": "models",
     "data_cache_path": "cache",
     "redis": {
-        "host": "localhost",
+        "host": "redis",
         "port": 6379
     },
     "mongodb": {
-        "host": "localhost",
+        "host": "mongo",
         "port": 27017,
         "database": "trading_system"
     },
@@ -54,7 +54,8 @@
     },
     "system": {
         "python_unbuffered": 1,
-        "timezone": "Asia/Shanghai"
+        "timezone": "Asia/Shanghai",
+        "random_seed": 42
     },
     "data_quality": {
         "enabled": true,

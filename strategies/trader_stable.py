@@ -1,4 +1,5 @@
-from typing import Dict, List, Optional, Tuple
+from typing import ClassVar, Dict, List, Optional, Tuple
+from datetime import datetime
 
 import gymnasium as gym
 import matplotlib.pyplot as plt
@@ -19,6 +20,7 @@ from data.data_cache import DataCache
 from data.data_loader import DataLoader
 from strategies.risk.risk_manager import RiskManager
 from utils.log_config import get_logger
+from core.governance.version_control import get_git_commit_hash
 
 # 统一日志
 logger = get_logger(__name__)
@@ -30,7 +32,7 @@ class TradingEnv(gym.Env):
     支持A股T+1交易规则
     """
 
-    metadata = {"render.modes": ["human"]}
+    metadata: ClassVar[Dict[str, List[str]]] = {"render.modes": ["human"]}
 
     def __init__(
         self,
@@ -745,8 +747,17 @@ class ConservativeTrader:
             # 保存参数
             import json
 
+            params_to_save = {
+                "risk_params": self.risk_params,
+                "config": self.config,
+                "_metadata": {
+                    "saved_at": datetime.now().isoformat(),
+                    "git_commit_hash": get_git_commit_hash(),
+                }
+            }
+
             with open(f"{path}_params.json", "w") as f:
-                json.dump({"risk_params": self.risk_params, "config": self.config}, f, indent=4)
+                json.dump(params_to_save, f, indent=4)
             logger.info(f"模型和参数已保存至: {path}")
         else:
             logger.warning("没有可用模型进行保存")
@@ -755,6 +766,9 @@ class ConservativeTrader:
         """
         从文件加载模型
         """
+        import json
+        import os
+
         if model_name == "clst_ppo":
             self.models["clst_ppo"] = CLSTPPO.load(path)
         elif model_name == "sac":
@@ -762,6 +776,24 @@ class ConservativeTrader:
         else:
             raise ValueError(f"不支持的模型类型: {model_name}")
         logger.info(f"已加载模型: {model_name} 从 {path}")
+
+        params_path = f"{path}_params.json"
+        if os.path.exists(params_path):
+            with open(params_path, "r") as f:
+                params = json.load(f)
+                self.risk_params = params.get("risk_params", self.risk_params)
+                self.config = params.get("config", self.config)
+
+                # 版本校验
+                metadata = params.get("_metadata", {})
+                saved_hash = metadata.get("git_commit_hash")
+                current_hash = get_git_commit_hash()
+                if saved_hash and saved_hash != current_hash:
+                    logger.warning(
+                        f"模型版本不匹配! 模型是在 {saved_hash} 版本下保存的, 而当前代码是 {current_hash} 版本。可能存在兼容性问题。"
+                    )
+
+            logger.info(f"模型和参数已从以下路径加载: {path}")
 
     def evaluate_model_performance(self, model_name: str, env: TradingEnv, n_eval_episodes: int = 5) -> Dict:
         """
@@ -807,7 +839,7 @@ class ConservativeTrader:
         logger.info(f"模型 {model_name} 评估结果: {performance_metrics}")
         return performance_metrics
 
-    def visualize_performance(self, portfolio_values: List[float], metrics: Dict, save_path: str = None):
+    def visualize_performance(self, portfolio_values: List[float], metrics: Dict, save_path: Optional[str] = None):
         """
         可视化投资组合表现和关键指标
         """

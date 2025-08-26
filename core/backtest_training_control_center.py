@@ -1,21 +1,18 @@
 import os
-import sys
 import threading
 
 from datetime import datetime
 
 import pandas as pd
 
-# 添加项目根目录到Python路径
-project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-if project_root not in sys.path:
-    sys.path.append(project_root)
-
-# 导入所需模块
 from backtest.configs.config_loader import BacktestConfigLoader
 from backtest.engine.backtest_engine import BacktestEngine
 from backtest.results.result_analyzer import BacktestResultAnalyzer
 from core.system_status import SystemStatus
+from strategies.double_layer_arbitration import DoubleLayerArbitrator
+from strategies.trader_opportunistic import OpportunisticTrader
+from strategies.trader_stable import ConservativeTrader
+from strategies.trader_trend import TrendTrader
 from strategies.training_manager import TrainingManager
 from tasks.task_manager import TaskManager
 from utils.log_config import get_logger
@@ -92,6 +89,7 @@ class BacktestTrainingControlCenter:
         # 选择配置文件
         config_path = input("请输入配置文件路径 (直接回车使用默认配置): ").strip()
         if not config_path:
+            project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
             config_path = os.path.join(project_root, "backtest", "configs", "backtest_config_template.json")
             print(f"使用默认配置: {config_path}")
 
@@ -153,7 +151,7 @@ class BacktestTrainingControlCenter:
         def backtest_task():
             try:
                 self.system_status.update_status(task_id, "running")
-                result = self.backtest_engine.run_backtest(strategy_or_config=strategy, data=data)
+                self.backtest_engine.run_backtest(strategy_or_config=strategy, data=data)
                 report_path = self.backtest_engine.generate_report()
                 report_dir = os.path.dirname(report_path)
                 self.system_status.update_status(
@@ -393,20 +391,22 @@ class BacktestTrainingControlCenter:
         # 示例代码，实际需要根据项目中的策略类进行修改
         try:
             if strategy_name == "DoubleLayerArbitration":
-                from strategies.double_layer_arbitration import DoubleLayerArbitration
-
                 return DoubleLayerArbitration()
             elif strategy_name == "ConservativeTrader":
-                from strategies.trader_stable import ConservativeTrader
-
-                return ConservativeTrader(pd.DataFrame(), initial_balance=100000)
+                # ConservativeTrader 需要一个配置字典
+                # 我们从 backtest_engine 获取配置
+                if self.backtest_engine and self.backtest_engine.config:
+                    return ConservativeTrader(config=self.backtest_engine.config)
+                else:
+                    self.logger.error("BacktestEngine未正确配置，无法创建ConservativeTrader")
+                    return None
             elif strategy_name == "TrendTrader":
-                from strategies.trader_trend import TrendTrader
-
-                return TrendTrader()
+                if self.backtest_engine and self.backtest_engine.config:
+                    return TrendTrader(config=self.backtest_engine.config)
+                else:
+                    self.logger.error("BacktestEngine未正确配置，无法创建TrendTrader")
+                    return None
             elif strategy_name == "OpportunisticTrader":
-                from strategies.trader_opportunistic import OpportunisticTrader
-
                 return OpportunisticTrader()
             else:
                 self.logger.error(f"未知策略: {strategy_name}")

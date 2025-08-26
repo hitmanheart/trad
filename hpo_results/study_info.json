@@ -1,0 +1,15 @@
+{
+    "best_score": -Infinity,
+    "best_params": {
+        "short_window": 9,
+        "long_window": 28,
+        "buy_threshold": 0.006614002368317551,
+        "sell_threshold": -0.015565681835073397
+    },
+    "n_trials": 100,
+    "study_name": "hpo_study_20250826_221345",
+    "objective_metric": null,
+    "direction": 2,
+    "completed_at": "2025-08-26 22:13:46",
+    "git_commit_hash": "9db24f44e7957b1f704bbfb59c915bb05bf6ba5e"
+}

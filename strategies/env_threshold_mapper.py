@@ -240,7 +240,7 @@ class EnvironmentThresholdMapper:
 
         return sector_boosts
 
-    def update_models(self, X: pd.DataFrame, y_var: pd.Series, y_single: pd.Series) -> None:
+    def update_models(self, x: pd.DataFrame, y_var: pd.Series, y_single: pd.Series) -> None:
         """
         更新缩放系数模型
 
@@ -250,11 +250,11 @@ class EnvironmentThresholdMapper:
             y_single: 单票集中度缩放系数标签
         """
         # 标准化特征
-        X_scaled = self.scaler.fit_transform(X)
+        x_scaled = self.scaler.fit_transform(x)
 
         # 更新模型
-        self.var_scaler_model.fit(X_scaled, y_var)
-        self.single_name_scaler_model.fit(X_scaled, y_single)
+        self.var_scaler_model.fit(x_scaled, y_var)
+        self.single_name_scaler_model.fit(x_scaled, y_single)
 
         self.logger.info("Updated EnvironmentThresholdMapper models")
 

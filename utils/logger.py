@@ -13,25 +13,25 @@ class Logger:
         if log_level != logging.INFO:
             self.logger.setLevel(log_level)
 
-    def debug(self, message):
+    def debug(self, message, *args, **kwargs):
         """记录调试信息"""
-        self.logger.debug(message)
+        self.logger.debug(message, *args, **kwargs)
 
-    def info(self, message):
+    def info(self, message, *args, **kwargs):
         """记录一般信息"""
-        self.logger.info(message)
+        self.logger.info(message, *args, **kwargs)
 
-    def warning(self, message):
+    def warning(self, message, *args, **kwargs):
         """记录警告信息"""
-        self.logger.warning(message)
+        self.logger.warning(message, *args, **kwargs)
 
-    def error(self, message):
+    def error(self, message, *args, **kwargs):
         """记录错误信息"""
-        self.logger.error(message)
+        self.logger.error(message, *args, **kwargs)
 
-    def critical(self, message):
+    def critical(self, message, *args, **kwargs):
         """记录严重错误信息"""
-        self.logger.critical(message)
+        self.logger.critical(message, *args, **kwargs)
 
     def set_level(self, level):
         """设置日志级别 - 兼容 backtest 模块"""
@@ -53,6 +53,6 @@ if __name__ == "__main__":
 
     # 测试异常记录
     try:
-        1 / 0
+        raise ZeroDivisionError("This is a test exception")
     except Exception as e:
         test_logger.exception(e)

@@ -1,4 +1,3 @@
-import os
 import importlib
 
 
@@ -17,8 +16,10 @@ def test_docker_host_mapping(monkeypatch):
 
     # 重新加载 env_loader 与 config_manager 以应用新的环境变量
     import config.env_loader as env_loader
+
     importlib.reload(env_loader)
     import config.config_manager as config_manager
+
     config_manager = importlib.reload(config_manager)
 
     # 重新加载统一配置
@@ -32,4 +33,6 @@ def test_docker_host_mapping(monkeypatch):
     mongo_host = host_port.split(":", 1)[0]
 
     assert mongo_host == "mongo", f"期望在容器内将 localhost 映射为 mongo，实际: {mongo_host}"
-    assert db_cfg.get("redis_host") == "redis", f"期望在容器内将 localhost 映射为 redis，实际: {db_cfg.get('redis_host')}"
+    assert (
+        db_cfg.get("redis_host") == "redis"
+    ), f"期望在容器内将 localhost 映射为 redis，实际: {db_cfg.get('redis_host')}"

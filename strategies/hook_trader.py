@@ -1,6 +1,8 @@
-from strategies.base_trader import BaseTrader, TraderStatus
-from core.exceptions import DecisionLogicError
 import logging
+
+from core.exceptions import DecisionLogicError
+from strategies.base_trader import BaseTrader
+
 
 class HookTrader(BaseTrader):
     """
@@ -18,7 +20,7 @@ class HookTrader(BaseTrader):
         if "price" not in data:
             raise ValueError("Missing 'price' in data")
 
-    def _core_decision_logic(self, data):
+    def _core_decision_logic(self, data, portfolio=None):
         """
         核心决策逻辑：
         - 价格 > 150, 卖出

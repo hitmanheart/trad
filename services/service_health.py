@@ -12,9 +12,9 @@ except ImportError:
     REDIS_AVAILABLE = False
 
     # 创建模拟类以避免错误
-    class redis:
+    class RedisMock:
         @staticmethod
-        def Redis(*args, **kwargs):
+        def redis(*args, **kwargs):
             raise ConnectionError("Redis not available")
 
 
@@ -27,9 +27,9 @@ except ImportError:
     PYMONGO_AVAILABLE = False
 
     # 创建模拟类以避免错误
-    class pymongo:
+    class PyMongoMock:
         @staticmethod
-        def MongoClient(*args, **kwargs):
+        def mongo_client(*args, **kwargs):
             raise ConnectionError("PyMongo not available")
 
 
@@ -47,7 +47,8 @@ def check_service_health(url, timeout=5):
     try:
         response = requests.get(url, timeout=timeout)
         return response.status_code == 200
-    except:
+    except Exception as e:
+        logger.warning(f"Health check for {url} failed: {e}")
         return False
 
 
@@ -164,9 +165,9 @@ def start_health_check(port=8001):
     import os
     import subprocess
 
-    PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
+    project_root = os.path.dirname(os.path.abspath(__file__))
     logger.info(f"启动健康检查服务，端口: {port}...")
-    subprocess.Popen(["python", os.path.join(PROJECT_ROOT, "..", "health_check.py"), f"--port={port}"])
+    subprocess.Popen(["python", os.path.join(project_root, "..", "health_check.py"), f"--port={port}"])
 
 
 # 加载训练状态
@@ -180,9 +181,9 @@ def load_training_status(model_save_path):
         import json
         import os
 
-        TRAINING_STATUS_FILE = os.path.join(model_save_path, "training_status.json")
-        if os.path.exists(TRAINING_STATUS_FILE):
-            with open(TRAINING_STATUS_FILE) as f:
+        training_status_file = os.path.join(model_save_path, "training_status.json")
+        if os.path.exists(training_status_file):
+            with open(training_status_file) as f:
                 return json.load(f)
         else:
             return {

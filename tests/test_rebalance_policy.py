@@ -11,19 +11,15 @@ class TestRebalancePolicy(unittest.TestCase):
         self.rebalance_policy = RebalancePolicy(
             rebalance_frequency="daily",  # 每日再平衡
             risk_tolerance=0.5,  # 风险容忍度
-            target_allocation={
-                "stock": 0.6,
-                "bond": 0.3,
-                "cash": 0.1
-            },
+            target_allocation={"stock": 0.6, "bond": 0.3, "cash": 0.1},
             max_deviation=0.05,  # 5%的最大偏离
         )
 
         # 创建测试用的投资组合 - 使用简单的格式匹配 RebalancePolicy 实现
         self.portfolio = {
             "stock": 60000,  # 股票价值
-            "bond": 30000,   # 债券价值
-            "cash": 10000,   # 现金价值
+            "bond": 30000,  # 债券价值
+            "cash": 10000,  # 现金价值
         }
 
         # 创建测试用的日期
@@ -46,8 +42,8 @@ class TestRebalancePolicy(unittest.TestCase):
         # 创建偏离目标配置的投资组合
         skewed_portfolio = {
             "stock": 80000,  # 偏高
-            "bond": 15000,   # 偏低
-            "cash": 5000,    # 偏低
+            "bond": 15000,  # 偏低
+            "cash": 5000,  # 偏低
         }
 
         adjustments = self.rebalance_policy.calculate_rebalance(skewed_portfolio, "normal")
@@ -80,9 +76,6 @@ class TestRebalancePolicy(unittest.TestCase):
         self.assertGreater(volatile_target["cash"], self.rebalance_policy.target_allocation["cash"])
 
     def test_validate_rebalance_signals(self):
-        # 测试再平衡信号验证 - 测试风险容忍度更新
-        old_risk_tolerance = self.rebalance_policy.risk_tolerance
-
         # 测试有效的风险容忍度更新
         self.rebalance_policy.update_risk_tolerance(0.8)
         self.assertEqual(self.rebalance_policy.risk_tolerance, 0.8)

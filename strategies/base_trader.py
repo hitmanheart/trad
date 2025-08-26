@@ -1,7 +1,8 @@
-import logging
-from typing import Dict, Any
-from enum import Enum
 import json
+import logging
+
+from enum import Enum
+from typing import Any, Dict
 
 from core.exceptions import (
     DataValidationError,
@@ -11,12 +12,14 @@ from core.exceptions import (
     TraderStatusError,
 )
 
+
 class TraderStatus(Enum):
     CREATED = "CREATED"
     INITIALIZED = "INITIALIZED"
     RUNNING = "RUNNING"
     STOPPED = "STOPPED"
     ERROR = "ERROR"
+
 
 class BaseTrader:
     """交易员基类，所有交易员类型的抽象基类"""
@@ -28,7 +31,7 @@ class BaseTrader:
                 raise TraderConfigError("Config must be a dictionary or None.")
 
             self.config = config or {}
-            self.name = self.config.get('name', self.__class__.__name__)
+            self.name = self.config.get("name", self.__class__.__name__)
             self.risk_manager = None
             self.logger = logging.getLogger(self.name)
             self.status: TraderStatus = TraderStatus.CREATED
@@ -64,18 +67,20 @@ class BaseTrader:
         self._transition_to(TraderStatus.INITIALIZED)
         self.logger.info(f"Trader {self.name} has been initialized.")
 
-    def make_decision(self, data):
+    def make_decision(self, data, portfolio=None):
         """
         执行交易的核心逻辑，采用模板方法模式。
         """
         self.logger.debug(f"Attempting to make decision with data: {data}")
         if self.status not in [TraderStatus.INITIALIZED, TraderStatus.RUNNING]:
-            self.logger.warning(f"Trader {self.name} is not in a runnable state (current: {self.status.value}). Aborting decision.")
+            self.logger.warning(
+                f"Trader {self.name} is not in a runnable state (current: {self.status.value}). Aborting decision."
+            )
             return self.generate_empty_decision()
 
         if self.status == TraderStatus.INITIALIZED:
             self._transition_to(TraderStatus.RUNNING)
-            
+
         try:
             self._decision_stats["total_decisions"] += 1
             self.logger.debug("Validating input data...")
@@ -83,9 +88,9 @@ class BaseTrader:
 
             self.logger.debug("Executing pre-decision hooks...")
             self._pre_decision_hooks(data)
-            
+
             self.logger.debug("Executing core decision logic...")
-            trade_decision = self._core_decision_logic(data)
+            trade_decision = self._core_decision_logic(data, portfolio)
             self.logger.info(f"Decision made: {json.dumps(trade_decision)}")
 
             self.logger.debug("Executing post-decision hooks...")
@@ -116,11 +121,24 @@ class BaseTrader:
         """
         验证输入数据的钩子方法。
         子类可以覆盖此方法以实现自定义的数据验证。
+        能同时处理字典和带有.data属性的对象。
         """
         if data is None:
             raise DataValidationError("Input data cannot be None")
 
-    def _core_decision_logic(self, data: Any) -> Dict[str, Any]:
+        # For event-driven backtesting, data is a dict (market_snapshot)
+        if isinstance(data, dict):
+            if not data:
+                raise DataValidationError("Input data dictionary cannot be empty")
+        # For vectorized backtesting, data might be an object with a .data attribute (like MarketData)
+        elif hasattr(data, 'data'):
+            if data.data is None or not data.data:
+                raise DataValidationError("Input data attribute cannot be None or empty")
+        else:
+            # Fallback for other types, might need adjustment based on usage
+            pass
+
+    def _core_decision_logic(self, data: Any, portfolio: Any = None) -> Dict[str, Any]:
         """
         核心交易决策逻辑，必须由子类实现。
         """
@@ -131,30 +149,24 @@ class BaseTrader:
         在核心决策逻辑执行前的钩子方法。
         子类可以覆盖此方法以实现自定义的预处理逻辑。
         """
-        pass
 
     def _post_decision_hooks(self, data: Any, decision: Dict[str, Any]) -> None:
         """
         在核心决策逻辑执行后的钩子方法。
         子类可以覆盖此方法以实现自定义的后处理逻辑。
         """
-        pass
 
     def _update_state(self, trade_decision: Dict[str, Any]) -> None:
         """
         更新交易后状态的钩子方法。
         子类可以覆盖此方法以管理自身状态。
         """
-        pass
 
     def _log_metrics(self, trade_decision: Dict[str, Any]) -> None:
         """
         记录性能和交易指标的钩子方法。
         """
-        metrics = {
-            "action": trade_decision.get("action", "hold"),
-            "confidence": trade_decision.get("confidence", 0.0)
-        }
+        metrics = {"action": trade_decision.get("action", "hold"), "confidence": trade_decision.get("confidence", 0.0)}
         self.logger.info(f"METRICS: {json.dumps(metrics)}")
 
     def _handle_error(self, error: Exception) -> None:
@@ -179,7 +191,7 @@ class BaseTrader:
 
     def generate_empty_decision(self):
         """生成空决策（不进行任何交易）"""
-        return {"action": "hold", "amount": 0, "price": 0.0, "confidence": 0.0}
+        return {"action": "hold", "position": 0.0, "amount": 0, "price": 0.0, "confidence": 0.0}
 
     def get_status(self) -> TraderStatus:
         """获取当前交易员状态"""

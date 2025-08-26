@@ -25,30 +25,26 @@ class ArchitectureGuidanceChecker:
 
     def extract_tech_stack_from_readme(self) -> Dict[str, List[str]]:
         """从README.md提取技术栈定义"""
-        with open(self.readme_path, encoding='utf-8') as f:
+        with open(self.readme_path, encoding="utf-8") as f:
             content = f.read()
 
         # 提取技术栈部分
-        tech_stack_section = re.search(r'## 技术栈(.*?)(?=##|$)', content, re.DOTALL)
+        tech_stack_section = re.search(r"## 技术栈(.*?)(?=##|$)", content, re.DOTALL)
         if not tech_stack_section:
             return {}
 
         tech_stack_text = tech_stack_section.group(1)
 
         # 解析关键技术组件
-        tech_stack = {
-            "databases": [],
-            "cache": [],
-            "required_services": []
-        }
+        tech_stack = {"databases": [], "cache": [], "required_services": []}
 
         # MongoDB检测
-        if re.search(r'MongoDB|mongo', tech_stack_text, re.IGNORECASE):
+        if re.search(r"MongoDB|mongo", tech_stack_text, re.IGNORECASE):
             tech_stack["databases"].append("MongoDB")
             tech_stack["required_services"].append("mongodb")
 
         # Redis检测
-        if re.search(r'Redis|redis', tech_stack_text, re.IGNORECASE):
+        if re.search(r"Redis|redis", tech_stack_text, re.IGNORECASE):
             tech_stack["cache"].append("Redis")
             tech_stack["required_services"].append("redis")
 
@@ -60,11 +56,13 @@ class ArchitectureGuidanceChecker:
 
         data_cache_path = self.project_root / "data" / "data_cache.py"
         if data_cache_path.exists():
-            with open(data_cache_path, encoding='utf-8') as f:
+            with open(data_cache_path, encoding="utf-8") as f:
                 content = f.read()
 
             if "redis" not in content.lower():
-                suggestions.append("🔎 建议：data/data_cache.py 可考虑增加Redis缓存层，以提升热点访问性能（参考README技术栈）")
+                suggestions.append(
+                    "🔎 建议：data/data_cache.py 可考虑增加Redis缓存层，以提升热点访问性能（参考README技术栈）"
+                )
             if "mongo" not in content.lower():
                 suggestions.append("🔎 建议：data/data_cache.py 可进一步利用MongoDB作为持久层，支持复杂查询与增量管理")
 
@@ -77,31 +75,31 @@ class ArchitectureGuidanceChecker:
         # 检查docker-compose.yml
         compose_path = self.project_root / "docker-compose.yml"
         if compose_path.exists():
-            with open(compose_path, encoding='utf-8') as f:
+            with open(compose_path, encoding="utf-8") as f:
                 compose_content = yaml.safe_load(f)
 
-            services = compose_content.get('services', {})
+            services = compose_content.get("services", {})
 
             # 检查MongoDB服务
-            if 'mongo' not in services:
+            if "mongo" not in services:
                 violations.append("❌ docker-compose.yml 缺少MongoDB服务定义")
 
             # 检查Redis服务
-            if 'redis' not in services:
+            if "redis" not in services:
                 violations.append("❌ docker-compose.yml 缺少Redis服务定义")
 
         # 检查config.json
         config_path = self.project_root / "config" / "config.json"
         if config_path.exists():
-            with open(config_path, encoding='utf-8') as f:
+            with open(config_path, encoding="utf-8") as f:
                 config = json.load(f)
 
             # 检查MongoDB配置
-            if 'mongodb' not in config:
+            if "mongodb" not in config:
                 violations.append("❌ config.json 缺少MongoDB配置")
 
             # 检查Redis配置
-            if 'redis' not in config:
+            if "redis" not in config:
                 violations.append("❌ config.json 缺少Redis配置")
 
         return violations
@@ -150,7 +148,7 @@ class ArchitectureGuidanceChecker:
             "suggestions": cache_suggestions,
             "notes": config_violations + structure_violations,
             "warnings": cleanup_warnings,
-            "recommendations": self._generate_recommendations(cache_suggestions, cleanup_warnings)
+            "recommendations": self._generate_recommendations(cache_suggestions, cleanup_warnings),
         }
 
         return result
@@ -178,27 +176,27 @@ def main():
     checker = ArchitectureGuidanceChecker(".")
     result = checker.run_guidance_check()
 
-    print("\n" + "="*60)
+    print("\n" + "=" * 60)
     print("📊 架构设计参考检查报告")
-    print("="*60)
+    print("=" * 60)
 
-    if result['suggestions']:
+    if result["suggestions"]:
         print(f"\n💡 发现 {len(result['suggestions'])} 条设计建议:")
-        for s in result['suggestions']:
+        for s in result["suggestions"]:
             print(f"  {s}")
 
-    if result['notes']:
+    if result["notes"]:
         print(f"\n📝 发现 {len(result['notes'])} 条注意事项（配置/结构）:")
-        for n in result['notes']:
+        for n in result["notes"]:
             print(f"  {n}")
 
-    if result['warnings']:
+    if result["warnings"]:
         print(f"\n⚠️ 发现 {len(result['warnings'])} 条清理建议:")
-        for w in result['warnings']:
+        for w in result["warnings"]:
             print(f"  {w}")
 
     print("\n📋 建议总览:")
-    for rec in result['recommendations']:
+    for rec in result["recommendations"]:
         print(f"  {rec}")
 
     return 0

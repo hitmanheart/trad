@@ -8,9 +8,8 @@ except Exception as e:  # pragma: no cover
         "pydantic 未安装或版本不兼容，请先在项目虚拟环境中安装依赖：pip install 'pydantic>=1.10,<2.0'"
     ) from e
 
-from config.config_manager import ConfigManager, get_config
+from config.config_manager import ConfigManager
 from utils.logger import Logger
-
 
 logger = Logger("settings")
 

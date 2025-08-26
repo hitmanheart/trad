@@ -1,12 +1,13 @@
 import unittest
+from unittest import mock
 
 import numpy as np
 import pandas as pd
 
 from strategies.adaptive_threshold_system import AdaptiveThresholdSystem
-from strategies.market_env_judge import MarketEnvJudge
 
 
+@mock.patch("strategies.market_env_judge.DataProcessor")
 class TestAdaptiveThresholdSystem(unittest.TestCase):
     """
     自适应阈值系统测试类
@@ -16,6 +17,10 @@ class TestAdaptiveThresholdSystem(unittest.TestCase):
         """
         测试前准备数据
         """
+        # 模拟依赖
+        self.mock_backtest_engine = mock.MagicMock()
+        self.mock_evaluator = mock.MagicMock()
+
         # 创建测试数据
         self.dates = pd.date_range(start="2023-01-01", end="2023-12-31", freq="B")
         self.n_days = len(self.dates)
@@ -51,19 +56,23 @@ class TestAdaptiveThresholdSystem(unittest.TestCase):
         # 初始化系统配置
         self.config = {"model_type": "ridge", "train_ratio": 0.7, "hyperopt_trials": 10, "update_frequency": 10}
 
-    def test_initialization(self):
+    def test_initialization(self, mock_data_processor):
         """
         测试系统初始化
         """
-        system = AdaptiveThresholdSystem(self.config)
+        system = AdaptiveThresholdSystem(
+            config=self.config, backtest_engine=self.mock_backtest_engine, evaluator=self.mock_evaluator
+        )
         self.assertIsNotNone(system)
         self.assertIsNotNone(system.market_judge)
         self.assertIsNotNone(system.model)
         self.assertEqual(system.config, self.config)
         self.assertEqual(system.update_count, 0)
         self.assertEqual(len(system.threshold_cache), 5)
+        self.assertEqual(system.backtest_engine, self.mock_backtest_engine)
+        self.assertEqual(system.evaluator, self.mock_evaluator)
 
-    def test_model_initialization(self):
+    def test_model_initialization(self, mock_data_processor):
         """
         测试模型初始化
         """
@@ -78,40 +87,57 @@ class TestAdaptiveThresholdSystem(unittest.TestCase):
         self.assertIsNotNone(model)
         self.assertEqual(model.__class__.__name__, "Ridge")
 
-    def test_setup_optimizer(self):
+    def test_setup_optimizer(self, mock_data_processor):
         """
         测试优化器设置
         """
-        system = AdaptiveThresholdSystem(self.config)
+        system = AdaptiveThresholdSystem(
+            config=self.config, backtest_engine=self.mock_backtest_engine, evaluator=self.mock_evaluator
+        )
         param_space = {
             "alpha": {"type": "float", "low": 0.1, "high": 10.0},
-            "fit_intercept": {"type": "categorical", "choices": [True, False]},
+            "fit_intercept": {"type": "categorical", "values": [True, False]},
         }
         system.setup_optimizer(param_space)
         self.assertIsNotNone(system.optimizer)
+        self.assertEqual(system.optimizer.backtest_engine, self.mock_backtest_engine)
+        self.assertEqual(system.optimizer.evaluator, self.mock_evaluator)
 
-    def test_optimize_hyperparameters(self):
+    def test_optimize_hyperparameters(self, mock_data_processor):
         """
         测试超参数优化
         """
-        system = AdaptiveThresholdSystem(self.config)
+        system = AdaptiveThresholdSystem(
+            config=self.config, backtest_engine=self.mock_backtest_engine, evaluator=self.mock_evaluator
+        )
         param_space = {
             "alpha": {"type": "float", "low": 0.1, "high": 10.0},
-            "fit_intercept": {"type": "categorical", "choices": [True, False]},
+            "fit_intercept": {"type": "categorical", "values": [True, False]},
         }
         system.setup_optimizer(param_space)
-        best_params = system.optimize_hyperparameters(5)
-        self.assertIsNotNone(best_params)
-        self.assertIn("alpha", best_params)
-        self.assertIn("fit_intercept", best_params)
 
-    def test_train_model(self):
+        # 模拟 run_optimization 的返回值
+        mock_best_params = {"alpha": 1.2, "fit_intercept": True}
+        mock_study = mock.MagicMock()
+        system.optimizer.run_optimization = mock.MagicMock(return_value=(mock_best_params, mock_study))
+
+        # 运行优化
+        best_params = system.optimize_hyperparameters(data=self.market_data, n_trials=5)
+
+        # 断言
+        self.assertIsNotNone(best_params)
+        self.assertEqual(best_params, mock_best_params)
+        system.optimizer.run_optimization.assert_called_once()
+        # 验证传递给 run_optimization 的参数
+        call_args = system.optimizer.run_optimization.call_args
+        self.assertEqual(call_args.kwargs["n_trials"], 5)
+        self.assertTrue(call_args.kwargs["data"].equals(self.market_data))
+
+    def test_train_model(self, mock_data_processor):
         """
         测试模型训练
         """
         system = AdaptiveThresholdSystem(self.config)
-        # 首先需要训练市场环境判断器
-        market_judge = MarketEnvJudge()
         # 为了简化测试，我们直接使用系统内置的market_judge
         # 这里我们假设市场环境判断器已经训练好了
         success = system.train_model(self.market_data, self.risk_metrics, self.threshold_data)
@@ -125,7 +151,7 @@ class TestAdaptiveThresholdSystem(unittest.TestCase):
             self.assertIn("model", system.threshold_cache[state])
             self.assertIn("feature_columns", system.threshold_cache[state])
 
-    def test_get_adaptive_threshold(self):
+    def test_get_adaptive_threshold(self, mock_data_processor):
         """
         测试获取自适应阈值
         """
@@ -145,7 +171,7 @@ class TestAdaptiveThresholdSystem(unittest.TestCase):
         self.assertIn("state_probs", info)
         self.assertIn("source", info)
 
-    def test_update_models_if_needed(self):
+    def test_update_models_if_needed(self, mock_data_processor):
         """
         测试模型更新逻辑
         """

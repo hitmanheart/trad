@@ -1,0 +1,17 @@
+{
+    "study_name": "mock_hpo_study",
+    "direction": "maximize",
+    "metric": "reward_score",
+    "param_space": {
+        "fast_ma": [
+            "int",
+            5,
+            20
+        ],
+        "slow_ma": [
+            "int",
+            25,
+            50
+        ]
+    }
+}

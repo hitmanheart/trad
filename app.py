@@ -9,11 +9,15 @@ import os
 import sys
 
 # 添加项目根目录到Python路径
+# HACK: This is to make sure that the project root is in the path
+# so that we can import from the project modules.
+# This should be done before any project-specific imports.
 project_root = os.path.abspath(os.path.dirname(__file__))
 if project_root not in sys.path:
-    sys.path.append(project_root)
+    sys.path.insert(0, project_root)
 
-from utils.log_config import get_logger
+from utils.log_config import get_logger  # noqa: E402
+from utils.random_utils import set_global_seed
 
 logger = get_logger("App")
 
@@ -26,8 +30,15 @@ def start_web_interface():
         import sys
 
         # 使用当前Python环境启动Streamlit
-        cmd = [sys.executable, "-m", "streamlit", "run", "dashboard.py",
-               "--server.port=8501", "--server.address=0.0.0.0"]
+        cmd = [
+            sys.executable,
+            "-m",
+            "streamlit",
+            "run",
+            "dashboard.py",
+            "--server.port=8501",
+            "--server.address=0.0.0.0",
+        ]
 
         logger.info(f"执行命令: {' '.join(cmd)}")
         result = subprocess.run(cmd, cwd=project_root)
@@ -40,56 +51,43 @@ def start_web_interface():
 
 def start_cli_mode(args):
     """启动CLI模式"""
-    logger.info("启动CLI模式...")
+    from core.session_manager import session_manager
+    from quant_cli import main as quant_cli_main
+
+    # 创建一个新的交易会话
+    session = session_manager.create_session(mode=args.mode, cli_args=vars(args))
+    logger.info(f"启动CLI模式，会话ID: {session.session_id}")
+    success = False  # 默认为失败
     try:
-        # 导入并使用main.py的功能
-        from quant_cli import QuantSystem, load_service_config
-        from services.service_health import wait_for_services
+        # 直接调用quant_cli的主函数，并传递参数和会话
+        result = quant_cli_main(args, session)
 
-        # 如果严格要求服务，则先进行服务健康检查
-        if args.require_services:
-            config = load_service_config()
-            mongodb_host = config.get("mongodb", {}).get("host", "localhost")
-            mongodb_port = config.get("mongodb", {}).get("port", 27017)
-            mongodb_database = config.get("mongodb", {}).get("database", "trading_system")
-            mongodb_uri = f"mongodb://{mongodb_host}:{mongodb_port}/{mongodb_database}"
-            redis_host = config.get("redis", {}).get("host", "localhost")
-            redis_port = config.get("redis", {}).get("port", 6379)
-            wait_for_services(mongodb_uri, redis_host, redis_port, strict_mode=True)
-
-        # 初始化量化系统
-        quant_system = QuantSystem()
-
-        # 根据模式运行
-        if args.mode == "backtest":
-            result = quant_system.run_backtest(args.config)
-            if result:
-                logger.info(f"回测完成 - 累计收益率: {result.get('total_return', 0):.2%}")
-            return 0 if result else 1
-
-        elif args.mode == "training":
-            result = quant_system.run_training(args.model_type)
-            return 0 if result else 1
-
-        elif args.mode == "auto":
-            result = quant_system.run_auto_trading()
-            return 0 if result.get("status") == "success" else 1
-
-        elif args.mode == "all":
-            result = quant_system.run_backtest_and_training(args.config)
-            return 0 if result else 1
-
+        # 根据返回结果判断成功状态
+        if result is not None:
+            if args.mode == "auto":
+                success = result.get("status") == "success"
+            else:
+                success = True  # 对于 backtest/training，有结果就视为成功
         else:
-            logger.error(f"未知的运行模式: {args.mode}")
-            return 1
+            success = False
+
+        return 0 if success else 1
 
     except Exception as e:
         logger.error(f"CLI模式运行失败: {e}")
+        session.add_log(f"Error: {e}")
+        success = False
         return 1
+    finally:
+        session.complete(success=success)
+        logger.info(f"CLI会话 {session.session_id} 已结束，状态: {session.status}")
 
 
 def main():
     """主入口函数"""
+    # 在所有操作之前设置全局随机种子
+    set_global_seed()
+
     parser = argparse.ArgumentParser(
         description="AI智能炒股系统 - 统一入口点",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -102,7 +100,7 @@ def main():
   %(prog)s --cli --mode training    # 运行模型训练
   %(prog)s --cli --mode auto        # 运行自动交易
   %(prog)s --cli --mode all         # 运行回测+训练
-        """
+        """,
     )
 
     # 主要模式选择
@@ -117,20 +115,20 @@ def main():
         type=str,
         default="backtest",
         choices=["backtest", "training", "auto", "all"],
-        help="CLI运行模式: backtest(回测), training(训练), auto(自动交易), all(回测+训练)"
+        help="CLI运行模式: backtest(回测), training(训练), auto(自动交易), all(回测+训练)",
     )
     cli_group.add_argument("--config", type=str, help="回测配置名称")
+    cli_group.add_argument("--start_date", type=str, help="回测开始日期 (YYYY-MM-DD)")
+    cli_group.add_argument("--end_date", type=str, help="回测结束日期 (YYYY-MM-DD)")
     cli_group.add_argument(
         "--model-type",
         type=str,
         default="all",
         choices=["all", "stable", "trend", "opportunistic", "market"],
-        help="训练模型类型"
+        help="训练模型类型",
     )
     cli_group.add_argument(
-        "--require-services",
-        action="store_true",
-        help="严格模式：启动前强制检查 MongoDB/Redis 服务健康"
+        "--require-services", action="store_true", help="严格模式：启动前强制检查 MongoDB/Redis 服务健康"
     )
 
     args = parser.parse_args()

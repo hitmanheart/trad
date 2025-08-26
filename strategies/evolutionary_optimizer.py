@@ -1,8 +1,16 @@
+import json
+import random
+import time
+from datetime import datetime
+
 from copy import deepcopy
-from typing import Callable, Dict, List
+from typing import Callable, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
+
+from utils.log_config import get_logger
+from core.governance.version_control import get_git_commit_hash
 
 # 替换sklearn.metrics.sharpe_ratio的导入
 # 在scikit-learn 1.0+版本中，sharpe_ratio已不是直接导出的函数
@@ -19,15 +27,11 @@ def sharpe_ratio(returns, risk_free_rate=0.0, periods=252):
     return np.sqrt(periods) * excess_returns.mean() / excess_returns.std()
 
 
-# 导入其他必要的模块
-
-import random
-import time
-
 # 兼容降级：stable_baselines3 可能未安装，提供 evaluate_policy 的回退实现
 try:
     # 优先使用 SB3 的官方评估函数
     from stable_baselines3.common.evaluation import evaluate_policy as _sb3_evaluate_policy  # type: ignore
+
     _SB3_AVAILABLE = True
 except Exception:
     _SB3_AVAILABLE = False
@@ -88,8 +92,8 @@ def evaluate_policy(model, env, n_eval_episodes: int = 5):
     std = float(np.std(totals)) if totals else 0.0
     return mean, std
 
-# 配置日志
-from utils.log_config import get_logger
+
+
 
 # 统一日志
 logger = get_logger(__name__)
@@ -171,16 +175,17 @@ class ParameterOptimizer:
     参数优化器类，支持多种优化算法，包括改进型遗传算法
     """
 
-    def __init__(self, env_creator, strategy_creator, param_space: Dict):
+    def __init__(self, env_creator, strategy_creator, param_space: Dict, n_jobs: int = 1):
         self.env_creator = env_creator  # 环境创建函数
         self.strategy_creator = strategy_creator  # 策略创建函数
         self.param_space = param_space  # 参数空间
+        self.n_jobs = n_jobs
         self.best_params = None
         self.best_score = -np.inf
         self.no_improvement_count = 0  # 用于早期停止
         self.max_no_improvement = 10  # 最大无改进代数
 
-    def genetic_algorithm(
+    def run_optimization(
         self,
         generations: int = 50,
         population_size: int = 20,
@@ -188,7 +193,7 @@ class ParameterOptimizer:
         elitism_rate: float = 0.2,
         selection_method: str = "tournament",
         tournament_size: int = 3,
-        parallel_evaluation: bool = True,
+        evaluate_individual_func: Optional[Callable[[Dict], float]] = None,
     ):
         """
         改进型遗传算法优化参数
@@ -198,9 +203,12 @@ class ParameterOptimizer:
         :param elitism_rate: 精英保留比例
         :param selection_method: 选择方法: 'tournament' 或 'rank'
         :param tournament_size: 锦标赛规模
-        :param parallel_evaluation: 是否并行评估种群
+        :param evaluate_individual_func: (可选) 外部评估函数
         :return: 最优参数
         """
+        # 确定评估函数
+        evaluate_func = evaluate_individual_func or self._evaluate_individual
+
         # 初始化种群
         population = self._initialize_population(population_size)
         elitism_count = max(1, int(population_size * elitism_rate))  # 精英个体数量
@@ -210,7 +218,7 @@ class ParameterOptimizer:
             current_mutation_rate = self._adjust_mutation_rate(initial_mutation_rate, generation, generations)
 
             # 评估种群
-            scores = self._evaluate_population(population, parallel=parallel_evaluation)
+            scores = self._evaluate_population(population, evaluate_func)
 
             # 保存精英个体
             sorted_indices = np.argsort(scores)[::-1]
@@ -218,7 +226,7 @@ class ParameterOptimizer:
 
             # 精英个体也进行轻微变异，增加多样性
             for i in range(len(elites)):
-                if random.random() < 0.3:  # 30%的概率对精英进行轻微变异
+                if random.random() < 0.3:  # 30%的概率对精英进行轻微变异  # noqa: S311
                     elites[i] = self._mutate_individual(elites[i], current_mutation_rate * 0.5)  # 变异率减半
 
             # 选择父母
@@ -278,7 +286,7 @@ class ParameterOptimizer:
             params = {}
             for name, (low, high) in self.param_space.items():
                 if isinstance(low, int) and isinstance(high, int):
-                    params[name] = random.randint(low, high)
+                    params[name] = random.randint(low, high)  # noqa: S311
                 else:
                     # 采用正态分布采样，增加中间值的概率
                     mean = (low + high) / 2
@@ -289,18 +297,48 @@ class ParameterOptimizer:
             population.append(params)
         return population
 
-    def _evaluate_population(self, population: List[Dict], parallel: bool = True) -> List[float]:
+    def _evaluate_population(self, population: List[Dict], evaluate_func: Callable[[Dict], float]) -> List[float]:
         """
-        评估种群中每个个体的适应度，支持并行评估
-        """
-        if parallel and len(population) > 1:
-            from concurrent.futures import ThreadPoolExecutor
+        评估整个种群的适应度。
 
-            with ThreadPoolExecutor(max_workers=min(10, len(population))) as executor:
-                scores = list(executor.map(self._evaluate_individual, population))
+        Args:
+            population (List[Dict]): 种群列表。
+            evaluate_func (Callable[[Dict], float]): 用于评估单个个体的函数。
+
+        Returns:
+            List[float]: 种群中每个个体的适应度分数列表。
+        """
+        results = []
+        if self.n_jobs > 1:
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+            with ThreadPoolExecutor(max_workers=self.n_jobs) as executor:
+                # 提交所有评估任务
+                future_to_individual = {executor.submit(evaluate_func, ind): ind for ind in population}
+                
+                # 创建一个映射，以便按原始顺序返回结果
+                individual_to_fitness = {}
+
+                for future in as_completed(future_to_individual):
+                    individual = future_to_individual[future]
+                    try:
+                        fitness = future.result()
+                        individual_to_fitness[str(individual)] = fitness
+                    except Exception as e:
+                        logger.error(f"Error evaluating individual {individual}: {e}", exc_info=True)
+                        individual_to_fitness[str(individual)] = -float('inf')
+                
+                # 按原始种群顺序组装结果
+                for ind in population:
+                    results.append(individual_to_fitness.get(str(ind), -float('inf')))
         else:
-            scores = [self._evaluate_individual(params) for params in population]
-        return scores
+            # 单线程执行
+            for individual in population:
+                try:
+                    results.append(evaluate_func(individual))
+                except Exception as e:
+                    logger.error(f"Error evaluating individual {individual}: {e}", exc_info=True)
+                    results.append(-float('inf'))
+        return results
 
     def _evaluate_individual(self, params: Dict) -> float:
         """
@@ -383,8 +421,8 @@ class ParameterOptimizer:
         均匀交叉操作
         """
         child = {}
-        for name in self.param_space.keys():
-            if random.random() < 0.5:
+        for name in self.param_space:
+            if random.random() < 0.5:  # noqa: S311
                 child[name] = parent1[name]
             else:
                 child[name] = parent2[name]
@@ -395,8 +433,8 @@ class ParameterOptimizer:
         对个体进行变异操作
         """
         mutated = deepcopy(individual)
-        for name in self.param_space.keys():
-            if random.random() < mutation_rate:
+        for name in self.param_space:
+            if random.random() < mutation_rate:  # noqa: S311
                 low, high = self.param_space[name]
                 current_value = mutated[name]
                 # 自适应变异步长
@@ -407,7 +445,7 @@ class ParameterOptimizer:
                 new_value = current_value + mutation
                 # 确保在范围内
                 if isinstance(low, int) and isinstance(high, int):
-                    new_value = int(round(new_value))
+                    new_value = round(new_value)
                 new_value = max(low, min(high, new_value))
                 mutated[name] = new_value
         return mutated
@@ -427,7 +465,7 @@ class ParameterOptimizer:
         constrained = deepcopy(individual)
         for name, (low, high) in self.param_space.items():
             if isinstance(low, int) and isinstance(high, int):
-                constrained[name] = int(round(constrained[name]))
+                constrained[name] = round(constrained[name])
             constrained[name] = max(low, min(high, constrained[name]))
         return constrained
 
@@ -436,6 +474,32 @@ class ParameterOptimizer:
         检查是否需要早期停止
         """
         return self.no_improvement_count >= self.max_no_improvement
+
+    def _save_best_params(self, file_path: str):
+        """
+        保存最佳参数和版本信息到文件
+        """
+        if self.best_params is None:
+            return
+
+        commit_hash = get_git_commit_hash()
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        data_to_save = {
+            "best_params": self.best_params,
+            "metadata": {
+                "saved_at": timestamp,
+                "git_commit_hash": commit_hash,
+                "best_score": self.best_score,
+            },
+        }
+
+        try:
+            with open(file_path, "w") as f:
+                json.dump(data_to_save, f, indent=4)
+            logger.info(f"Best parameters saved to {file_path}")
+        except Exception as e:
+            logger.error(f"Error saving best parameters to {file_path}: {e}")
 
 
 class AIEvolutionaryFramework:
@@ -528,8 +592,9 @@ class AIEvolutionaryFramework:
         # 更新策略参数
         self.strategies[strategy_name].update_parameters(best_params)
 
-        # 保存优化后的策略
-        self.strategies[strategy_name].save_model(f"{strategy_name}_best_model")
+        # 保存优化后的最佳参数
+        param_file = f"{strategy_name}_best_params.json"
+        self.optimizers[strategy_name]._save_best_params(param_file)
 
         end_time = time.time()
         logger.info(f"Evolution completed for {strategy_name} in {end_time - start_time:.2f} seconds")

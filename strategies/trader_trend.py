@@ -1,4 +1,7 @@
 from typing import Dict, Tuple
+from datetime import datetime
+import json
+import os
 
 import numpy as np
 import pandas as pd
@@ -10,6 +13,7 @@ from stable_baselines3.common.evaluation import evaluate_policy
 
 from data.data_loader import DataLoader
 from utils.log_config import get_logger
+from core.governance.version_control import get_git_commit_hash
 
 # 统一日志
 logger = get_logger(__name__)
@@ -441,28 +445,64 @@ class TrendTrader:
     def save_model(self, path: str) -> None:
         """Save the best model"""
         if self.best_model is not None:
-            self.best_model.save(path)
-            logger.info(f"Model saved to: {path}")
+            model_path = f"{path}.zip"
+            self.best_model.save(model_path)
+            logger.info(f"Model saved to: {model_path}")
+
+            # 保存元数据
+            metadata = {
+                "saved_at": datetime.now().isoformat(),
+                "git_commit_hash": get_git_commit_hash(),
+                "model_class": self.best_model.__class__.__name__,
+                "config": self.config,
+            }
+            meta_path = f"{path}_meta.json"
+            with open(meta_path, "w") as f:
+                json.dump(metadata, f, indent=4)
+            logger.info(f"Model metadata saved to: {meta_path}")
         else:
             logger.warning("No model available to save")
 
     def load_model(self, path: str) -> None:
         """Load a saved model"""
+        model_path = f"{path}.zip"
+        meta_path = f"{path}_meta.json"
+
+        if not os.path.exists(model_path):
+            logger.error(f"Model file not found at: {model_path}")
+            return
+
+        model_class_name = "ConvLSTMPPO"  # Default
+        if os.path.exists(meta_path):
+            with open(meta_path, "r") as f:
+                metadata = json.load(f)
+            logger.info(f"Loaded model metadata from: {meta_path}")
+
+            # Version check
+            saved_commit_hash = metadata.get("git_commit_hash")
+            current_commit_hash = get_git_commit_hash()
+            if saved_commit_hash and saved_commit_hash != current_commit_hash:
+                logger.warning(
+                    f"Git commit hash mismatch! Model was saved with {saved_commit_hash}, but current is {current_commit_hash}."
+                )
+
+            model_class_name = metadata.get("model_class", "ConvLSTMPPO")
+        else:
+            logger.warning(f"Metadata file not found at: {meta_path}. Assuming ConvLSTMPPO model.")
+
         try:
-            # Try loading as ConvLSTM-PPO
-            self.models["conv_lstm_ppo"] = ConvLSTMPPO.load(path)
-            self.best_model = self.models["conv_lstm_ppo"]
-            logger.info(f"Loaded ConvLSTM-PPO model: {path}")
-            self.is_trained = True
-        except:
-            try:
-                # Try loading as SAC
-                self.models["sac"] = SAC.load(path)
+            if model_class_name == "SAC":
+                self.models["sac"] = SAC.load(model_path)
                 self.best_model = self.models["sac"]
-                logger.info(f"Loaded SAC model: {path}")
-                self.is_trained = True
-            except:
-                logger.error(f"Failed to load model: {path}")
+                logger.info(f"Loaded SAC model from: {model_path}")
+            else:  # Default to ConvLSTMPPO
+                self.models["conv_lstm_ppo"] = ConvLSTMPPO.load(model_path)
+                self.best_model = self.models["conv_lstm_ppo"]
+                logger.info(f"Loaded ConvLSTMPPO model from: {model_path}")
+
+            self.is_trained = True
+        except Exception as e:
+            logger.error(f"Error loading model from {model_path}: {e}")
 
 
 if __name__ == "__main__":

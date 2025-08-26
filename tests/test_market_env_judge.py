@@ -3,6 +3,8 @@ import shutil
 import sys
 import unittest
 
+from contextlib import suppress
+
 import numpy as np
 import pandas as pd
 
@@ -11,15 +13,11 @@ project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if project_root not in sys.path:
     sys.path.append(project_root)
 
-# 导入MarketEnvJudge
-from strategies.market_env_judge import MarketEnvJudge
+from strategies.market_env_judge import MarketEnvJudge  # noqa: E402
 
 
 class TestMarketEnvJudge(unittest.TestCase):
     def setUp(self):
-        # 设置随机种子，保证测试可重复性
-        np.random.seed(42)
-
         # 创建足够的测试数据以支持Transformer训练
         # 扩展日期范围确保有足够的数据点
         self.dates = pd.date_range(start="2022-01-01", end="2023-12-31", freq="B")
@@ -99,7 +97,7 @@ class TestMarketEnvJudge(unittest.TestCase):
             "decoder_layers": 1,
             "d_model": 16,
             "nhead": 2,
-            "dim_feedforward": 32
+            "dim_feedforward": 32,
         }
         self.judge = MarketEnvJudge(config=test_config)
 
@@ -375,32 +373,24 @@ class TestMarketEnvJudge(unittest.TestCase):
     def test_pipeline_ready_on_training_failure(self):
         # 构造异常数据，模拟训练失败（例如提供空DataFrame）
         empty_df = pd.DataFrame()
-        try:
+        with suppress(Exception):
             self.judge.train(empty_df, empty_df, empty_df)
-        except Exception:
-            pass  # 训练失败是预期的；我们关心 pipeline_ready 行为
 
         # 即便训练失败，也应有日频 pipeline_ready 标志（由异常分支设置）
         self.assertTrue(hasattr(self.judge, "is_daily_pipeline_ready"))
         # 由于数据为空，可能不会设置为 True，这里只验证属性存在，不强制 True
 
         # 15分钟同理：调用训练并验证属性存在
-        try:
+        with suppress(Exception):
             self.judge.train_15min_model(empty_df)
-        except Exception:
-            pass
         self.assertTrue(hasattr(self.judge, "is_fifteen_min_pipeline_ready"))
 
     def tearDown(self):
         # 清理测试生成的文件
-        if os.path.exists(self.model_path):
-            try:
+        with suppress(Exception):
+            if os.path.exists(self.model_path):
                 shutil.rmtree(self.model_path)
                 print(f"Successfully removed model directory: {self.model_path}")
-            except PermissionError as e:
-                print(f"Permission error when removing model directory: {e}")
-            except Exception as e:
-                print(f"Error when removing model directory: {e}")
 
 
 # 运行测试

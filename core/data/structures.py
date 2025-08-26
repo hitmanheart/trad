@@ -1,0 +1,207 @@
+import pandas as pd
+from datetime import datetime
+from enum import Enum
+from typing import Dict, List, Any, Iterator, Tuple, Optional
+from dataclasses import dataclass, field
+
+@dataclass
+class Position:
+    """
+    代表一个持仓。
+    """
+    asset_id: str
+    quantity: float
+
+class MarketData:
+    """
+    封装和提供回测所需的市场数据。
+    """
+    def __init__(self, data: pd.DataFrame, price_field: str = 'close'):
+        if not isinstance(data.index, pd.DatetimeIndex):
+            raise ValueError("数据索引必须是 pd.DatetimeIndex 类型。")
+        self.data = data
+        self.price_field = price_field
+        self.assets = data.columns.get_level_values(0).unique().tolist()
+
+    @property
+    def start_date(self) -> datetime:
+        return self.data.index.min()
+
+    @property
+    def end_date(self) -> datetime:
+        return self.data.index.max()
+
+    def iter_dates(self) -> Iterator[Tuple[datetime, Dict[str, Dict[str, Any]]]]:
+        """
+        按日期迭代市场数据，生成每个时间点的市场快照。
+        """
+        for date in self.data.index:
+            # unstack(level=0) 将第一级列索引（资产ID）变成新DataFrame的列
+            # .T 转置后，资产ID成为行索引
+            # to_dict('index') 将其转换为期望的 {asset_id: {field: value}} 格式
+            snapshot = self.data.loc[date].unstack(level=0).T.to_dict('index')
+            yield date, snapshot
+
+class Portfolio:
+    """
+    管理投资组合的状态，包括现金、持仓和历史价值。
+    """
+    def __init__(self, initial_capital: float, start_date: datetime):
+        self.initial_capital = initial_capital
+        self.start_date = start_date
+        self.cash = initial_capital
+        self.positions: Dict[str, float] = {}
+        self.holdings_value = 0.0
+        self.total_value = initial_capital
+        self.decision_value = initial_capital  # 新增：用于交易决策的基准价值
+        self.history = []
+
+    def update_market_value(self, market_data: Dict[str, Any], price_field: str = 'close', from_snapshot: bool = True):
+        """
+        根据最新的市场价格更新持仓市值。
+
+        Args:
+            market_data: 市场数据，可以是以下两种格式之一：
+                1. 市场快照格式 (from_snapshot=True): Dict[str, Dict[str, Any]]
+                   例如：{'STOCK_A': {'close': 10.0, 'open': 9.5}, 'STOCK_B': {'close': 20.0}}
+                2. 价格字典格式 (from_snapshot=False): Dict[str, float]
+                   例如：{'STOCK_A': 10.0, 'STOCK_B': 20.0}
+            price_field: 当使用市场快照格式时，用于获取价格的字段名
+            from_snapshot: 是否从市场快照格式更新价值
+        """
+        self.holdings_value = 0.0
+        for asset_id, quantity in self.positions.items():
+            if asset_id not in market_data:
+                continue
+            
+            if from_snapshot:
+                # 从市场快照格式获取价格
+                if price_field in market_data[asset_id]:
+                    price = market_data[asset_id][price_field]
+                    if price > 0:  # 确保价格有效
+                        self.holdings_value += quantity * price
+            else:
+                # 直接从价格字典获取价格
+                price = market_data[asset_id]
+                if price > 0:  # 确保价格有效
+                    self.holdings_value += quantity * price
+        
+        self.total_value = self.cash + self.holdings_value
+
+    def update_decision_value(self, market_data: Dict[str, Any], price_field: str = 'close', from_snapshot: bool = True):
+        """
+        根据市场价格更新用于交易决策的基准价值。这个价值将用于计算目标持仓数量。
+
+        Args:
+            market_data: 市场数据，格式同 update_market_value
+            price_field: 当使用市场快照格式时，用于获取价格的字段名
+            from_snapshot: 是否从市场快照格式更新价值
+        """
+        holdings_value = 0.0
+        for asset_id, quantity in self.positions.items():
+            if asset_id not in market_data:
+                continue
+            
+            if from_snapshot:
+                if price_field in market_data[asset_id]:
+                    price = market_data[asset_id][price_field]
+                    if price > 0:
+                        holdings_value += quantity * price
+            else:
+                price = market_data[asset_id]
+                if price > 0:
+                    holdings_value += quantity * price
+        
+        self.decision_value = self.cash + holdings_value
+
+    def execute_market_order(self, order, price: float):
+        """
+        执行市价单，更新现金和持仓。
+        注意：这是一个简化实现，未考虑交易成本和滑点。
+        """
+        asset_id = order.asset_id
+        quantity = order.quantity
+        
+        if order.side == 'BUY':
+            cost = quantity * price
+            if self.cash >= cost:
+                self.cash -= cost
+                self.positions[asset_id] = self.positions.get(asset_id, 0) + quantity
+            else:
+                # 资金不足，可以记录一个失败的交易或抛出异常
+                pass
+        elif order.side == 'SELL':
+            if self.positions.get(asset_id, 0) >= quantity:
+                revenue = quantity * price
+                self.cash += revenue
+                self.positions[asset_id] -= quantity
+                if self.positions[asset_id] == 0:
+                    del self.positions[asset_id]
+            else:
+                # 持仓不足
+                pass
+
+    def record_daily_state(self, date: datetime):
+        """
+        记录当天的投资组合状态。
+        """
+        record = {
+            'date': date,
+            'total_value': self.total_value,
+            'cash': self.cash,
+            'holdings_value': self.holdings_value,
+            'positions': self.positions.copy()
+        }
+        self.history.append(record)
+
+    def get_history(self) -> pd.DataFrame:
+        """
+        以DataFrame格式返回投资组合的历史记录。
+        """
+        return pd.DataFrame(self.history).set_index('date')
+
+
+class OrderSide(Enum):
+    """订单方向"""
+    BUY = "BUY"  # 买入
+    SELL = "SELL" # 卖出
+
+class OrderType(Enum):
+    """订单类型"""
+    MARKET = "MARKET"  # 市价单
+    LIMIT = "LIMIT"    # 限价单
+
+class OrderStatus(Enum):
+    """订单状态"""
+    PENDING_SUBMIT = "PENDING_SUBMIT" # 待提交
+    SUBMITTED = "SUBMITTED"          # 已提交
+    PARTIALLY_FILLED = "PARTIALLY_FILLED" # 部分成交
+    FILLED = "FILLED"                # 完全成交
+    CANCELLED = "CANCELLED"          # 已取消
+    FAILED = "FAILED"                # 失败
+
+@dataclass
+class Signal:
+    """
+    交易信号，由策略生成，表达对某个标的的目标持仓比例。
+    """
+    symbol: str
+    target_position: float # 目标持仓比例（占总资产的百分比）
+    signal_source: str   # 信号来源（策略名）
+    timestamp: datetime = field(default_factory=datetime.now)
+
+import uuid
+
+@dataclass
+class OrderRequest:
+    """
+    订单请求，由SignalConverter生成，用于向执行端发起交易。
+    """
+    asset_id: str
+    quantity: int
+    side: OrderSide
+    order_type: OrderType = OrderType.MARKET
+    limit_price: Optional[float] = None # 对于市价单，此项可为None
+    order_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    tags: Optional[Dict[str, Any]] = None
+    timestamp: datetime = field(default_factory=datetime.now)

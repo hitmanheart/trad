@@ -93,7 +93,7 @@ class TestPlanner(unittest.TestCase):
         self.assertGreater(len(trading_plan), 0)
 
         # 检查每个订单是否包含必要的字段
-        for symbol, order in trading_plan.items():
+        for _symbol, order in trading_plan.items():
             self.assertIn("signal_type", order)
             self.assertIn("quantity", order)
             self.assertIn("price", order)
@@ -120,7 +120,7 @@ class TestPlanner(unittest.TestCase):
         self.assertEqual(len(orders), len(self.signals))
 
         # 检查每个订单是否包含必要的字段
-        for symbol, order in orders.items():
+        for _symbol, order in orders.items():
             self.assertIn("signal_type", order)
             self.assertIn("quantity", order)
             self.assertIn("price", order)
@@ -161,7 +161,7 @@ class TestPlanner(unittest.TestCase):
         batched_orders = self.planner._optimize_execution_batches(orders, self.market_data)
 
         # 检查批次分配是否合理
-        for symbol, order in batched_orders.items():
+        for _symbol, order in batched_orders.items():
             self.assertIn("batch", order)
             self.assertGreaterEqual(order["batch"], 1)
             self.assertLessEqual(order["batch"], self.planner.execution_batches)

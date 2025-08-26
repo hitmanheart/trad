@@ -1,5 +1,7 @@
+from typing import Any, Dict
+
 import pandas as pd
-from typing import Dict, Any
+
 
 class MissingValueHandler:
     """
@@ -29,7 +31,7 @@ class MissingValueHandler:
         :return: A tuple containing the DataFrame with missing values handled and a dictionary with missing value counts.
         """
         df_clean = df.copy()
-        strategy = self.config.get('strategy', 'mean')
+        strategy = self.config.get("strategy", "mean")
         missing_info = {}
 
         for col in df_clean.columns:
@@ -37,25 +39,25 @@ class MissingValueHandler:
                 missing_count = df_clean[col].isnull().sum()
                 missing_info[col] = int(missing_count)
 
-                if strategy == 'mean':
+                if strategy == "mean":
                     if pd.api.types.is_numeric_dtype(df_clean[col]):
                         fill_value = df_clean[col].mean()
                         df_clean[col].fillna(fill_value, inplace=True)
-                elif strategy == 'median':
+                elif strategy == "median":
                     if pd.api.types.is_numeric_dtype(df_clean[col]):
                         fill_value = df_clean[col].median()
                         df_clean[col].fillna(fill_value, inplace=True)
-                elif strategy == 'mode':
+                elif strategy == "mode":
                     if not df_clean[col].mode().empty:
                         fill_value = df_clean[col].mode().iloc[0]
                         df_clean[col].fillna(fill_value, inplace=True)
-                elif strategy == 'fill_forward':
-                    df_clean[col].fillna(method='ffill', inplace=True)
+                elif strategy == "fill_forward":
+                    df_clean[col].fillna(method="ffill", inplace=True)
                     # 如果第一个值是 NaN，使用后向填充
                     if df_clean[col].isnull().any():
-                        df_clean[col].fillna(method='bfill', inplace=True)
-                elif strategy == 'constant':
-                    fill_value = self.config.get('value', 0)
+                        df_clean[col].fillna(method="bfill", inplace=True)
+                elif strategy == "constant":
+                    fill_value = self.config.get("value", 0)
                     df_clean[col].fillna(fill_value, inplace=True)
 
         return df_clean, missing_info
