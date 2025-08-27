@@ -74,6 +74,23 @@ docker compose up -d
 11. **分钟级数据支持**：支持30min等频率的指数分钟级数据加载，含数据源优先级机制
 12. **动态风险参数调整**：基于强化学习的风险参数优化与协同机制
 
+## 自优化循环
+本系统包含一个自优化循环，可以根据历史审计日志自动分析交易表现，并动态调整策略参数。
+
+### 运行方式
+通过以下命令在 Docker 容器内执行自优化脚本：
+
+```bash
+# 运行自优化流程
+docker compose exec app python scripts/run_optimization.py
+```
+
+该脚本会：
+1.  **分析反馈**：读取 `logs/audit` 目录下的审计日志，分析再平衡等操作的性能。
+2.  **调整参数**：根据分析结果（如“过度反应”或“反应不足”），动态修改 `config/adjustment_rules.json` 中的策略参数。
+3.  **持久化规则**：将更新后的规则保存回文件，供后续交易决策使用。
+
+
 
 # 项目待办项
 
@@ -83,13 +100,13 @@ docker compose up -d
 
 0.1 自动化交易会话机制 ✅
 
-**工作项：**
-1）✅ **会话ID生成**: 设计并实现一个全局唯一的ID生成机制（如 `trace_id` 或 `run_id`），用于标识每一次独立的自动化运行
-2）✅ **会话上下文**: 定义会话上下文（`TradingSession`），包含会话ID、启动时间、触发类型（定时/手动）、决策频率（日频/15分钟）等关键信息
-3）✅ **上下文传递**: 将会话上下文注入到整个决策链路中，从数据加载、信号生成、风险控制到最终的执行记录，确保所有环节的日志和数据都能通过会话ID关联
-4）🚧 **状态管理**: [可选，二期实现] 基于会话实现简单的状态管理，记录关键步骤的成功/失败状态，为后续的断点续传或失败重试提供基础（已通过日志记录初步实现）
+工作项：
+1）✅ 会话ID生成: 设计并实现一个全局唯一的ID生成机制（如 `trace_id` 或 `run_id`），用于标识每一次独立的自动化运行
+2）✅ 会话上下文: 定义会话上下文（`TradingSession`），包含会话ID、启动时间、触发类型（定时/手动）、决策频率（日频/15分钟）等关键信息
+3）✅ 上下文传递: 将会话上下文注入到整个决策链路中，从数据加载、信号生成、风险控制到最终的执行记录，确保所有环节的日志和数据都能通过会话ID关联
+4）🚧 状态管理: [可选，二期实现] 基于会话实现简单的状态管理，记录关键步骤的成功/失败状态，为后续的断点续传或失败重试提供基础（已通过日志记录初步实现）
 
-**验收标准：**
+验收标准：
 - ✅ 系统能够为每次自动化运行生成并使用唯一的会话ID
 - ✅ 所有相关的日志（Info/Warning/Error）都必须包含当前会话的ID
 - ✅ 可以通过会话ID，从日志系统中筛选出某次特定运行的完整链路日志
@@ -97,7 +114,7 @@ docker compose up -d
 
 0.2 数据缓存系统完善 ✅
 
-**工作项：**
+工作项：
 1）✅ 完善 data/data_cache.py 核心方法实现（get、put、invalidate、清理策略）
 2）✅ 内存MemoryCache + Redis + MongoDB 三层缓存架构，支持TTL过期时间与容量限制
 3）✅ 缓存键命名规范（MD5散列键），避免冲突
@@ -108,7 +125,7 @@ docker compose up -d
 8）✅ 过期清理逻辑、MongoCache初始化参数、MemoryCache TTL支持已修复
 9）✅ 业务缓存默认策略已修正：prefer="kv"，dual_write="kv_then_legacy"
 
-**验收标准：**
+验收标准：
 - ✅ 基础架构就位，DataSourceManager的KV调用点正常工作，所有缓存测试通过
 
 【存储设计（Memory + Redis + MongoDB 三级架构）】
@@ -159,14 +176,14 @@ ________________________________________
 验收标准：
 配置走 ConfigManager，不允许硬编码；切换环境变量可触发阈值差### L0.5 基础交易员抽象完善 ✅
 
-**工作项：**
-1）✅ **强化决策模板**: 重构 `BaseTrader` 以实现模板方法模式，引入 `_validate_data`, `_core_decision_logic`, `_pre_decision_hooks`, `_post_decision_hooks`, `_update_state`, `_log_metrics` 和 `_handle_error` 等钩子方法
-2）✅ **精细化状态管理**: 为 `BaseTrader` 引入 `TraderStatus` 枚举（`CREATED`, `INITIALIZED`, `RUNNING`, `STOPPED`, `ERROR`），并实现严格的状态转换逻辑
-3）✅ **增强异常处理**: 在 `core/exceptions.py` 中添加具体异常，并在 `BaseTrader` 中集成，以提供更清晰的错误反馈
-4）✅ **实现示例交易员**: 创建 `HookTrader` 作为 `BaseTrader` 的子类，演示如何利用钩子函数实现具体的交易逻辑和数据验证
-5）✅ **完善单元测试**: 为 `BaseTrader` 的状态管理、异常处理以及 `HookTrader` 的功能编写了全面的单元测试
+工作项：
+1）✅ 强化决策模板: 重构 `BaseTrader` 以实现模板方法模式，引入 `_validate_data`, `_core_decision_logic`, `_pre_decision_hooks`, `_post_decision_hooks`, `_update_state`, `_log_metrics` 和 `_handle_error` 等钩子方法
+2）✅ 精细化状态管理: 为 `BaseTrader` 引入 `TraderStatus` 枚举（`CREATED`, `INITIALIZED`, `RUNNING`, `STOPPED`, `ERROR`），并实现严格的状态转换逻辑
+3）✅ 增强异常处理: 在 `core/exceptions.py` 中添加具体异常，并在 `BaseTrader` 中集成，以提供更清晰的错误反馈
+4）✅ 实现示例交易员: 创建 `HookTrader` 作为 `BaseTrader` 的子类，演示如何利用钩子函数实现具体的交易逻辑和数据验证
+5）✅ 完善单元测试: 为 `BaseTrader` 的状态管理、异常处理以及 `HookTrader` 的功能编写了全面的单元测试
 
-**验收标准：**
+验收标准：
 - ✅ 子类在缺实现/异常时不崩溃，返回空决策并有 WARN
 - ✅ 仅含最小必需列的数据能跑通最小回测样例；非单调时间自动修复一次且 WARN
 - ✅ get_metrics() 可读到 fallbacks/errors/last_latency_ms
@@ -177,10 +194,10 @@ ________________________________________
 目标：保证开发/CI/CD 链路环境绝对一致，消除本地与远程的差异，避免低级错误中断。
 
 工作项：
-1）✅ **创建统一开发脚本**: 创建统一开发脚本 `scripts/dev.sh`，在 Docker 容器内执行，集成代码格式化 (`ruff format`)、静态检查 (`ruff check --fix`) 和单元测试 (`pytest`)，作为本地开发和 CI 的唯一入口。
-2）✅ **建立 Ruff 基线并增量改进**: 已生成初始的 Ruff 问题基线 `ruff_baseline.txt`，CI 规则设定为不允许引入新的问题，现有问题则逐步修复。
-3）✅ **统一本地与 CI 的检查环境**: 将 `pre-commit` 的核心检查逻辑整合进 `scripts/dev.sh`，本地和 CI 都通过 Docker 调用此脚本，根除环境不一致的问题。
-4）✅ **务实地引入 Mypy**: 保留 Mypy，但初期仅针对关键接口进行检查，并配置为非阻塞的警告模式。
+1）✅ 创建统一开发脚本: 创建统一开发脚本 `scripts/dev.sh`，在 Docker 容器内执行，集成代码格式化 (`ruff format`)、静态检查 (`ruff check --fix`) 和单元测试 (`pytest`)，作为本地开发和 CI 的唯一入口。
+2）✅ 建立 Ruff 基线并增量改进: 已生成初始的 Ruff 问题基线 `ruff_baseline.txt`，CI 规则设定为不允许引入新的问题，现有问题则逐步修复。
+3）✅ 统一本地与 CI 的检查环境: 将 `pre-commit` 的核心检查逻辑整合进 `scripts/dev.sh`，本地和 CI 都通过 Docker 调用此脚本，根除环境不一致的问题。
+4）✅ 务实地引入 Mypy: 保留 Mypy，但初期仅针对关键接口进行检查，并配置为非阻塞的警告模式。
 
 验收标准：
 - 本地开发与 CI 均通过 `docker compose exec app sh scripts/dev.sh` 执行检查；
@@ -210,7 +227,7 @@ ________________________________________
 ---
 
 1. 主链路 L1（核心 SSOT 模块）
-✅ **1.1 评估统一库 (SSOT-Evaluation)**
+✅ 1.1 评估统一库 (SSOT-Evaluation)
 目标：唯一评估指标与时间序列切分库，消除评估口径不一致。
 工作项：
 - ✅ 收益/风险/交易效率/市场相关性指标统一实现（Sharpe、Sortino、Calmar、Omega、信息比率、Beta、Alpha、最大回撤、CVaR、VaR、Turnover 等）。
@@ -219,7 +236,7 @@ ________________________________________
 - ✅ 动态权重多因子奖励机制（可配置权重）。
 - ✅ Markdown/HTML 报告生成器，嵌图和指标可视化。
 ________________________________________
-✅ **1.2 参数搜索入口 (SSOT-HPO)**
+✅ 1.2 参数搜索入口 (SSOT-HPO)
 目标：统一参数搜索接口，集中管理优化过程。
 工作项：
 - ✅ 基于 Optuna 的主搜索框架，支持 SQLite Study 持久化。
@@ -227,7 +244,7 @@ ________________________________________
 - ✅ RL 超参数统一通过该入口优化。
 - ✅ 集成评估统一库，确保指标一致性。
 ________________________________________
-✅ **1.3 组合/风控口令 (SSOT-Risk)**
+✅ 1.3 组合/风控口令 (SSOT-Risk)
 目标：统一组合与风险控制接口，避免多头指挥。
 工作项：
 - ✅ 风险硬线检查（MDD、VaR/CVaR、单票集中度、波动率目标）。
@@ -235,55 +252,55 @@ ________________________________________
 - ✅ 环境-阈值映射 (ETM)：唯一入口，动态缩放风险阈值（规则/轻量 ML/RL），默认规则模式。
 - ✅ 总量约束：牛市 + 强板块叠加时放宽不超过 1.0 上限。
 ________________________________________
-✅ **1.4 市场环境判断 (MarketEnvJudge)** 【✅ 核心功能已完成】
+✅ 1.4 市场环境判断 (MarketEnvJudge) 【✅ 核心功能已完成】
 目标：基于 ML 的市场环境识别，并为选股与交易员直接提供板块轮动与热点信息。
 
-**核心实现架构**：
-- ✅ **双模型架构**：KMeans + TimeSeriesTransformer组合，提供robust的市场状态识别
-- ✅ **双频率支持**：同时支持日线和15分钟级别的环境判断，满足不同交易节奏需求
-- ✅ **板块分析引擎**：实现板块强弱分析、热点捕捉与衰减机制，生成热点板块及成分股清单
-- ✅ **容错架构**：引入pipeline_ready机制和信号回退策略，确保系统在异常情况下仍能提供可用输出
-- ✅ **策略表现分析**：支持策略表现与市场环境的相关性分析，为策略优化提供数据支撑
-- ✅ **模型版本化**：完整的模型保存/加载和版本化管理机制
-- ✅ **时间边界强化**：防数据泄漏机制确保模型训练的可靠性
+核心实现架构：
+- ✅ 双模型架构：KMeans + TimeSeriesTransformer组合，提供robust的市场状态识别
+- ✅ 双频率支持：同时支持日线和15分钟级别的环境判断，满足不同交易节奏需求
+- ✅ 板块分析引擎：实现板块强弱分析、热点捕捉与衰减机制，生成热点板块及成分股清单
+- ✅ 容错架构：引入pipeline_ready机制和信号回退策略，确保系统在异常情况下仍能提供可用输出
+- ✅ 策略表现分析：支持策略表现与市场环境的相关性分析，为策略优化提供数据支撑
+- ✅ 模型版本化：完整的模型保存/加载和版本化管理机制
+- ✅ 时间边界强化：防数据泄漏机制确保模型训练的可靠性
 
-**技术特色**：
-- 🔧 **管道就绪标志**：is_daily_pipeline_ready / is_fifteen_min_pipeline_ready
-- 🔙 **智能回退策略**：基于RSI、市场广度、Parkinson波动率的保守信号生成
-- 📈 **状态转换矩阵**：动态计算市场状态转换概率
-- 🎛️ **多维度特征**：集成宏观经济、行业数据、概念板块热度等
-- 📊 **推送机制**：向选股官和趋势型交易员推送热点与板块信息，支持15分钟+日频
+技术特色：
+- 🔧 管道就绪标志：is_daily_pipeline_ready / is_fifteen_min_pipeline_ready
+- 🔙 智能回退策略：基于RSI、市场广度、Parkinson波动率的保守信号生成
+- 📈 状态转换矩阵：动态计算市场状态转换概率
+- 🎛️ 多维度特征：集成宏观经济、行业数据、概念板块热度等
+- 📊 推送机制：向选股官和趋势型交易员推送热点与板块信息，支持15分钟+日频
 
-**市场环境状态识别**：
-- ✅ **环境定义**：已定义趋势、震荡、高/低波动率等市场环境状态
-- ✅ **实时识别**：模型能稳定输出当前日期对应的环境状态标签，包含regime_tag、confidence、vol_state
-- ✅ **分环境绩效**：支持SSOT评估系统中的分Regime绩效切片分析
+市场环境状态识别：
+- ✅ 环境定义：已定义趋势、震荡、高/低波动率等市场环境状态
+- ✅ 实时识别：模型能稳定输出当前日期对应的环境状态标签，包含regime_tag、confidence、vol_state
+- ✅ 分环境绩效：支持SSOT评估系统中的分Regime绩效切片分析
 
-**架构升级与优化**：
+架构升级与优化：
 
-**① 容错架构升级**：
-- **管道就绪机制**：引入 is_daily_pipeline_ready 与 is_fifteen_min_pipeline_ready 标志，用于指示“数据清洗与特征管道已就绪、可生成信号”
-- **异常处理强化**：训练失败时仅设置 pipeline_ready=True，不再设置错误的 transformer_trained 状态
-- **信号回退策略**：在 generate_15min_signals 中增加规则回退路径，当 transformer 模型不可用时基于 RSI、市场广度、波动率生成保守信号
+① 容错架构升级：
+- 管道就绪机制：引入 is_daily_pipeline_ready 与 is_fifteen_min_pipeline_ready 标志，用于指示“数据清洗与特征管道已就绪、可生成信号”
+- 异常处理强化：训练失败时仅设置 pipeline_ready=True，不再设置错误的 transformer_trained 状态
+- 信号回退策略：在 generate_15min_signals 中增加规则回退路径，当 transformer 模型不可用时基于 RSI、市场广度、波动率生成保守信号
 
-**② 数据处理优化**：
-- **集中化处理**：将15分钟数据的 ts_code 和 amount 缺省值处理逻辑集中到 data_processor.py，避免策略层重复代码和 pandas SettingWithCopyWarning
-- **分钟级数据支持**：数据源优先级按照 Tushare > AkShare 的顺序委托，支持30min等频率的指数分钟级数据加载
-- **字段标准化**：standard_fields.get_index_data_fields 现包含价格字段 + 成交量/成交额（volume/amount），不再拒绝分钟级指数的量能列
+② 数据处理优化：
+- 集中化处理：将15分钟数据的 ts_code 和 amount 缺省值处理逻辑集中到 data_processor.py，避免策略层重复代码和 pandas SettingWithCopyWarning
+- 分钟级数据支持：数据源优先级按照 Tushare > AkShare 的顺序委托，支持30min等频率的指数分钟级数据加载
+- 字段标准化：standard_fields.get_index_data_fields 现包含价格字段 + 成交量/成交额（volume/amount），不再拒绝分钟级指数的量能列
 
-**③ 质量保证与测试**：
-- **稳定性修复**：修复了analyze_strategy_performance_correlation方法中的缩进错误和重复代码块
-- **数据校验**：确保方法检查必要的列是否存在，并返回有意义的错误信息
-- **单元测试**：新增 tests/test_data_loader.py 中 test_index_minute_30min_priority 与 test_index_minute_akshare_fallback，覆盖 Tushare 优先与 AkShare 回退路径
+③ 质量保证与测试：
+- 稳定性修复：修复了analyze_strategy_performance_correlation方法中的缩进错误和重复代码块
+- 数据校验：确保方法检查必要的列是否存在，并返回有意义的错误信息
+- 单元测试：新增 tests/test_data_loader.py 中 test_index_minute_30min_priority 与 test_index_minute_akshare_fallback，覆盖 Tushare 优先与 AkShare 回退路径
 
-**配置管理**：
-- **配置策略**：config/minute_data_config.json 控制是否启用与默认 frequency（建议 30min），文件缺失时使用内置默认（enabled=false，包含支持频率清单）
-- **兼容性说明**：日线指数数据不要求 volume/amount，现有校验逻辑为“实际字段 ⊆ 期望字段”，因此不受影响
+配置管理：
+- 配置策略：config/minute_data_config.json 控制是否启用与默认 frequency（建议 30min），文件缺失时使用内置默认（enabled=false，包含支持频率清单）
+- 兼容性说明：日线指数数据不要求 volume/amount，现有校验逻辑为“实际字段 ⊆ 期望字段”，因此不受影响
 
-**市场环境组件库 (strategies/market_env_components/)**：
-- **analysis.py** (7.1KB): 概念板块热度分析、趋势预测和市场环境类型概率分布分析模块。支持热度评分计算（涨跌幅+成交量权重）、MACD技术指标趋势判断、市场环境概率分布计算
-- **datasets.py** (1.8KB): 数据集管理工具，为市场环境判断提供数据集创建和管理功能
-- **kmeans_utils.py** (3.2KB): KMeans聚类工具库，为市场状态聚类分析提供支持，包含数据预处理和聚类结果分析功能
+市场环境组件库 (strategies/market_env_components/)：
+- analysis.py (7.1KB): 概念板块热度分析、趋势预测和市场环境类型概率分布分析模块。支持热度评分计算（涨跌幅+成交量权重）、MACD技术指标趋势判断、市场环境概率分布计算
+- datasets.py (1.8KB): 数据集管理工具，为市场环境判断提供数据集创建和管理功能
+- kmeans_utils.py (3.2KB): KMeans聚类工具库，为市场状态聚类分析提供支持，包含数据预处理和聚类结果分析功能
 
 
 已完成的工作：
@@ -326,29 +343,29 @@ ________________________________________
 - RebalancePolicy 和 Planner 已集成到 DoubleLayerArbitrator 类中
 - 交易信号生成流程已更新，包含再平衡检查和交易计划生成
 ________________________________________
-## 2.2 核心交易系统重构 (模拟盘)
-**核心理念**: 从“用回测验证策略”转向“为AI训练和进化打造高保真环境”。回测与模拟交易不再是两个独立的环节，而是统一的、事件驱动的执行核心在不同数据源（历史/实时）下的两种应用模式。这确保了从策略研究、AI训练到模拟交易全流程的逻辑一致性与环境统一性。
+2.2 核心交易系统重构 (模拟盘)
+核心理念: 从“用回测验证策略”转向“为AI训练和进化打造高保真环境”。回测与模拟交易不再是两个独立的环节，而是统一的、事件驱动的执行核心在不同数据源（历史/实时）下的两种应用模式。这确保了从策略研究、AI训练到模拟交易全流程的逻辑一致性与环境统一性。
 
-**目标**: 构建一个以事件驱动为核心、精确模拟市场规则的 `PaperTradingVenue`。它既是高精度回测的执行引擎，也是模拟交易的撮合场所，为AI策略的训练、评估和自进化提供统一、可信的沙盒环境。所有绩效评估，其成本、滑点、成交约束等，均必须以本模块的撮合结果为准绳。
+目标: 构建一个以事件驱动为核心、精确模拟市场规则的 `PaperTradingVenue`。它既是高精度回测的执行引擎，也是模拟交易的撮合场所，为AI策略的训练、评估和自进化提供统一、可信的沙盒环境。所有绩效评估，其成本、滑点、成交约束等，均必须以本模块的撮合结果为准绳。
 
-**架构设计原则**:
-*   **回测 (Backtesting)**: **目标是验证策略有效性**。使用**静态历史数据流**，以最快速度完成对策略的评估。
-*   **模拟执行 (Simulated Execution)**: **目标是验证策略实现与执行逻辑的正确性**。必须采用**事件驱动模式**，模拟真实市场的动态数据流（未来可对接实时行情），精确模拟订单生命周期、交易规则和资金变化。
-*   **统一执行核心**: `PaperTradingVenue` 作为统一的事件驱动执行核心，同时服务于高精度回测和模拟交易。`BacktestEngine` 将被改造，全面采用事件驱动模式，调用 `PaperTradingVenue` 进行撮合。
+架构设计原则:
+*   回测 (Backtesting): 目标是验证策略有效性。使用静态历史数据流，以最快速度完成对策略的评估。
+*   模拟执行 (Simulated Execution): 目标是验证策略实现与执行逻辑的正确性。必须采用事件驱动模式，模拟真实市场的动态数据流（未来可对接实时行情），精确模拟订单生命周期、交易规则和资金变化。
+*   统一执行核心: `PaperTradingVenue` 作为统一的事件驱动执行核心，同时服务于高精度回测和模拟交易。`BacktestEngine` 将被改造，全面采用事件驱动模式，调用 `PaperTradingVenue` 进行撮合。
 
-**AI训练周期理念**:
-*   **长期训练 (3-5年)**: 用于学习市场长期不变的规律（如价值回归、行业轮动），确保策略的稳健性和泛化能力。
-*   **短期训练 (5-20个交易日，每周学习)**: 用于模型快速适应近期的市场风格和波动特征。系统将支持基于短期数据进行每周的模型微调或重新训练。
+AI训练周期理念:
+*   长期训练 (3-5年): 用于学习市场长期不变的规律（如价值回归、行业轮动），确保策略的稳健性和泛化能力。
+*   短期训练 (5-20个交易日，每周学习): 用于模型快速适应近期的市场风格和波动特征。系统将支持基于短期数据进行每周的模型微调或重新训练。
 
 **工作项**:
-1)  **✅ 【2.2.1】定义统一交易接口 (`IExecution`)**:
+1)  [✅ 已完成] 【2.2.1】定义统一交易接口 (`IExecution`):
     *   在 `core/execution/i_execution.py` 中定义统一的交易接口 `IExecution`，支持事件驱动的交互模式，作为模拟盘与未来实盘的统一契约。
     *   接口应包含 `send_order`, `cancel_order`, `get_order_status`, `get_positions`, `get_account_balance` 等核心方法。
     *   **验收标准**: 接口定义清晰，有完整的文档注释。
     *   **【口径声明】**: 本接口是所有交易行为（回测、模拟、实盘）的统一抽象。
     *   **【依赖/产出】**: 消费：订单对象 `Order`；产出：成交回报 `Trade`、持仓快照 `Portfolio`。
 
-2)  **✅ 【2.2.2】重构 `SimulationEngine` 为 `PaperTradingVenue`**:
+2)  [✅ 已完成] 【2.2.2】重构 `SimulationEngine` 为 `PaperTradingVenue`:
     *   在 `core/execution/paper_trading.py` 中创建 `PaperTradingVenue` 类，实现 `IExecution` 接口。
     *   **核心职责**: 精确模拟A股市场的交易规则和订单撮合行为。
     *   **集成A股交易规则**:
@@ -359,7 +376,7 @@ ________________________________________
     *   **【口径声明】**: 规则引擎约束对撮合先验与上线执行口径一致生效。
     *   **【完成判定】**: 单测覆盖 T+1/涨跌停/最小单位；违规下单被拒且写入审计理由。
 
-3)  **✅ 【2.2.3】实现可插拔的成本与滑点模型**:
+3)  [✅ 已完成] 【2.2.3】实现可插拔的成本与滑点模型:
     *   在 `core/execution/fee_model.py` 和 `core/execution/slippage_model.py` 中设计并实现可插拔的成本和滑点模型。
     *   **交易成本**: 实现精确的成本模型，包含手续费（佣金，含最低收费）和印花税（仅卖出时收取）。
     *   **滑点模型**: 实现可配置的滑点模型，支持固定值、百分比或基于交易量和波动率的动态模型。
@@ -367,7 +384,7 @@ ________________________________________
     *   **【口径声明】**: 成本/滑点用于计算成本后收益，作为评估与训练奖励的一部分。
     *   **【完成判定】**: Backtest/Sim 报告使用的成本数据与 ExecLog 对齐；无“零成本/经验值”影子口径。
 
-4)  **✅ 【2.2.4】实现完整的订单生命周期与资金管理**:
+4)  [✅ 已完成] 【2.2.4】实现完整的订单生命周期与资金管理:
     *   在 `PaperTradingVenue` 中模拟订单的完整撮合过程，支持 `submitted`, `filled`, `partially_filled`, `cancelled` 等状态。
     *   精确管理账户资金，包括总资产、持仓市值、冻结金额和可用现金。下单时冻结资金，成交或取消后更新。
     *   **验收标准**: 订单状态流转符合预期，资金和持仓在订单生命周期各阶段计算准确无误。
@@ -380,14 +397,18 @@ ________________________________________
     *   **【口径声明】**: Gate 三态与再平衡降级仅在仲裁链路生效，此处只负责把 `target_position` → 原子订单。
     *   **【完成判定】**: `ExecutionPlan` 经过 Gate/Risk 审核时能看到 PASS/WARN/BLOCK 与 `degrade_policy` 记录。
 
-6)  **✅ 【2.2.6】(升级) 策略自动评估工作流 (Strategy Auto-Evaluation Pipeline)**:
-    *   **核心理念**: 将 `quant_cli.py` 中的 `evaluate` 命令升级为标准化的四阶段自动化评估流水线，实现从策略初筛到参数优化的完整闭环，取代原有的单一回测模式。
+6)  [✅ 已完成] 【2.2.6】(升级) 策略自动评估工作流 (Strategy Auto-Evaluation Pipeline):
+    *   **核心理念**: 将 `quant_cli.py` 中的 `evaluate` 命令升级为标准化的六阶段自动化评估流水线，实现从参数动态调整到策略验证、归因的完整闭环。
     *   **流水线阶段**:
+        *   **阶段零：动态参数自适应调整** - `[✅ 已完成]`
+            *   **目标**: 根据当前市场环境，动态调整策略参数。
+            *   **动作**: 调用 `DynamicParameterAdjuster`。
+            *   **通过标准**: 成功获取调整后的参数。
         *   **阶段一：可行性快筛 (标准事件驱动回测)** - `[✅ 已完成]`
             *   **目标**: 快速淘汰明显无效的策略。
             *   **动作**: 调用标准事件驱动回测 (`run_backtest_event_driven`)。
             *   **通过标准**: 总回报为正。
-        *   **阶段二：稳健性压力测试 (滚动回测)** - `[✅ 已完成]`
+        *   **阶段二：稳健性压力测试 (多场景)** - `[✅ 已完成]`
             *   **目标**: 检验策略在不同市场阶段的一致性。
             *   **动作**: 调用滚动回测 (`run_rolling_backtest`)。
             *   **通过标准**: 滚动回测一致性评分 > 0.6 (可配置)。
@@ -399,167 +420,171 @@ ________________________________________
             *   **目标**: 使用优化后的最佳参数进行最终的样本外验证。
             *   **动作**: 使用最优参数再次调用标准事件驱动回测。
             *   **通过标准**: 关键绩效指标（如Sharpe、Calmar）满足预设要求。
+        *   **阶段五：决策-性能归因分析 (SSOT评估)** - `[✅ 已完成]`
+            *   **目标**: 对策略决策进行归因分析，评估其有效性。
+            *   **动作**: 调用 `PerformanceAnalyzer`。
+            *   **通过标准**: 成功生成归因报告。
     *   **验收标准**: `quant_cli.py` 的 `evaluate` 命令能够自动按顺序执行上述流水线，并根据每阶段的结果决定是否进入下一阶段。
 
 ## 2.3 HPO -> 统一评估 -> 自动选择 -> 灰度上线主链路
 
 **目标**: 建立一套从策略优化、评估、选择到上线的自动化、标准化流程，实现策略的快速迭代和闭环验证。
 
-**工作项**:
-1)  **✅ 策略抽象与融合**:
-    *   **策略抽象**: 定义统一的策略接口 `BaseStrategy`，所有策略需实现 `initialize` 和 `decide` 方法。`initialize` 负责加载模型和数据，`decide` 负责生成交易决策。
-    *   **策略与标的分离**: 策略实现应保持纯粹，不直接依赖或硬编码特定的股票列表。标的（symbols）在 `StrategyManager` 中通过配置动态分配给策略实例。
-    *   **决策融合机制**: `StrategyManager` 实现 `fuse_decisions` 方法，根据为每个策略分配的权重（`weight`）和负责的标的（`symbols`），对多个策略的 `target_position` 进行加权融合，生成最终的交易信号。
-    *   **验收标准**: 所有策略遵循 `BaseStrategy` 接口。可通过配置文件灵活组合不同策略，并为每个策略分配不同的标的和权重。融合逻辑在单元测试中得到充分验证。
-    *   **【口径声明】**: 融合后的绩效只消费 SSOT 输出（含成本后/分 Regime/稳定性画像）。
-    *   **【依赖/产出】**: 消费：各策略的 `Decision`（含 `target_position`）、策略配置（权重、标的）；产出：融合后的 `Decision`。
-    *   **【完成判定】**: `StrategyManager` 的融合逻辑有独立的单元测试覆盖，且 `README` 或报告出现固定短语：“评价来源=SSOT”。
+工作项:
+1)  ✅ 策略抽象与融合:
+    *   策略抽象: 定义统一的策略接口 `BaseStrategy`，所有策略需实现 `initialize` 和 `decide` 方法。`initialize` 负责加载模型和数据，`decide` 负责生成交易决策。
+    *   策略与标的分离: 策略实现应保持纯粹，不直接依赖或硬编码特定的股票列表。标的（symbols）在 `StrategyManager` 中通过配置动态分配给策略实例。
+    *   决策融合机制: `StrategyManager` 实现 `fuse_decisions` 方法，根据为每个策略分配的权重（`weight`）和负责的标的（`symbols`），对多个策略的 `target_position` 进行加权融合，生成最终的交易信号。
+    *   验收标准: 所有策略遵循 `BaseStrategy` 接口。可通过配置文件灵活组合不同策略，并为每个策略分配不同的标的和权重。融合逻辑在单元测试中得到充分验证。
+    *   [口径声明]: 融合后的绩效只消费 SSOT 输出（含成本后/分 Regime/稳定性画像）。
+    *   [依赖/产出]: 消费：各策略的 `Decision`（含 `target_position`）、策略配置（权重、标的）；产出：融合后的 `Decision`。
+    *   [完成判定]: `StrategyManager` 的融合逻辑有独立的单元测试覆盖，且 `README` 或报告出现固定短语：“评价来源=SSOT”。
 
-2)  **✅ 标准化回测与评估框架**:
+2)  ✅ 标准化回测与评估框架:
     *   建立标准化的回测流程，必须包含样本内(In-Sample)和样本外(Out-of-Sample)测试。
-    *   实现 `BacktestReport` 报告生成器，输出详细的评估指标，并与基准策略（如沪深300）进行对比。**【修正】**: 指标计算来源为 SSOT-Evaluation；本模块只消费/排序/展示，不自算。
-    *   **验收标准**: 报告至少包含：年化收益率、夏普比率、最大回撤、Calmar比率、胜率、盈亏比、持仓周期，并包含与基准对比的图表。
-    *   **【口径声明】**: **【修正】** 评估指标统一由 SSOT 计算；BacktestReport 仅做展示与汇总，不自带指标口径。
-    *   **【依赖/产出】**: 消费：ExecLog（含成本/滑点先验）、基准数据；产出：可视化报告。
-    *   **【完成判定】**: 报告中明确“指标口径=SSOT”，并显示与基准对比的图表。
+    *   实现 `BacktestReport` 报告生成器，输出详细的评估指标，并与基准策略（如沪深300）进行对比。[修正]: 指标计算来源为 SSOT-Evaluation；本模块只消费/排序/展示，不自算。
+    *   验收标准: 报告至少包含：年化收益率、夏普比率、最大回撤、Calmar比率、胜率、盈亏比、持仓周期，并包含与基准对比的图表。
+    *   [口径声明]: [修正] 评估指标统一由 SSOT 计算；BacktestReport 仅做展示与汇总，不自带指标口径。
+    *   [依赖/产出]: 消费：ExecLog（含成本/滑点先验）、基准数据；产出：可视化报告。
+    *   [完成判定]: 报告中明确“指标口径=SSOT”，并显示与基准对比的图表。
 
-3)  **✅ 超参数优化 (HPO) 与敏感性分析**:
-    *   **【重构】**: 重构 `HyperparameterOptimizer`，将其内部的独立评估逻辑完全替换为调用标准化的 `BacktestEngine`。
-    *   **【实现】**: `objective` 函数负责接收参数、运行 `BacktestEngine`、并从 `standard_report.json` 中读取由 `SSOT-Evaluation` 统一计算的评估指标（如夏普比率、Calmar比率等）作为返回值，供 `Optuna` 进行优化。
+3)  ✅ 超参数优化 (HPO) 与敏感性分析:
+    *   [重构]: 重构 `HyperparameterOptimizer`，将其内部的独立评估逻辑完全替换为调用标准化的 `BacktestEngine`。
+    *   [实现]: `objective` 函数负责接收参数、运行 `BacktestEngine`、并从 `standard_report.json` 中读取由 `SSOT-Evaluation` 统一计算的评估指标（如夏普比率、Calmar比率等）作为返回值，供 `Optuna` 进行优化。
     *   移除 `HyperparameterOptimizer` 内冗余的模拟回测、指标计算和市场状态调整等代码，实现评估逻辑的统一。
     *   建立参数敏感性分析工具，展示不同参数组合对策略表现的影响。
-    *   **验收标准**: HPO 流程能正确调用 `BacktestEngine` 并使用其生成的报告进行参数寻优。能够生成参数敏感性分析报告，并自动选择最优参数。
-    *   **【口径声明】**: HPO 的评分与早停标准只消费 SSOT 指标。
-    *   **【依赖/产出】**: 消费：训练回放样本、SSOT 指标；产出：参数候选清单与敏感性曲线。
-    *   **【完成判定】**: 最优参数的“胜出理由”来自 SSOT 指标，而非本模块自算。
+    *   验收标准: HPO 流程能正确调用 `BacktestEngine` 并使用其生成的报告进行参数寻优。能够生成参数敏感性分析报告，并自动选择最优参数。
+    *   [口径声明]: HPO 的评分与早停标准只消费 SSOT 指标。
+    *   [依赖/产出]: 消费：训练回放样本、SSOT 指标；产出：参数候选清单与敏感性曲线。
+    *   [完成判定]: 最优参数的“胜出理由”来自 SSOT 指标，而非本模块自算。
 
 
 
 3. 主链路 L3（质量与可靠性）
-3.1 核心功能测试与优化【⚠️ 进行中】
+3.1 核心功能测试与优化 [⚠️ 进行中]
 工作项：
 1）.	单元测试覆盖率 65%→80%。
 2）.	稳定性与异常恢复机制。
 ________________________________________
-3.2 系统流程与接口标准化【⚠️ 进行中】
+3.2 系统流程与接口标准化 [⚠️ 进行中]
 工作项：
 1）.	标准化接口协议。
 2）.	异步与并行优化。
 3）.	流程监控与异常检测。
 ________________________________________
-3.3 绩效归因【🔜 新增】
+3.3 绩效归因 [🔜 新增]
 工作项：
 1）.	按策略/交易员/因子/风险动作进行收益归因。
 2）.	策略迭代机制：定期淘汰低效策略、提升高效策略权重。
 3）.	生成闭环优化输入。
 ________________________________________
-4. 主链路 L4（策略生命周期管控中心）【⚠️ 进行中】
+4. 主链路 L4（策略生命周期管控中心）[⚠️ 进行中]
 目标：建立一套从策略研究、评估、优化到部署的标准化、自动化、可追溯的管控流程，实现对“AI角色”这一核心策略资产的精细化管理与高效迭代。
 
 工作项：
-1.  **[L4.1] 策略定义与输入源**
-    *   **[L4.1.1] 股票池生成器 (`StockSelector`)**【✅ **已完成**】:
-        *   **目标**: 根据不同AI交易员的风格偏好（如保守型、趋势型、机会型），结合规则筛选（剔除ST、低流动性等），动态生成具备特定风险收益特征的股票备选池。
-        *   **当前任务**: 实现 `StockSelector` 的核心数据获取逻辑，替换原有的模拟数据。【✅ **核心数据获取逻辑已实现**】
-            *   **[L4.1.1.1] 实现基本面数据获取 (`_get_fundamental_data`)**【✅ **已完成**】
-            *   **[L4.1.1.2] 实现技术面数据获取 (`_get_technical_data`)**【✅ **已完成**】
-            *   **[L4.1.1.3] 实现事件驱动数据获取 (`_get_event_data`)**【✅ **已完成**】
-    *   **[L4.1.2] 统一数据输入**:
+1.  [L4.1] 策略定义与输入源
+    *   [L4.1.1] 股票池生成器 (`StockSelector`) [✅ 已完成]:
+        *   目标: 根据不同AI交易员的风格偏好（如保守型、趋势型、机会型），结合规则筛选（剔除ST、低流动性等），动态生成具备特定风险收益特征的股票备选池。
+        *   当前任务: 实现 `StockSelector` 的核心数据获取逻辑，替换原有的模拟数据。[✅ 核心数据获取逻辑已实现]
+            *   [L4.1.1.1] 实现基本面数据获取 (`_get_fundamental_data`) [✅ 已完成]
+            *   [L4.1.1.2] 实现技术面数据获取 (`_get_technical_data`) [✅ 已完成]
+            *   [L4.1.1.3] 实现事件驱动数据获取 (`_get_event_data`) [✅ 已完成]
+    *   [L4.1.2] 统一数据输入:
         *   将板块热点、资金流等高频数据标准化，作为输入提供给策略。
-    *   **[L4.1.3] 选股官智能化升级 (MoE)**【✅ **已完成基础功能**】:
-        *   **目标**: 将选股官从基于规则和固定权重的系统，升级为具备动态、智能决策能力的“混合专家模型 (Mixture of Experts)”。
-        *   **子任务**:
-            *   **[L4.1.3.1] 门控网络 (Gating Network) 开发**:【✅ **已完成**】 训练一个机器学习模型，根据市场环境和股票特征，动态判断股票最适合的交易员风格。
-            *   **[L4.1.3.2] 专家模型增强**:【✅ **已完成**】 将各交易员风格的选股逻辑模型化，提升其自身的决策能力。(调研已完成，进入实施阶段)
-        *   **[L4.1.3.2.1] 决策逻辑升级**: 将现有基于固定规则的交易员（如 `trader_stable.py`）升级为由微型模型驱动的智能体。每个交易员内置一个或多个小型模型，负责核心的买卖点、仓位、止损止盈等决策。
-        *   **[L4.1.3.2.2] 动态参数自适应**: 引入强化学习机制（复用 `rl_strategy_adapter.py` 基础），使交易员能够根据市场反馈（如收益、回撤、夏普比率）动态调整其内部模型参数，实现策略的自适应优化。
-        *   **[L4.1.3.2.3] 精细化风险管理**: 增强交易员的风险感知和管理能力，例如，通过模型预测个股的短期波动率、下行风险等，并将其作为决策的动态输入，实现更精细化的风险控制。
-        *   **[L4.1.3.2.4] 与反馈循环联动**: 明确交易员模型需要输出的决策数据和性能指标，为 `[L4.1.3.3]` 的反馈循环提供高质量的输入，确保整个 MoE 体系能够形成闭环。
-            *   **[L4.1.3.3] 建立反馈与自优化循环**:【⚠️ **进行中**】 将交易员的实盘表现反馈给选股官，使其能够持续学习和优化其股票分配策略。
+    *   [✅ 已完成基础功能] [L4.1.3] 选股官智能化升级 (MoE):
+        *   目标: 将选股官从基于规则和固定权重的系统，升级为具备动态、智能决策能力的“混合专家模型 (Mixture of Experts)”。
+        *   子任务:
+            *   [✅ 已完成] [L4.1.3.1] 门控网络 (Gating Network) 开发: 训练一个机器学习模型，根据市场环境和股票特征，动态判断股票最适合的交易员风格。
+            *   [✅ 已完成] [L4.1.3.2] 专家模型增强: 将各交易员风格的选股逻辑模型化，提升其自身的决策能力。(调研已完成，进入实施阶段)
+        *   [L4.1.3.2.1] 决策逻辑升级: 将现有基于固定规则的交易员（如 `trader_stable.py`）升级为由微型模型驱动的智能体。每个交易员内置一个或多个小型模型，负责核心的买卖点、仓位、止损止盈等决策。
+        *   [L4.1.3.2.2] 动态参数自适应: 引入强化学习机制（复用 `rl_strategy_adapter.py` 基础），使交易员能够根据市场反馈（如收益、回撤、夏普比率）动态调整其内部模型参数，实现策略的自适应优化。
+        *   [L4.1.3.2.3] 精细化风险管理: 增强交易员的风险感知和管理能力，例如，通过模型预测个股的短期波动率、下行风险等，并将其作为决策的动态输入，实现更精细化的风险控制。
+        *   [L4.1.3.2.4] 与反馈循环联动: 明确交易员模型需要输出的决策数据和性能指标，为 `[L4.1.3.3]` 的反馈循环提供高质量的输入，确保整个 MoE 体系能够形成闭环。
+            *   [⚠️ 进行中] [L4.1.3.3] 建立反馈与自优化循环: 将交易员的实盘表现反馈给选股官，使其能够持续学习和优化其股票分配策略。
 
-2.  **[L4.2] 股性分析增强 (第一阶段): 丰富因子库**【✅ **已完成**】
-    - **目标**: 扩充技术指标库，为AI Agent提供更丰富的决策依据。
-    - **实现**:
+2.  [✅ 已完成] [L4.2] 股性分析增强 (第一阶段): 丰富因子库
+    - 目标: 扩充技术指标库，为AI Agent提供更丰富的决策依据。
+    - 实现:
       - 在 `standard_fields.py` 中新增了 ATR、KDJ、ROC、CCI 四个技术指标的定义。
       - 在 `data_processor.py` 中实现了上述四个指标的计算逻辑，并集成到 `calculate_technical_indicators` 方法中。
       - 新增 `tests/test_data_processor.py` 单元测试，确保新指标计算的准确性。
-    *   **说明**: 为MoE模型提供更丰富的“弹药”，从多个维度刻画股票的动态“性格”。
-    *   **任务**:
-        *   [ ] **扩展数据加载器**: 在 `tushare_loader.py` 中增加财务指标（营收/净利润增长率、毛利率）和资金流数据的获取能力。
-        *   [ ] **增强数据处理器**: 增加计算衍生指标（换手率、量比、短期振幅）的功能。
-        *   [ ] **设计数据健康度监控**: 建立机制，优雅处理部分数据源获取失败的情况，确保核心流程不受影响。
-        *   [ ] **创建数据健康度Web子页面**: 在主UI下创建专门页面，用于展示数据获取状态和潜在问题。
+    *   说明: 为MoE模型提供更丰富的“弹药”，从多个维度刻画股票的动态“性格”。
+    *   任务:
+        *   [ ] 扩展数据加载器: 在 `tushare_loader.py` 中增加财务指标（营收/净利润增长率、毛利率）和资金流数据的获取能力。
+        *   [ ] 增强数据处理器: 增加计算衍生指标（换手率、量比、短期振幅）的功能。
+        *   [ ] 设计数据健康度监控: 建立机制，优雅处理部分数据源获取失败的情况，确保核心流程不受影响。
+        *   [ ] 创建数据健康度Web子页面: 在主UI下创建专门页面，用于展示数据获取状态和潜在问题。
 
-3.  **[L4.3] 股性分析增强 (第二阶段): 建立动态画像**【✅ **已完成**】
-    *   **说明**: 基于第一阶段的丰富因子，建立能够感知市场情景的动态股性画像系统。
-    *   **任务**:
-        *   [ ] **设计情景化特征工程**: 根据市场状态（如牛市、熊市、震荡市）对基础因子进行动态加权或组合。
-        *   [ ] **探索非线性特征**: 研究使用如多项式特征、交叉特征等方式，捕捉因子间的复杂关系。
-        *   [ ] **预留扩展接口**: 为未来接入新闻、研报、社交媒体等非结构化数据，并将其特征化的工作预留灵活的系统接口。
+3.  [✅ 已完成] [L4.3] 股性分析增强 (第二阶段): 建立动态画像
+    *   说明: 基于第一阶段的丰富因子，建立能够感知市场情景的动态股性画像系统。
+    *   任务:
+        *   [ ] 设计情景化特征工程: 根据市场状态（如牛市、熊市、震荡市）对基础因子进行动态加权或组合。
+        *   [ ] 探索非线性特征: 研究使用如多项式特征、交叉特征等方式，捕捉因子间的复杂关系。
+        *   [ ] 预留扩展接口: 为未来接入新闻、研报、社交媒体等非结构化数据，并将其特征化的工作预留灵活的系统接口。
 
-4.  **[L4.4] 策略自动评估工作流**
-    *   **[L4.4.1] 阶段一：可行性快筛**:
-        *   **活动**: 对新策略/参数/模型版本进行快速的基础回测。
-        *   **评估指标**: 使用 `SSOT-Evaluation` 计算基础指标（如Sharpe, MDD），剔除明显无效的候选者。
-    *   **[L4.4.2] 阶段二：稳健性与一致性联测**:
-        *   **活动**: 执行全流程联测，模拟 `选股官 → ... → 策略仲裁官` 的完整链路。
-        *   **核心要求**:
+4.  [L4.4] 策略自动评估工作流
+    *   [L4.4.1] 阶段一：可行性快筛:
+        *   活动: 对新策略/参数/模型版本进行快速的基础回测。
+        *   评估指标: 使用 `SSOT-Evaluation` 计算基础指标（如Sharpe, MDD），剔除明显无效的候选者。
+    *   [L4.4.2] 阶段二：稳健性与一致性联测:
+        *   活动: 执行全流程联测，模拟 `选股官 → ... → 策略仲裁官` 的完整链路。
+        *   核心要求:
             *   调用 `core/execution/` 下的统一执行抽象层 (EAL)，确保回测与模拟/实盘的成本模型、撮合逻辑一致。
             *   加载历史执行报告，修正理想化的成交假设。
-        *   **评估指标**: 评估整体收益、回撤、胜率、风险触线次数及执行可达性指标（滑点、成交率等）。
-    *   **[L4.4.3] 阶段三：潜力挖掘与训练优化**:【✅ 已完成】
-        *   **活动**: 对通过前两阶段的策略进行超参数优化（HPO）。
-        *   **产出**: 生成版本化的策略模型。
-    *   **[L4.4.4] 阶段四：最终验证与候选入池**:
-        *   **活动**: 在独立的样本外数据上对优化后的策略进行最终验证。
-        *   **入池**: 将策略的完整信息（代码、模型、参数、评估报告）存入“策略候选池”。
+        *   评估指标: 评估整体收益、回撤、胜率、风险触线次数及执行可达性指标（滑点、成交率等）。
+    *   [L4.4.3] 阶段三：潜力挖掘与训练优化: [✅ 已完成]
+        *   活动: 对通过前两阶段的策略进行超参数优化（HPO）。
+        *   产出: 生成版本化的策略模型。
+    *   [L4.4.4] 阶段四：最终验证与候选入池:
+        *   活动: 在独立的样本外数据上对优化后的策略进行最终验证。
+        *   入池: 将策略的完整信息（代码、模型、参数、评估报告）存入“策略候选池”。
 
-5.  **[L4.5] 策略资产管理**
-    *   **[L4.5.1] 策略候选池与版本化**:
-        *   【✅ 已完成】将 HPO 找到的最佳参数组合保存到 `hpo_results/best_params.json`。
-        *   【✅ 已完成】将每次 HPO 的研究过程（study）与试验结果（trials）保存到 `hpo_results` 目录。
+5.  [L4.5] 策略资产管理
+    *   [L4.5.1] 策略候选池与版本化:
+        *   [✅ 已完成]将 HPO 找到的最佳参数组合保存到 `hpo_results/best_params.json`。
+        *   [✅ 已完成]将每次 HPO 的研究过程（study）与试验结果（trials）保存到 `hpo_results` 目录。
         *   建立中央化的“策略候选池”，支持版本控制、元数据管理和状态追踪。
-    *   **验收标准**: 能够通过唯一版本号查询、检出任何一个入池的策略。
+    *   验收标准: 能够通过唯一版本号查询、检出任何一个入池的策略。
 
-6.  **[L4.6] 管控与决策支持**
-    *   **[L4.6.1] 标准化决策支持报告**:
+6.  [L4.6] 管控与决策支持
+    *   [L4.6.1] 标准化决策支持报告:
         *   为评估工作流的每个阶段自动生成标准化的、可视化的决策报告。
-    *   **[L4.6.2] Web管控页面**:
+    *   [L4.6.2] Web管控页面:
         *   提供一个Web UI来管理和监控整个L4中心。
-        *   **功能**: 任务配置、调度管理、成果管理、报告查阅。
-    *   **[L4.6.3] 一键部署与回滚**:
+        *   功能: 任务配置、调度管理、成果管理、报告查阅。
+    *   [L4.6.3] 一键部署与回滚:
         *   实现将候选池中的策略一键部署到模拟交易环境的后端逻辑。
         *   包含配套的一键回滚机制。
-    *   **验收标准**: 部署和回滚操作可通过 Web 页面或 `quant_cli.py` 完成。
+    *   验收标准: 部署和回滚操作可通过 Web 页面或 `quant_cli.py` 完成。
 
 ---
 5. 侧翼 S1（洞察与可视化）
-5.1 HPO 诊断与可视化【✅ 已完成】
+5.1 HPO 诊断与可视化 [✅ 已完成]
 工作项：
-1.  【✅ 已完成】基于 HPO 历史生成参数敏感性报告（热图、依赖图、收敛曲线）。
-2.  【✅ 已完成】生成最优参数组合建议表，供研究员和策略员直接导入。
+1.  [✅ 已完成]基于 HPO 历史生成参数敏感性报告（热图、依赖图、收敛曲线）。
+2.  [✅ 已完成]生成最优参数组合建议表，供研究员和策略员直接导入。
 ________________________________________
-5.2 Risk Dashboard【📝 计划中】
+5.2 Risk Dashboard [📝 计划中]
 工作项：
 1.  核心 KPI（回撤、胜率、成交偏差、风险触线次数）监控。
 2.  指标曲线展示（Sharpe、回撤曲线、胜率变化趋势）。
 3.  告警机制（触线、滑点异常、成交率低于阈值）。
 ________________________________________
-### 5.4 统一仓位 + 策略灰度 + 自动生成闭环系统【🆕 全新框架】
+### 5.4 统一仓位 + 策略灰度 + 自动生成闭环系统 [🆕 全新框架]
 
-**目标**: 基于现有系统架构，在不推翻既有模块的前提下，实现统一仓位定尺、策略灰度上线和策略自动生成三大功能的闭环系统。确保回撤不劣化、稳定性提升、可回滚。
+目标: 基于现有系统架构，在不推翻既有模块的前提下，实现统一仓位定尺、策略灰度上线和策略自动生成三大功能的闭环系统。确保回撤不劣化、稳定性提升、可回滚。
 
-**核心原则**: 最小侵入、模块对齐、提供完整验收与回滚机制。
+核心原则: 最小侵入、模块对齐、提供完整验收与回滚机制。
 
-**工作项**：
+工作项：
 
-5.4.1 系统现状基线调研【✅ 已完成】
+5.4.1 系统现状基线调研 [✅ 已完成]
 工作项：
 1）✅ 现有模块调研：完成对风控系统、仲裁系统、再平衡策略、策略管理、交易计划、市场环境、执行引擎、评估系统的全面调研。
 2）✅ 缺失模块识别：确定需新建统一仓位定尺器、策略注册表管理、账户分流机制、策略模板库、策略生成器、灰度决策引擎等模块。
 验收标准：✅ 完成现有模块能力清单与架构gap分析。
 
-5.4.2 统一仓位定尺模块【🔥 高优先级】
+5.4.2 统一仓位定尺模块 [🔥 高优先级]
 工作项：
 1）统一仓位定尺器开发：
     - 目标文件：`strategies/capital/position_sizer.py` (新建)
@@ -592,7 +617,7 @@ ________________________________________
 - 能按环境切换档位且有单日|Δposition|限幅机制
 - 在回测中，总仓位能根据市场环境和学习策略进行动态调整，有效降低风险并提升收益
 
-5.4.3 策略灰度上线模块【🔄 中优先级】
+5.4.3 策略灰度上线模块[🔄 中优先级]
 工作项：
 1）策略注册表管理：
     - 目标文件：`config/strategy_registry.json` (新建)
@@ -617,7 +642,7 @@ ________________________________________
 - strategy_registry管理champion/challenger；run_canary生效
 - 晋升/回滚机制可触发，审计完整可复现
 
-5.4.4 策略自动生成模块【🆕 低优先级】
+5.4.4 策略自动生成模块[🆕 低优先级]
 工作项：
 1）策略模板库开发：
     - 目标目录：`strategies/generation/templates/` (新建)
@@ -645,7 +670,7 @@ ________________________________________
 - 生成器基于模板库产出候选并通过评估进入灰度
 - 统一指标：CAGR, MaxDD, Sharpe, WinRate, Payoff, Turnover, CostImpact, TailRisk
 
-5.4.5 风控硬护栏集成【⚠️ 对三大模块均生效】
+5.4.5 风控硬护栏集成[⚠️ 对三大模块均生效]
 工作项：
 1）风控集成要求：将动态仓位模块与 `strategies/risk/risk_manager.py` 紧密集成，确保所有仓位调整都在风控框架内。
 2）严格消费原则：只消费现有`strategies/risk/risk_manager.py`输出，不实现第二风控。
@@ -658,7 +683,7 @@ ________________________________________
 - 运行回测，证明相比固定仓位策略，动态仓位策略能显著改善夏普比率和最大回撤
 - 相对固定仓位策略，SSOT显示Sharpe↑/MaxDD↓，且Gate触发次数不恶化
 
-5.4.6 系统实施顺序【📅 分阶段实施】
+5.4.6 系统实施顺序[📅 分阶段实施]
 工作项：
 1）Phase 1：新增PositionSizer并在仲裁→再平衡间插入调用。
 2）Phase 2：执行层增加account_tag分账；strategy_registry.json管理。
@@ -667,7 +692,7 @@ ________________________________________
 5）Phase 5：补齐日志/面板；动态仓位模块接入Bandit→RL升级。
 验收标准：按阶段验收，每个Phase完成后进行集成测试。
 
-5.4.7 综合验收标准【🎯 最终验收】
+5.4.7 综合验收标准[🎯 最终验收]
 工作项：
 1）功能层验收：
     - 任意Trader在use_global_sizer=True下不再自算股数
@@ -690,14 +715,14 @@ ________________________________________
 验收标准：所有子项验收通过，系统稳定运行无重大缺陷。
 
 ________________________________________
-6.1 SSOT-Risk 执行策略插件集【⚠️ 进行中】
+6.1 SSOT-Risk 执行策略插件集 [⚠️ 进行中]
 工作项：
 1.	策略协同（不同策略间风险预算分配、权重冲突解决）。
 2.	组合优化（均值-方差、风险平价等快速实现版本）。
 3.	极端市场应对（波动率 > X% 或回撤 > Y% 时触发防守模式）。
 ________________________________________
 7. 次优先级功能（并行探索）
-7.1 新闻政策分析系统完善【⚠️ 进行中】
+7.1 新闻政策分析系统完善 [⚠️ 进行中]
 工作项：
 1.	NLP 关键词提取（TF-IDF、Word2Vec）。
 2.	新闻强度评估（关键词重要性、媒体影响力、发布时间）。
@@ -730,63 +755,63 @@ ________________________________________
 1.	数据质量评估（缺失率、延迟、一致性）。
 2.	自动切换与回滚。
 ________________________________________
-### 8.5 AI Agent Matrix and Collaborative Workflow (Enhanced)
+### 8.5 AI智能体矩阵与协作工作流（增强版）
 
-This section outlines the enhanced architecture of the AI agent system, defining the roles, responsibilities, and the sophisticated interaction model designed for superior trading performance. This new design is based on principles of modularity, clear separation of concerns, and a data-driven feedback loop, replacing the previous collaboration mechanism.
+本节概述了AI智能体系统的增强架构，定义了旨在实现卓越交易性能的角色、职责和复杂的交互模型。新设计基于模块化、明确的关注点分离和数据驱动的反馈循环原则，取代了之前的协作机制。
 
-#### 8.5.1 Core AI Agent Matrix
+#### 8.5.1 核心AI智能体矩阵
 
-The system is composed of the following specialized AI agents, each with a distinct mandate:
+系统由以下专业的AI智能体组成，每个智能体都有明确的任务：
 
-| Agent Role | Core Responsibilities | Key Capabilities & Evolution |
+| 智能体角色 | 核心职责 | 关键能力与演进 |
 | :--- | :--- | :--- |
-| **Data Loader** | **The Data Foundation**: Responsible for ingesting, cleaning, and providing all necessary market and alternative data. | - **Capabilities**: High-throughput data pipelines, data validation, normalization, and feature engineering. <br> - **Evolution**: Towards real-time data streams and integration of more diverse alternative data sources (e.g., satellite imagery, supply chain data). |
-| **Market Env. Judge** | **The Macro Strategist**: Analyzes the overall market environment to determine the current regime (e.g., bull, bear, volatile). Merges the responsibilities of the former `SectorRotationAnalyzer`. | - **Capabilities**: Market regime classification, volatility forecasting, sector trend analysis, inter-market correlation analysis. <br> - **Evolution**: Incorporating more sophisticated macroeconomic models and leading indicators. |
-| **News & Policy Analyzer** | **The Information Officer**: Scans and interprets news, policy announcements, and social media sentiment to quantify their potential market impact. | - **Capabilities**: Advanced NLP for sentiment analysis, topic modeling, and impact scoring. <br> - **Evolution**: Moving from keyword-based analysis to deeper semantic understanding and causal inference. |
-| **Fund Behavior Analyzer** | **The Money Flow Tracker**: Monitors capital flows, institutional positioning, and retail sentiment to identify market-driving forces. | - **Capabilities**: Large order tracking, analysis of fund holdings, and sentiment index calculation. <br> - **Evolution**: Predicting fund movements and their impact on asset prices. |
-| **Risk Manager** | **The Chief Risk Officer**: Establishes and enforces the risk management framework across the entire trading lifecycle. | - **Capabilities**: Dynamic risk parameter adjustment, multi-level risk assessment (portfolio, asset), stress testing, and position sizing. <br> - **Evolution**: Utilizes reinforcement learning to optimize risk parameters based on performance and market volatility. |
-| **Stock Selector** | **The Alpha Hunter**: Identifies potential trading opportunities based on a multi-factor model, taking inputs from various analytical agents. | - **Capabilities**: Factor-based screening, quantitative modeling, and generation of ranked stock lists with preliminary position targets. <br> - **Evolution**: Evolving into a "meta-learner" that dynamically weights different alpha factors based on the market environment. |
-| **Execution Optimizer** | **The Trade Execution Specialist**: Manages the entire lifecycle of an order to minimize market impact and achieve best execution. Implemented by `OrderExecutor`. | - **Capabilities**: Smart order routing, VWAP/TWAP execution algorithms, liquidity-aware order slicing, and post-trade analysis. <br> - **Evolution**: Adapting execution strategies in real-time based on market micro-structure and order book dynamics. |
-| **Performance Analyst** | **The Coach**: Continuously evaluates the performance of trading strategies and agents, providing feedback for self-optimization. Responsibilities are currently distributed but will be centralized. | - **Capabilities**: Calculation of key performance indicators (Sharpe, Sortino, etc.), attribution analysis, and feedback loop integration. <br> - **Evolution**: Identifying strategy decay and suggesting model improvements. |
-| **Double Layer Arbitrator** | **The Central Coordinator**: The core decision-making hub that orchestrates the entire process, resolving conflicts and making the final trading decisions. | - **Capabilities**: Two-tiered arbitration: Macro/Meso level (market & opportunity assessment) and Micro level (stock selection & risk approval). <br> - **Evolution**: Developing more sophisticated conflict resolution and resource allocation mechanisms. |
+| **数据加载器** | **数据基础**: 负责摄取、清洗并提供所有必要的市场和另类数据。 | - **能力**: 高吞吐量数据管道、数据验证、标准化和特征工程。 <br> - **演进**: 迈向实时数据流，并集成更多样化的另类数据源（如卫星图像、供应链数据）。 |
+| **市场环境判断器** | **宏观策略师**: 分析整体市场环境，以确定当前的市场模式（如牛市、熊市、震荡市）。合并了前 `板块轮动分析器` 的职责。 | - **能力**: 市场模式分类、波动率预测、板块趋势分析、跨市场相关性分析。 <br> - **演进**: 融合更复杂的宏观经济模型和领先指标。 |
+| **新闻与政策分析器** | **信息官**: 扫描和解读新闻、政策公告和社交媒体情绪，以量化其潜在的市场影响。 | - **能力**: 用于情感分析、主题建模和影响评分的先进自然语言处理技术。 <br> - **演进**: 从基于关键词的分析转向更深层次的语义理解和因果推断。 |
+| **资金行为分析器** | **资金流跟踪器**: 监控资金流向、机构持仓和散户情绪，以识别市场驱动力。 | - **能力**: 大额订单跟踪、基金持仓分析和情绪指数计算。 <br> - **演进**: 预测资金动向及其对资产价格的影响。 |
+| **风险管理器** | **首席风险官**: 在整个交易生命周期中建立并执行风险管理框架。 | - **能力**: 动态风险参数调整、多层次风险评估（投资组合、资产）、压力测试和头寸规模确定。 <br> - **演进**: 利用强化学习根据绩效和市场波动性优化风险参数。 |
+| **选股器** | **阿尔法猎手**: 基于多因子模型识别潜在的交易机会，并从各种分析智能体获取输入。 | - **能力**: 基于因子的筛选、量化建模以及生成带有初步头寸目标的排名股票列表。 <br> - **演进**: 演变为一个“元学习器”，根据市场环境动态加权不同的阿尔法因子。 |
+| **执行优化器** | **交易执行专家**: 管理订单的整个生命周期，以最小化市场影响并实现最佳执行。由 `OrderExecutor` 实现。 | - **能力**: 智能订单路由、VWAP/TWAP 执行算法、流动性感知的订单拆分和交易后分析。 <br> - **演进**: 根据市场微观结构和订单簿动态实时调整执行策略。 |
+| **绩效分析师** | **教练**: 持续评估交易策略和智能体的表现，为自我优化提供反馈。职责目前是分散的，但将进行集中化。 | - **能力**: 计算关键绩效指标（夏普比率、索提诺比率等）、归因分析和反馈循环集成。 <br> - **演进**: 识别策略衰退并提出模型改进建议。 |
+| **双层仲裁器** | **中央协调器**: 核心决策中心，负责协调整个流程、解决冲突并做出最终的交易决策。 | - **能力**: 两级仲裁：宏观/中观层面（市场与机会评估）和微观层面（选股与风险批准）。 <br> - **演进**: 开发更复杂的冲突解决和资源分配机制。 |
 
-#### 8.5.2 Enhanced Collaborative Workflow
+#### 8.5.2 增强型协作工作流
 
-The new workflow is designed around an "Information Bus" or "Shared State" model, where agents publish their analysis to a central data store, and other agents subscribe to the information they need. This decouples the agents and improves information flow efficiency. The `DoubleLayerArbitrator` acts as the central orchestrator of this workflow.
+新的工作流围绕“信息总线”或“共享状态”模型设计，其中智能体将其分析发布到中央数据存储，其他智能体则订阅所需的信息。这种方式解耦了智能体，提高了信息流效率。`双层仲裁器` 在此工作流中担任中央协调器。
 
-**Workflow Stages:**
+**工作流阶段:**
 
-1.  **Stage 1: Macro & Meso Analysis (Market & Opportunity Scan)**
-    *   `DataLoader` provides the foundational data.
-    *   `MarketEnvJudge`, `NewsPolicyAnalyzer`, and `FundBehaviorAnalyzer` run in parallel, analyzing the market from their respective angles.
-    *   They publish their findings (market regime, impact scores, fund flows) to the **Shared State**.
+1.  **阶段一：宏观与中观分析（市场与机会扫描）**
+    *   `数据加载器` 提供基础数据。
+    *   `市场环境判断器`、`新闻政策分析器` 和 `资金行为分析器` 并行运行，从各自的角度分析市场。
+    *   它们将分析结果（市场状态、影响评分、资金流向）发布到 **共享状态**。
 
-2.  **Stage 2: Micro Analysis & Decision Generation (Selection & Risk)**
-    *   `RiskManager` reads the market analysis from the Shared State and sets the overall risk posture (e.g., risk-on/risk-off), publishing the initial risk parameters.
-    *   `StockSelector` subscribes to the outputs of the Stage 1 agents and the initial risk parameters. It runs its screening models to generate a list of potential trades with target positions.
-    *   `DoubleLayerArbitrator` (Layer 1) reviews the proposed trades from `StockSelector` against the broader market context from Stage 1. It may filter or prioritize trades.
+2.  **阶段二：微观分析与决策生成（选股与风险）**
+    *   `风险管理器` 从共享状态中读取市场分析，并设定整体风险态势（例如，风险偏好/风险规避），然后发布初始风险参数。
+    *   `选股器` 订阅第一阶段智能体的输出和初始风险参数。它运行筛选模型，生成一个包含目标仓位的潜在交易列表。
+    *   `双层仲裁器`（第一层）根据第一阶段更广泛的市场背景，审查 `选股器` 提出的交易建议。它可能会筛选或优先处理某些交易。
 
-3.  **Stage 3: Final Arbitration & Execution**
-    *   The refined list of trades is passed to the `RiskManager` for a final check against portfolio constraints and single-asset risk limits.
-    *   `DoubleLayerArbitrator` (Layer 2) makes the final decision, approving the trades that pass all checks.
-    *   The approved orders are sent to the `ExecutionOptimizer` for intelligent execution.
+3.  **阶段三：最终仲裁与执行**
+    *   精炼后的交易列表将传递给 `风险管理器` 进行最终检查，核对投资组合约束和单一资产的风险限制。
+    *   `双层仲裁器`（第二层）做出最终决定，批准所有通过检查的交易。
+    *   批准的订单被发送到 `执行优化器` 进行智能执行。
 
-4.  **Stage 4: Feedback & Evolution**
-    *   `ExecutionOptimizer` provides post-trade analysis (slippage, market impact).
-    *   `PerformanceAnalyst` evaluates the outcome of the trades and the overall strategy performance.
-    *   This feedback is published to the Shared State, allowing `RiskManager`, `StockSelector`, and other agents to learn and adapt over time.
+4.  **阶段四：反馈与演进**
+    *   `执行优化器` 提供交易后分析（滑点、市场影响）。
+    *   `绩效分析器` 评估交易结果和整体策略表现。
+    *   此反馈将发布到共享状态，允许 `风险管理器`、`选股器` 和其他智能体随时间学习和适应。
 
-This enhanced workflow ensures a more robust, adaptive, and efficient trading system.
+这个增强的工作流确保了系统更稳健、适应性更强、效率更高。
 
 ## 持续开发建议
-1. **迭代开发**：采用迭代开发，每次迭代完成2-3项高优先级任务
-2. **代码审查**：✅ 已在开发过程中严格执行。创建任何新文件前，检查现有文件代码；修改前全面审查现有代码，避免重复开发和脑裂开发；每项功能完成后进行代码审查，确保符合项目规范
-3. **自动化测试**：⚠️ 进行中。已为MarketEnvJudge和RiskManager等核心功能添加单元测试，覆盖率约65%，目标提升至80%
-4. **文档更新**：✅ 已完成。已更新README.md文件中的部分内容，包括代码优化和新功能说明，同步更新了项目文档。
-5. **代码优化**：✅ 已完成风险控制模块代码重构。将原risk_manager_strategy.py拆分为manager.py、optimizer.py和exceptions.py，解决了文件体积过大问题，提高了代码可维护性。修复了RiskManager单元测试中的语法错误和逻辑问题，确保测试用例能够准确验证风险控制功能。
-6. **用户反馈**：定期收集用户反馈，调整功能优先级
-7. **技术债务管理**：每次迭代预留20%时间处理技术债务
-8. **性能监控**：添加系统性能监控，及时发现并解决瓶颈问题
+1. 迭代开发：采用迭代开发，每次迭代完成2-3项高优先级任务
+2. 代码审查：[✅ 已完成] 已在开发过程中严格执行。创建任何新文件前，检查现有文件代码；修改前全面审查现有代码，避免重复开发和脑裂开发；每项功能完成后进行代码审查，确保符合项目规范
+3. 自动化测试：[⚠️ 进行中] 已为MarketEnvJudge和RiskManager等核心功能添加单元测试，覆盖率约65%，目标提升至80%
+4. 文档更新：[✅ 已完成] 已更新README.md文件中的部分内容，包括代码优化和新功能说明，同步更新了项目文档。
+5. 代码优化：[✅ 已完成] 已完成风险控制模块代码重构。将原risk_manager_strategy.py拆分为manager.py、optimizer.py和exceptions.py，解决了文件体积过大问题，提高了代码可维护性。修复了RiskManager单元测试中的语法错误和逻辑问题，确保测试用例能够准确验证风险控制功能。
+6. 用户反馈：定期收集用户反馈，调整功能优先级
+7. 技术债务管理：每次迭代预留20%时间处理技术债务
+8. 性能监控：添加系统性能监控，及时发现并解决瓶颈问题
 
 
 ## 技术栈
@@ -946,81 +971,81 @@ backtester.plot_results()
 
 ## 系统改进与优化
 ### 近期改进
-1. **模块化重构**：将`dashboard.py`拆分为`core`、`services`、`ui`、`tasks`和`utils`等模块，提高代码可维护性
-2. **GPT-5助手集成**：添加`ai_assistant.py`模块，集成OpenAI GPT-5 API，提供代码生成、解释、bug修复和文档生成功能
-2. **MongoDB健康检查增强**：添加详细的连接状态监控和错误处理
-3. **Redis连接优化**：完善缓存机制和连接错误处理
-4. **异常处理增强**：添加完整的堆栈跟踪输出，便于调试
-5. **Docker支持**：提供完整的容器化部署方案
-6. **代码规范**：修复缩进错误，优化代码结构
-7. **测试框架完善**：创建了单元测试套件和测试运行器
-8. **日志系统优化**：实现了集中化日志配置和异常处理
-9. **配置验证**：添加了完整的配置参数校验和自动修复功能
-10. **代码格式化工具**：开发了自动格式化脚本，解决缩进错误问题
+1. 模块化重构：将`dashboard.py`拆分为`core`、`services`、`ui`、`tasks`和`utils`等模块，提高代码可维护性
+2. GPT-5助手集成：添加`ai_assistant.py`模块，集成OpenAI GPT-5 API，提供代码生成、解释、bug修复和文档生成功能
+3. MongoDB健康检查增强：添加详细的连接状态监控和错误处理
+4. Redis连接优化：完善缓存机制和连接错误处理
+5. 异常处理增强：添加完整的堆栈跟踪输出，便于调试
+6. Docker支持：提供完整的容器化部署方案
+7. 代码规范：修复缩进错误，优化代码结构
+8. 测试框架完善：创建了单元测试套件和测试运行器
+9. 日志系统优化：实现了集中化日志配置和异常处理
+10. 配置验证：添加了完整的配置参数校验和自动修复功能
+11. 代码格式化工具：开发了自动格式化脚本，解决缩进错误问题
 
 ### 关键文件功能说明
 
 ### 1. 主入口与核心功能
-- **app.py**: 项目统一入口，支持Web/CLI双模式启动，默认启动Web界面
-- **quant_cli.py**: 功能完整的CLI工具（24.5KB），提供策略评估、回测、训练等命令行操作
-- **dashboard.py**: Streamlit Web界面实现文件（由app.py启动）
-- **core/system_status.py**: 系统状态管理，跟踪数据加载、回测、交易和模型训练状态
+- app.py: 项目统一入口，支持Web/CLI双模式启动，默认启动Web界面
+- quant_cli.py: 功能完整的CLI工具（24.5KB），提供策略评估、回测、训练等命令行操作
+- dashboard.py: Streamlit Web界面实现文件（由app.py启动）
+- core/system_status.py: 系统状态管理，跟踪数据加载、回测、交易和模型训练状态
 
 ### 2. 数据处理模块
-- **data/data_loader.py**: 核心数据加载器，支持股票、指数、财务等多源数据获取
-- **data/data_cache.py**: 三级缓存架构（MemoryCache + Redis + MongoDB），提供高效数据访问
-- **data/stock_pool_manager.py**: 股票池管理器，负责筛选非垃圾股并维护动态股票池
-- **data/clean_transform.py**: 数据清洗和转换工具，支持缺失值处理、异常值检测等
-- **data/data_processor.py**: 数据预处理和特征工程，集成数据质量报告生成
+- data/data_loader.py: 核心数据加载器，支持股票、指数、财务等多源数据获取
+- data/data_cache.py: 三级缓存架构（MemoryCache + Redis + MongoDB），提供高效数据访问
+- data/stock_pool_manager.py: 股票池管理器，负责筛选非垃圾股并维护动态股票池
+- data/clean_transform.py: 数据清洗和转换工具，支持缺失值处理、异常值检测等
+- data/data_processor.py: 数据预处理和特征工程，集成数据质量报告生成
 
 ### 3. 核心策略与仲裁模块
-- **strategies/double_layer_arbitration.py**: 双层仲裁器（29.6KB），系统的中央协调器，实现策略选择、风险控制和交易计划统一调度
-- **strategies/market_env_judge.py**: 市场环境判断模块（65.2KB），基于KMeans+TimeSeriesTransformer的双模型架构，支持日线和15分钟双频率环境识别
-- **strategies/base_trader.py**: 所有交易员的抽象基类，提供模板方法模式和统一的决策流程
-- **strategies/trader_stable.py**: 稳健型交易员，专注低风险稳定回报策略
-- **strategies/trader_trend.py**: 趋势型交易员，基于价格趋势进行交易决策
-- **strategies/trader_opportunistic.py**: 机会型交易员，寻找高盈亏比交易机会
-- **strategies/hook_trader.py**: 钩子策略交易员，实现可插拔的特定条件触发交易逻辑
+- strategies/double_layer_arbitration.py: 双层仲裁器（29.6KB），系统的中央协调器，实现策略选择、风险控制和交易计划统一调度
+- strategies/market_env_judge.py: 市场环境判断模块（65.2KB），基于KMeans+TimeSeriesTransformer的双模型架构，支持日线和15分钟双频率环境识别
+- strategies/base_trader.py: 所有交易员的抽象基类，提供模板方法模式和统一的决策流程
+- strategies/trader_stable.py: 稳健型交易员，专注低风险稳定回报策略
+- strategies/trader_trend.py: 趋势型交易员，基于价格趋势进行交易决策
+- strategies/trader_opportunistic.py: 机会型交易员，寻找高盈亏比交易机会
+- strategies/hook_trader.py: 钩子策略交易员，实现可插拔的特定条件触发交易逻辑
 
 ### 4. 高级策略与优化模块
-- **strategies/stock_selector.py**: 选股官模块，为不同类型交易员提供定制化股票池服务
-- **strategies/evolutionary_optimizer.py**: 进化优化器，基于遗传算法的策略参数自动优化
-- **strategies/hyperparameter_optimizer.py**: 超参数优化器（41.9KB），集成Optuna框架的自动化参数寻优
-- **strategies/strategy_evaluator_selector.py**: 策略评估和选择器，负责策略性能评估和比较
-- **strategies/training_manager.py**: 训练管理器，协调AI模型的训练流程和资源分配
-- **strategies/adaptive_threshold_system.py**: 自适应阈值系统（11.9KB），基于轻量ML模型结合市场环境判断，动态调整风险阈值。支持Ridge回归模型，按市场状态分类训练，具备超参数优化能力
-- **strategies/env_threshold_mapper.py**: 环境-阈值映射器（10.0KB），ETM层动态调整风险阈值。根据市场状态、组合风险特征和板块强弱动态缩放VaR和单票集中度阈值，支持平滑机制和板块加成
-- **strategies/training_evaluator_selector.py**: 训练效果评估与模型选择器（12.6KB），自动化评估训练后模型性能，集成多维度奖励机制（夏普比率、最大回撤、胜率等），实现最佳模型自动选择
-- **strategies/model_tester.py**: 模型快速测试器（6.2KB），支持指定时长的交易员模型性能测试，提供收益率、夏普比率、最大回撤等关键指标的快速验证
+- strategies/stock_selector.py: 选股官模块，为不同类型交易员提供定制化股票池服务
+- strategies/evolutionary_optimizer.py: 进化优化器，基于遗传算法的策略参数自动优化
+- strategies/hyperparameter_optimizer.py: 超参数优化器（41.9KB），集成Optuna框架的自动化参数寻优
+- strategies/strategy_evaluator_selector.py: 策略评估和选择器，负责策略性能评估和比较
+- strategies/training_manager.py: 训练管理器，协调AI模型的训练流程和资源分配
+- strategies/adaptive_threshold_system.py: 自适应阈值系统（11.9KB），基于轻量ML模型结合市场环境判断，动态调整风险阈值。支持Ridge回归模型，按市场状态分类训练，具备超参数优化能力
+- strategies/env_threshold_mapper.py: 环境-阈值映射器（10.0KB），ETM层动态调整风险阈值。根据市场状态、组合风险特征和板块强弱动态缩放VaR和单票集中度阈值，支持平滑机制和板块加成
+- strategies/training_evaluator_selector.py: 训练效果评估与模型选择器（12.6KB），自动化评估训练后模型性能，集成多维度奖励机制（夏普比率、最大回撤、胜率等），实现最佳模型自动选择
+- strategies/model_tester.py: 模型快速测试器（6.2KB），支持指定时长的交易员模型性能测试，提供收益率、夏普比率、最大回撤等关键指标的快速验证
 
 ### 5. 风险管理与执行模块
-- **strategies/risk/risk_manager.py**: 风险管理器，提供投资组合风险评估与控制
-- **strategies/risk/optimizer.py**: 风险优化器，实现风险参数的动态调整
-- **strategies/risk/exceptions.py**: 风险管理相关异常定义
-- **strategies/planner.py**: 交易计划生成器，负责现金预算和资金分配
-- **strategies/rebalance_policy.py**: 再平衡策略，实现"无人区"策略避免频繁小额交易
+- strategies/risk/risk_manager.py: 风险管理器，提供投资组合风险评估与控制
+- strategies/risk/optimizer.py: 风险优化器，实现风险参数的动态调整
+- strategies/risk/exceptions.py: 风险管理相关异常定义
+- strategies/planner.py: 交易计划生成器，负责现金预算和资金分配
+- strategies/rebalance_policy.py: 再平衡策略，实现"无人区"策略避免频繁小额交易
 
 ### 6. 分析与辅助模块
-- **strategies/news_policy_analyzer.py**: 新闻政策分析官，分析新闻和政策对市场的影响
-- **strategies/fundamental_analyzer.py**: 基本面分析官，提供公司财务指标和估值分析
-- **strategies/fund_behavior_analyzer.py**: 资金行为分析器（8.6KB），增强版资金行为分析官。识别机构、游资和外资的资金动向和行为模式，整合融资融券、沪深港通和大宗交易数据，支持DBSCAN聚类分析大单交易行为
-- **strategies/sector_rotation_analyzer.py**: 板块轮动分析器，分析板块强弱和热点捕捉
-- **strategies/rl_strategy_adapter.py**: 强化学习策略适配器（4.1KB），将Gymnasium环境和预训练RL模型封装为标准BaseTrader策略。支持动态环境创建、模型加载和决策转换，提供买入/卖出/持有决策支持
-- **strategies/simple_trader.py**: 简单交易员（3.9KB），基于BaseTrader的示例实现。根据单个标的价格进行简单决策，支持可配置的买入/卖出阈值，实现目标仓位再平衡策略
+- strategies/news_policy_analyzer.py: 新闻政策分析官，分析新闻和政策对市场的影响
+- strategies/fundamental_analyzer.py: 基本面分析官，提供公司财务指标和估值分析
+- strategies/fund_behavior_analyzer.py: 资金行为分析器（8.6KB），增强版资金行为分析官。识别机构、游资和外资的资金动向和行为模式，整合融资融券、沪深港通和大宗交易数据，支持DBSCAN聚类分析大单交易行为
+- strategies/sector_rotation_analyzer.py: 板块轮动分析器，分析板块强弱和热点捕捉
+- strategies/rl_strategy_adapter.py: 强化学习策略适配器（4.1KB），将Gymnasium环境和预训练RL模型封装为标准BaseTrader策略。支持动态环境创建、模型加载和决策转换，提供买入/卖出/持有决策支持
+- strategies/simple_trader.py: 简单交易员（3.9KB），基于BaseTrader的示例实现。根据单个标的价格进行简单决策，支持可配置的买入/卖出阈值，实现目标仓位再平衡策略
 
 ### 7. 配置与工具模块
-- **config/config_manager.py**: 配置管理器（Singleton模式），统一管理系统配置
-- **core/execution/**: 交易执行核心模块，包含模拟交易和订单管理
-- **utils/ai_assistant.py**: AI助手模块，集成GPT API提供代码生成和解释功能
+- config/config_manager.py: 配置管理器（Singleton模式），统一管理系统配置
+- core/execution/: 交易执行核心模块，包含模拟交易和订单管理
+- utils/ai_assistant.py: AI助手模块，集成GPT API提供代码生成和解释功能
 
 ## AI智能体角色矩阵
 
 系统采用AI角色协作机制，每个角色专注特定功能，通过统一的协议和数据结构进行高效的数据交换和决策协调。
 
 ### 交易员角色体系
-【统一约定】所有交易员均继承自 `BaseTrader`，遵循统一的决策流程模板，具体策略则通过各自的实现来体现，确保了架构的一致性与扩展性。
+[统一约定]所有交易员均继承自 `BaseTrader`，遵循统一的决策流程模板，具体策略则通过各自的实现来体现，确保了架构的一致性与扩展性。
 
-**BaseTrader（基础交易员）**
+BaseTrader（基础交易员）
 - **定位**: 所有交易员的抽象基类，提供统一的决策模板和风控接口。
 - **核心能力**:
   - 采用模板方法模式，固化决策流程（如：前置风控 → 核心决策 → 后置验证）。
@@ -1028,37 +1053,37 @@ backtester.plot_results()
   - 内置异常回退机制，确保系统在极端情况下的稳定性。
 - **文件**: `strategies/base_trader.py`
 
-**StableTrader（稳健型交易员）**
+StableTrader（稳健型交易员）
 - **定位**: 专注低风险、稳定回报的交易策略。
 - **核心能力**: 基于强化学习（如PPO、SAC）的稳健型策略，重视风险控制和资本保全。
 - **选股偏好**: 低波动率、高流动性、价值指标稳定、股息率高的股票。
 - **文件**: `strategies/trader_stable.py`
 
-**TrendTrader（趋势型交易员）**
+TrendTrader（趋势型交易员）
 - **定位**: 基于价格趋势进行交易的专业交易员。
 - **核心能力**: 采用趋势跟踪策略，擅长捕捉中长期趋势机会。
 - **选股偏好**: 价格动量强、成交量活跃、趋势明确的股票。
 - **文件**: `strategies/trader_trend.py`
 
-**OpportunisticTrader（机会型交易员）**
+OpportunisticTrader（机会型交易员）
 - **定位**: 寻找高盈亏比交易机会的机会主义者。
 - **核心能力**: 专注事件驱动和短期爆发机会，综合多维度数据进行决策。
 - **选股偏好**: 受新闻情感驱动、有事件催化、波动率激增的股票。
 - **文件**: `strategies/trader_opportunistic.py`
 
-**HookTrader（钩子策略交易员）**
+HookTrader（钩子策略交易员）
 - **定位**: 执行特定、简单但有效的规则或“钩子”策略。
 - **核心能力**: 实现可插拔的、基于特定条件触发的交易逻辑。
 - **文件**: `strategies/hook_trader.py`
 
 ### 决策支持角色
 
-**StockSelector（选股官）**
+StockSelector（选股官）
 - **定位**: 根据不同交易员的风格偏好，提供定制化的股票池服务。
 - **核心能力**: 多维度股票筛选（基本面、技术面、市场情绪等），为每类交易员维护和动态调整专属股票池。
 - **文件**: `strategies/stock_selector.py`
 
-**DoubleLayerArbitrator（双层仲裁器）**
+DoubleLayerArbitrator（双层仲裁器）
 - **定位**: 系统的中央协调器，实现策略选择、风险控制、再平衡和交易计划的统一调度。
 - **核心能力**:
   - 评估并选择当前市场环境下的最优策略。
@@ -1073,26 +1098,26 @@ backtester.plot_results()
 
 ### 信号处理与交易执行
 
-**SignalConverter（信号翻译官）**
+SignalConverter（信号翻译官）
 - **定位**: **[新设计]** 负责将策略层生成的抽象信号（如 `target_position`）转换为理想化的、无资金约束的交易订单列表。
 - **核心能力**:
   - **关注点分离**: 只负责信号到订单的“翻译”，不关心现金、持仓等执行约束。
   - 对生成的订单进行排序（如卖单优先），为后续执行做准备。
 - **文件**: `core/signal_to_order.py`
 
-**Planner（交易计划生成器）**
+Planner（交易计划生成器）
 - **定位**: 将理想的资产权重或信号转换为具体的交易计划。
 - **核心能力**: 现金预算管理、资金分配、交易成本估算等。
 - **集成方式**: 其核心逻辑内嵌于 `DoubleLayerArbitrator` 中。
 - **文件**: `strategies/planner.py`
 
-**RebalancePolicy（再平衡策略）**
+RebalancePolicy（再平衡策略）
 - **定位**: 管理投资组合的动态再平衡逻辑。
 - **核心能力**: 实现如“无人区”策略（No-Trade Band），避免频繁小额交易。
 - **集成方式**: 其核心逻辑内嵌于 `DoubleLayerArbitrator` 中。
 - **文件**: `strategies/rebalance_policy.py`
 
-**PaperTradingVenue（模拟交易所/执行者）**
+PaperTradingVenue（模拟交易所/执行者）
 - **定位**: **[新设计]** 模拟真实的证券交易所，是所有交易订单的最终执行者。
 - **核心能力**:
   - **真实约束校验**: 负责处理所有与现实世界相关的交易约束，如现金是否足够、T+1交易规则、涨跌停限制、最小交易单位等。
@@ -1102,12 +1127,12 @@ backtester.plot_results()
 
 ### 风险管理角色
 
-**RiskManager（风险管理器）**
+RiskManager（风险管理器）
 - **定位**: 提供全局的、贯穿交易前后的投资组合风险管理服务。
 - **核心能力**: 投资组合风险评估与控制、交易后风险检查、流动性风险管理等。
 - **文件**: `strategies/risk/risk_manager.py`
 
-**Gate（守门护栏）**
+Gate（守门护栏）
 - **定位**: 实现硬性的风险红线和鲁棒性检查，是交易信号的最后一道防线。
 - **核心能力**: 对信号进行PASS（通过）、WARN（降级通过）或BLOCK（阻止）的三态决策。
 - **集成方式**: 与 `DoubleLayerArbitrator` 深度集成。
@@ -1115,34 +1140,34 @@ backtester.plot_results()
 
 ### 分析与判断角色
 
-**MarketEnvJudge（市场环境判断）**
+MarketEnvJudge（市场环境判断）
 - **定位**: 实时分析和判断当前市场的宏观状态（如牛市、熊市、震荡市）。
 - **核心能力**: 为交易员和选股官提供决策所需的市场环境背景。
 - **文件**: `strategies/market_env_judge.py`
 
-**NewsPolicyAnalyzer（新闻政策分析官）**
+NewsPolicyAnalyzer（新闻政策分析官）
 - **定位**: 负责分析宏观新闻和行业政策对市场及个股的潜在影响。
 - **核心能力**: 关键字识别、新闻情感分析、政策关联性判断。
 - **文件**: `strategies/news_policy_analyzer.py`
 
-**FundamentalAnalyzer（基本面分析官）**
+FundamentalAnalyzer（基本面分析官）
 - **定位**: 负责对上市公司进行深度基本面分析。
 - **核心能力**: 分析财务指标、股东结构、估值水平等。
 - **文件**: `strategies/fundamental_analyzer.py`
 
 ### 训练与优化角色
 
-**TrainingManager（训练管理器）**
+TrainingManager（训练管理器）
 - **定位**: 统一管理和调度所有AI角色的模型训练流程。
 - **核心能力**: 并行训练调度、资源分配、模型版本管理。
 - **文件**: `strategies/training_manager.py`
 
-**EvolutionaryOptimizer（AI进化框架）**
+EvolutionaryOptimizer（AI进化框架）
 - **定位**: 支持策略的持续学习和进化优化。
 - **核心能力**: 基于遗传算法或其它进化算法进行参数寻优。
 - **文件**: `strategies/evolutionary_optimizer.py`
 
-**HyperparameterOptimizer（超参数优化器）**
+HyperparameterOptimizer（超参数优化器）
 - **定位**: 提供自动化的模型超参数寻优工具。
 - **核心能力**: 支持网格搜索、随机搜索、贝叶斯优化等多种采样器。
 - **文件**: `strategies/hyperparameter_optimizer.py`
@@ -1151,7 +1176,7 @@ backtester.plot_results()
 
 各AI角色通过标准化的数据契约进行通信。由 `DoubleLayerArbitrator` 作为中央协调器，调度大部分决策流程。
 
-**BacktestEngine（回测引擎）**
+BacktestEngine（回测引擎）
 - **定位**: 整个交易系统的“演练场”，负责驱动历史数据，模拟和编排上述所有角色的协作流程，以评估策略的历史表现。
 - **核心交互**: 在回测过程中，`BacktestEngine` 会调用 `PaperTradingVenue` 作为其核心的交易执行方，从而统一回测与未来模拟交易的环境。
 - **文件**: `backtest/engine/backtest_engine.py`
@@ -1159,14 +1184,14 @@ backtester.plot_results()
 
 \n## 后续开发方向
 1. 完善`stock_selector.py`中的数据获取方法实现
-3. 增强选股官与风险管理模块的集成
-4. 为选股官添加特征工程能力
-5. 完善探索型交易员的强化学习实现
-6. 增加更多的单元测试和集成测试
-7. 优化系统性能和响应速度
-8. ✓ 完善文档和注释
-9. 添加更多的可视化功能
-10. 集成测试：添加系统级集成测试
+2. 增强选股官与风险管理模块的集成
+3. 为选股官添加特征工程能力
+4. 完善探索型交易员的强化学习实现
+5. 增加更多的单元测试和集成测试
+6. 优化系统性能和响应速度
+7. ✓ 完善文档和注释
+8. 添加更多的可视化功能
+9. 集成测试：添加系统级集成测试
 
 
 
@@ -1175,32 +1200,32 @@ backtester.plot_results()
 ## 代码规范与调试
 ### 代码规范
 为确保代码质量和一致性，项目采用以下规范：
-1. **PEP 8**：Python代码风格指南
-2. **类型注解**：所有函数和方法添加类型注解
-3. **文档字符串**：关键函数和类添加详细文档
-4. **代码格式化**：使用`black`工具自动格式化代码
-5. **静态分析**：使用`pylint`和`mypy`进行代码检查
+1. PEP 8：Python代码风格指南
+2. 类型注解：所有函数和方法添加类型注解
+3. 文档字符串：关键函数和类添加详细文档
+4. 代码格式化：使用`black`工具自动格式化代码
+5. 静态分析：使用`pylint`和`mypy`进行代码检查
 
 ### 调试工具与方法
-1. **代码格式化工具**：使用`black`自动修复缩进错误
+1. 代码格式化工具：使用`black`自动修复缩进错误
    ```bash
    pip install black
    black .
    ```
 
-2. **静态代码分析**：使用`pylint`识别潜在问题
+2. 静态代码分析：使用`pylint`识别潜在问题
    ```bash
    pip install pylint
    pylint your_module.py
    ```
 
-3. **调试器**：使用Python内置的`pdb`或IDE调试工具
+3. 调试器：使用Python内置的`pdb`或IDE调试工具
    ```python
    import pdb;
    pdb.set_trace()
    ```
 
-4. **日志调试**：利用完善的日志系统追踪问题
+4. 日志调试：利用完善的日志系统追踪问题
    ```python
    from utils.logger import logger
    logger.info('This is an info message')

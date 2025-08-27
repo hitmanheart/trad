@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 from typing import Dict, Any
+from core.audit import audit_logger
 
 class GatingNetwork(nn.Module):
     """
@@ -22,17 +23,31 @@ class GatingNetwork(nn.Module):
             nn.Softmax(dim=-1)
         )
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, trace_id: str = None) -> torch.Tensor:
         """
         前向传播。
 
         Args:
             x (torch.Tensor): 输入张量，包含了市场环境和股票特征。
+            trace_id (str, optional): 用于追踪的唯一ID. Defaults to None.
 
         Returns:
             torch.Tensor: 每个专家的权重。
         """
-        return self.gate(x)
+        weights = self.gate(x)
+        
+        if trace_id:
+            audit_logger.log(
+                stage="gating_decision",
+                event="expert_weights_calculated",
+                trace_id=trace_id,
+                data={
+                    "input_features": x.tolist(),
+                    "output_weights": weights.tolist()
+                }
+            )
+            
+        return weights
 
 def get_gating_input(market_env: Dict[str, Any], stock_features: Dict[str, Any]) -> torch.Tensor:
     """

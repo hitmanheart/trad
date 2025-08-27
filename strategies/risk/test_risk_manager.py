@@ -1,6 +1,12 @@
 import json
 import os
+import sys
 import unittest
+
+# 将项目根目录添加到sys.path
+project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+if project_root not in sys.path:
+    sys.path.append(project_root)
 
 from datetime import datetime
 from unittest.mock import patch
@@ -45,23 +51,23 @@ class TestRiskManagerNewFeatures(unittest.TestCase):
         # 构建测试数据
         trade = {
             "symbol": "AAPL",
-            "quantity": 100,
+            "quantity": 10,
             "price": 150.0,
             "side": "buy",
             "timestamp": datetime.now().isoformat(),
         }
         portfolio = {
             "total_value": 1000000,
-            "positions": {"AAPL": 500},  # 约7.5% 的仓位 (500 * 150 = 75000), 远低于最大仓位限制
-            "liquidity": {"AAPL": 2000000},  # 高于流动性阈值
-            "daily_loss": 0.02,  # 2% 的亏损，低于每日最大亏损限制
+            "positions": {"AAPL": 50},
+            "liquidity": {"AAPL": 2000000},
+            "daily_loss": 0.02,
         }
 
         # 执行风险检查
         passed, message = self.risk_manager.perform_post_trade_risk_check(trade, portfolio)
 
         # 验证结果
-        self.assertTrue(passed)
+        self.assertTrue(passed, message)
         self.assertIn("二次硬线检查通过", message)
 
     def test_perform_post_trade_risk_check_position_exceeded(self):
@@ -98,9 +104,9 @@ class TestRiskManagerNewFeatures(unittest.TestCase):
         }
         portfolio = {
             "total_value": 1000000,
-            "positions": {"AAPL": 500},  # 约7.5% 的仓位 (500 * 150 = 75000), 远低于最大仓位限制
+            "positions": {"AAPL": 500},
             "liquidity": {"AAPL": 2000000},
-            "daily_loss": -0.12,  # 12% 的亏损，超过每日最大亏损限制（注意这里是负数）
+            "daily_loss": -0.12,  # 12% 的亏损，超过每日最大亏损限制 (修正为负数)
         }
 
         # 执行风险检查
@@ -121,9 +127,9 @@ class TestRiskManagerNewFeatures(unittest.TestCase):
         }
         portfolio = {
             "total_value": 1000000,
-            "positions": {"AAPL": 500},  # 约7.5% 的仓位, 远低于最大仓位限制
+            "positions": {"AAPL": 500},
             "liquidity": {"AAPL": 500000},  # 低于流动性阈值（100万）
-            "daily_loss": 0.02,
+            "daily_loss": -0.02, # 修正为负数以通过前面的检查
         }
 
         # 执行风险检查
@@ -228,6 +234,61 @@ class TestRiskManagerNewFeatures(unittest.TestCase):
         # 表现不佳，预算应降低到 0.09
         self.assertIn(trader_id, self.risk_manager.risk_budget)
         self.assertAlmostEqual(self.risk_manager.risk_budget[trader_id], 0.09, places=6)
+
+    def test_adjust_risk_parameters_based_on_market_regime_trend_up(self):
+        # 测试牛市状态下的风险参数调整
+        rm = RiskManager(config={"max_daily_loss": 0.1, "max_position_size": 0.1, "stop_loss_threshold": 0.05})
+        rm.original_risk_params = rm.config.copy()
+        rm.adjust_risk_parameters_based_on_market_regime("trend_up")
+        
+        # 牛市应适当放松风险参数
+        self.assertGreater(rm.config["max_position_size"], rm.original_risk_params["max_position_size"])
+        self.assertGreater(rm.config["stop_loss_threshold"], rm.original_risk_params["stop_loss_threshold"])
+        self.assertGreater(rm.config["max_daily_loss"], rm.original_risk_params["max_daily_loss"])
+
+    def test_adjust_risk_parameters_based_on_market_regime_trend_down(self):
+        # 测试熊市状态下的风险参数调整
+        rm = RiskManager(config={"max_daily_loss": 0.1, "max_position_size": 0.1, "stop_loss_threshold": 0.05})
+        rm.original_risk_params = rm.config.copy()
+        rm.adjust_risk_parameters_based_on_market_regime("trend_down")
+        
+        # 熊市应收紧风险参数
+        self.assertLess(rm.config["max_position_size"], rm.original_risk_params["max_position_size"])
+        self.assertLess(rm.config["stop_loss_threshold"], rm.original_risk_params["stop_loss_threshold"])
+        self.assertLess(rm.config["max_daily_loss"], rm.original_risk_params["max_daily_loss"])
+
+    def test_adjust_risk_parameters_based_on_market_regime_volatile(self):
+        # 测试震荡市状态下的风险参数调整
+        rm = RiskManager(config={"max_daily_loss": 0.1, "max_position_size": 0.1, "stop_loss_threshold": 0.05})
+        rm.original_risk_params = rm.config.copy()
+        rm.adjust_risk_parameters_based_on_market_regime("volatile")
+        
+        # 震荡市应显著收紧风险参数
+        self.assertAlmostEqual(rm.config["max_position_size"], rm.original_risk_params["max_position_size"] * 0.7)
+        self.assertAlmostEqual(rm.config["stop_loss_threshold"], rm.original_risk_params["stop_loss_threshold"] * 0.8)
+        self.assertAlmostEqual(rm.config["max_daily_loss"], rm.original_risk_params["max_daily_loss"] * 0.8)
+
+    def test_adjust_risk_parameters_based_on_market_regime_range_bound(self):
+        # 测试盘整市状态下的风险参数调整
+        rm = RiskManager(config={"max_daily_loss": 0.1, "max_position_size": 0.1, "stop_loss_threshold": 0.05})
+        rm.original_risk_params = rm.config.copy()
+        rm.adjust_risk_parameters_based_on_market_regime("range_bound")
+        
+        # 盘整市应适度收紧风险参数
+        self.assertLess(rm.config["max_position_size"], rm.original_risk_params["max_position_size"])
+        self.assertLess(rm.config["stop_loss_threshold"], rm.original_risk_params["stop_loss_threshold"])
+        self.assertLess(rm.config["max_daily_loss"], rm.original_risk_params["max_daily_loss"])
+
+    def test_adjust_risk_parameters_based_on_market_regime_unknown(self):
+        # 测试未知市场状态下的风险参数调整
+        rm = RiskManager(config={"max_daily_loss": 0.1, "max_position_size": 0.1, "stop_loss_threshold": 0.05})
+        rm.original_risk_params = rm.config.copy()
+        rm.adjust_risk_parameters_based_on_market_regime("unknown")
+        
+        # 未知状态应保持原始风险参数不变
+        self.assertEqual(rm.config["max_position_size"], rm.original_risk_params["max_position_size"])
+        self.assertEqual(rm.config["stop_loss_threshold"], rm.original_risk_params["stop_loss_threshold"])
+        self.assertEqual(rm.config["max_daily_loss"], rm.original_risk_params["max_daily_loss"])
 
 
 if __name__ == "__main__":

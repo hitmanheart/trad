@@ -19,7 +19,7 @@ try:
 except Exception:
     # 备用导入路径
     try:
-        from data.cache import MemoryCache, MongoCache, RedisCache
+        from .cache import MemoryCache, MongoCache, RedisCache
     except Exception:
         MemoryCache = None
         RedisCache = None

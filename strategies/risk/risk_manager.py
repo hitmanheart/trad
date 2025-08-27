@@ -22,8 +22,17 @@ class RiskManager:
     支持动态风险参数调整、多级风险评估等功能
     """
 
-    def __init__(self):
-        self.config = ConfigManager().get_risk_config()
+    def __init__(self, config: Optional[Dict] = None):
+        """
+        初始化风险管理器。
+        :param config: (可选) 配置字典，用于覆盖默认配置。
+        """
+        # 优先使用传入的config，否则从ConfigManager加载
+        if config:
+            self.config = config
+        else:
+            self.config = ConfigManager().get_risk_config()
+
         self.logger = logging.getLogger("risk_manager")
         self.logger.info("初始化风险管理模块")
 
@@ -34,6 +43,10 @@ class RiskManager:
             self.logger.warning(f"优化器初始化失败，使用默认策略: {e!s}")
             self.optimizer = None
 
+        # 保存原始风险参数，用于动态调整后的恢复
+        self.original_risk_params = self.config.copy()
+
+        # 初始化风险参数
         self.risk_params = {}
         self.trader_performance = {}
         self.portfolio_risk_score = 0
@@ -44,6 +57,8 @@ class RiskManager:
         self.current_sharpe_ratio = 0.0
         self.current_max_drawdown = 0.0
         self.current_cvar = 0.0
+
+        self.logger.info("风险管理器初始化完成")
 
     def update_risk_parameters(self, params: Dict):
         """
@@ -640,6 +655,43 @@ class RiskManager:
             handle_exception(e, self.logger)
         except Exception as e:
             handle_exception(RiskException(f"更新市场波动率失败: {e!s}", 4019), self.logger)
+
+    def adjust_risk_parameters_based_on_market_regime(self, market_regime: str):
+        """
+        根据市场制度调整风险参数。
+
+        Args:
+            market_regime (str): 当前市场制度 ('trend_up', 'trend_down', 'volatile', 'range_bound').
+        """
+        try:
+            self.logger.info(f"根据市场制度 '{market_regime}' 调整风险参数")
+            
+            # 恢复到原始参数以避免累积效应
+            self.config = self.original_risk_params.copy()
+
+            if market_regime == 'trend_up':
+                self.config['max_position_size'] *= 1.2
+                self.config['stop_loss_threshold'] *= 1.1
+                self.config['max_daily_loss'] *= 1.1
+            elif market_regime == 'trend_down':
+                self.config['max_position_size'] *= 0.8
+                self.config['stop_loss_threshold'] *= 0.9
+                self.config['max_daily_loss'] *= 0.9
+            elif market_regime == 'volatile':
+                self.config['max_position_size'] *= 0.7
+                self.config['stop_loss_threshold'] *= 0.8
+                self.config['max_daily_loss'] *= 0.8
+            elif market_regime == 'range_bound':
+                self.config['max_position_size'] *= 0.9
+                self.config['stop_loss_threshold'] *= 0.95
+                self.config['max_daily_loss'] *= 0.95
+            else: # unknown or other states
+                self.logger.info(f"未知的市场制度 '{market_regime}'，风险参数保持不变。")
+
+            self.logger.info(f"调整后的风险参数: {self.config}")
+
+        except Exception as e:
+            handle_exception(RiskException(f"根据市场制度调整风险参数失败: {e!s}", 4027), self.logger)
 
     def learn_from_performance(self, trader_id_or_reward: Any):
         """

@@ -1,4 +1,4 @@
-import logging
+import json
 import logging
 import os
 import sys
@@ -30,7 +30,6 @@ else:
 # 配置日志
 logger = logging.getLogger("DoubleLayerArbitrator")
 decision_logger = get_decision_logger()
-decision_logger = get_decision_logger()
 
 
 class DoubleLayerArbitrator:
@@ -42,12 +41,39 @@ class DoubleLayerArbitrator:
         risk_manager: RiskManager,
         rebalance_policy: RebalancePolicy,
         planner: Planner,
+        gating_rules_path: str = "config/gating_rules.json",
     ):
         self.strategy_selector = strategy_selector
         self.risk_manager = risk_manager
         self.rebalance_policy = rebalance_policy
         self.planner = planner
         self.arbitration_history = []
+        self.gating_rules = self._load_gating_rules(gating_rules_path)
+
+    def _load_gating_rules(self, path: str) -> Dict[str, Any]:
+        """加载门控规则文件"""
+        default_rules = {
+            "GATE_GROSS_EXPOSURE_LIMIT": {"value": 1.0, "id": "GATE_GROSS_EXPOSURE_LIMIT"},
+            "GATE_WARN_FREQUENCY_THRESHOLD": {"value": 0.3, "id": "GATE_WARN_FREQUENCY_THRESHOLD"}
+        }
+        try:
+            if os.path.exists(path):
+                with open(path, 'r') as f:
+                    rules_from_file = json.load(f)
+                    # 将列表转换为以 id 为键的字典以便快速查找
+                    rules = {rule['id']: rule for rule in rules_from_file}
+                    # 确保关键规则存在
+                    for key, default_value in default_rules.items():
+                        if key not in rules:
+                            rules[key] = default_value
+                    logger.info(f"成功加载门控规则: {path}")
+                    return rules
+            else:
+                logger.warning(f"门控规则文件未找到: {path}. 使用默认规则。")
+                return default_rules
+        except Exception as e:
+            logger.error(f"加载门控规则失败: {e}. 使用默认规则。", exc_info=True)
+            return default_rules
 
     def select_and_validate_strategy(
         self, market_data: pd.DataFrame, portfolio: Dict[str, float]
@@ -453,10 +479,13 @@ class DoubleLayerArbitrator:
                     decision = "PASS"
                     adjusted = bool(post_cap.get("changed", False))
 
-                    # 组合层总体敞口收敛（保持原有行为）
+                    # 从动态规则中获取总敞口限制
+                    gross_exposure_limit = self.gating_rules.get("GATE_GROSS_EXPOSURE_LIMIT", {}).get("value", 1.0)
+                    
+                    # 组合层总体敞口收敛（使用动态阈值）
                     gross = float(sum(max(0.0, float(sig.get("target_position", 0.0))) for sig in signals.values()))
-                    if gross > 1.0 + 1e-9:
-                        scale = 1.0 / gross
+                    if gross > gross_exposure_limit + 1e-9:
+                        scale = gross_exposure_limit / gross
                         for _sym, sig in signals.items():
                             sig["target_position"] = max(0.0, float(sig.get("target_position", 0.0)) * scale)
                         adjusted = True

@@ -146,16 +146,17 @@ class PositionLot:
 class PaperTradingPortfolio(IPortfolio):
     """模拟持仓实现，支持T+1和资金冻结"""
 
-    def __init__(self, initial_cash: float = 0.0):
-        self.initial_capital = initial_cash
-        self.cash = initial_cash
+    def __init__(self, initial_capital: float = 0.0, account_tag: Optional[str] = None):
+        self.initial_capital = initial_capital
+        self.cash = initial_capital
+        self.account_tag = account_tag  # 新增：账户标签
         self.frozen_cash = 0.0
         self.positions: Dict[str, List[PositionLot]] = {}
         self.frozen_positions: Dict[str, float] = {}
         self.trade_history: List[ITrade] = []
         self.daily_history: List[Dict[str, Any]] = []  # 新增：用于存储每日快照
         self.holdings_value = 0.0
-        self.total_value = initial_cash
+        self.total_value = initial_capital
 
     def update_market_value(self, market_data: Dict[str, Any], price_field: str = 'close', from_snapshot: bool = True):
         """
@@ -450,9 +451,10 @@ class PaperTradingVenue(IExecution):
     它处理订单的发送、取消，并模拟A股市场的交易规则。
     """
 
-    def __init__(self, venue_id: str, config: Optional[Dict[str, Any]] = None, portfolio: Optional[IPortfolio] = None, _match_on_send: Optional[bool] = None):
+    def __init__(self, venue_id: str, config: Optional[Dict[str, Any]] = None, portfolio: Optional[IPortfolio] = None, _match_on_send: Optional[bool] = None, account_tag: Optional[str] = None):
         self.venue_id = venue_id
         self.config = config or {}
+        self.account_tag = account_tag # 新增
         
         # 优先使用显式传入的 _match_on_send 参数
         if _match_on_send is not None:
@@ -484,7 +486,10 @@ class PaperTradingVenue(IExecution):
         if portfolio:
             self.portfolio = portfolio
         else:
-            self.portfolio = PaperTradingPortfolio(initial_cash=self.config.get("initial_cash", 1_000_000.0))
+            self.portfolio = PaperTradingPortfolio(
+                initial_cash=self.config.get("initial_cash", 1_000_000.0),
+                account_tag=self.account_tag # 传递标签
+            )
         self.orders: Dict[str, IOrder] = {}
         self.trades: List[ITrade] = []
         self.current_time = datetime.now()

@@ -26,10 +26,11 @@ class NewsPolicyAnalyzer:
     新闻政策分析官，负责分析新闻和政策对市场的影响
     """
 
-    def __init__(self, config: Optional[Dict] = None):
+    def __init__(self, config: Optional[Dict] = None, data_cache: Optional[Any] = None):
         """
         初始化新闻政策分析官
         :param config: 配置字典
+        :param data_cache: 数据缓存实例
         """
         self.config = config or {
             "relevant_keywords": ["经济", "政策", "股市", "金融", "央行", "利率", "汇率"],
@@ -39,17 +40,7 @@ class NewsPolicyAnalyzer:
             "policy_cache_expire_days": 14,
         }
         self.sentiment_analyzer = SentimentIntensityAnalyzer()
-        # 初始化数据缓存，使用统一配置
-        from config.config_manager import get_config
-
-        unified_config = get_config()
-        self.data_cache = DataCache(config=unified_config)
-        # 设置新闻和政策缓存过期时间（覆盖统一配置的news/policy过期天数）
-        if isinstance(self.data_cache.expire_days, dict):
-            self.data_cache.expire_days["news"] = self.config.get("news_cache_expire_days", 3)
-            self.data_cache.expire_days["policy"] = self.config.get("policy_cache_expire_days", 14)
-        else:
-            self.data_cache.expire_days = self.config.get("news_cache_expire_days", 3)
+        self.data_cache = data_cache
         # 加载已缓存的新闻和政策数据
         self.news_cache = self._load_cached_news()
         self.policy_cache = self._load_cached_policies()

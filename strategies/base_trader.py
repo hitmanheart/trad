@@ -67,7 +67,7 @@ class BaseTrader:
         self._transition_to(TraderStatus.INITIALIZED)
         self.logger.info(f"Trader {self.name} has been initialized.")
 
-    def make_decision(self, data, portfolio=None):
+    def make_decision(self, data, market_data=None, portfolio=None):
         """
         执行交易的核心逻辑，采用模板方法模式。
         """
@@ -90,7 +90,7 @@ class BaseTrader:
             self._pre_decision_hooks(data)
 
             self.logger.debug("Executing core decision logic...")
-            trade_decision = self._core_decision_logic(data, portfolio)
+            trade_decision = self._core_decision_logic(data, market_data, portfolio)
             self.logger.info(f"Decision made: {json.dumps(trade_decision)}")
 
             self.logger.debug("Executing post-decision hooks...")
@@ -138,9 +138,17 @@ class BaseTrader:
             # Fallback for other types, might need adjustment based on usage
             pass
 
-    def _core_decision_logic(self, data: Any, portfolio: Any = None) -> Dict[str, Any]:
+    def _core_decision_logic(self, data: Any, market_data: Any = None, portfolio: Any = None) -> Dict[str, Any]:
         """
         核心交易决策逻辑，必须由子类实现。
+
+        Args:
+            data (Any): 当前市场快照数据。
+            market_data (Any): 完整的市场数据对象，用于访问历史数据。
+            portfolio (Any): 当前投资组合状态。
+
+        Returns:
+            Dict[str, Any]: 交易决策字典。
         """
         raise NotImplementedError("Subclasses must implement the _core_decision_logic method")
 

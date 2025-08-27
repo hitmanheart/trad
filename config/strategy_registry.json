@@ -1,0 +1,18 @@
+{
+    "environments": {
+        "production": {
+            "champion_strategy_id": "stable_trader_001",
+            "challenger_strategies": [
+                {
+                    "id": "opportunistic_trader_002",
+                    "status": "active",
+                    "start_date": "2025-09-01"
+                }
+            ]
+        },
+        "staging": {
+            "champion_strategy_id": "trend_trader_003",
+            "challenger_strategies": []
+        }
+    }
+}

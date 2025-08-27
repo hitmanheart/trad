@@ -233,146 +233,122 @@ class BacktestEngine:
 
         return data
 
-    def run_backtest_event_driven(self, market_data: MarketData) -> pd.DataFrame:
+    def run_backtest_event_driven(self, strategy_manager, market_data: MarketData, execution_context: Optional[dict] = None) -> Dict[str, pd.DataFrame]:
         """
-        执行事件驱动回测。
+        事件驱动回测，支持灰度发布下的多账户并行测试。
 
         Args:
+            strategy_manager: 策略管理器实例。
             market_data (MarketData): 包含所有标的历史市场数据的对象。
+            execution_context (Optional[dict]): 执行上下文，包含账户标识等信息。
 
         Returns:
-            pd.DataFrame: 包含每日投资组合价值和性能指标的回测结果。
+            一个字典，包含每个账户的投资组合历史。
         """
         from core.execution.paper_trading import PaperTradingPortfolio, PaperTradingVenue
+        logger.info(f"开始事件驱动回测, 时间: {market_data.start_date} to {market_data.end_date}")
 
-        # 1. 初始化
-        # 重置关键组件以确保回测环境的纯净
-        self.portfolio = PaperTradingPortfolio(initial_cash=self.initial_capital)
-        backtest_config = self.config.get("backtest", {})
-        signal_converter_config = backtest_config.get("signal_converter", {})
-        self.signal_converter = SignalConverter(
-            price_field=signal_converter_config.get("price_field", "close"),
-            min_trade_value=signal_converter_config.get("min_trade_value", 200.0)
-        )
-        self.execution_handler = PaperTradingVenue(
-            venue_id="paper_trading_venue",
-            config=backtest_config.get("execution", {}),
-            portfolio=self.portfolio,
-            _match_on_send=False
-        )
-        self.portfolio.execution_handler = self.execution_handler
+        # 根据 execution_context 决定要运行的账户
+        if execution_context and 'account_tag' in execution_context:
+            account_tags = [execution_context['account_tag']]
+            logger.info(f"根据执行上下文，仅运行账户: {account_tags}")
+        else:
+            account_tags = ['champion', 'challenger']
+            logger.info("默认运行冠军和挑战者双账户")
 
-        # 使用 self 的组件
-        portfolio = self.portfolio
-        signal_converter = self.signal_converter
-        execution_handler = self.execution_handler
-        strategy = self.strategy
+        # 1. 初始化投资组合
+        portfolios = {}
+        execution_handlers = {}
         
-        if not strategy.get_status() in [TraderStatus.INITIALIZED, TraderStatus.RUNNING]:
-            logger.warning(f"策略 {strategy.name} 未初始化，现在进行初始化。")
-            strategy.initialize()
+        for tag in account_tags:
+            portfolio = PaperTradingPortfolio(
+                initial_capital=self.initial_capital,
+                account_tag=tag
+            )
+            
+            execution_handler = PaperTradingVenue(
+                venue_id=f"paper_trading_venue_{tag}",
+                config=self.config.get("backtest", {}).get("execution", {}),
+                portfolio=portfolio,
+                _match_on_send=False,
+                account_tag=tag
+            )
+            portfolio.execution_handler = execution_handler
+            portfolios[tag] = portfolio
+            execution_handlers[tag] = execution_handler
 
-        logger.info(f"开始事件驱动回测... 初始资金: {portfolio.initial_capital}")
-        
-        # 2. 回测循环
+        # 获取统一的日期索引
         all_dates = list(market_data.iter_dates())
         if not all_dates:
             logger.warning("市场数据为空，无法进行回测。")
-            return portfolio.get_daily_portfolio_history()
+            return {}
 
-        previous_market_snapshot = None
+        # 2. 事件循环
         for timestamp, market_snapshot in all_dates:
             logger.info(f"--- New Day: {timestamp.date()} ---")
             
-            # 1. 使用当前的市场快照更新组合价值，作为今天决策的基准
-            portfolio.update_market_value(market_snapshot)
-
             # 提取所有资产的收盘价，并设置为前一交易日收盘价
-            # 这是为了满足交易所的涨跌停板和市价单估价要求
             close_prices = {
                 asset: data['close']
                 for asset, data in market_snapshot.items()
                 if 'close' in data and pd.notna(data['close'])
             }
-            self.execution_handler.set_previous_close_prices(close_prices)
-            
-            logger.info(f"[Decision Base] Portfolio Value for {timestamp.date()}: {portfolio.total_value:.2f}, Cash: {portfolio.cash:.2f}")
 
-            # 2. 为每个资产生成交易信号
-            signal_objects: List[Signal] = []
-            logger.info(f"Processing market snapshot for {timestamp.date()}: {market_snapshot}")
-            
-            for symbol, asset_data in market_snapshot.items():
-                logger.info(f"Making decision for {symbol} with data: {asset_data}")
-                decision = strategy.make_decision(asset_data, self.portfolio)
-                logger.info(f"Got decision for {symbol}: {decision}")
+            for tag, portfolio in portfolios.items():
+                execution_handler = execution_handlers[tag]
+                execution_handler.set_previous_close_prices(close_prices)
                 
-                if decision and decision.get("action") != "hold" and "target_position" in decision:
-                    signal_obj = Signal(
-                        symbol=symbol,
-                        target_position=decision["target_position"],
-                        signal_source=strategy.name,
-                        timestamp=timestamp
+                # 2.1 更新组合市值
+                portfolio.update_market_value(market_snapshot)
+                logger.info(f"[{tag.upper()}] Portfolio Value for {timestamp.date()}: {portfolio.total_value:.2f}, Cash: {portfolio.cash:.2f}")
+
+                # 2.2 决策融合
+                execution_context = {'account_tag': tag}
+                fused_signals = strategy_manager.fuse_decisions(market_snapshot, market_data, execution_context)
+
+                # 2.3 信号转换为订单
+                signal_objects = []
+                if fused_signals:
+                    for symbol, target_pos in fused_signals.items():
+                        signal_objects.append(Signal(
+                            symbol=symbol,
+                            target_position=target_pos,
+                            signal_source=f"fused_{tag}",
+                            timestamp=timestamp
+                        ))
+
+                if signal_objects:
+                    orders = self.signal_converter.convert(
+                        portfolio=portfolio,
+                        signals=signal_objects,
+                        latest_market_data=market_snapshot,
                     )
-                    signal_objects.append(signal_obj)
-            
-            if signal_objects:
-                logger.info(f"Generated signals: {[s.__dict__ for s in signal_objects]}")
-
-                # 2. 如果有信号，则统一转换为订单
-                orders = self.signal_converter.convert(
-                    portfolio=self.portfolio,
-                    signals=signal_objects,
-                    latest_market_data=market_snapshot,
-                )
-
-                # 调试日志：检查生成的订单
-                if orders:
-                    logger.info(f"[DEBUG] Generated {len(orders)} orders for timestamp {timestamp}.")
-                    for i, order in enumerate(orders):
-                        logger.info(f"[DEBUG]   Order #{i+1}: {str(order)}")
-
-                    logger.info(f"Converted to orders: {[str(o) for o in orders]}")
-                    logger.info(f"--> Sending {len(orders)} orders to execution handler...")
-                    # 3. 发送所有生成的订单
-                    for order in orders:
-                        self.execution_handler.send_order(order=order)
-                    logger.info(f"--> Finished sending orders.")
                 else:
-                    logger.info(f"[DEBUG] No orders generated for timestamp {timestamp}.")
-
-            # 处理订单执行
-            logger.info(f"--> Processing orders for timestamp {timestamp.date()}...")
-            trades = execution_handler.process_orders(timestamp, market_snapshot)
-            logger.info(f"--> Finished processing orders.")
-
-            # The portfolio is updated within process_orders. Here, we just log the trades.
-            if trades:
-                logger.info(f"Received {len(trades)} trades from execution handler.")
-                for trade in trades:
-                    logger.info(f"  Trade processed: {trade}")
-                logger.info("Finished logging trades for this timestamp.")
-
-            # 在处理完所有事务后再次更新和记录最终状态
-            portfolio.update_market_value(market_snapshot)
-            logger.info(f"[After] Portfolio Value: {portfolio.total_value:.2f}, Cash: {portfolio.cash:.2f}")
-            
-            # 记录每日投资组合快照
-            portfolio.record_daily_snapshot(timestamp.date())
-            positions_summary = {p: q for p, q in portfolio.get_all_positions().items()}
-            logger.info(f"[After] Positions: {positions_summary}")
-
-            # 为下一次循环准备数据
-            previous_market_snapshot = market_snapshot
+                    orders = []
 
 
+                # 2.4 订单执行
+                if orders:
+                    for order in orders:
+                        execution_handler.send_order(order=order)
+                
+                execution_handler.process_orders(timestamp, market_snapshot)
+
+                # 2.5 记录每日快照
+                portfolio.update_market_value(market_snapshot) # Re-update after trades
+                portfolio.record_daily_snapshot(timestamp.date())
+                logger.info(f"[{tag.upper()}] [After] Portfolio Value: {portfolio.total_value:.2f}")
 
 
+        # 3. 结果收集
+        results = {}
+        for tag, portfolio in portfolios.items():
+            logger.info(f"正在为账户 '{tag}' 生成性能报告...")
+            portfolio.create_performance_report()
+            results[tag] = portfolio.get_daily_portfolio_history()
 
-        # 3. 完成与返回
-        logger.info("回测完成。正在生成性能报告...")
-        portfolio.create_performance_report()
-        return portfolio.get_daily_portfolio_history()
+        logger.info("事件驱动回测完成。")
+        return results
 
 
 

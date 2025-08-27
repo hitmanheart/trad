@@ -20,10 +20,11 @@ class StockPoolManager:
     股票池管理器，负责筛选非垃圾股并维护股票池
     """
 
-    def __init__(self, config_manager: "ConfigManager"):
+    def __init__(self, config_manager: "ConfigManager", data_cache: Optional[Any] = None):
         """
         初始化股票池管理器
         :param config_manager: 配置管理器实例
+        :param data_cache: 数据缓存实例
         """
         # 动态导入以避免循环依赖
         from config.config_manager import ConfigManager
@@ -46,7 +47,10 @@ class StockPoolManager:
             "update_frequency": 30,
         }
         # 初始化数据缓存（统一配置）
-        self.cache = DataCache(config=self.cm.get_config())
+        if data_cache:
+            self.cache = data_cache
+        else:
+            self.cache = DataCache(config=self.cm.get_config())
         self.stock_pool = pd.DataFrame()
         self.last_update_date = None
 

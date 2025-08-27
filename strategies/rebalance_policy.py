@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 
 from utils.log_config import get_logger
+from core.audit import audit_logger
 
 # 统一日志
 logger = get_logger(__name__)
@@ -129,6 +130,21 @@ class RebalancePolicy:
         - 仅调整各标的的 signal["target_position"], 不修改其它字段与键集合。
         - 统一按比例缩放到目标股票权重，不改变相对权重结构。
         """
+        # 审计：记录再平衡前的状态
+        trace_id = audit_logger.log(
+            stage="rebalance_signals",
+            event="before_rebalance",
+            data={
+                "portfolio": portfolio,
+                "signals": signals,
+                "params": {
+                    "rebalance_frequency": self.rebalance_frequency,
+                    "risk_tolerance": self.risk_tolerance,
+                    "max_deviation": self.max_deviation,
+                },
+            },
+        )
+
         try:
             # 组合聚合
             if isinstance(portfolio, dict) and "assets" in portfolio:
@@ -171,10 +187,26 @@ class RebalancePolicy:
                 if "target_position" in new_sig:
                     new_sig["target_position"] = max(0.0, float(new_sig["target_position"]) * scale)
                 adjusted_signals[sym] = new_sig
+            
+            # 审计：记录再平衡后的状态
+            audit_logger.log(
+                stage="rebalance_signals",
+                event="after_rebalance",
+                data={"adjusted_signals": adjusted_signals, "scale_factor": scale},
+                trace_id=trace_id,
+            )
 
             return adjusted_signals
-        except Exception:
+        except Exception as e:
+            # 审计：记录异常
+            audit_logger.log(
+                stage="rebalance_signals",
+                event="rebalance_error",
+                data={"error": str(e)},
+                trace_id=trace_id,
+            )
             # 出错回退：不做调整
+            logger.error(f"Error during adjust_for_rebalance: {e}", exc_info=True)
             return signals
 
     def calculate_rebalance(self, portfolio: Dict[str, float], market_env: str = "normal") -> Dict[str, float]:

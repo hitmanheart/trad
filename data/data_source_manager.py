@@ -39,7 +39,7 @@ class DataSourceManager:
         if cls in cls._instances:
             del cls._instances[cls]
 
-    def __init__(self, config_manager: Optional[ConfigManager] = None):
+    def __init__(self, config_manager: Optional[ConfigManager] = None, data_cache: Optional[Any] = None):
         if config_manager and isinstance(config_manager, ConfigManager):
             self.cm = config_manager
         else:
@@ -52,8 +52,8 @@ class DataSourceManager:
         mongodb_uri = self.config.get("mongo_uri", "mongodb://localhost:27017/")
         # 从连接字符串中提取数据库名称
         db_name = mongodb_uri.split("/")[-1] if "/" in mongodb_uri else "stock_data"
-        # 延迟导入和初始化 DataCache
-        self._data_cache = None
+        # 直接使用传入的数据缓存实例
+        self._data_cache = data_cache
         self._mongodb_uri = mongodb_uri
         self._db_name = db_name
         self._data_loader = None
@@ -163,9 +163,10 @@ class DataSourceManager:
     def _load_performance_data(self):
         """加载历史性能数据"""
         try:
-            # 尝试从MongoDB加载性能数据
-            if self.data_cache and self.data_cache.client is not None:
-                performance_doc = self.data_cache.db["data_source_performance"].find_one({})
+            # 修正：通过 mongo_cache.col.database 获取 db 对象
+            if self.data_cache and self.data_cache.mongo_cache and self.data_cache.mongo_cache.col is not None:
+                db = self.data_cache.mongo_cache.col.database
+                performance_doc = db["data_source_performance"].find_one({})
                 if performance_doc:
                     self.source_performance = performance_doc["data"]
                     logger.info("Loaded data source performance data from MongoDB")
@@ -175,13 +176,14 @@ class DataSourceManager:
     def _save_performance_data(self):
         """保存性能数据到缓存"""
         try:
-            # 保存性能数据到MongoDB
-            if self.data_cache and self.data_cache.client is not None:
+            # 修正：通过 mongo_cache.col.database 获取 db 对象
+            if self.data_cache and self.data_cache.mongo_cache and self.data_cache.mongo_cache.col is not None:
                 performance_data = {
                     "data": self.source_performance,
                     "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 }
-                self.data_cache.db["data_source_performance"].update_one({}, {"$set": performance_data}, upsert=True)
+                db = self.data_cache.mongo_cache.col.database
+                db["data_source_performance"].update_one({}, {"$set": performance_data}, upsert=True)
                 logger.info("Saved data source performance data to MongoDB")
         except Exception as e:
             logger.error(f"Failed to save performance data: {e}")

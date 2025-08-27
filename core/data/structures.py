@@ -31,6 +31,34 @@ class MarketData:
     def end_date(self) -> datetime:
         return self.data.index.max()
 
+    def get_history_for_symbol(self, symbol: str, date: datetime, lookback_days: int) -> Optional[pd.DataFrame]:
+        """
+        获取指定标的在特定日期前回溯一段时间的历史数据。
+
+        Args:
+            symbol: 标的ID.
+            date: 结束日期（包含）.
+            lookback_days: 回溯天数.
+
+        Returns:
+            一个包含历史数据的DataFrame，如果数据不足则返回None.
+        """
+        if symbol not in self.assets:
+            return None
+        
+        # 获取到指定日期的所有数据
+        data_up_to_date = self.data.loc[:date]
+        
+        # 筛选特定标的
+        symbol_data = data_up_to_date.xs(symbol, level=0, axis=1)
+        
+        # 如果数据点少于回溯天数，则认为历史数据不足
+        if len(symbol_data) < lookback_days:
+            return None
+            
+        # 返回最近N天的数据
+        return symbol_data.tail(lookback_days)
+
     def iter_dates(self) -> Iterator[Tuple[datetime, Dict[str, Dict[str, Any]]]]:
         """
         按日期迭代市场数据，生成每个时间点的市场快照。

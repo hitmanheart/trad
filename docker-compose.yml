@@ -2,6 +2,7 @@ services:
   # 主应用服务
   app:
     build: .
+    command: ["sh", "-c", "tail -f /dev/null"]
     volumes:
       - .:/app
       - ./logs:/app/logs
@@ -10,7 +11,6 @@ services:
     environment:
       - PYTHONUNBUFFERED=1
       - TZ=Asia/Shanghai
-      - LOG_LEVEL=INFO
       - MONGO_HOST=mongo
       - REDIS_HOST=redis
       - REDIS_PORT=6379

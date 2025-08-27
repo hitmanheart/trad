@@ -1,0 +1,26 @@
+{
+    "trend_up_aggressive": {
+        "market_state": "trend_up",
+        "confidence_threshold": 0.75,
+        "parameter_adjustments": {
+            "short_window": 5,
+            "long_window": 20
+        }
+    },
+    "trend_down_conservative": {
+        "market_state": "trend_down",
+        "confidence_threshold": 0.75,
+        "parameter_adjustments": {
+            "short_window": 15,
+            "long_window": 40
+        }
+    },
+    "volatile_wide_bands": {
+        "market_state": "volatile",
+        "confidence_threshold": 0.7,
+        "parameter_adjustments": {
+            "short_window": 10,
+            "long_window": 50
+        }
+    }
+}

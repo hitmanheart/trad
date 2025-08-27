@@ -1,8 +1,15 @@
-from loguru import logger
 import json
 import uuid
 from datetime import datetime
 from pathlib import Path
+
+from loguru import logger
+
+
+def generate_trace_id() -> str:
+    """生成一个唯一的跟踪ID。"""
+    return str(uuid.uuid4())
+
 
 class AuditLogger:
     """
@@ -23,7 +30,7 @@ class AuditLogger:
 
     def _generate_trace_id(self) -> str:
         """生成一个唯一的跟踪ID。"""
-        return str(uuid.uuid4())
+        return generate_trace_id()
 
     def log(self, stage: str, event: str, data: dict, trace_id: str | None = None) -> str:
         """
@@ -46,7 +53,7 @@ class AuditLogger:
             "timestamp": datetime.utcnow().isoformat(),
             "stage": stage,
             "event": event,
-            "data": data
+            "data": data,
         }
 
         try:
@@ -57,6 +64,7 @@ class AuditLogger:
             logger.error(f"失败的日志条目: {log_entry}")
 
         return trace_id
+
 
 # 创建一个单例实例，方便在整个应用中调用
 audit_logger = AuditLogger()

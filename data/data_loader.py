@@ -60,7 +60,7 @@ class DataLoader(BaseDataInterface):
     # 类级别计数器，用于跟踪实例创建
     instance_count = 0
 
-    def __init__(self):
+    def __init__(self, data_cache: Optional[Any] = None, config_manager: Optional['ConfigManager'] = None):
         """
         初始化数据加载器
         """
@@ -74,7 +74,13 @@ class DataLoader(BaseDataInterface):
         self.settings = settings
         # 兼容旧的 self.config 字典用法
         self.config = settings.model_dump(exclude_none=True)
-        self.cm = ConfigManager.get_instance()
+        self.cm = config_manager or ConfigManager.get_instance()
+
+        if data_cache:
+            self.data_cache = data_cache
+        else:
+            from data.data_cache import DataCache
+            self.data_cache = DataCache(config=self.cm.get_config())
 
         # 从统一配置中获取分钟级数据配置
         self.minute_cfg = self.config.get("minute_data", {})
@@ -88,7 +94,6 @@ class DataLoader(BaseDataInterface):
         # 延迟加载对象
         self._source_manager = None
         self._stock_pool_manager = None
-        self._data_cache = None
         # 启动增量更新
         self._start_incremental_update()
 

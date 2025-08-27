@@ -20,42 +20,53 @@ class DataProcessor:
     _instance = None
     _lock = False
 
-    def __new__(cls, cache_dir="./data/cache"):
+    def __new__(cls, *args, **kwargs):
         if cls._instance is None and not cls._lock:
-                cls._lock = True
-                cls._instance = super().__new__(cls)
-                # 初始化实例属性
-                try:
-                    from config.config_manager import get_config
-                    from data.data_cache import DataCache
-
-                    # 使用统一配置初始化
-                    unified_config = get_config()
-                    cls._instance.cache = DataCache(config=unified_config)
-
-                    # 初始化数据质量工具
-                    dq_config = unified_config.get("data_quality", {})
-                    default_policy_name = dq_config.get("default_policy", "strict")
-                    policy_config = dq_config.get("policies", {}).get(default_policy_name, {})
-
-                    cls._instance.missing_value_handler = MissingValueHandler(policy_config.get("missing_value", {}))
-                    cls._instance.outlier_detector = OutlierDetector(policy_config.get("outlier", {}))
-                    cls._instance.duplicate_check_config = dq_config.get("duplicate_check", {})
-                    cls._instance.alerting_manager = AlertingManager(dq_config.get("alerting", {}))
-                    cls._instance.data_cleaner = DataCleaner(dq_config)
-
-                except Exception as e:
-                    logger.error(f"Failed to initialize DataProcessor components: {e}")
-                    # 降级：没有缓存也不影响数据清洗功能
-                    cls._instance.cache = None
-                    cls._instance.missing_value_handler = None
-                    cls._instance.data_cleaner = DataCleaner()  # 使用默认配置
-                cls._lock = False
+            cls._lock = True
+            cls._instance = super().__new__(cls)
+            cls._lock = False
         return cls._instance
 
-    def __init__(self, cache_dir="./data/cache"):
-        # 由于__new__已经确保了单例，这里不需要重复初始化
-        pass
+    def __init__(self, data_cache: Optional[Any] = None, config_manager: Optional['ConfigManager'] = None):
+        if hasattr(self, '_initialized') and self._initialized:
+            return
+
+        try:
+            if config_manager and isinstance(config_manager, ConfigManager):
+                self.cm = config_manager
+            else:
+                from config.config_manager import ConfigManager
+                self.cm = ConfigManager()
+
+            unified_config = self.cm.get_config()
+            self.config = unified_config
+
+            if data_cache:
+                self.cache = data_cache
+            else:
+                from data.data_cache import DataCache
+                self.cache = DataCache(config=unified_config)
+
+            # 初始化数据质量工具
+            dq_config = unified_config.get("data_quality", {})
+            default_policy_name = dq_config.get("default_policy", "strict")
+            policy_config = dq_config.get("policies", {}).get(default_policy_name, {})
+
+            self.missing_value_handler = MissingValueHandler(policy_config.get("missing_value", {}))
+            self.outlier_detector = OutlierDetector(policy_config.get("outlier", {}))
+            self.duplicate_check_config = dq_config.get("duplicate_check", {})
+            self.alerting_manager = AlertingManager(dq_config.get("alerting", {}))
+            self.data_cleaner = DataCleaner(dq_config)
+
+        except Exception as e:
+            logger.error(f"Failed to initialize DataProcessor components: {e}")
+            # 降级：没有缓存也不影响数据清洗功能
+            self.cache = None
+            self.missing_value_handler = None
+            self.data_cleaner = DataCleaner()  # 使用默认配置
+            self.config = {}
+
+        self._initialized = True
 
     def clean_data(self, df, data_type):
         """清洗和标准化数据
