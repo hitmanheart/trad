@@ -12,6 +12,7 @@ from stable_baselines3.common.evaluation import evaluate_policy
 
 from core.governance.version_control import get_git_commit_hash
 from core.logging.log_config import get_logger
+from data.loader.data_loader import DataLoader
 from strategies.ai_traders.base_trader import BaseEnvTrader
 
 from .trader_stable import TradingEnv
@@ -25,14 +26,14 @@ class OpportunisticTrader(BaseEnvTrader):
     继承自 BaseEnvTrader，利用其标准化的工作流程。
     """
 
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: Dict[str, Any], **kwargs):
         """
         初始化机会型交易员。
 
         Args:
             config (Dict[str, Any]): 交易员配置字典，包含trader_id、version等参数
         """
-        super().__init__(config)
+        super().__init__(config=config, **kwargs)
         self.model = None
         self.is_trained = False
         logger.info(f"机会型交易员 {self.trader_id} (版本: {self.version}) 已初始化。")
@@ -57,8 +58,6 @@ class OpportunisticTrader(BaseEnvTrader):
         logger.info(f"为股票 {stock_code} 准备数据，时间范围: {start_date} 到 {end_date}")
 
         # 从数据加载器获取数据
-        from common.data_loader import DataLoader
-
         data_loader = DataLoader()
         df = data_loader.get_stock_data(stock_code, start_date, end_date, "qfq")
 

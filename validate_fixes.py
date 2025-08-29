@@ -3,14 +3,17 @@
 验证修复效果的简化脚本
 """
 
-import subprocess
-
 
 def run_single_test(test_path):
     """运行单个测试并返回结果"""
     try:
         # 使用安全的 subprocess 调用方式
         import shutil
+        import subprocess
+
+        # 安全检查：确保test_path是安全的文件路径
+        if not isinstance(test_path, str) or ".." in test_path or test_path.startswith("/"):
+            raise ValueError(f"Invalid test path: {test_path}")
 
         python_executable = shutil.which("python") or "python"
         result = subprocess.run(

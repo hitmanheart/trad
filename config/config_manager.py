@@ -40,8 +40,7 @@ class ConfigManager:
     _initialized: bool = False
     _config_dir: ClassVar[str] = os.path.dirname(__file__)
 
-    _instance = None
-    _lock = threading.Lock()  # 添加线程锁
+    _lock = threading.RLock()  # 添加线程锁
 
     def __new__(cls):
         """线程安全的单例模式实现"""
@@ -49,7 +48,7 @@ class ConfigManager:
             with cls._lock:  # 使用线程锁保护实例创建过程
                 # 双重检查锁定模式
                 if cls._instance is None:
-                    cls._instance = super(ConfigManager, cls).__new__(cls)
+                    cls._instance = super().__new__(cls)
                     cls._instance._initialized = False
         return cls._instance
 

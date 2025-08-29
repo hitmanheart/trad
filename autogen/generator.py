@@ -1,4 +1,5 @@
 import secrets
+import random
 
 from datetime import datetime
 
@@ -67,8 +68,8 @@ class StrategyGenerator:
         num_buy_conditions = secrets.randbelow(len(self.search_space.get("buy_conditions", []))) + 1
         num_sell_conditions = secrets.randbelow(len(self.search_space.get("sell_conditions", []))) + 1
 
-        buy_conditions_sample = secrets.sample(self.search_space.get("buy_conditions", []), num_buy_conditions)
-        sell_conditions_sample = secrets.sample(self.search_space.get("sell_conditions", []), num_sell_conditions)
+        buy_conditions_sample = random.sample(self.search_space.get("buy_conditions", []), num_buy_conditions)
+        sell_conditions_sample = random.sample(self.search_space.get("sell_conditions", []), num_sell_conditions)
 
         buy_conditions = self._resolve_conditions(buy_conditions_sample, indicator_map)
         sell_conditions = self._resolve_conditions(sell_conditions_sample, indicator_map)

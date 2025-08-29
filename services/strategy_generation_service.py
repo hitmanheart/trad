@@ -33,8 +33,8 @@ class StrategyGenerationService:
     def _setup_ai_framework(self):
         """延迟初始化AI进化框架及其依赖组件"""
         try:
-            # 从 strategies.ai_evolutionary_framework 导入 AIEvolutionaryFramework
-            from strategies.ai_evolutionary_framework import AIEvolutionaryFramework
+            # 从 strategies.ai_traders.ai_evolutionary_framework 导入 AIEvolutionaryFramework
+            from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
 
             # 初始化BacktestEngine（如果尚未初始化）
             if not hasattr(self, "backtest_engine") or self.backtest_engine is None:

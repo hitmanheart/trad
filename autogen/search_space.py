@@ -40,7 +40,7 @@ def get_default_search_space() -> StrategySearchSpace:
     # 1. SMA Crossover
     sma_crossover = IndicatorSpace(
         name="SMACrossover",
-        indicator_class="core.indicators.sma.SMACrossover",
+        indicator_class="indicators.sma.SMACrossover",
         parameters=[
             ParameterSpace(name="fast_period", param_type="int", range=[5, 10, 20]),
             ParameterSpace(name="slow_period", param_type="int", range=[30, 50, 60]),
@@ -50,7 +50,7 @@ def get_default_search_space() -> StrategySearchSpace:
     # 2. RSI
     rsi_indicator = IndicatorSpace(
         name="RSI",
-        indicator_class="core.indicators.rsi.RSI",
+        indicator_class="indicators.rsi.RSI",
         parameters=[
             ParameterSpace(name="period", param_type="int", range=[14, 21, 28]),
             ParameterSpace(name="oversold_threshold", param_type="int", range=[20, 30]),
@@ -61,7 +61,7 @@ def get_default_search_space() -> StrategySearchSpace:
     # 3. MACD
     macd_indicator = IndicatorSpace(
         name="MACD",
-        indicator_class="core.indicators.macd.MACD",
+        indicator_class="indicators.macd.MACD",
         parameters=[
             ParameterSpace(name="fast_period", param_type="int", range=[12, 26]),
             ParameterSpace(name="slow_period", param_type="int", range=[26, 52]),
@@ -72,7 +72,7 @@ def get_default_search_space() -> StrategySearchSpace:
     # 4. Bollinger Bands
     bollinger_bands = IndicatorSpace(
         name="BollingerBands",
-        indicator_class="core.indicators.bbands.BollingerBands",
+        indicator_class="indicators.bbands.BollingerBands",
         parameters=[
             ParameterSpace(name="period", param_type="int", range=[15, 30]),
             ParameterSpace(name="std_dev", param_type="float", range=[1.5, 3.0]),
@@ -82,7 +82,7 @@ def get_default_search_space() -> StrategySearchSpace:
     # 5. KDJ
     kdj_indicator = IndicatorSpace(
         name="KDJ",
-        indicator_class="core.indicators.kdj.KDJ",
+        indicator_class="indicators.kdj.KDJ",
         parameters=[
             ParameterSpace(name="n", param_type="int", range=[9, 14]),
             ParameterSpace(name="m1", param_type="int", range=[2, 5]),
@@ -93,7 +93,7 @@ def get_default_search_space() -> StrategySearchSpace:
     # 6. ROC (Rate of Change)
     roc_indicator = IndicatorSpace(
         name="ROC",
-        indicator_class="core.indicators.roc.ROC",
+        indicator_class="indicators.roc.ROC",
         parameters=[
             ParameterSpace(name="period", param_type="int", range=[10, 20]),
         ],
@@ -102,7 +102,7 @@ def get_default_search_space() -> StrategySearchSpace:
     # 7. CCI (Commodity Channel Index)
     cci_indicator = IndicatorSpace(
         name="CCI",
-        indicator_class="core.indicators.cci.CCI",
+        indicator_class="indicators.cci.CCI",
         parameters=[
             ParameterSpace(name="period", param_type="int", range=[14, 28]),
         ],
@@ -113,7 +113,7 @@ def get_default_search_space() -> StrategySearchSpace:
     # 1. Trailing Stop Loss
     trailing_stop_loss = IndicatorSpace(
         name="TrailingStopLoss",
-        indicator_class="core.rules.stop_loss.TrailingStopLoss",
+        indicator_class="rules.stop_loss.TrailingStopLoss",
         parameters=[
             ParameterSpace(name="percentage", param_type="float", range=[0.01, 0.05, 0.1]),
         ],
@@ -122,7 +122,7 @@ def get_default_search_space() -> StrategySearchSpace:
     # 2. ATR based Stop Loss
     atr_stop_loss = IndicatorSpace(
         name="ATRStopLoss",
-        indicator_class="core.rules.stop_loss.ATRStopLoss",
+        indicator_class="rules.stop_loss.ATRStopLoss",
         parameters=[
             ParameterSpace(name="atr_period", param_type="int", range=[14, 21]),
             ParameterSpace(name="multiplier", param_type="float", range=[1.5, 2.0, 3.0]),
