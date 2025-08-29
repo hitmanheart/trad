@@ -30,11 +30,9 @@ def mock_dependencies():
         "novelty": 0.5,
         "trader_match_score": {
             TraderType.CONSERVATIVE.value: 0.9,
-            TraderType.STABLE_TRADER.value: 0.8,
-            TraderType.OPPORTUNISTIC_TRADER.value: 0.5,
-            TraderType.TREND_TRADER.value: 0.6,
-            TraderType.AGGRESSIVE.value: 0.4,
-            TraderType.EXPLORER_TRADER.value: 0.9,
+            TraderType.OPPORTUNISTIC.value: 0.5,
+            TraderType.TREND.value: 0.6,
+            TraderType.EXPLORER.value: 0.9,
         },
     }
     mock_evaluator.evaluate.return_value = mock_evaluation
@@ -113,7 +111,7 @@ def test_evolve_one_generation(mock_dependencies):
     )
 
     # We test one specific trader type
-    trader_type_to_test = TraderType.STABLE_TRADER
+    trader_type_to_test = TraderType.TREND
 
     # Manually call the internal method to test it
     service._evolve_one_generation(trader_type_to_test, 1)

@@ -4,7 +4,10 @@ from .base import BaseIndicator
 
 
 class ROC(BaseIndicator):
-    def calculate(self, data: pd.DataFrame, period: int = 12) -> pd.DataFrame:
+    def __init__(self, period: int = 12):
+        self.period = period
+
+    def calculate(self, data: pd.DataFrame) -> pd.DataFrame:
         """
         Calculates the Rate of Change (ROC).
 
@@ -18,6 +21,8 @@ class ROC(BaseIndicator):
         if "close" not in data.columns:
             raise ValueError("Data must contain 'close' column.")
 
-        data[f"roc_{period}"] = (data["close"] - data["close"].shift(period)) / data["close"].shift(period) * 100
+        data[f"roc_{self.period}"] = (
+            (data["close"] - data["close"].shift(self.period)) / data["close"].shift(self.period) * 100
+        )
 
         return data

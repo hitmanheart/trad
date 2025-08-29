@@ -37,7 +37,7 @@ class TestStrategyGenerationIntegration(unittest.TestCase):
         ConfigManager._initialized = True  # Prevent re-initialization
 
         # Mock AI Framework to return a predictable result
-        self.ai_framework_patch = patch("services.strategy_generation_service.AIEvolutionaryFramework")
+        self.ai_framework_patch = patch("strategies.ai_traders.ai_evolutionary_framework.AIEvolutionaryFramework")
         self.mock_ai_framework_class = self.ai_framework_patch.start()
         self.mock_ai_framework_instance = MagicMock()
         # Corrected the method name to run_evolutionary_cycle
