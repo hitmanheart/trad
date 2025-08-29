@@ -13,7 +13,7 @@ class TestSignalConverter(unittest.TestCase):
         self.converter = SignalConverter(price_field='last_price')
         
         # 使用 PaperTradingPortfolio 并正确初始化
-        self.current_portfolio = PaperTradingPortfolio(initial_cash=10000.0)
+        self.current_portfolio = PaperTradingPortfolio(initial_capital=10000.0)
         
         # 使用 PositionLot 对象初始化持仓
         today = datetime.now().date()

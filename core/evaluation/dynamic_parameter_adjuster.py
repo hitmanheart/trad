@@ -1,4 +1,5 @@
 import json
+
 from typing import Any, Dict, Optional
 
 from core.evaluation.ssot_evaluator import SSOTEvaluator
@@ -20,6 +21,7 @@ class DynamicParameterAdjuster:
         strategy_config: Dict[str, Any],
         risk_manager: Any,  # 接受 RiskManager 实例
         adjustment_rules_path: Optional[str] = None,
+        gating_rules_path: Optional[str] = None,
     ):
         """
         初始化动态参数调整器。
@@ -29,6 +31,7 @@ class DynamicParameterAdjuster:
         :param strategy_config: 原始策略配置。
         :param risk_manager: 风险管理器实例。
         :param adjustment_rules_path: 参数调整规则配置文件路径。
+        :param gating_rules_path: 门控规则配置文件路径。
         """
         self.market_judge = market_judge
         self.evaluator = evaluator
@@ -36,7 +39,9 @@ class DynamicParameterAdjuster:
         self.original_strategy_config = strategy_config
         self.current_strategy_config = strategy_config.copy()
         self.adjustment_rules_path = adjustment_rules_path
+        self.gating_rules_path = gating_rules_path
         self.adjustment_rules = self._load_adjustment_rules(adjustment_rules_path)
+        self.gating_rules = self._load_gating_rules(gating_rules_path)
         self.adjustment_history = []
 
         logger.info("DynamicParameterAdjuster initialized.")
@@ -48,7 +53,7 @@ class DynamicParameterAdjuster:
         """
         if file_path:
             try:
-                with open(file_path, "r") as f:
+                with open(file_path) as f:
                     rules = json.load(f)
                     logger.info(f"Loaded parameter adjustment rules from {file_path}")
                     return rules
@@ -59,12 +64,44 @@ class DynamicParameterAdjuster:
             logger.warning("No adjustment rules path provided, using empty rules.")
             return {}
 
+    def _load_gating_rules(self, file_path: Optional[str]) -> list:
+        """
+        加载门控规则。
+        """
+        if file_path:
+            try:
+                with open(file_path) as f:
+                    rules = json.load(f)
+                    logger.info(f"Loaded gating rules from {file_path}")
+                    return rules
+            except Exception as e:
+                logger.error(f"Failed to load gating rules from {file_path}: {e}")
+                return []
+        else:
+            logger.warning("No gating rules path provided, using empty rules.")
+            return []
+
+    def _save_gating_rules(self):
+        """
+        将当前门控规则保存回文件。
+        """
+        if not self.gating_rules_path:
+            logger.warning("No gating rules path provided. Cannot save gating rules.")
+            return
+
+        try:
+            with open(self.gating_rules_path, "w") as f:
+                json.dump(self.gating_rules, f, indent=4)
+            logger.info(f"Successfully saved updated gating rules to {self.gating_rules_path}")
+        except Exception as e:
+            logger.error(f"Failed to save gating rules to {self.gating_rules_path}: {e}")
+
     def _save_adjustment_rules(self):
         """
         将当前调整规则保存回文件。
         """
         if not self.adjustment_rules_path:
-            logger.warning("No adjustment rules path provided. Cannot save rules.")
+            logger.warning("No adjustment rules path provided. Cannot save adjustment rules.")
             return
 
         try:
@@ -119,24 +156,30 @@ class DynamicParameterAdjuster:
         """
         logger.info(f"Incorporating feedback insights: {insights}")
 
-        rules_updated = False
+        adjustment_rules_updated = False
+        gating_rules_updated = False
 
         # 1. 处理再平衡反馈
         rebalance_feedback = insights.get("rebalance_feedback", {})
         if rebalance_feedback:
-            rules_updated = self._adjust_rebalance_rules(rebalance_feedback) or rules_updated
+            adjustment_rules_updated = self._adjust_rebalance_rules(rebalance_feedback) or adjustment_rules_updated
 
         # 2. 处理门控决策反馈
         gating_feedback = insights.get("gating_feedback", {})
         if gating_feedback:
-            rules_updated = self._adjust_gating_rules(gating_feedback) or rules_updated
+            gating_rules_updated = self._adjust_gating_rules(gating_feedback) or gating_rules_updated
 
-        if rules_updated:
+        if adjustment_rules_updated:
             logger.info("Adjustment rules have been updated in memory.")
             self._save_adjustment_rules()
-        else:
+
+        if gating_rules_updated:
+            logger.info("Gating rules have been updated in memory.")
+            self._save_gating_rules()
+
+        if not adjustment_rules_updated and not gating_rules_updated:
             logger.info("No rule adjustments were made based on the provided feedback.")
-        
+
         logger.info("Feedback insights processed.")
 
     def _adjust_rebalance_rules(self, rebalance_feedback: Dict[str, Any]) -> bool:
@@ -170,7 +213,7 @@ class DynamicParameterAdjuster:
                             new_value = value * 0.95
                         elif trend == "under_reacting":
                             new_value = value * 1.05
-                    
+
                     if new_value != original_value:
                         adjustments[key] = new_value
                         rules_updated = True
@@ -181,22 +224,22 @@ class DynamicParameterAdjuster:
         """
         根据门控决策反馈调整相关规则。
         """
-        if not gating_feedback.get("has_significant_warnings"):
+        warn_frequency = gating_feedback.get("warn_frequency", 0.0)
+        if warn_frequency <= 0.3:  # 阈值，与测试中的阈值一致
             logger.info("No significant gating warnings detected. No rule adjustments made.")
             return False
 
         rules_updated = False
-        # 假设门控规则也在 self.adjustment_rules 中管理，或者有单独的规则文件
-        # 这里我们简化处理，直接修改加载到内存的规则
-        for rule in self.adjustment_rules.get("gating_rules", []):
+        # 直接修改加载到内存的门控规则
+        for rule in self.gating_rules:
             if rule.get("id") == "GATE_GROSS_EXPOSURE_LIMIT" and rule.get("adjustable"):
                 original_value = rule["value"]
                 # 如果警告太多，说明敞口限制可能太宽松，收紧一些
-                new_value = original_value * 0.98 # 每次收紧2%
+                new_value = original_value * 0.98  # 每次收紧2%
                 rule["value"] = new_value
                 rules_updated = True
-                logger.info(f"Adjusted gating rule '{rule['id']}': {original_value} -> {new_value} due to high WARN frequency.")
-        
+                logger.info(f"Adjusted gating rule '{rule['id']}': {original_value} -> {new_value} due to high WARN frequency ({warn_frequency:.2f}).")
+
         return rules_updated
 
     def record_adjustment(

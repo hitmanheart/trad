@@ -5,6 +5,7 @@ import pandas as pd
 from strategies.double_layer_arbitration import DoubleLayerArbitrator
 from strategies.risk.risk_manager import RiskManager
 from core.evaluation.ssot_evaluator import SSOTEvaluator
+from strategies.evolutionary_optimizer import RewardMechanism
 from strategies.planner import Planner
 from strategies.rebalance_policy import RebalancePolicy
 
@@ -35,7 +36,9 @@ class TestDlaRmIntegration(unittest.TestCase):
         # Mock the update_with_evaluation_metrics to spy on its calls
         self.risk_manager.update_with_evaluation_metrics = MagicMock()
 
-        self.ssot_evaluator = SSOTEvaluator()
+        # 创建一个模拟的 reward_mechanism
+        self.reward_mechanism = MagicMock(spec=RewardMechanism)
+        self.ssot_evaluator = SSOTEvaluator(reward_mechanism=self.reward_mechanism)
         self.market_judge = MarketEnvJudge()
         self.strategy_selector = StrategySelector(self.ssot_evaluator, self.market_judge, None)
 

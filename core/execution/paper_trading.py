@@ -148,15 +148,26 @@ class PaperTradingPortfolio(IPortfolio):
 
     def __init__(self, initial_capital: float = 0.0, account_tag: Optional[str] = None):
         self.initial_capital = initial_capital
-        self.cash = initial_capital
         self.account_tag = account_tag  # 新增：账户标签
+        self.trade_history: List[ITrade] = []
+        self.daily_history: List[Dict[str, Any]] = []  # 新增：用于存储每日快照
+        self.reset(initial_capital)
+
+
+    def reset(self, initial_capital: Optional[float] = None):
+        """重置投资组合状态以进行新的回测"""
+        initial_capital = initial_capital if initial_capital is not None else self.initial_capital
+        
+        self.initial_capital = initial_capital
+        self.cash = initial_capital
         self.frozen_cash = 0.0
         self.positions: Dict[str, List[PositionLot]] = {}
         self.frozen_positions: Dict[str, float] = {}
-        self.trade_history: List[ITrade] = []
-        self.daily_history: List[Dict[str, Any]] = []  # 新增：用于存储每日快照
+        self.trade_history = []
+        self.daily_history = []
         self.holdings_value = 0.0
         self.total_value = initial_capital
+        logger.info(f"Portfolio for account '{self.account_tag}' has been reset with initial capital: {self.cash}")
 
     def update_market_value(self, market_data: Dict[str, Any], price_field: str = 'close', from_snapshot: bool = True):
         """
@@ -449,33 +460,76 @@ class PaperTradingVenue(IExecution):
     """
     一个基于事件驱动的模拟交易场所，实现了 IExecution 接口。
     它处理订单的发送、取消，并模拟A股市场的交易规则。
+    支持通过 account_tag 管理多个独立的投资组合实例。
     """
+    _instances: Dict[str, 'PaperTradingVenue'] = {}
 
-    def __init__(self, venue_id: str, config: Optional[Dict[str, Any]] = None, portfolio: Optional[IPortfolio] = None, _match_on_send: Optional[bool] = None, account_tag: Optional[str] = None):
-        self.venue_id = venue_id
-        self.config = config or {}
-        self.account_tag = account_tag # 新增
+    @staticmethod
+    def get_instance(account_tag: str, config: Optional[Dict[str, Any]] = None, _match_on_send: bool = False) -> 'PaperTradingVenue':
+        """
+        获取或创建与指定账户关联的PaperTradingVenue单例。
+        如果实例已存在，直接返回。
+        如果不存在，使用提供的config创建新实例。
+        """
+        if account_tag not in PaperTradingVenue._instances:
+            logger.info(f"Creating new PaperTradingVenue instance for account: {account_tag}")
+            
+            # 如果没有提供配置，则尝试从ConfigManager加载
+            if config is None:
+                try:
+                    from config.config_manager import ConfigManager
+                    cm_config = ConfigManager.get_config('backtest')
+                    config = cm_config.get('execution', {})
+                    # 确保 initial_capital 在配置中
+                    if 'initial_capital' not in config:
+                         config['initial_capital'] = cm_config.get('initial_capital', 1_000_000.0)
+                except Exception as e:
+                    logger.warning(f"Could not load config from ConfigManager: {e}. Using default config.")
+                    config = {'initial_capital': 1_000_000.0}
+
+            # 使用最终确定的配置创建新实例
+            new_instance = PaperTradingVenue(
+                venue_id=f"paper_venue_{account_tag}",
+                config=config,
+                account_tag=account_tag,
+                _match_on_send=_match_on_send
+            )
+            PaperTradingVenue._instances[account_tag] = new_instance
+            
+        # 如果实例已存在，但提供了新的配置，可以选择性地更新它
+        # 为简化起见，当前实现不处理实例的运行时配置更新
         
-        # 优先使用显式传入的 _match_on_send 参数
-        if _match_on_send is not None:
-            self._match_on_send = _match_on_send
-        else:
-            self._match_on_send = self.config.get("match_on_send", False)
+        return PaperTradingVenue._instances[account_tag]
 
-        # 可插拔的费用和滑点模型
+    @classmethod
+    def clear_instances(cls):
+        """清除所有Venue实例，仅用于测试目的。"""
+        cls._instances = {}
+
+    def __init__(self, venue_id: str, config: Dict[str, Any], account_tag: str, _match_on_send: bool = False):
+        if account_tag and account_tag in PaperTradingVenue._instances:
+            logger.warning(f"Re-initializing PaperTradingVenue for account_tag '{account_tag}'. This should not happen in the get_instance flow.")
+            # 在严格的单例模式下，这里应该抛出异常
+            # return
+
+        self.venue_id = venue_id
+        self.config = config
+        self.account_tag = account_tag
+        self._match_on_send = _match_on_send or self.config.get("match_on_send", False)
+
+        # 创建与此Venue实例绑定的独立Portfolio
+        initial_capital = self.config.get('initial_capital', 1_000_000.0)
+        self.portfolio = PaperTradingPortfolio(initial_capital=initial_capital, account_tag=account_tag)
+
+        # 设置费用和滑点模型
         fee_config = self.config.get("fee", {})
         slippage_config = self.config.get("slippage", {})
-        
+
         fee_model_name = fee_config.get("model", "ConstantFeeModel")
         if fee_model_name == "RealisticFeeModel":
             self.fee_model = RealisticFeeModel(fee_config.get("params", {}))
         else:
-            # 为 ConstantFeeModel 准备正确的配置
-            constant_fee_config = {
-                "fee_rate": fee_config.get("rate", 0.00015),
-                "min_fee": fee_config.get("min_fee", 5.0)
-            }
-            self.fee_model = ConstantFeeModel(constant_fee_config)
+            self.fee_model = ConstantFeeModel(fee_config)
 
         slippage_model_name = slippage_config.get("model", "ConstantSlippageModel")
         if slippage_model_name == "VolumeBasedSlippageModel":
@@ -483,18 +537,10 @@ class PaperTradingVenue(IExecution):
         else:
             self.slippage_model = ConstantSlippageModel(slippage_config)
 
-        if portfolio:
-            self.portfolio = portfolio
-        else:
-            self.portfolio = PaperTradingPortfolio(
-                initial_cash=self.config.get("initial_cash", 1_000_000.0),
-                account_tag=self.account_tag # 传递标签
-            )
         self.orders: Dict[str, IOrder] = {}
         self.trades: List[ITrade] = []
         self.current_time = datetime.now()
         self.previous_close_prices: Dict[str, float] = {}
-        self._match_on_send = _match_on_send or self.config.get("match_on_send", False)
 
     def set_time(self, new_time: datetime):
         """设置模拟交易所的当前时间"""

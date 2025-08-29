@@ -30,7 +30,7 @@ def load_service_config():
         cfg_full = get_config()
         db_cfg = get_database_config()
         # 解析 mongodb_uri 获取 host/port
-        mongo_uri = str(db_cfg.get("mongodb_uri", "mongodb://localhost:27017/"))
+        mongo_uri = str(db_cfg.get("mongodb_uri", "mongodb://mongo:27017/"))
         try:
             hp = mongo_uri.split("mongodb://", 1)[1].split("/", 1)[0]  # host:port
             m_host, m_port = hp.split(":", 1)
@@ -130,8 +130,17 @@ class QuantSystem:
         self.config_manager = ConfigManager()
         logger.info("配置管理器初始化完成")
 
-        self.strategy_manager = None
-        logger.info("策略管理器将在具体任务中按需初始化。")
+        # 初始化策略管理器
+        try:
+            from strategies.strategy_manager import StrategyManager
+            from core.utils.config_manager import ConfigManager as StrategyConfigManager
+            strategy_config_manager = StrategyConfigManager()
+            strategy_config = strategy_config_manager.load_strategy_config()
+            self.strategy_manager = StrategyManager(strategy_config)
+            logger.info("策略管理器初始化完成")
+        except Exception as e:
+            logger.error(f"策略管理器初始化失败: {e}")
+            self.strategy_manager = None
 
         # 初始化数据管理器
         self.data_manager = BacktestDataManager()
@@ -269,19 +278,16 @@ class QuantSystem:
                 return
 
             # 使用加载的特定配置初始化策略管理器
-            from strategies.strategy_manager import StrategyManager
-            self.strategy_manager = StrategyManager(
-            strategy_dir="strategies", 
-            config=config,
-            data_cache=self.data_cache
-        )
-            logger.info(f"策略管理器已使用配置 '{config_name}' 初始化。")
+            self.strategy_manager = self.initialize_strategy_manager(config)
+            if not self.strategy_manager:
+                logger.error("StrategyManager 初始化失败，评估流程终止。")
+                return
 
             if start_date:
-                config['start_date'] = start_date
+                config['backtest']['start_date'] = start_date
                 logger.info(f"使用命令行参数覆盖评估开始日期: {start_date}")
             if end_date:
-                config['end_date'] = end_date
+                config['backtest']['end_date'] = end_date
                 logger.info(f"使用命令行参数覆盖评估结束日期: {end_date}")
 
             # --- 新增阶段：动态参数调整 ---
@@ -318,74 +324,52 @@ class QuantSystem:
             logger.info("--- [阶段 1/6] 开始: 可行性快筛 (标准回测) ---")
             if self.session: self.session.add_log(f"{log_prefix}: Stage 1/6 - Feasibility Quick-Screen started.")
 
-            # 从配置创建策略和市场数据
-            strategies_config = config.get('strategies', [])
-            if not strategies_config:
-                logger.error("阶段一评估失败：配置中未找到 'strategies' 部分。")
-                return None
-
-            # 假设评估流程只针对配置文件中的第一个策略，兼容列表和字典格式
-            if isinstance(strategies_config, list) and len(strategies_config) > 0:
-                strategy_config = strategies_config[0]
-                strategy_name = strategy_config.get('name', 'UnknownStrategy')
-            elif isinstance(strategies_config, dict): # 兼容旧的字典格式
-                strategy_name = list(strategies_config.keys())[0]
-                strategy_config = strategies_config[strategy_name]
-            else:
-                logger.error("无法解析策略配置，它既不是列表也不是字典。")
-                return None
-
-            symbols = strategy_config.get('symbols')
+            # 从StrategyManager获取所有需要的symbols
+            symbols = self.strategy_manager.get_required_symbols()
             if not symbols:
-                logger.error(f"阶段一评估失败：策略 '{strategy_name}' 配置中未找到 'symbols'。")
+                logger.error("阶段一评估失败：无法从策略管理器中获取任何交易标的。")
                 return None
-            
-            # 假设评估只针对第一个symbol
-            symbol = symbols[0]
 
             # 使用统一的数据加载方式
             start_date_from_config = config.get('backtest', {}).get('start_date')
             end_date_from_config = config.get('backtest', {}).get('end_date')
 
-            data = self.data_manager.get_data(
-                symbol, 
-                start_date=start_date_from_config, 
-                end_date=end_date_from_config
-            )
-            if data.empty:
-                logger.error(f"阶段一评估失败：无法加载 {symbol} 的数据。")
-                return None
+            # 为所有symbols加载数据
+            all_data = {}
+            for symbol in symbols:
+                data = self.data_manager.get_data(
+                    symbol, 
+                    start_date=start_date_from_config, 
+                    end_date=end_date_from_config
+                )
+                if data.empty:
+                    logger.warning(f"无法加载 {symbol} 的数据，将跳过该标的。")
+                    continue
+                all_data[symbol] = data
             
-                # 将单符号DataFrame转换为多级索引格式以创建MarketData对象
-            data.columns = pd.MultiIndex.from_product([[symbol], data.columns])
-            market_data = MarketData(data=data)
-
-            # 获取策略实例
-            strategy = self.strategy_manager.get_strategy(strategy_name)
-            if not strategy:
-                logger.error(f"创建策略实例失败: 策略 '{strategy_name}' 未在 StrategyManager 中注册或初始化失败。")
+            if not all_data:
+                logger.error(f"阶段一评估失败：无法为任何指定的交易标的加载数据。")
                 return None
 
-            # 为回测引擎设置策略
-            self.backtest_engine.strategy = strategy
+            # 将数据合并为一个多级索引的DataFrame
+            combined_data = pd.concat(all_data.values(), keys=all_data.keys(), axis=1)
+            market_data = MarketData(data=combined_data)
 
-            results_stage1_dict = self.backtest_engine.run_backtest_event_driven(
+            results_dict = self.backtest_engine.run_backtest_event_driven(
                 strategy_manager=self.strategy_manager,
                 market_data=market_data,
                 execution_context=self.execution_context
             )
-            # In the evaluation pipeline, we only use the champion's result for further checks.
-            results_stage1_df = results_stage1_dict.get('champion')
 
-            if results_stage1_df is None:
-                logger.error(f"阶段一评估失败：冠军策略回测结果为空。")
+            # 评估标准：总回报为正
+            champion_results = results_dict.get('champion')
+            if champion_results is None or champion_results.empty:
+                logger.warning("冠军策略回测结果为空，阶段一评估失败。")
+                if self.session: self.session.add_log(f"{log_prefix}: Stage 1/6 failed - Champion backtest result is empty.")
                 return None
-            
-            # 从返回的DataFrame中提取指标
-            # TODO: 这里的转换逻辑依赖于 run_backtest_event_driven 的返回格式，需要确认
-            # 假设返回的 DataFrame 的最后一行的 'total_value' 是最终资产
+
             initial_capital = self.backtest_engine.initial_capital
-            final_value = results_stage1_df['total_value'].iloc[-1] if not results_stage1_df.empty else initial_capital
+            final_value = champion_results['total_value'].iloc[-1]
             total_return = (final_value - initial_capital) / initial_capital
 
             # 评估标准：总回报为正
@@ -552,20 +536,57 @@ class QuantSystem:
                 self.session.add_log(f"{log_prefix}: FAILED with error: {e}")
             return None
 
-    def run_auto_trading(self):
+    def run_auto_trading(self, config_name='default_live'):
         """运行自动交易（模拟）"""
-        logger.info("开始自动交易模拟...")
+        log_prefix = f"AutoTrading(config={config_name})"
+        logger.info(f"启动自动交易流程: {log_prefix}")
+        if self.session: self.session.add_log(f"{log_prefix}: Starting.")
+
         try:
-            # 在实际应用中，这里应该连接实盘或模拟交易接口
-            # 本示例仅作演示
-            logger.info("加载最新模型")
-            logger.info("分析市场环境")
-            logger.info("生成交易信号")
-            logger.info("执行交易决策")
-            logger.info("自动交易模拟完成")
+            # 加载配置
+            config = self.config_loader.load_config(config_name)
+            if not config:
+                logger.error(f"无法加载配置文件 '{config_name}'，自动交易终止。")
+                return None
+
+            # 初始化策略管理器
+            if not self.initialize_strategy_manager(config):
+                logger.error("策略管理器初始化失败，自动交易终止。")
+                return None
+
+            # 获取活跃策略（通常是冠军策略）
+            active_strategy = self.strategy_manager.get_active_strategy(self.execution_context)
+            if not active_strategy:
+                logger.error("没有找到活跃的交易策略，自动交易终止。")
+                return None
+            
+            logger.info(f"活跃策略: {active_strategy.name} (版本: {active_strategy.version})")
+
+            # 获取所需交易标的并加载数据
+            symbols = active_strategy.symbols
+            logger.info(f"需要加载以下交易标的数据: {symbols}")
+            
+            # 在实盘交易中，通常只需要最近的数据来做决策
+            # 此处我们模拟一个交易循环，每次获取最新的bar
+            # 注意：这是一个简化的示例，实际的实盘系统会更复杂
+
+            logger.info("进入模拟交易循环... (按 Ctrl+C 停止)")
+            # 实际的交易循环会在这里，例如使用APScheduler或类似的库来定时触发
+            # for new_bar in self.data_manager.stream_live_data(symbols):
+            #     market_data.update(new_bar)
+            #     signals = active_strategy.generate_signals(market_data)
+            #     self.execution_manager.execute_signals(signals)
+            #     time.sleep(60) # 等待下一个bar
+
+            logger.info("自动交易模拟完成（占位符）。")
             return {"status": "success", "message": "自动交易模拟完成"}
+
+        except KeyboardInterrupt:
+            logger.info("接收到用户中断请求，正在优雅地关闭自动交易流程...")
+            return {"status": "stopped", "message": "用户手动停止"}
         except Exception as e:
-            logger.error(f"自动交易模拟失败: {e}")
+            logger.error(f"自动交易流程失败: {e}", exc_info=True)
+            if self.session: self.session.add_log(f"{log_prefix}: FAILED with error: {e}")
             return {"status": "error", "message": str(e)}
 
     def run_backtest_and_training(self, config_name=None):
@@ -578,37 +599,44 @@ class QuantSystem:
                 logger.error("必须提供配置文件名才能运行一体化流程。")
                 return None
 
-            self.config_manager.update_config_from_file(config_name)
-            config = self.config_manager.get_config()
+            # 加载配置
+            config = self.config_loader.load_config(config_name)
             if not config:
-                logger.error(f"无法加载配置 '{config_name}'，终止一体化流程。")
+                logger.error(f"无法加载配置文件 '{config_name}'，一体化流程终止。")
                 return None
 
-            strategy_config = config.get('strategy', {})
-            symbol = strategy_config.get('symbol')
-            if not symbol:
-                logger.error("回测失败: 策略配置中未找到 'symbol'。")
+            # 初始化策略管理器
+            self.strategy_manager = self.initialize_strategy_manager(config)
+            if not self.strategy_manager:
+                logger.error("StrategyManager 初始化失败，一体化流程终止。")
                 return None
 
-            data_config = config.get('data', {})
-            start_date = data_config.get('start_date')
-            end_date = data_config.get('end_date')
-
-            data = self.data_manager.get_data(symbol, start_date, end_date, data_config=data_config)
-            if data.empty:
-                logger.error(f"回测失败: 无法加载 {symbol} 的数据。")
+            # 从StrategyManager获取所有需要的symbols
+            symbols = self.strategy_manager.get_required_symbols()
+            if not symbols:
+                logger.error("无法从策略管理器中获取任何交易标的，终止一体化流程。")
                 return None
+
+            # 获取回测时间范围
+            start_date = config.get('backtest', {}).get('start_date')
+            end_date = config.get('backtest', {}).get('end_date')
+
+            # 为所有symbols加载数据
+            all_data = {}
+            for symbol in symbols:
+                data = self.data_manager.get_data(symbol, start_date=start_date, end_date=end_date)
+                if data.empty:
+                    logger.warning(f"无法加载 {symbol} 的数据，将跳过该标的。")
+                    continue
+                all_data[symbol] = data
             
-            # 获取策略实例
-            strategy_name = strategy_config.get('name')
-            strategy = self.strategy_manager.get_strategy(strategy_name)
-            if not strategy:
-                logger.error(f"策略 '{strategy_name}' 未找到或未启用。")
+            if not all_data:
+                logger.error(f"无法为任何指定的交易标的加载数据，终止一体化流程。")
                 return None
 
-            # 将单符号DataFrame转换为多级索引格式以创建MarketData对象
-            data.columns = pd.MultiIndex.from_product([[symbol], data.columns])
-            market_data = MarketData(data)
+            # 将数据合并为一个多级索引的DataFrame
+            combined_data = pd.concat(all_data.values(), keys=all_data.keys(), axis=1)
+            market_data = MarketData(data=combined_data)
 
             # 运行事件驱动回测
             backtest_results = self.backtest_engine.run_backtest_event_driven(

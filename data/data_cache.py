@@ -80,7 +80,7 @@ class DataCache:
     def __init__(
         self,
         cache_dir: str = "./data/cache",
-        mongodb_uri: Optional[str] = "mongodb://localhost:27017/",
+        mongodb_uri: Optional[str] = "mongodb://mongo:27017/",
         db_name: str = "stock_data",
         config: Optional[Dict[str, Any]] = None,
     ):
@@ -132,16 +132,22 @@ class DataCache:
             self.mongo_cache = None
             logger.info("MongoDB缓存已禁用或不可用")
         else:
-            # 优先直接使用顶层已经拼接好的URI
-            final_mongo_uri = config.get("mongodb_uri")
-            final_db_name = config.get("mongodb_database", db_name)
+            # 优先从 [data] section 获取 URI
+            data_config = config.get("data", {})
+            final_mongo_uri = data_config.get("mongodb_uri")
+            final_db_name = data_config.get("mongodb_database", db_name)
+
+            # 向后兼容：如果 data section 中没有，则检查顶层
+            if not final_mongo_uri:
+                final_mongo_uri = config.get("mongodb_uri")
 
             if not final_mongo_uri:
-                logger.warning("配置中未找到 'mongodb_uri'，尝试从 'mongodb' 节点构建")
-                mongo_config = config.get("mongodb", {})  # 修正: 使用 'mongodb'
+                logger.warning("配置中未找到 'mongodb_uri'，尝试从 'mongo' 节点构建")
+                # 优先从 data.mongo 构建
+                mongo_config = data_config.get("mongo", config.get("mongo", {}))
                 mongo_host = mongo_config.get("host", "localhost")
                 mongo_port = mongo_config.get("port", 27017)
-                final_db_name = mongo_config.get("database", db_name) # 修正: 使用 'database'
+                final_db_name = mongo_config.get("db", final_db_name)
                 mongo_username = mongo_config.get("username", None)
                 mongo_password = mongo_config.get("password", None)
                 final_mongo_uri = f"mongodb://{mongo_host}:{mongo_port}/"

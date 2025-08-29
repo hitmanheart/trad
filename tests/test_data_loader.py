@@ -41,7 +41,7 @@ class TestDataLoader(unittest.TestCase):
         3. 成功获取数据后的缓存写入
         """
         # 1. 配置模拟对象
-        mock_cm = ConfigManager()
+        mock_cm = ConfigManager.get_instance()
         mock_cm.config = {
             "data_sources": {
                 "priority": ["tushare", "baostock"],
@@ -74,7 +74,7 @@ class TestDataLoader(unittest.TestCase):
 
             # 3. 执行测试
             # 直接调用 load_stock_data，让其内部的缓存和回退逻辑执行
-            data = loader.load_stock_data("000001.SZ", "2023-01-01", "2023-01-02", source=None)
+            data = loader.load_stock_data("000001.SZ", "2023-01-01", "2023-01-02", data_config=None)
 
             # 4. 断言
             self.assertIsNotNone(data)

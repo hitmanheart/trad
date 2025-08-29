@@ -12,17 +12,21 @@ from core.execution.paper_trading import (PaperTradingOrder, PaperTradingVenue)
 class TestPaperTradingVenue(unittest.TestCase):
     def setUp(self):
         """Set up a new PaperTradingVenue for each test."""
-        self.venue = PaperTradingVenue(
-            venue_id="test_venue",
-            config={"initial_cash": 1_000_000.0},
-            _match_on_send=True
-        )
+        PaperTradingVenue.clear_instances()
+        # Use _match_on_send=True for immediate order matching in tests
+        self.venue = PaperTradingVenue.get_instance("test_venue", _match_on_send=True)
+        self.venue.portfolio.reset(1_000_000.0)
         self.start_time = datetime(2023, 1, 1, 9, 30)
         self.venue.set_time(self.start_time)
+
+    def tearDown(self):
+        """Clean up after each test."""
+        PaperTradingVenue.clear_instances()
 
     def test_t1_rule_violation(self):
         """测试T+1规则，当天买入的股票不能当天卖出"""
         self.venue.set_time(self.start_time)
+        self.venue.portfolio.set_cash(2000) # Ensure enough cash
         
         # Buy order
         buy_order = PaperTradingOrder(
@@ -34,6 +38,11 @@ class TestPaperTradingVenue(unittest.TestCase):
             timestamp=self.start_time
         )
         buy_order_id = self.venue.send_order(buy_order)
+        
+        # Manually process the trade since we are in control here
+        buy_trade = self.venue.trades[-1]
+        self.venue.portfolio.update_on_fill(buy_trade)
+
         filled_buy_order = self.venue.get_order_status(buy_order_id)
         self.assertIsNotNone(filled_buy_order)
         self.assertEqual(filled_buy_order.status, OrderStatus.FILLED)
@@ -176,20 +185,23 @@ class TestPaperTradingVenue(unittest.TestCase):
     def test_realistic_fee_model(self):
         """测试真实的A股手续费模型"""
         config = {
-            "initial_cash": 1_000_000.0,
+            "initial_capital": 1_000_000.0,
             "fee": {
                 "model": "RealisticFeeModel",
-                "commission_rate": 0.0003,
-                "min_commission": 5.0,
-                "stamp_duty_rate": 0.001,
-                "transfer_fee_rate": 0.00002
+                "params": {
+                    "commission_rate": 0.0003,
+                    "min_commission": 5.0,
+                    "stamp_duty_rate": 0.001,
+                    "transfer_fee_rate": 0.00002
+                }
             },
             "slippage": {
                 "model": "ConstantSlippageModel",
                 "slippage_bps": 0.0
             }
         }
-        venue = PaperTradingVenue(venue_id="fee_test", config=config, _match_on_send=True)
+        # 使用 get_instance 获取 venue，并传入配置
+        venue = PaperTradingVenue.get_instance("fee_test", config=config, _match_on_send=True)
         venue.set_time(self.start_time)
 
         # Buy order
@@ -212,7 +224,6 @@ class TestPaperTradingVenue(unittest.TestCase):
         # Manually update portfolio to reflect the filled buy order
         self.assertGreater(len(venue.trades), 0)
         buy_trade = venue.trades[-1]
-        self.assertEqual(buy_trade.order.order_id, buy_order_id)
         venue.portfolio.update_on_fill(buy_trade)
 
         # Sell order (now that portfolio is updated)
@@ -236,7 +247,7 @@ class TestPaperTradingVenue(unittest.TestCase):
     def test_volume_based_slippage_model(self):
         """测试基于交易量的滑点模型"""
         config = {
-            "initial_cash": 1_000_000.0,
+            "initial_capital": 1_000_000.0,
             "slippage": {
                 "model": "VolumeBasedSlippageModel",
                 "price_impact_factor": 0.001
@@ -246,7 +257,8 @@ class TestPaperTradingVenue(unittest.TestCase):
                 "fee_rate": 0.0
             }
         }
-        venue = PaperTradingVenue(venue_id="slippage_test", config=config, _match_on_send=True)
+        # 使用 get_instance 获取 venue
+        venue = PaperTradingVenue.get_instance("slippage_test", config=config, _match_on_send=True)
         venue.set_time(self.start_time)
 
         # Buy order

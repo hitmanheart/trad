@@ -1,0 +1,56 @@
+{
+    "strategy_generation": {
+        "enabled": true,
+        "schedule": "0 1 * * *",
+        "generation_cycles": 1,
+        "top_n_to_promote": 1
+    },
+    "hpo_config": {
+        "hpo_integration_test": {
+            "study_name": "integration_test_hpo",
+            "storage": "sqlite:///hpo_integration_test.db",
+            "direction": "maximize",
+            "n_trials": 2,
+            "timeout": 60,
+            "n_jobs": 1,
+            "load_if_exists": true,
+            "param_space": {
+                "env_config": {
+                    "window_size": { "type": "int", "low": 5, "high": 10 },
+                    "transaction_cost": { "type": "float", "low": 0.001, "high": 0.002 }
+                }
+            }
+        }
+    },
+    "strategies": {
+        "base_strategy": {
+            "enabled": true,
+            "type": "standard",
+            "module": "strategies.base_strategy",
+            "class": "BaseStrategy",
+            "role": "base_for_generation"
+        },
+        "MAStrategy": {
+            "enabled": true,
+            "type": "standard",
+            "module": "strategies.ma_strategy",
+            "class": "MAStrategy",
+            "weight": 1.0,
+            "role": "champion"
+        }
+    },
+    "backtest": {
+        "default_duration": "1M"
+    },
+    "mongo": {
+        "host": "mongo",
+        "port": 27017,
+        "db": "test_db"
+    },
+    "redis": {
+        "host": "redis",
+        "port": 6379,
+        "db": 1
+    },
+    "data_cache_path": "cache"
+}

@@ -1,6 +1,6 @@
+import json
 import os
 import random
-import json
 
 from collections import deque
 from datetime import datetime
@@ -15,11 +15,11 @@ import torch.optim as optim
 from sklearn.preprocessing import StandardScaler
 
 from config.config_manager import ConfigManager
+from core.governance.version_control import get_git_commit_hash
 from data.clean_transform import DataCleaner
 from data.data_loader import DataLoader
 from data.data_processor import DataProcessor
 from utils.log_config import get_logger
-from core.governance.version_control import get_git_commit_hash
 
 # 配置logger
 logger = get_logger(__name__)
@@ -62,7 +62,7 @@ class OpportunityTradingEnv:
         self.win_rate = 0
         self.wins = 0
         self.trades = 0
-        
+
         # 从配置中读取指标参数
         indicator_config = self.config.get("indicators", {})
         self.volatility_window = indicator_config.get("volatility_window", 20)
@@ -75,7 +75,7 @@ class OpportunityTradingEnv:
         self.bb_std = indicator_config.get("bb_std", 2)
         self.market_trend_window = indicator_config.get("market_trend_window", 50)
         self.sector_mom_window = indicator_config.get("sector_mom_window", 20)
-        
+
         self.risk_free_rate = self.config.get("risk_free_rate_annual", 0.02) / 252  # 日无风险利率
 
         # 风险管理器相关
@@ -550,7 +550,7 @@ class OpportunisticTrader:
         self.market_index = market_index
         self.sector_index = sector_index if sector_index else market_index
         self.use_ensemble = use_ensemble
-        
+
         # --- HPO 参数化改造 ---
         # 为强化学习相关的关键参数提供默认值，并允许外部配置覆盖
         default_config = {
@@ -581,9 +581,9 @@ class OpportunisticTrader:
         # --- HPO 参数化改造 END ---
 
         self.cm = ConfigManager.get_instance()
-        self.data_loader = DataLoader()
+        self.data_loader = DataLoader(config_manager=self.cm)
         self.data_cleaner = DataCleaner()
-        self.data_processor = DataProcessor()
+        self.data_processor = DataProcessor(config_manager=self.cm)
         self.models = {}
         self.env = None
         self.memory = Memory()
@@ -1024,7 +1024,7 @@ class OpportunisticTrader:
             return
 
         if os.path.exists(meta_path):
-            with open(meta_path, "r") as f:
+            with open(meta_path) as f:
                 metadata = json.load(f)
             logger.info(f"已加载模型元数据: {meta_path}")
 

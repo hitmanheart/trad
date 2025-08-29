@@ -1,8 +1,10 @@
-import pandas as pd
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Dict, List, Any, Iterator, Tuple, Optional
-from dataclasses import dataclass, field
+from typing import Any, Dict, Iterator, Optional, Tuple
+
+import pandas as pd
+
 
 @dataclass
 class Position:
@@ -21,7 +23,13 @@ class MarketData:
             raise ValueError("数据索引必须是 pd.DatetimeIndex 类型。")
         self.data = data
         self.price_field = price_field
-        self.assets = data.columns.get_level_values(0).unique().tolist()
+
+        # 根据列索引类型初始化assets列表
+        if isinstance(data.columns, pd.MultiIndex):
+            self.assets = data.columns.get_level_values(0).unique().tolist()
+        else:
+            # 对于单层索引，将每个列名作为一个资产
+            self.assets = data.columns.tolist()
 
     @property
     def start_date(self) -> datetime:
@@ -45,17 +53,24 @@ class MarketData:
         """
         if symbol not in self.assets:
             return None
-        
+
         # 获取到指定日期的所有数据
         data_up_to_date = self.data.loc[:date]
-        
-        # 筛选特定标的
-        symbol_data = data_up_to_date.xs(symbol, level=0, axis=1)
-        
+
+        # 根据列索引类型筛选特定标的
+        if isinstance(self.data.columns, pd.MultiIndex):
+            symbol_data = data_up_to_date.xs(symbol, level=0, axis=1)
+        else:
+            # 对于单层索引，直接选择列
+            if symbol in data_up_to_date.columns:
+                symbol_data = data_up_to_date[[symbol]]
+            else:
+                return None
+
         # 如果数据点少于回溯天数，则认为历史数据不足
         if len(symbol_data) < lookback_days:
             return None
-            
+
         # 返回最近N天的数据
         return symbol_data.tail(lookback_days)
 
@@ -64,10 +79,21 @@ class MarketData:
         按日期迭代市场数据，生成每个时间点的市场快照。
         """
         for date in self.data.index:
-            # unstack(level=0) 将第一级列索引（资产ID）变成新DataFrame的列
-            # .T 转置后，资产ID成为行索引
-            # to_dict('index') 将其转换为期望的 {asset_id: {field: value}} 格式
-            snapshot = self.data.loc[date].unstack(level=0).T.to_dict('index')
+            # 检查列索引是否为MultiIndex
+            if isinstance(self.data.columns, pd.MultiIndex):
+                # unstack(level=0) 将第一级列索引（资产ID）变成新DataFrame的列
+                # .T 转置后，资产ID成为行索引
+                # to_dict('index') 将其转换为期望的 {asset_id: {field: value}} 格式
+                snapshot = self.data.loc[date].unstack(level=0).T.to_dict('index')
+            else:
+                # 处理单层索引的情况：假设每列都是一个独立的资产，使用列名作为资产ID
+                daily_data = self.data.loc[date]
+                snapshot = {}
+                for col in daily_data.index:
+                    # 将每个列作为一个独立的资产，使用列名作为资产ID
+                    # 假设列名即为资产ID，值即为价格
+                    asset_id = str(col)
+                    snapshot[asset_id] = {'close': daily_data[col], 'price': daily_data[col]}
             yield date, snapshot
 
 class Portfolio:
@@ -101,7 +127,7 @@ class Portfolio:
         for asset_id, quantity in self.positions.items():
             if asset_id not in market_data:
                 continue
-            
+
             if from_snapshot:
                 # 从市场快照格式获取价格
                 if price_field in market_data[asset_id]:
@@ -113,7 +139,7 @@ class Portfolio:
                 price = market_data[asset_id]
                 if price > 0:  # 确保价格有效
                     self.holdings_value += quantity * price
-        
+
         self.total_value = self.cash + self.holdings_value
 
     def update_decision_value(self, market_data: Dict[str, Any], price_field: str = 'close', from_snapshot: bool = True):
@@ -129,7 +155,7 @@ class Portfolio:
         for asset_id, quantity in self.positions.items():
             if asset_id not in market_data:
                 continue
-            
+
             if from_snapshot:
                 if price_field in market_data[asset_id]:
                     price = market_data[asset_id][price_field]
@@ -139,7 +165,7 @@ class Portfolio:
                 price = market_data[asset_id]
                 if price > 0:
                     holdings_value += quantity * price
-        
+
         self.decision_value = self.cash + holdings_value
 
     def execute_market_order(self, order, price: float):
@@ -149,7 +175,7 @@ class Portfolio:
         """
         asset_id = order.asset_id
         quantity = order.quantity
-        
+
         if order.side == 'BUY':
             cost = quantity * price
             if self.cash >= cost:
@@ -219,6 +245,7 @@ class Signal:
     timestamp: datetime = field(default_factory=datetime.now)
 
 import uuid
+
 
 @dataclass
 class OrderRequest:

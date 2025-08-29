@@ -1,10 +1,11 @@
 import logging
-from typing import Dict, Any
+
+from typing import Any, Dict
 
 from backtest.engine.backtest_engine import BacktestEngine
 from core.evaluation.ssot_evaluator import SSOTEvaluator
-from strategies.hyperparameter_optimizer import HyperparameterOptimizer
 from strategies.evolutionary_optimizer import ParameterOptimizer as EvolutionaryOptimizer
+from strategies.hyperparameter_optimizer import HyperparameterOptimizer
 
 logger = logging.getLogger(__name__)
 
@@ -71,11 +72,27 @@ class AIEvolutionaryFramework:
         logger.info(f"Evolutionary cycle completed. Best parameters found: {best_params_from_evo}")
         logger.info(f"Best overall score from evolution: {self.evo.best_score}")
 
-        # Final report
+        # Create a unique strategy variant ID
+        strategy_base_name = strategy_config_name.replace('.json', '') if strategy_config_name.endswith('.json') else strategy_config_name
+        variant_id = f"{strategy_base_name}_variant_evo_{evo_generations}_{hpo_trials_per_individual}"
+
+        # Final report - structured to match StrategyGenerationService expectations
         report = {
-            "best_parameters": best_params_from_evo,
-            "best_score": self.evo.best_score,
-            "evolutionary_summary": "Summary of generations...", # TODO: Add more details
+            "best_individual": {
+                "id": variant_id,
+                "params": best_params_from_evo,
+                "performance": {
+                    "score": self.evo.best_score,
+                    "sharpe": getattr(self.evo, 'best_sharpe', 0.0),  # 如果有的话
+                    "return": getattr(self.evo, 'best_return', 0.0)   # 如果有的话
+                }
+            },
+            "evolutionary_summary": {
+                "generations": evo_generations,
+                "hpo_trials_per_individual": hpo_trials_per_individual,
+                "total_evaluations": evo_generations * hpo_trials_per_individual,
+                "best_score": self.evo.best_score
+            }
         }
 
         return report
@@ -104,7 +121,7 @@ class AIEvolutionaryFramework:
         # The `run_optimization` method in HyperparameterOptimizer needs to be
         # adapted to accept parameter overrides.
         # Let's assume for now it can be done this way.
-        
+
         # This is a placeholder for the actual implementation of updating the config
         # and running the HPO.
         # In a real scenario, you would load the strategy config, update it with `params`,

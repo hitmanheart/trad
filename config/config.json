@@ -1,9 +1,6 @@
 {
-    "data_sources": {
-        "preferred": "tushare",
-        "tushare": {
-            "api_key": ""
-        }
+    "tushare": {
+        "token": "5f870e6f169ba3ba43fec95ef3c4fc55f6ddc1249eb93d51553244a5"
     },
     "news_sources": {
         "tushare": {
@@ -19,7 +16,16 @@
         }
     },
     "strategies": {
-        "available": ["MACD", "RSI", "Bollinger Bands", "均线策略", "trader_stable", "trader_opportunistic", "trader_trend", "trader_explorer"],
+        "available": [
+            "MACD",
+            "RSI",
+            "Bollinger Bands",
+            "均线策略",
+            "trader_stable",
+            "trader_opportunistic",
+            "trader_trend",
+            "trader_explorer"
+        ],
         "default": "trader_opportunistic"
     },
     "model_save_path": "models",
@@ -42,6 +48,15 @@
     "backtest": {
         "default_duration": "3y",
         "max_workers": 4
+    },
+    "stock_pool": {
+        "st_threshold": true,
+        "loss_threshold": 2,
+        "float_cap_threshold": 12,
+        "avg_volume_threshold": 5000,
+        "price_threshold": 1,
+        "delisting_risk": true,
+        "update_frequency": 30
     },
     "stock_pool_config_path": "config/stock_pool_config.json",
     "risk_management": {
@@ -97,12 +112,39 @@
         },
         "duplicate_check": {
             "enabled": true,
-            "default_unique_keys": ["trade_date", "ts_code"],
+            "default_unique_keys": [
+                "trade_date",
+                "ts_code"
+            ],
             "by_data_type": {
-                "daily": ["trade_date", "ts_code"],
-                "15min": ["trade_time", "ts_code"],
-                "fina_indicator": ["ann_date", "ts_code"]
+                "daily": [
+                    "trade_date",
+                    "ts_code"
+                ],
+                "15min": [
+                    "trade_time",
+                    "ts_code"
+                ],
+                "fina_indicator": [
+                    "ann_date",
+                    "ts_code"
+                ]
             }
+        }
+    },
+    "performance_db_config": {
+        "host": "mongo",
+        "port": 27017,
+        "database": "performance_db",
+        "collection": "daily_metrics"
+    },
+    "canary_config": {
+        "analysis_interval_hours": 24,
+        "policy": "SharpeRatioPolicy",
+        "policy_config": {
+            "promote_threshold": 0.2,
+            "demote_threshold": -0.1,
+            "min_evaluation_period_days": 30
         }
     }
 }

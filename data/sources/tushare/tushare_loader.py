@@ -17,9 +17,11 @@ class TushareLoader:
         self.pro = None
         self.last_call_ts = 0.0
         self.call_interval = 0.133  # 对齐原全局节流
-        if self.cfg.token:
-            self.pro = ts.pro_api(token=self.cfg.token)
+
+    def _ensure_pro_api(self):
+        if self.pro is None and self.cfg.token:
             try:
+                self.pro = ts.pro_api(token=self.cfg.token)
                 # 简单探测
                 _ = self.pro.stock_basic(ts_code="000001.SZ", fields="ts_code,symbol,name")
             except Exception:
@@ -31,7 +33,16 @@ class TushareLoader:
             time.sleep(self.call_interval - (now - self.last_call_ts))
         self.last_call_ts = time.time()
 
+    def load_stock_basic(self, **kwargs) -> pd.DataFrame:
+        self._ensure_pro_api()
+        if not self.pro:
+            return pd.DataFrame()
+        self._wait_rate_limit()
+        df = self.pro.stock_basic(**kwargs)
+        return df
+
     def load_daily(self, symbol: str, start_date: str, end_date: str, adjust: str = "qfq") -> pd.DataFrame:
+        self._ensure_pro_api()
         if not self.pro:
             return pd.DataFrame()
         ts_symbol = self._to_ts_symbol(symbol)
@@ -44,6 +55,7 @@ class TushareLoader:
         return StandardDataFormat.standardize_data(df, StandardDataFormat.get_stock_fields_mapping())
 
     def load_index_daily(self, index_code: str, start_date: str, end_date: str) -> pd.DataFrame:
+        self._ensure_pro_api()
         if not self.pro:
             return pd.DataFrame()
         ts_symbol = self._to_ts_symbol(index_code)
@@ -55,6 +67,7 @@ class TushareLoader:
         return StandardDataFormat.standardize_data(df, StandardDataFormat.get_index_fields_mapping())
 
     def load_minute(self, symbol: str, start_date: str, end_date: str, frequency: str) -> pd.DataFrame:
+        self._ensure_pro_api()
         if not self.pro or not self.cfg.minute_enabled:
             return pd.DataFrame()
         if frequency not in self.cfg.supported_frequencies:

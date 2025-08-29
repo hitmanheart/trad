@@ -1,0 +1,1873 @@
+测试执行时间: 2025-08-27 18:12:48.555232
+==================================================
+
+正在运行: tests/test_strategy_manager.py::TestStrategyManager::test_strategy_loading_and_decision_fusion
+----------------------------------------
+返回码: 0
+STDOUT:
+[1m============================= test session starts ==============================[0m
+platform linux -- Python 3.11.13, pytest-8.4.1, pluggy-1.6.0 -- /usr/local/bin/python
+benchmark: 5.1.0 (defaults: timer=time.perf_counter disable_gc=False min_rounds=5 min_time=0.000005 max_time=1.0 calibration_precision=10 warmup=False warmup_iterations=100000)
+Using --randomly-seed=4099462387
+hypothesis profile 'default'
+rootdir: /app
+configfile: pytest.ini
+plugins: mock-3.14.1, benchmark-5.1.0, randomly-3.16.0, hypothesis-6.138.4, timeout-2.4.0, xdist-3.8.0, cov-6.2.1
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+[1mcollecting ... [0mcollected 1 item
+
+tests/test_strategy_manager.py::TestStrategyManager::test_strategy_loading_and_decision_fusion 
+[1m-------------------------------- live log call ---------------------------------[0m
+2025-08-27 18:12:50 - [[32mINFO[0m] - strategies.strategy_manager - 正在加载标准策略: SimpleBuySell from strategies.simple_trader.SimpleTrader
+2025-08-27 18:12:50 - [[32mINFO[0m] - SimpleBuySell - Trader 'SimpleBuySell' created with status CREATED.
+2025-08-27 18:12:50 - [[32mINFO[0m] - SimpleTrader - [SimpleTrader] Initialized with params: price_field=close, short_window=5, long_window=20
+2025-08-27 18:12:50 - [[32mINFO[0m] - SimpleTrader - Trader SimpleBuySell is initializing.
+2025-08-27 18:12:50 - [[32mINFO[0m] - SimpleTrader - Trader 'SimpleBuySell' status changed from CREATED to INITIALIZED
+2025-08-27 18:12:50 - [[32mINFO[0m] - SimpleTrader - Trader SimpleBuySell has been initialized.
+2025-08-27 18:12:50 - [[32mINFO[0m] - strategies.strategy_manager - 策略 SimpleBuySell 加载并实例化成功。
+2025-08-27 18:12:50 - [[32mINFO[0m] - strategies.strategy_manager - 正在加载RL策略: RLTrader
+2025-08-27 18:12:50 - [[32mINFO[0m] - RLTrader - Trader 'RLTrader' created with status CREATED.
+2025-08-27 18:12:50 - [[32mINFO[0m] - RLTrader - Trader RLTrader is initializing.
+2025-08-27 18:12:50 - [[32mINFO[0m] - RLTrader - Trader 'RLTrader' status changed from CREATED to INITIALIZED
+2025-08-27 18:12:50 - [[32mINFO[0m] - RLTrader - Trader RLTrader has been initialized.
+2025-08-27 18:12:50 - [[32mINFO[0m] - RLTrader - RLStrategyAdapter 'RLTrader' initialized successfully.
+2025-08-27 18:12:50 - [[32mINFO[0m] - strategies.strategy_manager - RL策略 RLTrader 加载并实例化成功。
+2025-08-27 18:12:50 - [[33mWARNING[0m] - strategies.strategy_manager - 策略注册表文件未找到: config/strategy_registry.json。返回空配置。
+2025-08-27 18:12:50 - [[32mINFO[0m] - strategies.strategy_manager - [TraceID: 607f6ced-9842-44ce-9fe0-f3635a362361] 正常模式运行，策略数: 2
+2025-08-27 18:12:50 - [[32mINFO[0m] - SimpleTrader - Trader 'SimpleBuySell' status changed from INITIALIZED to RUNNING
+2025-08-27 18:12:50 - [[32mINFO[0m] - SimpleTrader - Simple decision for STOCK_SIMPLE: buy at price 9.0
+2025-08-27 18:12:50 - [[32mINFO[0m] - SimpleTrader - Decision made: {"action": "buy", "signals": {"STOCK_SIMPLE": {"action": "buy", "confidence": 0.6, "price": 9.0, "reason": "Simple price-based decision: 9.0", "target_position": 0.8}}}
+2025-08-27 18:12:50 - [[32mINFO[0m] - SimpleTrader - METRICS: {"action": "buy", "confidence": 0.0}
+2025-08-27 18:12:50 - [[32mINFO[0m] - SimpleTrader - SimpleTrader generated signals: {'STOCK_SIMPLE': {'action': 'buy', 'confidence': 0.6, 'price': 9.0, 'reason': 'Simple price-based decision: 9.0', 'target_position': 0.8}}
+2025-08-27 18:12:50 - [[32mINFO[0m] - strategies.strategy_manager - Strategy SimpleBuySell returned decision: {'action': 'buy', 'signals': {'STOCK_SIMPLE': {'action': 'buy', 'confidence': 0.6, 'price': 9.0, 'reason': 'Simple price-based decision: 9.0', 'target_position': 0.8}}}
+2025-08-27 18:12:50 - [[32mINFO[0m] - strategies.strategy_manager - Converted to position: 0.8 with weight 0.6 for symbol STOCK_SIMPLE
+2025-08-27 18:12:50 - [[32mINFO[0m] - RLTrader - Trader 'RLTrader' status changed from INITIALIZED to RUNNING
+2025-08-27 18:12:50 - [[32mINFO[0m] - RLTrader - Decision made: {"action": "buy", "signals": {"STOCK_RL": {"action": "buy", "target_position": 1.0, "confidence": 0.8, "reason": "RL model prediction: buy"}}}
+2025-08-27 18:12:50 - [[32mINFO[0m] - strategies.strategy_manager - Strategy RLTrader returned decision: {'action': 'buy', 'signals': {'STOCK_RL': {'action': 'buy', 'target_position': 1.0, 'confidence': 0.8, 'reason': 'RL model prediction: buy'}}}
+2025-08-27 18:12:51 - [[32mINFO[0m] - strategies.strategy_manager - Converted to position: 1.0 with weight 0.4 for symbol STOCK_RL
+2025-08-27 18:12:51 - [[32mINFO[0m] - strategies.strategy_manager - Fused signals: {'STOCK_SIMPLE': 0.48, 'STOCK_RL': 0.4}
+2025-08-27 18:12:51 - [[32mINFO[0m] - strategies.strategy_manager - [TraceID: 8cf2555c-f6e2-49e2-a048-404bf63b980c] 正常模式运行，策略数: 2
+2025-08-27 18:12:51 - [[32mINFO[0m] - SimpleTrader - Simple decision for STOCK_SIMPLE: sell at price 21.0
+2025-08-27 18:12:51 - [[32mINFO[0m] - SimpleTrader - Decision made: {"action": "hold", "signals": {"STOCK_SIMPLE": {"action": "sell", "confidence": 0.6, "price": 21.0, "reason": "Simple price-based decision: 21.0", "target_position": 0.0}}}
+2025-08-27 18:12:51 - [[32mINFO[0m] - SimpleTrader - METRICS: {"action": "hold", "confidence": 0.0}
+2025-08-27 18:12:51 - [[32mINFO[0m] - SimpleTrader - SimpleTrader generated signals: {'STOCK_SIMPLE': {'action': 'sell', 'confidence': 0.6, 'price': 21.0, 'reason': 'Simple price-based decision: 21.0', 'target_position': 0.0}}
+2025-08-27 18:12:51 - [[32mINFO[0m] - strategies.strategy_manager - Strategy SimpleBuySell returned decision: {'action': 'hold', 'signals': {'STOCK_SIMPLE': {'action': 'sell', 'confidence': 0.6, 'price': 21.0, 'reason': 'Simple price-based decision: 21.0', 'target_position': 0.0}}}
+2025-08-27 18:12:51 - [[32mINFO[0m] - strategies.strategy_manager - Converted to position: 0.0 with weight 0.6 for symbol STOCK_SIMPLE
+2025-08-27 18:12:51 - [[32mINFO[0m] - RLTrader - Decision made: {"action": "sell", "signals": {"STOCK_RL": {"action": "sell", "target_position": -1.0, "confidence": 0.8, "reason": "RL model prediction: sell"}}}
+2025-08-27 18:12:51 - [[32mINFO[0m] - strategies.strategy_manager - Strategy RLTrader returned decision: {'action': 'sell', 'signals': {'STOCK_RL': {'action': 'sell', 'target_position': -1.0, 'confidence': 0.8, 'reason': 'RL model prediction: sell'}}}
+2025-08-27 18:12:51 - [[32mINFO[0m] - strategies.strategy_manager - Converted to position: -1.0 with weight 0.4 for symbol STOCK_RL
+2025-08-27 18:12:51 - [[32mINFO[0m] - strategies.strategy_manager - Fused signals: {'STOCK_SIMPLE': 0.0, 'STOCK_RL': -0.4}
+[32mPASSED[0m[33m                                                                   [100%][0m
+
+[33m========================= [32m1 passed[0m, [33m[1m1 warning[0m[33m in 0.91s[0m[33m =========================[0m
+
+STDERR:
+
+==================================================
+
+正在运行: tests/integration/test_optimization_integration.py::TestOptimizationIntegration::test_gating_feedback_adjusts_rules_when_warn_is_high
+----------------------------------------
+返回码: 1
+STDOUT:
+[1m============================= test session starts ==============================[0m
+platform linux -- Python 3.11.13, pytest-8.4.1, pluggy-1.6.0 -- /usr/local/bin/python
+benchmark: 5.1.0 (defaults: timer=time.perf_counter disable_gc=False min_rounds=5 min_time=0.000005 max_time=1.0 calibration_precision=10 warmup=False warmup_iterations=100000)
+Using --randomly-seed=4003636303
+hypothesis profile 'default'
+rootdir: /app
+configfile: pytest.ini
+plugins: mock-3.14.1, benchmark-5.1.0, randomly-3.16.0, hypothesis-6.138.4, timeout-2.4.0, xdist-3.8.0, cov-6.2.1
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+[1mcollecting ... [0mcollected 1 item
+
+tests/integration/test_optimization_integration.py::TestOptimizationIntegration::test_gating_feedback_adjusts_rules_when_warn_is_high 
+[1m-------------------------------- live log call ---------------------------------[0m
+2025-08-27 18:12:57 - [[32mINFO[0m] - core.evaluation.dynamic_parameter_adjuster - Loaded parameter adjustment rules from /tmp/tmp29qiplor/config/adjustment_rules.json
+2025-08-27 18:12:57 - [[31m[1mERROR[0m] - core.evaluation.dynamic_parameter_adjuster - Failed to load gating rules from /tmp/tmp29qiplor/config/gating_rules.json: [Errno 2] No such file or directory: '/tmp/tmp29qiplor/config/gating_rules.json'
+2025-08-27 18:12:57 - [[32mINFO[0m] - core.evaluation.dynamic_parameter_adjuster - DynamicParameterAdjuster initialized.
+2025-08-27 18:12:57 - [[32mINFO[0m] - core.evaluation.optimization_loop - 自优化循环已初始化。
+2025-08-27 18:12:57 - [[32mINFO[0m] - core.evaluation.optimization_loop - 开始执行优化周期 (Trace ID: All)。
+2025-08-27 18:12:57 - [[32mINFO[0m] - core.evaluation.optimization_loop - 提取的反馈见解: {'rebalance_feedback': {}, 'gating_feedback': {}}
+2025-08-27 18:12:57 - [[32mINFO[0m] - core.evaluation.dynamic_parameter_adjuster - Incorporating feedback insights: {'rebalance_feedback': {}, 'gating_feedback': {}}
+2025-08-27 18:12:57 - [[32mINFO[0m] - core.evaluation.dynamic_parameter_adjuster - No rule adjustments were made based on the provided feedback.
+2025-08-27 18:12:57 - [[32mINFO[0m] - core.evaluation.dynamic_parameter_adjuster - Feedback insights processed.
+2025-08-27 18:12:57 - [[32mINFO[0m] - core.evaluation.optimization_loop - 优化周期执行完毕。参数调整器已更新反馈见解。
+[31mFAILED[0m[31m                                                                   [100%][0m
+
+=================================== FAILURES ===================================
+[31m[1m_ TestOptimizationIntegration.test_gating_feedback_adjusts_rules_when_warn_is_high _[0m
+[1m[31mtests/integration/test_optimization_integration.py[0m:163: in test_gating_feedback_adjusts_rules_when_warn_is_high
+    [0m[96mself[39;49;00m.assertAlmostEqual(updated_rules[[33m"[39;49;00m[33mGATE_GROSS_EXPOSURE_LIMIT[39;49;00m[33m"[39;49;00m][[33m"[39;49;00m[33mvalue[39;49;00m[33m"[39;49;00m], expected_value, places=[94m4[39;49;00m)[90m[39;49;00m
+[1m[31mE   AssertionError: 1.0 != 0.98 within 4 places (0.020000000000000018 difference)[0m
+----------------------------- Captured stdout call -----------------------------
+2025-08-27 18:12:57 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - core.evaluation.dynamic_parameter_adjuster - INFO - Loaded parameter adjustment rules from /tmp/tmp29qiplor/config/adjustment_rules.json
+2025-08-27 18:12:57 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - core.evaluation.dynamic_parameter_adjuster - ERROR - Failed to load gating rules from /tmp/tmp29qiplor/config/gating_rules.json: [Errno 2] No such file or directory: '/tmp/tmp29qiplor/config/gating_rules.json'
+2025-08-27 18:12:57 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - core.evaluation.dynamic_parameter_adjuster - INFO - DynamicParameterAdjuster initialized.
+2025-08-27 18:12:57 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - core.evaluation.optimization_loop - INFO - 自优化循环已初始化。
+2025-08-27 18:12:57 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - core.evaluation.optimization_loop - INFO - 开始执行优化周期 (Trace ID: All)。
+2025-08-27 18:12:57 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - core.evaluation.optimization_loop - INFO - 提取的反馈见解: {'rebalance_feedback': {}, 'gating_feedback': {}}
+2025-08-27 18:12:57 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - core.evaluation.dynamic_parameter_adjuster - INFO - Incorporating feedback insights: {'rebalance_feedback': {}, 'gating_feedback': {}}
+2025-08-27 18:12:57 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - core.evaluation.dynamic_parameter_adjuster - INFO - No rule adjustments were made based on the provided feedback.
+2025-08-27 18:12:57 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - core.evaluation.dynamic_parameter_adjuster - INFO - Feedback insights processed.
+2025-08-27 18:12:57 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - core.evaluation.optimization_loop - INFO - 优化周期执行完毕。参数调整器已更新反馈见解。
+------------------------------ Captured log call -------------------------------
+[32mINFO    [0m core.evaluation.dynamic_parameter_adjuster:dynamic_parameter_adjuster.py:58 Loaded parameter adjustment rules from /tmp/tmp29qiplor/config/adjustment_rules.json
+[31m[1mERROR   [0m core.evaluation.dynamic_parameter_adjuster:dynamic_parameter_adjuster.py:78 Failed to load gating rules from /tmp/tmp29qiplor/config/gating_rules.json: [Errno 2] No such file or directory: '/tmp/tmp29qiplor/config/gating_rules.json'
+[32mINFO    [0m core.evaluation.dynamic_parameter_adjuster:dynamic_parameter_adjuster.py:47 DynamicParameterAdjuster initialized.
+[32mINFO    [0m core.evaluation.optimization_loop:optimization_loop.py:24 自优化循环已初始化。
+[32mINFO    [0m core.evaluation.optimization_loop:optimization_loop.py:37 开始执行优化周期 (Trace ID: All)。
+[32mINFO    [0m core.evaluation.optimization_loop:optimization_loop.py:93 提取的反馈见解: {'rebalance_feedback': {}, 'gating_feedback': {}}
+[32mINFO    [0m core.evaluation.dynamic_parameter_adjuster:dynamic_parameter_adjuster.py:157 Incorporating feedback insights: {'rebalance_feedback': {}, 'gating_feedback': {}}
+[32mINFO    [0m core.evaluation.dynamic_parameter_adjuster:dynamic_parameter_adjuster.py:181 No rule adjustments were made based on the provided feedback.
+[32mINFO    [0m core.evaluation.dynamic_parameter_adjuster:dynamic_parameter_adjuster.py:183 Feedback insights processed.
+[32mINFO    [0m core.evaluation.optimization_loop:optimization_loop.py:50 优化周期执行完毕。参数调整器已更新反馈见解。
+[36m[1m=========================== short test summary info ============================[0m
+[31mFAILED[0m tests/integration/test_optimization_integration.py::[1mTestOptimizationIntegration::test_gating_feedback_adjusts_rules_when_warn_is_high[0m - AssertionError: 1.0 != 0.98 within 4 places (0.020000000000000018 difference)
+[31m========================= [31m[1m1 failed[0m, [33m1 warning[0m[31m in 4.39s[0m[31m =========================[0m
+
+STDERR:
+
+==================================================
+
+正在运行: tests/services/test_strategy_generation_service.py::TestStrategyGenerationService::test_run_generation_cycle_success
+----------------------------------------
+返回码: 1
+STDOUT:
+[1m============================= test session starts ==============================[0m
+platform linux -- Python 3.11.13, pytest-8.4.1, pluggy-1.6.0 -- /usr/local/bin/python
+benchmark: 5.1.0 (defaults: timer=time.perf_counter disable_gc=False min_rounds=5 min_time=0.000005 max_time=1.0 calibration_precision=10 warmup=False warmup_iterations=100000)
+Using --randomly-seed=2717962840
+hypothesis profile 'default'
+rootdir: /app
+configfile: pytest.ini
+plugins: mock-3.14.1, benchmark-5.1.0, randomly-3.16.0, hypothesis-6.138.4, timeout-2.4.0, xdist-3.8.0, cov-6.2.1
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+[1mcollecting ... [0mcollected 1 item
+
+tests/services/test_strategy_generation_service.py::TestStrategyGenerationService::test_run_generation_cycle_success 
+[1m-------------------------------- live log call ---------------------------------[0m
+2025-08-27 18:13:06 - [[31m[1mERROR[0m] - strategies.strategy_manager - 加载策略配置文件失败 test_strategy.json: [Errno 2] No such file or directory: '/app/test_strategy.json'
+2025-08-27 18:13:06 - [[33mWARNING[0m] - strategies.strategy_manager - 策略注册表文件未找到: config/strategy_registry.json。返回空配置。
+2025-08-27 18:13:06 - [[32mINFO[0m] - services.strategy_generation_service - Setting up AI Evolutionary Framework for Strategy Generation...
+2025-08-27 18:13:06 - [[32mINFO[0m] - data.data_loader - 创建DataLoader实例 #1
+2025-08-27 18:13:06 - [[32mINFO[0m] - data.data_loader - 实例 #1 - Config contents: {'log_level': 'INFO', 'data_sources': {'preferred': 'tushare', 'tushare': {'api_key': ''}}, 'mongodb': {'host': 'localhost', 'port': 27017, 'database': 'trading_system'}, 'redis': {'host': 'redis', 'port': 6379}, 'backtest': {'default_duration': '3y', 'max_workers': 4, 'output_dir': './results', 'parallel_workers': 4, 'memory_limit_mb': 2048, 'checkpoint_interval': 100, 'enable_progress_bar': True, 'save_intermediate_results': True}, 'training': {'epochs': 100, 'batch_size': 32, 'learning_rate': 0.001, 'checkpoint_dir': './models/checkpoints', 'tensorboard_dir': './logs/tensorboard', 'early_stopping_patience': 10, 'model_validation_split': 0.2, 'enable_gpu': True, 'mixed_precision': True}, 'risk_management': {'base_max_drawdown': 0.1, 'base_max_position_size': 0.3, 'base_daily_loss_limit': 0.05, 'enable_real_time_monitoring': True, 'alert_thresholds': {'portfolio_loss': 0.05, 'single_stock_loss': 0.1, 'volatility_spike': 2.0}, 'auto_stop_loss': True, 'position_sizing_method': 'kelly'}, 'system': {'python_unbuffered': 1, 'timezone': 'Asia/Shanghai', 'random_seed': 42, 'enable_metrics': True, 'metrics_retention_days': 30, 'health_check_interval': 60, 'auto_restart_on_failure': True, 'log_rotation_size_mb': 100}, 'cache': {'cache_dir': 'cache', 'expire_days': {'stock': 7, 'index': 14, 'financial': 30, 'news': 3, 'policy': 5}, 'max_cache_size_mb': 1000, 'memory_cache_capacity': 100, 'enable_mongodb': True, 'enable_file_cache': True, 'cleanup_interval_hours': 1, 'target_hit_ratio': 0.7, 'performance_benchmark': {'max_load_time_ms': 1000, 'target_improvement': 0.4}}, 'news_sources': {'tushare': {'enabled': True, 'request_limit': 60, 'timeout': 30, 'cache_ttl': 3600}, 'rss_feeds': {'enabled': False, 'china_gov': 'http://www.gov.cn/rss/govnews.xml', 'finance_sina': 'https://finance.sina.com.cn/rss/hy.xml'}}, 'strategies': {'available': ['MACD', 'RSI', 'Bollinger Bands', '均线策略', 'trader_stable', 'trader_opportunistic', 'trader_trend', 'trader_explorer'], 'default': 'trader_opportunistic'}, 'model_save_path': 'models', 'data_cache_path': 'cache', 'stock_pool_config_path': 'config/stock_pool_config.json', 'fund_behavior': {'large_order_threshold': 0.005}, 'data_quality': {'enabled': True, 'default_policy': 'strict', 'policies': {'strict': {'missing_value': {'strategy': 'fill_forward', 'max_gap': 3}, 'outlier': {'method': 'z_score', 'threshold': 3.0}, 'type_check': 'strict'}, 'relaxed': {'missing_value': {'strategy': 'mean'}, 'outlier': {'method': 'iqr', 'threshold': 1.5}, 'type_check': 'warning'}}, 'report': {'enabled': True, 'path': 'reports/data_quality', 'format': 'json'}, 'alerting': {'enabled': True, 'threshold': {'missing_ratio': 0.1, 'outlier_ratio': 0.05}}, 'duplicate_check': {'enabled': True, 'default_unique_keys': ['trade_date', 'ts_code'], 'by_data_type': {'daily': ['trade_date', 'ts_code'], '15min': ['trade_time', 'ts_code'], 'fina_indicator': ['ann_date', 'ts_code']}}}, 'performance_db_config': {'host': 'mongo', 'port': 27017, 'database': 'performance_db', 'collection': 'daily_metrics'}, 'mongodb_uri': 'mongodb://mongo:27017/', 'mongodb_database': 'trading_system', 'redis_host': 'redis', 'redis_port': 6379, 'connection_timeout': 5000, 'retry_attempts': 3, 'minute_data': {'minute_data_settings': {'enabled': True, 'permission_level': 'trial', 'fallback_strategy': 'strict_mode', 'supported_frequencies': ['30min', '60min'], 'default_frequency': '30min', 'cost_per_activation': 1000, 'estimated_monthly_calls': 15000, 'roi_threshold': 0.15, 'strict_mode': True, 'enable_source_performance_test': False}, 'data_source_priority': {'daily': ['tushare', 'baostock', 'akshare'], 'minute': ['tushare', 'akshare']}, 'feature_flags': {'market_env_30min': False, 'opportunistic_30min': False, 'execution_monitoring_30min': False, 'technical_indicators_30min': False, 'legacy_15min_support': False}, 'fallback_strategies': {'market_env_judge': {'primary': '15min_transformer', 'fallback': 'daily_enhanced_features', 'interpolation_method': 'polynomial'}, 'trader_opportunistic': {'primary': '15min_signals', 'fallback': 'daily_momentum_signals', 'enhancement': 'volume_profile_analysis'}, 'order_executor': {'primary': '15min_execution_rate', 'fallback': 'historical_volume_patterns', 'alternative': 'market_microstructure_proxy'}}, 'performance_metrics': {'expected_improvement_with_minute_data': '8-12%', 'current_daily_only_performance': 'baseline', 'cost_per_improvement_point': 83.3, 'break_even_portfolio_size': 120000}}, 'version': '1.0.0'}
+2025-08-27 18:13:06 - [[32mINFO[0m] - data.data_loader - 实例 #1 - 'tushare_token' in config: No
+2025-08-27 18:13:07 - [[32mINFO[0m] - data.data_loader - 实例 #1 - Baostock login successful
+2025-08-27 18:13:07 - [[32mINFO[0m] - data.data_loader - Started incremental data update thread
+2025-08-27 18:13:07 - [[32mINFO[0m] - DataSourceManager - No ConfigManager provided, creating a new one.
+2025-08-27 18:13:07 - [[32mINFO[0m] - DataSourceManager - Loaded data source performance data from MongoDB
+2025-08-27 18:13:07 - [[32mINFO[0m] - DataSourceManager - Performance tester disabled by config (minute_data_settings.enable_source_performance_test=false)
+2025-08-27 18:13:07 - [[32mINFO[0m] - data.data_loader - Next incremental update scheduled at 2025-08-28 16:00:00, waiting 78412.92 seconds
+2025-08-27 18:13:07 - [[32mINFO[0m] - data.sources.baostock.baostock_loader - BaostockLoader - Baostock login successful
+2025-08-27 18:13:07 - [[33mWARNING[0m] - core.evaluation.feedback_analyzer - 审计日志目录不存在: logs/audit
+2025-08-27 18:13:07 - [[32mINFO[0m] - HyperparameterOptimizer - 超参数优化器初始化完成。
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - AI Evolutionary Framework initialized.
+2025-08-27 18:13:07 - [[32mINFO[0m] - services.strategy_generation_service - AI Evolutionary Framework setup complete.
+2025-08-27 18:13:07 - [[32mINFO[0m] - services.strategy_generation_service - Starting evolutionary cycle for test_strategy.json...
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Starting AI evolutionary cycle.
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.evolutionary_optimizer - Generation 0: No improvement. Count: 1
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [[31m[1mERROR[0m] - strategies.evolutionary_optimizer - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.evolutionary_optimizer - Generation 1: No improvement. Count: 2
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Evolutionary cycle completed. Best parameters found: None
+2025-08-27 18:13:07 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - Best overall score from evolution: -inf
+2025-08-27 18:13:07 - [[32mINFO[0m] - services.strategy_generation_service - Evolutionary cycle finished successfully.
+2025-08-27 18:13:07 - [[32mINFO[0m] - services.strategy_generation_service - Final Report: {
+    "best_parameters": null,
+    "best_score": -Infinity,
+    "evolutionary_summary": "Summary of generations..."
+}
+2025-08-27 18:13:07 - [[33mWARNING[0m] - services.strategy_generation_service - Report is empty or does not contain a best individual. No strategy will be promoted.
+[31mFAILED[0m[31m                                                                   [100%][0m
+
+=================================== FAILURES ===================================
+[31m[1m_______ TestStrategyGenerationService.test_run_generation_cycle_success ________[0m
+[1m[31m/usr/local/lib/python3.11/unittest/mock.py[0m:950: in assert_called_once_with
+    [0m[94mraise[39;49;00m [96mAssertionError[39;49;00m(msg)[90m[39;49;00m
+[1m[31mE   AssertionError: Expected 'run_evolutionary_cycle' to be called once. Called 0 times.[0m
+
+[33mDuring handling of the above exception, another exception occurred:[0m
+[1m[31mtests/services/test_strategy_generation_service.py[0m:95: in test_run_generation_cycle_success
+    [0m[96mself[39;49;00m.mock_ai_framework_instance.run_evolutionary_cycle.assert_called_once_with([90m[39;49;00m
+[1m[31mE   AssertionError: Expected 'run_evolutionary_cycle' to be called once. Called 0 times.[0m
+----------------------------- Captured stdout call -----------------------------
+2025-08-27 18:13:06 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.strategy_manager - ERROR - 加载策略配置文件失败 test_strategy.json: [Errno 2] No such file or directory: '/app/test_strategy.json'
+2025-08-27 18:13:06 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.strategy_manager - WARNING - 策略注册表文件未找到: config/strategy_registry.json。返回空配置。
+2025-08-27 18:13:06 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - services.strategy_generation_service - INFO - Setting up AI Evolutionary Framework for Strategy Generation...
+2025-08-27 18:13:06 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - data.data_loader - INFO - 创建DataLoader实例 #1
+2025-08-27 18:13:06 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - data.data_loader - INFO - 实例 #1 - Config contents: {'log_level': 'INFO', 'data_sources': {'preferred': 'tushare', 'tushare': {'api_key': ''}}, 'mongodb': {'host': 'localhost', 'port': 27017, 'database': 'trading_system'}, 'redis': {'host': 'redis', 'port': 6379}, 'backtest': {'default_duration': '3y', 'max_workers': 4, 'output_dir': './results', 'parallel_workers': 4, 'memory_limit_mb': 2048, 'checkpoint_interval': 100, 'enable_progress_bar': True, 'save_intermediate_results': True}, 'training': {'epochs': 100, 'batch_size': 32, 'learning_rate': 0.001, 'checkpoint_dir': './models/checkpoints', 'tensorboard_dir': './logs/tensorboard', 'early_stopping_patience': 10, 'model_validation_split': 0.2, 'enable_gpu': True, 'mixed_precision': True}, 'risk_management': {'base_max_drawdown': 0.1, 'base_max_position_size': 0.3, 'base_daily_loss_limit': 0.05, 'enable_real_time_monitoring': True, 'alert_thresholds': {'portfolio_loss': 0.05, 'single_stock_loss': 0.1, 'volatility_spike': 2.0}, 'auto_stop_loss': True, 'position_sizing_method': 'kelly'}, 'system': {'python_unbuffered': 1, 'timezone': 'Asia/Shanghai', 'random_seed': 42, 'enable_metrics': True, 'metrics_retention_days': 30, 'health_check_interval': 60, 'auto_restart_on_failure': True, 'log_rotation_size_mb': 100}, 'cache': {'cache_dir': 'cache', 'expire_days': {'stock': 7, 'index': 14, 'financial': 30, 'news': 3, 'policy': 5}, 'max_cache_size_mb': 1000, 'memory_cache_capacity': 100, 'enable_mongodb': True, 'enable_file_cache': True, 'cleanup_interval_hours': 1, 'target_hit_ratio': 0.7, 'performance_benchmark': {'max_load_time_ms': 1000, 'target_improvement': 0.4}}, 'news_sources': {'tushare': {'enabled': True, 'request_limit': 60, 'timeout': 30, 'cache_ttl': 3600}, 'rss_feeds': {'enabled': False, 'china_gov': 'http://www.gov.cn/rss/govnews.xml', 'finance_sina': 'https://finance.sina.com.cn/rss/hy.xml'}}, 'strategies': {'available': ['MACD', 'RSI', 'Bollinger Bands', '均线策略', 'trader_stable', 'trader_opportunistic', 'trader_trend', 'trader_explorer'], 'default': 'trader_opportunistic'}, 'model_save_path': 'models', 'data_cache_path': 'cache', 'stock_pool_config_path': 'config/stock_pool_config.json', 'fund_behavior': {'large_order_threshold': 0.005}, 'data_quality': {'enabled': True, 'default_policy': 'strict', 'policies': {'strict': {'missing_value': {'strategy': 'fill_forward', 'max_gap': 3}, 'outlier': {'method': 'z_score', 'threshold': 3.0}, 'type_check': 'strict'}, 'relaxed': {'missing_value': {'strategy': 'mean'}, 'outlier': {'method': 'iqr', 'threshold': 1.5}, 'type_check': 'warning'}}, 'report': {'enabled': True, 'path': 'reports/data_quality', 'format': 'json'}, 'alerting': {'enabled': True, 'threshold': {'missing_ratio': 0.1, 'outlier_ratio': 0.05}}, 'duplicate_check': {'enabled': True, 'default_unique_keys': ['trade_date', 'ts_code'], 'by_data_type': {'daily': ['trade_date', 'ts_code'], '15min': ['trade_time', 'ts_code'], 'fina_indicator': ['ann_date', 'ts_code']}}}, 'performance_db_config': {'host': 'mongo', 'port': 27017, 'database': 'performance_db', 'collection': 'daily_metrics'}, 'mongodb_uri': 'mongodb://mongo:27017/', 'mongodb_database': 'trading_system', 'redis_host': 'redis', 'redis_port': 6379, 'connection_timeout': 5000, 'retry_attempts': 3, 'minute_data': {'minute_data_settings': {'enabled': True, 'permission_level': 'trial', 'fallback_strategy': 'strict_mode', 'supported_frequencies': ['30min', '60min'], 'default_frequency': '30min', 'cost_per_activation': 1000, 'estimated_monthly_calls': 15000, 'roi_threshold': 0.15, 'strict_mode': True, 'enable_source_performance_test': False}, 'data_source_priority': {'daily': ['tushare', 'baostock', 'akshare'], 'minute': ['tushare', 'akshare']}, 'feature_flags': {'market_env_30min': False, 'opportunistic_30min': False, 'execution_monitoring_30min': False, 'technical_indicators_30min': False, 'legacy_15min_support': False}, 'fallback_strategies': {'market_env_judge': {'primary': '15min_transformer', 'fallback': 'daily_enhanced_features', 'interpolation_method': 'polynomial'}, 'trader_opportunistic': {'primary': '15min_signals', 'fallback': 'daily_momentum_signals', 'enhancement': 'volume_profile_analysis'}, 'order_executor': {'primary': '15min_execution_rate', 'fallback': 'historical_volume_patterns', 'alternative': 'market_microstructure_proxy'}}, 'performance_metrics': {'expected_improvement_with_minute_data': '8-12%', 'current_daily_only_performance': 'baseline', 'cost_per_improvement_point': 83.3, 'break_even_portfolio_size': 120000}}, 'version': '1.0.0'}
+2025-08-27 18:13:06 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - data.data_loader - INFO - 实例 #1 - 'tushare_token' in config: No
+login success!
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - data.data_loader - INFO - 实例 #1 - Baostock login successful
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - data.data_loader - INFO - Started incremental data update thread
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - DataSourceManager - INFO - No ConfigManager provided, creating a new one.
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - DataSourceManager - INFO - Loaded data source performance data from MongoDB
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - DataSourceManager - INFO - Performance tester disabled by config (minute_data_settings.enable_source_performance_test=false)
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - data.data_loader - INFO - Next incremental update scheduled at 2025-08-28 16:00:00, waiting 78412.92 seconds
+login success!
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - data.sources.baostock.baostock_loader - INFO - BaostockLoader - Baostock login successful
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - core.evaluation.feedback_analyzer - WARNING - 审计日志目录不存在: logs/audit
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - HyperparameterOptimizer - INFO - 超参数优化器初始化完成。
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - AI Evolutionary Framework initialized.
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - services.strategy_generation_service - INFO - AI Evolutionary Framework setup complete.
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - services.strategy_generation_service - INFO - Starting evolutionary cycle for test_strategy.json...
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Starting AI evolutionary cycle.
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - INFO - Generation 0: No improvement. Count: 1
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evaluating individual with params: {}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - ERROR - Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.evolutionary_optimizer - INFO - Generation 1: No improvement. Count: 2
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Evolutionary cycle completed. Best parameters found: None
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - strategies.ai_evolutionary_framework - INFO - Best overall score from evolution: -inf
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - services.strategy_generation_service - INFO - Evolutionary cycle finished successfully.
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - services.strategy_generation_service - INFO - Final Report: {
+    "best_parameters": null,
+    "best_score": -Infinity,
+    "evolutionary_summary": "Summary of generations..."
+}
+2025-08-27 18:13:07 - [9e77cc57ce9e865071324d9a352b01e89009fecd] - services.strategy_generation_service - WARNING - Report is empty or does not contain a best individual. No strategy will be promoted.
+------------------------------ Captured log call -------------------------------
+[31m[1mERROR   [0m strategies.strategy_manager:strategy_manager.py:70 加载策略配置文件失败 test_strategy.json: [Errno 2] No such file or directory: '/app/test_strategy.json'
+[33mWARNING [0m strategies.strategy_manager:strategy_manager.py:346 策略注册表文件未找到: config/strategy_registry.json。返回空配置。
+[32mINFO    [0m services.strategy_generation_service:strategy_generation_service.py:43 Setting up AI Evolutionary Framework for Strategy Generation...
+[32mINFO    [0m data.data_loader:data_loader.py:71 创建DataLoader实例 #1
+[32mINFO    [0m data.data_loader:data_loader.py:147 实例 #1 - Config contents: {'log_level': 'INFO', 'data_sources': {'preferred': 'tushare', 'tushare': {'api_key': ''}}, 'mongodb': {'host': 'localhost', 'port': 27017, 'database': 'trading_system'}, 'redis': {'host': 'redis', 'port': 6379}, 'backtest': {'default_duration': '3y', 'max_workers': 4, 'output_dir': './results', 'parallel_workers': 4, 'memory_limit_mb': 2048, 'checkpoint_interval': 100, 'enable_progress_bar': True, 'save_intermediate_results': True}, 'training': {'epochs': 100, 'batch_size': 32, 'learning_rate': 0.001, 'checkpoint_dir': './models/checkpoints', 'tensorboard_dir': './logs/tensorboard', 'early_stopping_patience': 10, 'model_validation_split': 0.2, 'enable_gpu': True, 'mixed_precision': True}, 'risk_management': {'base_max_drawdown': 0.1, 'base_max_position_size': 0.3, 'base_daily_loss_limit': 0.05, 'enable_real_time_monitoring': True, 'alert_thresholds': {'portfolio_loss': 0.05, 'single_stock_loss': 0.1, 'volatility_spike': 2.0}, 'auto_stop_loss': True, 'position_sizing_method': 'kelly'}, 'system': {'python_unbuffered': 1, 'timezone': 'Asia/Shanghai', 'random_seed': 42, 'enable_metrics': True, 'metrics_retention_days': 30, 'health_check_interval': 60, 'auto_restart_on_failure': True, 'log_rotation_size_mb': 100}, 'cache': {'cache_dir': 'cache', 'expire_days': {'stock': 7, 'index': 14, 'financial': 30, 'news': 3, 'policy': 5}, 'max_cache_size_mb': 1000, 'memory_cache_capacity': 100, 'enable_mongodb': True, 'enable_file_cache': True, 'cleanup_interval_hours': 1, 'target_hit_ratio': 0.7, 'performance_benchmark': {'max_load_time_ms': 1000, 'target_improvement': 0.4}}, 'news_sources': {'tushare': {'enabled': True, 'request_limit': 60, 'timeout': 30, 'cache_ttl': 3600}, 'rss_feeds': {'enabled': False, 'china_gov': 'http://www.gov.cn/rss/govnews.xml', 'finance_sina': 'https://finance.sina.com.cn/rss/hy.xml'}}, 'strategies': {'available': ['MACD', 'RSI', 'Bollinger Bands', '均线策略', 'trader_stable', 'trader_opportunistic', 'trader_trend', 'trader_explorer'], 'default': 'trader_opportunistic'}, 'model_save_path': 'models', 'data_cache_path': 'cache', 'stock_pool_config_path': 'config/stock_pool_config.json', 'fund_behavior': {'large_order_threshold': 0.005}, 'data_quality': {'enabled': True, 'default_policy': 'strict', 'policies': {'strict': {'missing_value': {'strategy': 'fill_forward', 'max_gap': 3}, 'outlier': {'method': 'z_score', 'threshold': 3.0}, 'type_check': 'strict'}, 'relaxed': {'missing_value': {'strategy': 'mean'}, 'outlier': {'method': 'iqr', 'threshold': 1.5}, 'type_check': 'warning'}}, 'report': {'enabled': True, 'path': 'reports/data_quality', 'format': 'json'}, 'alerting': {'enabled': True, 'threshold': {'missing_ratio': 0.1, 'outlier_ratio': 0.05}}, 'duplicate_check': {'enabled': True, 'default_unique_keys': ['trade_date', 'ts_code'], 'by_data_type': {'daily': ['trade_date', 'ts_code'], '15min': ['trade_time', 'ts_code'], 'fina_indicator': ['ann_date', 'ts_code']}}}, 'performance_db_config': {'host': 'mongo', 'port': 27017, 'database': 'performance_db', 'collection': 'daily_metrics'}, 'mongodb_uri': 'mongodb://mongo:27017/', 'mongodb_database': 'trading_system', 'redis_host': 'redis', 'redis_port': 6379, 'connection_timeout': 5000, 'retry_attempts': 3, 'minute_data': {'minute_data_settings': {'enabled': True, 'permission_level': 'trial', 'fallback_strategy': 'strict_mode', 'supported_frequencies': ['30min', '60min'], 'default_frequency': '30min', 'cost_per_activation': 1000, 'estimated_monthly_calls': 15000, 'roi_threshold': 0.15, 'strict_mode': True, 'enable_source_performance_test': False}, 'data_source_priority': {'daily': ['tushare', 'baostock', 'akshare'], 'minute': ['tushare', 'akshare']}, 'feature_flags': {'market_env_30min': False, 'opportunistic_30min': False, 'execution_monitoring_30min': False, 'technical_indicators_30min': False, 'legacy_15min_support': False}, 'fallback_strategies': {'market_env_judge': {'primary': '15min_transformer', 'fallback': 'daily_enhanced_features', 'interpolation_method': 'polynomial'}, 'trader_opportunistic': {'primary': '15min_signals', 'fallback': 'daily_momentum_signals', 'enhancement': 'volume_profile_analysis'}, 'order_executor': {'primary': '15min_execution_rate', 'fallback': 'historical_volume_patterns', 'alternative': 'market_microstructure_proxy'}}, 'performance_metrics': {'expected_improvement_with_minute_data': '8-12%', 'current_daily_only_performance': 'baseline', 'cost_per_improvement_point': 83.3, 'break_even_portfolio_size': 120000}}, 'version': '1.0.0'}
+[32mINFO    [0m data.data_loader:data_loader.py:149 实例 #1 - 'tushare_token' in config: No
+[32mINFO    [0m data.data_loader:data_loader.py:160 实例 #1 - Baostock login successful
+[32mINFO    [0m data.data_loader:data_loader.py:236 Started incremental data update thread
+[32mINFO    [0m DataSourceManager:data_source_manager.py:46 No ConfigManager provided, creating a new one.
+[32mINFO    [0m DataSourceManager:data_source_manager.py:172 Loaded data source performance data from MongoDB
+[32mINFO    [0m DataSourceManager:data_source_manager.py:203 Performance tester disabled by config (minute_data_settings.enable_source_performance_test=false)
+[32mINFO    [0m data.data_loader:data_loader.py:224 Next incremental update scheduled at 2025-08-28 16:00:00, waiting 78412.92 seconds
+[32mINFO    [0m data.sources.baostock.baostock_loader:baostock_loader.py:25 BaostockLoader - Baostock login successful
+[33mWARNING [0m core.evaluation.feedback_analyzer:feedback_analyzer.py:27 审计日志目录不存在: logs/audit
+[32mINFO    [0m HyperparameterOptimizer:hyperparameter_optimizer.py:204 超参数优化器初始化完成。
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:38 AI Evolutionary Framework initialized.
+[32mINFO    [0m services.strategy_generation_service:strategy_generation_service.py:89 AI Evolutionary Framework setup complete.
+[32mINFO    [0m services.strategy_generation_service:strategy_generation_service.py:100 Starting evolutionary cycle for test_strategy.json...
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:59 Starting AI evolutionary cycle.
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:261 Generation 0: No improvement. Count: 1
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:96 Evaluating individual with params: {}
+[31m[1mERROR   [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:339 Error evaluating individual {}: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+Traceback (most recent call last):
+  File "/app/strategies/evolutionary_optimizer.py", line 337, in _evaluate_population
+    results.append(evaluate_func(individual))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/ai_evolutionary_framework.py", line 113, in _evaluate_individual_with_hpo
+    best_hpo_params, best_hpo_score = self.hpo.run_optimization(
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/strategies/hyperparameter_optimizer.py", line 531, in run_optimization
+    with open(hpo_config_path) as f:
+         ^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'MagicMock/mock.config_dir/132454000648336/hpo/test_hpo.json'
+[32mINFO    [0m strategies.evolutionary_optimizer:evolutionary_optimizer.py:261 Generation 1: No improvement. Count: 2
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:71 Evolutionary cycle completed. Best parameters found: None
+[32mINFO    [0m strategies.ai_evolutionary_framework:ai_evolutionary_framework.py:72 Best overall score from evolution: -inf
+[32mINFO    [0m services.strategy_generation_service:strategy_generation_service.py:108 Evolutionary cycle finished successfully.
+[32mINFO    [0m services.strategy_generation_service:strategy_generation_service.py:109 Final Report: {
+    "best_parameters": null,
+    "best_score": -Infinity,
+    "evolutionary_summary": "Summary of generations..."
+}
+[33mWARNING [0m services.strategy_generation_service:strategy_generation_service.py:121 Report is empty or does not contain a best individual. No strategy will be promoted.
+[36m[1m=========================== short test summary info ============================[0m
+[31mFAILED[0m tests/services/test_strategy_generation_service.py::[1mTestStrategyGenerationService::test_run_generation_cycle_success[0m - AssertionError: Expected 'run_evolutionary_cycle' to be called once. Called 0 times.
+[31m======================== [31m[1m1 failed[0m, [33m2 warnings[0m[31m in 7.57s[0m[31m =========================[0m
+
+STDERR:
+
+==================================================
+
+正在运行: tests/services/test_strategy_generation_service.py::TestStrategyGenerationService::test_process_best_strategy_incomplete_report
+----------------------------------------
+返回码: 0
+STDOUT:
+[1m============================= test session starts ==============================[0m
+platform linux -- Python 3.11.13, pytest-8.4.1, pluggy-1.6.0 -- /usr/local/bin/python
+benchmark: 5.1.0 (defaults: timer=time.perf_counter disable_gc=False min_rounds=5 min_time=0.000005 max_time=1.0 calibration_precision=10 warmup=False warmup_iterations=100000)
+Using --randomly-seed=2629817251
+hypothesis profile 'default'
+rootdir: /app
+configfile: pytest.ini
+plugins: mock-3.14.1, benchmark-5.1.0, randomly-3.16.0, hypothesis-6.138.4, timeout-2.4.0, xdist-3.8.0, cov-6.2.1
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+[1mcollecting ... [0mcollected 1 item
+
+tests/services/test_strategy_generation_service.py::TestStrategyGenerationService::test_process_best_strategy_incomplete_report 
+[1m-------------------------------- live log call ---------------------------------[0m
+2025-08-27 18:13:17 - [[31m[1mERROR[0m] - strategies.strategy_manager - 加载策略配置文件失败 test_strategy.json: [Errno 2] No such file or directory: '/app/test_strategy.json'
+2025-08-27 18:13:17 - [[33mWARNING[0m] - strategies.strategy_manager - 策略注册表文件未找到: config/strategy_registry.json。返回空配置。
+2025-08-27 18:13:17 - [[32mINFO[0m] - services.strategy_generation_service - Setting up AI Evolutionary Framework for Strategy Generation...
+2025-08-27 18:13:17 - [[32mINFO[0m] - data.data_loader - 创建DataLoader实例 #1
+2025-08-27 18:13:17 - [[32mINFO[0m] - data.data_loader - 实例 #1 - Config contents: {'log_level': 'INFO', 'data_sources': {'preferred': 'tushare', 'tushare': {'api_key': ''}}, 'mongodb': {'host': 'localhost', 'port': 27017, 'database': 'trading_system'}, 'redis': {'host': 'redis', 'port': 6379}, 'backtest': {'default_duration': '3y', 'max_workers': 4, 'output_dir': './results', 'parallel_workers': 4, 'memory_limit_mb': 2048, 'checkpoint_interval': 100, 'enable_progress_bar': True, 'save_intermediate_results': True}, 'training': {'epochs': 100, 'batch_size': 32, 'learning_rate': 0.001, 'checkpoint_dir': './models/checkpoints', 'tensorboard_dir': './logs/tensorboard', 'early_stopping_patience': 10, 'model_validation_split': 0.2, 'enable_gpu': True, 'mixed_precision': True}, 'risk_management': {'base_max_drawdown': 0.1, 'base_max_position_size': 0.3, 'base_daily_loss_limit': 0.05, 'enable_real_time_monitoring': True, 'alert_thresholds': {'portfolio_loss': 0.05, 'single_stock_loss': 0.1, 'volatility_spike': 2.0}, 'auto_stop_loss': True, 'position_sizing_method': 'kelly'}, 'system': {'python_unbuffered': 1, 'timezone': 'Asia/Shanghai', 'random_seed': 42, 'enable_metrics': True, 'metrics_retention_days': 30, 'health_check_interval': 60, 'auto_restart_on_failure': True, 'log_rotation_size_mb': 100}, 'cache': {'cache_dir': 'cache', 'expire_days': {'stock': 7, 'index': 14, 'financial': 30, 'news': 3, 'policy': 5}, 'max_cache_size_mb': 1000, 'memory_cache_capacity': 100, 'enable_mongodb': True, 'enable_file_cache': True, 'cleanup_interval_hours': 1, 'target_hit_ratio': 0.7, 'performance_benchmark': {'max_load_time_ms': 1000, 'target_improvement': 0.4}}, 'news_sources': {'tushare': {'enabled': True, 'request_limit': 60, 'timeout': 30, 'cache_ttl': 3600}, 'rss_feeds': {'enabled': False, 'china_gov': 'http://www.gov.cn/rss/govnews.xml', 'finance_sina': 'https://finance.sina.com.cn/rss/hy.xml'}}, 'strategies': {'available': ['MACD', 'RSI', 'Bollinger Bands', '均线策略', 'trader_stable', 'trader_opportunistic', 'trader_trend', 'trader_explorer'], 'default': 'trader_opportunistic'}, 'model_save_path': 'models', 'data_cache_path': 'cache', 'stock_pool_config_path': 'config/stock_pool_config.json', 'fund_behavior': {'large_order_threshold': 0.005}, 'data_quality': {'enabled': True, 'default_policy': 'strict', 'policies': {'strict': {'missing_value': {'strategy': 'fill_forward', 'max_gap': 3}, 'outlier': {'method': 'z_score', 'threshold': 3.0}, 'type_check': 'strict'}, 'relaxed': {'missing_value': {'strategy': 'mean'}, 'outlier': {'method': 'iqr', 'threshold': 1.5}, 'type_check': 'warning'}}, 'report': {'enabled': True, 'path': 'reports/data_quality', 'format': 'json'}, 'alerting': {'enabled': True, 'threshold': {'missing_ratio': 0.1, 'outlier_ratio': 0.05}}, 'duplicate_check': {'enabled': True, 'default_unique_keys': ['trade_date', 'ts_code'], 'by_data_type': {'daily': ['trade_date', 'ts_code'], '15min': ['trade_time', 'ts_code'], 'fina_indicator': ['ann_date', 'ts_code']}}}, 'performance_db_config': {'host': 'mongo', 'port': 27017, 'database': 'performance_db', 'collection': 'daily_metrics'}, 'mongodb_uri': 'mongodb://mongo:27017/', 'mongodb_database': 'trading_system', 'redis_host': 'redis', 'redis_port': 6379, 'connection_timeout': 5000, 'retry_attempts': 3, 'minute_data': {'minute_data_settings': {'enabled': True, 'permission_level': 'trial', 'fallback_strategy': 'strict_mode', 'supported_frequencies': ['30min', '60min'], 'default_frequency': '30min', 'cost_per_activation': 1000, 'estimated_monthly_calls': 15000, 'roi_threshold': 0.15, 'strict_mode': True, 'enable_source_performance_test': False}, 'data_source_priority': {'daily': ['tushare', 'baostock', 'akshare'], 'minute': ['tushare', 'akshare']}, 'feature_flags': {'market_env_30min': False, 'opportunistic_30min': False, 'execution_monitoring_30min': False, 'technical_indicators_30min': False, 'legacy_15min_support': False}, 'fallback_strategies': {'market_env_judge': {'primary': '15min_transformer', 'fallback': 'daily_enhanced_features', 'interpolation_method': 'polynomial'}, 'trader_opportunistic': {'primary': '15min_signals', 'fallback': 'daily_momentum_signals', 'enhancement': 'volume_profile_analysis'}, 'order_executor': {'primary': '15min_execution_rate', 'fallback': 'historical_volume_patterns', 'alternative': 'market_microstructure_proxy'}}, 'performance_metrics': {'expected_improvement_with_minute_data': '8-12%', 'current_daily_only_performance': 'baseline', 'cost_per_improvement_point': 83.3, 'break_even_portfolio_size': 120000}}, 'version': '1.0.0'}
+2025-08-27 18:13:17 - [[32mINFO[0m] - data.data_loader - 实例 #1 - 'tushare_token' in config: No
+2025-08-27 18:13:17 - [[32mINFO[0m] - data.data_loader - 实例 #1 - Baostock login successful
+2025-08-27 18:13:17 - [[32mINFO[0m] - data.data_loader - Started incremental data update thread
+2025-08-27 18:13:17 - [[32mINFO[0m] - DataSourceManager - No ConfigManager provided, creating a new one.
+2025-08-27 18:13:17 - [[32mINFO[0m] - DataSourceManager - Loaded data source performance data from MongoDB
+2025-08-27 18:13:17 - [[32mINFO[0m] - DataSourceManager - Performance tester disabled by config (minute_data_settings.enable_source_performance_test=false)
+2025-08-27 18:13:17 - [[32mINFO[0m] - data.data_loader - Next incremental update scheduled at 2025-08-28 16:00:00, waiting 78402.08 seconds
+2025-08-27 18:13:18 - [[32mINFO[0m] - data.sources.baostock.baostock_loader - BaostockLoader - Baostock login successful
+2025-08-27 18:13:19 - [[33mWARNING[0m] - core.evaluation.feedback_analyzer - 审计日志目录不存在: logs/audit
+2025-08-27 18:13:19 - [[32mINFO[0m] - HyperparameterOptimizer - 超参数优化器初始化完成。
+2025-08-27 18:13:19 - [[32mINFO[0m] - strategies.ai_evolutionary_framework - AI Evolutionary Framework initialized.
+2025-08-27 18:13:19 - [[32mINFO[0m] - services.strategy_generation_service - AI Evolutionary Framework setup complete.
+2025-08-27 18:13:19 - [[31m[1mERROR[0m] - services.strategy_generation_service - Best individual data is incomplete. Cannot promote strategy.
+[32mPASSED[0m[33m                                                                   [100%][0m
+
+[33m======================== [32m1 passed[0m, [33m[1m2 warnings[0m[33m in 7.58s[0m[33m =========================[0m
+
+STDERR:
+
+==================================================
+

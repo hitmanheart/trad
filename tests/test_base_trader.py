@@ -1,14 +1,12 @@
 import unittest
 
-import pytest
 from unittest.mock import patch
 
 import pandas as pd
+import pytest
 
 from core.exceptions import (
     DataValidationError,
-    DecisionLogicError,
-    TraderConfigError,
     TraderInitializationError,
     TraderStatusError,
 )
@@ -43,7 +41,7 @@ class TestBaseTrader(unittest.TestCase):
         self.trader.make_decision(data)
 
         mock_validate.assert_called_once_with(data)
-        mock_decision.assert_called_once_with(data, None)
+        mock_decision.assert_called_once_with(data, None, None)
         mock_update.assert_called_once_with({"action": "buy"})
         mock_log.assert_called_once_with({"action": "buy"})
 
@@ -147,16 +145,24 @@ class TestTraderStatus(unittest.TestCase):
             mock_log_info.assert_called_with(f"Trader '{self.trader.name}' status changed from INITIALIZED to RUNNING")
 
 
+from unittest.mock import Mock
+
+from core.data.structures import MarketData
+
+
 class TestSimpleTrader(unittest.TestCase):
     def setUp(self):
         # Configure the trader to look for the 'price' field in the 'STOCK_A' data
         self.config = {
             "name": "MySimpleTrader",
-            "params": {"price_field": "price"},
+            "parameters": {"price_field": "close", "short_window": 5, "long_window": 10},
             "symbols": ["STOCK_A"],
         }
         self.trader = SimpleTrader(config=self.config)
         self.trader.initialize()
+        self.mock_market_data = Mock(spec=MarketData)
+        self.mock_portfolio = Mock()
+        self.timestamp = pd.Timestamp("2023-01-25")
 
     def test_validate_data_success(self):
         """Test that valid, nested dictionary data passes validation."""
@@ -171,33 +177,73 @@ class TestSimpleTrader(unittest.TestCase):
         with self.assertRaises(DataValidationError):
             self.trader._validate_data([1, 2, 3])
 
-    def test_decision_logic_buy(self):
-        """Test the buy logic when the price is below the threshold."""
-        data = {"price": 9}
-        decision = self.trader._core_decision_logic(data)
-        self.assertEqual(decision["action"], "rebalance")
-        self.assertEqual(decision["target_position"], 0.8)
+    def test_decision_logic_buy_golden_cross(self):
+        """Test the buy logic for a golden cross signal."""
+        # Arrange: Create historical data that results in a golden cross
+        # 使用最终验证的金叉数据，在第24和第25个点之间发生交叉
+        prices = [10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 12.0]
 
-    def test_decision_logic_sell(self):
-        """Test the sell logic when the price is above the threshold."""
-        data = {"price": 21}
-        decision = self.trader._core_decision_logic(data)
-        self.assertEqual(decision["action"], "rebalance")
-        self.assertEqual(decision["target_position"], 0.0)
+        history_df = pd.DataFrame({'close': prices})
+        self.mock_market_data.get_history_for_symbol.return_value = history_df
+        data = {"STOCK_A": {"price": 12.0, "timestamp": self.timestamp, "close": 12.0}}
 
-    def test_decision_logic_hold(self):
-        """Test the hold logic when the price is between thresholds."""
-        data = {"price": 15}
-        decision = self.trader._core_decision_logic(data)
-        self.assertEqual(decision["action"], "hold")
-        self.assertIsNone(decision["target_position"])
+        # Act
+        decision = self.trader._core_decision_logic(data, self.mock_market_data, self.mock_portfolio)
 
-    def test_decision_logic_missing_price_field(self):
-        """Test that it returns an empty decision if the price field is missing."""
-        data = {"other_field": 10} # Price field is missing
-        decision = self.trader._core_decision_logic(data)
-        self.assertEqual(decision["action"], "hold")
-        self.assertEqual(decision["position"], 0.0)
+        # Assert
+        expected_signal = {"action": "rebalance", "target_position": 0.8}
+        self.assertEqual(decision['action'], 'rebalance')
+        self.assertIn('STOCK_A', decision['signals'])
+        self.assertEqual(decision['signals']['STOCK_A'], expected_signal)
+        self.mock_market_data.get_history_for_symbol.assert_called_once()
+
+    def test_decision_logic_sell_death_cross(self):
+        """Test the sell logic for a death cross signal."""
+        # Arrange: Create historical data that results in a death cross
+        # 使用最终验证的死叉数据，在第24和第25个点之间发生交叉
+        prices = [15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.1, 15.2, 12.0]
+
+        history_df = pd.DataFrame({'close': prices})
+        self.mock_market_data.get_history_for_symbol.return_value = history_df
+        data = {"STOCK_A": {"price": 12.0, "timestamp": self.timestamp, "close": 12.0}}
+
+        # Act
+        decision = self.trader._core_decision_logic(data, self.mock_market_data, self.mock_portfolio)
+
+        # Assert
+        expected_signal = {"action": "rebalance", "target_position": 0.0}
+        self.assertEqual(decision['action'], 'rebalance')
+        self.assertIn('STOCK_A', decision['signals'])
+        self.assertEqual(decision['signals']['STOCK_A'], expected_signal)
+
+    def test_decision_logic_hold_no_cross(self):
+        """Test the hold logic when there is no crossover event."""
+        # Arrange: Create stable historical data
+        prices = list(range(10, 30))
+        history_df = pd.DataFrame({'close': prices})
+        self.mock_market_data.get_history_for_symbol.return_value = history_df
+        data = {"STOCK_A": {"price": 30, "timestamp": self.timestamp}}
+
+        # Act
+        decision = self.trader._core_decision_logic(data, self.mock_market_data, self.mock_portfolio)
+
+        # Assert
+        self.assertEqual(decision['action'], 'rebalance')
+        self.assertEqual(decision['signals'], {}) # No signals generated
+
+    def test_decision_logic_missing_price_field_in_history(self):
+        """Test that it handles missing price field in historical data gracefully."""
+        # Arrange: History is missing the 'close' column
+        history_df = pd.DataFrame({'other_field': list(range(20))})
+        self.mock_market_data.get_history_for_symbol.return_value = history_df
+        data = {"STOCK_A": {"price": 20, "timestamp": self.timestamp}}
+
+        # Act
+        decision = self.trader._core_decision_logic(data, self.mock_market_data, self.mock_portfolio)
+
+        # Assert
+        self.assertEqual(decision['action'], 'rebalance')
+        self.assertEqual(decision['signals'], {}) # No signal should be generated
 
 
 class TestTraderExceptions:

@@ -25,6 +25,26 @@ logger = get_logger("App")
 def start_web_interface():
     """启动Web界面（Streamlit）"""
     logger.info("启动Web界面模式...")
+
+    # 启动后台服务
+    try:
+        import json
+        from services.canary_analysis_service import CanaryAnalysisService
+        from utils.config_loader import load_config
+
+        logger.info("正在初始化后台服务...")
+        # 加载主配置
+        config = load_config() # 使用统一的配置加载函数
+
+        # 启动灰度分析服务
+        canary_service = CanaryAnalysisService(config)
+        canary_service.start()
+        logger.info("灰度分析服务已在后台启动。")
+
+    except Exception as e:
+        logger.error(f"启动后台服务失败: {e}")
+        # 根据策略，可以选择在这里退出或继续（即使后台服务失败）
+
     try:
         import subprocess
         import sys
@@ -83,6 +103,43 @@ def start_cli_mode(args):
         logger.info(f"CLI会话 {session.session_id} 已结束，状态: {session.status}")
 
 
+def start_strategy_generation(args):
+    """启动策略生成流程"""
+    logger.info("启动策略自动生成流程...")
+
+    try:
+        from services.strategy_generation_service import StrategyGenerationService
+        from config.config_manager import ConfigManager
+        from strategies.strategy_manager import StrategyManager
+        from data.data_cache import DataCache
+
+        # 1. 初始化核心组件
+        cm = ConfigManager.get_instance()
+        config = cm.get_config()
+        data_cache = DataCache(config=config)
+        strategy_manager = StrategyManager(
+            strategy_dir=config.get('strategy_dir', 'strategies'),
+            config=config,
+            data_cache=data_cache,
+            load_strategies=True
+        )
+
+        # 2. 实例化并运行服务
+        generation_service = StrategyGenerationService(
+            config_manager=cm, 
+            strategy_manager=strategy_manager
+        )
+        generation_service.run_generation_cycle(
+            generations=args.generations,
+            population_size=args.population_size,
+            top_k=args.top_k
+        )
+        logger.info("策略生成流程执行完毕。")
+        return 0
+    except Exception as e:
+        logger.error(f"策略生成流程失败: {e}", exc_info=True)
+        return 1
+
 def main():
     """主入口函数"""
     # 在所有操作之前设置全局随机种子
@@ -100,6 +157,7 @@ def main():
   %(prog)s --cli --mode training    # 运行模型训练
   %(prog)s --cli --mode auto        # 运行自动交易
   %(prog)s --cli --mode all         # 运行回测+训练
+  %(prog)s --generate-strategy --strategy-config <name> --hpo-config <name> # 启动策略生成
         """,
     )
 
@@ -107,6 +165,8 @@ def main():
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument("--web", action="store_true", help="启动Web界面（默认模式）")
     mode_group.add_argument("--cli", action="store_true", help="启动CLI命令行模式")
+    mode_group.add_argument("--generate-strategy", action="store_true", help="启动策略自动生成流程")
+
 
     # CLI模式专用参数
     cli_group = parser.add_argument_group("CLI模式参数")
@@ -131,10 +191,17 @@ def main():
         "--require-services", action="store_true", help="严格模式：启动前强制检查 MongoDB/Redis 服务健康"
     )
 
+    # 策略生成专用参数
+    gen_group = parser.add_argument_group("策略生成参数")
+    gen_group.add_argument("--generations", type=int, default=5, help="生成策略的代数")
+    gen_group.add_argument("--population-size", type=int, default=20, help="每代生成的策略数量")
+    gen_group.add_argument("--top-k", type=int, default=3, help="每代选出的最优策略数量")
+
+
     args = parser.parse_args()
 
     # 如果没有指定模式，默认启动Web界面
-    if not args.cli and not args.web:
+    if not args.cli and not args.web and not args.generate_strategy:
         args.web = True
 
     # 根据模式启动相应功能
@@ -142,6 +209,8 @@ def main():
         return start_web_interface()
     elif args.cli:
         return start_cli_mode(args)
+    elif args.generate_strategy:
+        return start_strategy_generation(args)
     else:
         parser.print_help()
         return 1

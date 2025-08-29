@@ -2,7 +2,7 @@ services:
   # 主应用服务
   app:
     build: .
-    command: ["sh", "-c", "tail -f /dev/null"]
+    command: ["python", "app.py", "--web"]
     volumes:
       - .:/app
       - ./logs:/app/logs

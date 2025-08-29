@@ -13,7 +13,7 @@ class TestOrderLifecycle(unittest.TestCase):
             "fee": {"model": "ConstantFeeModel", "rate": 0.0003, "min_fee": 5.0},
             "slippage": {"model": "ConstantSlippageModel", "spread": 0.01}
         }
-        self.venue = PaperTradingVenue(venue_id="test_venue", config=config)
+        self.venue = PaperTradingVenue(venue_id="test_venue", config=config, account_tag="test_lifecycle")
         self.venue.set_time(datetime(2023, 1, 5, 9, 30))
         self.venue.set_previous_close_prices({"STOCK.000001": 10.0})
 

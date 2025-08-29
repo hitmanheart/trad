@@ -28,7 +28,7 @@ def test_docker_host_mapping(monkeypatch):
     db_cfg = config_manager.config_manager.get_database_config()
 
     # 解析 mongodb_uri 的主机名
-    mongo_uri = db_cfg.get("mongodb_uri", "mongodb://localhost:27017/")
+    mongo_uri = db_cfg.get("mongodb_uri", "mongodb://mongo:27017/")
     host_port = mongo_uri.split("mongodb://", 1)[1].split("/", 1)[0]
     mongo_host = host_port.split(":", 1)[0]
 

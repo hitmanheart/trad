@@ -20,7 +20,7 @@ class HookTrader(BaseTrader):
         if "price" not in data:
             raise ValueError("Missing 'price' in data")
 
-    def _core_decision_logic(self, data, portfolio=None):
+    def _core_decision_logic(self, data, market_data=None, portfolio=None):
         """
         核心决策逻辑：
         - 价格 > 150, 卖出

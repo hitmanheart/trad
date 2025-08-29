@@ -1,4 +1,8 @@
+from datetime import datetime
+from typing import Dict, Any
+
 import pandas as pd
+
 from core.strategies.base_strategy import BaseStrategy
 
 class MockStrategy(BaseStrategy):
@@ -12,31 +16,39 @@ class MockStrategy(BaseStrategy):
         self.fast_ma = int(self.params.get('fast_ma', 10))
         self.slow_ma = int(self.params.get('slow_ma', 30))
 
-    def generate_signals(self, data: pd.DataFrame) -> pd.DataFrame:
+    def generate_signals(self, timestamp: 'datetime', market_snapshot: Dict[str, Any], market_data: Any) -> Dict[str, float]:
         """
-        生成交易信号。
+        根据移动平均线生成交易信号。
 
         Args:
-            data (pd.DataFrame): 包含'close'价格的市场数据。
+            timestamp: 当前事件的时间戳。
+            market_snapshot: 当前市场快照。
+            market_data: 包含历史数据的MarketData对象。
 
         Returns:
-            pd.DataFrame: 带有'signal'列的数据帧。
+            一个包含目标仓位比例的字典。
         """
-        if 'close' not in data.columns:
-            raise ValueError("Data must contain 'close' column.")
+        signals = {}
+        for symbol in self.symbols:
+            # 使用 timestamp 获取当前日期之前的历史数据
+            history = market_data.get_history_for_symbol(symbol, date=timestamp, lookback_days=self.slow_ma)
+            
+            if history is None or history.empty or len(history) < self.slow_ma:
+                continue
 
-        signals = pd.DataFrame(index=data.index)
-        signals['signal'] = 0
+            # 确保历史数据中有 'close' 列
+            if 'close' not in history.columns:
+                continue
 
-        # 计算移动平均线
-        signals['fast_ma'] = data['close'].rolling(window=self.fast_ma, min_periods=1).mean()
-        signals['slow_ma'] = data['close'].rolling(window=self.slow_ma, min_periods=1).mean()
+            fast_ma = history['close'].rolling(window=self.fast_ma).mean().iloc[-1]
+            slow_ma = history['close'].rolling(window=self.slow_ma).mean().iloc[-1]
 
-        # 当快线上穿慢线时，产生买入信号 (1)
-        signals.loc[signals['fast_ma'] > signals['slow_ma'], 'signal'] = 1.0
+            if pd.isna(fast_ma) or pd.isna(slow_ma):
+                continue
 
-        # 当快线下穿慢线时，产生卖出信号 (-1)
-        signals.loc[signals['fast_ma'] < signals['slow_ma'], 'signal'] = -1.0
-
-        # 移除移动平均线数据，只保留信号
-        return signals[['signal']]
+            if fast_ma > slow_ma:
+                signals[symbol] = 1.0  # 买入信号，目标仓位100%
+            elif fast_ma < slow_ma:
+                signals[symbol] = 0.0   # 卖出信号，目标仓位0%
+        
+        return signals

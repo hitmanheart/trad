@@ -1,5 +1,5 @@
 import pandas as pd
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 from core.evaluation.feedback_analyzer import FeedbackAnalyzer
 from core.performance_analyzer import PerformanceAnalyzer
@@ -13,17 +13,16 @@ class SSOTEvaluator:
     strategy performance, enabling causal analysis between decisions and outcomes.
     """
 
-    def __init__(self, feedback_analyzer: FeedbackAnalyzer, performance_analyzer: PerformanceAnalyzer):
+    def __init__(self, reward_mechanism: 'RewardMechanism', feedback_analyzer: Optional[FeedbackAnalyzer] = None, performance_analyzer: Optional[PerformanceAnalyzer] = None):
         """
         Initializes the SSOTEvaluator.
 
         Args:
-            feedback_analyzer (FeedbackAnalyzer): An instance of FeedbackAnalyzer containing parsed audit logs.
-            performance_analyzer (PerformanceAnalyzer): An instance of PerformanceAnalyzer containing performance metrics.
+            reward_mechanism (RewardMechanism): The reward mechanism to use for evaluation.
+            feedback_analyzer (Optional[FeedbackAnalyzer]): An instance of FeedbackAnalyzer.
+            performance_analyzer (Optional[PerformanceAnalyzer]): An instance of PerformanceAnalyzer.
         """
-        self.feedback_analyzer = feedback_analyzer
-        self.performance_analyzer = performance_analyzer
-        self.correlation_results = {}
+        self.reward_mechanism = reward_mechanism
 
     def correlate_decision_to_performance(self, trace_id: str) -> Dict[str, Any]:
         """

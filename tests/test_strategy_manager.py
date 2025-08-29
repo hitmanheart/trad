@@ -1,11 +1,10 @@
 import unittest
+
 from unittest.mock import MagicMock, patch
 
 import gymnasium as gym
 
 from strategies.strategy_manager import StrategyManager
-from strategies.simple_trader import SimpleTrader
-from strategies.rl_strategy_adapter import RLStrategyAdapter
 
 
 class TestStrategyManager(unittest.TestCase):
@@ -19,34 +18,37 @@ class TestStrategyManager(unittest.TestCase):
         self.mock_env = MagicMock(spec=gym.Env)
         self.mock_env.reset.return_value = (MagicMock(), {})
         self.mock_env.step.return_value = (MagicMock(), 0, False, False, {})
-        
+
         self.mock_model = MagicMock()
         # 配置模型，使其在不同调用中返回不同的动作，以测试融合逻辑
         # 第一次调用返回1 (buy), 第二次调用返回2 (sell)
         self.mock_model.predict.side_effect = [(1, None), (2, None)]
+        self.mock_data_cache = MagicMock()
 
         # 定义一个测试用的策略配置
         self.test_config = {
-            'strategies': {
-                'SimpleBuySell': {
+            'strategies': [
+                {
+                    'name': 'SimpleBuySell',
                     'enabled': True,
                     'type': 'standard',
                     'module': 'strategies.simple_trader',
                     'class': 'SimpleTrader',
                     'weight': 0.6,
-                    'symbols': ['STOCK_SIMPLE'],  # 应用此策略的标的
-                    'params': {'price_field': 'price', 'buy_threshold': 10, 'sell_threshold': 20} # 修复：明确指定价格字段和阈值
+                    'symbols': ['STOCK_SIMPLE'],
+                    'params': {'price_field': 'price', 'buy_threshold': 10, 'sell_threshold': 20}
                 },
-                'RLTrader': {
+                {
+                    'name': 'RLTrader',
                     'enabled': True,
                     'type': 'rl',
                     'adapter_class': 'strategies.rl_strategy_adapter.RLStrategyAdapter',
                     'weight': 0.4,
-                    'symbols': ['STOCK_RL', 'STOCK_OTHER'], # 应用此策略的标的
+                    'symbols': ['STOCK_RL', 'STOCK_OTHER'],
                     'env_config': {},
                     'model_path': '/path/to/mock/model'
                 }
-            }
+            ]
         }
 
     @patch('strategies.rl_strategy_adapter.RLStrategyAdapter._load_model')
@@ -64,7 +66,7 @@ class TestStrategyManager(unittest.TestCase):
         # --- Initialization --- #
         # 实例化 StrategyManager。它将使用配置来导入和实例化真实的策略类。
         # 对于 RLStrategyAdapter，我们的 patch 会拦截 _create_env 和 _load_model 调用。
-        strategy_manager = StrategyManager(strategy_dir='strategies', config=self.test_config)
+        strategy_manager = StrategyManager(strategy_dir='strategies', config=self.test_config, data_cache=self.mock_data_cache)
 
         # 验证策略是否已加载
         self.assertIn('SimpleBuySell', strategy_manager.list_strategies())
@@ -77,7 +79,12 @@ class TestStrategyManager(unittest.TestCase):
             'STOCK_SIMPLE': {'price': 9},      # 用于触发 SimpleTrader 买入
             'STOCK_RL': {'obs': 'dummy_obs'}   # 用于触发 RLTrader
         }
-        fused_decision_buy = strategy_manager.fuse_decisions(market_data_buy)
+        # 创建mock market_data对象
+        mock_market_data = MagicMock()
+        mock_market_data.data.empty = False
+        mock_market_data.data.columns.get_level_values.return_value.unique.return_value.tolist.return_value = ['STOCK_SIMPLE', 'STOCK_RL']
+
+        fused_decision_buy = strategy_manager.fuse_decisions(market_data_buy, mock_market_data)
 
         # 预期结果分析 (买入):
         # SimpleTrader (weight 0.6) -> signal for 'STOCK_SIMPLE': 0.8 * 0.6 = 0.48
@@ -94,7 +101,7 @@ class TestStrategyManager(unittest.TestCase):
             'STOCK_SIMPLE': {'price': 21},     # 用于触发 SimpleTrader 卖出
             'STOCK_RL': {'obs': 'dummy_obs'}   # 用于触发 RLTrader
         }
-        fused_decision_sell = strategy_manager.fuse_decisions(market_data_sell)
+        fused_decision_sell = strategy_manager.fuse_decisions(market_data_sell, mock_market_data)
 
         # 预期结果分析 (卖出):
         # SimpleTrader (weight 0.6) -> signal for 'STOCK_SIMPLE': 0.0 * 0.6 = 0.0

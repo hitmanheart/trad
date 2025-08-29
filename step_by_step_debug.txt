@@ -1,0 +1,20 @@
+=== 开始逐步调试测试 ===
+正在创建服务实例...
+ai_framework已替换为mock实例
+逐步执行 _process_best_strategy 方法...
+步骤1: 检查报告 - report: True, 'best_individual' in report: True
+✅ 报告检查通过
+步骤2: 提取数据 - variant_id: test_strategy_variant_1, params: {'param1': 10, 'param2': 20}, performance: {'sharpe': 1.5, 'return': 0.1}
+all() 检查: True
+✅ 数据完整性检查通过
+步骤3: 获取配置 - base_strategy_config: {'class': 'test_strategy'}
+✅ 基础策略配置找到
+步骤4: 获取类名 - base_strategy_class_name: test_strategy
+✅ 策略类名获取成功
+步骤5: 处理名称 - base_strategy_name: test_strategy
+步骤6: 获取策略列表 - all_strategies: {}
+步骤7: 计算版本 - base_challengers: [], next_version: 1, challenger_id: test_strategy_challenger_1
+步骤8: 准备调用 add_challenger...
+参数: strategy_id=test_strategy_challenger_1, strategy_class=test_strategy, parameters={'param1': 10, 'param2': 20}, performance_metrics={'sharpe': 1.5, 'return': 0.1}
+✅ add_challenger 调用完成
+=== 逐步调试测试完成 ===

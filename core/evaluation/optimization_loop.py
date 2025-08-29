@@ -1,7 +1,7 @@
 # g:\gp\trad\core\evaluation\optimization_loop.py
 
-from core.evaluation.feedback_analyzer import FeedbackAnalyzer
 from core.evaluation.dynamic_parameter_adjuster import DynamicParameterAdjuster
+from core.evaluation.feedback_analyzer import FeedbackAnalyzer
 from utils.log_config import get_logger
 
 logger = get_logger(__name__)
@@ -26,11 +26,11 @@ class OptimizationLoop:
     def run_cycle(self, trace_id: str = None):
         """
         执行一个完整的优化周期。
-        
+
         1. 从日志中分析反馈。
         2. 将分析结果传递给参数调整器。
         3. （未来）生成并应用新的参数建议。
-        
+
         Args:
             trace_id (str, optional): 如果提供，则只分析与此追踪ID相关的周期。
         """
@@ -46,7 +46,7 @@ class OptimizationLoop:
 
         # 3. 将见解融入参数调整器
         self.parameter_adjuster.incorporate_feedback(insights)
-        
+
         logger.info("优化周期执行完毕。参数调整器已更新反馈见解。")
 
         # 4. (占位) 基于更新后的内部状态，生成新的参数建议
@@ -64,10 +64,10 @@ class OptimizationLoop:
         }
 
         # 示例：分析再平衡缩放因子
-        scaling_factors = [cycle['after_rebalance']['scaling_factor'] 
-                           for cycle in rebalance_cycles.values() 
+        scaling_factors = [cycle['after_rebalance']['scaling_factor']
+                           for cycle in rebalance_cycles.values()
                            if 'after_rebalance' in cycle and 'scaling_factor' in cycle['after_rebalance']]
-        
+
         if scaling_factors:
             avg_scaling = sum(scaling_factors) / len(scaling_factors)
             insights["rebalance_feedback"]["average_scaling_factor"] = avg_scaling
@@ -77,6 +77,18 @@ class OptimizationLoop:
                 insights["rebalance_feedback"]["trend"] = "under_reacting"
             else:
                 insights["rebalance_feedback"]["trend"] = "balanced"
+
+        # 分析门控决策
+        if gating_decisions:
+            # gating_decisions 是一个 Dict[str, List[Dict[str, Any]]]，需要展平处理
+            all_decisions = []
+            for trace_id, decisions_list in gating_decisions.items():
+                all_decisions.extend(decisions_list)
+
+            warn_count = sum(1 for d in all_decisions if d.get('data', {}).get('decision') == 'WARN')
+            total_decisions = len(all_decisions)
+            warn_frequency = warn_count / total_decisions if total_decisions > 0 else 0
+            insights["gating_feedback"]["warn_frequency"] = warn_frequency
 
         logger.info(f"提取的反馈见解: {insights}")
         return insights

@@ -1,4 +1,5 @@
 import unittest
+
 from unittest.mock import patch
 
 import pandas as pd
@@ -243,18 +244,18 @@ class TestDoubleLayerArbitrator(unittest.TestCase):
         self.risk_manager.config["max_position_size"] = 0.15
 
         self.arbitrator.generate_trading_signals()
-        
+
         # 从 mock 对象中提取 trace_id 和事件
         trace_ids = set()
         events = set()
-        
+
         for call in mock_audit_log.call_args_list:
             kwargs = call.kwargs
-            if 'trace_id' in kwargs and kwargs['trace_id']:
+            if kwargs.get('trace_id'):
                 trace_ids.add(kwargs['trace_id'])
             if kwargs.get('stage') == 'rebalance_signals':
                 events.add(kwargs.get('event'))
-        
+
         # 非 BLOCK 情况应包含 before 和 after
         self.assertIn('before_rebalance', events)
         self.assertIn('after_rebalance', events)
@@ -332,14 +333,14 @@ class TestDoubleLayerArbitrator(unittest.TestCase):
         risk_manager.config["enable_post_rebalance_cap"] = True
         mock_audit_log.reset_mock()
         _ = arb.generate_trading_signals()
-        
+
         before_call_case1 = None
         for call in mock_audit_log.call_args_list:
             kwargs = call.kwargs
             if kwargs.get("stage") == "rebalance_signals" and kwargs.get("event") == "before_rebalance":
                 before_call_case1 = kwargs
                 break
-        
+
         self.assertIsNotNone(before_call_case1, "Audit log for 'before_rebalance' not found in case 1")
         summary1 = before_call_case1["data"]["summary"]
         self.assertAlmostEqual(summary1["max_target"], 0.10, places=9)
@@ -355,7 +356,7 @@ class TestDoubleLayerArbitrator(unittest.TestCase):
             if kwargs.get("stage") == "rebalance_signals" and kwargs.get("event") == "before_rebalance":
                 before_call_case2 = kwargs
                 break
-        
+
         self.assertIsNotNone(before_call_case2, "Audit log for 'before_rebalance' not found in case 2")
         summary2 = before_call_case2["data"]["summary"]
         self.assertAlmostEqual(summary2["max_target"], 0.20, places=9)
@@ -387,12 +388,15 @@ class TestDoubleLayerArbitrator(unittest.TestCase):
         for call in mock_audit_log.call_args_list:
             kwargs = call.kwargs
             if kwargs.get("stage") == "rebalance_signals" and kwargs.get("event") == "before_rebalance":
-                before_rebalance_call = kwargs
-                break
-        
-        self.assertIsNotNone(before_rebalance_call)
+                # 查找包含cap_info的before_rebalance事件（来自DoubleLayerArbitrator）
+                data = kwargs.get("data", {})
+                if "cap_info" in data:
+                    before_rebalance_call = kwargs
+                    break
+
+        self.assertIsNotNone(before_rebalance_call, "未找到包含cap_info的before_rebalance审计日志")
         cap_info = before_rebalance_call["data"].get("cap_info", {})
-        self.assertTrue(cap_info.get("fallback_used"))
+        self.assertTrue(cap_info.get("fallback_used"), f"fallback_used应为True，但实际为: {cap_info.get('fallback_used')}")
         self.assertAlmostEqual(cap_info.get("max_cap"), 0.1, places=9)
 
 

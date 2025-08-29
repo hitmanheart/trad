@@ -7,7 +7,7 @@ import threading
 import time
 
 from datetime import datetime, timedelta
-from typing import ClassVar, Dict, List, Optional, Tuple
+from typing import ClassVar, Dict, List, Optional, Tuple, Any
 
 from config.config_manager import ConfigManager
 
@@ -49,7 +49,7 @@ class DataSourceManager:
         self.config = self.cm.get_config()
 
         # 使用配置中的MongoDB连接信息，如果没有则使用默认值
-        mongodb_uri = self.config.get("mongo_uri", "mongodb://localhost:27017/")
+        mongodb_uri = self.config.get("mongo_uri", "mongodb://mongo:27017/")
         # 从连接字符串中提取数据库名称
         db_name = mongodb_uri.split("/")[-1] if "/" in mongodb_uri else "stock_data"
         # 直接使用传入的数据缓存实例

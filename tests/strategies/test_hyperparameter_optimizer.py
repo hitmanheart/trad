@@ -2,14 +2,13 @@ import json
 import os
 import shutil
 import unittest
-from unittest.mock import MagicMock, patch
 
-import numpy as np
-import pandas as pd
+from unittest.mock import MagicMock, patch
 
 from backtest.engine.backtest_engine import BacktestEngine
 from core.evaluation.ssot_evaluator import SSOTEvaluator
 from strategies.hyperparameter_optimizer import HyperparameterOptimizer
+
 
 class TestHyperparameterOptimizer(unittest.TestCase):
 
@@ -21,7 +20,7 @@ class TestHyperparameterOptimizer(unittest.TestCase):
         # 1. 创建模拟的 BacktestEngine 和 SSOTEvaluator
         self.mock_backtest_engine = MagicMock(spec=BacktestEngine)
         self.mock_evaluator = MagicMock(spec=SSOTEvaluator)
-        
+
         # 从 mock_backtest_engine 中模拟 ConfigManager
         self.mock_config_manager = MagicMock()
         self.mock_config_manager.config_dir = self.test_dir
@@ -41,7 +40,10 @@ class TestHyperparameterOptimizer(unittest.TestCase):
                 "reporting": {"generate_plots": False, "output_dir": self.test_dir}
             }, f)
 
-        self.hpo_config_path = os.path.join(self.test_dir, "hpo_config.json")
+        # 创建hpo子目录
+        hpo_dir = os.path.join(self.test_dir, "hpo")
+        os.makedirs(hpo_dir, exist_ok=True)
+        self.hpo_config_path = os.path.join(hpo_dir, "hpo_config.json")
         with open(self.hpo_config_path, 'w') as f:
             json.dump({
                 "hpo_settings": {
@@ -71,7 +73,7 @@ class TestHyperparameterOptimizer(unittest.TestCase):
         mock_report_dir = os.path.join(self.test_dir, "trial_0", "report")
         os.makedirs(mock_report_dir, exist_ok=True)
         mock_engine_instance.generate_report.return_value = mock_report_dir
-        
+
         # Mock SSOTEvaluator
         mock_evaluator_instance = MockSSOTEvaluator.return_value
         mock_evaluator_instance.evaluate.return_value = {"reward_score": 1.5}
@@ -102,7 +104,7 @@ class TestHyperparameterOptimizer(unittest.TestCase):
         self.assertIsNotNone(best_params)
         self.assertIn("window", best_params)
         self.assertEqual(best_score, 1.5)
-        
+
         # 2. 检查是否创建了结果文件
         self.assertTrue(os.path.exists(os.path.join(self.test_dir, "best_params.json")))
         self.assertTrue(os.path.exists(os.path.join(self.test_dir, "study_info.json")))

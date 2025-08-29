@@ -2,7 +2,7 @@ import threading
 import time
 
 from datetime import datetime, timedelta
-from typing import ClassVar, Dict, List, Optional
+from typing import Any, ClassVar, Dict, List, Optional
 
 import akshare as ak
 import baostock as bs
@@ -21,7 +21,7 @@ except Exception:
 
     ts = _TsShim()
 
-from utils.settings import settings
+from config.config_manager import ConfigManager
 from data.data_interface import BaseDataInterface, StandardDataFormat
 from data.data_mapper import DataSourceMapper
 from data.data_validator import DataValidator
@@ -29,8 +29,9 @@ from data.sources.akshare.akshare_loader import AkshareLoader
 from data.sources.baostock.baostock_loader import BaostockLoader
 from data.sources.tushare.tushare_config import TushareConfig
 from data.sources.tushare.tushare_loader import TushareLoader
+from data.stock_pool_manager import StockPoolManager
 from utils.log_config import get_logger
-from config.config_manager import ConfigManager
+from utils.settings import settings
 
 # 使用统一日志系统
 logger = get_logger(__name__)
@@ -60,9 +61,13 @@ class DataLoader(BaseDataInterface):
     # 类级别计数器，用于跟踪实例创建
     instance_count = 0
 
-    def __init__(self, data_cache: Optional[Any] = None, config_manager: Optional['ConfigManager'] = None):
+    def __init__(self, data_cache: Optional[Any] = None, config_manager: Optional['ConfigManager'] = None, start_incremental_update: bool = True):
         """
         初始化数据加载器
+
+        :param data_cache: 数据缓存实例
+        :param config_manager: 配置管理器实例
+        :param start_incremental_update: 是否启动增量更新线程
         """
         super().__init__()
         # 增加实例计数器
@@ -77,10 +82,10 @@ class DataLoader(BaseDataInterface):
         self.cm = config_manager or ConfigManager.get_instance()
 
         if data_cache:
-            self.data_cache = data_cache
+            self._data_cache = data_cache
         else:
             from data.data_cache import DataCache
-            self.data_cache = DataCache(config=self.cm.get_config())
+            self._data_cache = DataCache(config=self.cm.get_config())
 
         # 从统一配置中获取分钟级数据配置
         self.minute_cfg = self.config.get("minute_data", {})
@@ -93,24 +98,20 @@ class DataLoader(BaseDataInterface):
         self.tushare_call_interval = 0.133  # 根据5000积分档次调整：450次/分钟
         # 延迟加载对象
         self._source_manager = None
-        self._stock_pool_manager = None
+        self._stock_pool_manager = StockPoolManager(config_manager=self.cm)
+        self._stock_pool_manager.set_data_loader(self)  # 注入DataLoader实例并完成初始化
         # 启动增量更新
-        self._start_incremental_update()
+        if start_incremental_update:
+            self._start_incremental_update()
 
         # 初始化标准数据格式和数据源映射
         self.standard_format = StandardDataFormat()
         self.data_mapper = DataSourceMapper()
-        # 新：初始化独立的Tushare加载器
+        # 新：初始化数据质量验证器
+        dq_config = self.config.get("data_quality", {})
+        self.data_quality = DataValidator(data_type="default", config=dq_config)
+        # 新：初始化独立的Tushare加载器，pro API将在其内部首次使用时按需初始化
         self._tushare_loader = TushareLoader(TushareConfig.from_unified_config(self.config))
-        # 若存在 token，优先通过当前模块级 ts.pro_api 初始化 pro，以支持 tests 对 data.data_loader.ts.pro_api 的打桩
-        try:
-            _cfg = getattr(self._tushare_loader, "cfg", None)
-            _token = getattr(_cfg, "token", None)
-            if _token:
-                # 使用命名参数 token，满足测试断言 mock_pro_api.assert_called_with(token="valid_token")
-                self._tushare_loader.pro = ts.pro_api(token=_token)  # type: ignore
-        except Exception as e:
-            logger.warning(f"实例 #{self.instance_id} - 通过模块级 ts.pro_api 初始化 Tushare 失败: {e}")
         # 新：初始化独立的 Akshare 与 Baostock 加载器，用于委托
         try:
             # 将 ak 模块注入 AkshareLoader，便于 tests 对 data.data_loader.ak 的打桩能生效
@@ -179,7 +180,7 @@ class DataLoader(BaseDataInterface):
             from data.stock_pool_manager import StockPoolManager
 
             self._stock_pool_manager = StockPoolManager(config_manager=self.cm)
-            self._stock_pool_manager.data_loader = self
+            self._stock_pool_manager.set_data_loader(self)  # 注入DataLoader实例并完成初始化
         return self._stock_pool_manager
 
     @property
@@ -262,7 +263,7 @@ class DataLoader(BaseDataInterface):
         if not is_enabled:
             logger.info(f"Data validation is disabled for {data_type} {symbol}. Skipping.")
             return df
-        
+
         # 实例化 Validator
         validator = DataValidator(data_type, dq_config)
 
@@ -405,6 +406,66 @@ class DataLoader(BaseDataInterface):
 
         logger.error(f"Unable to convert symbol to Baostock format: {symbol}")
         return symbol
+
+    def _normalize_symbol_format(self, symbol: str, target_format: str = "standard") -> str:
+        """
+        标准化股票代码格式，增强不同数据源的兼容性
+
+        Args:
+            symbol: 原始股票代码
+            target_format: 目标格式 ('standard', 'tushare', 'akshare', 'baostock')
+
+        Returns:
+            标准化后的股票代码
+        """
+        try:
+            # 如果已经是标准格式，可能不需要转换
+            if "." in symbol and len(symbol.split(".")[0]) == 6:
+                code, exchange = symbol.split(".")
+
+                if target_format == "standard" or target_format == "tushare":
+                    # 标准格式: 600519.SH, 000001.SZ
+                    return f"{code}.{exchange.upper()}"
+                elif target_format == "akshare":
+                    # AkShare格式: sh600519, sz000001
+                    return f"{exchange.lower()}{code}"
+                elif target_format == "baostock":
+                    # Baostock格式: sh.600519, sz.000001
+                    return f"{exchange.lower()}.{code}"
+
+            # 处理6位数字代码
+            if len(symbol) == 6 and symbol.isdigit():
+                # 根据代码判断交易所
+                if symbol.startswith("6"):
+                    exchange_std = "SH"
+                    exchange_lower = "sh"
+                elif symbol.startswith(("0", "2", "3")):
+                    exchange_std = "SZ"
+                    exchange_lower = "sz"
+                else:
+                    # 默认为沪市
+                    exchange_std = "SH"
+                    exchange_lower = "sh"
+
+                if target_format == "standard" or target_format == "tushare":
+                    return f"{symbol}.{exchange_std}"
+                elif target_format == "akshare":
+                    return f"{exchange_lower}{symbol}"
+                elif target_format == "baostock":
+                    return f"{exchange_lower}.{symbol}"
+
+            # 如果是其他格式，尝试提取代码部分
+            import re
+            code_match = re.search(r'\d{6}', symbol)
+            if code_match:
+                return self._normalize_symbol_format(code_match.group(), target_format)
+
+            logger.warning(f"无法标准化股票代码: {symbol}，返回原始值")
+            return symbol
+
+        except Exception as e:
+            logger.error(f"股票代码格式标准化失败: {symbol} -> {target_format}, 错误: {e}")
+            return symbol
 
     def _load_minute_data(
         self, symbol: str, start_date: str, end_date: str, source: str, frequency: str
@@ -997,6 +1058,12 @@ class DataLoader(BaseDataInterface):
         :param data_config: 数据源配置字典
         :return: 符合标准格式的股票行情数据DataFrame
         """
+        # 步骤1: 标准化股票代码格式，增强兼容性
+        original_symbol = symbol
+        symbol = self._normalize_symbol_format(symbol, "standard")
+        if symbol != original_symbol:
+            logger.info(f"股票代码已标准化: {original_symbol} -> {symbol}")
+
         source = data_config.get("source") if data_config else None
         # 仅在未指定特定数据源时，才启用缓存逻辑
         if source is None:
@@ -1029,7 +1096,7 @@ class DataLoader(BaseDataInterface):
         # 如果指定了source，直接加载
         if source:
             logger.info(f"Loading daily data for {symbol} from specified source: {source}")
-            
+
             if source == "local_csv":
                 file_path = data_config.get("path") if data_config else None
                 if not file_path:
@@ -1505,11 +1572,8 @@ class DataLoader(BaseDataInterface):
                 logger.error("'report_date' column not found in financial data")
                 return pd.DataFrame()
 
-            # 应用数据质量标准（保持 report_date 为普通列）
-            if not self.data_quality.validate_financial_data(df):
-                logger.warning(f"Data quality validation failed for financial data of {symbol}")
-                # 尝试修复数据
-                df = self.data_quality.clean_financial_data(df)
+            # 应用数据质量标准
+            df, _ = self.data_quality.validate(df, symbol)
 
             return df
         except Exception as e:
@@ -1532,7 +1596,7 @@ class DataLoader(BaseDataInterface):
             params = {'ts_code': symbol}
             if period:
                 params['period'] = period
-                
+
             df = self._tushare_loader.pro.top10_holders(**params)
 
             if df.empty:
@@ -1543,7 +1607,7 @@ class DataLoader(BaseDataInterface):
             df = self.data_mapper.map_tushare_top10_holders_fields(df)
             holders_fields = StandardDataFormat.get_top10_holders_fields_mapping()
             df = StandardDataFormat.standardize_data(df, holders_fields)
-            
+
             # 数据质量校验
             if not StandardDataFormat.validate_standard_schema(df, kind="top10_holders"):
                 logger.warning(f"Top 10 holders data schema validation failed for {symbol}")

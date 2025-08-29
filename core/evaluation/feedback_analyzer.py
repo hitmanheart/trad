@@ -1,9 +1,11 @@
 # g:\gp\trad\core\evaluation\feedback_analyzer.py
 
 import json
+
 from pathlib import Path
+from typing import Any, Dict, List
+
 import pandas as pd
-from typing import List, Dict, Any
 
 from utils.log_config import get_logger
 
@@ -47,7 +49,7 @@ class FeedbackAnalyzer:
 
         for log_file in log_files:
             try:
-                with open(log_file, "r", encoding="utf-8") as f:
+                with open(log_file, encoding="utf-8") as f:
                     for line in f:
                         try:
                             log_entries.append(json.loads(line))
@@ -96,11 +98,11 @@ class FeedbackAnalyzer:
 
                 if current_trace_id not in cycles:
                     cycles[current_trace_id] = {}
-                
+
                 event = log.get("event")
                 if event in ["before_rebalance", "after_rebalance", "rebalance_error"]:
                     cycles[current_trace_id][event] = log.get("data")
-        
+
         return cycles
 
     def get_gating_decisions(self, logs: List[Dict[str, Any]] = None, trace_id: str = None) -> Dict[str, List[Dict[str, Any]]]:
@@ -120,10 +122,10 @@ class FeedbackAnalyzer:
         decisions = {}
         for log in logs:
             current_trace_id = log.get("trace_id")
-            if log.get("stage") == "gating_decision":
+            if log.get("stage") == "gate_decision":
                 if trace_id and current_trace_id != trace_id:
                     continue
-                
+
                 if not current_trace_id:
                     continue
 
@@ -158,7 +160,7 @@ class FeedbackAnalyzer:
 
                 if current_trace_id not in cycles:
                     cycles[current_trace_id] = {}
-                
+
                 event = log.get("event")
                 if event in ["fusion_started", "fusion_completed", "strategy_decision_error"]:
                     # 对于错误，可能一个周期有多个，需要累积
@@ -175,7 +177,7 @@ class FeedbackAnalyzer:
         分析再平衡周期的表现。
         """
         logger.info(f"分析 {len(cycles)} 个再平衡周期...")
-        
+
         scaling_factors = []
         for trace_id, cycle in cycles.items():
             if "after_rebalance" in cycle and "scaling_factor" in cycle["after_rebalance"]:
@@ -186,7 +188,7 @@ class FeedbackAnalyzer:
             return
 
         df = pd.DataFrame(scaling_factors, columns=["scaling_factor"])
-        
+
         # 描述性统计
         stats = df["scaling_factor"].describe()
         logger.info("再平衡缩放因子统计分析:")
@@ -199,7 +201,6 @@ class FeedbackAnalyzer:
             logger.warning(f"\n{extreme_scaling.to_string()}")
 
         # TODO: 关联执行结果，评估有效性
-        pass
 
     def analyze_gating_performance(self, decisions: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
         """
@@ -212,7 +213,7 @@ class FeedbackAnalyzer:
             Dict[str, Any]: 包含门控表现分析结果的字典。
         """
         logger.info(f"分析 {len(decisions)} 个门控网络决策周期...")
-        
+
         decision_events = []
         for trace_id, decision_logs in decisions.items():
             for log in decision_logs:
@@ -229,7 +230,7 @@ class FeedbackAnalyzer:
             return {}
 
         df = pd.DataFrame(decision_events)
-        
+
         # 统计各种决策的数量
         decision_counts = df["decision"].value_counts().to_dict()
         total_decisions = len(df)
@@ -257,7 +258,7 @@ class FeedbackAnalyzer:
         分析决策融合过程的表现。
         """
         logger.info(f"分析 {len(cycles)} 个决策融合周期...")
-        
+
         analysis_data = []
         for trace_id, cycle in cycles.items():
             if "fusion_completed" not in cycle or "fusion_started" not in cycle:
@@ -275,10 +276,10 @@ class FeedbackAnalyzer:
 
             for symbol in all_symbols:
                 final_pos = final_signals.get(symbol, {}).get("target_position", 0)
-                
+
                 # 找到该标的对应的所有策略决策
                 symbol_decisions = {k: v for k, v in initial_decisions.items() if k.startswith(symbol)}
-                
+
                 if not symbol_decisions:
                     continue
 
@@ -289,10 +290,10 @@ class FeedbackAnalyzer:
                     strategy_name = decision_data.get("strategy_name")
                     strategy_weight = weights.get(strategy_name, 0)
                     pos = decision_data.get("target_position", 0)
-                    
+
                     weighted_avg_pos += pos * strategy_weight
                     total_weight += strategy_weight
-                
+
                 if total_weight > 0:
                     weighted_avg_pos /= total_weight
 
@@ -310,7 +311,7 @@ class FeedbackAnalyzer:
             return
 
         df = pd.DataFrame(analysis_data)
-        
+
         # 分析偏差
         deviation_stats = df["deviation"].abs().describe()
         logger.info("最终信号与加权平均决策的偏差分析:")
@@ -322,4 +323,3 @@ class FeedbackAnalyzer:
             logger.warning(f"发现 {len(large_deviation)} 次显著的决策偏差 (超过10%)。")
             logger.warning(f"\n{large_deviation.to_string()}")
 
-        pass
