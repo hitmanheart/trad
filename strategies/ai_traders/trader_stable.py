@@ -1,6 +1,6 @@
 import os
 
-from typing import ClassVar, Dict, List, Optional
+from typing import ClassVar, Dict, List, Optional, Union
 
 import gymnasium as gym
 import numpy as np
@@ -347,11 +347,7 @@ class TradingEnv(gym.Env):
 
         # 2. 风险调整后回报 (夏普比率)
         returns = portfolio_values.pct_change().dropna()
-        if returns.std() > 0:
-            # 假设是日度数据，年化夏普比率
-            sharpe_ratio = returns.mean() / returns.std() * np.sqrt(252)
-        else:
-            sharpe_ratio = 0.0
+        sharpe_ratio = returns.mean() / returns.std() * np.sqrt(252) if returns.std() > 0 else 0.0
 
         # 3. 最大回撤
         cumulative_max = portfolio_values.cummax()
@@ -538,13 +534,16 @@ class StableTrader(BaseEnvTrader):
         self.logger.info("交易环境创建成功。")
         return self.env
 
-    def train_model(self, data: pd.DataFrame) -> None:
+    def train_model(self, data: pd.DataFrame) -> Union[PPO, None]:
         """
         训练模型，并选择最佳模型。
         当前实现是训练两个PPO模型并选择表现更好的一个。
 
         Args:
             data (pd.DataFrame): 训练数据。
+
+        Returns:
+            Union[PPO, None]: 选择的最佳PPO模型，如果训练失败则返回None
         """
         if self.env is None:
             self.create_environment(data)

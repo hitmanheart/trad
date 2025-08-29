@@ -69,7 +69,7 @@ class TestBaseTrader(unittest.TestCase):
         self.trader.initialize()
         with patch.object(self.trader, "_post_decision_hooks") as mock_post_hooks, patch.object(
             self.trader, "_core_decision_logic", return_value={"action": "buy"}
-        ) as mock_core_logic:
+        ):
             test_data = pd.DataFrame({"price": [100]})
             decision = self.trader.make_decision(test_data)
             mock_post_hooks.assert_called_once_with(test_data, decision)

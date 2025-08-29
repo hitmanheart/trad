@@ -5,10 +5,12 @@ import os
 import re
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from core.audit import audit_logger, generate_trace_id
-from core.data.structures import MarketData
+
+if TYPE_CHECKING:
+    from core.data.structures import MarketData
 from core.events import MarketEvent, SignalEvent
 from core.governance.canary_policy import SharpeRatioPolicy
 from core.logging.log_config import get_logger

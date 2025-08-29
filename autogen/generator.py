@@ -1,4 +1,4 @@
-import random
+import secrets
 
 from datetime import datetime
 
@@ -28,11 +28,11 @@ class StrategyGenerator:
             if indicator_name not in indicator_map:
                 continue  # Skip condition if indicator not present in the strategy
 
-            instance_id = random.choice(indicator_map[indicator_name])
+            instance_id = secrets.choice(indicator_map[indicator_name])
 
             # Resolve the right-hand side if it's also an indicator
             if value_or_indicator in indicator_map:
-                value_instance_id = random.choice(indicator_map[value_or_indicator])
+                value_instance_id = secrets.choice(indicator_map[value_or_indicator])
                 resolved.append((instance_id, operator, value_instance_id))
             else:
                 # Otherwise, treat it as a literal value
@@ -56,7 +56,7 @@ class StrategyGenerator:
             instance_id = f"{name.lower()}_{len(indicators_config)}"
             indicator_params = {"name": name, "id": instance_id}
             for param_name, values in params.items():
-                indicator_params[param_name] = random.choice(values)
+                indicator_params[param_name] = secrets.choice(values)
             indicators_config.append(indicator_params)
 
             if name not in indicator_map:
@@ -64,11 +64,11 @@ class StrategyGenerator:
             indicator_map[name].append(instance_id)
 
         # 2. 随机选择买入和卖出条件
-        num_buy_conditions = random.randint(1, len(self.search_space.get("buy_conditions", [])))
-        num_sell_conditions = random.randint(1, len(self.search_space.get("sell_conditions", [])))
+        num_buy_conditions = secrets.randbelow(len(self.search_space.get("buy_conditions", []))) + 1
+        num_sell_conditions = secrets.randbelow(len(self.search_space.get("sell_conditions", []))) + 1
 
-        buy_conditions_sample = random.sample(self.search_space.get("buy_conditions", []), num_buy_conditions)
-        sell_conditions_sample = random.sample(self.search_space.get("sell_conditions", []), num_sell_conditions)
+        buy_conditions_sample = secrets.sample(self.search_space.get("buy_conditions", []), num_buy_conditions)
+        sell_conditions_sample = secrets.sample(self.search_space.get("sell_conditions", []), num_sell_conditions)
 
         buy_conditions = self._resolve_conditions(buy_conditions_sample, indicator_map)
         sell_conditions = self._resolve_conditions(sell_conditions_sample, indicator_map)
@@ -78,7 +78,7 @@ class StrategyGenerator:
 
         # 3. 生成随机的环境亲和度 (env_affinity)
         env_labels = [env.value for env in MarketEnv]
-        affinity_scores = [random.random() for _ in env_labels]
+        affinity_scores = [secrets.randbelow(1000000) / 1000000.0 for _ in env_labels]
         sum_scores = sum(affinity_scores)
         normalized_scores = [score / sum_scores for score in affinity_scores]
         env_affinity = dict(zip(env_labels, normalized_scores))
@@ -115,10 +115,10 @@ class StrategyGenerator:
         mutated_strategy = strategy.clone()
         params = mutated_strategy.get_params()
 
-        mutation_type = random.choice(["indicator", "logic"])
+        mutation_type = secrets.choice(["indicator", "logic"])
 
         if mutation_type == "indicator" and params.get("indicators"):
-            indicator_to_mutate = random.choice(params["indicators"])
+            indicator_to_mutate = secrets.choice(params["indicators"])
             indicator_name = indicator_to_mutate.get("name")
 
             if indicator_name and indicator_name in self.search_space["indicators"]:
@@ -126,28 +126,28 @@ class StrategyGenerator:
                 # Ensure there are parameters to mutate
                 if not indicator_space:
                     return mutated_strategy
-                param_to_mutate = random.choice(list(indicator_space.keys()))
+                param_to_mutate = secrets.choice(list(indicator_space.keys()))
 
                 if param_to_mutate in indicator_to_mutate:
-                    new_value = random.choice(indicator_space[param_to_mutate])
+                    new_value = secrets.choice(indicator_space[param_to_mutate])
                     indicator_to_mutate[param_to_mutate] = new_value
 
         elif mutation_type == "logic":
-            logic_to_mutate = random.choice(["buy_logic", "sell_logic"])
+            logic_to_mutate = secrets.choice(["buy_logic", "sell_logic"])
 
             if params.get(logic_to_mutate) and params[logic_to_mutate].get("conditions"):
                 conditions = params[logic_to_mutate]["conditions"]
                 if not conditions:
                     return mutated_strategy  # No conditions to mutate
 
-                condition_index = random.randrange(len(conditions))
+                condition_index = secrets.randbelow(len(conditions))
 
                 search_space_key = "buy_conditions" if logic_to_mutate == "buy_logic" else "sell_conditions"
                 conditions_space = self.search_space.get(search_space_key)
                 if not conditions_space:
                     return mutated_strategy
 
-                new_condition_template = random.choice(conditions_space)
+                new_condition_template = secrets.choice(conditions_space)
 
                 indicator_map = {}
                 for ind_cfg in params.get("indicators", []):

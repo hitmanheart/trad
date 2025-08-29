@@ -5,9 +5,36 @@ import os
 import threading
 
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, TypedDict
 
-import pandas as pd
+if TYPE_CHECKING:
+    import pandas as pd
+
+    from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+    from strategies.ai_traders.trader_stable import StableTrader
+    from strategies.ai_traders.trader_trend import TrendTrader
+
+    class StageOneStatus(TypedDict):
+        completed: bool
+        progress: int
+        current_trader: str | None
+
+    class StageTwoStatus(TypedDict):
+        completed: bool
+        progress: int
+        current_trader: str | None
+        round: int
+
+    class TrainingStatus(TypedDict):
+        stage_one: StageOneStatus
+        stage_two: StageTwoStatus
+        last_update: str
+
+    class TrainingResult(TypedDict):
+        status: str  # "success" 或 "error"
+        message: str
+
+
 import torch
 
 from torch import distributed as dist
@@ -31,31 +58,31 @@ TRAINING_STATUS_FILE = os.path.join(REPO_ROOT, "training_status.json")
 
 class TrainingManager:
     # 类型注解，帮助pyright识别属性
-    data_loader: Optional[DataLoader]
-    stock_pool_manager: Optional[StockPoolManager]
-    market_judge: Optional[MarketEnvJudge]
-    risk_manager: Optional[RiskManager]
-    traders: Dict[str, Any]
+    data_loader: DataLoader | None
+    stock_pool_manager: StockPoolManager | None
+    market_judge: MarketEnvJudge | None
+    risk_manager: RiskManager | None
+    traders: dict[str, StableTrader | TrendTrader | OpportunisticTrader]
     models_path: str
     use_distributed: bool
     rank: int
     world_size: int
     status_lock: threading.Lock
-    training_status: Dict[str, Any]
+    training_status: TrainingStatus
 
     def __init__(self) -> None:
         # 延迟初始化，通过setup方法进行初始化
-        self.data_loader: Optional[DataLoader] = None
-        self.stock_pool_manager: Optional[StockPoolManager] = None
-        self.market_judge: Optional[MarketEnvJudge] = None
-        self.risk_manager: Optional[RiskManager] = None
-        self.traders: Dict[str, Any] = {}
+        self.data_loader: DataLoader | None = None
+        self.stock_pool_manager: StockPoolManager | None = None
+        self.market_judge: MarketEnvJudge | None = None
+        self.risk_manager: RiskManager | None = None
+        self.traders: dict[str, StableTrader | TrendTrader | OpportunisticTrader] = {}
         self.models_path: str = os.path.join(REPO_ROOT, "models")
         self.use_distributed: bool = False
         self.rank: int = 0
         self.world_size: int = 1
         self.status_lock: threading.Lock = threading.Lock()
-        self.training_status: Dict[str, Any] = {
+        self.training_status: TrainingStatus = {
             "stage_one": {"completed": False, "progress": 0, "current_trader": None},
             "stage_two": {"completed": False, "progress": 0, "current_trader": None, "round": 1},
             "last_update": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -68,7 +95,7 @@ class TrainingManager:
         self.load_training_status()
 
     def setup(
-        self, data_loader: Optional[DataLoader] = None, stock_pool_manager: Optional[StockPoolManager] = None
+        self, data_loader: DataLoader | None = None, stock_pool_manager: StockPoolManager | None = None
     ) -> TrainingManager:
         """
         设置训练管理器
@@ -298,7 +325,7 @@ class TrainingManager:
         start_date = (datetime.now() - timedelta(days=recent_days)).strftime("%Y-%m-%d")
 
         # 获取选中的股票列表 (仅主进程)
-        selected_stocks: Optional[List[str]] = None
+        selected_stocks: list[str] | None = None
         if self.rank == 0:
             # 假设这是选股官分配的股票列表
             # 实际应用中，这应该从选股官模块获取
@@ -324,7 +351,7 @@ class TrainingManager:
         resource_allocation = self._optimize_resource_allocation("training", len(self.traders) * training_rounds)
 
         # 加载选中股票的数据 (仅主进程)
-        stock_data: Optional[Dict[str, pd.DataFrame]] = None
+        stock_data: dict[str, pd.DataFrame] | None = None
         if self.rank == 0:
             if selected_stocks:
                 logger.info(f"加载选中的{len(selected_stocks)}只股票数据")
@@ -468,7 +495,7 @@ class TrainingManager:
             except Exception as e:
                 logger.error(f"保存训练状态失败: {e}")
 
-    def _optimize_resource_allocation(self, task_type: str, num_tasks: int) -> Dict:
+    def _optimize_resource_allocation(self, task_type: str, num_tasks: int) -> dict:
         """
         优化资源分配
 
@@ -493,7 +520,7 @@ class TrainingManager:
 
         return allocation
 
-    def _get_selected_stocks(self) -> List[str]:
+    def _get_selected_stocks(self) -> list[str]:
         """
         获取选股官分配的股票列表
         实际应用中，这应该从选股官模块获取
@@ -502,7 +529,7 @@ class TrainingManager:
         # 这里只是模拟实现，实际应用中需要替换为真实的选股官接口
         return []
 
-    def train_model(self, model_type: str, start_date: str, end_date: str) -> Dict[str, Any]:
+    def train_model(self, model_type: str, start_date: str, end_date: str) -> TrainingResult:
         """
         训练指定类型的模型
         :param model_type: 模型类型 ('stable', 'trend', 'opportunistic', 'market')
@@ -583,7 +610,7 @@ class TrainingManager:
             logger.error(f"训练{model_type}模型失败: {e}")
             return {"status": "error", "message": f"训练失败: {e!s}"}
 
-    def run_full_training(self, start_date: str, end_date: str) -> Dict[str, Any]:
+    def run_full_training(self, start_date: str, end_date: str) -> TrainingResult:
         """
         运行完整训练流程：一阶段训练 + 二阶段训练
         :param start_date: 开始日期

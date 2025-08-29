@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from core.evaluation import SSOTEvaluator
-from strategies.evolutionary_optimizer import AIEvolutionaryFramework
+from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
 from strategies.market_env_judge import MarketEnvJudge
 
 logging.basicConfig(

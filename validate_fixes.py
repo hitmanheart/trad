@@ -9,8 +9,15 @@ import subprocess
 def run_single_test(test_path):
     """运行单个测试并返回结果"""
     try:
+        # 使用安全的 subprocess 调用方式
+        import shutil
+
+        python_executable = shutil.which("python") or "python"
         result = subprocess.run(
-            ["python", "-m", "pytest", test_path, "-xvs", "--tb=short"], capture_output=True, text=True, timeout=120
+            [python_executable, "-m", "pytest", test_path, "-xvs", "--tb=short"],
+            capture_output=True,
+            text=True,
+            timeout=120,
         )
 
         return {"path": test_path, "returncode": result.returncode, "stdout": result.stdout, "stderr": result.stderr}

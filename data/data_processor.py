@@ -3,14 +3,14 @@ from typing import Any, Optional
 
 import pandas as pd
 
-from config.config_manager import ConfigManager
 from core.logging.log_config import get_logger
+
+# ConfigManager will be imported in type checking block
 from data.alerting_manager import AlertingManager
 from data.clean_transform import DataCleaner
 from data.missing_value_handler import MissingValueHandler
 from data.outlier_detector import OutlierDetector
 from data.quality_report import DataQualityReport
-from indicators.manager import IndicatorManager
 
 # DataCache will be imported lazily in __new__
 
@@ -22,10 +22,10 @@ class DataProcessor:
     _lock = False
 
     def __new__(cls, *args, **kwargs):
-        if cls._instance is None and not cls._lock:
-            cls._lock = True
+        logger.info(f"DP.__new__: Called. Instance is {'None' if cls._instance is None else id(cls._instance)}")
+        if cls._instance is None:
+            logger.info("DP.__new__: No instance found, creating new one.")
             cls._instance = super().__new__(cls)
-            cls._lock = False
         return cls._instance
 
     def __init__(
@@ -34,63 +34,87 @@ class DataProcessor:
         config_manager: Optional["ConfigManager"] = None,
         indicator_config: Optional[dict] = None,
     ):
-        if hasattr(self, "_initialized") and self._initialized:
+        logger.info(
+            f"DP.__init__: Called for instance {id(self)}. Has _initialized: {getattr(self, '_initialized', False)}"
+        )
+        if getattr(self, "_initialized", False):
+            logger.info(f"DP.__init__: Instance {id(self)} already initialized. Skipping.")
             return
 
+        logger.info(f"DP.__init__: Performing full initialization for instance {id(self)}.")
+
+        # --- Initialize Core Components (Config, Cache, DQ) ---
         try:
-            if config_manager and isinstance(config_manager, ConfigManager):
+            if config_manager and hasattr(config_manager, "get_config"):
                 self.cm = config_manager
             else:
                 from config.config_manager import ConfigManager
 
                 self.cm = ConfigManager()
 
-            unified_config = self.cm.get_config()
-            self.config = unified_config
+            self.config = self.cm.get_config()
 
             if data_cache:
                 self.cache = data_cache
             else:
                 from data.data_cache import DataCache
 
-                self.cache = DataCache.get_instance(config=unified_config)
+                self.cache = DataCache.get_instance(config=self.config)
 
-            # 初始化数据质量工具
-            dq_config = unified_config.get("data_quality", {})
-            default_policy_name = dq_config.get("default_policy", "strict")
-            policy_config = dq_config.get("policies", {}).get(default_policy_name, {})
+            dq_config = self.config.get("data_quality", {})
+            policy_config = dq_config.get("policies", {}).get(dq_config.get("default_policy", "strict"), {})
 
             self.missing_value_handler = MissingValueHandler(policy_config.get("missing_value", {}))
             self.outlier_detector = OutlierDetector(policy_config.get("outlier", {}))
             self.duplicate_check_config = dq_config.get("duplicate_check", {})
             self.alerting_manager = AlertingManager(dq_config.get("alerting", {}))
             self.data_cleaner = DataCleaner(dq_config)
-
-            # 初始化指标管理器
-            self.indicator_manager = None
-            self.indicator_config = indicator_config
-            # Use injected config if available, otherwise get from main config
-            if self.indicator_config is None:
-                self.indicator_config = unified_config.get("technical_indicators", {})
-
-            if self.indicator_config:
-                indicators_dir = self.indicator_config.get("indicators_dir")
-                if indicators_dir:
-                    self.indicator_manager = IndicatorManager(indicators_dir=indicators_dir)
-                else:
-                    logger.warning("'indicators_dir' not found in indicators config. IndicatorManager not initialized.")
-
         except Exception as e:
-            logger.error(f"Failed to initialize DataProcessor components: {e}")
-            # 降级：没有缓存也不影响数据清洗功能
+            logger.error(f"Failed to initialize core DataProcessor components: {e}")
+            # Fallback for core components
             self.cache = None
             self.missing_value_handler = None
-            self.data_cleaner = DataCleaner()  # 使用默认配置
+            self.data_cleaner = DataCleaner()
             self.config = {}
+            if not hasattr(self, "cm"):
+                from config.config_manager import ConfigManager
+
+                self.cm = None
+            self.outlier_detector = None
+            self.duplicate_check_config = {}
+            self.alerting_manager = None
+            self.outlier_detector = None
+            self.duplicate_check_config = {}
+            self.alerting_manager = None
+
+        # --- Initialize IndicatorManager ---
+        try:
+            self.indicator_manager = None
+            config_to_use = indicator_config
+            if config_to_use is None:
+                config_to_use = self.config.get("technical_indicators", {})
+
+            logger.info(f"DP.__init__: Final indicator config for instance {id(self)} is: {config_to_use}")
+            self.indicator_config = config_to_use
+
+            if self.indicator_config and self.indicator_config.get("enabled", True):
+                indicators_dir = self.indicator_config.get("indicators_dir")
+                if indicators_dir:
+                    from indicators.manager import IndicatorManager
+
+                    self.indicator_manager = IndicatorManager(indicators_dir=indicators_dir)
+                    logger.info(f"IndicatorManager initialized from {indicators_dir}.")
+                else:
+                    logger.warning("'indicators_dir' not found in indicators config. IndicatorManager not initialized.")
+            else:
+                logger.info("Indicator calculation disabled. Skipping IndicatorManager initialization.")
+        except Exception as e:
+            logger.error(f"Failed to initialize IndicatorManager: {e}")
             self.indicator_manager = None
             self.indicator_config = {}
 
         self._initialized = True
+        logger.info(f"DP.__init__: Finished initialization for instance {id(self)}.")
 
     def clean_data(self, df, data_type):
         """清洗和标准化数据
@@ -253,31 +277,62 @@ class DataProcessor:
             logger.warning(f"数据类型 {data_type}: 时间序列非单调递增")
 
     def calculate_technical_indicators(self, df, frequency="daily"):
-        """计算常用技术指标
-        :param df: 输入数据DataFrame
-        :param frequency: 数据频率，'daily'、'30min'、'15min'或'5min'
-        :return: 计算了技术指标的数据DataFrame
         """
+        根据指定频率计算技术指标
+
+        :param df: 输入的DataFrame
+        :param frequency: 数据频率 ('daily', '15min', etc.)
+        :return: 带有技术指标的DataFrame
+        """
+        logger.info(f"CALC_INDICATORS: Current indicator config: {self.indicator_config}")
         if not self.indicator_manager:
-            logger.warning("IndicatorManager not initialized, skipping technical indicator calculation.")
+            logger.warning("IndicatorManager not initialized. Skipping indicator calculation.")
             return df
 
-        if "close" not in df.columns:
-            logger.warning("'close' column not found, skipping technical indicator calculation.")
-            return df
-
-        # 根据频率从配置中获取指标配置
-        # 示例配置: indicators: { technical: { daily: [{"name": "sma", "params": {"period": 20}}] } }
-        indicator_configs = self.indicator_config.get("technical", {}).get(frequency, [])
-
-        if not indicator_configs:
+        # 确保 self.indicator_config 是最新的
+        freq_config = self.indicator_config.get("frequencies", {}).get(frequency)
+        if not freq_config or not freq_config.get("enabled", True):
             logger.info(f"No technical indicators configured for frequency '{frequency}'.")
             return df
 
-        # 使用 IndicatorManager 计算指标
-        df = self.indicator_manager.calculate(df, indicator_configs)
+        logger.info(f"Calculating technical indicators for frequency '{frequency}'...")
 
-        return df
+        # 创建数据副本以避免 SettingWithCopyWarning
+        df_with_indicators = df.copy()
+
+        # 获取该频率下需要计算的指标列表
+        indicators_to_calculate = freq_config.get("indicators", {})
+
+        # 按照指标定义中的 'order' 字段对指标进行排序
+        sorted_indicators = sorted(indicators_to_calculate.items(), key=lambda item: item[1].get("order", float("inf")))
+
+        # 构建符合 IndicatorManager 期望的配置列表
+        indicator_configs_for_manager = []
+        for indicator_name, params in sorted_indicators:
+            if params.get("enabled", True):
+                # 从参数中移除 'order' 和 'enabled'，因为它们不是指标计算参数
+                calc_params = params.copy()
+                calc_params.pop("order", None)
+                calc_params.pop("enabled", None)
+
+                config = {"name": indicator_name, "params": calc_params}
+                indicator_configs_for_manager.append(config)
+
+        # 如果没有启用的指标，直接返回
+        if not indicator_configs_for_manager:
+            logger.info(f"No enabled indicators to calculate for frequency '{frequency}'.")
+            return df_with_indicators
+
+        # 一次性调用 IndicatorManager 进行计算
+        try:
+            df_with_indicators = self.indicator_manager.calculate(df_with_indicators, indicator_configs_for_manager)
+        except Exception as e:
+            logger.error(
+                f"Error calculating indicators for frequency '{frequency}': {e}",
+                exc_info=True,  # 添加堆栈跟踪信息
+            )
+
+        return df_with_indicators
 
     def calculate_minute_env_indicators(self, df, market_index_df, frequency="30min"):
         """计算分钟级环境指标（通用版本）

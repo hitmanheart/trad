@@ -13,4 +13,4 @@ def test_import_akshare_loader():
             print(p)
         print("--- current working directory ---")
         print(os.getcwd())
-        assert False, f"Import failed with {e}"
+        raise AssertionError(f"Import failed with {e}") from e

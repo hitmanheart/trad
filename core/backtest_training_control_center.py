@@ -11,7 +11,7 @@ from core.logging.log_config import get_logger
 from core.signal_to_order import SignalConverter
 from core.system_status import SystemStatus
 from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
-from strategies.ai_traders.trader_stable import ConservativeTrader
+from strategies.ai_traders.trader_stable import StableTrader
 from strategies.ai_traders.trader_trend import TrendTrader
 from strategies.double_layer_arbitration import DoubleLayerArbitrator
 from strategies.market_env_judge import MarketEnvJudge
@@ -416,12 +416,12 @@ class BacktestTrainingControlCenter:
                     planner=planner,
                 )
             elif strategy_name == "ConservativeTrader":
-                # ConservativeTrader 需要一个配置字典
+                # ConservativeTrader 是 StableTrader 的别名，使用相同的配置
                 # 我们从 backtest_engine 获取配置
                 if self.backtest_engine and self.backtest_engine.config:
-                    return ConservativeTrader(config=self.backtest_engine.config)
+                    return StableTrader(config=self.backtest_engine.config)
                 else:
-                    self.logger.error("BacktestEngine未正确配置，无法创建ConservativeTrader")
+                    self.logger.error("BacktestEngine未正确配置，无法创建ConservativeTrader(StableTrader)")
                     return None
             elif strategy_name == "TrendTrader":
                 if self.backtest_engine and self.backtest_engine.config:

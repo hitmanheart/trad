@@ -1,6 +1,6 @@
 # g:\gp\trad\strategies\ai_traders\genetic_trader.py
 
-import random
+import secrets
 
 import numpy as np
 
@@ -58,8 +58,18 @@ class GeneticTrader(RLAgent):
         gene = self.get_gene()
         mutated_gene = []
         for layer_weights in gene:
-            mutation_mask = np.random.rand(*layer_weights.shape) < mutation_rate
-            perturbation = (np.random.randn(*layer_weights.shape) * mutation_strength) * mutation_mask
+            mutation_mask = (
+                np.array([secrets.SystemRandom().random() for _ in range(np.prod(layer_weights.shape))]).reshape(
+                    layer_weights.shape
+                )
+                < mutation_rate
+            )
+            perturbation = (
+                np.array([secrets.SystemRandom().gauss(0, 1) for _ in range(np.prod(layer_weights.shape))]).reshape(
+                    layer_weights.shape
+                )
+                * mutation_strength
+            ) * mutation_mask
             mutated_gene.append(layer_weights + perturbation)
         self.set_gene(mutated_gene)
 
@@ -83,10 +93,10 @@ def crossover(parent1: GeneticTrader, parent2: GeneticTrader):
 
         # 确保交叉点在数组内部
         if layer_gene1.ndim > 1:
-            crossover_point = random.randint(1, layer_gene1.shape[1] - 1)
+            crossover_point = secrets.randbelow(layer_gene1.shape[1] - 1) + 1
             child_layer_gene = np.hstack((layer_gene1[:, :crossover_point], layer_gene2[:, crossover_point:]))
         else:  # 偏置项
-            crossover_point = random.randint(1, len(layer_gene1) - 1)
+            crossover_point = secrets.randbelow(len(layer_gene1) - 1) + 1
             child_layer_gene = np.concatenate((layer_gene1[:crossover_point], layer_gene2[crossover_point:]))
 
         child_gene.append(child_layer_gene)

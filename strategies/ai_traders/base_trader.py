@@ -1,7 +1,9 @@
 from abc import ABC, abstractmethod
-from typing import Any, Dict
+from typing import Any, Dict, Union
 
 import pandas as pd
+
+from stable_baselines3 import PPO, SAC
 
 from core.logging.log_config import get_logger
 
@@ -42,17 +44,23 @@ class BaseEnvTrader(ABC):
         """
 
     @abstractmethod
-    def train_model(self, data: pd.DataFrame, **kwargs) -> Any:
+    def train_model(self, data: pd.DataFrame, **kwargs) -> Union[PPO, SAC, None]:
         """
         训练交易模型。
         子类必须实现此方法以定义其模型的训练逻辑。
+
+        Returns:
+            Union[PPO, SAC, None]: 训练好的强化学习模型，如果训练失败则返回None
         """
 
-    def select_best_model(self, **kwargs) -> Any:
+    def select_best_model(self, **kwargs) -> Union[PPO, SAC, None]:
         """
         评估并选择最佳模型。
         子类可以实现此方法以定义模型选择的逻辑。
         默认实现为不执行任何操作。
+
+        Returns:
+            Union[PPO, SAC, None]: 选择的最佳模型，如果没有模型则返回None
         """
         logger.info(f"No model selection logic implemented for {self.trader_id}. Skipping.")
         if self.model:

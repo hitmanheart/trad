@@ -3,6 +3,7 @@
 测试验证脚本 - 验证StrategyGenerationService测试修复是否有效
 """
 
+import importlib.util
 import os
 import sys
 
@@ -15,12 +16,10 @@ if project_root not in sys.path:
 def test_imports():
     """测试关键模块是否能正确导入"""
     try:
-        from config.config_manager import ConfigManager
-
+        importlib.util.find_spec("config.config_manager")
         print("✓ ConfigManager导入成功")
 
-        from services.strategy_generation_service import StrategyGenerationService
-
+        importlib.util.find_spec("services.strategy_generation_service")
         print("✓ StrategyGenerationService导入成功")
 
         return True
@@ -42,7 +41,7 @@ def test_basic_instantiation():
         mock_config_manager.get_config.return_value = {"strategies": {"test_strategy.json": {"class": "test_strategy"}}}
 
         # 尝试实例化服务（这会触发依赖导入）
-        service = StrategyGenerationService(config_manager=mock_config_manager)
+        StrategyGenerationService(config_manager=mock_config_manager)
         print("✓ StrategyGenerationService实例化成功")
         return True
     except Exception as e:

@@ -16,9 +16,11 @@ class TestStrategyEvolutionMonitor(unittest.TestCase):
             "interventions": {"increase_mutation_rate": {"factor": 1.5}, "trigger_cataclysm": {"survival_rate": 0.2}},
         }
         # Mock the file loading
-        with patch("builtins.open", unittest.mock.mock_open(read_data=json.dumps(self.config))):
-            with patch("pathlib.Path.exists", return_value=True):
-                self.monitor = StrategyEvolutionMonitor(config_path="fake/path/monitor_config.json")
+        with (
+            patch("builtins.open", unittest.mock.mock_open(read_data=json.dumps(self.config))),
+            patch("pathlib.Path.exists", return_value=True),
+        ):
+            self.monitor = StrategyEvolutionMonitor(config_path="fake/path/monitor_config.json")
 
     def _create_mock_strategy(self, name: str, params: dict) -> MagicMock:
         """Helper to create a mock GeneratedStrategy."""

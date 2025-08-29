@@ -28,7 +28,7 @@ class TestStrategyGenerationService(unittest.TestCase):
         self.patcher_hpo = patch("strategies.hyperparameter_optimizer.HyperparameterOptimizer")
         self.patcher_evo = patch("strategies.evolutionary_optimizer.ParameterOptimizer")
         self.patcher_sm = patch("strategies.strategy_manager.StrategyManager")
-        self.patcher_ai_framework = patch("strategies.ai_evolutionary_framework.AIEvolutionaryFramework")
+        self.patcher_ai_framework = patch("strategies.ai_traders.ai_evolutionary_framework.AIEvolutionaryFramework")
         self.patcher_data_cache = patch("data.data_cache.DataCache")
         # 添加FeedbackAnalyzer和PerformanceAnalyzer的mock
         self.patcher_feedback = patch("core.evaluation.feedback_analyzer.FeedbackAnalyzer")

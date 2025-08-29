@@ -78,7 +78,6 @@ class TestOrderLifecycle(unittest.TestCase):
             asset_id="STOCK.000001", quantity=sell_quantity, cost_price=9.0, purchase_date=date(2023, 1, 3)
         )
         initial_cash = self.venue.portfolio.get_cash()
-        initial_position = self.venue.portfolio.get_position(asset_id="STOCK.000001")
 
         # 1. 创建并发送卖出订单
         order_price = 10.5

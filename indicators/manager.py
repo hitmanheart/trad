@@ -1,6 +1,6 @@
 import importlib
 import inspect
-import os
+import pkgutil
 
 import pandas as pd
 
@@ -9,26 +9,25 @@ from .base import BaseIndicator
 
 class IndicatorManager:
     def __init__(self, indicators_dir: str = "indicators"):
-        self.indicators_dir = indicators_dir
+        self.indicators_package_name = indicators_dir
         self.indicators = self._load_indicators()
 
     def _load_indicators(self):
         indicators = {}
-        for filename in os.listdir(self.indicators_dir):
-            if (
-                filename.endswith(".py")
-                and not filename.startswith("__")
-                and filename != "base.py"
-                and filename != "manager.py"
-            ):
-                module_name = f"{self.indicators_dir}.{filename[:-3]}"
+        try:
+            package = importlib.import_module(self.indicators_package_name)
+            for _, module_name, _ in pkgutil.iter_modules(package.__path__, package.__name__ + "."):
+                if module_name.endswith((".base", ".manager")) or module_name.split(".")[-1].startswith("_"):
+                    continue
                 try:
                     module = importlib.import_module(module_name)
                     for name, obj in inspect.getmembers(module, inspect.isclass):
                         if issubclass(obj, BaseIndicator) and obj is not BaseIndicator:
                             indicators[name.lower()] = obj()
                 except Exception as e:
-                    print(f"Error loading indicator from {filename}: {e}")
+                    print(f"Error loading indicator from module {module_name}: {e}")
+        except Exception as e:
+            print(f"Error loading indicators package '{self.indicators_package_name}': {e}")
         return indicators
 
     def calculate(self, data: pd.DataFrame, indicator_configs: list) -> pd.DataFrame:
@@ -53,6 +52,7 @@ class IndicatorManager:
             params = config.get("params", {})
             if name in self.indicators:
                 try:
+                    # The result of the calculation is assigned back to df
                     df = self.indicators[name].calculate(df, **params)
                 except Exception as e:
                     print(f"Error calculating indicator {name}: {e}")

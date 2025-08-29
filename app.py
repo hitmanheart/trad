@@ -68,7 +68,7 @@ def start_web_interface():
         from core.system_status import SystemStatus, TaskManager
 
         system_status = SystemStatus()  # 确保 system_status 可用
-        task_manager = TaskManager(system_status=system_status, incremental_update_service=incremental_update_service)
+        TaskManager(system_status=system_status, incremental_update_service=incremental_update_service)
         logger.info("任务管理器已初始化并注入了增量更新服务。")
 
     except Exception as e:
@@ -113,13 +113,7 @@ def start_cli_mode(args):
         result = quant_cli_main(args, session)
 
         # 根据返回结果判断成功状态
-        if result is not None:
-            if args.mode == "auto":
-                success = result.get("status") == "success"
-            else:
-                success = True  # 对于 backtest/training，有结果就视为成功
-        else:
-            success = False
+        success = result.get("status") == "success" if args.mode == "auto" and result is not None else True
 
         return 0 if success else 1
 

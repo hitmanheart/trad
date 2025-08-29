@@ -10,16 +10,14 @@ from typing import Any, ClassVar, Dict, Optional
 
 # 尝试导入pymongo相关模块
 try:
-    import pymongo
-
     from pymongo import MongoClient
     from pymongo.errors import ConnectionFailure
 
     PYMONGO_AVAILABLE = True
 except ImportError:
     PYMONGO_AVAILABLE = False
-    MongoClient = None
     ConnectionFailure = None
+    MongoClient = None
 
 # 尝试导入pandas
 try:
@@ -703,13 +701,7 @@ class DataCache:
         return metrics
 
     def __del__(self):
-        """析构函数，保存统计数据"""
-        # 确保cache_stats已初始化，避免在__init__失败时出错
-        if hasattr(self, "cache_stats"):
-            try:
-                self._save_cache_stats()
-            except Exception as e:
-                logging.error(f"Failed to save cache stats in __del__: {e}")
+        """析构函数，在正常关闭时应调用显式的 close() 方法，而不是依赖 __del__"""
 
 
 # 快速测试

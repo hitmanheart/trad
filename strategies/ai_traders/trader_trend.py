@@ -2,7 +2,7 @@ import json
 import os
 
 from datetime import datetime
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -136,7 +136,7 @@ class TrendTrader(BaseEnvTrader):
             trader_id=self.trader_id,
         )
 
-    def train_model(self, data: pd.DataFrame, **kwargs) -> Any:
+    def train_model(self, data: pd.DataFrame, **kwargs) -> Union[PPO, SAC, None]:
         """
         训练交易模型。
 
@@ -145,7 +145,7 @@ class TrendTrader(BaseEnvTrader):
             **kwargs: 其他参数
 
         Returns:
-            Any: 训练好的模型
+            Union[PPO, SAC, None]: 训练好的强化学习模型，如果训练失败则返回None
         """
         self.data = data
         self.train(**kwargs)

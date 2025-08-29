@@ -1,16 +1,19 @@
+import logging
+
+import numpy as np
 import pandas as pd
 
 from .base import BaseIndicator
 
 
 class CCI(BaseIndicator):
-    def calculate(self, data: pd.DataFrame, window: int = 14) -> pd.DataFrame:
+    def calculate(self, data: pd.DataFrame, period: int = 14) -> pd.DataFrame:
         """
         Calculates the Commodity Channel Index (CCI).
 
         Args:
             data (pd.DataFrame): DataFrame with price data.
-            window (int): The period for CCI calculation.
+            period (int): The period for CCI calculation.
 
         Returns:
             pd.DataFrame: DataFrame with CCI column added.
@@ -18,10 +21,18 @@ class CCI(BaseIndicator):
         if not all(col in data.columns for col in ["high", "low", "close"]):
             raise ValueError("Data must contain 'high', 'low', and 'close' columns.")
 
-        tp = (data["high"] + data["low"] + data["close"]) / 3
-        ma = tp.rolling(window=window, min_periods=1).mean()
-        md = tp.rolling(window=window, min_periods=1).apply(lambda x: pd.Series(x).mad())
+        logging.info(f"CCI: Calculating with period {period}. In columns: {list(data.columns)}")
 
-        data[f"cci_{window}"] = (tp - ma) / (0.015 * md)
+        df = data.copy()  # work on a copy
+        tp = (df["high"] + df["low"] + df["close"]) / 3
+        ma = tp.rolling(window=period, min_periods=1).mean()
+        # The .mad() function is deprecated. Replace with a lambda that calculates mean absolute deviation.
+        md = tp.rolling(window=period, min_periods=1).apply(lambda x: np.mean(np.abs(x - np.mean(x))), raw=True)
 
-        return data
+        # Handle division by zero
+        cci_denominator = 0.015 * md
+        # Replace 0 with a small number to avoid division by zero errors
+        df[f"cci_{period}"] = (tp - ma) / cci_denominator.replace(0, 1e-9)
+
+        logging.info(f"CCI: Calculation complete. Out columns: {list(df.columns)}")
+        return df

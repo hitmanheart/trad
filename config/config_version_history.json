@@ -1,62 +1,6 @@
 [
   {
-    "timestamp": "2025-08-29T18:50:56.772223",
-    "version": "1.0.0",
-    "config_summary": {
-      "log_level": "INFO",
-      "default_strategy": "trader_opportunistic"
-    }
-  },
-  {
-    "timestamp": "2025-08-29T18:53:58.591767",
-    "version": "1.0.0",
-    "config_summary": {
-      "log_level": "INFO",
-      "default_strategy": "trader_opportunistic"
-    }
-  },
-  {
-    "timestamp": "2025-08-29T18:58:21.598147",
-    "version": "1.0.0",
-    "config_summary": {
-      "log_level": "INFO",
-      "default_strategy": "trader_opportunistic"
-    }
-  },
-  {
-    "timestamp": "2025-08-29T18:59:20.022052",
-    "version": "1.0.0",
-    "config_summary": {
-      "log_level": "INFO",
-      "default_strategy": "trader_opportunistic"
-    }
-  },
-  {
-    "timestamp": "2025-08-29T18:59:56.919530",
-    "version": "1.0.0",
-    "config_summary": {
-      "log_level": "INFO",
-      "default_strategy": "trader_opportunistic"
-    }
-  },
-  {
-    "timestamp": "2025-08-29T19:40:35.106314",
-    "version": "1.0.0",
-    "config_summary": {
-      "log_level": "INFO",
-      "default_strategy": "trader_opportunistic"
-    }
-  },
-  {
-    "timestamp": "2025-08-29T19:42:57.813495",
-    "version": "1.0.0",
-    "config_summary": {
-      "log_level": "INFO",
-      "default_strategy": "trader_opportunistic"
-    }
-  },
-  {
-    "timestamp": "2025-08-29T19:44:09.032507",
+    "timestamp": "2025-08-29T21:04:12.131322",
     "version": "1.0.0",
     "config_summary": {
       "log_level": "INFO",
@@ -64,7 +8,7 @@
     }
   },
   {
-    "timestamp": "2025-08-29T19:52:10.196252",
+    "timestamp": "2025-08-29T21:04:50.580613",
     "version": "1.0.0",
     "config_summary": {
       "log_level": "INFO",
@@ -72,7 +16,63 @@
     }
   },
   {
-    "timestamp": "2025-08-29T19:53:14.939582",
+    "timestamp": "2025-08-29T21:06:26.920332",
+    "version": "1.0.0",
+    "config_summary": {
+      "log_level": "INFO",
+      "default_strategy": "opportunistic_trader"
+    }
+  },
+  {
+    "timestamp": "2025-08-29T21:08:50.062772",
+    "version": "1.0.0",
+    "config_summary": {
+      "log_level": "INFO",
+      "default_strategy": "opportunistic_trader"
+    }
+  },
+  {
+    "timestamp": "2025-08-29T21:10:03.750914",
+    "version": "1.0.0",
+    "config_summary": {
+      "log_level": "INFO",
+      "default_strategy": "opportunistic_trader"
+    }
+  },
+  {
+    "timestamp": "2025-08-29T21:26:12.651426",
+    "version": "1.0.0",
+    "config_summary": {
+      "log_level": "INFO",
+      "default_strategy": "opportunistic_trader"
+    }
+  },
+  {
+    "timestamp": "2025-08-29T21:30:01.152690",
+    "version": "1.0.0",
+    "config_summary": {
+      "log_level": "INFO",
+      "default_strategy": "opportunistic_trader"
+    }
+  },
+  {
+    "timestamp": "2025-08-29T21:30:05.199271",
+    "version": "1.0.0",
+    "config_summary": {
+      "log_level": "INFO",
+      "default_strategy": "opportunistic_trader"
+    }
+  },
+  {
+    "timestamp": "2025-08-29T21:30:07.811773",
+    "version": "1.0.0",
+    "config_summary": {
+      "log_level": "INFO",
+      "default_strategy": "opportunistic_trader"
+    }
+  },
+  {
+    "timestamp": "2025-08-29T21:30:07.832977",
     "version": "1.0.0",
     "config_summary": {
       "log_level": "INFO",

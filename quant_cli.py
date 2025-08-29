@@ -62,7 +62,7 @@ def load_service_config():
 class QuantSystem:
     """量化分析决策系统主类"""
 
-    def __init__(self, session: TradingSession = None, execution_context: dict = None):
+    def __init__(self, session: TradingSession | None = None, execution_context: dict | None = None):
         self.session = session
         self.execution_context = execution_context or {}
         self.backtest_engine = None
@@ -91,6 +91,7 @@ class QuantSystem:
         from core.backtest_training_control_center import BacktestTrainingControlCenter
 
         # 延迟导入：板块轮动分析器与训练管理器
+        from data.stock_pool_manager import StockPoolManager
         from strategies.sector_rotation_analyzer import SectorRotationAnalyzer
         from strategies.training_manager import TrainingManager
 
@@ -156,7 +157,10 @@ class QuantSystem:
 
         # 初始化训练管理器（注意：其依赖 gymnasium，若缺失将于实际使用时报错）
         self.training_manager = TrainingManager()
-        self.training_manager.setup(self.data_manager.data_loader, self.data_manager.data_loader.stock_pool_manager)
+        # 创建StockPoolManager实例并设置DataLoader
+        stock_pool_manager = StockPoolManager(self.config_manager)
+        stock_pool_manager.set_data_loader(self.data_manager.data_loader)
+        self.training_manager.setup(self.data_manager.data_loader, stock_pool_manager)
         logger.info("训练管理器初始化完成")
 
         # 初始化回测训练管控中心
@@ -199,9 +203,14 @@ class QuantSystem:
 
         # 初始化策略评估器 (SSOT Evaluator)
         from core.evaluation.ssot_evaluator import SSOTEvaluator
+        from strategies.evolutionary_optimizer import RewardMechanism
 
+        # 创建奖励机制实例
+        reward_mechanism = RewardMechanism()
         self.strategy_evaluator = SSOTEvaluator(
-            feedback_analyzer=self.feedback_analyzer, performance_analyzer=self.performance_analyzer
+            reward_mechanism=reward_mechanism,
+            feedback_analyzer=self.feedback_analyzer,
+            performance_analyzer=self.performance_analyzer,
         )
         logger.info("策略评估器(SSOT)初始化完成")
 
@@ -224,14 +233,7 @@ class QuantSystem:
         logger.info("动态参数调整器初始化完成")
 
         # 初始化AI进化框架
-        from strategies.evolutionary_optimizer import AIEvolutionaryFramework
-
-        self.evolutionary_framework = AIEvolutionaryFramework(
-            strategy_classes={},  # 暂时为空，后续动态填充
-            data_provider=self.data_manager,
-            backtest_engine=self.backtest_engine,
-        )
-        logger.info("AI进化框架初始化完成")
+        from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
 
         # 初始化超参数优化器
         from strategies.hyperparameter_optimizer import HyperparameterOptimizer
@@ -240,6 +242,23 @@ class QuantSystem:
             backtest_engine=self.backtest_engine, evaluator=self.strategy_evaluator
         )
         logger.info("超参数优化器初始化完成")
+
+        # 初始化进化优化器
+        from strategies.evolutionary_optimizer import ParameterOptimizer as EvolutionaryOptimizer
+
+        self.evolutionary_optimizer = EvolutionaryOptimizer(
+            env_creator=lambda: None,  # 需要提供正确的环境创建函数
+            strategy_creator=lambda params: None,  # 需要提供正确的策略创建函数
+            param_space={},  # 需要提供正确的参数空间
+        )
+
+        self.evolutionary_framework = AIEvolutionaryFramework(
+            backtest_engine=self.backtest_engine,
+            evaluator=self.strategy_evaluator,
+            hyperparameter_optimizer=self.hyperparameter_optimizer,
+            evolutionary_optimizer=self.evolutionary_optimizer,
+        )
+        logger.info("AI进化框架初始化完成")
 
         self.strategy_selector = StrategySelector(
             evaluator=self.strategy_evaluator,
@@ -250,6 +269,34 @@ class QuantSystem:
 
         end_time = time.time()
         logger.info(f"所有组件初始化完成，耗时: {end_time - start_time:.2f}秒")
+
+    def initialize_strategy_manager(self, config):
+        """
+        根据配置初始化策略管理器
+
+        :param config: 策略配置
+        :return: 初始化成功的StrategyManager实例，失败返回None
+        """
+        try:
+            from core.utils.strategy_config_manager import StrategyConfigManager
+            from strategies.strategy_manager import StrategyManager
+
+            # 使用传入的配置创建策略管理器
+            strategy_config_manager = StrategyConfigManager()
+            strategy_config = strategy_config_manager.load_strategy_config()
+
+            # 如果传入的配置中有策略配置，则使用传入的配置
+            if "strategies" in config:
+                strategy_config["strategies"] = config["strategies"]
+
+            self.strategy_manager = StrategyManager(strategy_config)
+            logger.info("策略管理器初始化完成")
+            return self.strategy_manager
+
+        except Exception as e:
+            logger.error(f"策略管理器初始化失败: {e}")
+            self.strategy_manager = None
+            return None
 
     def run_evaluation_pipeline(self, config_name=None, start_date=None, end_date=None):
         """
@@ -268,10 +315,7 @@ class QuantSystem:
 
         try:
             # --- 通用设置：加载配置 ---
-            if config_name:
-                config = self.config_loader.load_config(config_name)
-            else:
-                config = self.config_loader.load_config()
+            config = self.config_loader.load_config(config_name) if config_name else self.config_loader.load_config()
 
             # 验证配置是否加载成功
             if config is None:
@@ -309,7 +353,7 @@ class QuantSystem:
                     logger.info(f"动态参数调整完成，应用新参数: {adjusted_params}")
                 elif strategies_config and isinstance(strategies_config, dict):
                     # 字典格式：兼容旧版
-                    strategy_name = list(strategies_config.keys())[0]
+                    strategy_name = next(iter(strategies_config.keys()))
                     if "parameters" not in config["strategies"][strategy_name]:
                         config["strategies"][strategy_name]["parameters"] = {}
                     config["strategies"][strategy_name]["parameters"].update(adjusted_params)

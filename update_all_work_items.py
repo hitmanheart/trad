@@ -21,8 +21,6 @@ def update_work_item_numbers():
         def replace_pattern(match):
             # 获取匹配的数字
             number = match.group(1)
-            # 获取上下文信息来判断这是哪个层级的编号
-            full_match = match.group(0)
             # 简单的上下文判断，通过查看前面的文本
             return f"{number}."
 

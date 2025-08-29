@@ -58,5 +58,28 @@ strategy_service_test_result.txt
 services_tests_results.txt
 validation_results.txt
 test_results.txt
+
+# Temporary debug and test files
+debug_*.txt
+debug_*.py
+debug_*.log
+temp_*.py
+temp_*.txt
+test_*.txt
+test_*.log
+quick_*.py
+quick_*.txt
+final_*.py
+final_*.txt
+step_*.py
+step_*.txt
+verify_*.py
+verify_*.txt
+diagnose_*.py
+diagnose_*.txt
+check_*.txt
+*.test_result.txt
+*.test_output.txt
+*.debug_output.txt
 # Large files that should not be tracked
 get-pip.py
