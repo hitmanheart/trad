@@ -8,8 +8,8 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from core.audit import audit_logger, generate_trace_id
-from core.events import MarketEvent, SignalEvent
 from core.data.structures import MarketData
+from core.events import MarketEvent, SignalEvent
 from core.governance.canary_policy import SharpeRatioPolicy
 from core.logging.log_config import get_logger
 from strategies.base_trader import BaseTrader

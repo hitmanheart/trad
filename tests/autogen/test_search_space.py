@@ -1,6 +1,7 @@
 import pytest
-from autogen.search_space import get_default_search_space, IndicatorSpace
+
 from autogen.generated_strategy import GeneratedStrategy
+from autogen.search_space import IndicatorSpace, get_default_search_space
 
 
 def test_search_space_loads_correctly():
@@ -26,7 +27,7 @@ def test_indicator_creation_from_search_space(indicator_space: IndicatorSpace):
                     "name": indicator_space.name,
                     "indicator_class": indicator_space.indicator_class,
                     # 使用参数范围的第一个值作为测试值
-                    **{p.name: p.range[0] for p in indicator_space.parameters}
+                    **{p.name: p.range[0] for p in indicator_space.parameters},
                 }
             ],
             "buy_logic": {},
@@ -63,7 +64,7 @@ def test_stop_loss_rule_creation(stop_loss_space: IndicatorSpace):
                     "id": "test_sl_instance",
                     "name": stop_loss_space.name,
                     "indicator_class": stop_loss_space.indicator_class,
-                    **{p.name: p.range[0] for p in stop_loss_space.parameters}
+                    **{p.name: p.range[0] for p in stop_loss_space.parameters},
                 }
             ],
             "buy_logic": {},

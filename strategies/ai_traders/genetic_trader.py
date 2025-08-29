@@ -85,7 +85,7 @@ def crossover(parent1: GeneticTrader, parent2: GeneticTrader):
         if layer_gene1.ndim > 1:
             crossover_point = random.randint(1, layer_gene1.shape[1] - 1)
             child_layer_gene = np.hstack((layer_gene1[:, :crossover_point], layer_gene2[:, crossover_point:]))
-        else: # 偏置项
+        else:  # 偏置项
             crossover_point = random.randint(1, len(layer_gene1) - 1)
             child_layer_gene = np.concatenate((layer_gene1[:crossover_point], layer_gene2[crossover_point:]))
 

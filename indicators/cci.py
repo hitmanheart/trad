@@ -1,5 +1,7 @@
 import pandas as pd
+
 from .base import BaseIndicator
+
 
 class CCI(BaseIndicator):
     def calculate(self, data: pd.DataFrame, window: int = 14) -> pd.DataFrame:
@@ -13,13 +15,13 @@ class CCI(BaseIndicator):
         Returns:
             pd.DataFrame: DataFrame with CCI column added.
         """
-        if not all(col in data.columns for col in ['high', 'low', 'close']):
+        if not all(col in data.columns for col in ["high", "low", "close"]):
             raise ValueError("Data must contain 'high', 'low', and 'close' columns.")
 
-        tp = (data['high'] + data['low'] + data['close']) / 3
+        tp = (data["high"] + data["low"] + data["close"]) / 3
         ma = tp.rolling(window=window, min_periods=1).mean()
         md = tp.rolling(window=window, min_periods=1).apply(lambda x: pd.Series(x).mad())
 
-        data[f'cci_{window}'] = (tp - ma) / (0.015 * md)
+        data[f"cci_{window}"] = (tp - ma) / (0.015 * md)
 
         return data

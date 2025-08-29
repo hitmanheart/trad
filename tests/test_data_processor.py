@@ -43,9 +43,7 @@ def test_calculate_atr(sample_stock_data):
     mock_config = {
         "enabled": True,
         "indicators_dir": "g:/gp/trad/indicators",
-        "frequencies": {
-            "daily": [{"name": "atr", "params": {"period": 14}}]
-        }
+        "frequencies": {"daily": [{"name": "atr", "params": {"period": 14}}]},
     }
     mock_cm = MockConfigManager({})
     processor = DataProcessor(config_manager=mock_cm, indicator_config=mock_config)
@@ -62,9 +60,7 @@ def test_calculate_kdj(sample_stock_data):
     mock_config = {
         "enabled": True,
         "indicators_dir": "g:/gp/trad/indicators",
-        "frequencies": {
-            "daily": [{"name": "kdj", "params": {"n": 9, "m1": 3, "m2": 3}}]
-        }
+        "frequencies": {"daily": [{"name": "kdj", "params": {"n": 9, "m1": 3, "m2": 3}}]},
     }
     mock_cm = MockConfigManager({})
     processor = DataProcessor(config_manager=mock_cm, indicator_config=mock_config)
@@ -80,9 +76,7 @@ def test_calculate_roc(sample_stock_data):
     mock_config = {
         "enabled": True,
         "indicators_dir": "g:/gp/trad/indicators",
-        "frequencies": {
-            "daily": [{"name": "roc", "params": {"period": 12}}]
-        }
+        "frequencies": {"daily": [{"name": "roc", "params": {"period": 12}}]},
     }
     mock_cm = MockConfigManager({})
     processor = DataProcessor(config_manager=mock_cm, indicator_config=mock_config)
@@ -96,9 +90,7 @@ def test_calculate_cci(sample_stock_data):
     mock_config = {
         "enabled": True,
         "indicators_dir": "g:/gp/trad/indicators",
-        "frequencies": {
-            "daily": [{"name": "cci", "params": {"period": 14}}]
-        }
+        "frequencies": {"daily": [{"name": "cci", "params": {"period": 14}}]},
     }
     mock_cm = MockConfigManager({})
     processor = DataProcessor(config_manager=mock_cm, indicator_config=mock_config)

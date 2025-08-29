@@ -1,8 +1,11 @@
 import importlib
 import inspect
 import os
+
 import pandas as pd
+
 from .base import BaseIndicator
+
 
 class IndicatorManager:
     def __init__(self, indicators_dir: str = "indicators"):
@@ -12,7 +15,12 @@ class IndicatorManager:
     def _load_indicators(self):
         indicators = {}
         for filename in os.listdir(self.indicators_dir):
-            if filename.endswith(".py") and not filename.startswith("__") and filename != "base.py" and filename != "manager.py":
+            if (
+                filename.endswith(".py")
+                and not filename.startswith("__")
+                and filename != "base.py"
+                and filename != "manager.py"
+            ):
                 module_name = f"{self.indicators_dir}.{filename[:-3]}"
                 try:
                     module = importlib.import_module(module_name)

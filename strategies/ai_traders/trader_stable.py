@@ -1,4 +1,5 @@
 import os
+
 from typing import ClassVar, Dict, List, Optional
 
 import gymnasium as gym
@@ -697,6 +698,7 @@ class StableTrader(BaseEnvTrader):
 if __name__ == "__main__":
     # 配置日志
     from core.logging.log_config import log_config
+
     log_config.setup_logging()
 
     # 创建 StableTrader 实例

@@ -67,14 +67,18 @@ class TrainingManager:
         # 加载训练状态
         self.load_training_status()
 
-    def setup(self, data_loader: Optional[DataLoader] = None, stock_pool_manager: Optional[StockPoolManager] = None) -> TrainingManager:
+    def setup(
+        self, data_loader: Optional[DataLoader] = None, stock_pool_manager: Optional[StockPoolManager] = None
+    ) -> TrainingManager:
         """
         设置训练管理器
         :param data_loader: 数据加载器
         :param stock_pool_manager: 股票池管理器
         """
         self.data_loader = data_loader if data_loader else DataLoader()
-        self.stock_pool_manager = stock_pool_manager if stock_pool_manager else StockPoolManager(ConfigManager.get_instance())
+        self.stock_pool_manager = (
+            stock_pool_manager if stock_pool_manager else StockPoolManager(ConfigManager.get_instance())
+        )
         # 为StockPoolManager设置DataLoader实例
         self.stock_pool_manager.set_data_loader(self.data_loader)
         self.market_judge = MarketEnvJudge()  # 替换
@@ -603,9 +607,6 @@ class TrainingManager:
         logger.info("完整训练流程完成")
 
         return {"status": "success", "message": "完整训练流程完成"}
-
-
-
 
 
 # 示例用法

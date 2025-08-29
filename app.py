@@ -7,7 +7,8 @@ AI智能炒股系统 - 统一入口点
 import argparse
 import os
 import sys
-from core.logging.log_config import get_logger  # noqa: E402
+
+from core.logging.log_config import get_logger
 from core.utils.random_utils import set_global_seed
 
 # 添加项目根目录到Python路径
@@ -41,10 +42,10 @@ def start_web_interface():
 
         # 启动增量更新服务
         from config.config_manager import ConfigManager
+        from core.data.data_update_service import DataUpdateService
         from core.system_status import SystemStatus
         from data.data_cache import DataCache
         from data.loader.data_source_manager import DataSourceManager
-        from core.data.data_update_service import DataUpdateService
 
         config_manager = ConfigManager()
         config = config_manager.get_config()

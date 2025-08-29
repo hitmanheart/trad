@@ -123,7 +123,9 @@ class AutogenService:
                     trader_type, market_env_history, crossover_rate, current_mutation_rate
                 )
                 all_evaluated_populations[trader_type] = evaluated_population
-                fitnesses = [eval_result[1]["trader_fitness"][trader_type.value] for eval_result in evaluated_population]
+                fitnesses = [
+                    eval_result[1]["trader_fitness"][trader_type.value] for eval_result in evaluated_population
+                ]
                 all_fitnesses_for_monitor[trader_type.value] = fitnesses
 
             self.monitor.observe(gen, self.populations, all_fitnesses_for_monitor)
@@ -227,37 +229,37 @@ class AutogenService:
                 child2_params = copy.deepcopy(p2_params)
 
                 # 1. 对 'indicators' 进行交叉
-                p1_indicators = p1_params.get('indicators', [])
-                p2_indicators = p2_params.get('indicators', [])
+                p1_indicators = p1_params.get("indicators", [])
+                p2_indicators = p2_params.get("indicators", [])
                 min_len_ind = min(len(p1_indicators), len(p2_indicators))
                 if min_len_ind >= 2:
                     cross_point = np.random.randint(1, min_len_ind)
                     c1_ind = p1_indicators[:cross_point] + p2_indicators[cross_point:]
                     c2_ind = p2_indicators[:cross_point] + p1_indicators[cross_point:]
-                    child1_params['indicators'] = c1_ind if c1_ind else p1_indicators
-                    child2_params['indicators'] = c2_ind if c2_ind else p2_indicators
+                    child1_params["indicators"] = c1_ind if c1_ind else p1_indicators
+                    child2_params["indicators"] = c2_ind if c2_ind else p2_indicators
 
                 # 2. 对 'buy_logic' 的条件进行交叉
-                p1_buy_cond = p1_params.get('buy_logic', {}).get('conditions', [])
-                p2_buy_cond = p2_params.get('buy_logic', {}).get('conditions', [])
+                p1_buy_cond = p1_params.get("buy_logic", {}).get("conditions", [])
+                p2_buy_cond = p2_params.get("buy_logic", {}).get("conditions", [])
                 min_len_buy = min(len(p1_buy_cond), len(p2_buy_cond))
                 if min_len_buy >= 2:
                     cross_point = np.random.randint(1, min_len_buy)
                     c1_buy = p1_buy_cond[:cross_point] + p2_buy_cond[cross_point:]
                     c2_buy = p2_buy_cond[:cross_point] + p1_buy_cond[cross_point:]
-                    child1_params.setdefault('buy_logic', {})['conditions'] = c1_buy if c1_buy else p1_buy_cond
-                    child2_params.setdefault('buy_logic', {})['conditions'] = c2_buy if c2_buy else p2_buy_cond
+                    child1_params.setdefault("buy_logic", {})["conditions"] = c1_buy if c1_buy else p1_buy_cond
+                    child2_params.setdefault("buy_logic", {})["conditions"] = c2_buy if c2_buy else p2_buy_cond
 
                 # 3. 对 'sell_logic' 的条件进行交叉
-                p1_sell_cond = p1_params.get('sell_logic', {}).get('conditions', [])
-                p2_sell_cond = p2_params.get('sell_logic', {}).get('conditions', [])
+                p1_sell_cond = p1_params.get("sell_logic", {}).get("conditions", [])
+                p2_sell_cond = p2_params.get("sell_logic", {}).get("conditions", [])
                 min_len_sell = min(len(p1_sell_cond), len(p2_sell_cond))
                 if min_len_sell >= 2:
                     cross_point = np.random.randint(1, min_len_sell)
                     c1_sell = p1_sell_cond[:cross_point] + p2_sell_cond[cross_point:]
                     c2_sell = p2_sell_cond[:cross_point] + p1_sell_cond[cross_point:]
-                    child1_params.setdefault('sell_logic', {})['conditions'] = c1_sell if c1_sell else p1_sell_cond
-                    child2_params.setdefault('sell_logic', {})['conditions'] = c2_sell if c2_sell else p2_sell_cond
+                    child1_params.setdefault("sell_logic", {})["conditions"] = c1_sell if c1_sell else p1_sell_cond
+                    child2_params.setdefault("sell_logic", {})["conditions"] = c2_sell if c2_sell else p2_sell_cond
 
                 child1 = parent1.clone()
                 child1.set_params(child1_params)
@@ -304,7 +306,7 @@ class AutogenService:
             sharpe = best_one_eval["general_performance"]["sharpe_ratio"]
             total_return = best_one_eval["general_performance"]["total_return"]
 
-            strategy_name = getattr(best_one_config, 'name', '未命名策略')
+            strategy_name = getattr(best_one_config, "name", "未命名策略")
 
             print(
                 f"  - 部落 [{trader_type.name}]: {strategy_name} | "
@@ -320,7 +322,7 @@ class AutogenService:
             return
 
         best_one_strategy_object = self.best_strategies[trader_type][0][0]
-        strategy_name = getattr(best_one_strategy_object, 'name', '未命名策略')
+        strategy_name = getattr(best_one_strategy_object, "name", "未命名策略")
         print(f"\n正在将部落 [{trader_type.name}] 的最佳策略 {strategy_name} 注册为环境 '{environment}' 的挑战者...")
 
         try:

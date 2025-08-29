@@ -1,13 +1,5 @@
 [
   {
-    "timestamp": "2025-08-29T18:50:14.545582",
-    "version": "1.0.0",
-    "config_summary": {
-      "log_level": "INFO",
-      "default_strategy": "trader_opportunistic"
-    }
-  },
-  {
     "timestamp": "2025-08-29T18:50:56.772223",
     "version": "1.0.0",
     "config_summary": {
@@ -73,6 +65,14 @@
   },
   {
     "timestamp": "2025-08-29T19:52:10.196252",
+    "version": "1.0.0",
+    "config_summary": {
+      "log_level": "INFO",
+      "default_strategy": "opportunistic_trader"
+    }
+  },
+  {
+    "timestamp": "2025-08-29T19:53:14.939582",
     "version": "1.0.0",
     "config_summary": {
       "log_level": "INFO",

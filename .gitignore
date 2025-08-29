@@ -58,3 +58,5 @@ strategy_service_test_result.txt
 services_tests_results.txt
 validation_results.txt
 test_results.txt
+# Large files that should not be tracked
+get-pip.py

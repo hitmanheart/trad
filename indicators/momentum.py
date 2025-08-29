@@ -1,5 +1,7 @@
 import pandas as pd
+
 from .base import BaseIndicator
+
 
 class Momentum(BaseIndicator):
     def calculate(self, data: pd.DataFrame, period: int = 10) -> pd.DataFrame:
@@ -13,9 +15,9 @@ class Momentum(BaseIndicator):
         Returns:
             pd.DataFrame: DataFrame with Momentum column added.
         """
-        if 'close' not in data.columns:
+        if "close" not in data.columns:
             raise ValueError("Data must contain 'close' column.")
 
-        data[f'momentum_{period}'] = data['close'] - data['close'].shift(period)
+        data[f"momentum_{period}"] = data["close"] - data["close"].shift(period)
 
         return data

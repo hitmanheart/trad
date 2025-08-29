@@ -66,7 +66,7 @@ class TrendTrader(BaseEnvTrader):
     def __init__(self, config: Dict[str, Any]):
         """
         初始化趋势交易员。
-        
+
         Args:
             config (Dict[str, Any]): 交易员配置字典，包含trader_id、version等参数
         """
@@ -78,12 +78,12 @@ class TrendTrader(BaseEnvTrader):
     def prepare_data(self, stock_code: str, start_date: str, end_date: str) -> pd.DataFrame:
         """
         准备训练数据，包括获取股票数据和计算技术指标。
-        
+
         Args:
             stock_code (str): 股票代码
             start_date (str): 开始日期
             end_date (str): 结束日期
-            
+
         Returns:
             pd.DataFrame: 处理后的数据
         """
@@ -91,6 +91,7 @@ class TrendTrader(BaseEnvTrader):
 
         # 从数据加载器获取数据
         from common.data_loader import DataLoader
+
         data_loader = DataLoader()
         df = data_loader.get_stock_data(stock_code, start_date, end_date, "qfq")
 
@@ -100,6 +101,7 @@ class TrendTrader(BaseEnvTrader):
 
         # 计算技术指标
         import talib as ta
+
         df["ma5"] = ta.SMA(df["close"], timeperiod=5)
         df["ma10"] = ta.SMA(df["close"], timeperiod=10)
         df["ma20"] = ta.SMA(df["close"], timeperiod=20)
@@ -116,11 +118,11 @@ class TrendTrader(BaseEnvTrader):
     def create_environment(self, data: pd.DataFrame, **kwargs) -> TrendTradingEnv:
         """
         根据准备好的数据创建交易环境。
-        
+
         Args:
             data (pd.DataFrame): 准备好的数据
             **kwargs: 其他参数
-            
+
         Returns:
             TrendTradingEnv: 交易环境实例
         """
@@ -137,11 +139,11 @@ class TrendTrader(BaseEnvTrader):
     def train_model(self, data: pd.DataFrame, **kwargs) -> Any:
         """
         训练交易模型。
-        
+
         Args:
             data (pd.DataFrame): 训练数据
             **kwargs: 其他参数
-            
+
         Returns:
             Any: 训练好的模型
         """

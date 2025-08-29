@@ -40,10 +40,10 @@ class OpportunisticTrader(BaseEnvTrader):
     def prepare_data(self, **kwargs) -> pd.DataFrame:
         """
         准备训练数据，支持多种股票的数据获取。
-        
+
         Args:
             **kwargs: 包含股票代码、开始日期、结束日期等参数
-            
+
         Returns:
             pd.DataFrame: 合并后的多股票数据
         """
@@ -58,6 +58,7 @@ class OpportunisticTrader(BaseEnvTrader):
 
         # 从数据加载器获取数据
         from common.data_loader import DataLoader
+
         data_loader = DataLoader()
         df = data_loader.get_stock_data(stock_code, start_date, end_date, "qfq")
 
@@ -66,13 +67,15 @@ class OpportunisticTrader(BaseEnvTrader):
             raise ValueError(f"无法获取股票数据: {stock_code}")
 
         # 重命名列以包含股票代码
-        df = df.rename(columns={
-            "open": f"{stock_code}_open",
-            "high": f"{stock_code}_high",
-            "low": f"{stock_code}_low",
-            "close": f"{stock_code}_close",
-            "volume": f"{stock_code}_volume"
-        })
+        df = df.rename(
+            columns={
+                "open": f"{stock_code}_open",
+                "high": f"{stock_code}_high",
+                "low": f"{stock_code}_low",
+                "close": f"{stock_code}_close",
+                "volume": f"{stock_code}_volume",
+            }
+        )
 
         self.data = df
         logger.info(f"数据准备完成，共 {len(self.data)} 条记录")
@@ -119,7 +122,7 @@ class OpportunisticTrader(BaseEnvTrader):
         Args:
             data (pd.DataFrame): 训练数据
             **kwargs: 其他参数
-            
+
         Returns:
             Any: 训练好的模型
         """

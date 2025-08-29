@@ -7,6 +7,7 @@ import unittest
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
 
 import pandas as pd
+
 from backtest.engine.backtest_engine import BacktestEngine
 from config.config_manager import ConfigManager
 from core.data.structures import MarketData

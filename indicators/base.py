@@ -1,5 +1,7 @@
 from abc import ABC, abstractmethod
+
 import pandas as pd
+
 
 class BaseIndicator(ABC):
     """
@@ -14,4 +16,3 @@ class BaseIndicator(ABC):
         :param data: 包含市场数据的Pandas DataFrame，至少应包含 'open', 'high', 'low', 'close', 'volume'。
         :return: 带有新指标列的DataFrame。
         """
-        pass

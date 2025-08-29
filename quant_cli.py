@@ -2,9 +2,11 @@ import argparse
 import os
 import sys
 import time
+
 from datetime import datetime, timedelta
 
 import pandas as pd
+
 from config.config_manager import get_config, get_database_config
 from core.data.structures import MarketData
 from core.logging.log_config import get_logger
@@ -398,7 +400,9 @@ class QuantSystem:
                     self.session.add_log(f"{log_prefix}: Stage 2 failed. No active strategy found. Pipeline stopped.")
                 return None
 
-            results_stage2 = self.backtest_engine.run_rolling_backtest(strategy=active_strategy, market_data=market_data)
+            results_stage2 = self.backtest_engine.run_rolling_backtest(
+                strategy=active_strategy, market_data=market_data
+            )
 
             # 评估标准：滚动回测的一致性评分（假设存在）需高于阈值
             # 注意：'consistency_score' 是一个示例字段，需要根据滚动回测的实际输出来确定

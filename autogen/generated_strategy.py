@@ -54,13 +54,11 @@ class GeneratedStrategy(BaseTrader):
             return None
 
         # 从配置中提取参数, 排除非参数键
-        indicator_params = {
-            k: v for k, v in config.items() if k not in ["id", "name", "indicator_class"]
-        }
+        indicator_params = {k: v for k, v in config.items() if k not in ["id", "name", "indicator_class"]}
 
         try:
             # 动态导入模块和类
-            module_path, class_name = class_path.rsplit('.', 1)
+            module_path, class_name = class_path.rsplit(".", 1)
             module = importlib.import_module(module_path)
             indicator_class = getattr(module, class_name)
         except (ImportError, AttributeError, ValueError) as e:

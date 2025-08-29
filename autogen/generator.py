@@ -115,11 +115,11 @@ class StrategyGenerator:
         mutated_strategy = strategy.clone()
         params = mutated_strategy.get_params()
 
-        mutation_type = random.choice(['indicator', 'logic'])
+        mutation_type = random.choice(["indicator", "logic"])
 
-        if mutation_type == 'indicator' and params.get("indicators"):
+        if mutation_type == "indicator" and params.get("indicators"):
             indicator_to_mutate = random.choice(params["indicators"])
-            indicator_name = indicator_to_mutate.get('name')
+            indicator_name = indicator_to_mutate.get("name")
 
             if indicator_name and indicator_name in self.search_space["indicators"]:
                 indicator_space = self.search_space["indicators"][indicator_name]
@@ -132,17 +132,17 @@ class StrategyGenerator:
                     new_value = random.choice(indicator_space[param_to_mutate])
                     indicator_to_mutate[param_to_mutate] = new_value
 
-        elif mutation_type == 'logic':
-            logic_to_mutate = random.choice(['buy_logic', 'sell_logic'])
+        elif mutation_type == "logic":
+            logic_to_mutate = random.choice(["buy_logic", "sell_logic"])
 
-            if params.get(logic_to_mutate) and params[logic_to_mutate].get('conditions'):
-                conditions = params[logic_to_mutate]['conditions']
+            if params.get(logic_to_mutate) and params[logic_to_mutate].get("conditions"):
+                conditions = params[logic_to_mutate]["conditions"]
                 if not conditions:
-                    return mutated_strategy # No conditions to mutate
+                    return mutated_strategy  # No conditions to mutate
 
                 condition_index = random.randrange(len(conditions))
 
-                search_space_key = "buy_conditions" if logic_to_mutate == 'buy_logic' else "sell_conditions"
+                search_space_key = "buy_conditions" if logic_to_mutate == "buy_logic" else "sell_conditions"
                 conditions_space = self.search_space.get(search_space_key)
                 if not conditions_space:
                     return mutated_strategy
@@ -151,9 +151,9 @@ class StrategyGenerator:
 
                 indicator_map = {}
                 for ind_cfg in params.get("indicators", []):
-                    if ind_cfg['name'] not in indicator_map:
-                        indicator_map[ind_cfg['name']] = []
-                    indicator_map[ind_cfg['name']].append(ind_cfg['id'])
+                    if ind_cfg["name"] not in indicator_map:
+                        indicator_map[ind_cfg["name"]] = []
+                    indicator_map[ind_cfg["name"]].append(ind_cfg["id"])
 
                 resolved_cond = self._resolve_conditions([new_condition_template], indicator_map)
                 if resolved_cond:

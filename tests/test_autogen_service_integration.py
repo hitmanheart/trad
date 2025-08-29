@@ -21,17 +21,14 @@ class TestAutogenServiceIntegration(unittest.TestCase):
 
         # 设置 StrategyGenerator 的模拟
         self.mock_search_space = {
-            "indicators": {
-                "SMA": {"period": [10, 20, 30]},
-                "RSI": {"period": [14, 28]}
-            },
+            "indicators": {"SMA": {"period": [10, 20, 30]}, "RSI": {"period": [14, 28]}},
             "buy_conditions": [
                 ("SMA", ">", "RSI"),
             ],
             "sell_conditions": [
                 ("SMA", "<", "RSI"),
             ],
-            "symbols": ["AAPL"]
+            "symbols": ["AAPL"],
         }
         self.mock_generator = StrategyGenerator(self.mock_search_space)
 
@@ -69,6 +66,7 @@ class TestAutogenServiceIntegration(unittest.TestCase):
 
     def _setup_mock_evaluations(self):
         """辅助函数：设置模拟评估器的返回值。"""
+
         def mock_evaluate(strategy_config, *args, **kwargs):
             # 模拟评估结果，让适应度与某个参数值相关
             params = strategy_config.get_params()
@@ -82,13 +80,14 @@ class TestAutogenServiceIntegration(unittest.TestCase):
                     TraderType.TREND.value: fitness,
                     TraderType.OPPORTUNISTIC.value: 1.0 - fitness,
                     TraderType.CONSERVATIVE.value: 0.5,
-                    TraderType.EXPLORER.value: np.random.rand(), # Add explorer fitness
+                    TraderType.EXPLORER.value: np.random.rand(),  # Add explorer fitness
                 },
                 "general_performance": {
                     "sharpe_ratio": fitness * 1.5,
                     "total_return": fitness * 0.1,
                 },
             }
+
         self.mock_strategy_evaluator.evaluate.side_effect = mock_evaluate
 
     def _setup_mock_market_data(self):
@@ -96,7 +95,7 @@ class TestAutogenServiceIntegration(unittest.TestCase):
         self.mock_market_data_provider.get_market_env_history.return_value = {"env": "stable"}
         self.mock_market_data_provider.get_all_data.return_value = {"prices": [100, 101, 102]}
 
-    @patch('autogen.generator.StrategyGenerator.generate')
+    @patch("autogen.generator.StrategyGenerator.generate")
     def test_run_evolution_end_to_end(self, mock_generate):
         """测试 run_evolution 的端到端流程。"""
         # 1. 准备模拟数据和行为
@@ -105,32 +104,21 @@ class TestAutogenServiceIntegration(unittest.TestCase):
 
         # 模拟策略生成
         def mock_generate_side_effect(strategy_id):
-            indicators_config = [{
-                "name": "SMA",
-                "id": "sma_0",
-                "period": int(np.random.choice([10, 20, 30]))
-            }, {
-                "name": "RSI",
-                "id": "rsi_0",
-                "period": int(np.random.choice([14, 28]))
-            }]
+            indicators_config = [
+                {"name": "SMA", "id": "sma_0", "period": int(np.random.choice([10, 20, 30]))},
+                {"name": "RSI", "id": "rsi_0", "period": int(np.random.choice([14, 28]))},
+            ]
             params = {
                 "indicators": indicators_config,
-                "buy_logic": {
-                    "operator": "AND",
-                    "conditions": [("sma_0", ">", "rsi_0"), ("rsi_0", "<", 30)]
-                },
-                "sell_logic": {
-                    "operator": "AND",
-                    "conditions": [("sma_0", "<", "rsi_0"), ("rsi_0", ">", 70)]
-                }
+                "buy_logic": {"operator": "AND", "conditions": [("sma_0", ">", "rsi_0"), ("rsi_0", "<", 30)]},
+                "sell_logic": {"operator": "AND", "conditions": [("sma_0", "<", "rsi_0"), ("rsi_0", ">", 70)]},
             }
             return self._create_mock_strategy(strategy_id, params)
 
         mock_generate.side_effect = mock_generate_side_effect
 
         # 模拟监察官的行为
-        self.mock_monitor.diagnose.return_value = [] # 初始无诊断
+        self.mock_monitor.diagnose.return_value = []  # 初始无诊断
         self.mock_monitor.recommend_interventions.return_value = []
 
         # 2. 执行进化
@@ -143,7 +131,7 @@ class TestAutogenServiceIntegration(unittest.TestCase):
         # 3. 验证结果
         # 验证进化运行的基本调用
         self.assertTrue(self.mock_market_data_provider.get_market_env_history.called)
-        self.assertEqual(self.mock_strategy_evaluator.evaluate.call_count, 2 * 10 * 4) # 2代 * 10种群 * 4部落
+        self.assertEqual(self.mock_strategy_evaluator.evaluate.call_count, 2 * 10 * 4)  # 2代 * 10种群 * 4部落
 
         # 验证监察官被调用
         self.assertEqual(self.mock_monitor.observe.call_count, 2)
@@ -169,5 +157,5 @@ class TestAutogenServiceIntegration(unittest.TestCase):
         self.assertIsInstance(call_args[0][1], dict)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

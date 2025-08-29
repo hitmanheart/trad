@@ -1,9 +1,9 @@
 from datetime import datetime
 from typing import Any, Optional
 
-import numpy as np
 import pandas as pd
 
+from config.config_manager import ConfigManager
 from core.logging.log_config import get_logger
 from data.alerting_manager import AlertingManager
 from data.clean_transform import DataCleaner
@@ -11,7 +11,6 @@ from data.missing_value_handler import MissingValueHandler
 from data.outlier_detector import OutlierDetector
 from data.quality_report import DataQualityReport
 from indicators.manager import IndicatorManager
-from config.config_manager import ConfigManager
 
 # DataCache will be imported lazily in __new__
 
@@ -29,7 +28,12 @@ class DataProcessor:
             cls._lock = False
         return cls._instance
 
-    def __init__(self, data_cache: Optional[Any] = None, config_manager: Optional["ConfigManager"] = None, indicator_config: Optional[dict] = None):
+    def __init__(
+        self,
+        data_cache: Optional[Any] = None,
+        config_manager: Optional["ConfigManager"] = None,
+        indicator_config: Optional[dict] = None,
+    ):
         if hasattr(self, "_initialized") and self._initialized:
             return
 
@@ -67,7 +71,7 @@ class DataProcessor:
             self.indicator_config = indicator_config
             # Use injected config if available, otherwise get from main config
             if self.indicator_config is None:
-                self.indicator_config = unified_config.get("indicators", {})
+                self.indicator_config = unified_config.get("technical_indicators", {})
 
             if self.indicator_config:
                 indicators_dir = self.indicator_config.get("indicators_dir")

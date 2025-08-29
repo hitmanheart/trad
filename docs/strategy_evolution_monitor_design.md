@@ -95,9 +95,9 @@ class StrategyEvolutionMonitor:
         """
         # 1. 从 autogen_service 中提取所需数据
         #    - populations, best_strategies, etc.
-        
+
         # 2. 计算所有监控指标 (KPIs)
-        
+
         # 3. 存储KPIs到 self.history
         pass
 

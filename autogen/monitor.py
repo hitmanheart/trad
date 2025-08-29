@@ -13,7 +13,7 @@ class StrategyEvolutionMonitor:
     作为进化生态的独立监控与干预系统，解决早熟收敛、进化停滞和种群多样性丧失等问题。
     """
 
-    def __init__(self, config_path: str = 'config/monitor_config.json'):
+    def __init__(self, config_path: str = "config/monitor_config.json"):
         """
         初始化监察官。
 
@@ -32,9 +32,9 @@ class StrategyEvolutionMonitor:
             # 如果在项目根目录找不到，尝试在当前文件目录下寻找
             alt_path = Path(__file__).parent.parent / config_path
             if not alt_path.exists():
-                 raise FileNotFoundError(f"Monitor config file not found at: {config_path} or {alt_path}")
+                raise FileNotFoundError(f"Monitor config file not found at: {config_path} or {alt_path}")
             path = alt_path
-        with open(path, encoding='utf-8') as f:
+        with open(path, encoding="utf-8") as f:
             return json.load(f)
 
     def _calculate_diversity(self, strategies: List[Any]) -> float:
@@ -83,11 +83,11 @@ class StrategyEvolutionMonitor:
                 continue
 
             gen_data[trader_type] = {
-                'generation': generation,
-                'max_fitness': np.max(pop_fitnesses),
-                'avg_fitness': np.mean(pop_fitnesses),
-                'min_fitness': np.min(pop_fitnesses),
-                'diversity': self._calculate_diversity(pop)
+                "generation": generation,
+                "max_fitness": np.max(pop_fitnesses),
+                "avg_fitness": np.mean(pop_fitnesses),
+                "min_fitness": np.min(pop_fitnesses),
+                "diversity": self._calculate_diversity(pop),
             }
         self.history.append(gen_data)
 
@@ -108,23 +108,27 @@ class StrategyEvolutionMonitor:
             diagnoses[trader_type] = []
 
             # 1. 诊断早熟收敛 (Premature Convergence)
-            convergence_threshold = self.config.get('convergence_threshold', 0.9)
-            diversity_threshold = self.config.get('diversity_threshold', 0.1)
+            convergence_threshold = self.config.get("convergence_threshold", 0.9)
+            diversity_threshold = self.config.get("diversity_threshold", 0.1)
             # 当平均适应度非常接近最大适应度，且多样性很低时
-            if (data['avg_fitness'] / data['max_fitness']) > convergence_threshold and data['diversity'] < diversity_threshold:
-                diagnoses[trader_type].append('premature_convergence')
+            if (data["avg_fitness"] / data["max_fitness"]) > convergence_threshold and data[
+                "diversity"
+            ] < diversity_threshold:
+                diagnoses[trader_type].append("premature_convergence")
 
             # 2. 诊断停滞 (Stagnation)
-            stagnation_generations = self.config.get('stagnation_generations', 10)
+            stagnation_generations = self.config.get("stagnation_generations", 10)
             if len(self.history) >= stagnation_generations:
                 recent_max_fitnesses = [
-                    self.history[-i][trader_type]['max_fitness']
+                    self.history[-i][trader_type]["max_fitness"]
                     for i in range(1, stagnation_generations + 1)
                     if trader_type in self.history[-i]
                 ]
                 # 如果过去N代的最大适应度没有显著提升
-                if len(recent_max_fitnesses) == stagnation_generations and np.std(recent_max_fitnesses) < 1e-6: # 使用标准差判断是否变化
-                    diagnoses[trader_type].append('stagnation')
+                if (
+                    len(recent_max_fitnesses) == stagnation_generations and np.std(recent_max_fitnesses) < 1e-6
+                ):  # 使用标准差判断是否变化
+                    diagnoses[trader_type].append("stagnation")
 
         return diagnoses
 
@@ -142,21 +146,19 @@ class StrategyEvolutionMonitor:
         for trader_type, problems in diagnoses.items():
             recommendations[trader_type] = []
             for problem in problems:
-                if problem == 'premature_convergence' or problem == 'stagnation':
+                if problem == "premature_convergence" or problem == "stagnation":
                     # 建议增加变异率以跳出局部最优
-                    increase_mutation_config = self.config.get('interventions', {}).get('increase_mutation_rate', {})
+                    increase_mutation_config = self.config.get("interventions", {}).get("increase_mutation_rate", {})
                     if increase_mutation_config:
-                        recommendations[trader_type].append({
-                            'action': 'increase_mutation_rate',
-                            'params': increase_mutation_config
-                        })
+                        recommendations[trader_type].append(
+                            {"action": "increase_mutation_rate", "params": increase_mutation_config}
+                        )
 
                     # 如果停滞非常严重，可以考虑触发“大灾变”
-                    if problem == 'stagnation':
-                        cataclysm_config = self.config.get('interventions', {}).get('trigger_cataclysm', {})
+                    if problem == "stagnation":
+                        cataclysm_config = self.config.get("interventions", {}).get("trigger_cataclysm", {})
                         if cataclysm_config:
-                            recommendations[trader_type].append({
-                                'action': 'trigger_cataclysm',
-                                'params': cataclysm_config
-                            })
+                            recommendations[trader_type].append(
+                                {"action": "trigger_cataclysm", "params": cataclysm_config}
+                            )
         return recommendations

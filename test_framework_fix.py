@@ -5,6 +5,7 @@
 
 import logging
 import sys
+
 from unittest.mock import MagicMock
 
 sys.path.insert(0, "/app")
