@@ -1,19 +1,15 @@
 import json
-import warnings
 
 # 配置日志
 import logging
-import time
 
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 
-from scipy.stats import ttest_ind, wilcoxon
-
 from core.evaluation import SSOTEvaluator
-from strategies.evolutionary_optimizer import AIEvolutionaryFramework, RewardMechanism
+from strategies.evolutionary_optimizer import AIEvolutionaryFramework
 from strategies.market_env_judge import MarketEnvJudge
 
 logging.basicConfig(
@@ -22,12 +18,6 @@ logging.basicConfig(
     handlers=[logging.FileHandler("strategy_evaluation.log"), logging.StreamHandler()],
 )
 logger = logging.getLogger("StrategySelector")
-
-
-
-
-
-
 
 
 class StrategySelector:
@@ -102,10 +92,7 @@ class StrategySelector:
 
             # 获取最新性能指标
             latest_metrics = {}
-            if (
-                best_strategy in self.evaluator.metrics_history
-                and self.evaluator.metrics_history[best_strategy]
-            ):
+            if self.evaluator.metrics_history.get(best_strategy):
                 latest_metrics = self.evaluator.metrics_history[best_strategy][-1]
 
             # 获取策略参数

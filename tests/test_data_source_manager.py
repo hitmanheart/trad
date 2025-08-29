@@ -14,9 +14,9 @@ class TestDataSourceManager(unittest.TestCase):
 
         # Mock ConfigManager
         self.mock_cm_patcher = patch("config.config_manager.ConfigManager")
-        MockConfigManager = self.mock_cm_patcher.start()
+        mock_config_manager = self.mock_cm_patcher.start()
         self.addCleanup(self.mock_cm_patcher.stop)
-        self.mock_cm = MockConfigManager.get_instance()
+        self.mock_cm = mock_config_manager.get_instance()
 
     def test_singleton_instance(self):
         from data.loader.data_source_manager import DataSourceManager

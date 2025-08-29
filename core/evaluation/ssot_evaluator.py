@@ -2,6 +2,7 @@ from typing import Any, Dict, Optional
 
 from core.evaluation.feedback_analyzer import FeedbackAnalyzer
 from core.performance_analyzer import PerformanceAnalyzer
+from strategies.evolutionary_optimizer import RewardMechanism
 
 
 class SSOTEvaluator:
@@ -15,7 +16,7 @@ class SSOTEvaluator:
 
     def __init__(
         self,
-        reward_mechanism: "RewardMechanism",
+        reward_mechanism: RewardMechanism,
         feedback_analyzer: Optional[FeedbackAnalyzer] = None,
         performance_analyzer: Optional[PerformanceAnalyzer] = None,
     ):
@@ -28,6 +29,9 @@ class SSOTEvaluator:
             performance_analyzer (Optional[PerformanceAnalyzer]): An instance of PerformanceAnalyzer.
         """
         self.reward_mechanism = reward_mechanism
+        self.feedback_analyzer = feedback_analyzer
+        self.performance_analyzer = performance_analyzer
+        self.correlation_results: Dict[str, Any] = {}
 
     def correlate_decision_to_performance(self, trace_id: str) -> Dict[str, Any]:
         """

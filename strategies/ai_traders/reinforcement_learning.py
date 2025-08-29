@@ -1,7 +1,3 @@
-import random
-
-from collections import deque
-
 import numpy as np
 import pandas as pd
 
@@ -16,229 +12,8 @@ except Exception:  # 宽松兜底，任何导入异常都视为不可用
 
 from core.logging.log_config import get_logger
 
-
-class RLAgent:
-    """
-    强化学习代理：用于交易策略的学习和进化
-    - 当 TensorFlow 可用时，使用 Keras 构建 DQN 模型
-    - 当 TensorFlow 不可用时，使用轻量级 Numpy 线性近似作为回退实现（保持接口一致）
-    """
-
-    def __init__(self, state_size, action_size, config=None):
-        self.state_size = state_size
-        self.action_size = action_size
-        self.config = config or {
-            "gamma": 0.95,  # 折扣因子
-            "epsilon": 1.0,  # 探索率
-            "epsilon_min": 0.01,
-            "epsilon_decay": 0.995,
-            "learning_rate": 0.001,
-            "batch_size": 64,
-            "memory_size": 10000,
-        }
-        self.logger = get_logger("RLAgent")
-        self.memory = deque(maxlen=self.config["memory_size"])  # 经验回放池
-        self.failed_actions = []  # 存储失败的动作（用于重加权学习）
-
-        # 根据 TF 可用性选择实现
-        self._use_tf = bool(TF_AVAILABLE)
-        if self._use_tf:
-            # Keras 模型
-            self.model = self._build_model()
-            self.target_model = self._build_model()
-        else:
-            # Numpy 回退模型（轻量级、无依赖）
-            self.logger.warn("TensorFlow 未安装，RLAgent 将使用轻量级 Numpy 回退实现（功能受限）")
-            self.model = _SimpleQModel(self.state_size, self.action_size, self.config["learning_rate"])  # type: ignore
-            self.target_model = _SimpleQModel(self.state_size, self.action_size, self.config["learning_rate"])  # type: ignore
-
-        self.update_target_model()
-
-    # ---------------------------- Keras 路径 ----------------------------
-    def _build_model(self):
-        """
-        构建深度学习模型（仅当 TF 可用）
-        """
-        if not self._use_tf:
-            # 在回退模式下不应调用；但为了稳健，直接返回占位
-            return None
-        model = models.Sequential()
-        model.add(layers.Dense(64, activation="relu", input_shape=(self.state_size,)))
-        model.add(layers.Dense(32, activation="relu"))
-        model.add(layers.Dense(16, activation="relu"))
-        model.add(layers.Dense(self.action_size, activation="linear"))
-        model.compile(loss="mse", optimizer=optimizers.Adam(learning_rate=self.config["learning_rate"]))
-        return model
-
-    def update_target_model(self):
-        """
-        更新目标网络
-        - TF 模式：拷贝权重
-        - 回退模式：浅拷贝参数
-        """
-        if self._use_tf:
-            self.target_model.set_weights(self.model.get_weights())  # type: ignore[attr-defined]
-        else:
-            # Numpy 回退：复制权重参数
-            self.target_model.set_weights(self.model.get_weights())  # type: ignore[attr-defined]
-
-    # ---------------------------- 经验与决策 ----------------------------
-    def remember(self, state, action, reward, next_state, done, is_failure=False):
-        """
-        存储经验到回放缓冲区
-        :param is_failure: 是否标记为失败经验
-        """
-        self.memory.append((state, action, reward, next_state, done))
-        if is_failure:
-            self.failed_actions.append((state, action, reward, next_state, done))
-            # 对失败经验进行额外存储，限制失败经验池大小，避免无限增长
-            if len(self.failed_actions) > 1000:
-                self.failed_actions.pop(0)
-
-    def act(self, state):
-        """
-        根据当前状态选择动作（ε-贪心）
-        - 在回退模式下 predict 由线性近似器实现，维持接口一致
-        """
-        if np.random.rand() <= self.config["epsilon"]:
-            return random.randrange(self.action_size)  # noqa: S311
-        # 统一使用模型的 predict 接口
-        act_values = self.model.predict(state, verbose=0)
-        return int(np.argmax(act_values[0]))
-
-    def replay(self):
-        """
-        从经验回放中学习
-        - TF 模式：按原逻辑以 Keras 拟合
-        - 回退模式：以 Numpy 进行一阶梯度更新，保证训练循环不报错
-        """
-        if len(self.memory) < self.config["batch_size"]:
-            return
-
-        # 从普通经验和失败经验中采样
-        batch_size = min(self.config["batch_size"], len(self.memory))
-        failure_take = min(10, len(self.failed_actions))  # 至少 10 个失败经验（若有）
-        normal_batch_size = max(0, batch_size - failure_take)
-        normal_experiences = random.sample(self.memory, normal_batch_size) if normal_batch_size > 0 else []
-        failure_experiences = random.sample(self.failed_actions, failure_take) if failure_take > 0 else []
-        minibatch = normal_experiences + failure_experiences
-
-        if self._use_tf:
-            # Keras 训练路径
-            for state, action, reward, next_state, done in minibatch:
-                target = self.model.predict(state, verbose=0)
-                if done:
-                    target[0][action] = reward
-                else:
-                    a = self.model.predict(next_state, verbose=0)
-                    t = self.target_model.predict(next_state, verbose=0)
-                    target[0][action] = reward + self.config["gamma"] * t[0][np.argmax(a[0])]
-                self.model.fit(state, target, epochs=1, verbose=0)
-        else:
-            # Numpy 回退训练路径（简化版 DQN 更新）
-            for state, action, reward, next_state, done in minibatch:
-                # 预测当前 Q 值
-                q_current = self.model.predict(state, verbose=0)
-                q_target = q_current.copy()
-                if done:
-                    q_target[0][action] = reward
-                else:
-                    q_next_online = self.model.predict(next_state, verbose=0)
-                    q_next_target = self.target_model.predict(next_state, verbose=0)
-                    best_next = int(np.argmax(q_next_online[0]))
-                    q_target[0][action] = reward + self.config["gamma"] * float(q_next_target[0][best_next])
-                # 一步拟合
-                self.model.fit(state, q_target, epochs=1, verbose=0)
-
-        # 衰减探索率
-        if self.config["epsilon"] > self.config["epsilon_min"]:
-            self.config["epsilon"] *= self.config["epsilon_decay"]
-
-    def load(self, name):
-        """
-        加载模型权重
-        - 回退模式下不支持持久化，打印告警而不抛错
-        """
-        try:
-            if self._use_tf:
-                self.model.load_weights(name)
-                self.target_model.load_weights(name)
-                self.logger.info(f"Loaded model weights from {name}")
-            else:
-                self.logger.warn("Numpy 回退模式下不支持加载权重，跳过 load()")
-        except Exception as e:
-            self.logger.error(f"Failed to load model weights: {e}")
-
-    def save(self, name):
-        """
-        保存模型权重
-        - 回退模式下不支持持久化，打印告警而不抛错
-        """
-        try:
-            if self._use_tf:
-                self.model.save_weights(name)
-                self.logger.info(f"Saved model weights to {name}")
-            else:
-                self.logger.warn("Numpy 回退模式下不支持保存权重，跳过 save()")
-        except Exception as e:
-            self.logger.error(f"Failed to save model weights: {e}")
-
-
-# ---------------------------- 回退实现：Numpy 线性模型 ----------------------------
-class _SimpleQModel:
-    """
-    轻量级 Q 函数近似器（线性模型 W, b）
-    - 仅用于无 TensorFlow 环境下的回退
-    - 提供与 Keras 模型近似的接口：predict/fit/get_weights/set_weights
-    """
-
-    def __init__(self, state_size: int, action_size: int, learning_rate: float = 0.01):
-        self.state_size = state_size
-        self.action_size = action_size
-        self.learning_rate = float(max(1e-4, learning_rate))  # 避免为 0
-        # 权重初始化为小值，稳定训练
-        rng = np.random.default_rng(42)
-        self.W = rng.normal(scale=0.01, size=(state_size, action_size))
-        self.b = np.zeros((action_size,), dtype=float)
-
-    def predict(self, state, verbose: int = 0):
-        """
-        预测 Q 值
-        - state: (1, state_size)
-        - 返回: (1, action_size)
-        """
-        # 简单线性变换：state @ W + b
-        out = np.dot(state, self.W) + self.b
-        # 保证二维输出形状与 Keras 对齐
-        if out.ndim == 1:
-            out = out.reshape(1, -1)
-        return out
-
-    def fit(self, state, target, epochs: int = 1, verbose: int = 0):
-        """
-        单步拟合（最小二乘的一阶梯度）：
-        - 使用 SGD 将 (state @ W + b) 朝 target 逼近
-        """
-        # 计算梯度（MSE 对 W, b 的梯度）
-        for _ in range(max(1, epochs)):
-            pred = self.predict(state)
-            error = pred - target  # 形状 (1, action_size)
-            # dL/dW = state.T @ error
-            grad_w = np.dot(state.T, error)
-            grad_b = error.reshape(-1)
-            # SGD 更新
-            self.W -= self.learning_rate * grad_w
-            self.b -= self.learning_rate * grad_b
-
-    def get_weights(self):
-        """与 Keras 接口对齐：返回可设置的权重列表"""
-        return [self.W.copy(), self.b.copy()]
-
-    def set_weights(self, weights):
-        """与 Keras 接口对齐：从列表设置权重"""
-        w, b = weights
-        self.W = np.array(w, dtype=float, copy=True)
-        self.b = np.array(b, dtype=float, copy=True)
+from .genetic_trader import GeneticTrader
+from .trader_stable import TradingEnv
 
 
 class EvolutionManager:
@@ -246,7 +21,7 @@ class EvolutionManager:
     进化管理器：负责协调多个交易员的学习和进化
     """
 
-    def __init__(self, config=None):
+    def __init__(self, state_size, action_size, config=None):
         self.config = config or {
             "training_rounds": 3,  # 每日训练轮数
             "max_history_days": 5,  # 使用多少天的历史数据
@@ -257,6 +32,19 @@ class EvolutionManager:
         self.logger = get_logger("EvolutionManager")
         self.traders = []
         self.best_performers = []
+        self.state_size = state_size
+        self.action_size = action_size
+        self._initialize_population()
+
+    def _initialize_population(self):
+        """
+        初始化交易员种群
+        """
+        population_size = self.config.get("population_size", 5)
+        for _ in range(population_size):
+            trader = GeneticTrader(self.state_size, self.action_size)
+            self.register_trader(trader)
+        self.logger.info(f"Initialized population with {len(self.traders)} traders.")
 
     def register_trader(self, trader):
         """
@@ -288,7 +76,7 @@ class EvolutionManager:
         self.logger.info(f"Generated {len(new_traders)} new traders through crossover and mutation")
 
         # 4. 替换表现最差的交易员
-        self._replace_worst_traders(new_traders)
+        self._replace_worst_traders(new_traders, market_data)
 
         # 5. 对所有交易员进行强化训练
         for trader in self.traders:
@@ -298,35 +86,40 @@ class EvolutionManager:
 
     def evaluate_trader(self, trader, market_data):
         """
-        评估交易员表现
+        评估交易员表现，使用模拟回测代替随机值。
         """
-        # 简化的评估逻辑，实际应用中应该更复杂
-        decisions = []
-        for i in range(1, len(market_data)):
-            decision = trader.make_decision(market_data.iloc[:i])
-            decisions.append(decision)
+        # 为每个交易员创建一个隔离的模拟环境
+        # 注意：这里的 `TradingEnv` 需要能够接收外部市场数据进行初始化
+        sim_env = TradingEnv(market_data)
 
-        # 计算一些性能指标
-        profitability = np.random.uniform(0.1, 0.5)
-        risk_adjusted_return = np.random.uniform(0.05, 0.3)
-        max_drawdown = np.random.uniform(0.1, 0.3)
-        win_rate = np.random.uniform(0.4, 0.7)
+        # 执行回测
+        obs, _ = sim_env.reset()
+        done = False
+        while not done:
+            action = trader.act(obs)
+            obs, reward, terminated, truncated, info = sim_env.step(action)
+            done = terminated or truncated
 
-        # 综合评分
-        fitness = profitability * 0.4 + risk_adjusted_return * 0.3 + (1 - max_drawdown) * 0.2 + win_rate * 0.1
+        # 从环境中提取真实的性能指标
+        performance = sim_env.get_performance_metrics()
 
-        return {
-            "profitability": profitability,
-            "risk_adjusted_return": risk_adjusted_return,
-            "max_drawdown": max_drawdown,
-            "win_rate": win_rate,
-            "fitness": fitness,
-        }
+        # 计算适应度
+        fitness = (
+            performance["profitability"] * 0.4
+            + performance["risk_adjusted_return"] * 0.3
+            + (1 - performance["max_drawdown"]) * 0.2
+            + performance["win_rate"] * 0.1
+        )
+        performance["fitness"] = fitness
+
+        return performance
 
     def _crossover_and_mutate(self):
         """
         执行交叉和变异操作
         """
+        from .genetic_trader import crossover  # 延迟导入
+
         new_traders = []
 
         # 交叉操作
@@ -334,18 +127,18 @@ class EvolutionManager:
             if i + 1 < len(self.best_performers) and np.random.random() < self.config["crossover_rate"]:
                 parent1 = self.best_performers[i][0]
                 parent2 = self.best_performers[i + 1][0]
-                child1, child2 = self._crossover(parent1, parent2)
-                new_traders.append(child1)
-                new_traders.append(child2)
+                # 使用从 genetic_trader 导入的 crossover 函数
+                child = crossover(parent1, parent2)
+                new_traders.append(child)
             else:
                 # 如果没有足够的父代或交叉概率不足，则复制父代
                 if i < len(self.best_performers):
                     new_traders.append(self._clone_trader(self.best_performers[i][0]))
 
         # 变异操作
-        for i in range(len(new_traders)):
+        for trader in new_traders:
             if np.random.random() < self.config["mutation_rate"]:
-                new_traders[i] = self._mutate(new_traders[i])
+                trader.mutate(self.config["mutation_rate"], self.config.get("mutation_strength", 0.1))
 
         return new_traders
 
@@ -386,76 +179,135 @@ class EvolutionManager:
         """
         克隆交易员
         """
-        return trader.__class__(trader.config.copy())
+        return trader.__class__(trader.state_size, trader.action_size, trader.config.copy())
 
-    def _replace_worst_traders(self, new_traders):
+    def _replace_worst_traders(self, new_traders, market_data):
         """
         替换表现最差的交易员
         """
         # 按表现排序
-        self.traders.sort(key=lambda x: self.evaluate_trader(x, pd.DataFrame())["fitness"], reverse=True)
+        self.traders.sort(key=lambda x: self.evaluate_trader(x, market_data)["fitness"], reverse=True)
 
         # 替换最差的交易员
         num_to_replace = min(len(new_traders), len(self.traders) // 2)
         self.traders[-num_to_replace:] = new_traders[:num_to_replace]
 
-    def _train_trader(self, trader, market_data):
+    def _train_trader(self, trader, market_data, episodes=10):
         """
-        训练交易员
+        使用强化学习训练单个交易员。
         """
-        # 在实际应用中，这里应该有更复杂的训练逻辑
-        # 包括使用历史数据进行回测和强化学习
-        self.logger.info(f"Training trader: {trader.__class__.__name__}")
+        self.logger.info(f"Starting training for trader: {trader.__class__.__name__}")
 
-        # 示例：使用最近几天的数据进行训练
-        for round_num in range(self.config["training_rounds"]):
-            self.logger.info(f"Training round {round_num + 1}/{self.config['training_rounds']}")
-            # 这里应该有实际的训练代码
+        # 为训练创建一个新的环境实例
+        train_env = TradingEnv(market_data)
+
+        for e in range(episodes):
+            state, _ = train_env.reset()
+            state = np.reshape(state, [1, trader.state_size])
+
+            done = False
+            total_reward = 0
+
+            while not done:
+                action = trader.act(state)
+                next_state, reward, terminated, truncated, _ = train_env.step(action)
+                next_state = np.reshape(next_state, [1, trader.state_size])
+                done = terminated or truncated
+
+                trader.remember(state, action, reward, next_state, done)
+
+                state = next_state
+                total_reward += reward
+
+                if done:
+                    trader.update_target_model()
+                    self.logger.info(f"Episode: {e+1}/{episodes}, Total Reward: {total_reward}")
+
+            # 每轮结束后进行经验回放
+            if len(trader.memory) > trader.config["batch_size"]:
+                trader.replay()
+
+        self.logger.info(f"Training finished for trader: {trader.__class__.__name__}")
 
 
 # 测试代码
 if __name__ == "__main__":
-    # 创建测试配置
-    test_config = {
-        "gamma": 0.95,
-        "epsilon": 1.0,
-        "epsilon_min": 0.01,
-        "epsilon_decay": 0.995,
-        "learning_rate": 0.001,
-        "batch_size": 64,
-        "memory_size": 10000,
-    }
+    from .genetic_trader import GeneticTrader  # 延迟导入
 
-    # 初始化强化学习代理
-    state_size = 5  # 示例：open, high, low, close, volume
-    action_size = 3  # 示例：buy, sell, hold
-    rl_agent = RLAgent(state_size, action_size, test_config)
-
-    # 创建测试市场数据
-    dates = pd.date_range(start="2023-01-01", end="2023-01-10", freq="D")
-    test_data = pd.DataFrame(
+    # 1. 设置环境和配置
+    # 创建模拟市场数据
+    dates = pd.date_range(start="2023-01-01", end="2023-03-31", freq="D")
+    market_data = pd.DataFrame(
         {
             "open": np.random.uniform(100, 200, size=len(dates)),
-            "high": np.random.uniform(100, 200, size=len(dates)),
-            "low": np.random.uniform(100, 200, size=len(dates)),
-            "close": np.random.uniform(100, 200, size=len(dates)),
-            "volume": np.random.uniform(100000, 1000000, size=len(dates)),
+            "high": np.random.uniform(105, 210, size=len(dates)),
+            "low": np.random.uniform(95, 195, size=len(dates)),
+            "close": np.random.uniform(100, 205, size=len(dates)),
+            "volume": np.random.uniform(1e6, 5e6, size=len(dates)),
         },
         index=dates,
     )
 
-    # 测试记忆功能
-    state = test_data.iloc[0].values.reshape(1, -1)
-    action = 0  # buy
-    reward = 10
-    next_state = test_data.iloc[1].values.reshape(1, -1)
-    done = False
-    rl_agent.remember(state, action, reward, next_state, done)
+    # 添加缺失的技术指标列以进行测试
+    missing_features = [
+        "ma5",
+        "ma10",
+        "ma20",
+        "ma60",
+        "macd",
+        "macdsignal",
+        "macdhist",
+        "rsi14",
+        "slowk",
+        "slowd",
+        "fastj",
+        "upperband",
+        "middleband",
+        "lowerband",
+        "volume_ma5",
+        "volume_ma10",
+        "news_impact",
+        "policy_impact",
+    ]
+    for feature in missing_features:
+        market_data[feature] = 0.0
 
-    # 测试动作选择
-    action = rl_agent.act(state)
-    print(f"Selected action: {action}")
+    # 实例化一个环境以获取 state_size 和 action_size
+    temp_env = TradingEnv(market_data)
+    state_size = temp_env.observation_space.shape[0] * temp_env.observation_space.shape[1]
+    action_size = temp_env.action_space.n
 
-    # 测试回放学习
-    rl_agent.replay()
-    print("Replay completed")
+    # 进化管理器配置
+    evo_config = {
+        "population_size": 10,
+        "mutation_rate": 0.15,
+        "mutation_strength": 0.05,
+        "crossover_rate": 0.7,
+        "training_rounds": 1,  # 每代进化后训练一次
+    }
+
+    # 2. 初始化进化管理器，种群会自动创建
+    evo_manager = EvolutionManager(state_size, action_size, config=evo_config)
+
+    # 3. 执行进化循环
+    num_generations = 5
+    for gen in range(num_generations):
+        evo_manager.logger.info(f"--- Starting Generation {gen + 1}/{num_generations} ---")
+
+        # 执行进化（评估、选择、交叉、变异、训练）
+        evo_manager.evolve(market_data)
+
+        # 打印当前最佳表现者
+        if evo_manager.best_performers:
+            best_trader, best_performance = evo_manager.best_performers[0]
+            evo_manager.logger.info(f"Generation {gen + 1} Best Performer Fitness: {best_performance['fitness']:.4f}")
+
+    evo_manager.logger.info("--- Evolution process finished ---")
+
+    # 4. 最终评估最佳交易员
+    final_best_trader = evo_manager.traders[0]
+    final_performance = evo_manager.evaluate_trader(final_best_trader, market_data)
+
+    evo_manager.logger.info("\n--- Final Best Trader Performance ---")
+    for key, value in final_performance.items():
+        evo_manager.logger.info(f"{key.replace('_', ' ').title()}: {value}")

@@ -3,9 +3,9 @@ from collections import defaultdict
 import pandas as pd
 
 
-class StrategyArbitrator:
+class EvolutionMonitor:
     """
-    策略仲裁官。
+    策略进化监察官。
 
     负责长期追踪和评估每个AI交易员部落（TraderType）的表现，
     建立历史档案，计算部落的关键绩效指标（KPI），并为最终的策略选择提供数据支持。
@@ -13,7 +13,7 @@ class StrategyArbitrator:
 
     def __init__(self, db_connection=None):
         """
-        初始化策略仲裁官。
+        初始化策略进化监察官。
 
         :param db_connection: 用于持久化存储的数据库连接（可选）。
         """
@@ -30,7 +30,7 @@ class StrategyArbitrator:
         :param best_strategies_per_tribe: 包含各部落最佳策略及其评估结果的字典。
                                           格式: {trader_type: [(strategy_config, eval_dict)]}
         """
-        print(f"\n--- 策略仲裁官：正在归档第 {generation} 代的结果 ---")
+        print(f"\n--- 策略进化监察官：正在归档第 {generation} 代的结果 ---")
         for trader_type, best_strategies in best_strategies_per_tribe.items():
             if not best_strategies:
                 continue
@@ -56,12 +56,11 @@ class StrategyArbitrator:
         """
         基于完整的历史档案，重新计算并更新所有部落的长期KPI。
         """
-        print("\n--- 策略仲裁官：正在更新部落长期KPI ---")
+        print("\n--- 策略进化监察官：正在更新部落长期KPI ---")
         all_records = []
-        for trader_type, generations in self.performance_archive.items():
-            for generation, records in generations.items():
-                for record in records:
-                    all_records.append(record)
+        for _ in self.performance_archive.values():
+            for records in _.values():
+                all_records.extend(records)
 
         if not all_records:
             print("  没有足够的历史数据来计算KPI。")
@@ -125,7 +124,7 @@ class StrategyArbitrator:
             "strategy_details": champion_record,
         }
 
-        print("\n--- 策略仲裁官：冠军推荐 ---")
+        print("\n--- 策略进化监察官：冠军推荐 ---")
         print(f"  推荐部落: {recommendation['champion_tribe']}")
         print(
             f"  推荐策略: {recommendation['recommended_strategy_name']} (来自第 {recommendation['strategy_generation']} 代)"

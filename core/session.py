@@ -1,6 +1,8 @@
 import uuid
+
 from datetime import datetime
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
+
 
 class TradingSession:
     """
@@ -11,6 +13,7 @@ class TradingSession:
     as a context object that is passed through the system to ensure all
     operations are traceable and auditable.
     """
+
     def __init__(self, session_id: Optional[str] = None, **kwargs: Any):
         """
         Initializes a new TradingSession.

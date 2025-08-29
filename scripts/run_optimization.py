@@ -1,13 +1,13 @@
-import sys
-import os
 import logging
+import os
+import sys
 
 # 将项目根目录添加到 Python 模块搜索路径，以便导入核心模块
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core.evaluation.optimization_loop import OptimizationLoop
-from core.evaluation.feedback_analyzer import FeedbackAnalyzer
 from core.evaluation.dynamic_parameter_adjuster import DynamicParameterAdjuster
+from core.evaluation.feedback_analyzer import FeedbackAnalyzer
+from core.evaluation.optimization_loop import OptimizationLoop
 
 # 配置日志记录
 logging.basicConfig(
@@ -15,6 +15,7 @@ logging.basicConfig(
     format="%(asctime)s - [%(levelname)s] - %(name)s - %(message)s",
     stream=sys.stdout,
 )
+
 
 def main():
     """
@@ -45,10 +46,7 @@ def main():
         parameter_adjuster = DynamicParameterAdjuster(rules_path)
 
         # 3. 初始化优化循环
-        optimization_loop = OptimizationLoop(
-            feedback_analyzer=feedback_analyzer,
-            parameter_adjuster=parameter_adjuster
-        )
+        optimization_loop = OptimizationLoop(feedback_analyzer=feedback_analyzer, parameter_adjuster=parameter_adjuster)
 
         # 4. 运行优化周期
         optimization_loop.run_cycle()
@@ -57,6 +55,7 @@ def main():
 
     except Exception as e:
         log.error(f"自优化流程执行失败: {e}", exc_info=True)
+
 
 if __name__ == "__main__":
     main()

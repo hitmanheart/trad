@@ -1,9 +1,10 @@
 import unittest
-from core.session_manager import SessionManager, session_manager
+
 from core.session import TradingSession
+from core.session_manager import SessionManager, session_manager
+
 
 class TestSessionManager(unittest.TestCase):
-
     def setUp(self):
         """Reset the SessionManager singleton before each test."""
         SessionManager._instance = None
@@ -43,5 +44,6 @@ class TestSessionManager(unittest.TestCase):
         self.assertIn(session1.session_id, all_sessions)
         self.assertIn(session2.session_id, all_sessions)
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     unittest.main()

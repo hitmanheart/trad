@@ -1,5 +1,7 @@
 import pandas as pd
+
 from loguru import logger
+
 
 class StockProfiler:
     """
@@ -18,9 +20,9 @@ class StockProfiler:
             "volatility": {
                 "indicator": "atr",
                 "high_threshold_q": 0.8,  # 80分位数以上为高波动
-                "low_threshold_q": 0.2,   # 20分位数以下为低波动
+                "low_threshold_q": 0.2,  # 20分位数以下为低波动
                 "high_tag": "高波动",
-                "low_tag": "低波动"
+                "low_tag": "低波动",
             },
             "trend_strength": {
                 "k_indicator": "kdj_k",
@@ -31,22 +33,22 @@ class StockProfiler:
                 "strong_trend_tag": "趋势强劲",
                 "weak_trend_tag": "趋势减弱",
                 "overbought_tag": "超买",
-                "oversold_tag": "超卖"
+                "oversold_tag": "超卖",
             },
             "momentum": {
                 "indicator": "roc",
                 "strong_threshold": 10,  # ROC > 10% 为强势
-                "weak_threshold": -5, # ROC < -5% 为弱势
+                "weak_threshold": -5,  # ROC < -5% 为弱势
                 "strong_tag": "动能强劲",
-                "weak_tag": "动能衰退"
+                "weak_tag": "动能衰退",
             },
             "market_sentiment": {
                 "indicator": "cci",
                 "overbought_threshold": 100,
                 "oversold_threshold": -100,
                 "overbought_tag": "市场过热",
-                "oversold_tag": "市场过冷"
-            }
+                "oversold_tag": "市场过冷",
+            },
         }
         logger.info("股票画像生成器 (StockProfiler) 初始化完成。")
 
@@ -72,7 +74,7 @@ class StockProfiler:
                 profile["scores"]["volatility"] = "low"
             else:
                 profile["scores"]["volatility"] = "medium"
-        
+
         return profile
 
     def _profile_trend_strength(self, stock_data: pd.DataFrame, profile: dict) -> dict:
@@ -80,9 +82,8 @@ class StockProfiler:
         rule = self.profiling_rules["trend_strength"]
         k_col, d_col, j_col = rule["k_indicator"], rule["d_indicator"], rule["j_indicator"]
 
-        if not all(c in stock_data.columns for c in [k_col, d_col, j_col]) or \
-           stock_data[k_col].dropna().empty:
-            logger.warning(f"缺少或全为NaN的KDJ指标，无法进行趋势强度画像分析。")
+        if not all(c in stock_data.columns for c in [k_col, d_col, j_col]) or stock_data[k_col].dropna().empty:
+            logger.warning("缺少或全为NaN的KDJ指标，无法进行趋势强度画像分析。")
             return profile
 
         latest_k = stock_data[k_col].iloc[-1]
@@ -106,7 +107,7 @@ class StockProfiler:
                 profile["tags"].append(rule["overbought_tag"])
             elif latest_j < rule["oversold_threshold"]:
                 profile["tags"].append(rule["oversold_tag"])
-        
+
         return profile
 
     def _profile_momentum(self, stock_data: pd.DataFrame, profile: dict) -> dict:
@@ -129,7 +130,7 @@ class StockProfiler:
                 profile["scores"]["momentum"] = "weak"
             else:
                 profile["scores"]["momentum"] = "neutral"
-        
+
         return profile
 
     def _profile_market_sentiment(self, stock_data: pd.DataFrame, profile: dict) -> dict:
@@ -152,7 +153,7 @@ class StockProfiler:
                 profile["scores"]["sentiment"] = "oversold"
             else:
                 profile["scores"]["sentiment"] = "neutral"
-        
+
         return profile
 
     def generate_profile(self, stock_data: pd.DataFrame) -> dict:
@@ -166,10 +167,7 @@ class StockProfiler:
             logger.warning("输入数据为空，无法生成股票画像。")
             return {}
 
-        profile = {
-            "tags": [],
-            "scores": {}
-        }
+        profile = {"tags": [], "scores": {}}
 
         # 应用各项画像分析规则
         profile = self._profile_volatility(stock_data, profile)

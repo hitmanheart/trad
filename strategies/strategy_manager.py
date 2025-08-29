@@ -8,6 +8,8 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from core.audit import audit_logger, generate_trace_id
+from core.events import MarketEvent, SignalEvent
+from core.data.structures import MarketData
 from core.governance.canary_policy import SharpeRatioPolicy
 from core.logging.log_config import get_logger
 from strategies.base_trader import BaseTrader
@@ -171,8 +173,8 @@ class StrategyManager:
 
                 try:
                     # 使用 globals() 从当前模块的全局作用域中查找策略类
-                    PolicyClass = globals()[policy_name]
-                    canary_policy = PolicyClass(policy_config)
+                    policy_class = globals()[policy_name]
+                    canary_policy = policy_class(policy_config)
                     logger.info(f"成功加载灰度策略: {policy_name}")
                 except KeyError:
                     logger.error(f"未找到指定的灰度策略类: {policy_name}。将回退到默认的 SharpeRatioPolicy。")
@@ -242,13 +244,13 @@ class StrategyManager:
                     return None
 
                 try:
-                    StrategyClass = getattr(strategy_module, class_name)
+                    strategy_class = getattr(strategy_module, class_name)
                     logger.info(f"成功获取策略类: {class_name}")
                 except AttributeError:
                     logger.error(f"在模块 {module_name} 中未找到策略类 {class_name}。")
                     return None
 
-                init_signature = inspect.signature(StrategyClass.__init__)
+                init_signature = inspect.signature(strategy_class.__init__)
                 params = init_signature.parameters
                 logger.info(f"策略类 {class_name} 的构造函数参数: {list(params.keys())}")
 
@@ -268,7 +270,7 @@ class StrategyManager:
                     logger.info(f"为策略 {strategy_name} 设置 data_cache 参数")
 
                 try:
-                    instance = StrategyClass(**init_args)
+                    instance = strategy_class(**init_args)
                     logger.info(f"策略 {strategy_name} 实例化成功")
                 except Exception as e:
                     logger.error(f"实例化策略 {strategy_name} 失败: {e}", exc_info=True)

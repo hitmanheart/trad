@@ -47,4 +47,14 @@ reports/data_quality/
 
 # Data files
 data/mock_data.csv
+# Test output files
 autogen_test_result.txt
+autogen_fix_test_result.txt
+strategy_gen_service_test.txt
+strategy_test_result.txt
+strategy_gen_test_fix.txt
+test_output.txt
+strategy_service_test_result.txt
+services_tests_results.txt
+validation_results.txt
+test_results.txt

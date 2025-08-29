@@ -1,9 +1,8 @@
 from abc import ABC, abstractmethod
 from datetime import date, datetime
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 from .i_order import IOrder
-from .i_trade import ITrade
 
 
 class IPortfolio(ABC):
@@ -21,7 +20,6 @@ class IPortfolio(ABC):
     @abstractmethod
     def update_on_fill(self, order: IOrder, execution_time: datetime, fill_quantity: float) -> None:
         """在订单成交时更新投资组合状态"""
-        pass
 
     @abstractmethod
     def get_position(self, symbol: str) -> float:
@@ -56,37 +54,30 @@ class IPortfolio(ABC):
     @abstractmethod
     def get_available_cash(self) -> float:
         """获取可用现金"""
-        pass
 
     @abstractmethod
     def freeze_cash(self, amount: float) -> None:
         """冻结现金"""
-        pass
 
     @abstractmethod
     def unfreeze_cash(self, amount: float) -> None:
         """解冻现金"""
-        pass
 
     @abstractmethod
     def get_available_position(self, symbol: str, current_date: date) -> float:
         """获取可卖出的持仓数量 (T+1)"""
-        pass
 
     @abstractmethod
     def freeze_position(self, symbol: str, quantity: float, current_date: date) -> None:
         """冻结持仓"""
-        pass
 
     @abstractmethod
     def unfreeze_position(self, symbol: str, quantity: float) -> None:
         """解冻持仓"""
-        pass
 
     @abstractmethod
     def create_performance_report(self) -> Dict[str, Any]:
         """生成绩效报告"""
-        pass
 
     @abstractmethod
     def to_dict(self) -> Dict[str, Any]:

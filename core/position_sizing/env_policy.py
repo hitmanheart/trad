@@ -1,5 +1,3 @@
-from typing import Dict, Any
-
 class EnvPolicy:
     """
     环境策略，根据市场环境提供调整因子。
@@ -25,16 +23,16 @@ class EnvPolicy:
         """
         # TODO: 实现基于市场数据的真实环境判断逻辑
         # 示例：可以基于VIX指数、主要指数的移动平均线等
-        
+
         # 当前返回一个默认值
         current_volatility = self._get_market_volatility()
-        
-        if current_volatility > 0.3: # 假设高波动性阈值
-            return 0.8 # 缩小敞口
-        elif current_volatility < 0.1: # 假设低波动性阈值
-            return 1.2 # 放大敞口
+
+        if current_volatility > 0.3:  # 假设高波动性阈值
+            return 0.8  # 缩小敞口
+        elif current_volatility < 0.1:  # 假设低波动性阈值
+            return 1.2  # 放大敞口
         else:
-            return 1.0 # 保持不变
+            return 1.0  # 保持不变
 
     def _get_market_volatility(self) -> float:
         """
@@ -43,4 +41,4 @@ class EnvPolicy:
         """
         # 这是一个伪实现，需要替换为真实的数据获取和计算
         # print("Fetching market volatility...")
-        return 0.15 # 返回一个示例波动率
+        return 0.15  # 返回一个示例波动率

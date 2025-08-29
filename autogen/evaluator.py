@@ -195,7 +195,7 @@ class StrategyEvaluator:
         return {
             "general_performance": self._get_default_metrics(),
             "contextual_performance": {},
-            "trader_fitness": {trader: -999 for trader in TRADER_TYPES},
+            "trader_fitness": dict.fromkeys(TRADER_TYPES, -999),
             "novelty_score": 0.0,
             "portfolio_values": [],
         }

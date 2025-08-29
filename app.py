@@ -7,6 +7,8 @@ AI智能炒股系统 - 统一入口点
 import argparse
 import os
 import sys
+from core.logging.log_config import get_logger  # noqa: E402
+from core.utils.random_utils import set_global_seed
 
 # 添加项目根目录到Python路径
 # HACK: This is to make sure that the project root is in the path
@@ -15,9 +17,6 @@ import sys
 project_root = os.path.abspath(os.path.dirname(__file__))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
-
-from core.logging.log_config import get_logger  # noqa: E402
-from core.utils.random_utils import set_global_seed
 
 logger = get_logger("App")
 
@@ -45,6 +44,7 @@ def start_web_interface():
         from core.system_status import SystemStatus
         from data.data_cache import DataCache
         from data.loader.data_source_manager import DataSourceManager
+        from core.data.data_update_service import DataUpdateService
 
         config_manager = ConfigManager()
         config = config_manager.get_config()
@@ -54,7 +54,7 @@ def start_web_interface():
         data_cache = DataCache(config=config)
         system_status = SystemStatus()
 
-        incremental_update_service = IncrementalUpdateService(
+        incremental_update_service = DataUpdateService(
             config_manager=config_manager,
             data_source_manager=data_source_manager,
             data_cache=data_cache,

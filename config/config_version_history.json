@@ -1,6 +1,6 @@
 [
   {
-    "timestamp": "2025-08-29T11:17:35.708839",
+    "timestamp": "2025-08-29T18:50:14.545582",
     "version": "1.0.0",
     "config_summary": {
       "log_level": "INFO",
@@ -8,7 +8,7 @@
     }
   },
   {
-    "timestamp": "2025-08-29T11:17:37.977976",
+    "timestamp": "2025-08-29T18:50:56.772223",
     "version": "1.0.0",
     "config_summary": {
       "log_level": "INFO",
@@ -16,7 +16,7 @@
     }
   },
   {
-    "timestamp": "2025-08-29T11:17:37.998403",
+    "timestamp": "2025-08-29T18:53:58.591767",
     "version": "1.0.0",
     "config_summary": {
       "log_level": "INFO",
@@ -24,7 +24,7 @@
     }
   },
   {
-    "timestamp": "2025-08-29T11:19:08.529393",
+    "timestamp": "2025-08-29T18:58:21.598147",
     "version": "1.0.0",
     "config_summary": {
       "log_level": "INFO",
@@ -32,7 +32,7 @@
     }
   },
   {
-    "timestamp": "2025-08-29T11:19:10.840202",
+    "timestamp": "2025-08-29T18:59:20.022052",
     "version": "1.0.0",
     "config_summary": {
       "log_level": "INFO",
@@ -40,7 +40,7 @@
     }
   },
   {
-    "timestamp": "2025-08-29T11:19:10.858776",
+    "timestamp": "2025-08-29T18:59:56.919530",
     "version": "1.0.0",
     "config_summary": {
       "log_level": "INFO",
@@ -48,7 +48,7 @@
     }
   },
   {
-    "timestamp": "2025-08-29T11:19:11.452332",
+    "timestamp": "2025-08-29T19:40:35.106314",
     "version": "1.0.0",
     "config_summary": {
       "log_level": "INFO",
@@ -56,7 +56,7 @@
     }
   },
   {
-    "timestamp": "2025-08-29T11:19:13.511187",
+    "timestamp": "2025-08-29T19:42:57.813495",
     "version": "1.0.0",
     "config_summary": {
       "log_level": "INFO",
@@ -64,19 +64,19 @@
     }
   },
   {
-    "timestamp": "2025-08-29T11:19:13.982542",
+    "timestamp": "2025-08-29T19:44:09.032507",
     "version": "1.0.0",
     "config_summary": {
       "log_level": "INFO",
-      "default_strategy": "trader_opportunistic"
+      "default_strategy": "opportunistic_trader"
     }
   },
   {
-    "timestamp": "2025-08-29T11:19:14.362342",
+    "timestamp": "2025-08-29T19:52:10.196252",
     "version": "1.0.0",
     "config_summary": {
       "log_level": "INFO",
-      "default_strategy": "trader_opportunistic"
+      "default_strategy": "opportunistic_trader"
     }
   }
 ]

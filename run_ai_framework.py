@@ -1,114 +1,105 @@
+import json
 import logging
 import os
-import json
+
 from backtest.engine.backtest_engine import BacktestEngine
-from core.evaluation.ssot_evaluator import SSOTEvaluator
-from strategies.hyperparameter_optimizer import HyperparameterOptimizer
-from strategies.evolutionary_optimizer import ParameterOptimizer as EvolutionaryOptimizer
-from strategies.ai_evolutionary_framework import AIEvolutionaryFramework
 from config.config_manager import ConfigManager
+from core.evaluation.ssot_evaluator import SSOTEvaluator
+from core.logging.log_config import get_logger
+from data.loader.data_loader import DataLoader
+from data.loader.data_source_manager import DataSourceManager
+from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
+from strategies.ai_traders.genetic_trader import GeneticTrader
+from strategies.ai_traders.trader_stable import TradingEnv
+from strategies.evolutionary_optimizer import ParameterOptimizer as EvolutionaryOptimizer, RewardMechanism
+from strategies.hyperparameter_optimizer import HyperparameterOptimizer
 
 # 配置日志
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.FileHandler("ai_framework.log"),
-        logging.StreamHandler()
-    ]
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    handlers=[logging.FileHandler("ai_framework.log"), logging.StreamHandler()],
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
-def setup_mock_configs():
-    """创建模拟的配置文件用于测试"""
-    strategy_config = {
-        "strategy": {
-            "name": "MockStrategy",
-            "class": "MockStrategy",
-            "params": {
-                "fast_ma": 10,
-                "slow_ma": 30
-            }
-        },
-        "data": {
-            "path": "g:/gp/trad/data/mock_data.csv"
-        }
-    }
-    with open('g:/gp/trad/configs/strategies/mock_strategy_config.json', 'w') as f:
-        json.dump(strategy_config, f, indent=4)
-
-    # 模拟HPO配置文件
-    hpo_config = {
-        "study_name": "mock_hpo_study",
-        "direction": "maximize",
-        "metric": "reward_score",
-        "param_space": {
-            "fast_ma": ["int", 5, 20],
-            "slow_ma": ["int", 25, 50]
-        }
-    }
-    with open('g:/gp/trad/configs/hpo/mock_hpo_config.json', 'w') as f:
-        json.dump(hpo_config, f, indent=4)
-
-    # 模拟进化优化器参数空间
-    evo_param_space = {
-        "window_size": (50, 100)
-    }
-    return 'mock_strategy_config.json', 'mock_hpo_config.json', evo_param_space
 
 def main():
     """主函数，用于设置和运行AI进化框架"""
     logger.info("Setting up AI Evolutionary Framework...")
 
-    # 1. 创建模拟配置文件
-    strategy_config_name, hpo_config_name, evo_param_space = setup_mock_configs()
-
-    # 1.5. 配置ConfigManager
+    # 1. 配置ConfigManager
     cm = ConfigManager.get_instance()
-    cm.update_config_from_file(f'g:/gp/trad/configs/strategies/{strategy_config_name}')
+    # 使用容器内的绝对路径确保文件被找到
+    cm.update_config_from_file("/app/config/test_config.json")
 
-    # 2. 实例化核心组件
+    # 2. 实例化数据加载器并加载数据
+    # 2. 实例化数据加载器并加载数据
+    dsm = DataSourceManager.get_instance(config_manager=cm)
+    data_loader = DataLoader.get_instance(config_manager=cm, data_cache=dsm.data_cache)
+    # 从 test_config.json 获取数据配置
+    strategy_config = cm.get_config().get("TestStrategy")
+    if not strategy_config:
+        logger.error("Failed to load 'TestStrategy' configuration. Aborting.")
+        return
+
+    data_source_config = strategy_config["data_source"]
+    symbol = data_source_config["symbols"][0]
+    start_date = data_source_config["start_date"]
+    end_date = data_source_config["end_date"]
+    data = data_loader.load_stock_data(
+        symbol=symbol, start_date=start_date, end_date=end_date, data_config=data_source_config
+    )
+
+    # 3. 实例化核心组件
     backtest_engine = BacktestEngine(config_manager=cm)
-    evaluator = SSOTEvaluator()
-    hpo = HyperparameterOptimizer(
-        backtest_engine=backtest_engine, 
-        evaluator=evaluator
-    )
-    evo = EvolutionaryOptimizer(
-        param_space=evo_param_space,
-        strategy_creator=None,  # 在框架中不需要，因为评估被覆盖了
-        env_creator=None, # 同上
-        n_jobs=1 # 为了调试方便，设为1
+    reward_mechanism = RewardMechanism()
+    evaluator = SSOTEvaluator(reward_mechanism=reward_mechanism)
+    results_path = "g:/gp/trad/temp_results"
+    os.makedirs(results_path, exist_ok=True)
+    hyperparameter_optimizer = HyperparameterOptimizer(
+        backtest_engine=backtest_engine, evaluator=evaluator, results_path=results_path
     )
 
-    # 3. 实例化AI进化框架
+    # 为 EvolutionaryOptimizer 创建 env_creator 和 strategy_creator
+    def env_creator(data_slice):
+        return TradingEnv(data=data_slice)
+
+    # 创建一个临时环境以获取 state_size 和 action_size
+    temp_env = env_creator(data)
+    state_size = temp_env.observation_space.shape[0] * temp_env.observation_space.shape[1]
+    action_size = temp_env.action_space.n
+
+    def strategy_creator(params):
+        # params from param_space will be passed here
+        return GeneticTrader(state_size=state_size, action_size=action_size, config=params)
+
+    param_space = {"learning_rate": [0.001, 0.01], "batch_size": [32, 64]}
+
+    evolutionary_optimizer = EvolutionaryOptimizer(
+        env_creator=env_creator, strategy_creator=strategy_creator, param_space=param_space, n_jobs=1
+    )
+
+    # 4. 实例化AI进化框架
     ai_framework = AIEvolutionaryFramework(
         backtest_engine=backtest_engine,
         evaluator=evaluator,
-        hyperparameter_optimizer=hpo,
-        evolutionary_optimizer=evo
+        hyperparameter_optimizer=hyperparameter_optimizer,
+        evolutionary_optimizer=evolutionary_optimizer,
     )
 
-    # 4. 运行进化周期
+    # 5. 运行进化周期
     logger.info("Starting evolutionary cycle...")
     try:
-        report = ai_framework.run_evolutionary_cycle(
-            strategy_config_name=strategy_config_name,
-            hpo_config_name=hpo_config_name,
-            evo_generations=3,  # 减少代数以便快速测试
-            hpo_trials_per_individual=5 # 减少试验次数以便快速测试
-        )
+        report = ai_framework.run_evolutionary_cycle(strategy_config_name="TestStrategy", hpo_config_name="TestHPO")
         logger.info("Evolutionary cycle finished successfully.")
         logger.info(f"Final Report: {json.dumps(report, indent=4)}")
 
-    except Exception as e:
+    except Exception:
         logger.error("An error occurred during the evolutionary cycle.", exc_info=True)
+
 
 if __name__ == "__main__":
     # 确保配置目录存在
-    os.makedirs('g:/gp/trad/configs/strategies', exist_ok=True)
-    os.makedirs('g:/gp/trad/configs/hpo', exist_ok=True)
-    os.makedirs('g:/gp/trad/configs/backtest', exist_ok=True)
-    os.makedirs('g:/gp/trad/configs/evaluation', exist_ok=True)
+    os.makedirs("g:/gp/trad/config", exist_ok=True)
     main()

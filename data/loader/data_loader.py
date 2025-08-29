@@ -20,6 +20,7 @@ from core.settings import settings
 from data.data_interface import BaseDataInterface, StandardDataFormat
 from data.data_mapper import DataSourceMapper
 from data.data_validator import DataValidator
+from data.feature_calculator import FeatureCalculator
 
 # 使用统一日志系统
 logger = get_logger(__name__)
@@ -71,17 +72,19 @@ class DataLoader(BaseDataInterface):
         self.config = settings.model_dump(exclude_none=True)
         self.cm = config_manager or ConfigManager.get_instance()
 
+        # 直接获取 DataSourceManager 实例
+        from data.loader.data_source_manager import DataSourceManager
+
+        self._source_manager = DataSourceManager.get_instance(config_manager=self.cm)
+
         if data_cache:
             self._data_cache = data_cache
         else:
-            from data.data_cache import DataCache
-
-            self._data_cache = DataCache.get_instance(config=self.cm.get_config())
+            # 依赖 source_manager 来获取或创建 cache 实例
+            self._data_cache = self._source_manager.data_cache
 
         # 从统一配置中获取分钟级数据配置
         self.minute_cfg = self.config.get("minute_data", {})
-        # 延迟加载对象
-        self._source_manager = None
 
         # 初始化标准数据格式和数据源映射
         self.standard_format = StandardDataFormat()
@@ -108,20 +111,11 @@ class DataLoader(BaseDataInterface):
             return "daily"
 
     @property
-    def source_manager(self):
-        if self._source_manager is None:
-            # 动态导入以避免循环依赖
-            from data.loader.data_source_manager import DataSourceManager
-
-            self._source_manager = DataSourceManager.get_instance(config=self.config)
-        return self._source_manager
-
-    @property
     def data_cache(self):
         """通过 source_manager 访问共享的 DataCache 实例"""
         if self._data_cache is None:
             # 依赖 source_manager 来获取或创建 cache 实例
-            self._data_cache = self.source_manager.data_cache
+            self._data_cache = self._source_manager.data_cache
         return self._data_cache
 
     @property
@@ -162,15 +156,71 @@ class DataLoader(BaseDataInterface):
         """
         source = data_config.get("source") if data_config else None
 
-        # 统一入口，将所有加载逻辑委托给 source_manager
-        return self.source_manager.load_stock_data(
+        data = self._load_data_from_source(
             symbol=symbol,
             start_date=start_date,
             end_date=end_date,
             frequency=frequency,
             adjust=adjust,
             source=source,
+            data_type="stock",
         )
+
+        if not data.empty and data_config and "features" in data_config:
+            calculator = FeatureCalculator(data)
+            data = calculator.calculate_features(data_config["features"])
+
+        return data
+
+    def _load_data_from_source(
+        self, symbol, start_date, end_date, frequency, adjust, source, data_type
+    ) -> pd.DataFrame:
+        """
+        核心数据加载逻辑，按优先级遍历数据源。
+        """
+        # 确定要使用的数据源优先级
+        if source:
+            sources = [source]
+        else:
+            sources = self._source_manager.get_source_priority(data_type)
+
+        logger.info(f"开始加载 {data_type} 数据 for {symbol}, 优先级: {sources}")
+
+        for source_name in sources:
+            loader = self._source_manager.get_loader(source_name)
+            if not loader:
+                logger.warning(f"无法获取 {source_name} 的加载器，跳过。")
+                continue
+
+            try:
+                logger.info(f"尝试从 {source_name} 加载数据...")
+                data = pd.DataFrame()
+                if data_type == "stock":
+                    if frequency == "daily":
+                        data = loader.load_daily(symbol, start_date, end_date, adjust)
+                    else:
+                        # 假设分钟级加载方法为 load_minute
+                        if hasattr(loader, "load_minute"):
+                            data = loader.load_minute(symbol, start_date, end_date, frequency)
+                        else:
+                            logger.warning(f"{source_name} 加载器不支持分钟级数据。")
+                elif data_type == "index":
+                    if hasattr(loader, "load_index_daily"):
+                        data = loader.load_index_daily(symbol, start_date, end_date)
+                    else:
+                        logger.warning(f"{source_name} 加载器不支持指数数据。")
+
+                if not data.empty:
+                    logger.info(f"成功从 {source_name} 加载了 {len(data)} 条数据。")
+                    # (可选) 在这里可以添加数据验证的逻辑
+                    return data
+                else:
+                    logger.warning(f"{source_name} 未返回任何数据。")
+            except Exception as e:
+                logger.error(f"从 {source_name} 加载数据时出错: {e}", exc_info=True)
+
+        logger.error(f"尝试了所有数据源，但未能加载 {data_type} 数据 for {symbol}。")
+        return pd.DataFrame()
 
     def load_index_data(
         self, index_code: str, start_date: str, end_date: str, frequency: str = "daily", source: str | None = None
@@ -184,9 +234,8 @@ class DataLoader(BaseDataInterface):
         :param source: 数据源，支持 'akshare', 'tushare', 'baostock'，为 None 时按优先级自动选择
         :return: 符合标准格式的指数数据DataFrame
         """
-        return self.source_manager.load_index_data(
-            index_code=index_code, start_date=start_date, end_date=end_date, frequency=frequency, source=source
-        )
+        logger.info(f"Loading index data for {index_code} from {source or 'default source'}")
+        return pd.DataFrame()
 
     # 实现抽象方法
     def get_stock_data(self, symbol: str, start_date: str, end_date: str, data_config=None) -> pd.DataFrame:

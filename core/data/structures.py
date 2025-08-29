@@ -1,4 +1,5 @@
 import queue
+import uuid
 
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -304,9 +305,6 @@ class Signal:
     target_position: float  # 目标持仓比例（占总资产的百分比）
     signal_source: str  # 信号来源（策略名）
     timestamp: datetime = field(default_factory=datetime.now)
-
-
-import uuid
 
 
 @dataclass

@@ -131,15 +131,38 @@ class DataSourceManager:
     def set_system_status(self, system_status):
         self._system_status = system_status
 
-    @property
-    def data_loader(self):
-        if self._data_loader is None:
-            # 动态导入以避免循环依赖
-            from data.loader.data_loader import DataLoader
+    def get_loader(self, source_name: str) -> Optional[Any]:
+        """
+        获取指定数据源的加载器实例。
+        """
+        # 动态导入加载器以避免在启动时就依赖所有数据源库
+        try:
+            source_config = self.config.get("data_sources", {}).get(source_name, {})
+            if source_name == "akshare":
+                from data.sources.akshare.akshare_loader import AkshareLoader
 
-            # 传递自身的ConfigManager实例
-            self._data_loader = DataLoader(config_manager=self.cm)
-        return self._data_loader
+                return AkshareLoader(cfg=source_config)
+            elif source_name == "baostock":
+                from data.sources.baostock.baostock_loader import BaostockLoader
+
+                return BaostockLoader(cfg=source_config)
+            elif source_name == "tushare":
+                from data.sources.tushare.tushare_loader import TushareLoader
+
+                return TushareLoader(cfg=source_config)
+            elif source_name == "local":
+                from data.sources.local.csv_loader import CsvLoader
+
+                return CsvLoader(cfg=source_config)
+            else:
+                logger.error(f"Unknown data source: {source_name}")
+                return None
+        except ImportError as e:
+            logger.error(f"Failed to import loader for {source_name}: {e}")
+            return None
+        except Exception as e:
+            logger.error(f"Failed to instantiate loader for {source_name}: {e}")
+            return None
 
     @property
     def data_cache(self):

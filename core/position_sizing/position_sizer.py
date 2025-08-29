@@ -1,5 +1,5 @@
 import pandas as pd
-from typing import Dict, Any
+
 
 class PositionSizer:
     """
@@ -32,13 +32,13 @@ class PositionSizer:
 
         # 2. 应用环境调整
         adjusted_signals = raw_signals.copy()
-        adjusted_signals['adjusted_signal'] = adjusted_signals['signal_strength'] * env_adjustment
+        adjusted_signals["adjusted_signal"] = adjusted_signals["signal_strength"] * env_adjustment
 
         # 3. 获取风险模型建议的仓位
         risk_adjusted_positions = self.risk_manager.size_positions(adjusted_signals)
 
         # 4. TODO: 在此可以加入更多逻辑，例如组合优化
 
-        final_positions = risk_adjusted_positions[['symbol', 'target_position']]
+        final_positions = risk_adjusted_positions[["symbol", "target_position"]]
 
         return final_positions

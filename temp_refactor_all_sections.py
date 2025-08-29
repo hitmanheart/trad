@@ -1,5 +1,6 @@
 import re
 
+
 def get_new_content_2_2():
     return """
 ### 2.2 核心交易引擎：事件驱动回测框架
@@ -51,6 +52,7 @@ def get_new_content_2_2():
     -   撮合成功后，生成 `FillEvent` (成交回报)。
 """
 
+
 def get_new_content_2_3():
     return """
 ### 2.3 模型评估与上线通道
@@ -88,6 +90,7 @@ def get_new_content_2_3():
     -   **验收标准:** 策略生成的信号通过消息队列或类似机制传递给执行端，而不是直接调用交易函数。
 """
 
+
 def get_new_content_2_4():
     return """
 ### 2.4 动态仓位学习
@@ -118,10 +121,11 @@ def get_new_content_2_4():
     -   **验收标准:** 运行回测，证明相比于固定仓位策略，动态仓位策略能够在特定市场环境下（如市场大跌时）有效降低回撤。
 """
 
+
 def replace_section(content, start_marker, end_marker, new_section_content):
     # 使用 re.DOTALL 让 . 匹配包括换行在内的所有字符
     pattern = re.compile(f"({re.escape(start_marker)}.*?)(?={re.escape(end_marker)})", re.DOTALL)
-    
+
     # 检查是否能找到匹配项
     if not pattern.search(content):
         print(f"Warning: Could not find section between '{start_marker}' and '{end_marker}'. Skipping replacement.")
@@ -129,56 +133,49 @@ def replace_section(content, start_marker, end_marker, new_section_content):
 
     # 替换找到的第一个匹配项
     new_content, num_replacements = pattern.subn(new_section_content.strip(), content, count=1)
-    
+
     if num_replacements == 0:
         print(f"Warning: Section between '{start_marker}' and '{end_marker}' was found but replacement failed.")
         return content, False
-        
+
     return new_content, True
 
+
 def main():
-    readme_path = 'README.md'
+    readme_path = "README.md"
     try:
-        with open(readme_path, 'r', encoding='utf-8') as f:
+        with open(readme_path, encoding="utf-8") as f:
             content = f.read()
     except FileNotFoundError:
         print(f"Error: {readme_path} not found.")
         return
 
     original_content = content
-    
+
     # 替换 2.2
     content, success_2_2 = replace_section(
-        content, 
-        "### 2.2 核心交易引擎：事件驱动回测框架", 
-        "### 2.3 模型评估与上线通道",
-        get_new_content_2_2()
+        content, "### 2.2 核心交易引擎：事件驱动回测框架", "### 2.3 模型评估与上线通道", get_new_content_2_2()
     )
 
     # 替换 2.3
     content, success_2_3 = replace_section(
-        content,
-        "### 2.3 模型评估与上线通道",
-        "### 2.4 动态仓位学习",
-        get_new_content_2_3()
+        content, "### 2.3 模型评估与上线通道", "### 2.4 动态仓位学习", get_new_content_2_3()
     )
 
     # 替换 2.4
-    # For the last section, we need a reliable end marker. 
+    # For the last section, we need a reliable end marker.
     # Let's assume the next section is "## 3. 系统架构与核心模块". If not, this will need adjustment.
     content, success_2_4 = replace_section(
-        content,
-        "### 2.4 动态仓位学习",
-        "## 3. 系统架构与核心模块",
-        get_new_content_2_4()
+        content, "### 2.4 动态仓位学习", "## 3. 系统架构与核心模块", get_new_content_2_4()
     )
 
     if success_2_2 or success_2_3 or success_2_4:
-        with open(readme_path, 'w', encoding='utf-8') as f:
+        with open(readme_path, "w", encoding="utf-8") as f:
             f.write(content)
         print("README.md updated successfully.")
     else:
         print("No sections were updated in README.md.")
+
 
 if __name__ == "__main__":
     main()

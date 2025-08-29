@@ -62,18 +62,18 @@ class TestHyperparameterOptimizer(unittest.TestCase):
 
     @patch("strategies.hyperparameter_optimizer.BacktestEngine")
     @patch("strategies.hyperparameter_optimizer.SSOTEvaluator")
-    def test_hpo_runs_with_new_api(self, MockSSOTEvaluator, MockBacktestEngine):
+    def test_hpo_runs_with_new_api(self, mock_ssot_evaluator, mock_backtest_engine):
         """测试 HPO 是否能正确调用新版 API 并处理结果"""
         # --- Mock 依赖项的行为 ---
         # Mock BacktestEngine
-        mock_engine_instance = MockBacktestEngine.return_value
+        mock_engine_instance = mock_backtest_engine.return_value
         mock_engine_instance.run_backtest.return_value = {"metrics": {"sharpe_ratio": 1.5}}
         mock_report_dir = os.path.join(self.test_dir, "trial_0", "report")
         os.makedirs(mock_report_dir, exist_ok=True)
         mock_engine_instance.generate_report.return_value = mock_report_dir
 
         # Mock SSOTEvaluator
-        mock_evaluator_instance = MockSSOTEvaluator.return_value
+        mock_evaluator_instance = mock_ssot_evaluator.return_value
         mock_evaluator_instance.evaluate.return_value = {"reward_score": 1.5}
 
         # 在模拟的报告目录中创建一个假的 standard_report.json

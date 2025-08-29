@@ -7,7 +7,7 @@ services:
       - .:/app
       - ./logs:/app/logs
       - model_data:/app/models  # 挂载模型数据卷
-      - pip_cache:/root/.cache/pip # 挂载pip缓存
+#      - pip_cache:/root/.cache/pip # 挂载pip缓存
     working_dir: /app
     environment:
       - PYTHONPATH=/app

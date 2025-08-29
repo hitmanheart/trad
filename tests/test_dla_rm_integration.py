@@ -7,16 +7,9 @@ import pandas as pd
 from core.evaluation.ssot_evaluator import SSOTEvaluator
 from strategies.double_layer_arbitration import DoubleLayerArbitrator
 from strategies.evolutionary_optimizer import RewardMechanism
+from strategies.market_env_judge import MarketEnvJudge
 from strategies.rebalance_policy import RebalancePolicy
 from strategies.risk.risk_manager import RiskManager
-
-
-class MockPlanner:
-    def generate_rebalance_plan(self, *args, **kwargs):
-        return {}
-
-
-from strategies.market_env_judge import MarketEnvJudge
 from strategies.strategy_evaluator_selector import StrategySelector
 
 

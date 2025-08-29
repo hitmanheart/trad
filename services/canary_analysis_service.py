@@ -50,8 +50,8 @@ class CanaryAnalysisService:
         policy_config = self.canary_config.get("policy_config", {})
 
         try:
-            PolicyClass = globals()[policy_name]
-            canary_policy = PolicyClass(policy_config)
+            policy_class = globals()[policy_name]
+            canary_policy = policy_class(policy_config)
         except KeyError:
             logger.error(f"未找到指定的灰度策略类: {policy_name}。将回退到默认的 SharpeRatioPolicy。")
             canary_policy = SharpeRatioPolicy(policy_config)

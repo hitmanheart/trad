@@ -1,6 +1,8 @@
+from typing import Any, Dict, List
+
 import numpy as np
 import pandas as pd
-from typing import List, Dict, Any
+
 
 class PerformanceAnalyzer:
     """
@@ -20,13 +22,13 @@ class PerformanceAnalyzer:
         self.daily_history = daily_history
         self.trade_history = trade_history
         self.initial_capital = initial_capital
-        self.returns = self.daily_history['total_value'].pct_change().dropna()
+        self.returns = self.daily_history["total_value"].pct_change().dropna()
 
     def calculate_total_return(self) -> float:
         """Calculates the total return."""
         if self.daily_history.empty:
             return 0.0
-        final_value = self.daily_history['total_value'].iloc[-1]
+        final_value = self.daily_history["total_value"].iloc[-1]
         return (final_value - self.initial_capital) / self.initial_capital
 
     def calculate_sharpe_ratio(self, risk_free_rate: float = 0.0) -> float:
@@ -54,7 +56,7 @@ class PerformanceAnalyzer:
         wins = 0
         for trade in self.trade_history:
             # Assuming 'pnl' is a field in the trade dictionary
-            if trade.get('pnl', 0) > 0:
+            if trade.get("pnl", 0) > 0:
                 wins += 1
         return wins / len(self.trade_history)
 
@@ -77,7 +79,7 @@ class PerformanceAnalyzer:
                 "calmar_ratio": 0.0,
                 "trade_count": 0,
             }
-            
+
         analysis = {
             "total_return": self.calculate_total_return(),
             "sharpe_ratio": self.calculate_sharpe_ratio(),

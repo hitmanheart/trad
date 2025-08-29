@@ -13,10 +13,10 @@ class ParameterSpace:
 
 @dataclass
 class IndicatorSpace:
-    """定义一个技术指标的搜索空间。"""
+    """定义一个技术指标的搜索空间，包括其类路径和参数。"""
 
     name: str
-    indicator_class: str  # 指标的类名
+    indicator_class: str  # 指标的完整类路径，例如 'core.indicators.sma.SMACrossover'
     parameters: List[ParameterSpace] = field(default_factory=list)
 
 
@@ -26,34 +26,39 @@ class StrategySearchSpace:
 
     entry_signals: List[IndicatorSpace] = field(default_factory=list)
     exit_signals: List[IndicatorSpace] = field(default_factory=list)
-    # 可以扩展以包含其他类型的规则，如止损、止盈等
-    stop_loss_rules: List[ParameterSpace] = field(default_factory=list)
-    take_profit_rules: List[ParameterSpace] = field(default_factory=list)
+    stop_loss_rules: List[IndicatorSpace] = field(default_factory=list)
+    take_profit_rules: List[IndicatorSpace] = field(default_factory=list)
 
 
 def get_default_search_space() -> StrategySearchSpace:
     """
     返回一个默认的策略搜索空间，用于演示和测试。
+    这个函数定义了可以用于生成策略的各种技术指标及其参数范围。
     """
-    # 定义常用指标的参数空间
-    sma_fast = ParameterSpace(name="fast_period", param_type="int", range=[5, 10, 20])
-    sma_slow = ParameterSpace(name="slow_period", param_type="int", range=[30, 50, 60])
-    rsi_period = ParameterSpace(name="period", param_type="int", range=[14, 21, 28])
-    rsi_oversold = ParameterSpace(name="oversold_threshold", param_type="int", range=[20, 30])
-    rsi_overbought = ParameterSpace(name="overbought_threshold", param_type="int", range=[70, 80])
+    # --- Entry/Exit Signal Indicators ---
 
-    # 定义指标空间
+    # 1. SMA Crossover
     sma_crossover = IndicatorSpace(
-        name="SMACrossover", indicator_class="core.indicators.sma.SMACrossover", parameters=[sma_fast, sma_slow]
+        name="SMACrossover",
+        indicator_class="core.indicators.sma.SMACrossover",
+        parameters=[
+            ParameterSpace(name="fast_period", param_type="int", range=[5, 10, 20]),
+            ParameterSpace(name="slow_period", param_type="int", range=[30, 50, 60]),
+        ],
     )
 
+    # 2. RSI
     rsi_indicator = IndicatorSpace(
-        name="RSI", indicator_class="core.indicators.rsi.RSI", parameters=[rsi_period, rsi_oversold, rsi_overbought]
+        name="RSI",
+        indicator_class="core.indicators.rsi.RSI",
+        parameters=[
+            ParameterSpace(name="period", param_type="int", range=[14, 21, 28]),
+            ParameterSpace(name="oversold_threshold", param_type="int", range=[20, 30]),
+            ParameterSpace(name="overbought_threshold", param_type="int", range=[70, 80]),
+        ],
     )
 
-    # 定义止损规则的参数空间
-    trailing_stop_loss = ParameterSpace(name="trailing_percent", param_type="float", range=[0.05, 0.1, 0.15])
-
+    # 3. MACD
     macd_indicator = IndicatorSpace(
         name="MACD",
         indicator_class="core.indicators.macd.MACD",
@@ -64,8 +69,85 @@ def get_default_search_space() -> StrategySearchSpace:
         ],
     )
 
+    # 4. Bollinger Bands
+    bollinger_bands = IndicatorSpace(
+        name="BollingerBands",
+        indicator_class="core.indicators.bbands.BollingerBands",
+        parameters=[
+            ParameterSpace(name="period", param_type="int", range=[15, 30]),
+            ParameterSpace(name="std_dev", param_type="float", range=[1.5, 3.0]),
+        ],
+    )
+
+    # 5. KDJ
+    kdj_indicator = IndicatorSpace(
+        name="KDJ",
+        indicator_class="core.indicators.kdj.KDJ",
+        parameters=[
+            ParameterSpace(name="n", param_type="int", range=[9, 14]),
+            ParameterSpace(name="m1", param_type="int", range=[2, 5]),
+            ParameterSpace(name="m2", param_type="int", range=[2, 5]),
+        ],
+    )
+
+    # 6. ROC (Rate of Change)
+    roc_indicator = IndicatorSpace(
+        name="ROC",
+        indicator_class="core.indicators.roc.ROC",
+        parameters=[
+            ParameterSpace(name="period", param_type="int", range=[10, 20]),
+        ],
+    )
+
+    # 7. CCI (Commodity Channel Index)
+    cci_indicator = IndicatorSpace(
+        name="CCI",
+        indicator_class="core.indicators.cci.CCI",
+        parameters=[
+            ParameterSpace(name="period", param_type="int", range=[14, 28]),
+        ],
+    )
+
+    # --- Stop Loss Rule Indicators ---
+
+    # 1. Trailing Stop Loss
+    trailing_stop_loss = IndicatorSpace(
+        name="TrailingStopLoss",
+        indicator_class="core.rules.stop_loss.TrailingStopLoss",
+        parameters=[
+            ParameterSpace(name="percentage", param_type="float", range=[0.01, 0.05, 0.1]),
+        ],
+    )
+
+    # 2. ATR based Stop Loss
+    atr_stop_loss = IndicatorSpace(
+        name="ATRStopLoss",
+        indicator_class="core.rules.stop_loss.ATRStopLoss",
+        parameters=[
+            ParameterSpace(name="atr_period", param_type="int", range=[14, 21]),
+            ParameterSpace(name="multiplier", param_type="float", range=[1.5, 2.0, 3.0]),
+        ],
+    )
+
     return StrategySearchSpace(
-        entry_signals=[sma_crossover, rsi_indicator, macd_indicator],
-        exit_signals=[sma_crossover, rsi_indicator, macd_indicator],
-        stop_loss_rules=[trailing_stop_loss],
+        entry_signals=[
+            sma_crossover,
+            rsi_indicator,
+            macd_indicator,
+            bollinger_bands,
+            kdj_indicator,
+            roc_indicator,
+            cci_indicator,
+        ],
+        exit_signals=[
+            sma_crossover,
+            rsi_indicator,
+            macd_indicator,
+            bollinger_bands,
+            kdj_indicator,
+            roc_indicator,
+            cci_indicator,
+        ],
+        stop_loss_rules=[trailing_stop_loss, atr_stop_loss],
+        take_profit_rules=[],
     )

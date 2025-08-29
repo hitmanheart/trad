@@ -1,5 +1,7 @@
 from typing import Dict, Optional
+
 from core.session import TradingSession
+
 
 class SessionManager:
     """
@@ -9,6 +11,7 @@ class SessionManager:
     It ensures that each session has a unique ID and can be accessed for logging,
     auditing, and result tracking.
     """
+
     _instance = None
     _sessions: Dict[str, TradingSession] = {}
 
@@ -47,5 +50,6 @@ class SessionManager:
     def get_all_sessions(self) -> Dict[str, TradingSession]:
         """Returns all active and completed sessions."""
         return self._sessions
+
 
 session_manager = SessionManager()

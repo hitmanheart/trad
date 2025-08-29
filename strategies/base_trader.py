@@ -131,7 +131,7 @@ class BaseTrader:
             if not data:
                 raise DataValidationError("Input data dictionary cannot be empty")
         # For vectorized backtesting, data might be an object with a .data attribute (like MarketData)
-        elif hasattr(data, 'data'):
+        elif hasattr(data, "data"):
             if data.data is None or not data.data:
                 raise DataValidationError("Input data attribute cannot be None or empty")
         else:

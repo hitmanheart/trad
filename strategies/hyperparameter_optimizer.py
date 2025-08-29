@@ -5,7 +5,7 @@ import subprocess
 import time
 
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -33,7 +33,9 @@ except Exception:
             # 兼容：objective可能需要回读最近一次参数
             self._last_params = None
 
-        def suggest_float(self, name: str, low: float, high: float, *, step: Optional[float] = None, log: bool = False) -> float:
+        def suggest_float(
+            self, name: str, low: float, high: float, *, step: Optional[float] = None, log: bool = False
+        ) -> float:
             if step is not None:
                 # If step is provided, choose from a discrete set of values
                 num_steps = int((high - low) / step)
@@ -115,7 +117,7 @@ except Exception:
         class BasePruner:  # 添加基类以匹配类型注解
             pass
 
-        class NopPruner(BasePruner): # 添加一个无操作的剪枝器
+        class NopPruner(BasePruner):  # 添加一个无操作的剪枝器
             pass
 
         class SuccessiveHalvingPruner(BasePruner):
@@ -125,7 +127,7 @@ except Exception:
             pass
 
     class _Samplers:
-        class BaseSampler: # 添加基类以匹配类型注解
+        class BaseSampler:  # 添加基类以匹配类型注解
             pass
 
         class TPESampler(BaseSampler):
@@ -332,7 +334,7 @@ class HyperparameterOptimizer:
             unique_name = f"{prefix}{name}" if prefix else name
 
             # 检查这是否是一个参数定义，而不是一个嵌套的命名空间
-            is_param_config = isinstance(config, dict) and any(k in config for k in ['type', 'values', 'low', 'high'])
+            is_param_config = isinstance(config, dict) and any(k in config for k in ["type", "values", "low", "high"])
 
             if is_param_config:
                 # 处理单个参数
@@ -344,10 +346,7 @@ class HyperparameterOptimizer:
                     params[name] = trial.suggest_categorical(unique_name, choices)
                 elif param_type == "int":
                     params[name] = trial.suggest_int(
-                        unique_name,
-                        config["low"],
-                        config["high"],
-                        step=config.get("step", 1)
+                        unique_name, config["low"], config["high"], step=config.get("step", 1)
                     )
                 elif param_type == "float":
                     params[name] = trial.suggest_float(
@@ -355,7 +354,7 @@ class HyperparameterOptimizer:
                         config["low"],
                         config["high"],
                         step=config.get("step"),
-                        log=config.get("log", False)
+                        log=config.get("log", False),
                     )
                 else:
                     raise ValueError(f"参数 {unique_name} 的配置类型无效: {config}")
@@ -384,6 +383,7 @@ class HyperparameterOptimizer:
                     else:
                         source[key] = value
                 return source
+
             params = deep_update(params, param_overrides)
 
         trial.set_user_attr("params", params)
@@ -401,10 +401,10 @@ class HyperparameterOptimizer:
 
             # 3. 实例化 ConfigManager 并设置当前 trial 的配置
             config_manager = ConfigManager.get_instance()
-            config_manager.reset_instance() # 重置以加载新配置
-            config_manager.update_config('backtest', backtest_config.get('backtest'))
-            config_manager.update_config('strategy', backtest_config.get('strategy'))
-            config_manager.update_config('reporting', backtest_config.get('reporting'))
+            config_manager.reset_instance()  # 重置以加载新配置
+            config_manager.update_config("backtest", backtest_config.get("backtest"))
+            config_manager.update_config("strategy", backtest_config.get("strategy"))
+            config_manager.update_config("reporting", backtest_config.get("reporting"))
 
             # 4. 实例化并运行回测引擎
             engine = BacktestEngine(config_manager=config_manager)
@@ -413,7 +413,9 @@ class HyperparameterOptimizer:
             # 5. 生成报告并获取输出路径
             report_dir = engine.generate_report()
             if not os.path.exists(os.path.join(report_dir, "standard_report.json")):
-                logger.warning(f"Trial {trial.number}: standard_report.json not found in {report_dir}. This trial will be penalized.")
+                logger.warning(
+                    f"Trial {trial.number}: standard_report.json not found in {report_dir}. This trial will be penalized."
+                )
                 return -np.inf if self.study.direction == "maximize" else np.inf
 
             # 6. 使用 SSOTEvaluator 计算 reward_score
@@ -422,27 +424,31 @@ class HyperparameterOptimizer:
                 evaluation_id=f"hpo_trial_{trial.number}",
                 backtest_output_path=report_dir,
                 # HPO 期间，我们可能不需要完整的报告和图表，以加快速度
-                generate_report=False, 
-                generate_plots=False
+                generate_report=False,
+                generate_plots=False,
             )
             evaluation_summary = evaluator.evaluate()
-            
+
             # 7. 使用 reward_score 作为优化目标
             score = evaluation_summary.get("reward_score", 0.0)
             logger.info(f"Trial {trial.number}: Got reward_score: {score:.4f}")
 
             # 记录优化历史
-            self.optimization_history.append({
-                "trial": trial.number, 
-                "params": params, 
-                "score": score,
-                "evaluation_summary": evaluation_summary # (可选) 记录更丰富的评估信息
-            })
+            self.optimization_history.append(
+                {
+                    "trial": trial.number,
+                    "params": params,
+                    "score": score,
+                    "evaluation_summary": evaluation_summary,  # (可选) 记录更丰富的评估信息
+                }
+            )
             trial.set_user_attr("score", score)
             trial.set_user_attr("evaluation_summary", evaluation_summary)
 
             # 更新最佳分数
-            if (self.study.direction == "maximize" and score > self.best_score) or                (self.study.direction == "minimize" and score < self.best_score):
+            if (self.study.direction == "maximize" and score > self.best_score) or (
+                self.study.direction == "minimize" and score < self.best_score
+            ):
                 self.best_score = score
                 self.best_params = params
 
@@ -469,14 +475,16 @@ class HyperparameterOptimizer:
 
             # 计算夏普比率
             returns = np.array(returns)
-            
+
             # 增加保护，防止returns为空或包含nan/inf
             if returns.size == 0 or not np.all(np.isfinite(returns)):
-                logger.warning(f"无效的returns数组: size={returns.size}, contains_nan/inf={not np.all(np.isfinite(returns))}")
+                logger.warning(
+                    f"无效的returns数组: size={returns.size}, contains_nan/inf={not np.all(np.isfinite(returns))}"
+                )
                 return -np.inf
 
             excess_returns = returns - risk_free_rate / 252  # 日度无风险收益率
-            
+
             # 增加标准差为0的保护
             std_dev = excess_returns.std()
             if std_dev < 1e-8:
@@ -527,7 +535,7 @@ class HyperparameterOptimizer:
         """
         # 1. 加载 HPO 配置
         config_dir = self.backtest_engine.config_manager.config_dir
-        hpo_config_path = os.path.join(config_dir, 'hpo', hpo_config_name)
+        hpo_config_path = os.path.join(config_dir, "hpo", hpo_config_name)
         with open(hpo_config_path) as f:
             hpo_config = json.load(f)
 
@@ -537,7 +545,7 @@ class HyperparameterOptimizer:
         # 2. 设置研究参数
         self.study_name = hpo_settings.get("study_name", f"hpo_study_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
         self.direction = hpo_settings.get("direction", "maximize")
-        self.storage = hpo_settings.get("storage") # 可以为 None
+        self.storage = hpo_settings.get("storage")  # 可以为 None
         self.load_if_exists = hpo_settings.get("load_if_exists", True)
 
         # 3. 设置回测配置路径
@@ -552,12 +560,7 @@ class HyperparameterOptimizer:
 
         try:
             # 运行优化
-            self.study.optimize(
-                func=self.objective,
-                n_trials=n_trials,
-                timeout=timeout,
-                n_jobs=n_jobs
-            )
+            self.study.optimize(func=self.objective, n_trials=n_trials, timeout=timeout, n_jobs=n_jobs)
 
             # 获取并更新最佳结果
             self.best_params = self.study.best_params
@@ -739,7 +742,7 @@ class HyperparameterOptimizer:
         """保存优化结果"""
         # 1. 保存最佳参数
         if self.best_params:
-            with open(os.path.join(self.results_path, "best_params.json"), "w", encoding='utf-8') as f:
+            with open(os.path.join(self.results_path, "best_params.json"), "w", encoding="utf-8") as f:
                 json.dump(self.best_params, f, ensure_ascii=False, indent=4)
 
         # 2. 处理并保存优化历史
@@ -749,23 +752,23 @@ class HyperparameterOptimizer:
             trial_num = entry.get("trial")
             # 弹出 evaluation_summary 以免重复存储
             eval_summary = entry.pop("evaluation_summary", None)
-            
+
             if eval_summary and trial_num is not None:
                 trial_dir = os.path.join(self.results_path, f"trial_{trial_num}")
                 os.makedirs(trial_dir, exist_ok=True)
                 summary_path = os.path.join(trial_dir, "evaluation_summary.json")
-                with open(summary_path, "w", encoding='utf-8') as f:
+                with open(summary_path, "w", encoding="utf-8") as f:
                     json.dump(eval_summary, f, ensure_ascii=False, indent=4)
-            
+
             # entry 中已不含 evaluation_summary
             history_for_summary.append(entry)
 
-        with open(os.path.join(self.results_path, "optimization_history.json"), "w", encoding='utf-8') as f:
+        with open(os.path.join(self.results_path, "optimization_history.json"), "w", encoding="utf-8") as f:
             json.dump(history_for_summary, f, ensure_ascii=False, indent=4)
 
         # 3. 获取 Git 提交哈希
         try:
-            commit_hash = subprocess.check_output(['git', 'rev-parse', 'HEAD']).decode('ascii').strip()
+            commit_hash = subprocess.check_output(["git", "rev-parse", "HEAD"]).decode("ascii").strip()
         except Exception as e:
             logger.warning(f"Could not get git commit hash: {e}")
             commit_hash = "N/A"
@@ -776,12 +779,12 @@ class HyperparameterOptimizer:
             "best_params": self.best_params,
             "n_trials": len(self.study.trials),
             "study_name": self.study_name,
-            "objective_metric": self.objective_metric, # 注意：现在实际是 reward_score
+            "objective_metric": self.objective_metric,  # 注意：现在实际是 reward_score
             "direction": self.study.direction,
             "completed_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "git_commit_hash": commit_hash,
         }
-        with open(os.path.join(self.results_path, "study_info.json"), "w", encoding='utf-8') as f:
+        with open(os.path.join(self.results_path, "study_info.json"), "w", encoding="utf-8") as f:
             json.dump(study_info, f, ensure_ascii=False, indent=4)
 
         logger.info(f"优化结果已保存至: {self.results_path}")

@@ -1,22 +1,26 @@
+from __future__ import annotations
+
 import json
 import os
 import threading
 
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
+import pandas as pd
 import torch
 
 from torch import distributed as dist
 
+from config.config_manager import ConfigManager
 from core.logging.log_config import get_logger
 from data.loader.data_loader import DataLoader
 from data.stock_pool_manager import StockPoolManager
+from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+from strategies.ai_traders.trader_stable import StableTrader
+from strategies.ai_traders.trader_trend import TrendTrader
 from strategies.market_env_judge import MarketEnvJudge
 from strategies.risk.risk_manager import RiskManager
-from strategies.trader_opportunistic import OpportunisticTrader
-from strategies.trader_stable import ConservativeTrader
-from strategies.trader_trend import TrendTrader
 
 logger = get_logger("TrainingManager")
 
@@ -26,19 +30,32 @@ TRAINING_STATUS_FILE = os.path.join(REPO_ROOT, "training_status.json")
 
 
 class TrainingManager:
-    def __init__(self):
+    # 类型注解，帮助pyright识别属性
+    data_loader: Optional[DataLoader]
+    stock_pool_manager: Optional[StockPoolManager]
+    market_judge: Optional[MarketEnvJudge]
+    risk_manager: Optional[RiskManager]
+    traders: Dict[str, Any]
+    models_path: str
+    use_distributed: bool
+    rank: int
+    world_size: int
+    status_lock: threading.Lock
+    training_status: Dict[str, Any]
+
+    def __init__(self) -> None:
         # 延迟初始化，通过setup方法进行初始化
-        self.data_loader = None
-        self.stock_pool_manager = None
-        self.market_judge = None
-        self.risk_manager = None
-        self.traders = {}
-        self.models_path = os.path.join(REPO_ROOT, "models")
-        self.use_distributed = False
-        self.rank = 0
-        self.world_size = 1
-        self.status_lock = threading.Lock()
-        self.training_status = {
+        self.data_loader: Optional[DataLoader] = None
+        self.stock_pool_manager: Optional[StockPoolManager] = None
+        self.market_judge: Optional[MarketEnvJudge] = None
+        self.risk_manager: Optional[RiskManager] = None
+        self.traders: Dict[str, Any] = {}
+        self.models_path: str = os.path.join(REPO_ROOT, "models")
+        self.use_distributed: bool = False
+        self.rank: int = 0
+        self.world_size: int = 1
+        self.status_lock: threading.Lock = threading.Lock()
+        self.training_status: Dict[str, Any] = {
             "stage_one": {"completed": False, "progress": 0, "current_trader": None},
             "stage_two": {"completed": False, "progress": 0, "current_trader": None, "round": 1},
             "last_update": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -50,14 +67,16 @@ class TrainingManager:
         # 加载训练状态
         self.load_training_status()
 
-    def setup(self, data_loader=None, stock_pool_manager=None):
+    def setup(self, data_loader: Optional[DataLoader] = None, stock_pool_manager: Optional[StockPoolManager] = None) -> TrainingManager:
         """
         设置训练管理器
         :param data_loader: 数据加载器
         :param stock_pool_manager: 股票池管理器
         """
         self.data_loader = data_loader if data_loader else DataLoader()
-        self.stock_pool_manager = stock_pool_manager if stock_pool_manager else StockPoolManager(self.data_loader)
+        self.stock_pool_manager = stock_pool_manager if stock_pool_manager else StockPoolManager(ConfigManager.get_instance())
+        # 为StockPoolManager设置DataLoader实例
+        self.stock_pool_manager.set_data_loader(self.data_loader)
         self.market_judge = MarketEnvJudge()  # 替换
         self.risk_manager = RiskManager()
 
@@ -66,9 +85,9 @@ class TrainingManager:
         unified_config = get_config()
 
         self.traders = {
-            "stable": ConservativeTrader(config=unified_config),
-            "trend": TrendTrader(config=unified_config),
-            "opportunistic": OpportunisticTrader(),
+            "stable": StableTrader(unified_config),
+            "trend": TrendTrader(unified_config),
+            "opportunistic": OpportunisticTrader(unified_config),
         }
         return self
 
@@ -123,19 +142,31 @@ class TrainingManager:
             try:
                 # 获取股票池
                 stock_pool = self.stock_pool_manager.get_stock_pool()
-                if stock_pool.empty:
+                if stock_pool is None or stock_pool.empty:
                     logger.error("股票池为空，无法进行一阶段训练")
                     return
 
                 # 加载股票数据
                 stock_codes = stock_pool["ts_code"].tolist()
-                stock_data = self.data_loader.load_stocks_data(stock_codes, start_date, end_date, **resource_allocation)
+                stock_data = {}
+                for ts_code in stock_codes:
+                    try:
+                        df = self.data_loader.load_stock_data(ts_code, start_date, end_date, **resource_allocation)
+                        if df is not None and not df.empty:
+                            stock_data[ts_code] = df
+                    except Exception as e:
+                        logger.error(f"加载股票{ts_code}数据失败: {e}")
+
+                if not stock_data:
+                    logger.error("加载股票数据失败或数据为空，无法进行一阶段训练")
+                    return
 
                 # 加载指数数据
                 index_data = self.data_loader.load_index_data("000001.SH", start_date, end_date)
 
-                # 加载概念板块数据
-                concept_data = self.data_loader.load_concept_data(start_date, end_date)
+                # 加载概念板块数据（暂时注释掉，因为DataLoader没有load_concept_data方法）
+                # concept_data = self.data_loader.load_concept_data(start_date, end_date)
+                concept_data = None
 
                 # 合并所有数据用于市场环境判断模型训练
                 market_data = {"stock_data": stock_data, "index_data": index_data, "concept_data": concept_data}
@@ -145,13 +176,10 @@ class TrainingManager:
 
         # 分布式环境下，广播股票数据和市场数据
         if self.use_distributed:
-            stock_data = [stock_data] if stock_data is not None else [None]
-            market_data = [market_data] if market_data is not None else [None]
-            dist.broadcast_object_list(stock_data, src=0)
-            dist.broadcast_object_list(market_data, src=0)
-            stock_data = stock_data[0]
-            market_data = market_data[0]
-            if not stock_data:
+            data_to_broadcast = [stock_data, market_data]
+            dist.broadcast_object_list(data_to_broadcast, src=0)
+            stock_data, market_data = data_to_broadcast
+            if stock_data is None or stock_data.empty:
                 return
 
         # 获取交易员列表和总数
@@ -164,27 +192,26 @@ class TrainingManager:
             current_trader = self.training_status["stage_one"]["current_trader"]
             if current_trader and current_trader in trader_names:
                 start_index = trader_names.index(current_trader) + 1  # 从上一个完成的交易员的下一个开始
-                if self.rank == 0:
+                if self.rank == 0 and start_index < len(trader_names):
                     logger.info(f"从交易员 {trader_names[start_index]} 开始训练")
 
         # 分布式训练模式下，每个进程负责训练不同的交易员
-        traders_to_train = trader_names[start_index:]
+        traders_to_train_indices = range(start_index, total_traders)
         if self.use_distributed:
-            # 将交易员列表分割到不同进程
-            chunk_size = (len(traders_to_train) + self.world_size - 1) // self.world_size
-            process_chunk = traders_to_train[self.rank * chunk_size : (self.rank + 1) * chunk_size]
-            traders_to_train = process_chunk
+            # 将任务均分给各个进程
+            local_indices = list(traders_to_train_indices)
+            traders_to_train_indices = local_indices[self.rank :: self.world_size]
 
         # 为每个交易员模型进行训练
-        for name in traders_to_train:
+        for idx in traders_to_train_indices:
+            name = trader_names[idx]
             trader = self.traders[name]
 
             if self.rank == 0:
                 with self.status_lock:
                     self.training_status["stage_one"]["current_trader"] = name
                     # 计算进度
-                    idx = trader_names.index(name)
-                    progress = int((idx / total_traders) * 100)
+                    progress = int(((idx + 1) / total_traders) * 100)
                     self.training_status["stage_one"]["progress"] = progress
                     self.save_training_status()
 
@@ -210,15 +237,21 @@ class TrainingManager:
             dist.barrier()
 
         # 训练市场环境官模型 (仅主进程)
-        if self.rank == 0:
+        if self.rank == 0 and market_data:
             try:
                 logger.info("开始训练市场环境官模型")
                 # 训练模型
-                self.market_judge.train(market_data["index_data"], market_data["concept_data"])
-                # 保存模型
-                market_model_path = os.path.join(self.models_path, "market_env_model")
-                self.market_judge.save_model(market_model_path)
-                logger.info(f"市场环境官模型训练完成并保存至: {market_model_path}")
+                if market_data.get("index_data") is not None and market_data.get("concept_data") is not None:
+                    if self.market_judge is not None:
+                        self.market_judge.train(market_data["index_data"], market_data["concept_data"])
+                        # 保存模型
+                        market_model_path = os.path.join(self.models_path, "market_env_model")
+                        self.market_judge.save_model(market_model_path)
+                        logger.info(f"市场环境官模型训练完成并保存至: {market_model_path}")
+                    else:
+                        logger.warning("市场环境官未初始化，跳过市场环境官模型训练。")
+                else:
+                    logger.warning("指数或概念数据不完整，跳过市场环境官模型训练。")
             except Exception as e:
                 logger.error(f"市场环境官模型训练失败: {e}")
                 return  # 发生错误时停止训练
@@ -261,7 +294,7 @@ class TrainingManager:
         start_date = (datetime.now() - timedelta(days=recent_days)).strftime("%Y-%m-%d")
 
         # 获取选中的股票列表 (仅主进程)
-        selected_stocks = None
+        selected_stocks: Optional[List[str]] = None
         if self.rank == 0:
             # 假设这是选股官分配的股票列表
             # 实际应用中，这应该从选股官模块获取
@@ -269,7 +302,7 @@ class TrainingManager:
             if not selected_stocks:
                 logger.warning("没有获取到选股官分配的股票，使用股票池中的前10只股票进行训练")
                 stock_pool = self.stock_pool_manager.get_stock_pool()
-                if not stock_pool.empty:
+                if stock_pool is not None and not stock_pool.empty:
                     selected_stocks = stock_pool["ts_code"].head(10).tolist()
                 else:
                     logger.error("股票池为空，无法进行二阶段训练")
@@ -277,9 +310,9 @@ class TrainingManager:
 
         # 分布式环境下，广播选中的股票列表
         if self.use_distributed:
-            selected_stocks = [selected_stocks] if selected_stocks is not None else [None]
-            dist.broadcast_object_list(selected_stocks, src=0)
-            selected_stocks = selected_stocks[0]
+            broadcast_list = [selected_stocks]
+            dist.broadcast_object_list(broadcast_list, src=0)
+            selected_stocks = broadcast_list[0]
             if not selected_stocks:
                 return
 
@@ -287,27 +320,27 @@ class TrainingManager:
         resource_allocation = self._optimize_resource_allocation("training", len(self.traders) * training_rounds)
 
         # 加载选中股票的数据 (仅主进程)
-        stock_data = None
+        stock_data: Optional[Dict[str, pd.DataFrame]] = None
         if self.rank == 0:
-            logger.info(f"加载选中的{len(selected_stocks)}只股票数据")
-            stock_data = {}
-            for ts_code in selected_stocks:
-                try:
-                    df = self.data_loader.load_stock_data(ts_code, start_date, end_date, **resource_allocation)
-                    if not df.empty:
-                        stock_data[ts_code] = df
-                except Exception as e:
-                    logger.error(f"加载股票{ts_code}数据失败: {e}")
-
+            if selected_stocks:
+                logger.info(f"加载选中的{len(selected_stocks)}只股票数据")
+                stock_data = {}
+                for ts_code in selected_stocks:
+                    try:
+                        df = self.data_loader.load_stock_data(ts_code, start_date, end_date, **resource_allocation)
+                        if df is not None and not df.empty:
+                            stock_data[ts_code] = df
+                    except Exception as e:
+                        logger.error(f"加载股票{ts_code}数据失败: {e}")
             if not stock_data:
                 logger.error("无法加载选中股票数据，二阶段训练失败")
                 return
 
         # 分布式环境下，广播股票数据
         if self.use_distributed:
-            stock_data = [stock_data] if stock_data is not None else [None]
-            dist.broadcast_object_list(stock_data, src=0)
-            stock_data = stock_data[0]
+            broadcast_list = [stock_data]
+            dist.broadcast_object_list(broadcast_list, src=0)
+            stock_data = broadcast_list[0]
             if not stock_data:
                 return
 
@@ -322,46 +355,50 @@ class TrainingManager:
             current_trader = self.training_status["stage_two"]["current_trader"]
             if current_trader and current_trader in trader_names:
                 start_index = trader_names.index(current_trader)
-                start_round = self.training_status["stage_two"]["round"] + 1  # 从上一轮的下一轮开始
+                current_round = self.training_status["stage_two"].get("round", 1)
+                start_round = current_round if current_round <= training_rounds else 1
                 if self.rank == 0:
                     logger.info(f"从交易员 {current_trader} 的第 {start_round} 轮继续训练")
 
         # 分布式训练模式下，每个进程负责训练不同的交易员
-        traders_to_train = trader_names[start_index:]
+        traders_to_train_indices = range(start_index, total_traders)
         if self.use_distributed:
-            # 将交易员列表分割到不同进程
-            chunk_size = (len(traders_to_train) + self.world_size - 1) // self.world_size
-            process_chunk = traders_to_train[self.rank * chunk_size : (self.rank + 1) * chunk_size]
-            traders_to_train = process_chunk
+            local_indices = list(traders_to_train_indices)
+            traders_to_train_indices = local_indices[self.rank :: self.world_size]
 
         # 为每个交易员模型进行训练
-        for name in traders_to_train:
+        for idx in traders_to_train_indices:
+            name = trader_names[idx]
             trader = self.traders[name]
 
             if self.rank == 0:
                 with self.status_lock:
                     self.training_status["stage_two"]["current_trader"] = name
                     # 计算进度
-                    idx = trader_names.index(name)
                     progress = int((idx / total_traders) * 100)
                     self.training_status["stage_two"]["progress"] = progress
                     self.save_training_status()
 
             logger.info(f"开始训练{name}交易员模型")
             try:
+                # 检查交易员是否已初始化
+                if trader is None:
+                    logger.warning(f"交易员 {name} 未初始化，跳过训练")
+                    continue
+
                 # 加载基础模型
                 model_path = os.path.join(self.models_path, f"{name}_base_model")
                 trader.load_model(model_path)
                 # 创建训练环境
-                trader.create_environment(stock_data)
-                # 进行多轮训练
-                rounds_to_train = training_rounds
-                if name == trader_names[start_index] and start_round > 1:
-                    rounds_to_train = training_rounds - start_round + 1
-                    if self.rank == 0:
-                        logger.info(f"交易员 {name} 需要训练 {rounds_to_train} 轮")
+                if stock_data:
+                    trader.create_environment(stock_data)
+                else:
+                    logger.error(f"交易员 {name} 缺少股票数据，无法创建训练环境。")
+                    continue
 
-                for round_num in range(start_round, training_rounds + 1):
+                # 进行多轮训练
+                rounds_to_run = range(start_round, training_rounds + 1)
+                for round_num in rounds_to_run:
                     if self.rank == 0:
                         with self.status_lock:
                             self.training_status["stage_two"]["round"] = round_num
@@ -461,118 +498,120 @@ class TrainingManager:
         # 这里只是模拟实现，实际应用中需要替换为真实的选股官接口
         return []
 
-    def run_full_training(self, start_date: str, end_date: str) -> None:
-        """
-        运行完整的训练流程（一阶段+二阶段+评估选择）
-        :param start_date: 一阶段训练开始日期
-        :param end_date: 一阶段训练结束日期
-        :return: 最佳模型字典
-        """
-        logger.info("开始完整训练流程")
-        # 一阶段训练
-        self.stage_one_training(start_date, end_date)
-        # 二阶段训练
-        self.stage_two_training()
-
-        # 训练完成后进行自动化评估和模型选择
-        from strategies.training_evaluator_selector import TrainingEvaluatorSelector
-
-        evaluator_selector = TrainingEvaluatorSelector(self)
-
-        # 使用最近30天的数据作为测试集
-        from datetime import datetime, timedelta
-
-        test_end_date = datetime.now().strftime("%Y-%m-%d")
-        test_start_date = (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d")
-
-        best_models = evaluator_selector.automated_evaluation_selection(test_start_date, test_end_date)
-        logger.info(f"完整训练流程完成，最佳模型已选定: {best_models.get('overall', '无')}")
-        return best_models
-
-    def train_model(
-        self, model_type: str = "all", start_date: Optional[str] = None, end_date: Optional[str] = None
-    ) -> Dict:
+    def train_model(self, model_type: str, start_date: str, end_date: str) -> Dict[str, Any]:
         """
         训练指定类型的模型
-        :param model_type: 模型类型 ('all', 'stable', 'trend', 'opportunistic', 'market')
+        :param model_type: 模型类型 ('stable', 'trend', 'opportunistic', 'market')
         :param start_date: 开始日期
         :param end_date: 结束日期
         :return: 训练结果
         """
+        logger.info(f"开始训练{model_type}模型，日期范围: {start_date} 至 {end_date}")
+
+        # 确保已初始化
         if not self.data_loader or not self.stock_pool_manager:
             logger.error("训练管理器未初始化，请先调用setup方法")
             return {"status": "error", "message": "训练管理器未初始化"}
 
-        if model_type == "all":
-            logger.info("训练所有模型")
-            # 使用默认日期（过去3年）
-            if not start_date or not end_date:
-                end_date = datetime.now().strftime("%Y-%m-%d")
-                start_date = (datetime.now() - timedelta(days=3 * 365)).strftime("%Y-%m-%d")
-            return self.run_full_training(start_date, end_date)
-        elif model_type == "market":
-            logger.info("仅训练市场环境官模型")
-            try:
-                # 使用默认日期（过去3年）
-                if not start_date or not end_date:
-                    end_date = datetime.now().strftime("%Y-%m-%d")
-                    start_date = (datetime.now() - timedelta(days=3 * 365)).strftime("%Y-%m-%d")
+        try:
+            if model_type == "market":
+                # 训练市场环境官模型
+                if self.market_judge is None:
+                    logger.error("市场环境官未初始化")
+                    return {"status": "error", "message": "市场环境官未初始化"}
 
-                # 加载数据
+                # 加载指数和概念数据
                 index_data = self.data_loader.load_index_data("000001.SH", start_date, end_date)
-                concept_data = self.data_loader.load_concept_data(start_date, end_date)
+                concept_data = None  # 暂时设置为None，因为DataLoader没有load_concept_data方法
 
-                # 训练模型
-                self.market_judge.train(index_data, concept_data)
+                if index_data is not None:
+                    self.market_judge.train(index_data, concept_data)
+                    market_model_path = os.path.join(self.models_path, "market_env_model")
+                    self.market_judge.save_model(market_model_path)
+                    logger.info(f"市场环境官模型训练完成并保存至: {market_model_path}")
+                    return {"status": "success", "message": "市场环境官模型训练完成"}
+                else:
+                    logger.error("无法加载指数数据")
+                    return {"status": "error", "message": "无法加载指数数据"}
 
-                # 保存模型
-                market_model_path = os.path.join(self.models_path, "market_env_model")
-                self.market_judge.save_model(market_model_path)
+            elif model_type in self.traders:
+                # 训练特定交易员模型
+                trader = self.traders[model_type]
+                if trader is None:
+                    logger.error(f"交易员 {model_type} 未初始化")
+                    return {"status": "error", "message": f"交易员 {model_type} 未初始化"}
 
-                logger.info(f"市场环境官模型训练完成并保存至: {market_model_path}")
-                return {"status": "success", "model_path": market_model_path}
-            except Exception as e:
-                logger.error(f"市场环境官模型训练失败: {e}")
-                return {"status": "error", "message": str(e)}
-        elif model_type in self.traders:
-            logger.info(f"仅训练{model_type}交易员模型")
-            try:
-                # 使用默认日期（过去3年）
-                if not start_date or not end_date:
-                    end_date = datetime.now().strftime("%Y-%m-%d")
-                    start_date = (datetime.now() - timedelta(days=3 * 365)).strftime("%Y-%m-%d")
-
-                # 加载数据
+                # 加载股票数据
                 stock_pool = self.stock_pool_manager.get_stock_pool()
-                if stock_pool.empty:
-                    logger.error("股票池为空，无法训练交易员模型")
+                if stock_pool is None or stock_pool.empty:
+                    logger.error("股票池为空，无法进行训练")
                     return {"status": "error", "message": "股票池为空"}
 
                 stock_codes = stock_pool["ts_code"].tolist()
-                stock_data = self.data_loader.load_stocks_data(stock_codes, start_date, end_date)
+                stock_data = {}
+                for ts_code in stock_codes:
+                    try:
+                        df = self.data_loader.load_stock_data(ts_code, start_date, end_date)
+                        if df is not None and not df.empty:
+                            stock_data[ts_code] = df
+                    except Exception as e:
+                        logger.error(f"加载股票{ts_code}数据失败: {e}")
 
-                # 训练模型
-                trader = self.traders[model_type]
+                if not stock_data:
+                    logger.error("无法加载股票数据")
+                    return {"status": "error", "message": "无法加载股票数据"}
+
+                # 训练交易员模型
                 trader.train_models(stock_data, is_improvement=False)
 
                 # 保存模型
                 model_path = os.path.join(self.models_path, f"{model_type}_base_model")
                 trader.save_model(model_path)
-
                 logger.info(f"{model_type}交易员模型训练完成并保存至: {model_path}")
-                return {"status": "success", "model_path": model_path}
-            except Exception as e:
-                logger.error(f"{model_type}交易员模型训练失败: {e}")
-                return {"status": "error", "message": str(e)}
-        else:
-            logger.error(f"未知的模型类型: {model_type}")
-            return {"status": "error", "message": f"未知的模型类型: {model_type}"}
+
+                return {"status": "success", "message": f"{model_type}交易员模型训练完成"}
+
+            else:
+                logger.error(f"不支持的模型类型: {model_type}")
+                return {"status": "error", "message": f"不支持的模型类型: {model_type}"}
+
+        except Exception as e:
+            logger.error(f"训练{model_type}模型失败: {e}")
+            return {"status": "error", "message": f"训练失败: {e!s}"}
+
+    def run_full_training(self, start_date: str, end_date: str) -> Dict[str, Any]:
+        """
+        运行完整训练流程：一阶段训练 + 二阶段训练
+        :param start_date: 开始日期
+        :param end_date: 结束日期
+        :return: 训练结果
+        """
+        logger.info(f"开始完整训练流程，日期范围: {start_date} 至 {end_date}")
+
+        # 执行一阶段训练
+        self.stage_one_training(start_date, end_date)
+
+        # 检查一阶段训练是否成功完成
+        with self.status_lock:
+            if not self.training_status["stage_one"]["completed"]:
+                logger.error("一阶段训练未完成，无法进行二阶段训练")
+                return {"status": "error", "message": "一阶段训练未完成"}
+
+        # 执行二阶段训练
+        self.stage_two_training()
+
+        logger.info("完整训练流程完成")
+
+        return {"status": "success", "message": "完整训练流程完成"}
+
+
+
 
 
 # 示例用法
 if __name__ == "__main__":
     # 初始化训练管理器
-    training_manager = TrainingManager()
+    training_manager: TrainingManager = TrainingManager()
     training_manager.setup()
 
     # 运行完整训练流程

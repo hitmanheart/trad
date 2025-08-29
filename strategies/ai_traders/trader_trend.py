@@ -2,21 +2,20 @@ import json
 import os
 
 from datetime import datetime
-from typing import Dict, Tuple
+from typing import Any, Dict, Tuple
 
 import numpy as np
 import pandas as pd
 import torch
 import torch.nn as nn
 
-from environments.trading_env import TradingEnv  # Assuming a generic TradingEnv exists
 from stable_baselines3 import PPO, SAC
 from stable_baselines3.common.evaluation import evaluate_policy
 
+from core.governance.version_control import get_git_commit_hash
 from core.logging.log_config import get_logger
-from core.trading.base_trader import BaseEnvTrader
-from core.utils.version_control import get_git_commit_hash
-from models.pnl_analysis import PnLAnalyser
+from strategies.ai_traders.base_trader import BaseEnvTrader
+from strategies.ai_traders.trader_stable import TradingEnv
 
 logger = get_logger(__name__)
 
@@ -64,17 +63,68 @@ class TrendTrader(BaseEnvTrader):
     基于趋势跟踪的AI交易员，使用PPO或SAC模型。
     """
 
-    def __init__(self, trader_id: str, version: str, config_path: str):
+    def __init__(self, config: Dict[str, Any]):
         """
         初始化趋势交易员。
+        
+        Args:
+            config (Dict[str, Any]): 交易员配置字典，包含trader_id、version等参数
         """
-        super().__init__(trader_id, version, config_path)
+        super().__init__(config)
         self.model = None
         self.is_trained = False
         logger.info(f"趋势交易员 {self.trader_id} (版本: {self.version}) 已初始化。")
 
-    def _create_environment(self) -> TrendTradingEnv:
-        """创建并返回趋势交易环境。"""
+    def prepare_data(self, stock_code: str, start_date: str, end_date: str) -> pd.DataFrame:
+        """
+        准备训练数据，包括获取股票数据和计算技术指标。
+        
+        Args:
+            stock_code (str): 股票代码
+            start_date (str): 开始日期
+            end_date (str): 结束日期
+            
+        Returns:
+            pd.DataFrame: 处理后的数据
+        """
+        logger.info(f"为股票 {stock_code} 准备数据，时间范围: {start_date} 到 {end_date}")
+
+        # 从数据加载器获取数据
+        from common.data_loader import DataLoader
+        data_loader = DataLoader()
+        df = data_loader.get_stock_data(stock_code, start_date, end_date, "qfq")
+
+        if df.empty:
+            logger.error(f"无法获取股票 {stock_code} 的数据")
+            raise ValueError(f"无法获取股票数据: {stock_code}")
+
+        # 计算技术指标
+        import talib as ta
+        df["ma5"] = ta.SMA(df["close"], timeperiod=5)
+        df["ma10"] = ta.SMA(df["close"], timeperiod=10)
+        df["ma20"] = ta.SMA(df["close"], timeperiod=20)
+        df["ma60"] = ta.SMA(df["close"], timeperiod=60)
+        df["macd"], df["macdsignal"], df["macdhist"] = ta.MACD(
+            df["close"], fastperiod=12, slowperiod=26, signalperiod=9
+        )
+        df["rsi14"] = ta.RSI(df["close"], timeperiod=14)
+
+        self.data = df.dropna()
+        logger.info(f"数据准备完成，共 {len(self.data)} 条记录")
+        return self.data
+
+    def create_environment(self, data: pd.DataFrame, **kwargs) -> TrendTradingEnv:
+        """
+        根据准备好的数据创建交易环境。
+        
+        Args:
+            data (pd.DataFrame): 准备好的数据
+            **kwargs: 其他参数
+            
+        Returns:
+            TrendTradingEnv: 交易环境实例
+        """
+        self.data = data
         env_config = self.config.get("environment", {})
         return TrendTradingEnv(
             data=self.data,
@@ -83,6 +133,21 @@ class TrendTrader(BaseEnvTrader):
             risk_manager=None,  # To be replaced by governance/risk management modules
             trader_id=self.trader_id,
         )
+
+    def train_model(self, data: pd.DataFrame, **kwargs) -> Any:
+        """
+        训练交易模型。
+        
+        Args:
+            data (pd.DataFrame): 训练数据
+            **kwargs: 其他参数
+            
+        Returns:
+            Any: 训练好的模型
+        """
+        self.data = data
+        self.train(**kwargs)
+        return self.model
 
     def train(self, total_timesteps: int = 20000, model_type: str = "PPO"):
         """训练AI模型。"""
@@ -214,12 +279,19 @@ class TrendTrader(BaseEnvTrader):
             return
 
         initial_balance = self.config["environment"].get("initial_balance", 100000)
-        analyser = PnLAnalyser(initial_balance)
-        pnl_df = analyser.calculate_pnl(signals)
 
-        logger.info("--- 性能分析 ---")
-        logger.info(f"最终资产: {pnl_df['portfolio_value'].iloc[-1]:.2f}")
-        logger.info(f"总回报率: {((pnl_df['portfolio_value'].iloc[-1] / initial_balance) - 1) * 100:.2f}%")
+        # 简单的性能分析实现
+        if "price" in signals.columns and "signal" in signals.columns:
+            buy_signals = signals[signals["signal"] == "BUY"]
+            sell_signals = signals[signals["signal"] == "SELL"]
+
+            logger.info("--- 性能分析 ---")
+            logger.info(f"初始资金: {initial_balance:.2f}")
+            logger.info(f"买入信号数量: {len(buy_signals)}")
+            logger.info(f"卖出信号数量: {len(sell_signals)}")
+            logger.info(f"持仓信号数量: {len(signals[signals['signal'] == 'HOLD'])}")
+        else:
+            logger.warning("信号数据缺少必要的列，无法进行详细分析")
 
 
 if __name__ == "__main__":

@@ -2,17 +2,19 @@ import json
 import os
 
 from datetime import datetime
+from typing import Any, Dict
 
 import numpy as np
 import pandas as pd
 
-from environments.trading_env import TradingEnv  # Assuming a generic TradingEnv exists
 from stable_baselines3 import PPO, SAC
 from stable_baselines3.common.evaluation import evaluate_policy
 
+from core.governance.version_control import get_git_commit_hash
 from core.logging.log_config import get_logger
-from core.trading.base_trader import BaseEnvTrader
-from core.utils.version_control import get_git_commit_hash
+from strategies.ai_traders.base_trader import BaseEnvTrader
+
+from .trader_stable import TradingEnv
 
 logger = get_logger(__name__)
 
@@ -23,30 +25,71 @@ class OpportunisticTrader(BaseEnvTrader):
     继承自 BaseEnvTrader，利用其标准化的工作流程。
     """
 
-    def __init__(self, trader_id: str, version: str, config_path: str):
+    def __init__(self, config: Dict[str, Any]):
         """
         初始化机会型交易员。
 
         Args:
-            trader_id (str): 交易员的唯一标识符。
-            version (str): 交易员的版本。
-            config_path (str): 交易员配置文件的路径。
+            config (Dict[str, Any]): 交易员配置字典，包含trader_id、version等参数
         """
-        super().__init__(trader_id, version, config_path)
+        super().__init__(config)
         self.model = None
         self.is_trained = False
         logger.info(f"机会型交易员 {self.trader_id} (版本: {self.version}) 已初始化。")
 
-    def _create_environment(self, data: pd.DataFrame) -> TradingEnv:
+    def prepare_data(self, **kwargs) -> pd.DataFrame:
+        """
+        准备训练数据，支持多种股票的数据获取。
+        
+        Args:
+            **kwargs: 包含股票代码、开始日期、结束日期等参数
+            
+        Returns:
+            pd.DataFrame: 合并后的多股票数据
+        """
+        stock_code = kwargs.get("stock_code")
+        start_date = kwargs.get("start_date")
+        end_date = kwargs.get("end_date")
+
+        if not all([stock_code, start_date, end_date]):
+            raise ValueError("必须提供 stock_code, start_date, end_date 参数")
+
+        logger.info(f"为股票 {stock_code} 准备数据，时间范围: {start_date} 到 {end_date}")
+
+        # 从数据加载器获取数据
+        from common.data_loader import DataLoader
+        data_loader = DataLoader()
+        df = data_loader.get_stock_data(stock_code, start_date, end_date, "qfq")
+
+        if df.empty:
+            logger.error(f"无法获取股票 {stock_code} 的数据")
+            raise ValueError(f"无法获取股票数据: {stock_code}")
+
+        # 重命名列以包含股票代码
+        df = df.rename(columns={
+            "open": f"{stock_code}_open",
+            "high": f"{stock_code}_high",
+            "low": f"{stock_code}_low",
+            "close": f"{stock_code}_close",
+            "volume": f"{stock_code}_volume"
+        })
+
+        self.data = df
+        logger.info(f"数据准备完成，共 {len(self.data)} 条记录")
+        return self.data
+
+    def create_environment(self, data: pd.DataFrame, **kwargs) -> TradingEnv:
         """
         根据数据创建并返回一个交易环境。
 
         Args:
             data (pd.DataFrame): 包含市场数据的DataFrame。
+            **kwargs: 其他参数
 
         Returns:
             TradingEnv: 配置好的交易环境实例。
         """
+        self.data = data
         env_config = self.config.get("environment", {})
         window_size = env_config.get("window_size", 60)
 
@@ -68,6 +111,21 @@ class OpportunisticTrader(BaseEnvTrader):
             raise ValueError("无法创建环境，因为缺少必要的数据列。")
 
         return TradingEnv(data=data, window_size=window_size, series_codes=series_codes, **env_config.get("params", {}))
+
+    def train_model(self, data: pd.DataFrame, **kwargs) -> Any:
+        """
+        训练交易模型。
+
+        Args:
+            data (pd.DataFrame): 训练数据
+            **kwargs: 其他参数
+            
+        Returns:
+            Any: 训练好的模型
+        """
+        self.data = data
+        self.train(data, **kwargs)
+        return self.model
 
     def train(self, data: pd.DataFrame, force_retrain: bool = False):
         """

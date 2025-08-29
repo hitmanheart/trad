@@ -8,6 +8,23 @@ from datetime import datetime
 from threading import Lock
 from typing import Any, ClassVar, Dict, Optional
 
+# 尝试导入pymongo相关模块
+try:
+    import pymongo
+    from pymongo import MongoClient
+    from pymongo.errors import ConnectionFailure
+    PYMONGO_AVAILABLE = True
+except ImportError:
+    PYMONGO_AVAILABLE = False
+    MongoClient = None
+    ConnectionFailure = None
+
+# 尝试导入pandas
+try:
+    import pandas as pd
+except ImportError:
+    pd = None
+
 # 尝试导入数据质量报告模块
 try:
     from data.quality_report import DataQualityReport

@@ -1,6 +1,31 @@
 {
-    "tushare": {
-        "token": "5f870e6f169ba3ba43fec95ef3c4fc55f6ddc1249eb93d51553244a5"
+    "tushare_token": "5f870e6f169ba3ba43fec95ef3c4fc55f6ddc1249eb93d51553244a5",
+    "data_sources": {
+        "source_priority": {
+            "stock_daily": [
+                "akshare",
+                "tushare",
+                "baostock"
+            ],
+            "index_daily": [
+                "akshare",
+                "tushare",
+                "baostock"
+            ],
+            "stock_minute": [
+                "tushare",
+                "akshare"
+            ],
+            "index_minute": [
+                "tushare",
+                "akshare"
+            ]
+        },
+        "akshare": {},
+        "tushare": {
+            "token": "5f870e6f169ba3ba43fec95ef3c4fc55f6ddc1249eb93d51553244a5"
+        },
+        "baostock": {}
     },
     "news_sources": {
         "tushare": {
@@ -145,6 +170,24 @@
             "promote_threshold": 0.2,
             "demote_threshold": -0.1,
             "min_evaluation_period_days": 30
+        }
+    },
+    "technical_indicators": {
+        "enabled": true,
+        "indicators_dir": "g:/gp/trad/indicators",
+        "frequencies": {
+            "daily": [
+                "atr",
+                "kdj",
+c                "roc",
+                "cci"
+            ],
+            "weekly": [
+                "atr",
+                "kdj",
+                "roc",
+                "cci"
+            ]
         }
     }
 }

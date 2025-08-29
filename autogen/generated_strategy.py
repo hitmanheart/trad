@@ -1,3 +1,4 @@
+import copy
 import importlib
 
 from strategies.base_trader import BaseTrader
@@ -15,6 +16,11 @@ class GeneratedStrategy(BaseTrader):
         self.params = self.config.get("params", {})
         self.symbols = self.config.get("symbols", [])
 
+    def clone(self):
+        """创建并返回当前策略的一个深层副本。"""
+        cloned_config = copy.deepcopy(self.config)
+        return GeneratedStrategy(config=cloned_config)
+
     def initialize(self):
         """根据策略配置初始化指标和规则。"""
         super().initialize()  # 调用基类的initialize方法
@@ -27,36 +33,45 @@ class GeneratedStrategy(BaseTrader):
             instance_id = indicator_config["id"]
             self.indicators[instance_id] = self._create_indicator(indicator_config)
 
+    def get_params(self):
+        """返回策略的参数。"""
+        return self.params
+
+    def set_params(self, params):
+        """设置策略的参数。"""
+        self.params = params
+        self.config["params"] = params
+        # 参数更新后需要重新初始化
+        self.initialize()
+
     def _create_indicator(self, config: dict):
         """根据配置动态创建指标实例。"""
-        indicator_name = config.get("name")
-        indicator_params = {k: v for k, v in config.items() if k not in ["name", "id"]}
+        class_path = config.get("indicator_class")
+        indicator_name = config.get("name")  # 用于日志记录
 
-        # 尝试多种可能的指标模块路径
-        possible_paths = [
-            f"core.indicators.{indicator_name.lower()}",
-            f"indicators.{indicator_name.lower()}",
-            f"core.indicators.{indicator_name}",
-        ]
+        if not class_path:
+            self.logger.warning(f"指标 '{indicator_name}' 的配置中缺少 'indicator_class' 字段，将跳过该指标。")
+            return None
 
-        IndicatorClass = None
-        for path in possible_paths:
-            try:
-                module = importlib.import_module(path)
-                IndicatorClass = getattr(module, indicator_name)
-                break
-            except (ImportError, AttributeError):
-                continue
+        # 从配置中提取参数, 排除非参数键
+        indicator_params = {
+            k: v for k, v in config.items() if k not in ["id", "name", "indicator_class"]
+        }
 
-        if IndicatorClass is None:
-            # 如果都找不到，返回none表示指标不可用
-            self.logger.warning(f"无法找到指标类 '{indicator_name}'，将跳过该指标")
+        try:
+            # 动态导入模块和类
+            module_path, class_name = class_path.rsplit('.', 1)
+            module = importlib.import_module(module_path)
+            indicator_class = getattr(module, class_name)
+        except (ImportError, AttributeError, ValueError) as e:
+            self.logger.error(f"无法从路径 '{class_path}' 加载指标类: {e}")
             return None
 
         try:
-            return IndicatorClass(**indicator_params)
+            # 使用提取的参数实例化指标
+            return indicator_class(**indicator_params)
         except Exception as e:
-            self.logger.error(f"创建指标 '{indicator_name}' 实例失败: {e}")
+            self.logger.error(f"创建指标 '{indicator_name}' ({class_path}) 实例失败: {e}")
             return None
 
     def _core_decision_logic(self, data, market_data=None, portfolio=None):

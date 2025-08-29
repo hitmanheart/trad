@@ -80,9 +80,9 @@ class OptimizationLoop:
 
         # 分析门控决策
         if gating_decisions:
-            # gating_decisions 是一个 Dict[str, List[Dict[str, Any]]]，需要展平处理
+            # gating_decisions 是一个 Dict[str, List[Dict[str, Any]]]，需要展平 处理
             all_decisions = []
-            for trace_id, decisions_list in gating_decisions.items():
+            for _trace_id, decisions_list in gating_decisions.items():
                 all_decisions.extend(decisions_list)
 
             warn_count = sum(1 for d in all_decisions if d.get("data", {}).get("decision") == "WARN")

@@ -2,7 +2,9 @@
 This module defines the DataValidator class, which serves as a unified entry point for
 data quality checks, orchestrating various validation and cleaning tools.
 """
+
 import logging
+
 from typing import Any, Dict, Tuple
 
 import pandas as pd
@@ -13,6 +15,7 @@ from .quality_report import DataQualityReport
 
 # Configure the logger for this module
 logger = logging.getLogger(__name__)
+
 
 class DataValidator:
     """
@@ -91,7 +94,9 @@ class DataValidator:
                     self.report.record_missing_values(missing_info)
                     logger.warning(f"[DataValidator] Missing values found and handled for '{self.data_type}'.")
             except Exception as e:
-                logger.error(f"[DataValidator] Error during missing value handling for '{self.data_type}': {e}", exc_info=True)
+                logger.error(
+                    f"[DataValidator] Error during missing value handling for '{self.data_type}': {e}", exc_info=True
+                )
 
         # Step 2: Detect and handle outliers
         if self.outlier_detector:
@@ -101,7 +106,9 @@ class DataValidator:
                     self.report.record_outliers(outlier_info)
                     logger.warning(f"[DataValidator] Outliers found and handled for '{self.data_type}'.")
             except Exception as e:
-                logger.error(f"[DataValidator] Error during outlier detection for '{self.data_type}': {e}", exc_info=True)
+                logger.error(
+                    f"[DataValidator] Error during outlier detection for '{self.data_type}': {e}", exc_info=True
+                )
 
         # Record the final state and save the report
         self.report.record_final_state(df_clean)

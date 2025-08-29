@@ -98,12 +98,6 @@ class ConfigManager:
         deep_update(cls._config, new_config)
         logger.info(f"配置已通过字典更新。更新的顶级键: {list(new_config.keys())}")
 
-    def __new__(cls) -> "ConfigManager":
-        """单例模式"""
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-        return cls._instance
-
     def __init__(self):
         """初始化配置，确保只加载一次。"""
         if not self.__class__._initialized:

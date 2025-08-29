@@ -3,16 +3,14 @@
 简单验证脚本：测试AIEvolutionaryFramework修复
 """
 
+import logging
 import sys
+from unittest.mock import MagicMock
 
 sys.path.insert(0, "/app")
 
 # 设置日志级别为ERROR减少输出
-import logging
-
 logging.getLogger().setLevel(logging.ERROR)
-
-from unittest.mock import MagicMock
 
 try:
     from strategies.ai_evolutionary_framework import AIEvolutionaryFramework

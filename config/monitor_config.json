@@ -1,0 +1,13 @@
+{
+    "convergence_threshold": 0.9,
+    "stagnation_generations": 10,
+    "diversity_threshold": 0.1,
+    "interventions": {
+        "increase_mutation_rate": {
+            "factor": 1.5
+        },
+        "trigger_cataclysm": {
+            "survival_rate": 0.3
+        }
+    }
+}

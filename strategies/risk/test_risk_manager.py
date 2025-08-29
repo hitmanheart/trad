@@ -2,16 +2,15 @@ import json
 import os
 import sys
 import unittest
-
-# 将项目根目录添加到sys.path
-project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
-if project_root not in sys.path:
-    sys.path.append(project_root)
-
 from datetime import datetime
 from unittest.mock import patch
 
 from strategies.risk.risk_manager import RiskManager
+
+# 将项目根目录添加到sys.path
+project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if project_root not in sys.path:
+    sys.path.append(project_root)
 
 
 class TestRiskManagerNewFeatures(unittest.TestCase):
@@ -129,7 +128,7 @@ class TestRiskManagerNewFeatures(unittest.TestCase):
             "total_value": 1000000,
             "positions": {"AAPL": 500},
             "liquidity": {"AAPL": 500000},  # 低于流动性阈值（100万）
-            "daily_loss": -0.02, # 修正为负数以通过前面的检查
+            "daily_loss": -0.02,  # 修正为负数以通过前面的检查
         }
 
         # 执行风险检查
@@ -240,7 +239,7 @@ class TestRiskManagerNewFeatures(unittest.TestCase):
         rm = RiskManager(config={"max_daily_loss": 0.1, "max_position_size": 0.1, "stop_loss_threshold": 0.05})
         rm.original_risk_params = rm.config.copy()
         rm.adjust_risk_parameters_based_on_market_regime("trend_up")
-        
+
         # 牛市应适当放松风险参数
         self.assertGreater(rm.config["max_position_size"], rm.original_risk_params["max_position_size"])
         self.assertGreater(rm.config["stop_loss_threshold"], rm.original_risk_params["stop_loss_threshold"])
@@ -251,7 +250,7 @@ class TestRiskManagerNewFeatures(unittest.TestCase):
         rm = RiskManager(config={"max_daily_loss": 0.1, "max_position_size": 0.1, "stop_loss_threshold": 0.05})
         rm.original_risk_params = rm.config.copy()
         rm.adjust_risk_parameters_based_on_market_regime("trend_down")
-        
+
         # 熊市应收紧风险参数
         self.assertLess(rm.config["max_position_size"], rm.original_risk_params["max_position_size"])
         self.assertLess(rm.config["stop_loss_threshold"], rm.original_risk_params["stop_loss_threshold"])
@@ -262,7 +261,7 @@ class TestRiskManagerNewFeatures(unittest.TestCase):
         rm = RiskManager(config={"max_daily_loss": 0.1, "max_position_size": 0.1, "stop_loss_threshold": 0.05})
         rm.original_risk_params = rm.config.copy()
         rm.adjust_risk_parameters_based_on_market_regime("volatile")
-        
+
         # 震荡市应显著收紧风险参数
         self.assertAlmostEqual(rm.config["max_position_size"], rm.original_risk_params["max_position_size"] * 0.7)
         self.assertAlmostEqual(rm.config["stop_loss_threshold"], rm.original_risk_params["stop_loss_threshold"] * 0.8)
@@ -273,7 +272,7 @@ class TestRiskManagerNewFeatures(unittest.TestCase):
         rm = RiskManager(config={"max_daily_loss": 0.1, "max_position_size": 0.1, "stop_loss_threshold": 0.05})
         rm.original_risk_params = rm.config.copy()
         rm.adjust_risk_parameters_based_on_market_regime("range_bound")
-        
+
         # 盘整市应适度收紧风险参数
         self.assertLess(rm.config["max_position_size"], rm.original_risk_params["max_position_size"])
         self.assertLess(rm.config["stop_loss_threshold"], rm.original_risk_params["stop_loss_threshold"])
@@ -284,7 +283,7 @@ class TestRiskManagerNewFeatures(unittest.TestCase):
         rm = RiskManager(config={"max_daily_loss": 0.1, "max_position_size": 0.1, "stop_loss_threshold": 0.05})
         rm.original_risk_params = rm.config.copy()
         rm.adjust_risk_parameters_based_on_market_regime("unknown")
-        
+
         # 未知状态应保持原始风险参数不变
         self.assertEqual(rm.config["max_position_size"], rm.original_risk_params["max_position_size"])
         self.assertEqual(rm.config["stop_loss_threshold"], rm.original_risk_params["stop_loss_threshold"])

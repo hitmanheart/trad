@@ -3,7 +3,7 @@ repos:
     rev: v0.4.10
     hooks:
       - id: ruff
-        args: ["--fix"]
+        args: ["--fix", "--config", "pyproject.toml"]
       - id: ruff-format
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -28,19 +28,5 @@ repos:
         args: ["-c", "pyproject.toml", "--exit-zero", "--format", "json"]
         exclude: "tests|examples|ui|docs|tushare_api_docs"
 
-  - repo: local
-    hooks:
-      - id: mypy
-        name: mypy
-        entry: mypy
-        language: python
-        types: [python]
-        require_serial: true
-        args: ["--config-file", "pyproject.toml"]
-        exclude: "(tests/|examples/|ui/|docs/|tushare_api_docs/|tools/)"
-      - id: pyright
-        name: pyright
-        entry: pyright
-        language: system
-        types: [python]
-        exclude: "(tests/|examples/|ui/|docs/|tushare_api_docs/|tools/)"
+  # Note: mypy and pyright are only available inside Docker container
+  # Use scripts/dev.sh for full code quality checks including mypy and pyright

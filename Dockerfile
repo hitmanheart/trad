@@ -27,8 +27,8 @@ RUN wget http://prdownloads.sourceforge.net/ta-lib/ta-lib-0.4.0-src.tar.gz && \
 
 # 复制requirements.txt并安装Python依赖
 COPY requirements.txt requirements-dev.txt ./
-RUN pip install --no-cache-dir -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple && \
-    pip install --no-cache-dir -r requirements-dev.txt -i https://pypi.tuna.tsinghua.edu.cn/simple && \
+RUN pip install --no-cache-dir --force-reinstall -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple && \
+    pip install --no-cache-dir --force-reinstall -r requirements-dev.txt -i https://pypi.tuna.tsinghua.edu.cn/simple && \
     pip install TA-Lib -i https://pypi.tuna.tsinghua.edu.cn/simple
 
 # Copy pre-downloaded NLTK data

@@ -24,6 +24,7 @@ class BaseEnvTrader(ABC):
         self.env = None
         self.is_trained = False
         self.trader_id = config.get("trader_id", self.__class__.__name__)
+        self.version = config.get("version", "1.0.0")
         logger.info(f"Initializing {self.trader_id} with config: {config}")
 
     @abstractmethod

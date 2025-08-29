@@ -13,7 +13,7 @@ class TestStockSelectorMoE(unittest.TestCase):
     @patch("strategies.stock_selector.DataProcessor")
     @patch("strategies.stock_selector.DataLoader")
     @patch("strategies.stock_selector.MarketEnvJudge")
-    def setUp(self, MockMarketEnvJudge, MockDataLoader, MockDataProcessor, MockStockPoolManager):
+    def setUp(self, mock_market_env_judge, mock_data_loader, mock_data_processor, mock_stock_pool_manager):
         """
         Set up for the tests.
         """
@@ -26,10 +26,10 @@ class TestStockSelectorMoE(unittest.TestCase):
         }
 
         # Mock the constructor of StockSelector's dependencies
-        self.mock_market_judge = MockMarketEnvJudge.return_value
-        self.mock_data_loader = MockDataLoader.get_instance.return_value
-        self.mock_data_processor = MockDataProcessor.return_value
-        self.mock_stock_pool_manager = MockStockPoolManager.return_value
+        self.mock_market_judge = mock_market_env_judge.return_value
+        self.mock_data_loader = mock_data_loader.get_instance.return_value
+        self.mock_data_processor = mock_data_processor.return_value
+        self.mock_stock_pool_manager = mock_stock_pool_manager.return_value
 
         self.stock_selector = StockSelector(config=self.config)
 

@@ -1,16 +1,15 @@
 import os
 import sys
 import unittest
-
 from unittest.mock import MagicMock, patch
+
+from config.config_manager import ConfigManager
+from services.strategy_generation_service import StrategyGenerationService
 
 # 添加项目根目录到Python路径
 project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
-
-from config.config_manager import ConfigManager
-from services.strategy_generation_service import StrategyGenerationService
 
 
 class TestStrategyGenerationService(unittest.TestCase):
@@ -35,10 +34,10 @@ class TestStrategyGenerationService(unittest.TestCase):
         self.patcher_performance = patch("core.performance_analyzer.PerformanceAnalyzer")
         self.patcher_reward = patch("strategies.evolutionary_optimizer.RewardMechanism")
 
-        self.MockBacktestEngine = self.patcher_backtest.start()
-        self.MockSSOTEvaluator = self.patcher_evaluator.start()
-        self.MockHyperparameterOptimizer = self.patcher_hpo.start()
-        self.MockEvolutionaryOptimizer = self.patcher_evo.start()
+        self.mock_backtest_engine = self.patcher_backtest.start()
+        self.mock_ssot_evaluator = self.patcher_evaluator.start()
+        self.mock_hyperparameter_optimizer = self.patcher_hpo.start()
+        self.mock_evolutionary_optimizer = self.patcher_evo.start()
         self.mock_strategy_manager_class = self.patcher_sm.start()
         self.mock_ai_framework_class = self.patcher_ai_framework.start()
         self.mock_data_cache_class = self.patcher_data_cache.start()

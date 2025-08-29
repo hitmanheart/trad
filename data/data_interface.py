@@ -158,7 +158,17 @@ class StandardDataFormat:
         if kind in ["stock", "index"] and "symbol" in df.columns and "date" in df.columns:
             if df.duplicated(subset=["symbol", "date"]).any():
                 return False
-        elif (kind == "index" and "date" in df.columns and "symbol" not in df.columns and df.duplicated(subset=["date"]).any()) or (kind == "financial" and "symbol" in df.columns and "report_date" in df.columns and df.duplicated(subset=["symbol", "report_date"]).any()):
+        elif (
+            kind == "index"
+            and "date" in df.columns
+            and "symbol" not in df.columns
+            and df.duplicated(subset=["date"]).any()
+        ) or (
+            kind == "financial"
+            and "symbol" in df.columns
+            and "report_date" in df.columns
+            and df.duplicated(subset=["symbol", "report_date"]).any()
+        ):
             return False
 
         # 检查排序（按 date 升序）

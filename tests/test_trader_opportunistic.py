@@ -6,7 +6,7 @@ import pandas as pd
 
 from config.config_manager import ConfigManager
 from data.loader.data_loader import DataLoader
-from strategies.trader_opportunistic import OpportunisticTrader
+from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 
 
 class TestOpportunisticTrader(unittest.TestCase):
@@ -37,8 +37,8 @@ class TestOpportunisticTrader(unittest.TestCase):
 
     def test_initialization(self):
         # Mock DataLoader以避免MongoDB连接
-        with patch("strategies.trader_opportunistic.DataLoader") as MockDataLoader:
-            mock_loader_instance = MockDataLoader.return_value
+        with patch("strategies.ai_traders.trader_opportunistic.DataLoader") as mock_data_loader:
+            mock_loader_instance = mock_data_loader.return_value
             mock_loader_instance.get_preferred_minute_frequency.return_value = "daily"
 
             trader = OpportunisticTrader(**self.trader_args, config=self.config)
@@ -47,18 +47,18 @@ class TestOpportunisticTrader(unittest.TestCase):
             self.assertEqual(trader.sector_index, "399106")
             self.assertEqual(trader.models, {})
 
-    @patch("strategies.trader_opportunistic.DataProcessor")
-    @patch("strategies.trader_opportunistic.DataLoader")
-    def test_prepare_data_success_path(self, MockDataLoader, MockDataProcessor):
+    @patch("strategies.ai_traders.trader_opportunistic.DataProcessor")
+    @patch("strategies.ai_traders.trader_opportunistic.DataLoader")
+    def test_prepare_data_success_path(self, mock_data_loader, mock_data_processor):
         # Mock a a
-        mock_loader_instance = MockDataLoader.return_value
+        mock_loader_instance = mock_data_loader.return_value
         mock_loader_instance.get_preferred_minute_frequency.return_value = "daily"
         mock_loader_instance.load_stock_data.return_value = pd.DataFrame({"close": [1, 2, 3]})
         mock_loader_instance.load_index_data.return_value = pd.DataFrame({"close": [4, 5, 6]})
         mock_loader_instance.load_fund_flow_data.return_value = pd.DataFrame({"buy_value": [100, 200, 300]})
 
         # Mock the DataProcessor and its methods
-        mock_processor_instance = MockDataProcessor.return_value
+        mock_processor_instance = mock_data_processor.return_value
         # Let clean_data return a modified DataFrame to check data flow
         mock_processor_instance.clean_data.side_effect = lambda df, data_type: df.assign(cleaned=True)
         mock_processor_instance.add_moneyflow_indicators.side_effect = lambda df: df.assign(indicators_added=True)
@@ -83,11 +83,11 @@ class TestOpportunisticTrader(unittest.TestCase):
         # self.assertEqual(mock_processor_instance.clean_data.call_count, 4)
         # mock_processor_instance.add_moneyflow_indicators.assert_called_once()
 
-    @patch("strategies.trader_opportunistic.DataProcessor")
-    @patch("strategies.trader_opportunistic.DataLoader")
-    def test_prepare_data_fund_flow_failure(self, MockDataLoader, MockDataProcessor):
+    @patch("strategies.ai_traders.trader_opportunistic.DataProcessor")
+    @patch("strategies.ai_traders.trader_opportunistic.DataLoader")
+    def test_prepare_data_fund_flow_failure(self, mock_data_loader, mock_data_processor):
         # Mock the DataLoader to simulate failure
-        mock_loader_instance = MockDataLoader.return_value
+        mock_loader_instance = mock_data_loader.return_value
         mock_loader_instance.get_preferred_minute_frequency.return_value = "daily"
         mock_loader_instance.load_stock_data.return_value = pd.DataFrame({"close": [1, 2, 3]})
         mock_loader_instance.load_index_data.return_value = pd.DataFrame({"close": [4, 5, 6]})
@@ -100,7 +100,7 @@ class TestOpportunisticTrader(unittest.TestCase):
                 raise ValueError("clean_data was unexpectedly called with data_type='margin'")
             return df.assign(cleaned=True)
 
-        mock_processor_instance = MockDataProcessor.return_value
+        mock_processor_instance = mock_data_processor.return_value
         mock_processor_instance.clean_data.side_effect = clean_data_side_effect
         mock_processor_instance.add_moneyflow_indicators.side_effect = lambda df: df.assign(indicators_added=True)
 

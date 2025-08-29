@@ -1,7 +1,5 @@
 import concurrent.futures
 import logging
-
-logger = logging.getLogger(__name__)
 import os
 import queue
 import threading
@@ -16,16 +14,16 @@ import pandas as pd
 from backtest.data.data_manager import BacktestDataManager
 from backtest.results.standard_report import StandardReport
 from core.data.structures import MarketData, Portfolio
-
-# 导入事件系统组件
 from core.events import EventQueue, EventType, MarketEvent
 from core.logging.log_config import get_logger
-from core.settings import settings  # 导入统一的配置对象
+from core.position_sizing.sizer_engines import AbstractPositionSizer, FixedPositionSizer
+from core.settings import settings
 from core.signal_to_order import SignalConverter
 from core.strategies.base_strategy import BaseStrategy
-from strategies.capital.sizer_engines import AbstractPositionSizer, FixedPositionSizer
+from strategies.risk.risk_manager import RiskManager
 from strategies.strategy_manager import StrategyManager
 
+logger = logging.getLogger(__name__)
 logger = get_logger("backtest_engine")
 
 # 线程本地存储，用于多线程回测
@@ -89,8 +87,6 @@ class BacktestEngine:
         """确保所有组件已加载"""
         if self.risk_manager is None:
             try:
-                from strategies.risk.risk_manager import RiskManager
-
                 self.risk_manager = RiskManager()
             except ImportError:
                 self.risk_manager = None

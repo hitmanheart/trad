@@ -1,10 +1,11 @@
 import unittest
 
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pandas as pd
 import pytest
 
+from core.data.structures import MarketData
 from core.exceptions import (
     DataValidationError,
     TraderInitializationError,
@@ -143,11 +144,6 @@ class TestTraderStatus(unittest.TestCase):
             self.trader._transition_to(TraderStatus.RUNNING)
             self.assertEqual(self.trader.get_status(), TraderStatus.RUNNING)
             mock_log_info.assert_called_with(f"Trader '{self.trader.name}' status changed from INITIALIZED to RUNNING")
-
-
-from unittest.mock import Mock
-
-from core.data.structures import MarketData
 
 
 class TestMovingAverageTrader(unittest.TestCase):

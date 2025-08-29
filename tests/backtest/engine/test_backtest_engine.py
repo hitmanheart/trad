@@ -1,20 +1,18 @@
+import logging
 import os
 import sys
+import unittest
 
 # 将项目根目录添加到 sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
 
-import logging
-import unittest
-
-logger = logging.getLogger(__name__)
-
 import pandas as pd
-
 from backtest.engine.backtest_engine import BacktestEngine
 from config.config_manager import ConfigManager
 from core.data.structures import MarketData
 from data.loader.data_loader import DataLoader
+
+logger = logging.getLogger(__name__)
 
 try:
     from strategies.strategy_manager import StrategyManager

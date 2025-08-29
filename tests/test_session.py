@@ -1,10 +1,11 @@
 import unittest
-import uuid
+
 from datetime import datetime
+
 from core.session import TradingSession
 
-class TestTradingSession(unittest.TestCase):
 
+class TestTradingSession(unittest.TestCase):
     def test_session_creation_with_defaults(self):
         """Test session creation with a generated UUID."""
         session = TradingSession()
@@ -66,5 +67,6 @@ class TestTradingSession(unittest.TestCase):
         self.assertIsNotNone(session_dict["start_time"])
         self.assertIsNotNone(session_dict["end_time"])
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     unittest.main()

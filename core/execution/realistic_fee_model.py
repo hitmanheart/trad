@@ -1,4 +1,5 @@
 import logging
+
 from typing import Any, Dict, Optional
 
 from .i_fee_model import IFeeModel
@@ -40,8 +41,10 @@ class RealisticFeeModel(IFeeModel):
         """
         total_fee = 0.0
         trade_value = trade.executed_price * trade.executed_quantity
-        
-        logger.info(f"[RealisticFeeModel] Calculating fee for trade: side={trade.order.side}, asset={trade.order.asset_id}, value={trade_value}")
+
+        logger.info(
+            f"[RealisticFeeModel] Calculating fee for trade: side={trade.order.side}, asset={trade.order.asset_id}, value={trade_value}"
+        )
 
         # 1. 计算交易佣金
         commission = trade_value * self.commission_rate
@@ -57,11 +60,11 @@ class RealisticFeeModel(IFeeModel):
 
         # 3. 计算过户费 (仅沪市)
         # 注意：asset_id的格式需要与实际情况匹配，例如 '600000.SH'
-        if 'SH' in trade.order.asset_id.upper():
+        if "SH" in trade.order.asset_id.upper():
             transfer_fee = trade_value * self.transfer_fee_rate
             total_fee += transfer_fee
             logger.info(f"[RealisticFeeModel] Transfer Fee (SH only): {transfer_fee:.4f}")
-        
+
         logger.info(f"[RealisticFeeModel] Total fee calculated: {total_fee:.4f}")
         return total_fee
 

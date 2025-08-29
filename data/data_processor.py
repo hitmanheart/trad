@@ -10,6 +10,8 @@ from data.clean_transform import DataCleaner
 from data.missing_value_handler import MissingValueHandler
 from data.outlier_detector import OutlierDetector
 from data.quality_report import DataQualityReport
+from indicators.manager import IndicatorManager
+from config.config_manager import ConfigManager
 
 # DataCache will be imported lazily in __new__
 
@@ -27,7 +29,7 @@ class DataProcessor:
             cls._lock = False
         return cls._instance
 
-    def __init__(self, data_cache: Optional[Any] = None, config_manager: Optional["ConfigManager"] = None):
+    def __init__(self, data_cache: Optional[Any] = None, config_manager: Optional["ConfigManager"] = None, indicator_config: Optional[dict] = None):
         if hasattr(self, "_initialized") and self._initialized:
             return
 
@@ -60,6 +62,20 @@ class DataProcessor:
             self.alerting_manager = AlertingManager(dq_config.get("alerting", {}))
             self.data_cleaner = DataCleaner(dq_config)
 
+            # 初始化指标管理器
+            self.indicator_manager = None
+            self.indicator_config = indicator_config
+            # Use injected config if available, otherwise get from main config
+            if self.indicator_config is None:
+                self.indicator_config = unified_config.get("indicators", {})
+
+            if self.indicator_config:
+                indicators_dir = self.indicator_config.get("indicators_dir")
+                if indicators_dir:
+                    self.indicator_manager = IndicatorManager(indicators_dir=indicators_dir)
+                else:
+                    logger.warning("'indicators_dir' not found in indicators config. IndicatorManager not initialized.")
+
         except Exception as e:
             logger.error(f"Failed to initialize DataProcessor components: {e}")
             # 降级：没有缓存也不影响数据清洗功能
@@ -67,6 +83,8 @@ class DataProcessor:
             self.missing_value_handler = None
             self.data_cleaner = DataCleaner()  # 使用默认配置
             self.config = {}
+            self.indicator_manager = None
+            self.indicator_config = {}
 
         self._initialized = True
 
@@ -236,306 +254,26 @@ class DataProcessor:
         :param frequency: 数据频率，'daily'、'30min'、'15min'或'5min'
         :return: 计算了技术指标的数据DataFrame
         """
-        if "close" not in df.columns:
+        if not self.indicator_manager:
+            logger.warning("IndicatorManager not initialized, skipping technical indicator calculation.")
             return df
 
-        # 根据频率排序数据
-        df = df.sort_values("trade_date") if frequency == "daily" else df.sort_values("trade_time")
+        if "close" not in df.columns:
+            logger.warning("'close' column not found, skipping technical indicator calculation.")
+            return df
 
-        # 移动平均线 - 针对不同频率使用不同窗口
-        if frequency == "daily":
-            df["sma_5"] = df["close"].rolling(window=5).mean()
-            df["sma_10"] = df["close"].rolling(window=10).mean()
-            df["sma_20"] = df["close"].rolling(window=20).mean()
-            df["sma_60"] = df["close"].rolling(window=60).mean()
-        elif frequency == "30min":
-            # 30分钟线的窗口介于15分钟和日线之间
-            df["sma_10_30m"] = df["close"].rolling(window=10).mean()
-            df["sma_30_30m"] = df["close"].rolling(window=30).mean()
-            df["sma_60_30m"] = df["close"].rolling(window=60).mean()
-        elif frequency == "15min":
-            # 15分钟线的窗口通常更小
-            df["sma_20_15m"] = df["close"].rolling(window=20).mean()
-            df["sma_60_15m"] = df["close"].rolling(window=60).mean()
-            df["sma_120_15m"] = df["close"].rolling(window=120).mean()
-        elif frequency == "5min":
-            # 5分钟线的窗口应该比15分钟更小
-            df["sma_10_5m"] = df["close"].rolling(window=10).mean()
-            df["sma_30_5m"] = df["close"].rolling(window=30).mean()
-            df["sma_60_5m"] = df["close"].rolling(window=60).mean()
+        # 根据频率从配置中获取指标配置
+        # 示例配置: indicators: { technical: { daily: [{"name": "sma", "params": {"period": 20}}] } }
+        indicator_configs = self.indicator_config.get("technical", {}).get(frequency, [])
 
-        # 布林带
-        if frequency == "daily":
-            window = 20
-        elif frequency == "30min":
-            window = 40
-        elif frequency == "15min":
-            window = 60
-        elif frequency == "5min":
-            window = 30
+        if not indicator_configs:
+            logger.info(f"No technical indicators configured for frequency '{frequency}'.")
+            return df
 
-        df["bb_mid"] = df["close"].rolling(window=window).mean()
-        df["bb_std"] = df["close"].rolling(window=window).std()
-        df["bb_upper"] = df["bb_mid"] + 2 * df["bb_std"]
-        df["bb_lower"] = df["bb_mid"] - 2 * df["bb_std"]
-
-        # MACD
-        df["ema12"] = df["close"].ewm(span=12, adjust=False).mean()
-        df["ema26"] = df["close"].ewm(span=26, adjust=False).mean()
-        df["dif"] = df["ema12"] - df["ema26"]
-        df["dea"] = df["dif"].ewm(span=9, adjust=False).mean()
-        df["macd"] = (df["dif"] - df["dea"]) * 2
-
-        # RSI
-        delta = df["close"].diff(1)
-        gain = delta.where(delta > 0, 0)
-        loss = -delta.where(delta < 0, 0)
-        avg_gain = gain.rolling(window=14).mean()
-        avg_loss = loss.rolling(window=14).mean()
-        rs = avg_gain / avg_loss
-        df["rsi"] = 100 - (100 / (1 + rs))
-
-        # 动量
-        if frequency == "daily":
-            df["momentum"] = df["close"] - df["close"].shift(10)
-        elif frequency == "30min":
-            df["momentum_30m"] = df["close"] - df["close"].shift(15)
-        elif frequency == "15min":
-            df["momentum_15m"] = df["close"] - df["close"].shift(20)
-        elif frequency == "5min":
-            df["momentum_5m"] = df["close"] - df["close"].shift(12)
-
-        # 波动率
-        if frequency == "daily":
-            df["volatility"] = df["close"].rolling(window=20).std() / df["close"].rolling(window=20).mean()
-        elif frequency == "30min":
-            # 计算Parkinson波动率
-            df["parkinson_vol"] = np.sqrt(1 / (4 * np.log(2))) * np.sqrt(
-                df["high"].rolling(window=15).apply(lambda x: np.sum(np.log(x / x.shift(1)) ** 2), raw=False)
-            )
-            # 标准化处理
-            df["parkinson_vol"] = df["parkinson_vol"] / df["close"].rolling(window=15).mean()
-        elif frequency == "15min":
-            # 计算Parkinson波动率
-            df["parkinson_vol"] = np.sqrt(1 / (4 * np.log(2))) * np.sqrt(
-                df["high"].rolling(window=20).apply(lambda x: np.sum(np.log(x / x.shift(1)) ** 2), raw=False)
-            )
-            # 标准化处理
-            df["parkinson_vol"] = df["parkinson_vol"] / df["close"].rolling(window=20).mean()
-        elif frequency == "5min":
-            # 计算Parkinson波动率，使用更小的窗口
-            df["parkinson_vol"] = np.sqrt(1 / (4 * np.log(2))) * np.sqrt(
-                df["high"].rolling(window=10).apply(lambda x: np.sum(np.log(x / x.shift(1)) ** 2), raw=False)
-            )
-            # 标准化处理
-            df["parkinson_vol"] = df["parkinson_vol"] / df["close"].rolling(window=10).mean()
-
-        # 新增技术指标：布林带、EMA、MACD分解指标
-        df = self.add_bollinger_bands(df, window=20, num_std=2)
-        df = self.add_ema_indicators(df)
-        df = self.add_macd_components(df)
-
-        # 新增：ATR, KDJ, ROC, CCI
-        df = self.add_atr(df)
-        df = self.add_kdj(df)
-        df = self.add_roc(df)
-        df = self.add_cci(df)
+        # 使用 IndicatorManager 计算指标
+        df = self.indicator_manager.calculate(df, indicator_configs)
 
         return df
-
-    def add_parkinson_volatility(self, df: pd.DataFrame, window: int = 20) -> pd.DataFrame:
-        """计算Parkinson波动率"""
-        try:
-            df = df.copy()
-            log_ratio = np.log(df["high"] / df["low"])
-            df["parkinson_vol"] = np.sqrt(log_ratio.rolling(window=window).mean() / (4 * np.log(2)))
-            return df
-        except Exception as e:
-            logger.warning(f"计算Parkinson波动率失败: {e}")
-            return df
-
-    def add_moneyflow_indicators(self, df: pd.DataFrame) -> pd.DataFrame:
-        """
-        计算资金流派生指标
-        将细粒度资金流字段计算为统一的派生字段
-        前提：df 包含 main_net_inflow, super_large_net_inflow, large_net_inflow, medium_net_inflow, small_net_inflow
-        """
-        try:
-            df = df.copy()
-
-            # 计算总的流入和流出（根据净流入反推）
-            # 假设总净流入 = 主力净流入 + 散户净流入
-            if "main_net_inflow" in df.columns:
-                df["net_flow"] = df["main_net_inflow"]
-            else:
-                # 使用细粒度字段计算
-                flow_columns = ["super_large_net_inflow", "large_net_inflow", "medium_net_inflow", "small_net_inflow"]
-                available_columns = [col for col in flow_columns if col in df.columns]
-                if available_columns:
-                    df["net_flow"] = df[available_columns].sum(axis=1)
-                else:
-                    logger.warning("资金流数据缺失，使用默认值0")
-                    df["net_flow"] = 0
-
-            # 计算资金流比率（需要市值数据）
-            if "market_cap" in df.columns:
-                # 避免除零错误，当market_cap为0时，flow_ratio设为NaN
-                df["flow_ratio"] = np.where(df["market_cap"] != 0, df["net_flow"] / df["market_cap"], np.nan)
-            else:
-                logger.warning("缺少市值数据，无法计算flow_ratio")
-                df["flow_ratio"] = np.nan
-
-            # 计算主力资金占比
-            if all(col in df.columns for col in ["super_large_net_inflow", "large_net_inflow"]):
-                # 避免除零错误，当net_flow为0时，使用小的epsilon值
-                df["main_inflow_ratio"] = (df["super_large_net_inflow"] + df["large_net_inflow"]) / (
-                    np.where(df["net_flow"] != 0, df["net_flow"], 1e-8).abs()
-                )
-
-            # 计算散户资金占比
-            if "small_net_inflow" in df.columns:
-                # 避免除零错误，当net_flow为0时，使用小的epsilon值
-                df["retail_inflow_ratio"] = df["small_net_inflow"] / (
-                    np.where(df["net_flow"] != 0, df["net_flow"], 1e-8).abs()
-                )
-
-            return df
-        except Exception as e:
-            logger.error(f"计算资金流指标失败: {e}")
-            return df
-
-    def add_bollinger_bands(self, df: pd.DataFrame, window: int = 20, num_std: int = 2) -> pd.DataFrame:
-        """计算布林带指标"""
-        try:
-            df = df.copy()
-            if "close" not in df.columns:
-                logger.warning("缺少close列，无法计算布林带")
-                return df
-
-            rolling_mean = df["close"].rolling(window=window).mean()
-            rolling_std = df["close"].rolling(window=window).std()
-
-            df["bb_upper"] = rolling_mean + (rolling_std * num_std)
-            df["bb_middle"] = rolling_mean
-            df["bb_lower"] = rolling_mean - (rolling_std * num_std)
-
-            return df
-        except Exception as e:
-            logger.error(f"计算布林带指标失败: {e}")
-            return df
-
-    def add_ema_indicators(self, df: pd.DataFrame) -> pd.DataFrame:
-        """计算EMA指标"""
-        try:
-            df = df.copy()
-            if "close" not in df.columns:
-                logger.warning("缺少close列，无法计算EMA")
-                return df
-
-            df["ema_12"] = df["close"].ewm(span=12, adjust=False).mean()
-            df["ema_26"] = df["close"].ewm(span=26, adjust=False).mean()
-
-            return df
-        except Exception as e:
-            logger.error(f"计算EMA指标失败: {e}")
-            return df
-
-    def add_atr(self, df: pd.DataFrame, window: int = 14) -> pd.DataFrame:
-        """计算ATR指标"""
-        try:
-            df = df.copy()
-            if not all(col in df.columns for col in ["high", "low", "close"]):
-                logger.warning("缺少 high, low, close 列，无法计算ATR")
-                return df
-
-            high_low = df["high"] - df["low"]
-            high_close = np.abs(df["high"] - df["close"].shift())
-            low_close = np.abs(df["low"] - df["close"].shift())
-
-            tr_df = pd.DataFrame({"high_low": high_low, "high_close": high_close, "low_close": low_close})
-            tr = tr_df.max(axis=1)
-            # 第一个TR值是未定义的，因为它依赖于前一个收盘价
-            tr.iloc[0] = np.nan
-            # 使用min_periods=window确保只有在完整的TR窗口可用时才计算第一个ATR值
-            df["atr"] = tr.rolling(window=window, min_periods=window).mean()
-
-            return df
-        except Exception as e:
-            logger.error(f"计算ATR指标失败: {e}")
-            return df
-
-    def add_kdj(self, df: pd.DataFrame, n: int = 9, m1: int = 3, m2: int = 3) -> pd.DataFrame:
-        """计算KDJ指标"""
-        try:
-            df = df.copy()
-            if not all(col in df.columns for col in ["high", "low", "close"]):
-                logger.warning("缺少 high, low, close 列，无法计算KDJ")
-                return df
-
-            low_list = df["low"].rolling(window=n).min()
-            high_list = df["high"].rolling(window=n).max()
-            rsv = (df["close"] - low_list) / (high_list - low_list) * 100
-            df["kdj_k"] = rsv.ewm(com=m1 - 1).mean()
-            df["kdj_d"] = df["kdj_k"].ewm(com=m2 - 1).mean()
-            df["kdj_j"] = 3 * df["kdj_k"] - 2 * df["kdj_d"]
-
-            return df
-        except Exception as e:
-            logger.error(f"计算KDJ指标失败: {e}")
-            return df
-
-    def add_roc(self, df: pd.DataFrame, n: int = 12) -> pd.DataFrame:
-        """计算ROC指标"""
-        try:
-            df = df.copy()
-            if "close" not in df.columns:
-                logger.warning("缺少 close 列，无法计算ROC")
-                return df
-
-            df["roc"] = (df["close"] - df["close"].shift(n)) / df["close"].shift(n) * 100
-
-            return df
-        except Exception as e:
-            logger.error(f"计算ROC指标失败: {e}")
-            return df
-
-    def add_cci(self, df: pd.DataFrame, n: int = 14) -> pd.DataFrame:
-        """计算CCI指标"""
-        try:
-            df = df.copy()
-            if not all(col in df.columns for col in ["high", "low", "close"]):
-                logger.warning("缺少 high, low, close 列，无法计算CCI")
-                return df
-
-            tp = (df["high"] + df["low"] + df["close"]) / 3
-            ma = tp.rolling(window=n).mean()
-            md = (tp - ma).abs().rolling(window=n).mean()
-            df["cci"] = (tp - ma) / (0.015 * md)
-
-            return df
-        except Exception as e:
-            logger.error(f"计算CCI指标失败: {e}")
-            return df
-
-    def add_macd_components(self, df: pd.DataFrame) -> pd.DataFrame:
-        """计算MACD分解指标（DIF、DEA）"""
-        try:
-            df = df.copy()
-
-            # 先计算EMA如果没有的话
-            if "ema_12" not in df.columns or "ema_26" not in df.columns:
-                df = self.add_ema_indicators(df)
-
-            # 计算DIF线
-            df["dif"] = df["ema_12"] - df["ema_26"]
-
-            # 计算DEA线（DIF的9日EMA）
-            df["dea"] = df["dif"].ewm(span=9, adjust=False).mean()
-
-            return df
-        except Exception as e:
-            logger.error(f"计算MACD分解指标失败: {e}")
-            return df
 
     def calculate_minute_env_indicators(self, df, market_index_df, frequency="30min"):
         """计算分钟级环境指标（通用版本）

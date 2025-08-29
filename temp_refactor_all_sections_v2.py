@@ -1,5 +1,6 @@
 import re
 
+
 def get_new_content_2_2():
     return """
 ### 2.2 核心交易引擎：事件驱动回测框架
@@ -51,6 +52,7 @@ def get_new_content_2_2():
     -   撮合成功后，生成 `FillEvent` (成交回报)。
 """
 
+
 def get_new_content_2_3():
     return """
 ### 2.3 模型评估与上线通道
@@ -88,6 +90,7 @@ def get_new_content_2_3():
     -   **验收标准:** 策略生成的信号通过消息队列或类似机制传递给执行端，而不是直接调用交易函数。
 """
 
+
 def get_new_content_2_4():
     return """
 ### 2.4 动态仓位学习
@@ -118,6 +121,7 @@ def get_new_content_2_4():
     -   **验收标准:** 运行回测，证明相比于固定仓位策略，动态仓位策略能够在特定市场环境下（如市场大跌时）有效降低回撤。
 """
 
+
 def replace_section(content, start_pattern, end_pattern, new_section_content):
     # 使用更灵活的正则表达式，匹配标题和它后面的所有内容，直到下一个标题（非贪婪模式）
     # (?s) 是 re.DOTALL 的内联标志
@@ -136,10 +140,11 @@ def replace_section(content, start_pattern, end_pattern, new_section_content):
 
     return new_content, True
 
+
 def main():
-    readme_path = 'README.md'
+    readme_path = "README.md"
     try:
-        with open(readme_path, 'r', encoding='utf-8') as f:
+        with open(readme_path, encoding="utf-8") as f:
             content = f.read()
     except FileNotFoundError:
         print(f"错误: {readme_path} 未找到.")
@@ -147,34 +152,20 @@ def main():
 
     # 使用更宽松的、不易出错的正则表达式模式
     # 我们只匹配章节号和标题的开头部分
-    content, success_2_2 = replace_section(
-        content,
-        r"### 2\.2 核心交易引擎",
-        r"### 2\.3",
-        get_new_content_2_2()
-    )
+    content, success_2_2 = replace_section(content, r"### 2\.2 核心交易引擎", r"### 2\.3", get_new_content_2_2())
 
-    content, success_2_3 = replace_section(
-        content,
-        r"### 2\.3 模型评估与上线通道",
-        r"### 2\.4",
-        get_new_content_2_3()
-    )
+    content, success_2_3 = replace_section(content, r"### 2\.3 模型评估与上线通道", r"### 2\.4", get_new_content_2_3())
 
     # 对于最后一个章节，我们匹配到下一个更高一级的标题
-    content, success_2_4 = replace_section(
-        content,
-        r"### 2\.4 动态仓位学习",
-        r"## 3\.",
-        get_new_content_2_4()
-    )
+    content, success_2_4 = replace_section(content, r"### 2\.4 动态仓位学习", r"## 3\.", get_new_content_2_4())
 
     if success_2_2 or success_2_3 or success_2_4:
-        with open(readme_path, 'w', encoding='utf-8') as f:
+        with open(readme_path, "w", encoding="utf-8") as f:
             f.write(content)
         print("README.md 已成功更新。")
     else:
         print("README.md 中没有任何章节被更新。")
+
 
 if __name__ == "__main__":
     main()

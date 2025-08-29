@@ -58,9 +58,7 @@ class TestDataQuality(unittest.TestCase):
     def test_data_quality_report(self):
         """Test DataQualityReport generation."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            report = DataQualityReport(
-                "test_type", {"enabled": True, "path": tmpdir}
-            )
+            report = DataQualityReport("test_type", {"enabled": True, "path": tmpdir})
             report.record_initial_state(self.test_data)
             report.record_duplicates(len(self.test_data), len(self.test_data) - 1)
             report.record_missing_values({"A": 1})

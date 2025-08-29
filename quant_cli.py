@@ -2,26 +2,20 @@ import argparse
 import os
 import sys
 import time
-
-# 添加项目根目录到Python路径
-project_root = os.path.abspath(os.path.dirname(__file__))
-if project_root not in sys.path:
-    sys.path.insert(0, project_root)
-
 from datetime import datetime, timedelta
 
 import pandas as pd
-
 from config.config_manager import get_config, get_database_config
 from core.data.structures import MarketData
 from core.logging.log_config import get_logger
+from core.session import TradingSession
 from services.service_health import wait_for_services
 from strategies.strategy_evaluator_selector import StrategySelector
 
 # 添加项目根目录到Python路径
 project_root = os.path.abspath(os.path.dirname(__file__))
 if project_root not in sys.path:
-    sys.path.append(project_root)
+    sys.path.insert(0, project_root)
 
 logger = get_logger("Main")
 
@@ -61,9 +55,6 @@ def load_service_config():
             "mongodb": {"host": "localhost", "port": 27017, "database": "trading_system"},
             "redis": {"host": "localhost", "port": 6379},
         }
-
-
-from core.session import TradingSession
 
 
 class QuantSystem:
@@ -399,7 +390,15 @@ class QuantSystem:
             if self.session:
                 self.session.add_log(f"{log_prefix}: Stage 2/6 - Robustness Stress Test started.")
 
-            results_stage2 = self.backtest_engine.run_rolling_backtest(strategy=strategy, market_data=market_data)
+            # 获取活跃策略用于滚动回测
+            active_strategy = self.strategy_manager.get_active_strategy(self.execution_context)
+            if not active_strategy:
+                logger.warning("阶段二评估失败：没有找到活跃的交易策略，评估流程终止。")
+                if self.session:
+                    self.session.add_log(f"{log_prefix}: Stage 2 failed. No active strategy found. Pipeline stopped.")
+                return None
+
+            results_stage2 = self.backtest_engine.run_rolling_backtest(strategy=active_strategy, market_data=market_data)
 
             # 评估标准：滚动回测的一致性评分（假设存在）需高于阈值
             # 注意：'consistency_score' 是一个示例字段，需要根据滚动回测的实际输出来确定

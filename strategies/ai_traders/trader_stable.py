@@ -1,3 +1,4 @@
+import os
 from typing import ClassVar, Dict, List, Optional
 
 import gymnasium as gym
@@ -13,6 +14,8 @@ from stable_baselines3.common.evaluation import evaluate_policy
 from core.logging.log_config import get_logger
 from data.data_cache import DataCache
 from data.loader.data_loader import DataLoader
+from strategies.ai_traders.base_trader import BaseEnvTrader
+from strategies.news_policy_analyzer import NewsPolicyAnalyzer
 from strategies.risk.risk_manager import RiskManager
 
 # 统一日志
@@ -278,7 +281,7 @@ class TradingEnv(gym.Env):
         # 初始化performance_history属性（如果不存在）
         if not hasattr(self, "performance_history"):
             self.performance_history = []
-        self.performance_history.append(performance)
+        self.performance_history.append(portfolio_value)
 
         # 定期向风险管理器更新交易表现
         if self.current_step % 10 == 0:
@@ -323,8 +326,52 @@ class TradingEnv(gym.Env):
 
         return self._get_state(), reward, terminated, truncated, {"portfolio_value": portfolio_value}
 
+    def get_performance_metrics(self):
+        """
+        计算并返回关键性能指标。
+        """
+        # 使用 self.performance_history 计算指标
+        if not self.performance_history:
+            return {
+                "profitability": 0.0,
+                "risk_adjusted_return": 0.0,
+                "max_drawdown": 0.0,
+                "win_rate": 0.0,  # 占位符
+            }
 
-class ConservativeTrader(BaseEnvTrader):
+        portfolio_values = pd.Series(self.performance_history)
+
+        # 1. 盈利能力 (总回报率)
+        profitability = (portfolio_values.iloc[-1] / self.initial_balance) - 1
+
+        # 2. 风险调整后回报 (夏普比率)
+        returns = portfolio_values.pct_change().dropna()
+        if returns.std() > 0:
+            # 假设是日度数据，年化夏普比率
+            sharpe_ratio = returns.mean() / returns.std() * np.sqrt(252)
+        else:
+            sharpe_ratio = 0.0
+
+        # 3. 最大回撤
+        cumulative_max = portfolio_values.cummax()
+        drawdown = (portfolio_values - cumulative_max) / cumulative_max
+        max_drawdown = drawdown.min() if not drawdown.empty else 0.0
+
+        # 4. 胜率 (需要更精细的交易记录, 此处为占位符)
+        # 胜率计算需要记录每一笔完整交易（买入和卖出）的盈亏。
+        # 当前环境的设计侧重于状态和奖励，没有直接记录交易历史。
+        # 这是一个简化实现，未来可以扩展。
+        win_rate = 0.5  # 暂时使用占位符
+
+        return {
+            "profitability": profitability,
+            "risk_adjusted_return": sharpe_ratio,
+            "max_drawdown": max_drawdown,
+            "win_rate": win_rate,
+        }
+
+
+class StableTrader(BaseEnvTrader):
     """
     保守型AI交易员，优先考虑风险控制和资本保值。
     - 利用多种模型（PPO, SAC）进行训练，选择表现最稳健的模型。
@@ -344,7 +391,6 @@ class ConservativeTrader(BaseEnvTrader):
                 - risk_aversion (float): 风险规避系数，用于调整交易决策。
         """
         super().__init__(config)
-        self.version_control = VersionControl()
         self.logger = get_logger(__name__)
         self.data_loader = DataLoader()
         self.risk_manager = RiskManager()
@@ -468,7 +514,7 @@ class ConservativeTrader(BaseEnvTrader):
                 policy_impact = self.news_analyzer.get_policy_impact_on_sector("科技", current_date)
                 df_copy.at[date, "policy_impact"] = policy_impact
             except Exception as e:
-                self.logger.error(f"在处理日期 {date} 的新闻/政策分析时出错: {e}")
+                self.logger.error(f"处理日期 {date} 的新闻政策分析时出错: {e}")
                 continue
         return df_copy
 
@@ -502,8 +548,8 @@ class ConservativeTrader(BaseEnvTrader):
         if self.env is None:
             self.create_environment(data)
 
-        self.logger.info("开始训练 CLST-PPO 模型...")
-        ppo_model = CLSTPPO(
+        self.logger.info("开始训练 PPO 模型...")
+        ppo_model = PPO(
             "MlpPolicy",
             self.env,
             verbose=0,
@@ -548,41 +594,6 @@ class ConservativeTrader(BaseEnvTrader):
             self.logger.info("选择 PPO2 作为最佳模型。")
 
         self.is_trained = True
-
-    def _integrate_news_policy_analysis(self, df: pd.DataFrame) -> pd.DataFrame:
-        """
-        集成新闻政策分析结果到数据中
-        """
-        # 确保新闻和政策缓存已更新
-        self.news_analyzer.update_news_cache()
-        self.news_analyzer.update_policy_cache()
-
-        # 为数据添加新闻政策相关特征
-        df_copy = df.copy()
-        df_copy["news_impact"] = 0.0
-        df_copy["policy_impact"] = 0.0
-
-        for date in df_copy.index:
-            # 转换为datetime.date类型
-            try:
-                current_date = pd.to_datetime(date).date()
-                # 获取新闻影响
-                news_impacts = self.news_analyzer.get_news_impact_on_date(current_date)
-                if news_impacts:
-                    # 计算平均新闻影响得分
-                    avg_news_impact = sum(
-                        impact["impact_score"] * (1 if impact["sentiment"] > 0 else -1) for impact in news_impacts
-                    ) / len(news_impacts)
-                    df_copy.at[date, "news_impact"] = avg_news_impact
-
-                # 获取政策影响 (假设股票属于科技行业)
-                policy_impact = self.news_analyzer.get_policy_impact_on_sector("科技", current_date)
-                df_copy.at[date, "policy_impact"] = policy_impact
-            except Exception as e:
-                logger.error(f"处理日期 {date} 的新闻政策分析时出错: {e}")
-                continue
-
-        return df_copy
 
     def predict(self, observation: np.ndarray) -> np.ndarray:
         """
@@ -678,17 +689,18 @@ class ConservativeTrader(BaseEnvTrader):
             self.logger.warning(f"配置文件 {config_file} 不存在，将使用默认配置。")
 
         # 加载模型
-        self.best_model = CLSTPPO.load(model_file)
+        self.best_model = PPO.load(model_file)
         self.is_trained = True
         self.logger.info(f"模型已从 {model_file} 加载。")
 
 
 if __name__ == "__main__":
     # 配置日志
+    from core.logging.log_config import log_config
     log_config.setup_logging()
 
-    # 创建 ConservativeTrader 实例
-    trader = ConservativeTrader(
+    # 创建 StableTrader 实例
+    trader = StableTrader(
         trader_id="stable_trader_001",
         version="1.0.0",
         config_path="g:/gp/trad/config/trader_configs/stable_config.json",

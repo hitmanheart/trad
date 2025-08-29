@@ -136,6 +136,4 @@ def convert_exception(
     additional_details = additional_details or {}
     additional_details["original_exception"] = str(e)
 
-    return TradingSystemError(
-        message=f"{type(e).__name__}: {e!s}", error_code=error_code, details=additional_details
-    )
+    return TradingSystemError(message=f"{type(e).__name__}: {e!s}", error_code=error_code, details=additional_details)

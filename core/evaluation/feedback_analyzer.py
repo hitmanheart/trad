@@ -185,7 +185,7 @@ class FeedbackAnalyzer:
         logger.info(f"分析 {len(cycles)} 个再平衡周期...")
 
         scaling_factors = []
-        for trace_id, cycle in cycles.items():
+        for _trace_id, cycle in cycles.items():
             if "after_rebalance" in cycle and "scaling_factor" in cycle["after_rebalance"]:
                 scaling_factors.append(cycle["after_rebalance"]["scaling_factor"])
 
@@ -294,7 +294,7 @@ class FeedbackAnalyzer:
                 # 计算加权平均决策
                 weighted_avg_pos = 0
                 total_weight = 0
-                for decision_key, decision_data in symbol_decisions.items():
+                for _decision_key, decision_data in symbol_decisions.items():
                     strategy_name = decision_data.get("strategy_name")
                     strategy_weight = weights.get(strategy_name, 0)
                     pos = decision_data.get("target_position", 0)

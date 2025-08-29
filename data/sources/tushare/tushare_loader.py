@@ -1,3 +1,4 @@
+import logging
 import time
 
 import pandas as pd
@@ -7,6 +8,8 @@ from data.data_interface import StandardDataFormat
 
 from .tushare_config import TushareConfig
 from .tushare_mapper import TushareMapper
+
+logger = logging.getLogger(__name__)
 
 
 class TushareLoader:
