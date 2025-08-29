@@ -11,7 +11,7 @@ from core.exceptions import (
     TraderStatusError,
 )
 from strategies.base_trader import BaseTrader, TraderStatus
-from strategies.simple_trader import SimpleTrader
+from strategies.moving_average_trader import MovingAverageTrader
 
 
 class TestBaseTrader(unittest.TestCase):
@@ -150,7 +150,7 @@ from unittest.mock import Mock
 from core.data.structures import MarketData
 
 
-class TestSimpleTrader(unittest.TestCase):
+class TestMovingAverageTrader(unittest.TestCase):
     def setUp(self):
         # Configure the trader to look for the 'price' field in the 'STOCK_A' data
         self.config = {
@@ -158,7 +158,7 @@ class TestSimpleTrader(unittest.TestCase):
             "parameters": {"price_field": "close", "short_window": 5, "long_window": 10},
             "symbols": ["STOCK_A"],
         }
-        self.trader = SimpleTrader(config=self.config)
+        self.trader = MovingAverageTrader(config=self.config)
         self.trader.initialize()
         self.mock_market_data = Mock(spec=MarketData)
         self.mock_portfolio = Mock()
@@ -181,9 +181,35 @@ class TestSimpleTrader(unittest.TestCase):
         """Test the buy logic for a golden cross signal."""
         # Arrange: Create historical data that results in a golden cross
         # 使用最终验证的金叉数据，在第24和第25个点之间发生交叉
-        prices = [10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 12.0]
+        prices = [
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            12.0,
+        ]
 
-        history_df = pd.DataFrame({'close': prices})
+        history_df = pd.DataFrame({"close": prices})
         self.mock_market_data.get_history_for_symbol.return_value = history_df
         data = {"STOCK_A": {"price": 12.0, "timestamp": self.timestamp, "close": 12.0}}
 
@@ -192,18 +218,44 @@ class TestSimpleTrader(unittest.TestCase):
 
         # Assert
         expected_signal = {"action": "rebalance", "target_position": 0.8}
-        self.assertEqual(decision['action'], 'rebalance')
-        self.assertIn('STOCK_A', decision['signals'])
-        self.assertEqual(decision['signals']['STOCK_A'], expected_signal)
+        self.assertEqual(decision["action"], "rebalance")
+        self.assertIn("STOCK_A", decision["signals"])
+        self.assertEqual(decision["signals"]["STOCK_A"], expected_signal)
         self.mock_market_data.get_history_for_symbol.assert_called_once()
 
     def test_decision_logic_sell_death_cross(self):
         """Test the sell logic for a death cross signal."""
         # Arrange: Create historical data that results in a death cross
         # 使用最终验证的死叉数据，在第24和第25个点之间发生交叉
-        prices = [15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.1, 15.2, 12.0]
+        prices = [
+            15.0,
+            15.0,
+            15.0,
+            15.0,
+            15.0,
+            15.0,
+            15.0,
+            15.0,
+            15.0,
+            15.0,
+            15.0,
+            15.0,
+            15.0,
+            15.0,
+            15.0,
+            15.0,
+            15.0,
+            15.0,
+            15.0,
+            15.0,
+            15.0,
+            15.0,
+            15.1,
+            15.2,
+            12.0,
+        ]
 
-        history_df = pd.DataFrame({'close': prices})
+        history_df = pd.DataFrame({"close": prices})
         self.mock_market_data.get_history_for_symbol.return_value = history_df
         data = {"STOCK_A": {"price": 12.0, "timestamp": self.timestamp, "close": 12.0}}
 
@@ -212,15 +264,15 @@ class TestSimpleTrader(unittest.TestCase):
 
         # Assert
         expected_signal = {"action": "rebalance", "target_position": 0.0}
-        self.assertEqual(decision['action'], 'rebalance')
-        self.assertIn('STOCK_A', decision['signals'])
-        self.assertEqual(decision['signals']['STOCK_A'], expected_signal)
+        self.assertEqual(decision["action"], "rebalance")
+        self.assertIn("STOCK_A", decision["signals"])
+        self.assertEqual(decision["signals"]["STOCK_A"], expected_signal)
 
     def test_decision_logic_hold_no_cross(self):
         """Test the hold logic when there is no crossover event."""
         # Arrange: Create stable historical data
         prices = list(range(10, 30))
-        history_df = pd.DataFrame({'close': prices})
+        history_df = pd.DataFrame({"close": prices})
         self.mock_market_data.get_history_for_symbol.return_value = history_df
         data = {"STOCK_A": {"price": 30, "timestamp": self.timestamp}}
 
@@ -228,13 +280,13 @@ class TestSimpleTrader(unittest.TestCase):
         decision = self.trader._core_decision_logic(data, self.mock_market_data, self.mock_portfolio)
 
         # Assert
-        self.assertEqual(decision['action'], 'rebalance')
-        self.assertEqual(decision['signals'], {}) # No signals generated
+        self.assertEqual(decision["action"], "rebalance")
+        self.assertEqual(decision["signals"], {})  # No signals generated
 
     def test_decision_logic_missing_price_field_in_history(self):
         """Test that it handles missing price field in historical data gracefully."""
         # Arrange: History is missing the 'close' column
-        history_df = pd.DataFrame({'other_field': list(range(20))})
+        history_df = pd.DataFrame({"other_field": list(range(20))})
         self.mock_market_data.get_history_for_symbol.return_value = history_df
         data = {"STOCK_A": {"price": 20, "timestamp": self.timestamp}}
 
@@ -242,8 +294,8 @@ class TestSimpleTrader(unittest.TestCase):
         decision = self.trader._core_decision_logic(data, self.mock_market_data, self.mock_portfolio)
 
         # Assert
-        self.assertEqual(decision['action'], 'rebalance')
-        self.assertEqual(decision['signals'], {}) # No signal should be generated
+        self.assertEqual(decision["action"], "rebalance")
+        self.assertEqual(decision["signals"], {})  # No signal should be generated
 
 
 class TestTraderExceptions:

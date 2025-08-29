@@ -5,6 +5,7 @@
 
 import json
 import os
+import threading  # 添加threading模块导入
 
 from datetime import datetime
 from typing import Any, ClassVar, Dict, Optional
@@ -12,9 +13,9 @@ from typing import Any, ClassVar, Dict, Optional
 from config.config_validator import ConfigValidator
 from config.env_loader import config as env_config
 from core.governance.version_control import get_git_commit_hash
-from utils.logger import Logger
+from core.logging.log_config import get_logger
 
-logger = Logger("config_manager")
+logger = get_logger(__name__)
 
 
 def _in_docker() -> bool:
@@ -34,34 +35,46 @@ class ConfigManager:
     负责整合所有模块的配置，提供统一的配置访问接口
     """
 
-    _instance: Optional['ConfigManager'] = None
+    _instance: Optional["ConfigManager"] = None
     _config: ClassVar[Dict[str, Any]] = {}
     _initialized: bool = False
     _config_dir: ClassVar[str] = os.path.dirname(__file__)
 
-    @property
-    def config_dir(self) -> str:
-        """返回配置文件的根目录。"""
-        return self._config_dir
+    _instance = None
+    _lock = threading.Lock()  # 添加线程锁
+
+    def __new__(cls):
+        """线程安全的单例模式实现"""
+        if cls._instance is None:
+            with cls._lock:  # 使用线程锁保护实例创建过程
+                # 双重检查锁定模式
+                if cls._instance is None:
+                    cls._instance = super(ConfigManager, cls).__new__(cls)
+                    cls._instance._initialized = False
+        return cls._instance
 
     @classmethod
     def get_instance(cls) -> "ConfigManager":
-        """获取ConfigManager的单例实例。"""
+        """获取单例实例（线程安全）"""
         if cls._instance is None:
-            cls._instance = cls()
+            with cls._lock:  # 使用线程锁保护实例创建过程
+                if cls._instance is None:
+                    cls._instance = cls()
         return cls._instance
 
     @classmethod
     def reset_instance(cls):
-        """重置单例实例，仅用于测试。"""
-        cls._instance = None
-        cls._config = {}
-        cls._initialized = False
+        """重置单例实例（线程安全）"""
+        with cls._lock:  # 使用线程锁保护实例重置过程
+            if cls._instance is not None:
+                cls._instance._initialized = False
+                cls._instance = None
 
     @classmethod
     def reset_for_testing(cls):
-        """仅用于测试！重置单例实例。"""
-        cls._instance = None
+        """测试时重置单例实例（线程安全）"""
+        with cls._lock:  # 使用线程锁保护实例重置过程
+            cls._instance = None
         cls._config = {}
         cls._initialized = False
 

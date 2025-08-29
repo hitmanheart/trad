@@ -17,12 +17,12 @@ def run_tests_to_file():
         "tests/test_strategy_manager.py::TestStrategyManager::test_strategy_loading_and_decision_fusion",
         "tests/integration/test_optimization_integration.py::TestOptimizationIntegration::test_gating_feedback_adjusts_rules_when_warn_is_high",
         "tests/services/test_strategy_generation_service.py::TestStrategyGenerationService::test_run_generation_cycle_success",
-        "tests/services/test_strategy_generation_service.py::TestStrategyGenerationService::test_process_best_strategy_incomplete_report"
+        "tests/services/test_strategy_generation_service.py::TestStrategyGenerationService::test_process_best_strategy_incomplete_report",
     ]
 
     output_file = "test_results.txt"
 
-    with open(output_file, 'w', encoding='utf-8') as f:
+    with open(output_file, "w", encoding="utf-8") as f:
         f.write(f"测试执行时间: {datetime.now()}\n")
         f.write("=" * 50 + "\n\n")
 
@@ -36,7 +36,7 @@ def run_tests_to_file():
                     [sys.executable, "-m", "pytest", test_case, "-v", "--tb=short"],
                     capture_output=True,
                     text=True,
-                    timeout=300  # 5分钟超时
+                    timeout=300,  # 5分钟超时
                 )
 
                 f.write(f"返回码: {result.returncode}\n")
@@ -54,6 +54,7 @@ def run_tests_to_file():
                 f.write("=" * 50 + "\n\n")
 
     print(f"测试结果已写入 {output_file}")
+
 
 if __name__ == "__main__":
     run_tests_to_file()

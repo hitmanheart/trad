@@ -1,12 +1,14 @@
-import sys
 import os
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../../..')))
+import sys
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
 
 import unittest
+
 from datetime import datetime, timedelta
 
 from core.execution.i_order import OrderStatus
-from core.execution.paper_trading import (PaperTradingOrder, PaperTradingVenue)
+from core.execution.paper_trading import PaperTradingOrder, PaperTradingVenue
 
 
 class TestPaperTradingVenue(unittest.TestCase):
@@ -26,8 +28,8 @@ class TestPaperTradingVenue(unittest.TestCase):
     def test_t1_rule_violation(self):
         """测试T+1规则，当天买入的股票不能当天卖出"""
         self.venue.set_time(self.start_time)
-        self.venue.portfolio.set_cash(2000) # Ensure enough cash
-        
+        self.venue.portfolio.set_cash(2000)  # Ensure enough cash
+
         # Buy order
         buy_order = PaperTradingOrder(
             asset_id="SH600000",
@@ -35,10 +37,10 @@ class TestPaperTradingVenue(unittest.TestCase):
             limit_price=10.0,
             order_type="limit",
             side="buy",
-            timestamp=self.start_time
+            timestamp=self.start_time,
         )
         buy_order_id = self.venue.send_order(buy_order)
-        
+
         # Manually process the trade since we are in control here
         buy_trade = self.venue.trades[-1]
         self.venue.portfolio.update_on_fill(buy_trade)
@@ -54,7 +56,7 @@ class TestPaperTradingVenue(unittest.TestCase):
             limit_price=10.5,
             order_type="limit",
             side="sell",
-            timestamp=self.start_time
+            timestamp=self.start_time,
         )
         sell_order_id = self.venue.send_order(sell_order)
         rejected_sell_order = self.venue.get_order_status(sell_order_id)
@@ -65,7 +67,7 @@ class TestPaperTradingVenue(unittest.TestCase):
     def test_buy_quantity_rule(self):
         """测试买入必须是100的整数倍"""
         self.venue.set_time(self.start_time)
-        
+
         # Invalid quantity
         buy_order_invalid = PaperTradingOrder(
             asset_id="SH600000",
@@ -73,7 +75,7 @@ class TestPaperTradingVenue(unittest.TestCase):
             limit_price=10.0,
             order_type="limit",
             side="buy",
-            timestamp=self.start_time
+            timestamp=self.start_time,
         )
         invalid_order_id = self.venue.send_order(buy_order_invalid)
         rejected_order = self.venue.get_order_status(invalid_order_id)
@@ -88,7 +90,7 @@ class TestPaperTradingVenue(unittest.TestCase):
             limit_price=10.0,
             order_type="limit",
             side="buy",
-            timestamp=self.start_time
+            timestamp=self.start_time,
         )
         valid_order_id = self.venue.send_order(buy_order_valid)
         filled_order = self.venue.get_order_status(valid_order_id)
@@ -107,7 +109,7 @@ class TestPaperTradingVenue(unittest.TestCase):
             limit_price=10.0,
             order_type="limit",
             side="sell",
-            timestamp=self.start_time
+            timestamp=self.start_time,
         )
         sell_order_odd_id = self.venue.send_order(sell_order_odd)
         filled_sell_order_odd = self.venue.get_order_status(sell_order_odd_id)
@@ -121,7 +123,7 @@ class TestPaperTradingVenue(unittest.TestCase):
             limit_price=10.0,
             order_type="limit",
             side="sell",
-            timestamp=self.start_time
+            timestamp=self.start_time,
         )
         sell_order_full_id = self.venue.send_order(sell_order_full)
         filled_sell_order_full = self.venue.get_order_status(sell_order_full_id)
@@ -139,7 +141,7 @@ class TestPaperTradingVenue(unittest.TestCase):
             limit_price=10.5,
             order_type="limit",
             side="sell",
-            timestamp=self.start_time
+            timestamp=self.start_time,
         )
         sell_order_id = self.venue.send_order(sell_order)
         filled_sell_order = self.venue.get_order_status(sell_order_id)
@@ -158,7 +160,7 @@ class TestPaperTradingVenue(unittest.TestCase):
             limit_price=11.1,
             order_type="limit",
             side="buy",
-            timestamp=self.start_time
+            timestamp=self.start_time,
         )
         buy_order_id = self.venue.send_order(buy_order_upper)
         rejected_buy_order = self.venue.get_order_status(buy_order_id)
@@ -174,7 +176,7 @@ class TestPaperTradingVenue(unittest.TestCase):
             limit_price=8.9,
             order_type="limit",
             side="sell",
-            timestamp=self.start_time
+            timestamp=self.start_time,
         )
         sell_order_id = self.venue.send_order(sell_order_lower)
         rejected_sell_order = self.venue.get_order_status(sell_order_id)
@@ -192,13 +194,10 @@ class TestPaperTradingVenue(unittest.TestCase):
                     "commission_rate": 0.0003,
                     "min_commission": 5.0,
                     "stamp_duty_rate": 0.001,
-                    "transfer_fee_rate": 0.00002
-                }
+                    "transfer_fee_rate": 0.00002,
+                },
             },
-            "slippage": {
-                "model": "ConstantSlippageModel",
-                "slippage_bps": 0.0
-            }
+            "slippage": {"model": "ConstantSlippageModel", "slippage_bps": 0.0},
         }
         # 使用 get_instance 获取 venue，并传入配置
         venue = PaperTradingVenue.get_instance("fee_test", config=config, _match_on_send=True)
@@ -211,12 +210,12 @@ class TestPaperTradingVenue(unittest.TestCase):
             limit_price=10.0,
             order_type="limit",
             side="buy",
-            timestamp=self.start_time
+            timestamp=self.start_time,
         )
         buy_order_id = venue.send_order(buy_order)
         filled_buy_order = venue.get_order_status(buy_order_id)
         self.assertIsNotNone(filled_buy_order)
-        
+
         # Expected fee: commission = 1000 * 10 * 0.0003 = 3.0 (use 5.0 min), transfer_fee = 1000 * 10 * 0.00002 = 0.2. Total = 5.2
         self.assertAlmostEqual(filled_buy_order.fee, 5.2, places=2)
         self.assertEqual(filled_buy_order.status, OrderStatus.FILLED)
@@ -234,7 +233,7 @@ class TestPaperTradingVenue(unittest.TestCase):
             limit_price=11.0,
             order_type="limit",
             side="sell",
-            timestamp=self.start_time + timedelta(days=1)
+            timestamp=self.start_time + timedelta(days=1),
         )
         sell_order_id = venue.send_order(sell_order)
         filled_sell_order = venue.get_order_status(sell_order_id)
@@ -248,14 +247,8 @@ class TestPaperTradingVenue(unittest.TestCase):
         """测试基于交易量的滑点模型"""
         config = {
             "initial_capital": 1_000_000.0,
-            "slippage": {
-                "model": "VolumeBasedSlippageModel",
-                "price_impact_factor": 0.001
-            },
-            "fee": {
-                "model": "ConstantFeeModel",
-                "fee_rate": 0.0
-            }
+            "slippage": {"model": "VolumeBasedSlippageModel", "price_impact_factor": 0.001},
+            "fee": {"model": "ConstantFeeModel", "fee_rate": 0.0},
         }
         # 使用 get_instance 获取 venue
         venue = PaperTradingVenue.get_instance("slippage_test", config=config, _match_on_send=True)
@@ -263,12 +256,12 @@ class TestPaperTradingVenue(unittest.TestCase):
 
         # Buy order
         buy_order = PaperTradingOrder(
-            asset_id="SH600000", 
-            quantity=10000, 
-            limit_price=10.0, 
-            order_type="limit", 
-            side="buy", 
-            timestamp=self.start_time
+            asset_id="SH600000",
+            quantity=10000,
+            limit_price=10.0,
+            order_type="limit",
+            side="buy",
+            timestamp=self.start_time,
         )
         buy_order_id = venue.send_order(buy_order)
         filled_buy_order = venue.get_order_status(buy_order_id)
@@ -280,5 +273,5 @@ class TestPaperTradingVenue(unittest.TestCase):
         self.assertEqual(filled_buy_order.status, OrderStatus.FILLED)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

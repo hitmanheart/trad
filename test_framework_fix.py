@@ -5,7 +5,7 @@
 
 import sys
 
-sys.path.insert(0, '/app')
+sys.path.insert(0, "/app")
 
 # 设置日志级别为ERROR减少输出
 import logging
@@ -26,18 +26,18 @@ try:
 
     # 创建框架实例
     framework = AIEvolutionaryFramework(mock_engine, mock_evaluator, mock_hpo, mock_evo)
-    mock_evo.run_optimization.return_value = {'param1': 10, 'param2': 20}
+    mock_evo.run_optimization.return_value = {"param1": 10, "param2": 20}
 
     # 测试返回结构
-    result = framework.run_evolutionary_cycle('test_strategy.json', 'test_hpo.json', 2, 5)
+    result = framework.run_evolutionary_cycle("test_strategy.json", "test_hpo.json", 2, 5)
 
     print("=== 测试结果 ===")
     print(f"Report keys: {list(result.keys())}")
 
-    if 'best_individual' in result:
+    if "best_individual" in result:
         print("✅ best_individual 字段存在")
-        best_ind = result['best_individual']
-        required_fields = ['id', 'params', 'performance']
+        best_ind = result["best_individual"]
+        required_fields = ["id", "params", "performance"]
 
         for field in required_fields:
             if field in best_ind:
@@ -52,4 +52,5 @@ try:
 except Exception as e:
     print(f"❌ 测试失败: {e}")
     import traceback
+
     traceback.print_exc()

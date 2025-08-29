@@ -8,7 +8,7 @@ from typing import Dict, List, Optional
 from core.exceptions import TradingSystemError as TradingSystemException, handle_exception
 
 # 使用统一的日志和异常处理
-from utils.log_config import get_logger, log_exception
+from core.logging.log_config import get_logger, log_exception
 
 
 class RiskParameterOptimizer:

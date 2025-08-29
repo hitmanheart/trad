@@ -1,3 +1,5 @@
+import queue
+
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -5,20 +7,26 @@ from typing import Any, Dict, Iterator, Optional, Tuple
 
 import pandas as pd
 
+from core.events import OrderEvent
+from core.position_sizing.sizer_engines import AbstractPositionSizer
+
 
 @dataclass
 class Position:
     """
     代表一个持仓。
     """
+
     asset_id: str
     quantity: float
+
 
 class MarketData:
     """
     封装和提供回测所需的市场数据。
     """
-    def __init__(self, data: pd.DataFrame, price_field: str = 'close'):
+
+    def __init__(self, data: pd.DataFrame, price_field: str = "close"):
         if not isinstance(data.index, pd.DatetimeIndex):
             raise ValueError("数据索引必须是 pd.DatetimeIndex 类型。")
         self.data = data
@@ -74,33 +82,50 @@ class MarketData:
         # 返回最近N天的数据
         return symbol_data.tail(lookback_days)
 
+    def get_snapshot(self, date: datetime) -> Dict[str, Dict[str, Any]]:
+        """
+        获取指定日期的市场快照。
+
+        Args:
+            date: 日期。
+
+        Returns:
+            一个包含市场快照的字典。
+        """
+        if date not in self.data.index:
+            return {}
+
+        if isinstance(self.data.columns, pd.MultiIndex):
+            snapshot = self.data.loc[date].unstack(level=0).T.to_dict("index")
+        else:
+            daily_data = self.data.loc[date]
+            snapshot = {}
+            for col in daily_data.index:
+                asset_id = str(col)
+                snapshot[asset_id] = {"close": daily_data[col], "price": daily_data[col]}
+        return snapshot
+
     def iter_dates(self) -> Iterator[Tuple[datetime, Dict[str, Dict[str, Any]]]]:
         """
         按日期迭代市场数据，生成每个时间点的市场快照。
         """
         for date in self.data.index:
-            # 检查列索引是否为MultiIndex
-            if isinstance(self.data.columns, pd.MultiIndex):
-                # unstack(level=0) 将第一级列索引（资产ID）变成新DataFrame的列
-                # .T 转置后，资产ID成为行索引
-                # to_dict('index') 将其转换为期望的 {asset_id: {field: value}} 格式
-                snapshot = self.data.loc[date].unstack(level=0).T.to_dict('index')
-            else:
-                # 处理单层索引的情况：假设每列都是一个独立的资产，使用列名作为资产ID
-                daily_data = self.data.loc[date]
-                snapshot = {}
-                for col in daily_data.index:
-                    # 将每个列作为一个独立的资产，使用列名作为资产ID
-                    # 假设列名即为资产ID，值即为价格
-                    asset_id = str(col)
-                    snapshot[asset_id] = {'close': daily_data[col], 'price': daily_data[col]}
-            yield date, snapshot
+            yield date, self.get_snapshot(date)
+
 
 class Portfolio:
     """
     管理投资组合的状态，包括现金、持仓和历史价值。
     """
-    def __init__(self, initial_capital: float, start_date: datetime):
+
+    def __init__(
+        self,
+        initial_capital: float,
+        start_date: datetime,
+        event_queue: queue.Queue,
+        market_data: "MarketData",
+        position_sizer: Optional[AbstractPositionSizer] = None,
+    ):
         self.initial_capital = initial_capital
         self.start_date = start_date
         self.cash = initial_capital
@@ -109,8 +134,35 @@ class Portfolio:
         self.total_value = initial_capital
         self.decision_value = initial_capital  # 新增：用于交易决策的基准价值
         self.history = []
+        self.position_sizer = position_sizer
+        self.event_queue = event_queue
+        self.market_data = market_data
 
-    def update_market_value(self, market_data: Dict[str, Any], price_field: str = 'close', from_snapshot: bool = True):
+    def process_signal(self, signal_event):
+        """
+        处理交易信号，计算订单大小并生成订单事件。
+        """
+        sized_order = self.position_sizer.size_order(self, signal_event, self.market_data)
+
+        if sized_order and sized_order.quantity > 0:
+            order_event = OrderEvent(
+                asset_id=sized_order.asset_id,
+                quantity=sized_order.quantity,
+                side=sized_order.side,
+                order_type=OrderType.MARKET,
+                order_id=sized_order.order_id,
+                strategy_tag=signal_event.signal_source,
+            )
+            self.event_queue.put(order_event)
+
+    def process_next_market_data(self, symbol: str, date: datetime):
+        """
+        处理下一个交易日的市场数据
+        """
+        # 这里可以添加具体的实现逻辑
+        # 目前是一个简单的占位实现
+
+    def update_market_value(self, market_data: Dict[str, Any], price_field: str = "close", from_snapshot: bool = True):
         """
         根据最新的市场价格更新持仓市值。
 
@@ -142,7 +194,9 @@ class Portfolio:
 
         self.total_value = self.cash + self.holdings_value
 
-    def update_decision_value(self, market_data: Dict[str, Any], price_field: str = 'close', from_snapshot: bool = True):
+    def update_decision_value(
+        self, market_data: Dict[str, Any], price_field: str = "close", from_snapshot: bool = True
+    ):
         """
         根据市场价格更新用于交易决策的基准价值。这个价值将用于计算目标持仓数量。
 
@@ -176,7 +230,7 @@ class Portfolio:
         asset_id = order.asset_id
         quantity = order.quantity
 
-        if order.side == 'BUY':
+        if order.side == "BUY":
             cost = quantity * price
             if self.cash >= cost:
                 self.cash -= cost
@@ -184,7 +238,7 @@ class Portfolio:
             else:
                 # 资金不足，可以记录一个失败的交易或抛出异常
                 pass
-        elif order.side == 'SELL':
+        elif order.side == "SELL":
             if self.positions.get(asset_id, 0) >= quantity:
                 revenue = quantity * price
                 self.cash += revenue
@@ -200,11 +254,11 @@ class Portfolio:
         记录当天的投资组合状态。
         """
         record = {
-            'date': date,
-            'total_value': self.total_value,
-            'cash': self.cash,
-            'holdings_value': self.holdings_value,
-            'positions': self.positions.copy()
+            "date": date,
+            "total_value": self.total_value,
+            "cash": self.cash,
+            "holdings_value": self.holdings_value,
+            "positions": self.positions.copy(),
         }
         self.history.append(record)
 
@@ -212,37 +266,45 @@ class Portfolio:
         """
         以DataFrame格式返回投资组合的历史记录。
         """
-        return pd.DataFrame(self.history).set_index('date')
+        return pd.DataFrame(self.history).set_index("date")
 
 
 class OrderSide(Enum):
     """订单方向"""
+
     BUY = "BUY"  # 买入
-    SELL = "SELL" # 卖出
+    SELL = "SELL"  # 卖出
+
 
 class OrderType(Enum):
     """订单类型"""
+
     MARKET = "MARKET"  # 市价单
-    LIMIT = "LIMIT"    # 限价单
+    LIMIT = "LIMIT"  # 限价单
+
 
 class OrderStatus(Enum):
     """订单状态"""
-    PENDING_SUBMIT = "PENDING_SUBMIT" # 待提交
-    SUBMITTED = "SUBMITTED"          # 已提交
-    PARTIALLY_FILLED = "PARTIALLY_FILLED" # 部分成交
-    FILLED = "FILLED"                # 完全成交
-    CANCELLED = "CANCELLED"          # 已取消
-    FAILED = "FAILED"                # 失败
+
+    PENDING_SUBMIT = "PENDING_SUBMIT"  # 待提交
+    SUBMITTED = "SUBMITTED"  # 已提交
+    PARTIALLY_FILLED = "PARTIALLY_FILLED"  # 部分成交
+    FILLED = "FILLED"  # 完全成交
+    CANCELLED = "CANCELLED"  # 已取消
+    FAILED = "FAILED"  # 失败
+
 
 @dataclass
 class Signal:
     """
     交易信号，由策略生成，表达对某个标的的目标持仓比例。
     """
+
     symbol: str
-    target_position: float # 目标持仓比例（占总资产的百分比）
-    signal_source: str   # 信号来源（策略名）
+    target_position: float  # 目标持仓比例（占总资产的百分比）
+    signal_source: str  # 信号来源（策略名）
     timestamp: datetime = field(default_factory=datetime.now)
+
 
 import uuid
 
@@ -252,11 +314,30 @@ class OrderRequest:
     """
     订单请求，由SignalConverter生成，用于向执行端发起交易。
     """
+
     asset_id: str
     quantity: int
     side: OrderSide
     order_type: OrderType = OrderType.MARKET
-    limit_price: Optional[float] = None # 对于市价单，此项可为None
+    limit_price: Optional[float] = None  # 对于市价单，此项可为None
     order_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     tags: Optional[Dict[str, Any]] = None
     timestamp: datetime = field(default_factory=datetime.now)
+
+
+@dataclass
+class GeneratedStrategy:
+    """
+    代表由 autogen 模块自动生成的策略实例。
+    """
+
+    content: str  # 策略的完整代码或其可执行表示
+    parameters: Dict[str, Any]  # 策略的超参数
+    env_affinity: Dict[str, float]  # 环境亲和度，键为环境标签，值为适应度分数
+    strategy_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    language: str = "python"  # 策略实现的语言
+    performance_metrics: Optional[Dict[str, float]] = None  # 回测或实盘性能指标
+    creation_timestamp: datetime = field(default_factory=datetime.now)
+    last_updated_timestamp: datetime = field(default_factory=datetime.now)
+    version: int = 1
+    author: str = "autogen"

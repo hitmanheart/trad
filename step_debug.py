@@ -9,12 +9,14 @@ if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
 # 重定向输出到文件
-output_file = open('step_by_step_debug.txt', 'w', encoding='utf-8')
+output_file = open("step_by_step_debug.txt", "w", encoding="utf-8")
+
 
 def log(msg):
     print(msg)
-    output_file.write(msg + '\n')
+    output_file.write(msg + "\n")
     output_file.flush()
+
 
 try:
     from unittest.mock import MagicMock, patch
@@ -26,27 +28,21 @@ try:
 
     # 创建mock配置管理器
     mock_config_manager = MagicMock(spec=ConfigManager)
-    mock_config = {
-        "strategies": {
-            "test_strategy.json": {
-                "class": "test_strategy"
-            }
-        }
-    }
+    mock_config = {"strategies": {"test_strategy.json": {"class": "test_strategy"}}}
     mock_config_manager.get_config.return_value = mock_config
 
     # 启动patches
-    with patch('backtest.engine.backtest_engine.BacktestEngine'), \
-         patch('core.evaluation.ssot_evaluator.SSOTEvaluator'), \
-         patch('strategies.hyperparameter_optimizer.HyperparameterOptimizer'), \
-         patch('strategies.evolutionary_optimizer.ParameterOptimizer'), \
-         patch('strategies.strategy_manager.StrategyManager') as mock_sm_class, \
-         patch('strategies.ai_evolutionary_framework.AIEvolutionaryFramework') as mock_ai_class, \
-         patch('data.data_cache.DataCache'), \
-         patch('core.evaluation.feedback_analyzer.FeedbackAnalyzer'), \
-         patch('core.performance_analyzer.PerformanceAnalyzer'), \
-         patch('strategies.evolutionary_optimizer.RewardMechanism'):
-
+    with patch("backtest.engine.backtest_engine.BacktestEngine"), patch(
+        "core.evaluation.ssot_evaluator.SSOTEvaluator"
+    ), patch("strategies.hyperparameter_optimizer.HyperparameterOptimizer"), patch(
+        "strategies.evolutionary_optimizer.ParameterOptimizer"
+    ), patch("strategies.strategy_manager.StrategyManager") as mock_sm_class, patch(
+        "strategies.ai_evolutionary_framework.AIEvolutionaryFramework"
+    ) as mock_ai_class, patch("data.data_cache.DataCache"), patch(
+        "core.evaluation.feedback_analyzer.FeedbackAnalyzer"
+    ), patch("core.performance_analyzer.PerformanceAnalyzer"), patch(
+        "strategies.evolutionary_optimizer.RewardMechanism"
+    ):
         # 获取mock实例
         mock_sm_instance = mock_sm_class.return_value
         mock_ai_instance = mock_ai_class.return_value
@@ -66,7 +62,7 @@ try:
             "best_individual": {
                 "id": "test_strategy_variant_1",
                 "params": {"param1": 10, "param2": 20},
-                "performance": {"sharpe": 1.5, "return": 0.1}
+                "performance": {"sharpe": 1.5, "return": 0.1},
             }
         }
 
@@ -77,7 +73,9 @@ try:
         base_strategy_config_name = "test_strategy.json"
 
         # 步骤1: 检查报告是否为空
-        log(f"步骤1: 检查报告 - report: {bool(report)}, 'best_individual' in report: {'best_individual' in report if report else False}")
+        log(
+            f"步骤1: 检查报告 - report: {bool(report)}, 'best_individual' in report: {'best_individual' in report if report else False}"
+        )
 
         if not report or "best_individual" not in report:
             log("❌ 报告检查失败")
@@ -118,7 +116,11 @@ try:
                         log("✅ 策略类名获取成功")
 
                         # 步骤5: 处理策略名称
-                        base_strategy_name = base_strategy_config_name.replace('.json', '') if base_strategy_config_name.endswith('.json') else base_strategy_config_name
+                        base_strategy_name = (
+                            base_strategy_config_name.replace(".json", "")
+                            if base_strategy_config_name.endswith(".json")
+                            else base_strategy_config_name
+                        )
                         log(f"步骤5: 处理名称 - base_strategy_name: {base_strategy_name}")
 
                         # 步骤6: 获取现有策略列表
@@ -126,22 +128,27 @@ try:
                         log(f"步骤6: 获取策略列表 - all_strategies: {all_strategies}")
 
                         base_challengers = [
-                            name for name in all_strategies
-                            if name.startswith(base_strategy_name) and 'challenger' in name
+                            name
+                            for name in all_strategies
+                            if name.startswith(base_strategy_name) and "challenger" in name
                         ]
                         next_version = len(base_challengers) + 1
                         challenger_id = f"{base_strategy_name}_challenger_{next_version}"
-                        log(f"步骤7: 计算版本 - base_challengers: {base_challengers}, next_version: {next_version}, challenger_id: {challenger_id}")
+                        log(
+                            f"步骤7: 计算版本 - base_challengers: {base_challengers}, next_version: {next_version}, challenger_id: {challenger_id}"
+                        )
 
                         # 步骤8: 调用add_challenger
                         log("步骤8: 准备调用 add_challenger...")
-                        log(f"参数: strategy_id={challenger_id}, strategy_class={base_strategy_class_name}, parameters={params}, performance_metrics={performance}")
+                        log(
+                            f"参数: strategy_id={challenger_id}, strategy_class={base_strategy_class_name}, parameters={params}, performance_metrics={performance}"
+                        )
 
                         service.strategy_manager.add_challenger(
                             strategy_id=challenger_id,
                             strategy_class=base_strategy_class_name,
                             parameters=params,
-                            performance_metrics=performance
+                            performance_metrics=performance,
                         )
                         log("✅ add_challenger 调用完成")
 
@@ -150,8 +157,9 @@ try:
 except Exception as e:
     log(f"测试出现异常: {e}")
     import traceback
+
     log(traceback.format_exc())
 
 finally:
-    if 'output_file' in locals():
+    if "output_file" in locals():
         output_file.close()

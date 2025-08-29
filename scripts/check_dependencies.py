@@ -24,9 +24,20 @@ def check_critical_dependencies() -> Dict[str, bool]:
     """检查关键依赖模块"""
 
     critical_deps = [
-        'pandas', 'numpy', 'requests', 'pymongo', 'redis',
-        'dotenv', 'tushare', 'akshare', 'matplotlib', 'seaborn',
-        'torch', 'transformers', 'sklearn', 'optuna'
+        "pandas",
+        "numpy",
+        "requests",
+        "pymongo",
+        "redis",
+        "dotenv",
+        "tushare",
+        "akshare",
+        "matplotlib",
+        "seaborn",
+        "torch",
+        "transformers",
+        "sklearn",
+        "optuna",
     ]
 
     results = {}
@@ -51,11 +62,11 @@ def check_project_modules() -> Dict[str, bool]:
     """检查项目核心模块"""
 
     project_modules = [
-        'config.env_loader',
-        'config.config_manager',
-        'data.data_loader',
-        'strategies.base_trader',
-        'utils.logger'
+        "config.env_loader",
+        "config.config_manager",
+        "data.data_loader",
+        "strategies.base_trader",
+        "utils.logger",
     ]
 
     results = {}
@@ -93,7 +104,7 @@ def check_dotenv_functionality():
         print("✅ load_dotenv 执行成功")
 
         # 测试环境变量读取
-        test_var = os.getenv('TEST_VAR', 'default_value')
+        test_var = os.getenv("TEST_VAR", "default_value")
         print(f"✅ 环境变量读取功能正常: TEST_VAR={test_var}")
 
         return True

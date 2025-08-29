@@ -15,17 +15,18 @@ import pandas as pd
 
 from backtest.data.data_manager import BacktestDataManager
 from backtest.results.standard_report import StandardReport
-from backtest.utils.logger import Logger
 from core.data.structures import MarketData, Portfolio
 
 # 导入事件系统组件
 from core.events import EventQueue, EventType, MarketEvent
+from core.logging.log_config import get_logger
+from core.settings import settings  # 导入统一的配置对象
 from core.signal_to_order import SignalConverter
 from core.strategies.base_strategy import BaseStrategy
+from strategies.capital.sizer_engines import AbstractPositionSizer, FixedPositionSizer
 from strategies.strategy_manager import StrategyManager
-from utils.settings import settings  # 导入统一的配置对象
 
-logger = Logger("backtest_engine")
+logger = get_logger("backtest_engine")
 
 # 线程本地存储，用于多线程回测
 thread_local = threading.local()
@@ -37,7 +38,7 @@ class BacktestEngine:
     功能包括：向量化回测、多线程处理、优化的数据加载和预处理
     """
 
-    def __init__(self, config_manager=None, data_manager=None):
+    def __init__(self, config_manager=None, data_manager=None, position_sizer: Optional[AbstractPositionSizer] = None):
         self.config_manager = config_manager
         if config_manager:
             self.config = config_manager.get_config()
@@ -62,8 +63,14 @@ class BacktestEngine:
         signal_converter_config = backtest_config.get("signal_converter", {})
         self.signal_converter = SignalConverter(
             price_field=signal_converter_config.get("price_field", "close"),
-            min_trade_value=signal_converter_config.get("min_trade_value", 200.0)
+            min_trade_value=signal_converter_config.get("min_trade_value", 200.0),
         )
+
+        # 初始化仓位定尺器
+        if position_sizer is None:
+            self.position_sizer = FixedPositionSizer()
+        else:
+            self.position_sizer = position_sizer
 
         # 初始化其他组件（延迟加载，避免循环导入）
         self.risk_manager = None
@@ -73,6 +80,7 @@ class BacktestEngine:
         self.report: Optional[StandardReport] = None
         self.data_cache = {}  # 数据缓存
         self.lock = threading.Lock()  # 线程锁，用于保护共享资源
+        self.transactions = []
         # self.strategy = None
         # if self.config.get("strategy", {}).get("name"):
         #     self.strategy = self._create_strategy_from_config(self.config)
@@ -94,8 +102,6 @@ class BacktestEngine:
         #         self.strategy_evaluator = SSOTEvaluator()
         #     except ImportError:
         #         logger.warning("无法加载SSOTEvaluator，策略评估功能不可用")
-
-
 
     def load_data(
         self,
@@ -236,20 +242,22 @@ class BacktestEngine:
         portfolios: Dict[str, Portfolio] = {}
 
         # 为每个策略创建一个独立的投资组合
-        for tag in strategy_manager.get_all_strategy_tags():
+        all_strategies = strategy_manager.get_all_strategies()
+        strategy_tags = list(all_strategies.keys())
+        logger.info(f"Found strategies to run: {strategy_tags}")
+        for tag in all_strategies:
             portfolios[tag] = Portfolio(
+                initial_capital=initial_cash,
+                start_date=market_data.start_date,
+                position_sizer=self.position_sizer,
+                event_queue=events,
                 market_data=market_data,
-                events=events,
-                initial_cash=initial_cash,
-                commission=commission,
-                slippage=slippage,
-                strategy_tag=tag  # 传入策略标签
             )
 
         # 初始时，为每个代码生成一个 MarketEvent
-        start_date = market_data.get_start_date()
+        start_date = market_data.start_date
         if start_date:
-            for symbol in market_data.get_all_symbols():
+            for symbol in market_data.assets:
                 events.put(MarketEvent(symbol, start_date))
 
         while True:
@@ -264,9 +272,12 @@ class BacktestEngine:
                 for signal in all_signals:
                     events.put(signal)
 
-                # 触发所有投资组合处理下一个交易日的数据
+                # 触发所有投资组合处理下一个交易日的数据，并记录每日状态
                 for portfolio in portfolios.values():
-                    portfolio.process_next_market_data(event.symbol, event.data_date)
+                    # 更新当前市场价值
+                    portfolio.update_market_value(market_data.get_snapshot(event.data_date))
+                    # 记录每日状态
+                    portfolio.record_daily_state(event.data_date)
 
             elif event.type == EventType.SIGNAL:
                 # 根据信号的策略标签，由对应的投资组合处理
@@ -293,14 +304,21 @@ class BacktestEngine:
 
         # 回测结束，更新所有投资组合的最终价值
         for tag, portfolio in portfolios.items():
-            portfolio.update_portfolio_value()
-            logger.info(f"策略 '{tag}' 回测完成。最终组合价值: {portfolio.current_holdings['total_value']:.2f}")
+            # portfolio.update_portfolio_value()  # Redundant, value is updated on each market event
+            logger.info(f"策略 '{tag}' 回测完成。最终组合价值: {portfolio.total_value:.2f}")
 
         # 生成报告对象 (可能需要调整以支持多组合)
         # 此处仅为示例，选择第一个组合生成报告
         if portfolios:
             first_portfolio = next(iter(portfolios.values()))
-            self.report = StandardReport(first_portfolio)
+            # 将 history 列表转换为 DataFrame
+            history_df = pd.DataFrame(first_portfolio.history)
+            if not history_df.empty and "total_value" in history_df.columns:
+                history_df.rename(columns={"total_value": "equity"}, inplace=True)
+                self.report = StandardReport(history_df, self.transactions)
+            else:
+                # 如果历史记录为空或格式不正确，则创建一个空的报告
+                self.report = StandardReport(pd.DataFrame(columns=["equity"]), [])
 
         return portfolios
 
@@ -309,7 +327,7 @@ class BacktestEngine:
         strategy: BaseStrategy,
         market_data: MarketData,
         start_date: pd.Timestamp = None,
-        end_date: pd.Timestamp = None
+        end_date: pd.Timestamp = None,
     ) -> Dict[str, pd.DataFrame]:
         """
         专为单个、动态生成的策略运行事件驱动回测。
@@ -340,21 +358,15 @@ class BacktestEngine:
             market_data=market_data,
             initial_cash=self.initial_cash,
             commission=self.commission,
-            slippage=self.slippage
+            slippage=self.slippage,
         )
 
         # 提取该策略的结果
         portfolio = results.get(strategy.name)
         if portfolio is None:
-            return {
-                'portfolio_history': pd.DataFrame(),
-                'trade_history': []
-            }
+            return {"portfolio_history": pd.DataFrame(), "trade_history": []}
 
-        return {
-            'portfolio_history': portfolio.get_daily_portfolio_history(),
-            'trade_history': portfolio.trade_history
-        }
+        return {"portfolio_history": portfolio.get_daily_portfolio_history(), "trade_history": portfolio.trade_history}
 
     def run_rolling_backtest(
         self,
@@ -388,10 +400,7 @@ class BacktestEngine:
             return {}
 
         total_days = len(all_dates)
-        results = {
-            'champion': [],
-            'challenger': []
-        }
+        results = {"champion": [], "challenger": []}
 
         # 计算窗口数量
         num_windows = (total_days - window_size) // step_size + 1
@@ -409,10 +418,7 @@ class BacktestEngine:
             window_market_data = market_data.create_sub_market_data(window_dates)
 
             # 运行事件驱动回测
-            result = self.run_backtest_event_driven(
-                strategy_manager=strategy_manager,
-                market_data=window_market_data
-            )
+            result = self.run_backtest_event_driven(strategy_manager=strategy_manager, market_data=window_market_data)
 
             # 提取每个账户的性能指标
             window_results = {}
@@ -421,11 +427,11 @@ class BacktestEngine:
                 portfolio_history = portfolio.get_daily_portfolio_history()
                 if not portfolio_history.empty:
                     # 简单地将最终组合价值作为性能指标
-                    final_value = portfolio_history['total_value'].iloc[-1]
+                    final_value = portfolio_history["total_value"].iloc[-1]
                     window_results[tag] = {
-                        'final_value': final_value,
-                        'start_date': window_dates[0][0],
-                        'end_date': window_dates[-1][0]
+                        "final_value": final_value,
+                        "start_date": window_dates[0][0],
+                        "end_date": window_dates[-1][0],
                     }
 
             return {
@@ -438,12 +444,9 @@ class BacktestEngine:
 
             for future in concurrent.futures.as_completed(futures):
                 res = future.result()
-                for tag, window_res in res['results'].items():
+                for tag, window_res in res["results"].items():
                     if tag in results:
-                        results[tag].append({
-                            "window_idx": res["window_idx"],
-                            **window_res
-                        })
+                        results[tag].append({"window_idx": res["window_idx"], **window_res})
 
         # 按窗口索引排序
         for tag in results:
@@ -451,8 +454,6 @@ class BacktestEngine:
 
         logger.info("滚动回测完成")
         return {"windows": results, "window_size": window_size, "step_size": step_size}
-
-
 
     def generate_report(self, output_dir: Optional[str] = None, report_name: Optional[str] = None) -> str:
         """
@@ -506,7 +507,7 @@ class BacktestEngine:
 
         # 绘制并保存权益曲线图
         plt.figure(figsize=(12, 6))
-        plt.plot(self.report.portfolio_df.index, self.report.portfolio_df['equity'])
+        plt.plot(self.report.portfolio_df.index, self.report.portfolio_df["equity"])
         plt.title("组合价值曲线")
         plt.xlabel("日期")
         plt.ylabel("组合价值")
@@ -518,6 +519,7 @@ class BacktestEngine:
         # 3. (可选) 调用结果分析器生成更详细的可视化报告
         try:
             from backtest.results.result_analyzer import BacktestResultAnalyzer
+
             analyzer = BacktestResultAnalyzer(report_dir)
             report_path = analyzer.generate_report(output_dir=report_dir)
             logger.info(f"详细分析报告已生成: {report_path}")

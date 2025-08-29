@@ -2,9 +2,10 @@
 
 from core.evaluation.dynamic_parameter_adjuster import DynamicParameterAdjuster
 from core.evaluation.feedback_analyzer import FeedbackAnalyzer
-from utils.log_config import get_logger
+from core.logging.log_config import get_logger
 
 logger = get_logger(__name__)
+
 
 class OptimizationLoop:
     """
@@ -58,15 +59,14 @@ class OptimizationLoop:
         从分析结果中提取结构化的见解。
         （此为简化实现，未来可扩展）
         """
-        insights = {
-            "rebalance_feedback": {},
-            "gating_feedback": {}
-        }
+        insights = {"rebalance_feedback": {}, "gating_feedback": {}}
 
         # 示例：分析再平衡缩放因子
-        scaling_factors = [cycle['after_rebalance']['scaling_factor']
-                           for cycle in rebalance_cycles.values()
-                           if 'after_rebalance' in cycle and 'scaling_factor' in cycle['after_rebalance']]
+        scaling_factors = [
+            cycle["after_rebalance"]["scaling_factor"]
+            for cycle in rebalance_cycles.values()
+            if "after_rebalance" in cycle and "scaling_factor" in cycle["after_rebalance"]
+        ]
 
         if scaling_factors:
             avg_scaling = sum(scaling_factors) / len(scaling_factors)
@@ -85,7 +85,7 @@ class OptimizationLoop:
             for trace_id, decisions_list in gating_decisions.items():
                 all_decisions.extend(decisions_list)
 
-            warn_count = sum(1 for d in all_decisions if d.get('data', {}).get('decision') == 'WARN')
+            warn_count = sum(1 for d in all_decisions if d.get("data", {}).get("decision") == "WARN")
             total_decisions = len(all_decisions)
             warn_frequency = warn_count / total_decisions if total_decisions > 0 else 0
             insights["gating_feedback"]["warn_frequency"] = warn_frequency

@@ -7,7 +7,7 @@ from typing import Any, Dict, List
 
 import pandas as pd
 
-from utils.log_config import get_logger
+from core.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
@@ -71,7 +71,9 @@ class FeedbackAnalyzer:
         trace_ids = {log.get("trace_id") for log in all_logs if log.get("trace_id")}
         return list(trace_ids)
 
-    def get_rebalance_cycles(self, logs: List[Dict[str, Any]] = None, trace_id: str = None) -> Dict[str, Dict[str, Any]]:
+    def get_rebalance_cycles(
+        self, logs: List[Dict[str, Any]] = None, trace_id: str = None
+    ) -> Dict[str, Dict[str, Any]]:
         """
         从日志中提取完整的再平衡周期（通过 trace_id 关联）。
 
@@ -105,7 +107,9 @@ class FeedbackAnalyzer:
 
         return cycles
 
-    def get_gating_decisions(self, logs: List[Dict[str, Any]] = None, trace_id: str = None) -> Dict[str, List[Dict[str, Any]]]:
+    def get_gating_decisions(
+        self, logs: List[Dict[str, Any]] = None, trace_id: str = None
+    ) -> Dict[str, List[Dict[str, Any]]]:
         """
         从日志中提取门控网络决策事件。
 
@@ -134,7 +138,9 @@ class FeedbackAnalyzer:
                 decisions[current_trace_id].append(log)
         return decisions
 
-    def get_decision_fusion_cycles(self, logs: List[Dict[str, Any]] = None, trace_id: str = None) -> Dict[str, Dict[str, Any]]:
+    def get_decision_fusion_cycles(
+        self, logs: List[Dict[str, Any]] = None, trace_id: str = None
+    ) -> Dict[str, Dict[str, Any]]:
         """
         从日志中提取完整的决策融合周期。
 
@@ -219,11 +225,13 @@ class FeedbackAnalyzer:
             for log in decision_logs:
                 if log.get("event") == "decision":
                     decision_data = log.get("data", {})
-                    decision_events.append({
-                        "trace_id": trace_id,
-                        "decision": decision_data.get("decision"),
-                        "reason": decision_data.get("reason")
-                    })
+                    decision_events.append(
+                        {
+                            "trace_id": trace_id,
+                            "decision": decision_data.get("decision"),
+                            "reason": decision_data.get("reason"),
+                        }
+                    )
 
         if not decision_events:
             logger.info("未找到可分析的门控决策事件。")
@@ -248,7 +256,7 @@ class FeedbackAnalyzer:
             "total_decisions": total_decisions,
             "warn_frequency": warn_frequency,
             "block_frequency": block_frequency,
-            "has_significant_warnings": warn_frequency > 0.3, # 示例阈值
+            "has_significant_warnings": warn_frequency > 0.3,  # 示例阈值
         }
 
         return analysis_result
@@ -272,7 +280,7 @@ class FeedbackAnalyzer:
                 continue
 
             # 分析每个标的
-            all_symbols = set(final_signals.keys()) | set(k.split('_')[0] for k in initial_decisions.keys())
+            all_symbols = set(final_signals.keys()) | set(k.split("_")[0] for k in initial_decisions.keys())
 
             for symbol in all_symbols:
                 final_pos = final_signals.get(symbol, {}).get("target_position", 0)
@@ -297,14 +305,16 @@ class FeedbackAnalyzer:
                 if total_weight > 0:
                     weighted_avg_pos /= total_weight
 
-                analysis_data.append({
-                    "trace_id": trace_id,
-                    "symbol": symbol,
-                    "final_position": final_pos,
-                    "weighted_avg_position": weighted_avg_pos,
-                    "decision_count": len(symbol_decisions),
-                    "deviation": final_pos - weighted_avg_pos
-                })
+                analysis_data.append(
+                    {
+                        "trace_id": trace_id,
+                        "symbol": symbol,
+                        "final_position": final_pos,
+                        "weighted_avg_position": weighted_avg_pos,
+                        "decision_count": len(symbol_decisions),
+                        "deviation": final_pos - weighted_avg_pos,
+                    }
+                )
 
         if not analysis_data:
             logger.info("未找到可分析的决策融合数据。")
@@ -318,8 +328,7 @@ class FeedbackAnalyzer:
         logger.info(f"\n{deviation_stats.to_string()}")
 
         # 识别大的偏差
-        large_deviation = df[df["deviation"].abs() > 0.1] # 假设偏差大于10%为显著
+        large_deviation = df[df["deviation"].abs() > 0.1]  # 假设偏差大于10%为显著
         if not large_deviation.empty:
             logger.warning(f"发现 {len(large_deviation)} 次显著的决策偏差 (超过10%)。")
             logger.warning(f"\n{large_deviation.to_string()}")
-

@@ -7,13 +7,14 @@ from typing import Dict
 import numpy as np
 
 from config.config_manager import ConfigManager
-from data.data_loader import DataLoader
-from data.stock_pool_manager import StockPoolManager
-from strategies.evolutionary_optimizer import AIEvolutionaryFramework, RewardMechanism
+from core.logging.log_config import get_logger
 from core.trading_engine_structs import SSOTEvaluator
+from data.loader.data_loader import DataLoader
+from data.stock_pool_manager import StockPoolManager
+from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
+from strategies.evolutionary_optimizer import RewardMechanism
 from strategies.strategy_evaluator_selector import StrategySelector
 from strategies.training_manager import TrainingManager
-from utils.log_config import get_logger
 
 # 统一日志
 logger = get_logger(__name__)
@@ -52,10 +53,10 @@ class TrainingEvaluatorSelector:
         # 初始化策略评估器和选择器
         if self.market_judge is None:
             raise ValueError("MarketEnvJudge is not initialized in TrainingManager")
-        
+
         # 初始化 SSOT 评估器
         sso_evaluator = SSOTEvaluator(reward_mechanism=self.reward_mechanism)
-        
+
         # 使用 SSOT 评估器初始化策略选择器
         self.evaluator = sso_evaluator
         self.selector = StrategySelector(self.evaluator, self.market_judge, self.evolutionary_framework)

@@ -5,7 +5,7 @@ from typing import Dict, List, Optional
 import numpy as np
 import pandas as pd
 
-from utils.logger import Logger
+from core.logging.log_config import get_logger
 
 # 设置日志
 logger = logging.getLogger(__name__)
@@ -16,7 +16,7 @@ class SectorRotationAnalyzer:
         self.config = config or {}
         self.sector_data = None
         self.analysis_results = {}
-        self.logger = Logger("SectorRotationAnalyzer")
+        self.logger = get_logger("SectorRotationAnalyzer")
         self.logger.info("板块轮动分析器初始化完成")
 
     def load_sector_data(self, data: pd.DataFrame) -> None:

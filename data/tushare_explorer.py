@@ -81,7 +81,7 @@ class TushareExplorer:
         # 统一缓存
         try:
             cm = ConfigManager()
-            self.cache = DataCache(config=cm.get_config())
+            self.cache = DataCache.get_instance(config=cm.get_config())
             logger.info("DataCache初始化成功")
         except Exception as e:
             logger.error(f"DataCache初始化失败，将不使用缓存: {e}")

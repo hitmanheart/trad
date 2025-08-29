@@ -9,12 +9,4 @@ from .event_queue import EventQueue
 from .event_types import EventType
 from .events import Event, FillEvent, MarketEvent, OrderEvent, SignalEvent
 
-__all__ = [
-    'Event',
-    'EventQueue',
-    'EventType',
-    'FillEvent',
-    'MarketEvent',
-    'OrderEvent',
-    'SignalEvent'
-]
+__all__ = ["Event", "EventQueue", "EventType", "FillEvent", "MarketEvent", "OrderEvent", "SignalEvent"]

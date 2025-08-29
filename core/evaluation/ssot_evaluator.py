@@ -1,8 +1,8 @@
-import pandas as pd
-from typing import Dict, Any, List, Optional
+from typing import Any, Dict, Optional
 
 from core.evaluation.feedback_analyzer import FeedbackAnalyzer
 from core.performance_analyzer import PerformanceAnalyzer
+
 
 class SSOTEvaluator:
     """
@@ -13,7 +13,12 @@ class SSOTEvaluator:
     strategy performance, enabling causal analysis between decisions and outcomes.
     """
 
-    def __init__(self, reward_mechanism: 'RewardMechanism', feedback_analyzer: Optional[FeedbackAnalyzer] = None, performance_analyzer: Optional[PerformanceAnalyzer] = None):
+    def __init__(
+        self,
+        reward_mechanism: "RewardMechanism",
+        feedback_analyzer: Optional[FeedbackAnalyzer] = None,
+        performance_analyzer: Optional[PerformanceAnalyzer] = None,
+    ):
         """
         Initializes the SSOTEvaluator.
 
@@ -37,20 +42,20 @@ class SSOTEvaluator:
         """
         # This is a placeholder for more sophisticated analysis.
         # For now, we'll just associate the full analysis with this trace_id.
-        
+
         decision_cycle = {
             "rebalance": self.feedback_analyzer.get_rebalance_cycles(trace_id=trace_id),
             "gating": self.feedback_analyzer.get_gating_decisions(trace_id=trace_id),
             "fusion": self.feedback_analyzer.get_decision_fusion_cycles(trace_id=trace_id),
         }
-        
+
         performance_metrics = self.performance_analyzer.run_analysis()
 
         correlation = {
             "decision_cycle": decision_cycle,
             "performance_metrics": performance_metrics,
         }
-        
+
         self.correlation_results[trace_id] = correlation
         return correlation
 
@@ -64,10 +69,10 @@ class SSOTEvaluator:
         """
         # In a real scenario, we would iterate through all unique trace_ids
         # from the feedback_analyzer and run the correlation.
-        
+
         all_trace_ids = self.feedback_analyzer.get_all_trace_ids()
-        
+
         for trace_id in all_trace_ids:
             self.correlate_decision_to_performance(trace_id)
-            
+
         return self.correlation_results

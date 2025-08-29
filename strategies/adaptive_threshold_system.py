@@ -7,11 +7,9 @@ from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_squared_error
 from sklearn.model_selection import train_test_split
 
-from backtest.engine.backtest_engine import BacktestEngine
-from core.evaluation.ssot_evaluator import SSOTEvaluator
+from core.logging.log_config import get_logger
 from strategies.hyperparameter_optimizer import HyperparameterOptimizer
 from strategies.market_env_judge import MarketEnvJudge
-from utils.log_config import get_logger
 
 # 配置日志
 logger = get_logger("AdaptiveThresholdSystem")
@@ -105,8 +103,8 @@ class AdaptiveThresholdSystem:
                 def generate_trading_signals(self, data):
                     # 模拟信号生成
                     signals = pd.DataFrame(index=data.index)
-                    signals['signal'] = np.random.randint(0, 2, size=len(data))
-                    signals['target_position'] = signals['signal']
+                    signals["signal"] = np.random.randint(0, 2, size=len(data))
+                    signals["target_position"] = signals["signal"]
                     return signals
 
             return MockTrader

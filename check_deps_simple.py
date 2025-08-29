@@ -14,6 +14,7 @@ def check_and_install_pip():
 
     try:
         import pip
+
         print("✅ pip已安装")
         return True
     except ImportError:
@@ -28,11 +29,13 @@ def check_and_install_pip():
             print("❌ pip安装失败")
             return False
 
+
 def get_python_info():
     """获取Python信息"""
     print(f"🔧 Python路径: {sys.executable}")
     print(f"🔧 Python版本: {sys.version}")
     print(f"🔧 工作目录: {os.getcwd()}")
+
 
 def main():
     """主函数"""
@@ -53,6 +56,7 @@ def main():
     print("   docker-compose build --no-cache")
 
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main())

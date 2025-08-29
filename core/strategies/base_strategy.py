@@ -1,12 +1,13 @@
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Dict, Any, Dict
+from typing import Any, Dict
 
 
 class BaseStrategy(ABC):
     """
     所有策略的抽象基类。
     """
+
     def __init__(self, config: dict):
         """
         初始化策略。
@@ -15,11 +16,13 @@ class BaseStrategy(ABC):
             config (dict): 策略的配置, 包含 'params' 和 'symbols'。
         """
         self.config = config
-        self.params = config.get('params', {})
-        self.symbols = config.get('symbols', [])
+        self.params = config.get("params", {})
+        self.symbols = config.get("symbols", [])
 
     @abstractmethod
-    def generate_signals(self, timestamp: datetime, market_snapshot: Dict[str, Any], market_data: Any) -> Dict[str, float]:
+    def generate_signals(
+        self, timestamp: datetime, market_snapshot: Dict[str, Any], market_data: Any
+    ) -> Dict[str, float]:
         """
         根据市场数据生成交易信号。
 
@@ -30,4 +33,3 @@ class BaseStrategy(ABC):
         Returns:
             Dict[str, float]: 目标仓位字典, e.g., {'AAPL': 0.5, 'GOOG': -0.2}
         """
-        pass

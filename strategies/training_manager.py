@@ -5,13 +5,12 @@ import threading
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
-import pandas as pd
 import torch
 
 from torch import distributed as dist
 
-from backtest.utils.logger import get_default_logger
-from data.data_loader import DataLoader
+from core.logging.log_config import get_logger
+from data.loader.data_loader import DataLoader
 from data.stock_pool_manager import StockPoolManager
 from strategies.market_env_judge import MarketEnvJudge
 from strategies.risk.risk_manager import RiskManager
@@ -19,7 +18,7 @@ from strategies.trader_opportunistic import OpportunisticTrader
 from strategies.trader_stable import ConservativeTrader
 from strategies.trader_trend import TrendTrader
 
-logger = get_default_logger("TrainingManager")
+logger = get_logger("TrainingManager")
 
 # 定义常量（基于仓库根路径）
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir))
@@ -61,8 +60,9 @@ class TrainingManager:
         self.stock_pool_manager = stock_pool_manager if stock_pool_manager else StockPoolManager(self.data_loader)
         self.market_judge = MarketEnvJudge()  # 替换
         self.risk_manager = RiskManager()
-        
+
         from config.config_manager import get_config
+
         unified_config = get_config()
 
         self.traders = {

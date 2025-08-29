@@ -13,7 +13,7 @@ timeout method: thread
 timeout func_only: False
 [1mcollecting ... [0mcollected 1 item
 
-tests/services/test_strategy_generation_service.py::TestStrategyGenerationService::test_run_generation_cycle_success 
+tests/services/test_strategy_generation_service.py::TestStrategyGenerationService::test_run_generation_cycle_success
 [1m-------------------------------- live log call ---------------------------------[0m
 2025-08-27 19:27:34 - [[31m[1mERROR[0m] - strategies.strategy_manager - 加载策略配置文件失败 test_strategy.json: [Errno 2] No such file or directory: '/app/test_strategy.json'
 2025-08-27 19:27:34 - [[33mWARNING[0m] - strategies.strategy_manager - 策略注册表文件未找到: config/strategy_registry.json。返回空配置。

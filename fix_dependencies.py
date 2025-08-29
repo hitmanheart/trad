@@ -18,6 +18,7 @@ def run_command(cmd, shell=False):
         print(f"错误输出: {e.stderr}")
         return None
 
+
 def check_python_environment():
     """检查Python环境"""
     print("🔍 检查Python环境...")
@@ -40,6 +41,7 @@ def check_python_environment():
 
     return True
 
+
 def install_dependencies():
     """安装依赖"""
     print("\n🔧 安装依赖...")
@@ -50,12 +52,7 @@ def install_dependencies():
 
     # 安装基础科学计算库
     print("📦 安装numpy, pandas等基础库...")
-    packages = [
-        "numpy>=1.21.0",
-        "pandas>=1.3.0",
-        "scipy>=1.7.0",
-        "matplotlib>=3.4.0"
-    ]
+    packages = ["numpy>=1.21.0", "pandas>=1.3.0", "scipy>=1.7.0", "matplotlib>=3.4.0"]
 
     for package in packages:
         print(f"  安装 {package}...")
@@ -67,11 +64,7 @@ def install_dependencies():
 
     # 安装机器学习相关库
     print("🧠 安装机器学习库...")
-    ml_packages = [
-        "scikit-learn>=0.24.0",
-        "torch>=1.9.0",
-        "torchvision>=0.10.0"
-    ]
+    ml_packages = ["scikit-learn>=0.24.0", "torch>=1.9.0", "torchvision>=0.10.0"]
 
     for package in ml_packages:
         print(f"  安装 {package}...")
@@ -83,6 +76,7 @@ def install_dependencies():
 
     return True
 
+
 def verify_installation():
     """验证安装"""
     print("\n✅ 验证安装...")
@@ -92,7 +86,7 @@ def verify_installation():
         ("pandas", "pandas"),
         ("matplotlib", "matplotlib"),
         ("sklearn", "sklearn"),
-        ("torch", "torch")
+        ("torch", "torch"),
     ]
 
     all_good = True
@@ -106,6 +100,7 @@ def verify_installation():
 
     return all_good
 
+
 def fix_docker_build():
     """修复Docker构建问题"""
     print("\n🐳 修复Docker构建问题...")
@@ -116,7 +111,7 @@ def fix_docker_build():
         print(f"  ✅ 找到 {dockerfile_path}")
 
         # 读取Dockerfile内容
-        with open(dockerfile_path, encoding='utf-8') as f:
+        with open(dockerfile_path, encoding="utf-8") as f:
             content = f.read()
 
         # 检查是否有重复的依赖安装命令
@@ -134,14 +129,14 @@ def fix_docker_build():
             print(f"  ✅ 找到 {req_file}")
 
             # 读取并检查重复项
-            with open(req_file, encoding='utf-8') as f:
+            with open(req_file, encoding="utf-8") as f:
                 lines = f.readlines()
 
             seen = set()
             duplicates = []
             for line in lines:
                 line = line.strip()
-                if line and not line.startswith('#'):
+                if line and not line.startswith("#"):
                     if line in seen:
                         duplicates.append(line)
                     seen.add(line)
@@ -152,6 +147,7 @@ def fix_docker_build():
                 print(f"  ✅ {req_file}中无重复项")
         else:
             print(f"  ❌ 未找到 {req_file}")
+
 
 def main():
     """主函数"""
@@ -184,6 +180,7 @@ def main():
     print("   - 重新拉取基础镜像: docker pull python:3.11-slim")
 
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main())

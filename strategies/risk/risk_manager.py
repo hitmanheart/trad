@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from config.config_manager import ConfigManager
-from strategies.risk.exceptions import RiskException, handle_exception
+from core.exceptions import RiskError as RiskException, handle_exception
 from strategies.risk.optimizer import RiskParameterOptimizer
 
 # 审计日志文件路径
@@ -385,8 +385,7 @@ class RiskManager:
             # 检查单只股票仓位限制
             max_position_size = self.config.get("max_position_size", 0.1)
             total_value = sum(
-                asset.get("position_size", 0) * asset.get("entry_price", 0)
-                for asset in portfolio.values()
+                asset.get("position_size", 0) * asset.get("entry_price", 0) for asset in portfolio.values()
             )
             result["details"]["max_position_size"] = max_position_size
 
@@ -535,8 +534,10 @@ class RiskManager:
         self.current_sharpe_ratio = metrics.get("mean_sharpe_ratio", self.current_sharpe_ratio)
         self.current_max_drawdown = metrics.get("mean_max_drawdown", self.current_max_drawdown)
         self.current_cvar = metrics.get("mean_cvar", self.current_cvar)
-        
-        self.logger.info(f"RiskManager 已通过评估指标更新: 夏普率={self.current_sharpe_ratio}, 最大回撤={self.current_max_drawdown}, CVaR={self.current_cvar}")
+
+        self.logger.info(
+            f"RiskManager 已通过评估指标更新: 夏普率={self.current_sharpe_ratio}, 最大回撤={self.current_max_drawdown}, CVaR={self.current_cvar}"
+        )
 
     def get_risk_report(self, portfolio: Optional[Dict] = None) -> Dict:
         """
@@ -665,27 +666,27 @@ class RiskManager:
         """
         try:
             self.logger.info(f"根据市场制度 '{market_regime}' 调整风险参数")
-            
+
             # 恢复到原始参数以避免累积效应
             self.config = self.original_risk_params.copy()
 
-            if market_regime == 'trend_up':
-                self.config['max_position_size'] *= 1.2
-                self.config['stop_loss_threshold'] *= 1.1
-                self.config['max_daily_loss'] *= 1.1
-            elif market_regime == 'trend_down':
-                self.config['max_position_size'] *= 0.8
-                self.config['stop_loss_threshold'] *= 0.9
-                self.config['max_daily_loss'] *= 0.9
-            elif market_regime == 'volatile':
-                self.config['max_position_size'] *= 0.7
-                self.config['stop_loss_threshold'] *= 0.8
-                self.config['max_daily_loss'] *= 0.8
-            elif market_regime == 'range_bound':
-                self.config['max_position_size'] *= 0.9
-                self.config['stop_loss_threshold'] *= 0.95
-                self.config['max_daily_loss'] *= 0.95
-            else: # unknown or other states
+            if market_regime == "trend_up":
+                self.config["max_position_size"] *= 1.2
+                self.config["stop_loss_threshold"] *= 1.1
+                self.config["max_daily_loss"] *= 1.1
+            elif market_regime == "trend_down":
+                self.config["max_position_size"] *= 0.8
+                self.config["stop_loss_threshold"] *= 0.9
+                self.config["max_daily_loss"] *= 0.9
+            elif market_regime == "volatile":
+                self.config["max_position_size"] *= 0.7
+                self.config["stop_loss_threshold"] *= 0.8
+                self.config["max_daily_loss"] *= 0.8
+            elif market_regime == "range_bound":
+                self.config["max_position_size"] *= 0.9
+                self.config["stop_loss_threshold"] *= 0.95
+                self.config["max_daily_loss"] *= 0.95
+            else:  # unknown or other states
                 self.logger.info(f"未知的市场制度 '{market_regime}'，风险参数保持不变。")
 
             self.logger.info(f"调整后的风险参数: {self.config}")

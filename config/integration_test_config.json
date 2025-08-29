@@ -30,11 +30,11 @@
             "class": "BaseStrategy",
             "role": "base_for_generation"
         },
-        "MAStrategy": {
+        "MovingAverageTrader": {
             "enabled": true,
             "type": "standard",
-            "module": "strategies.ma_strategy",
-            "class": "MAStrategy",
+            "module": "strategies.moving_average_trader",
+            "class": "MovingAverageTrader",
             "weight": 1.0,
             "role": "champion"
         }

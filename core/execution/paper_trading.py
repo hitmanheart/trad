@@ -1,10 +1,13 @@
 import logging
 import uuid
+
 from datetime import date, datetime
-from typing import Any, Dict, List, Optional
 from enum import Enum
+from typing import Any, Dict, List, Optional
+
 import pandas as pd
 
+from ..performance_analyzer import PerformanceAnalyzer
 from .i_execution import IExecution
 from .i_fee_model import IFeeModel
 from .i_order import IOrder, OrderStatus
@@ -13,7 +16,6 @@ from .i_slippage_model import ISlippageModel
 from .i_trade import ITrade
 from .realistic_fee_model import RealisticFeeModel
 from .realistic_slippage_model import VolumeBasedSlippageModel
-from ..performance_analyzer import PerformanceAnalyzer
 
 logger = logging.getLogger(__name__)
 
@@ -56,11 +58,13 @@ class PaperTradingOrder(IOrder):
         """标记订单为已成交或部分成交"""
         if executed_quantity > self.quantity - self.executed_quantity:
             raise ValueError("Executed quantity cannot be greater than remaining quantity.")
-        
-        self.executed_price = (self.executed_price * self.executed_quantity + executed_price * executed_quantity) / (self.executed_quantity + executed_quantity)
+
+        self.executed_price = (self.executed_price * self.executed_quantity + executed_price * executed_quantity) / (
+            self.executed_quantity + executed_quantity
+        )
         self.executed_quantity += executed_quantity
         self.fee += fee
-        
+
         if abs(self.executed_quantity - self.quantity) < 1e-6:
             self.status = OrderStatus.FILLED
         else:
@@ -126,7 +130,7 @@ class PaperTradingTrade(ITrade):
             "execution_time": self.execution_time.isoformat(),
             "fees": self.fees,
             "slippage": self.slippage,
-            "pnl": self.pnl, # 新增
+            "pnl": self.pnl,  # 新增
             "tags": self.tags,
         }
 
@@ -153,11 +157,10 @@ class PaperTradingPortfolio(IPortfolio):
         self.daily_history: List[Dict[str, Any]] = []  # 新增：用于存储每日快照
         self.reset(initial_capital)
 
-
     def reset(self, initial_capital: Optional[float] = None):
         """重置投资组合状态以进行新的回测"""
         initial_capital = initial_capital if initial_capital is not None else self.initial_capital
-        
+
         self.initial_capital = initial_capital
         self.cash = initial_capital
         self.frozen_cash = 0.0
@@ -169,7 +172,7 @@ class PaperTradingPortfolio(IPortfolio):
         self.total_value = initial_capital
         logger.info(f"Portfolio for account '{self.account_tag}' has been reset with initial capital: {self.cash}")
 
-    def update_market_value(self, market_data: Dict[str, Any], price_field: str = 'close', from_snapshot: bool = True):
+    def update_market_value(self, market_data: Dict[str, Any], price_field: str = "close", from_snapshot: bool = True):
         """
         根据最新的市场价格更新持仓市值。
         """
@@ -190,15 +193,17 @@ class PaperTradingPortfolio(IPortfolio):
                 self.holdings_value += quantity * price
 
         self.total_value = self.cash + self.holdings_value
-    
+
     def record_daily_snapshot(self, snapshot_date: date):
         """记录每日的投资组合快照"""
-        self.daily_history.append({
-            "timestamp": pd.to_datetime(snapshot_date),
-            "total_value": self.total_value,
-            "cash": self.cash,
-            "holdings_value": self.holdings_value,
-        })
+        self.daily_history.append(
+            {
+                "timestamp": pd.to_datetime(snapshot_date),
+                "total_value": self.total_value,
+                "cash": self.cash,
+                "holdings_value": self.holdings_value,
+            }
+        )
 
     def get_available_cash(self) -> float:
         """获取可用现金"""
@@ -233,8 +238,7 @@ class PaperTradingPortfolio(IPortfolio):
         total_position = self.get_position(asset_id)
         frozen_position = self.get_frozen_position(asset_id)
         non_tradable_today = sum(
-            lot.quantity for lot in self.positions.get(asset_id, []) 
-            if lot.purchase_date >= current_date
+            lot.quantity for lot in self.positions.get(asset_id, []) if lot.purchase_date >= current_date
         )
         return total_position - frozen_position - non_tradable_today
 
@@ -252,13 +256,17 @@ class PaperTradingPortfolio(IPortfolio):
         order = trade.order
         fill_quantity = trade.executed_quantity
         execution_time = trade.execution_time
-        
-        logger.info(f"[update_on_fill] Portfolio state BEFORE update: cash={self.cash}, positions={self.get_all_positions()}")
-        logger.info(f"[update_on_fill] Received fill for order {order.order_id}: {order.side} {fill_quantity} of {order.asset_id} @ {trade.executed_price}")
+
+        logger.info(
+            f"[update_on_fill] Portfolio state BEFORE update: cash={self.cash}, positions={self.get_all_positions()}"
+        )
+        logger.info(
+            f"[update_on_fill] Received fill for order {order.order_id}: {order.side} {fill_quantity} of {order.asset_id} @ {trade.executed_price}"
+        )
 
         asset_id = order.asset_id
         trade_date = execution_time.date()
-        
+
         # 本次成交的价值和费用
         trade_value = fill_quantity * trade.executed_price
         trade_fee = trade.fees
@@ -267,13 +275,17 @@ class PaperTradingPortfolio(IPortfolio):
             # 1. 更新现金 (减去买入成本和费用)
             cash_change = -trade_value - trade_fee
             self.cash += cash_change
-            logger.info(f"[update_on_fill] Buy transaction: trade_value={trade_value}, fee={trade_fee}, cash_change={cash_change}")
+            logger.info(
+                f"[update_on_fill] Buy transaction: trade_value={trade_value}, fee={trade_fee}, cash_change={cash_change}"
+            )
 
             # 2. 解冻现金 (买入订单创建时冻结的金额)
             frozen_amount_total = order.tags.get("frozen_cash", 0)
             fill_ratio = fill_quantity / order.quantity if order.quantity > 0 else 0
             unfreeze_amount = frozen_amount_total * fill_ratio
-            logger.info(f"[update_on_fill] Buy Order {order.order_id}: unfreezing cash {unfreeze_amount} (ratio: {fill_ratio})")
+            logger.info(
+                f"[update_on_fill] Buy Order {order.order_id}: unfreezing cash {unfreeze_amount} (ratio: {fill_ratio})"
+            )
             self.unfreeze_cash(unfreeze_amount)
 
             # 3. 增加持仓
@@ -289,22 +301,26 @@ class PaperTradingPortfolio(IPortfolio):
         else:  # sell
             # 1. 计算卖出部分持仓的成本
             cost_of_sold_position = self.remove_position_by_fifo(asset_id, fill_quantity)
-            
+
             # 2. 计算盈亏 (PnL)
             pnl = (trade_value - trade_fee) - cost_of_sold_position
-            trade.pnl = pnl # 将pnl存入trade对象
+            trade.pnl = pnl  # 将pnl存入trade对象
 
             # 3. 更新现金 (增加卖出收入，减去费用)
             cash_change = trade_value - trade_fee
             self.cash += cash_change
-            logger.info(f"[update_on_fill] Sell transaction: trade_value={trade_value}, fee={trade_fee}, cash_change={cash_change}, pnl={pnl}")
+            logger.info(
+                f"[update_on_fill] Sell transaction: trade_value={trade_value}, fee={trade_fee}, cash_change={cash_change}, pnl={pnl}"
+            )
 
             # 4. 解冻持仓
             self.unfreeze_position(asset_id, fill_quantity)
 
         # 5. 记录交易
         self.trade_history.append(trade)
-        logger.info(f"[update_on_fill] Portfolio state AFTER update: cash={self.cash}, positions={self.get_all_positions()}")
+        logger.info(
+            f"[update_on_fill] Portfolio state AFTER update: cash={self.cash}, positions={self.get_all_positions()}"
+        )
 
     def remove_position_by_fifo(self, asset_id: str, quantity: float) -> float:
         """按FIFO原则移除持仓，用于卖出成交，并返回移除部分的加权平均成本"""
@@ -313,16 +329,16 @@ class PaperTradingPortfolio(IPortfolio):
 
         remaining_sell_quantity = quantity
         total_cost_of_sold_lots = 0.0
-        
+
         # 按FIFO从最早的批次开始消耗
         lots_to_modify = sorted(self.positions[asset_id], key=lambda x: x.purchase_date)
 
         for lot in lots_to_modify:
             if remaining_sell_quantity <= 1e-6:
                 break
-            
+
             sell_from_this_lot = min(remaining_sell_quantity, lot.quantity)
-            
+
             # 累加卖出部分的成本
             total_cost_of_sold_lots += sell_from_this_lot * lot.cost_price
 
@@ -348,18 +364,16 @@ class PaperTradingPortfolio(IPortfolio):
 
     def get_all_positions(self) -> Dict[str, float]:
         return {
-            asset_id: self.get_position(asset_id)
-            for asset_id in self.positions
-            if self.get_position(asset_id) > 1e-6
+            asset_id: self.get_position(asset_id) for asset_id in self.positions if self.get_position(asset_id) > 1e-6
         }
 
     def get_daily_portfolio_history(self):
         if not self.daily_history:
-            return pd.DataFrame(columns=['timestamp', 'total_value', 'cash', 'holdings_value'])
-        
+            return pd.DataFrame(columns=["timestamp", "total_value", "cash", "holdings_value"])
+
         df = pd.DataFrame(self.daily_history)
-        df['timestamp'] = pd.to_datetime(df['timestamp'])
-        df = df.set_index('timestamp')
+        df["timestamp"] = pd.to_datetime(df["timestamp"])
+        df = df.set_index("timestamp")
         return df
 
     def add_position_lot(self, asset_id: str, quantity: float, cost_price: float, purchase_date: date):
@@ -378,25 +392,25 @@ class PaperTradingPortfolio(IPortfolio):
         daily_history_df = self.get_daily_portfolio_history()
 
         # PerformanceAnalyzer需要一个带有'timestamp'列的DataFrame
-        if daily_history_df.index.name != 'timestamp':
+        if daily_history_df.index.name != "timestamp":
             daily_history_df = daily_history_df.reset_index()
 
         trade_history_list = [trade.to_dict() for trade in self.trade_history]
 
         analyzer = PerformanceAnalyzer(
-            daily_history=daily_history_df,
-            trade_history=trade_history_list,
-            initial_capital=self.initial_capital
+            daily_history=daily_history_df, trade_history=trade_history_list, initial_capital=self.initial_capital
         )
 
         performance_metrics = analyzer.run_analysis()
 
         # 添加其他可能需要的信息
-        performance_metrics.update({
-            "total_value": self.total_value,
-            "cash": self.cash,
-            "holdings_value": self.holdings_value,
-        })
+        performance_metrics.update(
+            {
+                "total_value": self.total_value,
+                "cash": self.cash,
+                "holdings_value": self.holdings_value,
+            }
+        )
 
         return performance_metrics
 
@@ -428,12 +442,12 @@ class ConstantSlippageModel(ISlippageModel):
             price = order.limit_price
         elif market_data and order.asset_id in market_data:
             asset_data = market_data[order.asset_id]
-            price = asset_data.get('close') or asset_data.get('price')
+            price = asset_data.get("close") or asset_data.get("price")
 
         if price is None:
             # Fallback if price is not available (e.g., market order without market data)
             return 0.0
-        
+
         return price * (self.slippage_bps / 10000.0)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -462,10 +476,13 @@ class PaperTradingVenue(IExecution):
     它处理订单的发送、取消，并模拟A股市场的交易规则。
     支持通过 account_tag 管理多个独立的投资组合实例。
     """
-    _instances: Dict[str, 'PaperTradingVenue'] = {}
+
+    _instances: Dict[str, "PaperTradingVenue"] = {}
 
     @staticmethod
-    def get_instance(account_tag: str, config: Optional[Dict[str, Any]] = None, _match_on_send: bool = False) -> 'PaperTradingVenue':
+    def get_instance(
+        account_tag: str, config: Optional[Dict[str, Any]] = None, _match_on_send: bool = False
+    ) -> "PaperTradingVenue":
         """
         获取或创建与指定账户关联的PaperTradingVenue单例。
         如果实例已存在，直接返回。
@@ -473,32 +490,33 @@ class PaperTradingVenue(IExecution):
         """
         if account_tag not in PaperTradingVenue._instances:
             logger.info(f"Creating new PaperTradingVenue instance for account: {account_tag}")
-            
+
             # 如果没有提供配置，则尝试从ConfigManager加载
             if config is None:
                 try:
                     from config.config_manager import ConfigManager
-                    cm_config = ConfigManager.get_config('backtest')
-                    config = cm_config.get('execution', {})
+
+                    cm_config = ConfigManager.get_config("backtest")
+                    config = cm_config.get("execution", {})
                     # 确保 initial_capital 在配置中
-                    if 'initial_capital' not in config:
-                         config['initial_capital'] = cm_config.get('initial_capital', 1_000_000.0)
+                    if "initial_capital" not in config:
+                        config["initial_capital"] = cm_config.get("initial_capital", 1_000_000.0)
                 except Exception as e:
                     logger.warning(f"Could not load config from ConfigManager: {e}. Using default config.")
-                    config = {'initial_capital': 1_000_000.0}
+                    config = {"initial_capital": 1_000_000.0}
 
             # 使用最终确定的配置创建新实例
             new_instance = PaperTradingVenue(
                 venue_id=f"paper_venue_{account_tag}",
                 config=config,
                 account_tag=account_tag,
-                _match_on_send=_match_on_send
+                _match_on_send=_match_on_send,
             )
             PaperTradingVenue._instances[account_tag] = new_instance
-            
+
         # 如果实例已存在，但提供了新的配置，可以选择性地更新它
         # 为简化起见，当前实现不处理实例的运行时配置更新
-        
+
         return PaperTradingVenue._instances[account_tag]
 
     @classmethod
@@ -508,7 +526,9 @@ class PaperTradingVenue(IExecution):
 
     def __init__(self, venue_id: str, config: Dict[str, Any], account_tag: str, _match_on_send: bool = False):
         if account_tag and account_tag in PaperTradingVenue._instances:
-            logger.warning(f"Re-initializing PaperTradingVenue for account_tag '{account_tag}'. This should not happen in the get_instance flow.")
+            logger.warning(
+                f"Re-initializing PaperTradingVenue for account_tag '{account_tag}'. This should not happen in the get_instance flow."
+            )
             # 在严格的单例模式下，这里应该抛出异常
             # return
 
@@ -518,7 +538,7 @@ class PaperTradingVenue(IExecution):
         self._match_on_send = _match_on_send or self.config.get("match_on_send", False)
 
         # 创建与此Venue实例绑定的独立Portfolio
-        initial_capital = self.config.get('initial_capital', 1_000_000.0)
+        initial_capital = self.config.get("initial_capital", 1_000_000.0)
         self.portfolio = PaperTradingPortfolio(initial_capital=initial_capital, account_tag=account_tag)
 
         # 设置费用和滑点模型
@@ -552,9 +572,11 @@ class PaperTradingVenue(IExecution):
 
     def send_order(self, order: IOrder) -> str:
         # Create a PaperTradingOrder instance to manage state, as the incoming IOrder may not have stateful properties.
-        
+
         # Explicitly convert enums to lowercase strings before passing to the constructor
-        order_type_str = order.order_type.value.lower() if isinstance(order.order_type, Enum) else str(order.order_type).lower()
+        order_type_str = (
+            order.order_type.value.lower() if isinstance(order.order_type, Enum) else str(order.order_type).lower()
+        )
         side_str = order.side.value.lower() if isinstance(order.side, Enum) else str(order.side).lower()
 
         internal_order = PaperTradingOrder(
@@ -564,14 +586,16 @@ class PaperTradingVenue(IExecution):
             order_type=order_type_str,
             side=side_str,
             timestamp=self.current_time,  # Use current venue time
-            order_id=order.order_id,      # Preserve original ID
-            tags=order.tags
+            order_id=order.order_id,  # Preserve original ID
+            tags=order.tags,
         )
 
         if not internal_order.validate():
             internal_order.status = OrderStatus.REJECTED
             internal_order.tags["rejection_reason"] = "Invalid order parameters"
-            logger.warning(f"[send_order] Order {internal_order.order_id} rejected due to validation failure: {internal_order.to_dict()}")
+            logger.warning(
+                f"[send_order] Order {internal_order.order_id} rejected due to validation failure: {internal_order.to_dict()}"
+            )
             self.orders[internal_order.order_id] = internal_order
             return internal_order.order_id
 
@@ -582,7 +606,9 @@ class PaperTradingVenue(IExecution):
                 upper_limit = round(last_close * 1.1, 2)
                 lower_limit = round(last_close * 0.9, 2)
                 if internal_order.limit_price > upper_limit or internal_order.limit_price < lower_limit:
-                    raise ValueError(f"Order price {internal_order.limit_price} exceeds price limit [{lower_limit}, {upper_limit}]")
+                    raise ValueError(
+                        f"Order price {internal_order.limit_price} exceeds price limit [{lower_limit}, {upper_limit}]"
+                    )
 
             # 冻结资产
             if internal_order.side == "buy":
@@ -591,52 +617,64 @@ class PaperTradingVenue(IExecution):
 
                 # For market orders, use the last close price to estimate cost.
                 # For limit orders, use the limit price.
-                if internal_order.order_type == 'market':
+                if internal_order.order_type == "market":
                     if internal_order.asset_id not in self.previous_close_prices:
-                        raise ValueError(f"Cannot place market order for {internal_order.asset_id} without a reference price.")
+                        raise ValueError(
+                            f"Cannot place market order for {internal_order.asset_id} without a reference price."
+                        )
                     estimated_price = self.previous_close_prices[internal_order.asset_id]
                 else:  # limit order
                     estimated_price = internal_order.limit_price
-                
+
                 # 为计算费用创建一个临时的Trade对象
                 temp_trade = PaperTradingTrade(
                     order=internal_order,
                     executed_quantity=internal_order.quantity,
-                    executed_price=estimated_price, # 使用估算价格
-                    execution_time=self.current_time
+                    executed_price=estimated_price,  # 使用估算价格
+                    execution_time=self.current_time,
                 )
                 estimated_fee = self.fee_model.calculate_fee(temp_trade)
                 frozen_amount = internal_order.quantity * estimated_price + estimated_fee
-                
-                if self.portfolio.get_cash() < frozen_amount:
-                    raise ValueError(f"Insufficient funds to place buy order. Required: {frozen_amount}, Available: {self.portfolio.get_cash()}")
 
-                print(f"[DEBUG] [send_order] Buy Order {internal_order.order_id}: quantity={internal_order.quantity}, price={estimated_price}, estimated_fee={estimated_fee}, frozen_amount={frozen_amount}")
+                if self.portfolio.get_cash() < frozen_amount:
+                    raise ValueError(
+                        f"Insufficient funds to place buy order. Required: {frozen_amount}, Available: {self.portfolio.get_cash()}"
+                    )
+
+                print(
+                    f"[DEBUG] [send_order] Buy Order {internal_order.order_id}: quantity={internal_order.quantity}, price={estimated_price}, estimated_fee={estimated_fee}, frozen_amount={frozen_amount}"
+                )
 
                 self.portfolio.freeze_cash(frozen_amount)
                 internal_order.tags["frozen_cash"] = frozen_amount
 
             elif internal_order.side == "sell":
                 # T+1 Rule Check
-                available_for_sell = self.portfolio.get_available_position(internal_order.asset_id, self.current_time.date())
+                available_for_sell = self.portfolio.get_available_position(
+                    internal_order.asset_id, self.current_time.date()
+                )
                 if available_for_sell < internal_order.quantity:
                     raise ValueError("T+1 rule violation")
 
-                self.portfolio.freeze_position(internal_order.asset_id, internal_order.quantity, self.current_time.date())
+                self.portfolio.freeze_position(
+                    internal_order.asset_id, internal_order.quantity, self.current_time.date()
+                )
 
         except ValueError as e:
             internal_order.status = OrderStatus.REJECTED
             internal_order.tags["rejection_reason"] = str(e)
-            logger.warning(f"[send_order] Order {internal_order.order_id} rejected: {str(e)}")
+            logger.warning(f"[send_order] Order {internal_order.order_id} rejected: {e!s}")
             self.orders[internal_order.order_id] = internal_order
             return internal_order.order_id
 
-        logger.info(f"[send_order] Order {internal_order.order_id} received with status '{internal_order.status}'. Adding to venue.")
+        logger.info(
+            f"[send_order] Order {internal_order.order_id} received with status '{internal_order.status}'. Adding to venue."
+        )
         self.orders[internal_order.order_id] = internal_order
         if self._match_on_send:
             # 在即时撮合模式下，我们没有外部市场快照，所以传入None
             self._match_order(internal_order, None)
-        
+
         return internal_order.order_id
 
     def process_orders(self, timestamp: datetime, market_snapshot: Dict[str, Any]) -> List[ITrade]:
@@ -646,9 +684,11 @@ class PaperTradingVenue(IExecution):
         """
         self.set_time(timestamp)
         logger.info(f"[process_orders] Starting order processing for {timestamp.date()}.")
-        
+
         executed_trades = []
-        pending_orders = [o for o in self.orders.values() if o.status in [OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED]]
+        pending_orders = [
+            o for o in self.orders.values() if o.status in [OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED]
+        ]
         logger.info(f"[process_orders] Found {len(pending_orders)} pending orders to process.")
 
         for order in pending_orders:
@@ -656,12 +696,17 @@ class PaperTradingVenue(IExecution):
             if trade:
                 self.portfolio.update_on_fill(trade)
                 executed_trades.append(trade)
-        
-        logger.info(f"[process_orders] Finished order processing for {timestamp.date()}. Executed {len(executed_trades)} trades.")
+
+        logger.info(
+            f"[process_orders] Finished order processing for {timestamp.date()}. Executed {len(executed_trades)} trades."
+        )
         return executed_trades
 
     def cancel_order(self, order_id: str) -> None:
-        if order_id in self.orders and self.orders[order_id].status in [OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED]:
+        if order_id in self.orders and self.orders[order_id].status in [
+            OrderStatus.PENDING,
+            OrderStatus.PARTIALLY_FILLED,
+        ]:
             order = self.orders[order_id]
             order.status = OrderStatus.CANCELED
 
@@ -674,14 +719,16 @@ class PaperTradingVenue(IExecution):
                     unfreeze_amount = initial_frozen * (1 - fill_ratio)
                 else:
                     unfreeze_amount = 0
-                
+
                 print(f"[DEBUG] [cancel_order] Buy Order {order.order_id}: unfreezing cash {unfreeze_amount}")
                 self.portfolio.unfreeze_cash(unfreeze_amount)
 
             elif order.side == "sell":
                 # 解冻未成交的部分
                 remaining_quantity = order.quantity - order.executed_quantity
-                print(f"[DEBUG] [cancel_order] Sell Order {order.order_id}: unfreezing position {remaining_quantity} for {order.asset_id}")
+                print(
+                    f"[DEBUG] [cancel_order] Sell Order {order.order_id}: unfreezing position {remaining_quantity} for {order.asset_id}"
+                )
                 self.portfolio.unfreeze_position(order.asset_id, remaining_quantity)
 
     def get_order_status(self, order_id: str) -> Optional[IOrder]:
@@ -693,16 +740,16 @@ class PaperTradingVenue(IExecution):
     def get_account_balance(self) -> float:
         return self.portfolio.get_cash()
 
-
-
     def _match_order(self, order: IOrder, market_snapshot: Optional[Dict[str, Any]] = None) -> Optional[ITrade]:
         """
         Tries to match an order based on the market snapshot or the order's own price.
         This is the core of the execution simulation.
         Returns a Trade object if a fill occurs, otherwise None.
         """
-        logger.info(f"\n[_match_order] ==> Trying to match order {order.order_id}: {order.side} {order.quantity} {order.asset_id} @ {order.limit_price} ({order.order_type})")
-        
+        logger.info(
+            f"\n[_match_order] ==> Trying to match order {order.order_id}: {order.side} {order.quantity} {order.asset_id} @ {order.limit_price} ({order.order_type})"
+        )
+
         if order.status not in [OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED]:
             logger.info(f"[_match_order] <== Order {order.order_id} has status '{order.status}', skipping match.")
             return None
@@ -710,32 +757,37 @@ class PaperTradingVenue(IExecution):
         # 1. Determine the market price for execution
         market_price = None
         if market_snapshot and order.asset_id in market_snapshot:
-            market_price = market_snapshot[order.asset_id].get('close') or market_snapshot[order.asset_id].get('price')
+            market_price = market_snapshot[order.asset_id].get("close") or market_snapshot[order.asset_id].get("price")
             logger.info(f"[_match_order] Found market price in snapshot: {market_price}")
-        
+
         # If no live market price, try to use previous close for checks
         if market_price is None:
             market_price = self.previous_close_prices.get(order.asset_id)
             if market_price:
-                logger.info(f"[_match_order] Using previous day's close price: {market_price} (type: {type(market_price)})")
+                logger.info(
+                    f"[_match_order] Using previous day's close price: {market_price} (type: {type(market_price)})"
+                )
 
         logger.info(f"[_match_order] Market price before check: {market_price} (type: {type(market_price)})")
-
 
         # 2. Price Limit Rule (涨跌停)
         prev_close = self.previous_close_prices.get(order.asset_id)
         if prev_close and order.order_type == "limit":
             upper_limit = round(prev_close * 1.1, 2)
             lower_limit = round(prev_close * 0.9, 2)
-            logger.info(f"[_match_order] Checking price limits for {order.asset_id}: prev_close={prev_close}, limits=[{lower_limit}, {upper_limit}]")
+            logger.info(
+                f"[_match_order] Checking price limits for {order.asset_id}: prev_close={prev_close}, limits=[{lower_limit}, {upper_limit}]"
+            )
             if order.limit_price > upper_limit or order.limit_price < lower_limit:
                 order.status = OrderStatus.REJECTED
-                order.tags["rejection_reason"] = f"Price-limit violation: limit price {order.limit_price} is outside of limits [{lower_limit}, {upper_limit}]"
+                order.tags["rejection_reason"] = (
+                    f"Price-limit violation: limit price {order.limit_price} is outside of limits [{lower_limit}, {upper_limit}]"
+                )
                 logger.info(f"[_match_order] <== Order {order.order_id} rejected due to price limit violation.")
                 # Unfreeze assets
-                if order.side == 'buy':
-                    self.portfolio.unfreeze_cash(order.tags.get('frozen_cash', 0))
-                elif order.side == 'sell':
+                if order.side == "buy":
+                    self.portfolio.unfreeze_cash(order.tags.get("frozen_cash", 0))
+                elif order.side == "sell":
                     remaining_quantity = order.quantity - order.executed_quantity
                     self.portfolio.unfreeze_position(order.asset_id, remaining_quantity)
                 return None
@@ -748,33 +800,42 @@ class PaperTradingVenue(IExecution):
                 order.tags["rejection_reason"] = "No market price available to execute market order."
                 logger.info(f"[_match_order] <== Rejecting market order {order.order_id} due to no price.")
                 # Unfreeze assets
-                if order.side == 'buy':
-                    self.portfolio.unfreeze_cash(order.tags.get('frozen_cash', 0))
-                elif order.side == 'sell':
+                if order.side == "buy":
+                    self.portfolio.unfreeze_cash(order.tags.get("frozen_cash", 0))
+                elif order.side == "sell":
                     remaining_quantity = order.quantity - order.executed_quantity
                     self.portfolio.unfreeze_position(order.asset_id, remaining_quantity)
                 return None
-            else: # Limit order
+            else:  # Limit order
                 if self._match_on_send:
                     market_price = order.limit_price
-                    logger.info(f"[_match_order] In 'match_on_send' mode, using order limit_price as market price: {market_price}")
+                    logger.info(
+                        f"[_match_order] In 'match_on_send' mode, using order limit_price as market price: {market_price}"
+                    )
                 else:
-                    logger.info(f"[_match_order] <== No market price for limit order, waiting for next tick.")
+                    logger.info("[_match_order] <== No market price for limit order, waiting for next tick.")
                     return None
 
         # 4. For limit orders, check if the price condition is met
         if order.order_type == "limit" and not self._match_on_send:
-            logger.info(f"[_match_order] Checking limit order price condition: order_price={order.limit_price}, market_price={market_price}")
-            if (order.side == "buy" and order.limit_price < market_price) or \
-               (order.side == "sell" and order.limit_price > market_price):
-                logger.info(f"[_match_order] <== Limit order condition not met for {order.order_id}, waiting for next tick.")
+            logger.info(
+                f"[_match_order] Checking limit order price condition: order_price={order.limit_price}, market_price={market_price}"
+            )
+            if (order.side == "buy" and order.limit_price < market_price) or (
+                order.side == "sell" and order.limit_price > market_price
+            ):
+                logger.info(
+                    f"[_match_order] <== Limit order condition not met for {order.order_id}, waiting for next tick."
+                )
                 return None
 
         # 5. Calculate slippage to get the final execution price
         execution_price_base = order.limit_price if order.order_type == "limit" else market_price
         slippage = self.slippage_model.calculate_slippage(order, market_snapshot or {})
         execution_price = execution_price_base + slippage if order.side == "buy" else execution_price_base - slippage
-        logger.info(f"[_match_order] Calculated execution price: base={execution_price_base}, slippage={slippage}, final={execution_price}")
+        logger.info(
+            f"[_match_order] Calculated execution price: base={execution_price_base}, slippage={slippage}, final={execution_price}"
+        )
 
         fill_quantity = order.quantity - order.executed_quantity
         if fill_quantity <= 1e-6:
@@ -793,10 +854,12 @@ class PaperTradingVenue(IExecution):
 
         # 7. Update the order's state (executed quantity, avg price, fee, status)
         order.fill(execution_price, fill_quantity, fee)
-        logger.info(f"[_match_order] Order {order.order_id} filled with {fill_quantity} @ {execution_price}. New status: {order.status}")
+        logger.info(
+            f"[_match_order] Order {order.order_id} filled with {fill_quantity} @ {execution_price}. New status: {order.status}"
+        )
 
         # 8. Record the trade. The portfolio will be updated by the backtest engine.
-        
+
         trade_record = PaperTradingTrade(
             order=order,
             executed_quantity=fill_quantity,
@@ -804,7 +867,7 @@ class PaperTradingVenue(IExecution):
             execution_time=self.current_time,
             fees=fee,
             slippage=slippage,
-            trade_id=str(uuid.uuid4())
+            trade_id=str(uuid.uuid4()),
         )
         self.trades.append(trade_record)
         logger.info(f"[_match_order] <== Match process completed for order {order.order_id}.")

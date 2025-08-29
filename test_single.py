@@ -16,7 +16,7 @@ if __name__ == "__main__":
 
     # 创建测试套件
     suite = unittest.TestSuite()
-    suite.addTest(TestStrategyGenerationService('test_run_generation_cycle_success'))
+    suite.addTest(TestStrategyGenerationService("test_run_generation_cycle_success"))
 
     # 运行测试
     runner = unittest.TextTestRunner(verbosity=2)

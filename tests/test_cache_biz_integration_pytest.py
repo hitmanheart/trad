@@ -56,19 +56,26 @@ def test_biz_cache_enabled(cache):
 
 
 def test_build_business_cache_key(cache):
-    assert cache._build_business_cache_key("simple_key", "stock") == "biz:v1:stock:simple_key"
-    key2 = cache._build_business_cache_key(["akshare", "000001", "2024-01-01"], "stock")
-    assert key2 == "biz:v1:stock:akshare:000001:2024-01-01"
-    key_parts = {
+    # 测试场景1: key_parts 是一个简单的字符串
+    assert cache._build_business_cache_key({"key": "simple_key"}, "stock") == "biz:v1:stock:key=simple_key"
+
+    # 测试场景2: key_parts 是一个包含多个元素的列表
+    key_parts_list = ["akshare", "000001", "2024-01-01"]
+    assert (
+        cache._build_business_cache_key({"parts": key_parts_list}, "stock")
+        == "biz:v1:stock:parts=['akshare', '000001', '2024-01-01']"
+    )
+
+    # 测试场景3: key_parts 是一个结构化的字典
+    key_parts_dict = {
         "source": "akshare",
         "stock_code": "000001",
         "start_date": "2024-01-01",
         "end_date": "2024-01-31",
         "adjust": "qfq",
     }
-    assert (
-        cache._build_business_cache_key(key_parts, "stock") == "biz:v1:stock:akshare:000001:2024-01-01:2024-01-31:qfq"
-    )
+    expected_key = "biz:v1:stock:adjust=qfq:end_date=2024-01-31:source=akshare:start_date=2024-01-01:stock_code=000001"
+    assert cache._build_business_cache_key(key_parts_dict, "stock") == expected_key
 
 
 def test_business_cache_basic_operations(cache):

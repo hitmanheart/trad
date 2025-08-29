@@ -2,10 +2,11 @@
 """
 快速验证门控反馈修复效果
 """
+
 import os
 import sys
 
-sys.path.insert(0, os.path.abspath('.'))
+sys.path.insert(0, os.path.abspath("."))
 
 import json
 import tempfile
@@ -33,18 +34,13 @@ def test_gating_feedback_fix():
         # 创建门控规则文件
         gating_rules_path = os.path.join(config_dir, "gating_rules.json")
         gating_rules_content = [
-            {
-                "id": "GATE_GROSS_EXPOSURE_LIMIT",
-                "value": 1.0,
-                "description": "总风险敞口上限",
-                "adjustable": True
-            },
+            {"id": "GATE_GROSS_EXPOSURE_LIMIT", "value": 1.0, "description": "总风险敞口上限", "adjustable": True},
             {
                 "id": "GATE_WARN_FREQUENCY_THRESHOLD",
                 "value": 0.3,
                 "description": "警告频率阈值，超过此值将触发调整",
-                "adjustable": False
-            }
+                "adjustable": False,
+            },
         ]
         with open(gating_rules_path, "w") as f:
             json.dump(gating_rules_content, f, indent=4)
@@ -54,9 +50,23 @@ def test_gating_feedback_fix():
         logs = []
         # 5个WARN，5个PASS = 50% WARN频率
         for i in range(5):
-            logs.append({"trace_id": f"trace_gating_{i}", "stage": "gate_decision", "event": "decision", "data": {"decision": "WARN"}})
+            logs.append(
+                {
+                    "trace_id": f"trace_gating_{i}",
+                    "stage": "gate_decision",
+                    "event": "decision",
+                    "data": {"decision": "WARN"},
+                }
+            )
         for i in range(5):
-            logs.append({"trace_id": f"trace_gating_pass_{i}", "stage": "gate_decision", "event": "decision", "data": {"decision": "PASS"}})
+            logs.append(
+                {
+                    "trace_id": f"trace_gating_pass_{i}",
+                    "stage": "gate_decision",
+                    "event": "decision",
+                    "data": {"decision": "PASS"},
+                }
+            )
 
         with open(log_file_path, "w") as f:
             for log in logs:
@@ -91,7 +101,7 @@ def test_gating_feedback_fix():
         with open(gating_rules_path) as f:
             updated_rules_list = json.load(f)
 
-        updated_rules = {rule['id']: rule for rule in updated_rules_list}
+        updated_rules = {rule["id"]: rule for rule in updated_rules_list}
 
         # 检查GATE_GROSS_EXPOSURE_LIMIT是否被收紧
         original_value = 1.0
@@ -112,7 +122,9 @@ def test_gating_feedback_fix():
     finally:
         # 清理临时目录
         import shutil
+
         shutil.rmtree(temp_dir)
+
 
 if __name__ == "__main__":
     success = test_gating_feedback_fix()

@@ -1,6 +1,7 @@
 import json
 import os
 
+from enum import Enum
 from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
@@ -12,8 +13,8 @@ from sklearn.preprocessing import StandardScaler
 from torch.utils.data import DataLoader
 from transformers import TimeSeriesTransformerConfig, TimeSeriesTransformerForPrediction
 
+from core.logging.log_config import get_logger
 from data.data_processor import DataProcessor
-from utils.log_config import get_logger
 
 from .market_env_components import (
     MarketDataset,
@@ -32,6 +33,18 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 logger = get_logger(__name__)
 
 
+class MarketEnv(Enum):
+    """
+    定义市场环境的枚举类型
+    """
+
+    TREND_UP = "trend_up"
+    TREND_DOWN = "trend_down"
+    VOLATILE = "volatile"
+    RANGE_BOUND = "range_bound"
+    UNKNOWN = "unknown"
+
+
 class MarketEnvJudge:
     """
     市场环境官增强版，负责判断当前市场状态、指数趋势和概念板块热度等
@@ -45,7 +58,7 @@ class MarketEnvJudge:
         """
         self.config = config or {}
         # 定义市场环境类型
-        self.environment_types = ["trend_up", "trend_down", "volatile", "range_bound", "unknown"]
+        self.environment_types = [env.value for env in MarketEnv]
         # 初始化传统模型
         self.kmeans_model = KMeans(n_clusters=self.config.get("n_clusters", 4))
         self.scaler = StandardScaler()

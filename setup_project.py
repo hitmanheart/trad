@@ -25,11 +25,11 @@ def verify_imports():
     """验证关键模块可以正确导入"""
 
     test_modules = [
-        'config.env_loader',
-        'config.config_manager',
-        'data.data_loader',
-        'strategies.base_trader',
-        'utils.logger'
+        "config.env_loader",
+        "config.config_manager",
+        "data.data_loader",
+        "strategies.base_trader",
+        "utils.logger",
     ]
 
     results = {}

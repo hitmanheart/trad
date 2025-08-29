@@ -5,13 +5,12 @@ import pandas as pd
 import torch
 
 from config.config_manager import ConfigManager
-from data.data_loader import DataLoader
+from core.logging.log_config import get_logger
 from data.data_processor import DataProcessor
+from data.loader.data_loader import DataLoader
 from data.stock_pool_manager import StockPoolManager
 from strategies.gating_network import GatingNetwork
 from strategies.market_env_judge import MarketEnvJudge
-from utils.log_config import get_logger
-from utils.logger import Logger
 
 # 配置日志
 # 统一日志
@@ -30,7 +29,7 @@ class StockSelector:
         """
         self.config = config or {}
         self.use_moe = self.config.get("use_moe", True)  # 默认启用MoE
-        self.logger = Logger("StockSelector")
+        self.logger = get_logger("StockSelector")
         self.config_manager = ConfigManager()
         self.market_judge = MarketEnvJudge()
         self.data_loader = DataLoader.get_instance()
@@ -226,20 +225,26 @@ class StockSelector:
         准备门控网络的输入张量。
         """
         feature_order = [
-            "pe_ttm", "pb_mrq", "dividend_yield", "debt_to_equity",
-            "rsi", "macd", "cci", "atr", "momentum",
+            "pe_ttm",
+            "pb_mrq",
+            "dividend_yield",
+            "debt_to_equity",
+            "rsi",
+            "macd",
+            "cci",
+            "atr",
+            "momentum",
             "news_sentiment_score",
         ]
         stock_feature_values = [stock_features.get(f, 0.0) for f in feature_order]
         stock_feature_values = np.nan_to_num(stock_feature_values, nan=0.0, posinf=0.0, neginf=0.0).tolist()
 
         combined_features = market_probs + stock_feature_values
-        
+
         if len(combined_features) != self.input_dim:
             padding = [0.0] * (self.input_dim - len(combined_features))
             combined_features.extend(padding)
-            combined_features = combined_features[:self.input_dim]
-
+            combined_features = combined_features[: self.input_dim]
 
         return torch.tensor(combined_features, dtype=torch.float32).unsqueeze(0)
 
@@ -454,7 +459,7 @@ class StockSelector:
                     continue
                 # 2. 使用 DataProcessor 计算技术指标
                 df_with_indicators = self.data_processor.calculate_technical_indicators(df)
-                df_with_indicators['ts_code'] = code
+                df_with_indicators["ts_code"] = code
                 all_technical_data.append(df_with_indicators.iloc[-1:])  # 只取最新数据
 
             if not all_technical_data:

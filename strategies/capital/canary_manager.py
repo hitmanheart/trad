@@ -1,6 +1,9 @@
+from typing import Any, Dict
+
 import pandas as pd
-from typing import Dict, Any, List
-from core.governance.canary_policy import BaseCanaryPolicy, SharpeRatioPolicy # Updated import
+
+from core.governance.canary_policy import BaseCanaryPolicy  # Updated import
+
 
 class CanaryManager:
     """
@@ -8,7 +11,9 @@ class CanaryManager:
     并决定是否要推广、回滚或维持现状。
     """
 
-    def __init__(self, champion_strategy_id: str, challenger_strategy_id: str, policy: BaseCanaryPolicy, config: Dict[str, Any]):
+    def __init__(
+        self, champion_strategy_id: str, challenger_strategy_id: str, policy: BaseCanaryPolicy, config: Dict[str, Any]
+    ):
         """
         初始化灰度管理器。
 
@@ -48,11 +53,13 @@ class CanaryManager:
             decision (str): 决策结果（e.g., 'PROMOTE', 'ROLLBACK', 'MAINTAIN'）。
             evaluation_result (dict): 评估结果。
         """
-        self.history.append({
-            'timestamp': pd.Timestamp.now(),
-            'decision': decision,
-            'evaluation': evaluation_result,
-            'champion': self.champion_strategy_id,
-            'challenger': self.challenger_strategy_id,
-            'policy': self.policy.__class__.__name__
-        })
+        self.history.append(
+            {
+                "timestamp": pd.Timestamp.now(),
+                "decision": decision,
+                "evaluation": evaluation_result,
+                "champion": self.champion_strategy_id,
+                "challenger": self.challenger_strategy_id,
+                "policy": self.policy.__class__.__name__,
+            }
+        )

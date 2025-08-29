@@ -10,21 +10,27 @@ if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
 # 输出到文件
-output_file = open('final_test_result.txt', 'w', encoding='utf-8')
+output_file = open("final_test_result.txt", "w", encoding="utf-8")
+
 
 def log(msg):
     print(msg)
-    output_file.write(msg + '\n')
+    output_file.write(msg + "\n")
     output_file.flush()
+
 
 try:
     log("=== 最终测试验证 ===")
 
     # 运行特定的测试
     cmd = [
-        'python', '-m', 'pytest',
-        'tests/services/test_strategy_generation_service.py::TestStrategyGenerationService::test_run_generation_cycle_success',
-        '-v', '--tb=short', '--no-header'
+        "python",
+        "-m",
+        "pytest",
+        "tests/services/test_strategy_generation_service.py::TestStrategyGenerationService::test_run_generation_cycle_success",
+        "-v",
+        "--tb=short",
+        "--no-header",
     ]
 
     log(f"执行命令: {' '.join(cmd)}")
@@ -46,6 +52,7 @@ try:
 except Exception as e:
     log(f"运行测试时出现异常: {e}")
     import traceback
+
     log(traceback.format_exc())
 
 finally:

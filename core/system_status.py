@@ -189,10 +189,11 @@ class SystemStatus:
 
 
 class TaskManager:
-    def __init__(self, system_status):
+    def __init__(self, system_status, incremental_update_service=None):
         self.task_queue = Queue()
         self.worker_threads = []
         self.system_status = system_status
+        self.incremental_update_service = incremental_update_service
         self.max_workers = 4  # 默认工作线程数
         self._stop_event = threading.Event()
         logger.info("TaskManager初始化完成")
@@ -226,7 +227,7 @@ class TaskManager:
                 self.task_queue.task_done()
             except Exception as e:
                 if not self._stop_event.is_set():
-                    from utils.log_config import log_exception
+                    from core.logging.log_config import log_exception
 
                     log_exception(
                         convert_exception(e), logger, additional_context={"task_queue_size": self.task_queue.qsize()}
@@ -248,7 +249,7 @@ class TaskManager:
             else:
                 logger.warning(f"未知任务类型: {task_type}")
         except Exception as e:
-            from utils.log_config import log_exception
+            from core.logging.log_config import log_exception
 
             context = {"task_type": task_type, "kwargs": kwargs}
 
@@ -267,31 +268,44 @@ class TaskManager:
         self.system_status.set_data_loading_status("running", 0, f"加载 {symbol} 数据")
 
         try:
-            # 实现数据加载逻辑
-            from config.config_manager import get_config
-            from config.env_loader import config
-            from data.data_cache import DataCache
-            from data.data_loader import DataLoader
+            if self.incremental_update_service:
+                logger.info("使用 IncrementalUpdateService 加载历史数据...")
+                # 注意：load_historical_data 需要一个股票代码列表
+                symbols_to_load = [symbol] if symbol else []
+                self.incremental_update_service.load_historical_data(
+                    symbols=symbols_to_load, start_date=start_date, end_date=end_date
+                )
+                # 由于加载过程是异步的，这里只标记任务已分派
+                self.system_status.set_data_loading_status("running", 5, f"任务已分派给增量服务: {symbol}")
+                logger.info(f"已将数据加载任务分派给 IncrementalUpdateService: {symbol}")
 
-            data_loader = DataLoader(config)
-            data = data_loader.load_stock_data(symbol, start_date, end_date)
+            else:
+                logger.warning("回退到旧的数据加载逻辑 (IncrementalUpdateService 不可用)")
+                # 实现数据加载逻辑
+                from config.config_manager import get_config
+                from config.env_loader import config
+                from data.data_cache import DataCache
+                from data.loader.data_loader import DataLoader
 
-            # 缓存数据
-            unified_config = get_config()
-            data_cache = DataCache(config=unified_config)
-            # 使用新的缓存API保存数据
-            data_cache.save_data_to_cache(
-                data_type="stock",
-                stock_code=symbol,
-                start_date=start_date,
-                end_date=end_date,
-                adjust="",  # 使用空值表示无复权
-                data=data,
-                source="akshare",  # 默认数据源
-            )
+                data_loader = DataLoader(config)
+                data = data_loader.load_stock_data(symbol, start_date, end_date)
 
-            self.system_status.set_data_loading_status("completed", 100, f"成功加载 {symbol} 数据")
-            logger.info(f"成功加载数据: {symbol}, 共 {len(data)} 条记录")
+                # 缓存数据
+                unified_config = get_config()
+                data_cache = DataCache.get_instance(config=unified_config)
+                # 使用新的缓存API保存数据
+                data_cache.save_data_to_cache(
+                    data_type="stock",
+                    stock_code=symbol,
+                    start_date=start_date,
+                    end_date=end_date,
+                    adjust="",  # 使用空值表示无复权
+                    data=data,
+                    source="akshare",  # 默认数据源
+                )
+
+                self.system_status.set_data_loading_status("completed", 100, f"成功加载 {symbol} 数据")
+                logger.info(f"成功加载数据: {symbol}, 共 {len(data)} 条记录")
         except Exception as e:
             self.system_status.set_data_loading_status("failed", 0, f"加载失败: {e!s}")
             logger.error(f"加载数据失败: {e}")
@@ -308,10 +322,10 @@ class TaskManager:
             from config.config_manager import get_config
             from config.env_loader import config
             from data.data_cache import DataCache
-            from data.data_loader import DataLoader
+            from data.loader.data_loader import DataLoader
 
             unified_config = get_config()
-            data_cache = DataCache(config=unified_config)
+            data_cache = DataCache.get_instance(config=unified_config)
             # 先尝试从缓存读取
             data = data_cache.get_cached_data(
                 data_type="stock",
@@ -394,7 +408,7 @@ class TaskManager:
         try:
             # 初始化训练管理器
             from config.env_loader import config
-            from data.data_loader import DataLoader
+            from data.loader.data_loader import DataLoader
             from data.stock_pool_manager import StockPoolManager
             from strategies.training_manager import TrainingManager
 

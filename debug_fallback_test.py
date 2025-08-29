@@ -84,12 +84,14 @@ def debug_fallback_logic():
     arb = FixedSignalArb(strategy_selector, risk_manager, rebalance_policy, planner)
 
     # 创建测试用的市场数据和投资组合
-    market_data = pd.DataFrame({
-        "symbol": ["000001.SH", "600036.SH"],
-        "price": [35.2, 28.5],
-        "volume": [1000000, 800000],
-        "change": [0.02, 0.015],
-    })
+    market_data = pd.DataFrame(
+        {
+            "symbol": ["000001.SH", "600036.SH"],
+            "price": [35.2, 28.5],
+            "volume": [1000000, 800000],
+            "change": [0.02, 0.015],
+        }
+    )
 
     portfolio = {
         "cash": 50000,
@@ -103,7 +105,7 @@ def debug_fallback_logic():
     arb._get_current_portfolio = lambda: portfolio
 
     # 使用patch监控audit_logger.log调用
-    with patch('core.audit.audit_logger.log') as mock_audit_log:
+    with patch("core.audit.audit_logger.log") as mock_audit_log:
         print("=== 执行generate_trading_signals ===")
         result = arb.generate_trading_signals()
         print(f"Result type: {type(result)}, content: {result}")

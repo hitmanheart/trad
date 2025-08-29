@@ -1,5 +1,7 @@
+from typing import Any, Dict, List
+
 import numpy as np
-from typing import List, Dict, Any
+
 
 class TraderEvaluator:
     """
@@ -34,7 +36,7 @@ class TraderEvaluator:
             return {}
 
         reward_scores = [self.reward_mechanism.calculate_reward(record) for record in performance_history]
-        
+
         # --- Calculate core evaluation metrics ---
         avg_reward_score = np.mean(reward_scores)
         reward_stability = np.std(reward_scores) if len(reward_scores) > 1 else 0.0
@@ -52,8 +54,7 @@ class TraderEvaluator:
         # --- Aggregate performance metrics from history ---
         # Assumes all records have the same keys. Extracts all values for each key.
         aggregated_metrics = {
-            key: np.mean([record[key] for record in performance_history])
-            for key in performance_history[0]
+            key: np.mean([record[key] for record in performance_history]) for key in performance_history[0]
         }
 
         evaluation_summary = {
@@ -61,9 +62,9 @@ class TraderEvaluator:
             "reward_stability": reward_stability,
             "performance_trend": performance_trend,
             "num_evaluations": len(performance_history),
-            **{f"avg_{key}": value for key, value in aggregated_metrics.items()}
+            **{f"avg_{key}": value for key, value in aggregated_metrics.items()},
         }
-        
+
         # Record this evaluation
         if trader_id not in self.metrics_history:
             self.metrics_history[trader_id] = []

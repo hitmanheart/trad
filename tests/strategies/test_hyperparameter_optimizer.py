@@ -11,7 +11,6 @@ from strategies.hyperparameter_optimizer import HyperparameterOptimizer
 
 
 class TestHyperparameterOptimizer(unittest.TestCase):
-
     def setUp(self):
         """测试前准备"""
         self.test_dir = "temp_test_hpo"
@@ -26,44 +25,43 @@ class TestHyperparameterOptimizer(unittest.TestCase):
         self.mock_config_manager.config_dir = self.test_dir
         self.mock_backtest_engine.config_manager = self.mock_config_manager
 
-
         # 2. 创建临时的回测和HPO配置文件
         self.strategy_config_path = os.path.join(self.test_dir, "strategy_config.json")
-        with open(self.strategy_config_path, 'w') as f:
-            json.dump({
-                "backtest": {
-                    "start_date": "2023-01-01",
-                    "end_date": "2023-01-31",
-                    "initial_capital": 100000
+        with open(self.strategy_config_path, "w") as f:
+            json.dump(
+                {
+                    "backtest": {"start_date": "2023-01-01", "end_date": "2023-01-31", "initial_capital": 100000},
+                    "strategy": {"name": "mock_strategy"},
+                    "reporting": {"generate_plots": False, "output_dir": self.test_dir},
                 },
-                "strategy": {"name": "mock_strategy"},
-                "reporting": {"generate_plots": False, "output_dir": self.test_dir}
-            }, f)
+                f,
+            )
 
         # 创建hpo子目录
         hpo_dir = os.path.join(self.test_dir, "hpo")
         os.makedirs(hpo_dir, exist_ok=True)
         self.hpo_config_path = os.path.join(hpo_dir, "hpo_config.json")
-        with open(self.hpo_config_path, 'w') as f:
-            json.dump({
-                "hpo_settings": {
-                    "study_name": "test_study",
-                    "direction": "maximize",
-                    "storage": None,
-                    "load_if_exists": False
+        with open(self.hpo_config_path, "w") as f:
+            json.dump(
+                {
+                    "hpo_settings": {
+                        "study_name": "test_study",
+                        "direction": "maximize",
+                        "storage": None,
+                        "load_if_exists": False,
+                    },
+                    "param_space": {"window": {"type": "int", "low": 5, "high": 20}},
                 },
-                "param_space": {
-                    "window": {"type": "int", "low": 5, "high": 20}
-                }
-            }, f)
+                f,
+            )
 
     def tearDown(self):
         """测试后清理"""
         if os.path.exists(self.test_dir):
             shutil.rmtree(self.test_dir)
 
-    @patch('strategies.hyperparameter_optimizer.BacktestEngine')
-    @patch('strategies.hyperparameter_optimizer.SSOTEvaluator')
+    @patch("strategies.hyperparameter_optimizer.BacktestEngine")
+    @patch("strategies.hyperparameter_optimizer.SSOTEvaluator")
     def test_hpo_runs_with_new_api(self, MockSSOTEvaluator, MockBacktestEngine):
         """测试 HPO 是否能正确调用新版 API 并处理结果"""
         # --- Mock 依赖项的行为 ---
@@ -80,23 +78,19 @@ class TestHyperparameterOptimizer(unittest.TestCase):
 
         # 在模拟的报告目录中创建一个假的 standard_report.json
         mock_report_path = os.path.join(mock_report_dir, "standard_report.json")
-        with open(mock_report_path, 'w') as f:
+        with open(mock_report_path, "w") as f:
             json.dump({"metrics": {"sharpe_ratio": 1.5, "total_return": 0.1}}, f)
 
         # --- 初始化并运行 HPO ---
         # 注意：现在 HPO 内部会自己创建 BacktestEngine 和 SSOTEvaluator 的实例
         # 我们通过 patch 来控制这些实例的行为
         hpo = HyperparameterOptimizer(
-            backtest_engine=self.mock_backtest_engine,
-            evaluator=self.mock_evaluator,
-            results_path=self.test_dir
+            backtest_engine=self.mock_backtest_engine, evaluator=self.mock_evaluator, results_path=self.test_dir
         )
 
         # 运行优化
         best_params, best_score = hpo.run_optimization(
-            strategy_config_name="strategy_config.json",
-            hpo_config_name="hpo_config.json",
-            n_trials=1
+            strategy_config_name="strategy_config.json", hpo_config_name="hpo_config.json", n_trials=1
         )
 
         # --- 断言 ---
@@ -110,5 +104,6 @@ class TestHyperparameterOptimizer(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(self.test_dir, "study_info.json")))
         self.assertTrue(os.path.exists(os.path.join(self.test_dir, "optimization_history.json")))
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     unittest.main()

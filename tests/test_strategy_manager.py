@@ -27,32 +27,32 @@ class TestStrategyManager(unittest.TestCase):
 
         # 定义一个测试用的策略配置
         self.test_config = {
-            'strategies': [
+            "strategies": [
                 {
-                    'name': 'SimpleBuySell',
-                    'enabled': True,
-                    'type': 'standard',
-                    'module': 'strategies.simple_trader',
-                    'class': 'SimpleTrader',
-                    'weight': 0.6,
-                    'symbols': ['STOCK_SIMPLE'],
-                    'params': {'price_field': 'price', 'buy_threshold': 10, 'sell_threshold': 20}
+                    "name": "SimpleBuySell",
+                    "enabled": True,
+                    "type": "standard",
+                    "module": "strategies.moving_average_trader",
+                    "class": "MovingAverageTrader",
+                    "weight": 0.6,
+                    "symbols": ["STOCK_SIMPLE"],
+                    "params": {"price_field": "price", "buy_threshold": 10, "sell_threshold": 20},
                 },
                 {
-                    'name': 'RLTrader',
-                    'enabled': True,
-                    'type': 'rl',
-                    'adapter_class': 'strategies.rl_strategy_adapter.RLStrategyAdapter',
-                    'weight': 0.4,
-                    'symbols': ['STOCK_RL', 'STOCK_OTHER'],
-                    'env_config': {},
-                    'model_path': '/path/to/mock/model'
-                }
+                    "name": "RLTrader",
+                    "enabled": True,
+                    "type": "rl",
+                    "adapter_class": "strategies.rl_strategy_adapter.RLStrategyAdapter",
+                    "weight": 0.4,
+                    "symbols": ["STOCK_RL", "STOCK_OTHER"],
+                    "env_config": {},
+                    "model_path": "/path/to/mock/model",
+                },
             ]
         }
 
-    @patch('strategies.rl_strategy_adapter.RLStrategyAdapter._load_model')
-    @patch('strategies.rl_strategy_adapter.RLStrategyAdapter._create_env')
+    @patch("strategies.rl_strategy_adapter.RLStrategyAdapter._load_model")
+    @patch("strategies.rl_strategy_adapter.RLStrategyAdapter._create_env")
     def test_strategy_loading_and_decision_fusion(self, mock_create_env, mock_load_model):
         """
         测试 StrategyManager 是否能正确加载策略并融合其决策。
@@ -66,23 +66,28 @@ class TestStrategyManager(unittest.TestCase):
         # --- Initialization --- #
         # 实例化 StrategyManager。它将使用配置来导入和实例化真实的策略类。
         # 对于 RLStrategyAdapter，我们的 patch 会拦截 _create_env 和 _load_model 调用。
-        strategy_manager = StrategyManager(strategy_dir='strategies', config=self.test_config, data_cache=self.mock_data_cache)
+        strategy_manager = StrategyManager(
+            strategy_dir="strategies", config=self.test_config, data_cache=self.mock_data_cache
+        )
 
         # 验证策略是否已加载
-        self.assertIn('SimpleBuySell', strategy_manager.list_strategies())
-        self.assertIn('RLTrader', strategy_manager.list_strategies())
+        self.assertIn("SimpleBuySell", strategy_manager.list_strategies())
+        self.assertIn("RLTrader", strategy_manager.list_strategies())
         self.assertEqual(len(strategy_manager.list_strategies()), 2)
 
         # --- Decision Fusion (Buy) --- #
         # 准备按标的划分的输入数据，只为部分标的提供数据
         market_data_buy = {
-            'STOCK_SIMPLE': {'price': 9},      # 用于触发 SimpleTrader 买入
-            'STOCK_RL': {'obs': 'dummy_obs'}   # 用于触发 RLTrader
+            "STOCK_SIMPLE": {"price": 9},  # 用于触发 SimpleTrader 买入
+            "STOCK_RL": {"obs": "dummy_obs"},  # 用于触发 RLTrader
         }
         # 创建mock market_data对象
         mock_market_data = MagicMock()
         mock_market_data.data.empty = False
-        mock_market_data.data.columns.get_level_values.return_value.unique.return_value.tolist.return_value = ['STOCK_SIMPLE', 'STOCK_RL']
+        mock_market_data.data.columns.get_level_values.return_value.unique.return_value.tolist.return_value = [
+            "STOCK_SIMPLE",
+            "STOCK_RL",
+        ]
 
         fused_decision_buy = strategy_manager.fuse_decisions(market_data_buy, mock_market_data)
 
@@ -90,31 +95,31 @@ class TestStrategyManager(unittest.TestCase):
         # SimpleTrader (weight 0.6) -> signal for 'STOCK_SIMPLE': 0.8 * 0.6 = 0.48
         # RLTrader (weight 0.4) -> mock_model.predict() -> action 1 (buy) -> signal for 'STOCK_RL': 1.0 * 0.4 = 0.4
         # 'STOCK_OTHER' 不在输入数据中，因此不应为其生成信号。
-        self.assertIn('STOCK_SIMPLE', fused_decision_buy)
-        self.assertAlmostEqual(fused_decision_buy['STOCK_SIMPLE'], 0.48)
-        self.assertIn('STOCK_RL', fused_decision_buy)
-        self.assertAlmostEqual(fused_decision_buy['STOCK_RL'], 0.4)
-        self.assertNotIn('STOCK_OTHER', fused_decision_buy)
+        self.assertIn("STOCK_SIMPLE", fused_decision_buy)
+        self.assertAlmostEqual(fused_decision_buy["STOCK_SIMPLE"], 0.48)
+        self.assertIn("STOCK_RL", fused_decision_buy)
+        self.assertAlmostEqual(fused_decision_buy["STOCK_RL"], 0.4)
+        self.assertNotIn("STOCK_OTHER", fused_decision_buy)
 
         # --- Decision Fusion (Sell) --- #
         market_data_sell = {
-            'STOCK_SIMPLE': {'price': 21},     # 用于触发 SimpleTrader 卖出
-            'STOCK_RL': {'obs': 'dummy_obs'}   # 用于触发 RLTrader
+            "STOCK_SIMPLE": {"price": 21},  # 用于触发 SimpleTrader 卖出
+            "STOCK_RL": {"obs": "dummy_obs"},  # 用于触发 RLTrader
         }
         fused_decision_sell = strategy_manager.fuse_decisions(market_data_sell, mock_market_data)
 
         # 预期结果分析 (卖出):
         # SimpleTrader (weight 0.6) -> signal for 'STOCK_SIMPLE': 0.0 * 0.6 = 0.0
         # RLTrader (weight 0.4) -> mock_model.predict() -> action 2 (sell) -> signal for 'STOCK_RL': -1.0 * 0.4 = -0.4
-        self.assertIn('STOCK_SIMPLE', fused_decision_sell)
-        self.assertAlmostEqual(fused_decision_sell['STOCK_SIMPLE'], 0.0)
-        self.assertIn('STOCK_RL', fused_decision_sell)
-        self.assertAlmostEqual(fused_decision_sell['STOCK_RL'], -0.4)
-        self.assertNotIn('STOCK_OTHER', fused_decision_sell)
+        self.assertIn("STOCK_SIMPLE", fused_decision_sell)
+        self.assertAlmostEqual(fused_decision_sell["STOCK_SIMPLE"], 0.0)
+        self.assertIn("STOCK_RL", fused_decision_sell)
+        self.assertAlmostEqual(fused_decision_sell["STOCK_RL"], -0.4)
+        self.assertNotIn("STOCK_OTHER", fused_decision_sell)
 
         # 验证 mock model 被调用了两次
         self.assertEqual(self.mock_model.predict.call_count, 2)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

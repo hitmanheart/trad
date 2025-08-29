@@ -1,5 +1,7 @@
 import unittest
+
 from unittest.mock import MagicMock
+
 import numpy as np
 
 from core.evaluation.trader_evaluator import TraderEvaluator
@@ -68,16 +70,15 @@ class TestTraderEvaluator(unittest.TestCase):
         trader_id = "test_trader_003"
         self.reward_mechanism.calculate_reward.return_value = 0.8
 
-        performance_history = [
-            {"win_rate": 0.8, "max_drawdown": 0.05, "sharpe_ratio": 2.0}
-        ]
+        performance_history = [{"win_rate": 0.8, "max_drawdown": 0.05, "sharpe_ratio": 2.0}]
 
         evaluation = self.evaluator.evaluate_trader(trader_id, performance_history)
 
         self.assertAlmostEqual(evaluation["avg_reward_score"], 0.8, places=4)
-        self.assertAlmostEqual(evaluation["reward_stability"], 0.0, places=4) # No deviation with one point
-        self.assertAlmostEqual(evaluation["performance_trend"], 0.0, places=4) # No trend with one point
+        self.assertAlmostEqual(evaluation["reward_stability"], 0.0, places=4)  # No deviation with one point
+        self.assertAlmostEqual(evaluation["performance_trend"], 0.0, places=4)  # No trend with one point
         self.assertEqual(evaluation["num_evaluations"], 1)
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     unittest.main()

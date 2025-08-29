@@ -8,9 +8,9 @@ from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 
 from core.evaluation.ssot_evaluator import SSOTEvaluator
+from core.logging.log_config import get_logger
 from strategies.market_env_judge import MarketEnvJudge
 from strategies.risk.risk_manager import RiskManager
-from utils.logger import get_logger
 
 
 class EnvironmentThresholdMapper:

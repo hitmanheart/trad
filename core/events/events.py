@@ -19,6 +19,7 @@ class Event:
 
     所有事件的基础类，包含事件类型和时间戳。
     """
+
     type: EventType
     timestamp: datetime
 
@@ -36,6 +37,7 @@ class MarketEvent(Event):
     包含新的市场数据（OHLCV），用于触发策略计算。
     基于 backtest_engine.py 中 MarketEvent(symbol, start_date) 的使用模式设计。
     """
+
     symbol: str
     data_date: datetime
     data: Optional[Dict[str, Any]] = None
@@ -63,6 +65,7 @@ class SignalEvent(Event):
     包含策略生成的交易信号，用于触发订单生成。
     基于 backtest_engine.py 中的使用模式设计。
     """
+
     strategy_tag: str
     symbol: str
     signal_type: str  # 'BUY', 'SELL', 'HOLD'
@@ -70,9 +73,16 @@ class SignalEvent(Event):
     target_position: Optional[float] = None
     metadata: Optional[Dict[str, Any]] = None
 
-    def __init__(self, strategy_tag: str, symbol: str, signal_type: str,
-                 strength: float = 1.0, target_position: Optional[float] = None,
-                 metadata: Optional[Dict[str, Any]] = None, timestamp: Optional[datetime] = None):
+    def __init__(
+        self,
+        strategy_tag: str,
+        symbol: str,
+        signal_type: str,
+        strength: float = 1.0,
+        target_position: Optional[float] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+        timestamp: Optional[datetime] = None,
+    ):
         """
         初始化信号事件
 
@@ -102,6 +112,7 @@ class OrderEvent(Event):
     包含订单信息，用于执行交易。
     基于 backtest_engine.py 中的使用模式设计。
     """
+
     strategy_tag: str
     symbol: str
     order_type: str  # 'MARKET', 'LIMIT'
@@ -111,10 +122,18 @@ class OrderEvent(Event):
     order_id: Optional[str] = None
     metadata: Optional[Dict[str, Any]] = None
 
-    def __init__(self, strategy_tag: str, symbol: str, order_type: str,
-                 quantity: int, direction: str, price: Optional[float] = None,
-                 order_id: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None,
-                 timestamp: Optional[datetime] = None):
+    def __init__(
+        self,
+        strategy_tag: str,
+        symbol: str,
+        order_type: str,
+        quantity: int,
+        direction: str,
+        price: Optional[float] = None,
+        order_id: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+        timestamp: Optional[datetime] = None,
+    ):
         """
         初始化订单事件
 
@@ -148,6 +167,7 @@ class FillEvent(Event):
     包含订单执行结果，用于更新投资组合状态。
     基于 backtest_engine.py 中的使用模式设计。
     """
+
     strategy_tag: str
     symbol: str
     quantity: int
@@ -158,10 +178,19 @@ class FillEvent(Event):
     fill_id: Optional[str] = None
     metadata: Optional[Dict[str, Any]] = None
 
-    def __init__(self, strategy_tag: str, symbol: str, quantity: int,
-                 direction: str, fill_price: float, commission: float = 0.0,
-                 order_id: Optional[str] = None, fill_id: Optional[str] = None,
-                 metadata: Optional[Dict[str, Any]] = None, timestamp: Optional[datetime] = None):
+    def __init__(
+        self,
+        strategy_tag: str,
+        symbol: str,
+        quantity: int,
+        direction: str,
+        fill_price: float,
+        commission: float = 0.0,
+        order_id: Optional[str] = None,
+        fill_id: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+        timestamp: Optional[datetime] = None,
+    ):
         """
         初始化成交事件
 

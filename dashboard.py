@@ -1,12 +1,20 @@
+import os
+import sys
+
+# HACK: Add project root to sys.path
+project_root = os.path.abspath(os.path.join(os.path.dirname(__file__)))
+if project_root not in sys.path:
+    sys.path.insert(0, project_root)
+
 from datetime import datetime
 
 import streamlit as st
 
 from core.exceptions import handle_exception
+from core.logging.log_config import get_logger
 from quant_cli import QuantSystem
 from services.service_health import wait_for_services
 from ui.main_ui import MainUI
-from utils.log_config import get_logger
 
 # 初始化日志系统
 quant_system = QuantSystem()

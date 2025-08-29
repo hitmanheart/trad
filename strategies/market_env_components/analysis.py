@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from utils.log_config import get_logger
+from core.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 

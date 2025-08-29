@@ -4,5 +4,6 @@ ai_framework已替换为mock实例
 正在运行generation cycle...
 正在验证调用...
 ✓ run_evolutionary_cycle 调用验证通过
-✗ add_challenger 调用验证失败: Expected 'add_challenger' to have been called once. Called 0 times.
+✓ add_challenger 调用验证通过
+add_challenger 参数: {'strategy_id': 'test_strategy_challenger_1', 'strategy_class': 'test_strategy', 'parameters': {'param1': 10, 'param2': 20}, 'performance_metrics': {'sharpe': 1.5, 'return': 0.1}}
 === 调试测试完成 ===

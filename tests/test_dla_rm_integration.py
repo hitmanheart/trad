@@ -1,33 +1,29 @@
 import unittest
-from unittest.mock import MagicMock, patch
+
+from unittest.mock import MagicMock
+
 import pandas as pd
 
-from strategies.double_layer_arbitration import DoubleLayerArbitrator
-from strategies.risk.risk_manager import RiskManager
 from core.evaluation.ssot_evaluator import SSOTEvaluator
+from strategies.double_layer_arbitration import DoubleLayerArbitrator
 from strategies.evolutionary_optimizer import RewardMechanism
-from strategies.planner import Planner
 from strategies.rebalance_policy import RebalancePolicy
-
-class MockPlanner:
-    def generate_rebalance_plan(self, *args, **kwargs):
-        return {}
-
-import unittest
-from unittest.mock import MagicMock, patch
-import pandas as pd
-
-from strategies.double_layer_arbitration import DoubleLayerArbitrator
 from strategies.risk.risk_manager import RiskManager
-from core.evaluation.ssot_evaluator import SSOTEvaluator
-from strategies.strategy_evaluator_selector import StrategySelector
-from strategies.market_env_judge import MarketEnvJudge
-from strategies.planner import Planner
-from strategies.rebalance_policy import RebalancePolicy
+
 
 class MockPlanner:
     def generate_rebalance_plan(self, *args, **kwargs):
         return {}
+
+
+from strategies.market_env_judge import MarketEnvJudge
+from strategies.strategy_evaluator_selector import StrategySelector
+
+
+class MockPlanner:
+    def generate_rebalance_plan(self, *args, **kwargs):
+        return {}
+
 
 class TestDlaRmIntegration(unittest.TestCase):
     def setUp(self):
@@ -42,9 +38,15 @@ class TestDlaRmIntegration(unittest.TestCase):
         self.market_judge = MarketEnvJudge()
         self.strategy_selector = StrategySelector(self.ssot_evaluator, self.market_judge, None)
 
-
         # Mock the select_best_strategy to control the input to the arbitrator
-        self.mock_evaluation_results = {"mean_total_return": 1000, "mean_sharpe_ratio": 1.5, "mean_max_drawdown": 0.1, "mean_win_rate": 0.6, "mean_profit_factor": 2.0, "total_pnl": 1200}
+        self.mock_evaluation_results = {
+            "mean_total_return": 1000,
+            "mean_sharpe_ratio": 1.5,
+            "mean_max_drawdown": 0.1,
+            "mean_win_rate": 0.6,
+            "mean_profit_factor": 2.0,
+            "total_pnl": 1200,
+        }
         self.strategy_selector.select_best_strategy = MagicMock(
             return_value=("test_strategy", {"position_size_multiplier": 1.0}, self.mock_evaluation_results)
         )
@@ -68,7 +70,9 @@ class TestDlaRmIntegration(unittest.TestCase):
         strategy parameters are adjusted based on risk validation.
         """
         # Execute the method that triggers the interaction
-        _strategy, _params, risk_validation = self.arbitrator.select_and_validate_strategy(self.market_data, self.portfolio)
+        _strategy, _params, risk_validation = self.arbitrator.select_and_validate_strategy(
+            self.market_data, self.portfolio
+        )
 
         # 1. Verify that update_with_evaluation_metrics was called
         self.risk_manager.update_with_evaluation_metrics.assert_called_once()
@@ -81,6 +85,7 @@ class TestDlaRmIntegration(unittest.TestCase):
         self.assertIsNotNone(risk_validation["adjusted_params"])
         self.assertIn("position_size_multiplier", risk_validation["adjusted_params"])
         self.assertEqual(risk_validation["adjusted_params"]["position_size_multiplier"], 0.9)
+
 
 if __name__ == "__main__":
     unittest.main()

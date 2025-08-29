@@ -1,191 +1,160 @@
 import unittest
 
-import pandas as pd
+from datetime import date, datetime
 
+from core.data.structures import OrderSide, Signal
+from core.execution.i_order import IOrder
+from core.execution.i_portfolio import IPortfolio
+from core.signal_to_order import SignalConverter
 from strategies.planner import Planner
 from strategies.risk.risk_manager import RiskManager
 
 
+class MockPortfolio(IPortfolio):
+    def __init__(self, initial_cash: float = 0.0, market_data=None):
+        self.initial_capital = initial_cash
+        self.cash = initial_cash
+        self.positions = {}
+        self.market_data = market_data or {}
+
+    def get_total_value(self) -> float:
+        total_value = self.cash
+        for symbol, quantity in self.positions.items():
+            if symbol in self.market_data:
+                total_value += quantity * self.market_data[symbol]["price"]
+        return total_value
+
+    def get_decision_value(self) -> float:
+        return self.get_total_value()
+
+    def get_current_positions(self) -> dict:
+        return self.positions
+
+    def get_available_cash(self) -> float:
+        return self.cash
+
+    # --- Implementation of abstract methods ---
+
+    def update_on_fill(self, order: IOrder, execution_time: datetime, fill_quantity: float) -> None:
+        pass
+
+    def get_position(self, symbol: str) -> float:
+        return self.positions.get(symbol, 0.0)
+
+    def get_all_positions(self) -> dict[str, float]:
+        return self.positions
+
+    def get_cash(self) -> float:
+        return self.cash
+
+    def freeze_cash(self, amount: float) -> None:
+        pass
+
+    def unfreeze_cash(self, amount: float) -> None:
+        pass
+
+    def get_available_position(self, symbol: str, current_date: date) -> float:
+        return self.get_position(symbol)
+
+    def freeze_position(self, symbol: str, quantity: float, current_date: date) -> None:
+        pass
+
+    def unfreeze_position(self, symbol: str, quantity: float) -> None:
+        pass
+
+    def create_performance_report(self) -> dict[str, any]:
+        return {}
+
+    def to_dict(self) -> dict[str, any]:
+        return {
+            "cash": self.cash,
+            "positions": self.positions,
+            "total_value": self.get_total_value(),
+        }
+
+
 class TestPlanner(unittest.TestCase):
     def setUp(self):
-        # 创建测试用的计划器
         self.risk_manager = RiskManager()
+        self.signal_converter = SignalConverter()
         self.planner = Planner(
             risk_manager=self.risk_manager,
-            max_order_size=0.1,  # 单笔最大订单比例
-            min_order_size=0.01,  # 单笔最小订单比例
-            execution_batches=3,  # 执行批次
-            cash_buffer_ratio=0.05,  # 现金缓冲比例
+            signal_converter=self.signal_converter,
+            max_order_size=0.25,
+            min_order_size=0.01,
+            cash_buffer_ratio=0.05,
         )
 
-        # 创建测试用的市场数据
-        self.market_data = pd.DataFrame(
-            {
-                "symbol": ["000001.SH", "600036.SH", "300059.SZ", "000002.SH", "601318.SH"],
-                "price": [35.2, 28.5, 42.8, 15.6, 60.3],
-                "volume": [1000000, 800000, 500000, 1200000, 900000],
-                "change": [0.02, 0.015, -0.01, 0.03, 0.005],
-                "liquidity_score": [0.9, 0.85, 0.7, 0.95, 0.8],
-            }
-        )
-
-        # 创建测试用的投资组合
-        self.portfolio = {
-            "cash": 50000,  # 现金数量
-            "assets": {
-                "000001.SH": {"quantity": 100, "price": 35.2},  # 价值3520
-                "600036.SH": {"quantity": 200, "price": 28.5},  # 价值5700
-                "300059.SZ": {"quantity": 150, "price": 42.8},  # 价值6420
-            },
-            "total_value": 50000 + 3520 + 5700 + 6420,  # 总价值65640
+        self.latest_market_data = {
+            "STOCK_A": {"price": 100.0, "timestamp": datetime.now()},
+            "STOCK_B": {"price": 50.0, "timestamp": datetime.now()},
+            "STOCK_C": {"price": 200.0, "timestamp": datetime.now()},
         }
 
-        # 创建测试用的交易信号（已经过再平衡调整）
-        self.signals = {
-            "000001.SH": {
-                "signal_type": "持有",
-                "confidence": 0.85,
-                "target_position": 0.1,
-                "target_position_value": 6564.0,
-                "current_position_value": 3520.0,
-                "position_difference": 3044.0,
-                "adjusted_target_position": 0.1,
-                "rebalance_adjustment": 1.0,
-            },
-            "600036.SH": {
-                "signal_type": "持有",
-                "confidence": 0.75,
-                "target_position": 0.1,
-                "target_position_value": 6564.0,
-                "current_position_value": 5700.0,
-                "position_difference": 864.0,
-                "adjusted_target_position": 0.1,
-                "rebalance_adjustment": 1.0,
-            },
-            "300059.SZ": {
-                "signal_type": "减持",
-                "confidence": 0.6,
-                "target_position": 0.05,
-                "target_position_value": 3282.0,
-                "current_position_value": 6420.0,
-                "position_difference": -3138.0,
-                "adjusted_target_position": 0.05,
-                "rebalance_adjustment": 1.0,
-            },
-            "000002.SH": {
-                "signal_type": "买入",
-                "confidence": 0.9,
-                "target_position": 0.15,
-                "target_position_value": 9846.0,
-                "current_position_value": 0.0,
-                "position_difference": 9846.0,
-                "adjusted_target_position": 0.15,
-                "rebalance_adjustment": 1.0,
-            },
-        }
+        self.portfolio = MockPortfolio(initial_cash=100000.0, market_data=self.latest_market_data)
+        self.portfolio.positions = {"STOCK_A": 100}  # 100 * 100 = 10000
 
-    def test_generate_trading_plan(self):
-        # 测试生成交易计划
-        trading_plan = self.planner.generate_trading_plan(self.signals, self.portfolio, self.market_data)
+    def test_generate_trading_plan_buy_and_sell(self):
+        # Arrange
+        signals = [
+            # To trigger a buy order of at least 100 shares, the target value needs to increase significantly.
+            # Current value: 10k. Total portfolio value: 110k.
+            # New target: Let's aim for a target value of 25k for STOCK_A.
+            # New target_position = 25000 / 110000 ~= 0.227
+            Signal(symbol="STOCK_A", target_position=0.23, signal_source="test"),
+            Signal(symbol="STOCK_B", target_position=0.15, signal_source="test"),
+            Signal(symbol="STOCK_C", target_position=0.0, signal_source="test"),
+        ]
 
-        # 检查交易计划是否合理
-        self.assertIsInstance(trading_plan, dict)
-        self.assertGreater(len(trading_plan), 0)
+        self.portfolio.positions = {"STOCK_A": 100}  # 100 shares * $100/share = $10,000
+        # total value = 100k cash + 10k stock = 110k
 
-        # 检查每个订单是否包含必要的字段
-        for _symbol, order in trading_plan.items():
-            self.assertIn("signal_type", order)
-            self.assertIn("quantity", order)
-            self.assertIn("price", order)
-            self.assertIn("value", order)
-            self.assertIn("batch", order)
-            self.assertIn("priority", order)
+        # Act
+        trading_plan = self.planner.generate_trading_plan(signals, self.portfolio, self.latest_market_data)
 
-        # 验证买入信号的订单数量是否为正
-        self.assertGreater(trading_plan["000001.SH"]["quantity"], 0)
-        self.assertGreater(trading_plan["000002.SH"]["quantity"], 0)
+        # Assert
+        self.assertIsInstance(trading_plan, list)
+        self.assertEqual(len(trading_plan), 2)
 
-        # 验证减持信号的订单数量是否为负
-        self.assertLess(trading_plan["300059.SZ"]["quantity"], 0)
+        order_a = next((o for o in trading_plan if o.asset_id == "STOCK_A"), None)
+        order_b = next((o for o in trading_plan if o.asset_id == "STOCK_B"), None)
 
-        # 验证持有信号的订单数量是否为0或很小
-        self.assertAlmostEqual(trading_plan["600036.SH"]["quantity"], 0, delta=1)
+        self.assertIsNotNone(order_a)
+        self.assertEqual(order_a.side, OrderSide.BUY)
+        # Total value 110k. Target 110k * 0.23 = 25.3k. Current 10k. Buy 15.3k. 15300/100 = 153 shares. Rounded down to 100.
+        self.assertAlmostEqual(order_a.quantity, 100, delta=1)
 
-    def test__generate_orders(self):
-        # 测试生成订单
-        orders = self.planner._generate_orders(self.signals, self.portfolio, self.market_data)
+        self.assertIsNotNone(order_b)
+        self.assertEqual(order_b.side, OrderSide.BUY)
+        # Total value is 110k. Target for B is 110k * 0.15 = 16.5k. Price is 50. 16500/50 = 330 shares. Rounded down to 300.
+        self.assertAlmostEqual(order_b.quantity, 300, delta=1)
 
-        # 检查订单是否合理
-        self.assertIsInstance(orders, dict)
-        self.assertEqual(len(orders), len(self.signals))
+    def test_generate_trading_plan_with_rebalance(self):
+        # Arrange
+        signals = [
+            # To trigger a sell of 100 shares, target position should be 0.
+            Signal(symbol="STOCK_A", target_position=0.0, signal_source="test"),
+            Signal(symbol="STOCK_B", target_position=0.20, signal_source="test"),
+        ]
+        self.portfolio.positions = {"STOCK_A": 100}  # 100 shares * $100/share = $10,000
+        # total value = 100k cash + 10k stock = 110k
 
-        # 检查每个订单是否包含必要的字段
-        for _symbol, order in orders.items():
-            self.assertIn("signal_type", order)
-            self.assertIn("quantity", order)
-            self.assertIn("price", order)
-            self.assertIn("value", order)
+        # Act
+        trading_plan = self.planner.generate_trading_plan(signals, self.portfolio, self.latest_market_data)
 
-        # 验证数量计算是否正确
-        # 000001.SH: 需要买入 (6564 - 3520) / 35.2 = 86.48 股
-        self.assertAlmostEqual(orders["000001.SH"]["quantity"], 86, delta=1)
+        # Assert
+        self.assertEqual(len(trading_plan), 2)
 
-        # 300059.SZ: 需要卖出 (3282 - 6420) / 42.8 = -73.32 股
-        self.assertAlmostEqual(orders["300059.SZ"]["quantity"], -73, delta=1)
+        order_a = next(o for o in trading_plan if o.asset_id == "STOCK_A")
+        order_b = next(o for o in trading_plan if o.asset_id == "STOCK_B")
 
-    def test__allocate_cash(self):
-        # 测试现金分配
-        # 总可用现金 = 50000 * (1 - 0.05) = 47500
-        # 总需求 = 3044 + 864 + 9846 = 13754
-        # 应该有足够的现金
-        cash_allocation = self.planner._allocate_cash(self.signals, self.portfolio)
+        self.assertEqual(order_a.side, OrderSide.SELL)
+        # Total value 110k. Target 0. Current 10k. Sell 10k. 10000/100 = 100 shares.
+        self.assertAlmostEqual(order_a.quantity, 100, delta=1)
 
-        self.assertIsInstance(cash_allocation, dict)
-        self.assertEqual(
-            len(cash_allocation), len([s for s in self.signals if self.signals[s]["signal_type"] in ["买入", "加仓"]])
-        )
-
-        # 验证现金分配是否合理
-        total_allocated = sum(cash_allocation.values())
-        total_needed = sum(
-            self.signals[s]["position_difference"] for s in self.signals if self.signals[s]["position_difference"] > 0
-        )
-
-        self.assertLessEqual(total_allocated, self.portfolio["cash"] * (1 - self.planner.cash_buffer_ratio))
-        self.assertAlmostEqual(total_allocated, total_needed, delta=10)
-
-    def test__optimize_execution_batches(self):
-        # 测试执行批次优化
-        orders = self.planner._generate_orders(self.signals, self.portfolio, self.market_data)
-
-        batched_orders = self.planner._optimize_execution_batches(orders, self.market_data)
-
-        # 检查批次分配是否合理
-        for _symbol, order in batched_orders.items():
-            self.assertIn("batch", order)
-            self.assertGreaterEqual(order["batch"], 1)
-            self.assertLessEqual(order["batch"], self.planner.execution_batches)
-
-        # 高流动性、高优先级的订单应该分配到较早的批次
-        high_liquidity_symbol = "000002.SH"  # 流动性评分0.95
-        low_liquidity_symbol = "300059.SZ"  # 流动性评分0.7
-
-        self.assertLess(batched_orders[high_liquidity_symbol]["batch"], batched_orders[low_liquidity_symbol]["batch"])
-
-    def test_apply_risk_check(self):
-        # 测试风险检查
-        orders = self.planner._generate_orders(self.signals, self.portfolio, self.market_data)
-
-        # 修改一个订单使其风险过高
-        orders["000002.SH"]["quantity"] = 10000  # 非常大的订单
-
-        validated_orders = self.planner._apply_risk_check(orders, self.portfolio)
-
-        # 验证风险检查是否生效
-        self.assertLess(validated_orders["000002.SH"]["quantity"], orders["000002.SH"]["quantity"])
-        self.assertLessEqual(
-            abs(validated_orders["000002.SH"]["value"]) / self.portfolio["total_value"], self.planner.max_order_size
-        )
+        self.assertEqual(order_b.side, OrderSide.BUY)
+        # Total value 110k. Target 22k. Price 50. 22000/50 = 440 shares. Rounded down to 400.
+        self.assertAlmostEqual(order_b.quantity, 400, delta=1)
 
 
 if __name__ == "__main__":

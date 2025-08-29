@@ -11,19 +11,23 @@ project_root = os.path.abspath(os.path.dirname(__file__))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
+
 def test_imports():
     """测试关键模块是否能正确导入"""
     try:
         from config.config_manager import ConfigManager
+
         print("✓ ConfigManager导入成功")
 
         from services.strategy_generation_service import StrategyGenerationService
+
         print("✓ StrategyGenerationService导入成功")
 
         return True
     except ImportError as e:
         print(f"✗ 导入失败: {e}")
         return False
+
 
 def test_basic_instantiation():
     """测试基本实例化"""
@@ -35,13 +39,7 @@ def test_basic_instantiation():
 
         # 创建mock配置管理器
         mock_config_manager = MagicMock(spec=ConfigManager)
-        mock_config_manager.get_config.return_value = {
-            "strategies": {
-                "test_strategy.json": {
-                    "class": "test_strategy"
-                }
-            }
-        }
+        mock_config_manager.get_config.return_value = {"strategies": {"test_strategy.json": {"class": "test_strategy"}}}
 
         # 尝试实例化服务（这会触发依赖导入）
         service = StrategyGenerationService(config_manager=mock_config_manager)
@@ -50,6 +48,7 @@ def test_basic_instantiation():
     except Exception as e:
         print(f"✗ 实例化失败: {e}")
         return False
+
 
 if __name__ == "__main__":
     print("开始验证StrategyGenerationService测试修复...")

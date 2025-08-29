@@ -1,17 +1,21 @@
 import pandas as pd
+
 from pymongo import MongoClient
-from utils.log_config import get_logger
+
+from core.logging.log_config import get_logger
 
 logger = get_logger(__name__)
+
 
 class PerformanceRetriever:
     """
     负责从性能数据库（如MongoDB）中检索策略的历史表现数据。
     """
+
     def __init__(self, db_config: dict):
         """
         初始化数据库连接。
-        
+
         Args:
             db_config (dict): 包含数据库连接信息的字典，例如 host, port, database, collection。
                               如果为 None，则该检索器将处于禁用状态。
@@ -31,9 +35,9 @@ class PerformanceRetriever:
             logger.error("无法连接，因为数据库配置缺失。")
             return
         try:
-            self.client = MongoClient(self.db_config['host'], self.db_config['port'])
-            self.db = self.client[self.db_config['database']]
-            self.collection = self.db[self.db_config['collection']]
+            self.client = MongoClient(self.db_config["host"], self.db_config["port"])
+            self.db = self.client[self.db_config["database"]]
+            self.collection = self.db[self.db_config["collection"]]
             logger.info(f"成功连接到性能数据库: {self.db_config['host']}:{self.db_config['port']}")
         except Exception as e:
             logger.error(f"连接性能数据库失败: {e}", exc_info=True)
@@ -55,29 +59,29 @@ class PerformanceRetriever:
             logger.error("数据库未连接，无法获取性能数据。")
             return pd.DataFrame()
 
-        query = {'strategy_id': strategy_id}
+        query = {"strategy_id": strategy_id}
         if start_date and end_date:
-            query['date'] = {'$gte': start_date, '$lte': end_date}
+            query["date"] = {"$gte": start_date, "$lte": end_date}
         elif start_date:
-            query['date'] = {'$gte': start_date}
+            query["date"] = {"$gte": start_date}
         elif end_date:
-            query['date'] = {'$lte': end_date}
+            query["date"] = {"$lte": end_date}
 
         try:
-            cursor = self.collection.find(query).sort('date', 1)
+            cursor = self.collection.find(query).sort("date", 1)
             data = list(cursor)
             if not data:
                 logger.warning(f"在数据库中未找到策略ID为 '{strategy_id}' 的性能数据。")
                 return pd.DataFrame()
-            
+
             df = pd.DataFrame(data)
-            df['date'] = pd.to_datetime(df['date'])
-            df = df.set_index('date')
+            df["date"] = pd.to_datetime(df["date"])
+            df = df.set_index("date")
             # 假设数据中包含 'daily_return' 字段
-            if 'daily_return' not in df.columns:
+            if "daily_return" not in df.columns:
                 logger.warning(f"策略 '{strategy_id}' 的性能数据中缺少 'daily_return' 字段。")
 
-            return df.drop(columns=['_id', 'strategy_id'])
+            return df.drop(columns=["_id", "strategy_id"])
         except Exception as e:
             logger.error(f"从数据库检索策略 '{strategy_id}' 的性能数据时出错: {e}", exc_info=True)
             return pd.DataFrame()
@@ -88,11 +92,13 @@ class PerformanceRetriever:
             self.client.close()
             logger.info("性能数据库连接已关闭。")
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     # 示例用法
     # 假设有一个本地运行的MongoDB实例，并且配置在 config.json 中
     import json
-    with open('config/config.json', 'r') as f:
+
+    with open("config/config.json") as f:
         config = json.load(f)
 
     # 假设这是你的性能数据库配置
@@ -100,7 +106,7 @@ if __name__ == '__main__':
         "host": "localhost",
         "port": 27017,
         "database": "performance_db",
-        "collection": "daily_metrics"
+        "collection": "daily_metrics",
     }
 
     retriever = PerformanceRetriever(performance_db_config)
@@ -114,11 +120,11 @@ if __name__ == '__main__':
     #     {'date': '2023-01-02', 'strategy_id': 'challenger_x', 'daily_return': -0.002, 'sharpe': 1.7},
     # ])
 
-    champion_perf = retriever.get_performance('champion_v1')
+    champion_perf = retriever.get_performance("champion_v1")
     print("冠军策略表现:")
     print(champion_perf)
 
-    challenger_perf = retriever.get_performance('challenger_x')
+    challenger_perf = retriever.get_performance("challenger_x")
     print("\n挑战者策略表现:")
     print(challenger_perf)
 

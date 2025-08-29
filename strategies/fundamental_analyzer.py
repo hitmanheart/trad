@@ -5,7 +5,7 @@ import pandas as pd
 from sklearn.cluster import KMeans
 from sklearn.preprocessing import StandardScaler
 
-from utils.log_config import get_logger
+from core.logging.log_config import get_logger
 
 # 统一日志
 logger = get_logger(__name__)

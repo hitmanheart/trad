@@ -1,12 +1,12 @@
-import unittest
-import json
-import sys
 import os
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
-from unittest.mock import patch, MagicMock
+import sys
+import unittest
 
-from services.canary_analysis_service import CanaryAnalysisService
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
+from unittest.mock import MagicMock, patch
+
 from core.governance.canary_policy import SharpeRatioPolicy
+from services.canary_analysis_service import CanaryAnalysisService
 
 
 class TestCanaryAnalysisService(unittest.TestCase):
@@ -25,16 +25,9 @@ class TestCanaryAnalysisService(unittest.TestCase):
             "canary_config": {
                 "policy": "SharpeRatioPolicy",
                 "analysis_interval_hours": 1,
-                "policy_config": {
-                    "sharpe_ratio_threshold": 1.5,
-                    "min_trades_threshold": 10
-                }
+                "policy_config": {"sharpe_ratio_threshold": 1.5, "min_trades_threshold": 10},
             },
-            "performance_db_config": {
-                "host": "mock_host",
-                "port": 27017,
-                "db_name": "mock_db"
-            }
+            "performance_db_config": {"host": "mock_host", "port": 27017, "db_name": "mock_db"},
         }
 
         # 模拟性能数据
@@ -47,7 +40,7 @@ class TestCanaryAnalysisService(unittest.TestCase):
         self.mock_retriever_instance = self.mock_retriever_class.return_value
         self.mock_retriever_instance.get_performance.side_effect = [
             self.mock_champion_performance,
-            self.mock_challenger_performance
+            self.mock_challenger_performance,
         ]
 
         self.patcher_strategy_manager = patch("services.canary_analysis_service.StrategyManager")
@@ -75,10 +68,7 @@ class TestCanaryAnalysisService(unittest.TestCase):
         测试服务是否能被正确初始化。
         """
         self.mock_strategy_manager_class.assert_called_once_with(
-            strategy_dir=self.config.get('strategy_dir'),
-            config=self.config,
-            data_cache=None,
-            load_strategies=False
+            strategy_dir=self.config.get("strategy_dir"), config=self.config, data_cache=None, load_strategies=False
         )
         self.assertIsNotNone(self.service.canary_manager)
         self.assertEqual(self.service.canary_manager.champion_strategy_id, "champion_v1")
@@ -91,7 +81,10 @@ class TestCanaryAnalysisService(unittest.TestCase):
         测试分析周期能否正确做出 "PROMOTE" 决策并触发更新。
         """
         # 模拟决策为 PROMOTE
-        mock_decision = {"action": "PROMOTE", "reason": "Challenger Sharpe Ratio (2.2) > Champion (1.8) and threshold (1.5)"}
+        mock_decision = {
+            "action": "PROMOTE",
+            "reason": "Challenger Sharpe Ratio (2.2) > Champion (1.8) and threshold (1.5)",
+        }
         self.service.canary_manager.run_evaluation = MagicMock(return_value=mock_decision)
 
         self.service.run_analysis_cycle()
@@ -102,9 +95,14 @@ class TestCanaryAnalysisService(unittest.TestCase):
         self.service.canary_manager.run_evaluation.assert_called_once_with(
             self.mock_champion_performance, self.mock_challenger_performance
         )
-        self.service.strategy_manager.promote_challenger_to_champion.assert_called_once_with("challenger_a", "production")
+        self.service.strategy_manager.promote_challenger_to_champion.assert_called_once_with(
+            "challenger_a", "production"
+        )
         challenger_id = self.service.canary_manager.challenger_strategy_id
-        self.mock_logger.info.assert_any_call(f"评估决策: {mock_decision['action']}. 原因: {mock_decision['reason']}. 正在提升挑战者 {challenger_id}...")
+        self.mock_logger.info.assert_any_call(
+            f"评估决策: {mock_decision['action']}. 原因: {mock_decision['reason']}. 正在提升挑战者 {challenger_id}..."
+        )
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     unittest.main()

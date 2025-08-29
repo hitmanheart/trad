@@ -18,22 +18,16 @@ def test_multiindex_fix():
 
         # 创建测试数据 - 模拟autogen evaluator中的数据合并方式
         # 模拟多个股票的数据
-        dates = pd.to_datetime(['2023-01-01', '2023-01-02', '2023-01-03'])
+        dates = pd.to_datetime(["2023-01-01", "2023-01-02", "2023-01-03"])
 
         # 模拟load_data返回的单个股票数据
-        stock1_data = pd.DataFrame({
-            'close': [100, 102, 105],
-            'volume': [1000, 1100, 1200]
-        }, index=dates)
+        stock1_data = pd.DataFrame({"close": [100, 102, 105], "volume": [1000, 1100, 1200]}, index=dates)
 
-        stock2_data = pd.DataFrame({
-            'close': [50, 51, 52],
-            'volume': [2000, 2100, 2200]
-        }, index=dates)
+        stock2_data = pd.DataFrame({"close": [50, 51, 52], "volume": [2000, 2100, 2200]}, index=dates)
 
         # 模拟evaluator中的数据合并方式（修复前）
         print("1. 测试修复后的数据合并方式...")
-        all_data = {'600519': stock1_data, '000001': stock2_data}
+        all_data = {"600519": stock1_data, "000001": stock2_data}
         backtest_data = pd.concat(all_data.values(), keys=all_data.keys(), axis=1)
         print(f"合并后的列结构: {backtest_data.columns}")
         print(f"列索引类型: {type(backtest_data.columns)}")
@@ -53,8 +47,10 @@ def test_multiindex_fix():
     except Exception as e:
         print(f"❌ 测试失败: {e}")
         import traceback
+
         traceback.print_exc()
         return False
+
 
 def test_single_strategy_evaluation():
     """测试单个策略评估"""
@@ -68,7 +64,7 @@ def test_single_strategy_evaluation():
         from backtest.engine.backtest_engine import BacktestEngine
 
         # 加载搜索空间
-        with open('autogen/search_space.json') as f:
+        with open("autogen/search_space.json") as f:
             search_space = json.load(f)
 
         # 初始化组件
@@ -82,14 +78,14 @@ def test_single_strategy_evaluation():
 
         # 尝试评估
         print("开始策略评估...")
-        performance = evaluator.evaluate(strategy_config, '2023-01-01', '2023-01-15')
+        performance = evaluator.evaluate(strategy_config, "2023-01-01", "2023-01-15")
 
         print("✅ 策略评估完成!")
         print(f"总回报: {performance['total_return']:.2%}")
         print(f"夏普比率: {performance['sharpe_ratio']:.2f}")
 
         # 检查是否是-100%回报率
-        if performance['total_return'] == -1.0:
+        if performance["total_return"] == -1.0:
             print("⚠️ 仍然返回-100%回报率")
             return False
         else:
@@ -99,8 +95,10 @@ def test_single_strategy_evaluation():
     except Exception as e:
         print(f"❌ 策略评估失败: {e}")
         import traceback
+
         traceback.print_exc()
         return False
+
 
 if __name__ == "__main__":
     print("开始最小化测试...")

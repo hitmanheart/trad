@@ -9,7 +9,8 @@ import traceback
 from unittest.mock import MagicMock, patch
 
 # 设置路径
-sys.path.insert(0, '/app')
+sys.path.insert(0, "/app")
+
 
 def test_attribute_error_fix():
     """测试AttributeError修复"""
@@ -22,27 +23,21 @@ def test_attribute_error_fix():
 
         # 创建mock配置管理器
         mock_config_manager = MagicMock(spec=ConfigManager)
-        mock_config = {
-            "strategies": {
-                "test_strategy.json": {
-                    "class": "test_strategy"
-                }
-            }
-        }
+        mock_config = {"strategies": {"test_strategy.json": {"class": "test_strategy"}}}
         mock_config_manager.get_config.return_value = mock_config
 
         # 启动patches
-        with patch('backtest.engine.backtest_engine.BacktestEngine'), \
-             patch('core.evaluation.ssot_evaluator.SSOTEvaluator'), \
-             patch('strategies.hyperparameter_optimizer.HyperparameterOptimizer'), \
-             patch('strategies.evolutionary_optimizer.ParameterOptimizer'), \
-             patch('strategies.strategy_manager.StrategyManager') as mock_sm_class, \
-             patch('strategies.ai_evolutionary_framework.AIEvolutionaryFramework') as mock_ai_class, \
-             patch('data.data_cache.DataCache'), \
-             patch('core.evaluation.feedback_analyzer.FeedbackAnalyzer'), \
-             patch('core.performance_analyzer.PerformanceAnalyzer'), \
-             patch('strategies.evolutionary_optimizer.RewardMechanism'):
-
+        with patch("backtest.engine.backtest_engine.BacktestEngine"), patch(
+            "core.evaluation.ssot_evaluator.SSOTEvaluator"
+        ), patch("strategies.hyperparameter_optimizer.HyperparameterOptimizer"), patch(
+            "strategies.evolutionary_optimizer.ParameterOptimizer"
+        ), patch("strategies.strategy_manager.StrategyManager") as mock_sm_class, patch(
+            "strategies.ai_evolutionary_framework.AIEvolutionaryFramework"
+        ) as mock_ai_class, patch("data.data_cache.DataCache"), patch(
+            "core.evaluation.feedback_analyzer.FeedbackAnalyzer"
+        ), patch("core.performance_analyzer.PerformanceAnalyzer"), patch(
+            "strategies.evolutionary_optimizer.RewardMechanism"
+        ):
             # 获取mock实例
             mock_sm_instance = mock_sm_class.return_value
             mock_ai_instance = mock_ai_class.return_value
@@ -62,7 +57,7 @@ def test_attribute_error_fix():
                 "best_individual": {
                     "id": "test_strategy_variant_1",
                     "params": {"param1": 10, "param2": 20},
-                    "performance": {"sharpe": 1.5, "return": 0.1}
+                    "performance": {"sharpe": 1.5, "return": 0.1},
                 }
             }
             mock_ai_instance.run_evolutionary_cycle.return_value = mock_report
@@ -74,7 +69,7 @@ def test_attribute_error_fix():
                 strategy_config_name="test_strategy.json",
                 hpo_config_name="test_hpo.json",
                 evo_generations=2,
-                hpo_trials_per_individual=5
+                hpo_trials_per_individual=5,
             )
 
             print("✅ 策略生成周期运行成功，AttributeError已修复！")
@@ -94,6 +89,7 @@ def test_attribute_error_fix():
         print(f"✅ 预期的其他错误（不是AttributeError）: {e}")
         # 只要不是AttributeError，就说明我们修复了原问题
         return True
+
 
 if __name__ == "__main__":
     success = test_attribute_error_fix()

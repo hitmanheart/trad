@@ -4,6 +4,7 @@ import os
 import time
 
 from collections import defaultdict
+from datetime import datetime
 from threading import Lock
 from typing import Any, ClassVar, Dict, Optional
 
@@ -13,38 +14,9 @@ try:
 except Exception:
     DataQualityReport = None
 
-# 尝试导入缓存模块（支持多种导入路径）
-try:
-    from .cache import MemoryCache, MongoCache, RedisCache
-except Exception:
-    # 备用导入路径
-    try:
-        from .cache import MemoryCache, MongoCache, RedisCache
-    except Exception:
-        MemoryCache = None
-        RedisCache = None
-        MongoCache = None
-
-# 尝试导入MongoDB相关模块
-try:
-    from pymongo import MongoClient
-    from pymongo.errors import ConnectionFailure, PyMongoError
-
-    PYMONGO_AVAILABLE = True
-except ImportError:
-    PYMONGO_AVAILABLE = False
-
-    # Mock类以确保代码可以运行
-    class MongoClient:
-        def __init__(self, *args, **kwargs):
-            pass
-
-    class ConnectionError(Exception):
-        pass
-
-    class PyMongoError(Exception):
-        pass
-
+from .cache.memory_cache import MemoryCache
+from .cache.mongo_cache import MongoCache
+from .cache.redis_cache import RedisCache
 
 # 数据类型优先级（用于缓存层级）
 DATA_TYPE_PRIORITY = {"stock": 1, "index": 2, "financial": 3, "news": 4}
@@ -142,9 +114,11 @@ class DataCache:
                 final_mongo_uri = config.get("mongodb_uri")
 
             if not final_mongo_uri:
-                logger.warning("配置中未找到 'mongodb_uri'，尝试从 'mongo' 节点构建")
-                # 优先从 data.mongo 构建
-                mongo_config = data_config.get("mongo", config.get("mongo", {}))
+                logger.warning("配置中未找到 'mongodb_uri'，尝试从 'mongo' 或 'database.mongo' 节点构建")
+                # 兼容 'database: { mongo: ... }' 结构
+                database_config = config.get("database", {})
+                mongo_config = database_config.get("mongo", config.get("mongo", {}))
+
                 mongo_host = mongo_config.get("host", "localhost")
                 mongo_port = mongo_config.get("port", 27017)
                 final_db_name = mongo_config.get("db", final_db_name)
@@ -285,80 +259,53 @@ class DataCache:
             return 0.0
         return total_hits / total_requests
 
-    def get_cached_data(self, data_type, stock_code, start_date, end_date, adjust, source="akshare"):
-        """从缓存获取数据"""
-        cache_key = self._generate_cache_key(stock_code, start_date, end_date, adjust, source)
+    def _generate_stock_cache_key(
+        self, symbol: str, start_date: str, end_date: str, frequency: str, adjust: str
+    ) -> str:
+        """生成股票数据的标准化缓存键。"""
+        return f"stock_{symbol}_{start_date}_{end_date}_{frequency}_{adjust}"
 
-        # 1. 从内存缓存获取
-        if self.memory_cache is not None:
-            memory_data = self.memory_cache.get(cache_key)
-            if memory_data is not None:
-                logger.debug(f"Cache hit (Memory) for {stock_code} from {start_date} to {end_date}")
-                return memory_data
-
-        # 2. 从Redis缓存获取
-        if self.redis_cache is not None:
-            try:
-                redis_data = self.redis_cache.get(cache_key)
-                if redis_data is not None:
-                    # 将数据加入内存缓存（与Redis一致，默认1小时TTL）
-                    if self.memory_cache is not None:
-                        self.memory_cache.set(cache_key, redis_data, ttl=3600)
-                    self.cache_stats["redis_hits"] += 1
-                    logger.debug(f"Cache hit (Redis) for {stock_code} from {start_date} to {end_date}")
-                    return redis_data
-            except Exception as e:
-                logger.warning(f"Redis cache error: {e}")
-
-        # 3. 从MongoDB获取
-        if self.mongo_cache is not None:
-            try:
-                mongo_key = f"{data_type}:{cache_key}"
-                mongo_data = self.mongo_cache.get(mongo_key)
-                if mongo_data is not None:
-                    # 回填到Redis（TTL 1小时）
-                    if self.redis_cache is not None:
-                        ttl = 3600  # Redis TTL 1小时
-                        self.redis_cache.set(cache_key, mongo_data, ttl)
-                    # 回填到内存缓存
-                    if self.memory_cache is not None:
-                        self.memory_cache.set(cache_key, mongo_data, ttl=3600)
-                    self.cache_stats["mongo_hits"] += 1
-                    logger.debug(f"Cache hit (MongoDB) for {stock_code} from {start_date} to {end_date}")
-                    return mongo_data
-            except Exception as e:
-                logger.warning(f"MongoDB cache error: {e}")
-
-        # 所有层都没有数据
-        self.cache_stats["cache_misses"] += 1
+    def get_cached_data(self, data_type: str, symbol: str, start_date: str, end_date: str, adjust: str):
+        """通用方法，用于根据数据类型、代码和日期范围获取缓存数据。"""
+        if data_type == "stock":
+            cache_key = self._generate_stock_cache_key(symbol, start_date, end_date, "daily", adjust)
+            return self.get_business_cache(cache_key, data_type=data_type)
+        # 其他数据类型的逻辑可以后续添加
         return None
 
-    def save_data_to_cache(self, data_type, stock_code, start_date, end_date, adjust, data, source="akshare"):
-        """保存数据到缓存"""
-        cache_key = self._generate_cache_key(stock_code, start_date, end_date, adjust, source)
+    def get_last_update_info(self, data_type, stock_code):
+        """获取特定股票数据的最后更新时间戳"""
+        if not self.mongo_cache:
+            return None
+        try:
+            collection = self.mongo_cache.db["data_update_timestamps"]
+            record = collection.find_one({"data_type": data_type, "stock_code": stock_code})
+            return record if record else None
+        except Exception as e:
+            logger.error(f"Failed to get last update timestamp for {stock_code}: {e}")
+            return None
 
-        # 1. 保存到内存缓存（默认1小时TTL）
-        if self.memory_cache is not None:
-            self.memory_cache.set(cache_key, data, ttl=3600)
+    def set_last_update_info(self, data_type, stock_code, start_date, end_date):
+        """设置特定股票数据的最后更新时间戳为当前时间"""
+        if not self.mongo_cache:
+            return
+        try:
+            collection = self.mongo_cache.db["data_update_timestamps"]
+            collection.update_one(
+                {"data_type": data_type, "stock_code": stock_code},
+                {"$set": {"last_updated": datetime.utcnow(), "start_date": start_date, "end_date": end_date}},
+                upsert=True,
+            )
+        except Exception as e:
+            logger.error(f"Failed to set last update info for {stock_code}: {e}")
 
-        # 2. 保存到Redis（短期缓存）
-        if self.redis_cache is not None:
-            try:
-                ttl = 3600  # Redis TTL 1小时
-                self.redis_cache.set(cache_key, data, ttl)
-                logger.debug(f"Saved data to Redis for {stock_code} from {start_date} to {end_date}")
-            except Exception as e:
-                logger.error(f"Failed to save data to Redis: {e}")
-
-        # 3. 保存到MongoDB（长期存储）
-        if self.mongo_cache is not None:
-            try:
-                mongo_key = f"{data_type}:{cache_key}"
-                # MongoDB作为持久存储，不设置TTL
-                self.mongo_cache.set(mongo_key, data, ttl=None)
-                logger.debug(f"Saved data to MongoDB for {stock_code} from {start_date} to {end_date}")
-            except Exception as e:
-                logger.error(f"Failed to save data to MongoDB: {e}")
+    def save_data_to_cache(
+        self, data: "pd.DataFrame", data_type: str, symbol: str, start_date: str, end_date: str, adjust: str
+    ):
+        """通用方法，用于将数据存入缓存。"""
+        if data_type == "stock":
+            cache_key = self._generate_stock_cache_key(symbol, start_date, end_date, "daily", adjust)
+            self.save_business_cache(cache_key, data, data_type=data_type)
 
     def get(self, key, default=None):
         """通用的获取方法"""
@@ -516,7 +463,7 @@ class DataCache:
             if self.redis_cache is not None and self.redis_cache.is_connected():
                 try:
                     pattern = f"{self.redis_cache.key_prefix}{cache_key_pattern}*"
-                    keys: list[str] = [key.decode('utf-8') for key in self.redis_cache.keys(pattern)]
+                    keys: list[str] = [key.decode("utf-8") for key in self.redis_cache.keys(pattern)]
                     if keys:
                         self.redis_cache.delete(*keys)
                         logger.debug(f"清理Redis中{data_type}类型缓存: {len(keys)}个键")
@@ -538,23 +485,22 @@ class DataCache:
     # =========================
     # 业务适配层接口
     # =========================
-    def _build_business_cache_key(self, key_parts, data_type=None):
-        """构建业务缓存键名"""
-        if isinstance(key_parts, str):
-            key_base = key_parts
-        elif isinstance(key_parts, (list, tuple)):
-            key_base = ":".join(str(part) for part in key_parts if part is not None)
-        elif isinstance(key_parts, dict):
-            source = key_parts.get("source", "default")
-            stock_code = key_parts.get("stock_code", "all")
-            start_date = key_parts.get("start_date", "")
-            end_date = key_parts.get("end_date", "")
-            adjust = key_parts.get("adjust", "")
-            key_base = f"{source}:{stock_code}:{start_date}:{end_date}:{adjust}"
-        else:
-            key_base = str(key_parts)
+    def _build_business_cache_key(self, key_parts: Dict[str, Any], data_type: Optional[str] = None) -> str:
+        """构建业务缓存键名
+        Args:
+            key_parts (Dict[str, Any]): 用于构建键的字典，必须包含'type'来区分不同调用
+            data_type (Optional[str], optional): 数据类型. Defaults to None.
+        Returns:
+            str: 业务缓存键
+        """
+        if not isinstance(key_parts, dict):
+            raise TypeError("key_parts must be a dictionary")
 
-        data_type_part = data_type or "default"
+        # 确保关键部分排序一致，以生成稳定的键
+        sorted_key_items = sorted(key_parts.items())
+        key_base = ":".join(f"{k}={v}" for k, v in sorted_key_items if v is not None)
+
+        data_type_part = data_type or key_parts.get("type") or "default"
         return f"biz:{self.biz_cache_key_version}:{data_type_part}:{key_base}"
 
     def _get_ttl_for_data_type(self, data_type: str, ttl_hint: int | None = None) -> int:
@@ -627,7 +573,7 @@ class DataCache:
         if self.redis_cache is None and self.mongo_cache is None and self.memory_cache is not None:
             data = self.memory_cache.get(cache_key)
             if data is not None:
-                if prefer_layer == "redis":
+                if prefer_layer == "kv":
                     self.cache_stats["biz_kv_hits"] += 1
                 else:
                     self.cache_stats["biz_legacy_hits"] += 1

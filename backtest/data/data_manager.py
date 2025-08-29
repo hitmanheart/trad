@@ -7,9 +7,9 @@ import numpy as np
 import pandas as pd
 
 from core.governance.version_control import get_git_commit_hash
-from data.data_loader import DataLoader
-from utils.logger import Logger
-from utils.settings import settings
+from core.logging.log_config import get_logger
+from core.settings import settings
+from data.loader.data_loader import DataLoader
 
 
 class BacktestDataManager:
@@ -18,9 +18,11 @@ class BacktestDataManager:
     """
 
     def __init__(self, data_cache_dir=None):
-        self.logger = Logger("backtest_data_manager")
+        self.logger = get_logger("backtest_data_manager")
         self.data_loader = DataLoader.get_instance()
-        self.data_cache_dir = data_cache_dir or settings.backtest.get("data_cache_dir", os.path.join(os.path.dirname(__file__), "cache"))
+        self.data_cache_dir = data_cache_dir or settings.backtest.get(
+            "data_cache_dir", os.path.join(os.path.dirname(__file__), "cache")
+        )
         os.makedirs(self.data_cache_dir, exist_ok=True)
         self.cache_metadata = self._load_cache_metadata()
 
@@ -70,15 +72,19 @@ class BacktestDataManager:
                 cached_hash = self.cache_metadata.get(cache_key, {}).get("git_commit_hash")
                 current_hash = get_git_commit_hash()
                 if cached_hash and cached_hash != current_hash:
-                    self.logger.warning(f"数据版本不一致: 缓存版本 ({cached_hash[:7]}) 与当前代码版本 ({current_hash[:7]}) 不同。")
-                
+                    self.logger.warning(
+                        f"数据版本不一致: 缓存版本 ({cached_hash[:7]}) 与当前代码版本 ({current_hash[:7]}) 不同。"
+                    )
+
                 return pd.read_csv(cache_path, index_col="date", parse_dates=["date"])
             except Exception as e:
                 self.logger.error(f"加载缓存数据失败: {e}")
 
         # 加载新数据
         self.logger.info(f"加载新数据: {symbol}")
-        data = self.data_loader.get_stock_data(symbol=symbol, start_date=start_date, end_date=end_date, data_config=data_config)
+        data = self.data_loader.get_stock_data(
+            symbol=symbol, start_date=start_date, end_date=end_date, data_config=data_config
+        )
 
         # 数据预处理
         data = self._preprocess_data(data)

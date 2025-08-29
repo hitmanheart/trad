@@ -3,14 +3,20 @@ import os
 import sys
 import time
 
+# 添加项目根目录到Python路径
+project_root = os.path.abspath(os.path.dirname(__file__))
+if project_root not in sys.path:
+    sys.path.insert(0, project_root)
+
 from datetime import datetime, timedelta
 
+import pandas as pd
+
 from config.config_manager import get_config, get_database_config
+from core.data.structures import MarketData
+from core.logging.log_config import get_logger
 from services.service_health import wait_for_services
 from strategies.strategy_evaluator_selector import StrategySelector
-from utils.log_config import get_logger
-import pandas as pd
-from core.data.structures import MarketData
 
 # 添加项目根目录到Python路径
 project_root = os.path.abspath(os.path.dirname(__file__))
@@ -83,11 +89,10 @@ class QuantSystem:
         start_time = time.time()
 
         # 延迟导入：回测与数据模块
-        from backtest.configs.config_loader import BacktestConfigLoader
+        from backtest.configs.backtest_config_loader import BacktestConfigLoader
         from backtest.data.data_manager import BacktestDataManager
         from backtest.engine.backtest_engine import BacktestEngine
         from backtest.results.result_analyzer import BacktestResultAnalyzer
-
 
         # 延迟导入：回测训练管控中心
         from core.backtest_training_control_center import BacktestTrainingControlCenter
@@ -108,8 +113,8 @@ class QuantSystem:
 
         # The following lines assume self.mongo_db and self.redis_conn are initialized elsewhere.
         # This change only addresses the cache class structure based on the instructions.
-        mongo_db_conn = getattr(self, 'mongo_db', None)
-        redis_db_conn = getattr(self, 'redis_conn', None)
+        mongo_db_conn = getattr(self, "mongo_db", None)
+        redis_db_conn = getattr(self, "redis_conn", None)
 
         mongo_cache_instance = MongoCache(mongo_db_conn) if mongo_db_conn else None
         redis_cache_instance = RedisCache(redis_db_conn) if redis_db_conn else None
@@ -117,7 +122,7 @@ class QuantSystem:
         self.data_cache = UnifiedBusinessCache(
             redis_cache=redis_cache_instance,
             mongo_cache=mongo_cache_instance,
-            config=self.config.get('data_cache_config', {})
+            config=self.config.get("data_cache_config", {}),
         )
         logger.info("统一业务数据缓存初始化完成")
 
@@ -127,13 +132,15 @@ class QuantSystem:
 
         # 初始化配置管理器
         from config.config_manager import ConfigManager
+
         self.config_manager = ConfigManager()
         logger.info("配置管理器初始化完成")
 
         # 初始化策略管理器
         try:
+            from core.utils.strategy_config_manager import StrategyConfigManager
             from strategies.strategy_manager import StrategyManager
-            from core.utils.config_manager import ConfigManager as StrategyConfigManager
+
             strategy_config_manager = StrategyConfigManager()
             strategy_config = strategy_config_manager.load_strategy_config()
             self.strategy_manager = StrategyManager(strategy_config)
@@ -179,9 +186,10 @@ class QuantSystem:
         logger.info("风险管理器初始化完成")
 
         # 初始化反馈分析器和性能分析器
+        import pandas as pd
+
         from core.evaluation.feedback_analyzer import FeedbackAnalyzer
         from core.performance_analyzer import PerformanceAnalyzer
-        import pandas as pd
 
         # 反馈分析器，用于分析审计日志
         # TODO: 从配置中读取日志目录
@@ -190,9 +198,9 @@ class QuantSystem:
 
         # 性能分析器，在回测结束后会重新实例化并填充数据
         self.performance_analyzer = PerformanceAnalyzer(
-            daily_history=pd.DataFrame(columns=['timestamp', 'total_value']),
+            daily_history=pd.DataFrame(columns=["timestamp", "total_value"]),
             trade_history=[],
-            initial_capital=self.config.get('backtest', {}).get('initial_capital', 1000000)
+            initial_capital=self.config.get("backtest", {}).get("initial_capital", 1000000),
         )
         logger.info("性能分析器（初始）初始化完成")
 
@@ -200,8 +208,7 @@ class QuantSystem:
         from core.evaluation.ssot_evaluator import SSOTEvaluator
 
         self.strategy_evaluator = SSOTEvaluator(
-            feedback_analyzer=self.feedback_analyzer,
-            performance_analyzer=self.performance_analyzer
+            feedback_analyzer=self.feedback_analyzer, performance_analyzer=self.performance_analyzer
         )
         logger.info("策略评估器(SSOT)初始化完成")
 
@@ -213,12 +220,13 @@ class QuantSystem:
 
         # 初始化动态参数调整器
         from core.evaluation.dynamic_parameter_adjuster import DynamicParameterAdjuster
+
         self.dynamic_parameter_adjuster = DynamicParameterAdjuster(
             market_judge=self.market_judge,
             evaluator=self.strategy_evaluator,
-            strategy_config=self.config.get('strategy', {}),
+            strategy_config=self.config.get("strategy", {}),
             risk_manager=self.risk_manager,  # 传入RiskManager实例
-            adjustment_rules_path="config/adjustment_rules.json"
+            adjustment_rules_path="config/adjustment_rules.json",
         )
         logger.info("动态参数调整器初始化完成")
 
@@ -234,9 +242,9 @@ class QuantSystem:
 
         # 初始化超参数优化器
         from strategies.hyperparameter_optimizer import HyperparameterOptimizer
+
         self.hyperparameter_optimizer = HyperparameterOptimizer(
-            backtest_engine=self.backtest_engine,
-            evaluator=self.strategy_evaluator
+            backtest_engine=self.backtest_engine, evaluator=self.strategy_evaluator
         )
         logger.info("超参数优化器初始化完成")
 
@@ -284,45 +292,48 @@ class QuantSystem:
                 return
 
             if start_date:
-                config['backtest']['start_date'] = start_date
+                config["backtest"]["start_date"] = start_date
                 logger.info(f"使用命令行参数覆盖评估开始日期: {start_date}")
             if end_date:
-                config['backtest']['end_date'] = end_date
+                config["backtest"]["end_date"] = end_date
                 logger.info(f"使用命令行参数覆盖评估结束日期: {end_date}")
 
             # --- 新增阶段：动态参数调整 ---
             logger.info("--- [阶段 0/6] 开始: 动态参数自适应调整 ---")
-            if self.session: self.session.add_log(f"{log_prefix}: Stage 0/6 - Dynamic Parameter Adjustment started.")
-            
+            if self.session:
+                self.session.add_log(f"{log_prefix}: Stage 0/6 - Dynamic Parameter Adjustment started.")
+
             # 调用 DynamicParameterAdjuster 获取建议参数
             adjusted_params = self.dynamic_parameter_adjuster.suggest_parameters(config)
             if adjusted_params:
                 # 更新策略配置，兼容列表和字典格式
-                strategies_config = config.get('strategies', [])
+                strategies_config = config.get("strategies", [])
                 if strategies_config and isinstance(strategies_config, list) and len(strategies_config) > 0:
                     # 列表格式：假设我们只调整第一个策略的参数
-                    if 'parameters' not in strategies_config[0]:
-                        strategies_config[0]['parameters'] = {}
-                    strategies_config[0]['parameters'].update(adjusted_params)
+                    if "parameters" not in strategies_config[0]:
+                        strategies_config[0]["parameters"] = {}
+                    strategies_config[0]["parameters"].update(adjusted_params)
                     logger.info(f"动态参数调整完成，应用新参数: {adjusted_params}")
                 elif strategies_config and isinstance(strategies_config, dict):
                     # 字典格式：兼容旧版
                     strategy_name = list(strategies_config.keys())[0]
-                    if 'parameters' not in config['strategies'][strategy_name]:
-                        config['strategies'][strategy_name]['parameters'] = {}
-                    config['strategies'][strategy_name]['parameters'].update(adjusted_params)
+                    if "parameters" not in config["strategies"][strategy_name]:
+                        config["strategies"][strategy_name]["parameters"] = {}
+                    config["strategies"][strategy_name]["parameters"].update(adjusted_params)
                     logger.info(f"动态参数调整完成，应用新参数: {adjusted_params}")
 
-                if self.session: self.session.add_log(f"{log_prefix}: Stage 0/6 passed. New parameters applied: {adjusted_params}")
+                if self.session:
+                    self.session.add_log(f"{log_prefix}: Stage 0/6 passed. New parameters applied: {adjusted_params}")
             else:
                 logger.info("未触发参数调整规则，使用原始参数。")
-                if self.session: self.session.add_log(f"{log_prefix}: Stage 0/6 passed. No adjustment rules triggered.")
+                if self.session:
+                    self.session.add_log(f"{log_prefix}: Stage 0/6 passed. No adjustment rules triggered.")
             logger.info("--- [阶段 0/6] 完成: 动态参数自适应调整 ---")
-
 
             # --- 阶段一：可行性快筛 (标准事件驱动回测) ---
             logger.info("--- [阶段 1/6] 开始: 可行性快筛 (标准回测) ---")
-            if self.session: self.session.add_log(f"{log_prefix}: Stage 1/6 - Feasibility Quick-Screen started.")
+            if self.session:
+                self.session.add_log(f"{log_prefix}: Stage 1/6 - Feasibility Quick-Screen started.")
 
             # 从StrategyManager获取所有需要的symbols
             symbols = self.strategy_manager.get_required_symbols()
@@ -331,24 +342,22 @@ class QuantSystem:
                 return None
 
             # 使用统一的数据加载方式
-            start_date_from_config = config.get('backtest', {}).get('start_date')
-            end_date_from_config = config.get('backtest', {}).get('end_date')
+            start_date_from_config = config.get("backtest", {}).get("start_date")
+            end_date_from_config = config.get("backtest", {}).get("end_date")
 
             # 为所有symbols加载数据
             all_data = {}
             for symbol in symbols:
                 data = self.data_manager.get_data(
-                    symbol, 
-                    start_date=start_date_from_config, 
-                    end_date=end_date_from_config
+                    symbol, start_date=start_date_from_config, end_date=end_date_from_config
                 )
                 if data.empty:
                     logger.warning(f"无法加载 {symbol} 的数据，将跳过该标的。")
                     continue
                 all_data[symbol] = data
-            
+
             if not all_data:
-                logger.error(f"阶段一评估失败：无法为任何指定的交易标的加载数据。")
+                logger.error("阶段一评估失败：无法为任何指定的交易标的加载数据。")
                 return None
 
             # 将数据合并为一个多级索引的DataFrame
@@ -358,118 +367,135 @@ class QuantSystem:
             results_dict = self.backtest_engine.run_backtest_event_driven(
                 strategy_manager=self.strategy_manager,
                 market_data=market_data,
-                execution_context=self.execution_context
+                execution_context=self.execution_context,
             )
 
             # 评估标准：总回报为正
-            champion_results = results_dict.get('champion')
+            champion_results = results_dict.get("champion")
             if champion_results is None or champion_results.empty:
                 logger.warning("冠军策略回测结果为空，阶段一评估失败。")
-                if self.session: self.session.add_log(f"{log_prefix}: Stage 1/6 failed - Champion backtest result is empty.")
+                if self.session:
+                    self.session.add_log(f"{log_prefix}: Stage 1/6 failed - Champion backtest result is empty.")
                 return None
 
             initial_capital = self.backtest_engine.initial_capital
-            final_value = champion_results['total_value'].iloc[-1]
+            final_value = champion_results["total_value"].iloc[-1]
             total_return = (final_value - initial_capital) / initial_capital
 
             # 评估标准：总回报为正
             if total_return <= 0:
                 logger.warning(f"阶段一评估失败：策略初始回报为负或零 ({total_return:.2%})，评估流程终止。")
-                if self.session: self.session.add_log(f"{log_prefix}: Stage 1 failed. Initial return is not positive. Pipeline stopped.")
+                if self.session:
+                    self.session.add_log(
+                        f"{log_prefix}: Stage 1 failed. Initial return is not positive. Pipeline stopped."
+                    )
                 return None
             logger.info(f"--- [阶段 1/6] 完成: 策略通过初步可行性验证 (回报率: {total_return:.2%})。 ---")
-            if self.session: self.session.add_log(f"{log_prefix}: Stage 1/6 passed.")
+            if self.session:
+                self.session.add_log(f"{log_prefix}: Stage 1/6 passed.")
 
             # --- 阶段二：稳健性压力测试 (多场景) ---
             logger.info("--- [阶段 2/6] 开始: 稳健性压力测试 ---")
-            if self.session: self.session.add_log(f"{log_prefix}: Stage 2/6 - Robustness Stress Test started.")
+            if self.session:
+                self.session.add_log(f"{log_prefix}: Stage 2/6 - Robustness Stress Test started.")
 
-            results_stage2 = self.backtest_engine.run_rolling_backtest(
-                strategy=strategy,
-                market_data=market_data
-            )
-            
+            results_stage2 = self.backtest_engine.run_rolling_backtest(strategy=strategy, market_data=market_data)
+
             # 评估标准：滚动回测的一致性评分（假设存在）需高于阈值
             # 注意：'consistency_score' 是一个示例字段，需要根据滚动回测的实际输出来确定
             if not results_stage2 or results_stage2.get("consistency_score", 0) < 0.6:
-                 logger.warning("阶段二评估失败：策略在滚动回测中表现不一致，稳健性不足，评估流程终止。")
-                 if self.session: self.session.add_log(f"{log_prefix}: Stage 2 failed. Strategy lacks robustness. Pipeline stopped.")
-                 return None
+                logger.warning("阶段二评估失败：策略在滚动回测中表现不一致，稳健性不足，评估流程终止。")
+                if self.session:
+                    self.session.add_log(f"{log_prefix}: Stage 2 failed. Strategy lacks robustness. Pipeline stopped.")
+                return None
             logger.info("--- [阶段 2/6] 完成: 稳健性压力测试通过。---")
-            if self.session: self.session.add_log(f"{log_prefix}: Stage 2/6 passed.")
+            if self.session:
+                self.session.add_log(f"{log_prefix}: Stage 2/6 passed.")
 
             # --- 阶段三：潜力挖掘与参数寻优 (HPO) ---
             logger.info("--- [阶段 3/6] 开始: 潜力挖掘与参数寻优 (HPO) ---")
-            if self.session: self.session.add_log(f"{log_prefix}: Stage 3/6 - HPO started.")
+            if self.session:
+                self.session.add_log(f"{log_prefix}: Stage 3/6 - HPO started.")
 
             hpo_config_name = config.get("hpo_config")
             if not hpo_config_name:
                 logger.warning("阶段三评估失败：策略配置中未指定 'hpo_config'，无法进行超参数优化，评估流程终止。")
-                if self.session: self.session.add_log(f"{log_prefix}: Stage 3 failed. 'hpo_config' not found. Pipeline stopped.")
+                if self.session:
+                    self.session.add_log(f"{log_prefix}: Stage 3 failed. 'hpo_config' not found. Pipeline stopped.")
                 return None
 
             try:
                 best_params, best_score = self.hyperparameter_optimizer.run_optimization(
                     strategy_config_name=config_name,
                     hpo_config_name=hpo_config_name,
-                    n_trials=config.get("hpo_trials", 50), # 允许在配置中指定试验次数
-                    n_jobs=config.get("hpo_n_jobs", 1)      # 允许在配置中指定并行数
+                    n_trials=config.get("hpo_trials", 50),  # 允许在配置中指定试验次数
+                    n_jobs=config.get("hpo_n_jobs", 1),  # 允许在配置中指定并行数
                 )
             except Exception as e:
                 logger.error(f"阶段三 HPO 过程中发生严重错误: {e}", exc_info=True)
-                if self.session: self.session.add_log(f"{log_prefix}: Stage 3 failed with critical error during HPO. Pipeline stopped.")
+                if self.session:
+                    self.session.add_log(
+                        f"{log_prefix}: Stage 3 failed with critical error during HPO. Pipeline stopped."
+                    )
                 return None
 
             if not best_params:
                 logger.warning("阶段三评估失败：未能找到优化参数，评估流程终止。")
-                if self.session: self.session.add_log(f"{log_prefix}: Stage 3 failed. Could not find optimal parameters. Pipeline stopped.")
+                if self.session:
+                    self.session.add_log(
+                        f"{log_prefix}: Stage 3 failed. Could not find optimal parameters. Pipeline stopped."
+                    )
                 return None
-            
+
             # 更新配置为最优参数，用于下一阶段
             config["strategy"]["parameters"].update(best_params)
             logger.info(f"已找到最优参数: {best_params}，将用于最终验证。")
             logger.info("--- [阶段 3/6] 完成: 超参数优化完成。---")
-            if self.session: self.session.add_log(f"{log_prefix}: Stage 3/6 passed.")
+            if self.session:
+                self.session.add_log(f"{log_prefix}: Stage 3/6 passed.")
 
             # --- 阶段四：最终验证 (标准回测) ---
             logger.info("--- [阶段 4/6] 开始: 使用最优参数进行最终验证 ---")
-            if self.session: self.session.add_log(f"{log_prefix}: Stage 4/6 - Final Validation started.")
-            
+            if self.session:
+                self.session.add_log(f"{log_prefix}: Stage 4/6 - Final Validation started.")
+
             # 使用更新了最优参数的 config 运行最终回测
             from strategies.strategy_manager import StrategyManager
-            logger.info(f"使用优化后的参数为最终验证创建临时策略管理器。")
+
+            logger.info("使用优化后的参数为最终验证创建临时策略管理器。")
             # Assuming strategy_dir is accessible from the existing manager
-            temp_strategy_manager = StrategyManager(
-                strategy_dir=self.strategy_manager.strategy_dir,
-                config=config
-            )
+            temp_strategy_manager = StrategyManager(strategy_dir=self.strategy_manager.strategy_dir, config=config)
 
             final_results_dict = self.backtest_engine.run_backtest_event_driven(
                 strategy_manager=temp_strategy_manager,
                 market_data=market_data,
-                execution_context=self.execution_context
+                execution_context=self.execution_context,
             )
-            final_results = final_results_dict.get('champion')
+            final_results = final_results_dict.get("champion")
 
             if final_results is None:
-                logger.error(f"最终验证失败: 冠军策略回测结果为空。")
+                logger.error("最终验证失败: 冠军策略回测结果为空。")
                 return None
-            
+
             logger.info("--- [阶段 4/6] 完成: 最终验证通过。---")
-            if self.session: self.session.add_log(f"{log_prefix}: Stage 4/6 passed.")
+            if self.session:
+                self.session.add_log(f"{log_prefix}: Stage 4/6 passed.")
 
             # --- 阶段五：决策-性能归因分析 (SSOT评估) ---
             logger.info("--- [阶段 5/6] 开始: 决策-性能归因分析 ---")
-            if self.session: self.session.add_log(f"{log_prefix}: Stage 5/6 - Causal Analysis started.")
+            if self.session:
+                self.session.add_log(f"{log_prefix}: Stage 5/6 - Causal Analysis started.")
 
             try:
                 # 1. 使用本次回测的结果更新 PerformanceAnalyzer
-                from core.performance_analyzer import PerformanceAnalyzer
                 import json
+
+                from core.performance_analyzer import PerformanceAnalyzer
+
                 self.performance_analyzer = PerformanceAnalyzer(
-                    daily_history=final_results, # 使用最终阶段的回测净值曲线
-                    trade_history=self.backtest_engine.get_trade_history(), # 从引擎获取交易记录
-                    initial_capital=initial_capital
+                    daily_history=final_results,  # 使用最终阶段的回测净值曲线
+                    trade_history=self.backtest_engine.get_trade_history(),  # 从引擎获取交易记录
+                    initial_capital=initial_capital,
                 )
                 logger.info("使用当前回测结果更新 PerformanceAnalyzer。")
 
@@ -479,18 +505,23 @@ class QuantSystem:
 
                 # 3. 生成并保存完整报告
                 full_report = self.strategy_evaluator.generate_full_report()
-                report_path = os.path.join(self.config.get('results_dir', 'results'), f"ssot_report_{config_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json")
+                report_path = os.path.join(
+                    self.config.get("results_dir", "results"),
+                    f"ssot_report_{config_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json",
+                )
                 os.makedirs(os.path.dirname(report_path), exist_ok=True)
-                with open(report_path, 'w', encoding='utf-8') as f:
+                with open(report_path, "w", encoding="utf-8") as f:
                     json.dump(full_report, f, indent=4, ensure_ascii=False, default=str)
-                
+
                 logger.info(f"决策-性能归因报告已生成: {report_path}")
-                if self.session: self.session.add_log(f"{log_prefix}: Stage 5/6 passed. Causal analysis report generated.")
+                if self.session:
+                    self.session.add_log(f"{log_prefix}: Stage 5/6 passed. Causal analysis report generated.")
                 logger.info("--- [阶段 5/6] 完成: 决策-性能归因分析完成。---")
 
             except Exception as e:
                 logger.error(f"阶段五 决策-性能归因分析过程中发生错误: {e}", exc_info=True)
-                if self.session: self.session.add_log(f"{log_prefix}: Stage 5 failed. Error during causal analysis.")
+                if self.session:
+                    self.session.add_log(f"{log_prefix}: Stage 5 failed. Error during causal analysis.")
 
             logger.info(f"策略自动评估工作流完成: {config_name}")
             if self.session:
@@ -536,11 +567,12 @@ class QuantSystem:
                 self.session.add_log(f"{log_prefix}: FAILED with error: {e}")
             return None
 
-    def run_auto_trading(self, config_name='default_live'):
+    def run_auto_trading(self, config_name="default_live"):
         """运行自动交易（模拟）"""
         log_prefix = f"AutoTrading(config={config_name})"
         logger.info(f"启动自动交易流程: {log_prefix}")
-        if self.session: self.session.add_log(f"{log_prefix}: Starting.")
+        if self.session:
+            self.session.add_log(f"{log_prefix}: Starting.")
 
         try:
             # 加载配置
@@ -559,13 +591,13 @@ class QuantSystem:
             if not active_strategy:
                 logger.error("没有找到活跃的交易策略，自动交易终止。")
                 return None
-            
+
             logger.info(f"活跃策略: {active_strategy.name} (版本: {active_strategy.version})")
 
             # 获取所需交易标的并加载数据
             symbols = active_strategy.symbols
             logger.info(f"需要加载以下交易标的数据: {symbols}")
-            
+
             # 在实盘交易中，通常只需要最近的数据来做决策
             # 此处我们模拟一个交易循环，每次获取最新的bar
             # 注意：这是一个简化的示例，实际的实盘系统会更复杂
@@ -586,7 +618,8 @@ class QuantSystem:
             return {"status": "stopped", "message": "用户手动停止"}
         except Exception as e:
             logger.error(f"自动交易流程失败: {e}", exc_info=True)
-            if self.session: self.session.add_log(f"{log_prefix}: FAILED with error: {e}")
+            if self.session:
+                self.session.add_log(f"{log_prefix}: FAILED with error: {e}")
             return {"status": "error", "message": str(e)}
 
     def run_backtest_and_training(self, config_name=None):
@@ -618,8 +651,8 @@ class QuantSystem:
                 return None
 
             # 获取回测时间范围
-            start_date = config.get('backtest', {}).get('start_date')
-            end_date = config.get('backtest', {}).get('end_date')
+            start_date = config.get("backtest", {}).get("start_date")
+            end_date = config.get("backtest", {}).get("end_date")
 
             # 为所有symbols加载数据
             all_data = {}
@@ -629,9 +662,9 @@ class QuantSystem:
                     logger.warning(f"无法加载 {symbol} 的数据，将跳过该标的。")
                     continue
                 all_data[symbol] = data
-            
+
             if not all_data:
-                logger.error(f"无法为任何指定的交易标的加载数据，终止一体化流程。")
+                logger.error("无法为任何指定的交易标的加载数据，终止一体化流程。")
                 return None
 
             # 将数据合并为一个多级索引的DataFrame
@@ -642,27 +675,24 @@ class QuantSystem:
             backtest_results = self.backtest_engine.run_backtest_event_driven(
                 strategy_manager=self.strategy_manager,
                 market_data=market_data,
-                execution_context=self.execution_context
+                execution_context=self.execution_context,
             )
-            
+
             if not backtest_results:
                 logger.error("回测失败，终止一体化流程")
                 return None
-            
+
             # 暂时只使用冠军策略的结果进行后续处理
-            backtest_result = backtest_results.get('champion')
+            backtest_result = backtest_results.get("champion")
             if backtest_result is None or backtest_result.empty:
                 logger.error("冠军策略回测结果为空，终止一体化流程")
                 return None
-            
+
             logger.info("回测完成，准备开始模型训练。")
 
             # 阶段2: 执行训练
             logger.info("--- 阶段2: 执行模型训练 ---")
-            training_result = self.run_training(
-                start_date=start_date, 
-                end_date=end_date
-            )
+            training_result = self.run_training(start_date=start_date, end_date=end_date)
             if not training_result:
                 logger.error("训练失败，终止一体化流程")
                 return None
@@ -682,8 +712,7 @@ class QuantSystem:
 
         try:
             self.hyperparameter_optimizer.run_optimization(
-                strategy_config_name=strategy_config_name,
-                hpo_config_name=hpo_config_name
+                strategy_config_name=strategy_config_name, hpo_config_name=hpo_config_name
             )
             logger.info("超参数优化流程完成")
             if self.session:
@@ -713,7 +742,9 @@ def main(args, execution_context):
 
     # 根据模式运行
     if args.mode == "evaluate":
-        quant_system.run_evaluation_pipeline(args.config, getattr(args, 'start_date', None), getattr(args, 'end_date', None))
+        quant_system.run_evaluation_pipeline(
+            args.config, getattr(args, "start_date", None), getattr(args, "end_date", None)
+        )
     elif args.mode == "training":
         quant_system.run_training(args.model_type)
     elif args.mode == "auto":
@@ -754,15 +785,19 @@ if __name__ == "__main__":
     )
     parser.add_argument("--strategy-config", type=str, help="HPO模式下待优化策略的基础配置文件名")
     parser.add_argument("--hpo-config", type=str, help="HPO模式下的优化器配置文件名")
-    parser.add_argument("--account-tag", type=str, default='champion', choices=['champion', 'challenger'], help="灰度发布模式下的账户标识")
+    parser.add_argument(
+        "--account-tag",
+        type=str,
+        default="champion",
+        choices=["champion", "challenger"],
+        help="灰度发布模式下的账户标识",
+    )
 
     # 解析命令行参数
     cli_args = parser.parse_args()
-    
+
     # 创建执行上下文
-    execution_context = {
-        "account_tag": cli_args.account_tag
-    }
-    
+    execution_context = {"account_tag": cli_args.account_tag}
+
     # The second argument to main is the execution_context, not a session object.
     main(cli_args, execution_context=execution_context)

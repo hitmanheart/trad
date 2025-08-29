@@ -4,7 +4,7 @@ import time
 
 from datetime import datetime
 
-from utils.log_config import get_logger
+from core.logging.log_config import get_logger
 
 # 统一日志
 logger = get_logger("task_manager")

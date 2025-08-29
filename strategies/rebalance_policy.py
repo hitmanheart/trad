@@ -3,8 +3,8 @@ from typing import Any, Dict, Optional
 import numpy as np
 import pandas as pd
 
-from utils.log_config import get_logger
 from core.audit import audit_logger
+from core.logging.log_config import get_logger
 
 # 统一日志
 logger = get_logger(__name__)
@@ -187,7 +187,7 @@ class RebalancePolicy:
                 if "target_position" in new_sig:
                     new_sig["target_position"] = max(0.0, float(new_sig["target_position"]) * scale)
                 adjusted_signals[sym] = new_sig
-            
+
             # 审计：记录再平衡后的状态
             audit_logger.log(
                 stage="rebalance_signals",

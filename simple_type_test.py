@@ -27,7 +27,8 @@ try:
     # 现在这应该工作：
     base_strategy_name = "test_strategy"
     base_challengers = [
-        strategy_id for strategy_id in all_strategies.keys()
+        strategy_id
+        for strategy_id in all_strategies.keys()
         if strategy_id.startswith(f"{base_strategy_name}_challenger_")
     ]
     print(f"✅ 修复后的代码成功执行: base_challengers = {base_challengers}")

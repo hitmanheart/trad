@@ -8,7 +8,8 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from backtest.utils.logger import get_logger
+from core.logging.log_config import get_logger
+from ui.stock_pool_stats_ui import show_stock_pool_stats
 
 # 设置matplotlib中文字体
 plt.rcParams["font.family"] = ["SimHei", "WenQuanYi Micro Hei", "Heiti TC"]
@@ -139,7 +140,7 @@ class MainUI:
     def render_data_management(self):
         """渲染数据管理区域"""
         with st.expander("📊 数据管理", expanded=True):
-            col1, col2, col3 = st.columns(3)
+            col1, col2, col3, col4 = st.columns(4)
 
             with col1:
                 st.subheader("股票数据加载")
@@ -204,6 +205,10 @@ class MainUI:
                     api_key = st.text_input(
                         "Tushare API Key", self.config["data_sources"]["tushare"].get("api_key", "")
                     )
+
+            with col4:
+                st.subheader("股票池统计")
+                show_stock_pool_stats()
 
             # 保存数据源配置
             if st.button("保存数据源配置"):

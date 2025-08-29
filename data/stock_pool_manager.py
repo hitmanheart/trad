@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, Dict, Optional
 
 import pandas as pd
 
+from config.config_manager import ConfigManager
 from data.data_cache import DataCache
 
 if TYPE_CHECKING:
@@ -26,21 +27,35 @@ class StockPoolManager:
         :param config_manager: 配置管理器实例
         :param data_cache: 数据缓存实例
         """
-        # 动态导入以避免循环依赖
-        from config.config_manager import ConfigManager
+        # 在测试环境中允许Mock对象或鸭子类型，生产环境中严格检查类型
+        # 检查是否在测试环境中
+        import os
 
-        # 在测试环境中允许Mock对象，生产环境中严格检查类型
-        if not (isinstance(config_manager, ConfigManager) or
-                (hasattr(config_manager, '_mock_name') or
-                 hasattr(config_manager, 'spec') or
-                 str(type(config_manager).__name__) == 'MagicMock')):
-            raise TypeError("config_manager must be an instance of ConfigManager")
+        is_test_env = os.environ.get("PYTEST_CURRENT_TEST") is not None
+
+        try:
+            is_instance = isinstance(config_manager, ConfigManager)
+        except TypeError:
+            # This can happen in tests if ConfigManager itself is mocked to an instance.
+            is_instance = False
+
+        if not is_instance:
+            # 在测试环境中，如果不是ConfigManager实例，则检查它是否是模拟对象或至少有get_config方法
+            if is_test_env and hasattr(config_manager, "get_config"):
+                logger.warning(
+                    "config_manager is not a ConfigManager instance, but proceeding due to test environment and duck typing."
+                )
+            else:
+                # Re-raise the TypeError if it's not a test environment or duck typing fails
+                raise TypeError(
+                    "config_manager must be an instance of ConfigManager or a valid mock in test environment."
+                )
 
         self.cm = config_manager
         self.data_cache = data_cache
         self.data_loader = None  # 将由DataLoader在创建后注入
 
-    def set_data_loader(self, data_loader: 'DataLoader'):
+    def set_data_loader(self, data_loader: "DataLoader"):
         """
         注入 DataLoader 实例
         :param data_loader: DataLoader实例
@@ -62,7 +77,7 @@ class StockPoolManager:
         if self.data_cache:
             self.cache = self.data_cache
         else:
-            self.cache = DataCache(config=self.cm.get_config())
+            self.cache = DataCache.get_instance(config=self.cm.get_config())
         self.stock_pool = pd.DataFrame()
         self.last_update_date = None
 
@@ -71,13 +86,13 @@ class StockPoolManager:
         获取所有A股股票基本信息
         :return: 股票基本信息DataFrame
         """
-        if not self.data_loader or not self.data_loader.ts_pro:
-            logger.error("DataLoader或Tushare未初始化，无法获取股票基本信息")
+        if not self.data_loader or not self.data_loader._tushare_loader:
+            logger.error("DataLoader或Tushare Loader未初始化，无法获取股票基本信息")
             return pd.DataFrame()
 
         try:
             # 尝试从Tushare获取所有股票基本信息
-            if self.data_loader.ts_pro:
+            if self.data_loader._tushare_loader:
                 logger.info("获取所有A股股票基本信息")
                 # 调用Tushare API获取所有股票
                 stock_basic = self.data_loader._tushare_loader.load_stock_basic(
@@ -116,7 +131,7 @@ class StockPoolManager:
                 # `is_st` 列缺失，但 `name` 列存在，则基于名称推断
                 original_count = len(stocks)
                 # 名称中包含 "ST" 或 "*ST" 的视为ST股，进行排除
-                st_mask = stocks["name"].str.contains(r'\*?ST', case=False, na=False)
+                st_mask = stocks["name"].str.contains(r"\*?ST", case=False, na=False)
                 filtered_stocks = stocks[~st_mask].copy()
                 inferred_st_count = original_count - len(filtered_stocks)
                 if inferred_st_count > 0:
@@ -179,11 +194,11 @@ class StockPoolManager:
         logger.info(f"排除流通市值低于{self.config['float_cap_threshold']}亿的股票")
         try:
             # 获取市值数据
-            if self.data_loader.ts_pro:
+            if self.data_loader._tushare_loader:
                 # 遵守API调用频率限制
                 self.data_loader._wait_for_tushare_rate_limit()
                 # 调用Tushare API获取市值数据
-                market_cap_data = self.data_loader.ts_pro.daily_basic(
+                market_cap_data = self.data_loader._tushare_loader.pro.daily_basic(
                     ts_code=",".join(filtered_stocks["ts_code"].tolist()), fields="ts_code,circ_mv"
                 )
                 # 转换市值为亿元
@@ -212,7 +227,7 @@ class StockPoolManager:
                     # 遵守API调用频率限制
                     self.data_loader._wait_for_tushare_rate_limit()
                     # 获取最近60天的交易数据
-                    daily_data = self.data_loader.ts_pro.daily(
+                    daily_data = self.data_loader._tushare_loader.pro.daily(
                         ts_code=ts_code, start_date=sixty_days_ago, end_date=today
                     )
 
@@ -234,7 +249,7 @@ class StockPoolManager:
         logger.info(f"排除股价低于{self.config['price_threshold']}元的股票")
         try:
             # 获取最新股价
-            if self.data_loader.ts_pro:
+            if self.data_loader._tushare_loader:
                 low_price_stocks = set()
 
                 for _, row in filtered_stocks.iterrows():
@@ -243,7 +258,9 @@ class StockPoolManager:
                         # 遵守API调用频率限制
                         self.data_loader._wait_for_tushare_rate_limit()
                         # 获取最新价
-                        quote_data = self.data_loader.ts_pro.daily(ts_code=ts_code, start_date=today, end_date=today)
+                        quote_data = self.data_loader._tushare_loader.pro.daily(
+                            ts_code=ts_code, start_date=today, end_date=today
+                        )
 
                         if not quote_data.empty and "close" in quote_data.columns:
                             latest_price = quote_data.iloc[0]["close"]
@@ -368,7 +385,7 @@ class StockPoolManager:
 # 示例用法
 if __name__ == "__main__":
     from config.config_manager import ConfigManager
-    from data.data_loader import DataLoader
+    from data.loader.data_loader import DataLoader
 
     # 初始化配置管理器
     cm = ConfigManager()

@@ -9,8 +9,7 @@ import pandas as pd
 
 from nltk.sentiment.vader import SentimentIntensityAnalyzer
 
-from data.data_cache import DataCache
-from utils.log_config import get_logger
+from core.logging.log_config import get_logger
 
 # 下载必要的NLTK数据
 nltk.download("vader_lexicon", quiet=True)
@@ -347,7 +346,7 @@ class NewsPolicyAnalyzer:
 
         # 缓存未命中，从TUSHARE获取
         # 初始化TUSHARE接口
-        from data.data_loader import DataLoader
+        from data.loader.data_loader import DataLoader
 
         data_loader = DataLoader()
         ts_pro = data_loader.ts_pro

@@ -1,8 +1,8 @@
 from typing import Any, Dict
 
 from core.exceptions import TraderInitializationError
+from core.logging.log_config import get_logger
 from strategies.base_trader import BaseTrader, TraderStatus
-from utils.log_config import get_logger
 
 logger = get_logger(__name__)
 
@@ -39,7 +39,9 @@ class RLStrategyAdapter(BaseTrader):
             else:
                 # 如果环境或模型未能创建/加载，则记录警告但仍允许继续
                 # 这对于测试环境很重要，因为可能使用mock对象
-                self.logger.warning(f"RLStrategyAdapter '{self.name}' initialized with limited functionality (env={self.rl_env is not None}, model={self.model is not None}).")
+                self.logger.warning(
+                    f"RLStrategyAdapter '{self.name}' initialized with limited functionality (env={self.rl_env is not None}, model={self.model is not None})."
+                )
                 # 只有当rl_env不为None时才调用reset()
                 if self.rl_env is not None:
                     self.obs, _ = self.rl_env.reset()
@@ -70,14 +72,14 @@ class RLStrategyAdapter(BaseTrader):
 
         # 从传入的 market_data 中动态提取最新的观测值
         # RL 策略通常需要一个全局的 obs，而不是按标的拆分的
-        obs = data.get('obs')
+        obs = data.get("obs")
 
         if obs is None:
             # 如果顶级没有 'obs'，则尝试从与此策略关联的第一个标的中寻找
             if self.symbols:
                 asset_data = data.get(self.symbols[0])
                 if isinstance(asset_data, dict):
-                    obs = asset_data.get('obs')
+                    obs = asset_data.get("obs")
 
         if obs is None:
             self.logger.warning(f"策略 '{self.name}' 无法在数据中找到 'obs'。")
@@ -97,14 +99,14 @@ class RLStrategyAdapter(BaseTrader):
                         "action": "buy",
                         "target_position": 1.0,
                         "confidence": 0.8,
-                        "reason": "RL model prediction: buy"
+                        "reason": "RL model prediction: buy",
                     }
                 elif action == 2:  # Sell
                     signals[symbol] = {
                         "action": "sell",
                         "target_position": -1.0,  # 负值表示卖空
                         "confidence": 0.8,
-                        "reason": "RL model prediction: sell"
+                        "reason": "RL model prediction: sell",
                     }
                 else:  # Hold or other actions
                     # 不为 hold动作生成信号，让策略管理器跳过
@@ -119,10 +121,7 @@ class RLStrategyAdapter(BaseTrader):
             else:
                 main_action = "hold"
 
-            return {
-                "action": main_action,
-                "signals": signals
-            }
+            return {"action": main_action, "signals": signals}
         else:
             return self.generate_empty_decision()
 

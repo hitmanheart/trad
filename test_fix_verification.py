@@ -12,7 +12,8 @@ import traceback
 from unittest.mock import MagicMock
 
 # 设置路径
-sys.path.insert(0, '/app')
+sys.path.insert(0, "/app")
+
 
 def test_config_manager_type_check_fix():
     """测试ConfigManager类型检查修复"""
@@ -23,13 +24,8 @@ def test_config_manager_type_check_fix():
 
         # 创建一个Mock ConfigManager
         mock_config_manager = MagicMock()
-        mock_config_manager._mock_name = 'MockConfigManager'
-        mock_config_manager.get_config.return_value = {
-            "stock_pool": {
-                "st_threshold": True,
-                "update_frequency": 30
-            }
-        }
+        mock_config_manager._mock_name = "MockConfigManager"
+        mock_config_manager.get_config.return_value = {"stock_pool": {"st_threshold": True, "update_frequency": 30}}
 
         # 尝试使用Mock ConfigManager创建StockPoolManager
         # 这在修复前会抛出TypeError
@@ -49,6 +45,7 @@ def test_config_manager_type_check_fix():
         print(f"✅ 其他异常（非ConfigManager类型检查问题）: {e}")
         return True
 
+
 def test_autogen_id_field_fix():
     """测试autogen 'id'字段修复"""
     print("\n🔍 测试autogen 'id'字段修复...")
@@ -58,30 +55,21 @@ def test_autogen_id_field_fix():
 
         # 创建搜索空间
         search_space = {
-            'indicators': {
-                'SMA': {'window': [10, 20, 50]},
-                'RSI': {'period': [14, 21]}
-            },
-            'symbols': ['AAPL', 'GOOG'],
-            'buy_conditions': [
-                ('SMA', 'cross_above', 'close'),
-                ('RSI', 'less_than', 30)
-            ],
-            'sell_conditions': [
-                ('SMA', 'cross_below', 'close'),
-                ('RSI', 'greater_than', 70)
-            ]
+            "indicators": {"SMA": {"window": [10, 20, 50]}, "RSI": {"period": [14, 21]}},
+            "symbols": ["AAPL", "GOOG"],
+            "buy_conditions": [("SMA", "cross_above", "close"), ("RSI", "less_than", 30)],
+            "sell_conditions": [("SMA", "cross_below", "close"), ("RSI", "greater_than", 70)],
         }
 
         generator = StrategyGenerator(search_space)
         strategy_config = generator.generate("test_strategy_123")
 
         # 检查是否有'id'字段
-        if 'id' not in strategy_config:
+        if "id" not in strategy_config:
             print("❌ 策略配置中缺少'id'字段")
             return False
 
-        if strategy_config['id'] != "test_strategy_123":
+        if strategy_config["id"] != "test_strategy_123":
             print(f"❌ 'id'字段值不正确: {strategy_config['id']} != test_strategy_123")
             return False
 
@@ -99,6 +87,7 @@ def test_autogen_id_field_fix():
         traceback.print_exc()
         return False
 
+
 def test_opportunistic_trader_init_fix():
     """测试OpportunisticTrader初始化修复"""
     print("\n🔍 测试OpportunisticTrader初始化修复...")
@@ -109,28 +98,21 @@ def test_opportunistic_trader_init_fix():
         from strategies.trader_opportunistic import OpportunisticTrader
 
         # 模拟配置
-        test_config = {
-            "window_size": 30,
-            "transaction_cost": 0.001
-        }
+        test_config = {"window_size": 30, "transaction_cost": 0.001}
 
         # 使用patch来避免数据加载
-        with patch('strategies.trader_opportunistic.DataLoader'), \
-             patch('strategies.trader_opportunistic.DataProcessor'), \
-             patch('strategies.trader_opportunistic.DataCleaner'), \
-             patch('strategies.trader_opportunistic.ConfigManager.get_instance') as mock_cm:
-
+        with patch("strategies.trader_opportunistic.DataLoader"), patch(
+            "strategies.trader_opportunistic.DataProcessor"
+        ), patch("strategies.trader_opportunistic.DataCleaner"), patch(
+            "strategies.trader_opportunistic.ConfigManager.get_instance"
+        ) as mock_cm:
             # 配置mock配置管理器
             mock_cm_instance = MagicMock()
             mock_cm.return_value = mock_cm_instance
 
             # 创建OpportunisticTrader实例
             trader = OpportunisticTrader(
-                ticker="600519",
-                market_index="000001",
-                sector_index="399106",
-                use_ensemble=False,
-                config=test_config
+                ticker="600519", market_index="000001", sector_index="399106", use_ensemble=False, config=test_config
             )
 
             print("✅ OpportunisticTrader初始化成功")
@@ -149,6 +131,7 @@ def test_opportunistic_trader_init_fix():
         print(f"✅ 其他异常（非ConfigManager问题）: {e}")
         return True
 
+
 def test_data_processor_mock_compatibility():
     """测试DataProcessor对Mock对象的兼容性"""
     print("\n🔍 测试DataProcessor Mock兼容性...")
@@ -164,7 +147,7 @@ def test_data_processor_mock_compatibility():
                 "policies": {"strict": {}},
                 "duplicate_check": {"enabled": False},
                 "alerting": {},
-                "report": {}
+                "report": {},
             }
         }
 
@@ -178,6 +161,7 @@ def test_data_processor_mock_compatibility():
         print(f"❌ DataProcessor Mock兼容性测试失败: {e}")
         traceback.print_exc()
         return False
+
 
 def main():
     """运行所有测试"""
@@ -201,7 +185,7 @@ def main():
             results.append((test_name, False))
 
     # 汇总结果
-    print("\n" + "="*50)
+    print("\n" + "=" * 50)
     print("🎯 测试结果汇总:")
     all_passed = True
     for test_name, result in results:
@@ -210,13 +194,14 @@ def main():
         if not result:
             all_passed = False
 
-    print("\n" + "="*50)
+    print("\n" + "=" * 50)
     if all_passed:
         print("🎉 所有修复验证通过！")
         return 0
     else:
         print("💥 部分修复验证失败！")
         return 1
+
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -18,6 +18,7 @@ class EventType(Enum):
     - ORDER: 订单事件，包含订单信息
     - FILL: 成交事件，包含订单执行结果
     """
+
     MARKET = "MARKET"
     SIGNAL = "SIGNAL"
     ORDER = "ORDER"

@@ -2,30 +2,21 @@
 """
 验证修复效果的简化脚本
 """
+
 import subprocess
 
 
 def run_single_test(test_path):
     """运行单个测试并返回结果"""
     try:
-        result = subprocess.run([
-            "python", "-m", "pytest", test_path, "-xvs", "--tb=short"
-        ], capture_output=True, text=True, timeout=120)
+        result = subprocess.run(
+            ["python", "-m", "pytest", test_path, "-xvs", "--tb=short"], capture_output=True, text=True, timeout=120
+        )
 
-        return {
-            "path": test_path,
-            "returncode": result.returncode,
-            "stdout": result.stdout,
-            "stderr": result.stderr
-        }
+        return {"path": test_path, "returncode": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
     except Exception as e:
-        return {
-            "path": test_path,
-            "returncode": -1,
-            "error": str(e),
-            "stdout": "",
-            "stderr": ""
-        }
+        return {"path": test_path, "returncode": -1, "error": str(e), "stdout": "", "stderr": ""}
+
 
 def main():
     # 重点测试这些之前失败的测试用例
@@ -33,7 +24,7 @@ def main():
         "tests/integration/test_optimization_integration.py::TestOptimizationIntegration::test_gating_feedback_adjusts_rules_when_warn_is_high",
         "tests/services/test_strategy_generation_service.py::TestStrategyGenerationService::test_run_generation_cycle_success",
         "tests/services/test_strategy_generation_service.py::TestStrategyGenerationService::test_process_best_strategy_incomplete_report",
-        "tests/test_strategy_manager.py::TestStrategyManager::test_strategy_loading_and_decision_fusion"
+        "tests/test_strategy_manager.py::TestStrategyManager::test_strategy_loading_and_decision_fusion",
     ]
 
     results = []
@@ -80,22 +71,23 @@ def main():
             f.write(f"结果: {'PASSED' if result['returncode'] == 0 else 'FAILED'}\n")
             f.write(f"返回码: {result['returncode']}\n")
 
-            if result.get('error'):
+            if result.get("error"):
                 f.write(f"错误: {result['error']}\n")
 
-            if result['stdout']:
+            if result["stdout"]:
                 f.write("\nSTDOUT:\n")
-                f.write(result['stdout'])
+                f.write(result["stdout"])
                 f.write("\n")
 
-            if result['stderr']:
+            if result["stderr"]:
                 f.write("\nSTDERR:\n")
-                f.write(result['stderr'])
+                f.write(result["stderr"])
                 f.write("\n")
 
             f.write("-" * 40 + "\n\n")
 
     print("\n详细结果已保存到 validation_results.txt")
+
 
 if __name__ == "__main__":
     main()

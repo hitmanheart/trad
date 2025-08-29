@@ -16,8 +16,8 @@ project_root = os.path.abspath(os.path.dirname(__file__))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
-from utils.log_config import get_logger  # noqa: E402
-from utils.random_utils import set_global_seed
+from core.logging.log_config import get_logger  # noqa: E402
+from core.utils.random_utils import set_global_seed
 
 logger = get_logger("App")
 
@@ -28,18 +28,47 @@ def start_web_interface():
 
     # 启动后台服务
     try:
-        import json
+        from config.config_manager import get_config
         from services.canary_analysis_service import CanaryAnalysisService
-        from utils.config_loader import load_config
 
         logger.info("正在初始化后台服务...")
         # 加载主配置
-        config = load_config() # 使用统一的配置加载函数
+        config = get_config()  # 使用统一的配置加载函数
 
         # 启动灰度分析服务
         canary_service = CanaryAnalysisService(config)
         canary_service.start()
         logger.info("灰度分析服务已在后台启动。")
+
+        # 启动增量更新服务
+        from config.config_manager import ConfigManager
+        from core.system_status import SystemStatus
+        from data.data_cache import DataCache
+        from data.loader.data_source_manager import DataSourceManager
+
+        config_manager = ConfigManager()
+        config = config_manager.get_config()
+
+        # 使用配置初始化所有依赖项
+        data_source_manager = DataSourceManager(config_manager=config_manager)
+        data_cache = DataCache(config=config)
+        system_status = SystemStatus()
+
+        incremental_update_service = IncrementalUpdateService(
+            config_manager=config_manager,
+            data_source_manager=data_source_manager,
+            data_cache=data_cache,
+            system_status=system_status,
+        )
+        incremental_update_service.schedule_incremental_updates()
+        logger.info("增量更新服务已在后台启动。")
+
+        # 根据指示，初始化并注入TaskManager
+        from core.system_status import SystemStatus, TaskManager
+
+        system_status = SystemStatus()  # 确保 system_status 可用
+        task_manager = TaskManager(system_status=system_status, incremental_update_service=incremental_update_service)
+        logger.info("任务管理器已初始化并注入了增量更新服务。")
 
     except Exception as e:
         logger.error(f"启动后台服务失败: {e}")
@@ -108,37 +137,33 @@ def start_strategy_generation(args):
     logger.info("启动策略自动生成流程...")
 
     try:
-        from services.strategy_generation_service import StrategyGenerationService
         from config.config_manager import ConfigManager
-        from strategies.strategy_manager import StrategyManager
         from data.data_cache import DataCache
+        from services.strategy_generation_service import StrategyGenerationService
+        from strategies.strategy_manager import StrategyManager
 
         # 1. 初始化核心组件
         cm = ConfigManager.get_instance()
         config = cm.get_config()
-        data_cache = DataCache(config=config)
+        data_cache = DataCache.get_instance(config=config)
         strategy_manager = StrategyManager(
-            strategy_dir=config.get('strategy_dir', 'strategies'),
+            strategy_dir=config.get("strategy_dir", "strategies"),
             config=config,
             data_cache=data_cache,
-            load_strategies=True
+            load_strategies=True,
         )
 
         # 2. 实例化并运行服务
-        generation_service = StrategyGenerationService(
-            config_manager=cm, 
-            strategy_manager=strategy_manager
-        )
+        generation_service = StrategyGenerationService(config_manager=cm, strategy_manager=strategy_manager)
         generation_service.run_generation_cycle(
-            generations=args.generations,
-            population_size=args.population_size,
-            top_k=args.top_k
+            generations=args.generations, population_size=args.population_size, top_k=args.top_k
         )
         logger.info("策略生成流程执行完毕。")
         return 0
     except Exception as e:
         logger.error(f"策略生成流程失败: {e}", exc_info=True)
         return 1
+
 
 def main():
     """主入口函数"""
@@ -166,7 +191,6 @@ def main():
     mode_group.add_argument("--web", action="store_true", help="启动Web界面（默认模式）")
     mode_group.add_argument("--cli", action="store_true", help="启动CLI命令行模式")
     mode_group.add_argument("--generate-strategy", action="store_true", help="启动策略自动生成流程")
-
 
     # CLI模式专用参数
     cli_group = parser.add_argument_group("CLI模式参数")
@@ -196,7 +220,6 @@ def main():
     gen_group.add_argument("--generations", type=int, default=5, help="生成策略的代数")
     gen_group.add_argument("--population-size", type=int, default=20, help="每代生成的策略数量")
     gen_group.add_argument("--top-k", type=int, default=3, help="每代选出的最优策略数量")
-
 
     args = parser.parse_args()
 

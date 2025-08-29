@@ -15,23 +15,17 @@ def test_strategy_generation_fix():
 
     # 设置mock配置管理器
     mock_config_manager = MagicMock(spec=ConfigManager)
-    mock_config = {
-        'strategies': {
-            'test_strategy.json': {
-                'class': 'test_strategy'
-            }
-        }
-    }
+    mock_config = {"strategies": {"test_strategy.json": {"class": "test_strategy"}}}
     mock_config_manager.get_config.return_value = mock_config
     print(f"Mock配置: {mock_config}")
 
-    with patch('services.strategy_generation_service.BacktestEngine'), \
-         patch('services.strategy_generation_service.SSOTEvaluator'), \
-         patch('services.strategy_generation_service.HyperparameterOptimizer'), \
-         patch('services.strategy_generation_service.EvolutionaryOptimizer'), \
-         patch('services.strategy_generation_service.StrategyManager') as mock_sm, \
-         patch('services.strategy_generation_service.AIEvolutionaryFramework') as mock_ai:
-
+    with patch("services.strategy_generation_service.BacktestEngine"), patch(
+        "services.strategy_generation_service.SSOTEvaluator"
+    ), patch("services.strategy_generation_service.HyperparameterOptimizer"), patch(
+        "services.strategy_generation_service.EvolutionaryOptimizer"
+    ), patch("services.strategy_generation_service.StrategyManager") as mock_sm, patch(
+        "services.strategy_generation_service.AIEvolutionaryFramework"
+    ) as mock_ai:
         try:
             service = StrategyGenerationService(config_manager=mock_config_manager)
             mock_sm_instance = mock_sm.return_value
@@ -39,17 +33,17 @@ def test_strategy_generation_fix():
 
             # 模拟报告
             mock_report = {
-                'best_individual': {
-                    'id': 'test_strategy_variant_1',
-                    'params': {'param1': 10, 'param2': 20},
-                    'performance': {'sharpe': 1.5, 'return': 0.1}
+                "best_individual": {
+                    "id": "test_strategy_variant_1",
+                    "params": {"param1": 10, "param2": 20},
+                    "performance": {"sharpe": 1.5, "return": 0.1},
                 }
             }
             print(f"模拟报告: {mock_report}")
 
             # 直接调用_process_best_strategy测试
             print("调用_process_best_strategy...")
-            service._process_best_strategy(mock_report, 'test_strategy.json')
+            service._process_best_strategy(mock_report, "test_strategy.json")
 
             # 检查调用
             if mock_sm_instance.add_challenger.called:
@@ -61,8 +55,8 @@ def test_strategy_generation_fix():
                 print(f"  性能指标: {call_args.get('performance_metrics')}")
 
                 # 验证策略ID是否正确（应该是test_strategy_challenger_X而不是test_strategy.json_challenger_X）
-                strategy_id = call_args.get('strategy_id')
-                if strategy_id and 'test_strategy_challenger_' in strategy_id and '.json' not in strategy_id:
+                strategy_id = call_args.get("strategy_id")
+                if strategy_id and "test_strategy_challenger_" in strategy_id and ".json" not in strategy_id:
                     print("✅ 策略ID生成正确，已移除.json后缀")
                     return True
                 else:
@@ -75,6 +69,7 @@ def test_strategy_generation_fix():
         except Exception as e:
             print(f"❌ 测试过程中出错: {e}")
             return False
+
 
 if __name__ == "__main__":
     success = test_strategy_generation_fix()

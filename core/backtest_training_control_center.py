@@ -3,19 +3,24 @@ import threading
 
 from datetime import datetime
 
-import pandas as pd
-
-from backtest.configs.config_loader import BacktestConfigLoader
+from backtest.configs.backtest_config_loader import BacktestConfigLoader
 from backtest.engine.backtest_engine import BacktestEngine
 from backtest.results.result_analyzer import BacktestResultAnalyzer
+from core.evaluation.ssot_evaluator import RewardMechanism, SSOTEvaluator
+from core.logging.log_config import get_logger
+from core.signal_to_order import SignalConverter
 from core.system_status import SystemStatus
+from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+from strategies.ai_traders.trader_stable import ConservativeTrader
+from strategies.ai_traders.trader_trend import TrendTrader
 from strategies.double_layer_arbitration import DoubleLayerArbitrator
-from strategies.trader_opportunistic import OpportunisticTrader
-from strategies.trader_stable import ConservativeTrader
-from strategies.trader_trend import TrendTrader
+from strategies.market_env_judge import MarketEnvJudge
+from strategies.planner import Planner
+from strategies.rebalance_policy import RebalancePolicy
+from strategies.risk.risk_manager import RiskManager
+from strategies.strategy_evaluator_selector import StrategySelector
 from strategies.training_manager import TrainingManager
 from tasks.task_manager import TaskManager
-from utils.log_config import get_logger
 
 
 class BacktestTrainingControlCenter:
@@ -391,7 +396,25 @@ class BacktestTrainingControlCenter:
         # 示例代码，实际需要根据项目中的策略类进行修改
         try:
             if strategy_name == "DoubleLayerArbitration":
-                return DoubleLayerArbitration()
+                # 1. 创建依赖实例
+                ssot_evaluator = SSOTEvaluator(reward_mechanism=RewardMechanism())
+                market_judge = MarketEnvJudge()
+                # TODO: data_provider 依赖缺失，暂时用 None
+                strategy_selector = StrategySelector(ssot_evaluator, market_judge, None)
+                risk_manager = RiskManager()
+                rebalance_policy = RebalancePolicy()
+                signal_converter = SignalConverter()
+                planner = Planner(
+                    rebalance_policy=rebalance_policy, risk_manager=risk_manager, signal_converter=signal_converter
+                )
+
+                # 2. 初始化仲裁器
+                return DoubleLayerArbitrator(
+                    strategy_selector=strategy_selector,
+                    risk_manager=risk_manager,
+                    rebalance_policy=rebalance_policy,
+                    planner=planner,
+                )
             elif strategy_name == "ConservativeTrader":
                 # ConservativeTrader 需要一个配置字典
                 # 我们从 backtest_engine 获取配置

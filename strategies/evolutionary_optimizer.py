@@ -1,16 +1,14 @@
 import json
 import random
-import time
-from datetime import datetime
 
 from copy import deepcopy
+from datetime import datetime
 from typing import Callable, Dict, List, Optional
 
 import numpy as np
-import pandas as pd
 
-from utils.log_config import get_logger
 from core.governance.version_control import get_git_commit_hash
+from core.logging.log_config import get_logger
 
 # 替换sklearn.metrics.sharpe_ratio的导入
 # 在scikit-learn 1.0+版本中，sharpe_ratio已不是直接导出的函数
@@ -91,8 +89,6 @@ def evaluate_policy(model, env, n_eval_episodes: int = 5):
     mean = float(np.mean(totals)) if totals else 0.0
     std = float(np.std(totals)) if totals else 0.0
     return mean, std
-
-
 
 
 # 统一日志
@@ -311,10 +307,11 @@ class ParameterOptimizer:
         results = []
         if self.n_jobs > 1:
             from concurrent.futures import ThreadPoolExecutor, as_completed
+
             with ThreadPoolExecutor(max_workers=self.n_jobs) as executor:
                 # 提交所有评估任务
                 future_to_individual = {executor.submit(evaluate_func, ind): ind for ind in population}
-                
+
                 # 创建一个映射，以便按原始顺序返回结果
                 individual_to_fitness = {}
 
@@ -325,11 +322,11 @@ class ParameterOptimizer:
                         individual_to_fitness[str(individual)] = fitness
                     except Exception as e:
                         logger.error(f"Error evaluating individual {individual}: {e}", exc_info=True)
-                        individual_to_fitness[str(individual)] = -float('inf')
-                
+                        individual_to_fitness[str(individual)] = -float("inf")
+
                 # 按原始种群顺序组装结果
                 for ind in population:
-                    results.append(individual_to_fitness.get(str(ind), -float('inf')))
+                    results.append(individual_to_fitness.get(str(ind), -float("inf")))
         else:
             # 单线程执行
             for individual in population:
@@ -337,7 +334,7 @@ class ParameterOptimizer:
                     results.append(evaluate_func(individual))
                 except Exception as e:
                     logger.error(f"Error evaluating individual {individual}: {e}", exc_info=True)
-                    results.append(-float('inf'))
+                    results.append(-float("inf"))
         return results
 
     def _evaluate_individual(self, params: Dict) -> float:
@@ -500,175 +497,3 @@ class ParameterOptimizer:
             logger.info(f"Best parameters saved to {file_path}")
         except Exception as e:
             logger.error(f"Error saving best parameters to {file_path}: {e}")
-
-
-class AIEvolutionaryFramework:
-    """
-    AI进化框架，支持策略的持续学习和进化
-    """
-
-    def __init__(self, strategy_classes: Dict, data_provider, backtest_engine):
-        self.strategy_classes = strategy_classes  # 策略类字典
-        self.data_provider = data_provider  # 数据提供器
-        self.backtest_engine = backtest_engine  # 回测引擎
-        self.strategies = {name: cls() for name, cls in strategy_classes.items()}
-        self.reward_mechanism = RewardMechanism()
-        self.optimizers = {}
-
-        # 初始化默认奖励函数
-        self._initialize_default_rewards()
-
-    def _initialize_default_rewards(self):
-        """
-        初始化默认奖励函数
-        """
-
-        # 1. 收益率奖励 - 考虑风险调整
-        def risk_adjusted_return_reward(portfolio_value, initial_balance, max_drawdown):
-            return ((portfolio_value - initial_balance) / initial_balance) / (max_drawdown + 0.01)  # 避免除零
-
-        # 2. 夏普比率奖励 - 考虑波动率和收益稳定性
-        def sharpe_ratio_reward(returns, risk_free_rate=0.02):
-            if len(returns) < 2:
-                return 0
-            return sharpe_ratio(returns, risk_free_rate=risk_free_rate)
-
-        # 3. 最大回撤惩罚 - 非线性惩罚
-        def max_drawdown_penalty(drawdown):
-            return -(drawdown**2)  # 回撤越大，惩罚越严重
-
-        # 4. 胜率奖励
-        def win_rate_reward(wins, total_trades):
-            if total_trades == 0:
-                return 0
-            return wins / total_trades
-
-        # 5. 盈亏比奖励
-        def profit_loss_ratio_reward(total_profit, total_loss):
-            if total_loss == 0:
-                return 1.0 if total_profit > 0 else 0
-            return total_profit / abs(total_loss)
-
-        # 添加奖励函数
-        self.reward_mechanism.add_reward_function(risk_adjusted_return_reward, weight=0.3)
-        self.reward_mechanism.add_reward_function(sharpe_ratio_reward, weight=0.25)
-        self.reward_mechanism.add_reward_function(max_drawdown_penalty, weight=0.2)
-        self.reward_mechanism.add_reward_function(win_rate_reward, weight=0.15)
-        self.reward_mechanism.add_reward_function(profit_loss_ratio_reward, weight=0.1)
-
-    def initialize_optimizer(self, strategy_name: str, param_space: Dict):
-        """
-        初始化特定策略的优化器
-        """
-        if strategy_name not in self.strategies:
-            raise ValueError(f"Strategy {strategy_name} not found")
-
-        # 创建环境和策略创建函数
-        def env_creator():
-            data = self.data_provider.get_latest_data()
-            return self.strategies[strategy_name].create_environment(data)
-
-        def strategy_creator(params):
-            strategy = deepcopy(self.strategies[strategy_name])
-            strategy.update_parameters(params)
-            return strategy
-
-        # 创建优化器
-        self.optimizers[strategy_name] = ParameterOptimizer(env_creator, strategy_creator, param_space)
-
-    def evolve_strategy(self, strategy_name: str, generations: int = 50, population_size: int = 20):
-        """
-        进化特定策略
-        """
-        if strategy_name not in self.optimizers:
-            raise ValueError(f"Optimizer for strategy {strategy_name} not initialized")
-
-        logger.info(f"Starting evolution for strategy {strategy_name}")
-        start_time = time.time()
-
-        # 运行优化
-        best_params = self.optimizers[strategy_name].genetic_algorithm(generations, population_size)
-
-        # 更新策略参数
-        self.strategies[strategy_name].update_parameters(best_params)
-
-        # 保存优化后的最佳参数
-        param_file = f"{strategy_name}_best_params.json"
-        self.optimizers[strategy_name]._save_best_params(param_file)
-
-        end_time = time.time()
-        logger.info(f"Evolution completed for {strategy_name} in {end_time - start_time:.2f} seconds")
-        logger.info(f"Best parameters: {best_params}")
-
-        return best_params
-
-    def evaluate_system(self) -> Dict:
-        """
-        评估整个交易系统的性能
-        """
-        results = {}
-        for name, strategy in self.strategies.items():
-            data = self.data_provider.get_test_data()
-            env = strategy.create_environment(data)
-            mean_reward, std_reward = evaluate_policy(strategy.model, env, n_eval_episodes=10)
-            results[name] = {"mean_reward": mean_reward, "std_reward": std_reward}
-            logger.info(f"Strategy {name}: Mean reward {mean_reward:.2f} +/- {std_reward:.2f}")
-        return results
-
-    def add_custom_reward(self, func: Callable, weight: float = 1.0):
-        """
-        添加自定义奖励函数
-        """
-        self.reward_mechanism.add_reward_function(func, weight)
-        logger.info("Added custom reward function")
-
-
-# 示例用法
-if __name__ == "__main__":
-    # 假设我们有以下组件
-    class DummyStrategy:
-        def __init__(self):
-            self.params = {}
-            self.model = None
-
-        def create_environment(self, data):
-            # 这里应该返回实际的环境
-            return None
-
-        def update_parameters(self, params):
-            self.params = params
-
-        def save_model(self, path):
-            # 保存模型的逻辑
-            pass
-
-    class DummyDataProvider:
-        def get_latest_data(self):
-            # 返回最新数据
-            return pd.DataFrame()
-
-        def get_test_data(self):
-            # 返回测试数据
-            return pd.DataFrame()
-
-    # 初始化框架
-    strategy_classes = {"stable": DummyStrategy, "trend": DummyStrategy}
-    data_provider = DummyDataProvider()
-    backtest_engine = None  # 实际应用中应该传入回测引擎
-
-    framework = AIEvolutionaryFramework(strategy_classes, data_provider, backtest_engine)
-
-    # 初始化优化器
-    stable_param_space = {
-        "max_drawdown": (0.05, 0.2),
-        "max_position": (0.1, 0.3),
-        "stop_loss": (0.03, 0.1),
-        "take_profit": (0.05, 0.2),
-    }
-    framework.initialize_optimizer("stable", stable_param_space)
-
-    # 进化策略
-    framework.evolve_strategy("stable", generations=30, population_size=15)
-
-    # 评估系统
-    framework.evaluate_system()

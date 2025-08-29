@@ -2,7 +2,7 @@ import os
 import sys
 
 # 将项目根目录添加到 sys.path
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
 import json
 import shutil
@@ -66,10 +66,10 @@ class TestOptimizationIntegration(unittest.TestCase):
             "stage": "rebalance_signals",
             "event": "after_rebalance",
             "data": {
-                "scaling_factor": 1.5, # > 1, 表示 "over_reacting"
+                "scaling_factor": 1.5,  # > 1, 表示 "over_reacting"
                 "portfolio_value_before": 100000,
-                "portfolio_value_after": 100500
-            }
+                "portfolio_value_after": 100500,
+            },
         }
         with open(log_file_path, "w") as f:
             f.write(json.dumps(log_content) + "\n")
@@ -88,18 +88,13 @@ class TestOptimizationIntegration(unittest.TestCase):
     def _setup_default_gating_rules(self):
         """创建默认的门控规则文件"""
         gating_rules_content = [
-            {
-                "id": "GATE_GROSS_EXPOSURE_LIMIT",
-                "value": 1.0,
-                "description": "总风险敞口上限",
-                "adjustable": True
-            },
+            {"id": "GATE_GROSS_EXPOSURE_LIMIT", "value": 1.0, "description": "总风险敞口上限", "adjustable": True},
             {
                 "id": "GATE_WARN_FREQUENCY_THRESHOLD",
                 "value": 0.3,
                 "description": "警告频率阈值，超过此值将触发调整",
-                "adjustable": False
-            }
+                "adjustable": False,
+            },
         ]
         with open(self.gating_rules_path, "w") as f:
             json.dump(gating_rules_content, f, indent=4)
@@ -118,9 +113,23 @@ class TestOptimizationIntegration(unittest.TestCase):
 
         logs = []
         for i in range(warn_count):
-            logs.append({"trace_id": f"trace_gating_{i}", "stage": "gate_decision", "event": "decision", "data": {"decision": "WARN"}})
+            logs.append(
+                {
+                    "trace_id": f"trace_gating_{i}",
+                    "stage": "gate_decision",
+                    "event": "decision",
+                    "data": {"decision": "WARN"},
+                }
+            )
         for i in range(pass_count):
-            logs.append({"trace_id": f"trace_gating_warn_{i}", "stage": "gate_decision", "event": "decision", "data": {"decision": "PASS"}})
+            logs.append(
+                {
+                    "trace_id": f"trace_gating_warn_{i}",
+                    "stage": "gate_decision",
+                    "event": "decision",
+                    "data": {"decision": "PASS"},
+                }
+            )
 
         with open(log_file_path, "w") as f:
             for log in logs:
@@ -128,22 +137,16 @@ class TestOptimizationIntegration(unittest.TestCase):
 
         # 创建模拟的门控规则文件
         gating_rules_content = [
-            {
-                "id": "GATE_GROSS_EXPOSURE_LIMIT",
-                "value": 1.0,
-                "description": "总风险敞口上限",
-                "adjustable": True
-            },
+            {"id": "GATE_GROSS_EXPOSURE_LIMIT", "value": 1.0, "description": "总风险敞口上限", "adjustable": True},
             {
                 "id": "GATE_WARN_FREQUENCY_THRESHOLD",
                 "value": 0.3,
                 "description": "警告频率阈值，超过此值将触发调整",
-                "adjustable": False
-            }
+                "adjustable": False,
+            },
         ]
         with open(self.gating_rules_path, "w") as f:
             json.dump(gating_rules_content, f, indent=4)
-
 
     def test_rebalance_feedback_adjusts_rules(self):
         # 运行优化循环
@@ -156,7 +159,7 @@ class TestOptimizationIntegration(unittest.TestCase):
         # 根据日志中的 scaling_factor > 1，趋势应为 'over_reacting'
         # 这会导致窗口大小增加 10%
         expected_short_window = 11  # 10 * 1.1
-        expected_long_window = 22   # 20 * 1.1
+        expected_long_window = 22  # 20 * 1.1
 
         actual_adjustments = updated_rules["trend_up_aggressive"]["parameter_adjustments"]
 
@@ -174,7 +177,7 @@ class TestOptimizationIntegration(unittest.TestCase):
         with open(self.gating_rules_path) as f:
             updated_rules_list = json.load(f)
 
-        updated_rules = {rule['id']: rule for rule in updated_rules_list}
+        updated_rules = {rule["id"]: rule for rule in updated_rules_list}
 
         # 检查 GATE_GROSS_EXPOSURE_LIMIT 是否被收紧
         original_value = 1.0
@@ -193,7 +196,7 @@ class TestOptimizationIntegration(unittest.TestCase):
         with open(self.gating_rules_path) as f:
             updated_rules_list = json.load(f)
 
-        updated_rules = {rule['id']: rule for rule in updated_rules_list}
+        updated_rules = {rule["id"]: rule for rule in updated_rules_list}
 
         # 检查 GATE_GROSS_EXPOSURE_LIMIT 是否保持不变
         original_value = 1.0

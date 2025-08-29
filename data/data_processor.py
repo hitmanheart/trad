@@ -1,10 +1,10 @@
-import logging
-from typing import Optional, Any
 from datetime import datetime
+from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
 
+from core.logging.log_config import get_logger
 from data.alerting_manager import AlertingManager
 from data.clean_transform import DataCleaner
 from data.missing_value_handler import MissingValueHandler
@@ -13,7 +13,7 @@ from data.quality_report import DataQualityReport
 
 # DataCache will be imported lazily in __new__
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class DataProcessor:
@@ -27,8 +27,8 @@ class DataProcessor:
             cls._lock = False
         return cls._instance
 
-    def __init__(self, data_cache: Optional[Any] = None, config_manager: Optional['ConfigManager'] = None):
-        if hasattr(self, '_initialized') and self._initialized:
+    def __init__(self, data_cache: Optional[Any] = None, config_manager: Optional["ConfigManager"] = None):
+        if hasattr(self, "_initialized") and self._initialized:
             return
 
         try:
@@ -36,6 +36,7 @@ class DataProcessor:
                 self.cm = config_manager
             else:
                 from config.config_manager import ConfigManager
+
                 self.cm = ConfigManager()
 
             unified_config = self.cm.get_config()
@@ -45,7 +46,8 @@ class DataProcessor:
                 self.cache = data_cache
             else:
                 from data.data_cache import DataCache
-                self.cache = DataCache(config=unified_config)
+
+                self.cache = DataCache.get_instance(config=unified_config)
 
             # 初始化数据质量工具
             dq_config = unified_config.get("data_quality", {})
@@ -221,7 +223,11 @@ class DataProcessor:
                             logger.warning(f"数据类型 {data_type}: {col} 列发现 {extreme_count} 个极值")
 
         # 时间序列完整性检查（仅对时间序列数据）
-        if data_type in ["daily", "15min"] and "trade_date" in df.columns and not df["trade_date"].is_monotonic_increasing:
+        if (
+            data_type in ["daily", "15min"]
+            and "trade_date" in df.columns
+            and not df["trade_date"].is_monotonic_increasing
+        ):
             logger.warning(f"数据类型 {data_type}: 时间序列非单调递增")
 
     def calculate_technical_indicators(self, df, frequency="daily"):
@@ -373,20 +379,25 @@ class DataProcessor:
 
             # 计算资金流比率（需要市值数据）
             if "market_cap" in df.columns:
-                df["flow_ratio"] = df["net_flow"] / df["market_cap"]
+                # 避免除零错误，当market_cap为0时，flow_ratio设为NaN
+                df["flow_ratio"] = np.where(df["market_cap"] != 0, df["net_flow"] / df["market_cap"], np.nan)
             else:
                 logger.warning("缺少市值数据，无法计算flow_ratio")
-                df["flow_ratio"] = 0
+                df["flow_ratio"] = np.nan
 
             # 计算主力资金占比
             if all(col in df.columns for col in ["super_large_net_inflow", "large_net_inflow"]):
+                # 避免除零错误，当net_flow为0时，使用小的epsilon值
                 df["main_inflow_ratio"] = (df["super_large_net_inflow"] + df["large_net_inflow"]) / (
-                    df["net_flow"].abs() + 1e-8
+                    np.where(df["net_flow"] != 0, df["net_flow"], 1e-8).abs()
                 )
 
             # 计算散户资金占比
             if "small_net_inflow" in df.columns:
-                df["retail_inflow_ratio"] = df["small_net_inflow"] / (df["net_flow"].abs() + 1e-8)
+                # 避免除零错误，当net_flow为0时，使用小的epsilon值
+                df["retail_inflow_ratio"] = df["small_net_inflow"] / (
+                    np.where(df["net_flow"] != 0, df["net_flow"], 1e-8).abs()
+                )
 
             return df
         except Exception as e:
@@ -441,13 +452,13 @@ class DataProcessor:
             high_close = np.abs(df["high"] - df["close"].shift())
             low_close = np.abs(df["low"] - df["close"].shift())
 
-            tr_df = pd.DataFrame({'high_low': high_low, 'high_close': high_close, 'low_close': low_close})
+            tr_df = pd.DataFrame({"high_low": high_low, "high_close": high_close, "low_close": low_close})
             tr = tr_df.max(axis=1)
             # 第一个TR值是未定义的，因为它依赖于前一个收盘价
             tr.iloc[0] = np.nan
             # 使用min_periods=window确保只有在完整的TR窗口可用时才计算第一个ATR值
             df["atr"] = tr.rolling(window=window, min_periods=window).mean()
-            
+
             return df
         except Exception as e:
             logger.error(f"计算ATR指标失败: {e}")

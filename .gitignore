@@ -44,3 +44,7 @@ reports/data_quality/
 # IDE / editor
 .vscode/
 .idea/
+
+# Data files
+data/mock_data.csv
+autogen_test_result.txt

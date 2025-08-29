@@ -11,10 +11,17 @@ if project_root not in sys.path:
 
 # 运行特定测试并捕获结果
 try:
-    cmd = ['python', '-m', 'pytest', 'tests/services/test_strategy_generation_service.py::TestStrategyGenerationService::test_run_generation_cycle_success', '-v', '--tb=short']
+    cmd = [
+        "python",
+        "-m",
+        "pytest",
+        "tests/services/test_strategy_generation_service.py::TestStrategyGenerationService::test_run_generation_cycle_success",
+        "-v",
+        "--tb=short",
+    ]
     result = subprocess.run(cmd, capture_output=True, text=True, cwd=project_root)
 
-    with open('test_result.txt', 'w', encoding='utf-8') as f:
+    with open("test_result.txt", "w", encoding="utf-8") as f:
         f.write(f"Return code: {result.returncode}\n")
         f.write("STDOUT:\n")
         f.write(result.stdout)
@@ -32,5 +39,5 @@ try:
 
 except Exception as e:
     print(f"运行测试时出错: {e}")
-    with open('test_result.txt', 'w', encoding='utf-8') as f:
+    with open("test_result.txt", "w", encoding="utf-8") as f:
         f.write(f"测试执行异常: {e}\n")

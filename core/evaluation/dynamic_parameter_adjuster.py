@@ -3,8 +3,8 @@ import json
 from typing import Any, Dict, Optional
 
 from core.evaluation.ssot_evaluator import SSOTEvaluator
+from core.logging.log_config import get_logger
 from strategies.market_env_judge import MarketEnvJudge
-from utils.log_config import get_logger
 
 logger = get_logger(__name__)
 
@@ -217,7 +217,9 @@ class DynamicParameterAdjuster:
                     if new_value != original_value:
                         adjustments[key] = new_value
                         rules_updated = True
-                        logger.info(f"Adjusted rebalance rule '{rule_name}', parameter '{key}': {original_value} -> {new_value}")
+                        logger.info(
+                            f"Adjusted rebalance rule '{rule_name}', parameter '{key}': {original_value} -> {new_value}"
+                        )
         return rules_updated
 
     def _adjust_gating_rules(self, gating_feedback: Dict[str, Any]) -> bool:
@@ -238,13 +240,13 @@ class DynamicParameterAdjuster:
                 new_value = original_value * 0.98  # 每次收紧2%
                 rule["value"] = new_value
                 rules_updated = True
-                logger.info(f"Adjusted gating rule '{rule['id']}': {original_value} -> {new_value} due to high WARN frequency ({warn_frequency:.2f}).")
+                logger.info(
+                    f"Adjusted gating rule '{rule['id']}': {original_value} -> {new_value} due to high WARN frequency ({warn_frequency:.2f})."
+                )
 
         return rules_updated
 
-    def record_adjustment(
-        self, market_state: str, confidence: float, rule_name: str, adjusted_params: Dict[str, Any]
-    ):
+    def record_adjustment(self, market_state: str, confidence: float, rule_name: str, adjusted_params: Dict[str, Any]):
         """
         记录一次参数调整事件。
         """

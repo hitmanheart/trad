@@ -7,14 +7,16 @@ from typing import Any, Dict, Tuple
 
 # 导入自定义异常类
 from core.exceptions import handle_exception
-from utils.logger import Logger
+
+# 直接导入logger模块，避免循环导入
+from core.logging.log_config import get_logger
 
 
 class ConfigValidator:
     """配置验证器与版本管理器"""
 
     def __init__(self):
-        self.logger = Logger("ConfigValidator")
+        self.logger = get_logger("ConfigValidator")
         self.valid_log_levels = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
         self.mongo_uri_pattern = re.compile(
             r"^mongodb://(?:[a-zA-Z0-9]+:[a-zA-Z0-9]+@)?[a-zA-Z0-9.-]+:[0-9]+/[a-zA-Z0-9_]+$"

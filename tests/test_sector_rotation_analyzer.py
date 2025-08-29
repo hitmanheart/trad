@@ -5,14 +5,14 @@ from datetime import datetime, timedelta
 import numpy as np
 import pandas as pd
 
+from core.logging.log_config import get_logger
 from strategies.sector_rotation_analyzer import SectorRotationAnalyzer
-from utils.logger import Logger
 
 
 class TestSectorRotationAnalyzer(unittest.TestCase):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.logger = Logger("TestSectorRotationAnalyzer")
+        self.logger = get_logger("TestSectorRotationAnalyzer")
 
     def setUp(self):
         # 创建测试数据

@@ -1,7 +1,9 @@
 import random
-from typing import Dict, Any
+
+from typing import Any, Dict
 
 from autogen.search_space import StrategySearchSpace, get_default_search_space
+
 
 class StrategyGenerator:
     """从给定的搜索空间中生成随机的策略配置。"""
@@ -42,15 +44,15 @@ class StrategyGenerator:
                 "entry_rule": {
                     "indicator": entry_indicator_space.name,
                     "indicator_class": entry_indicator_space.indicator_class,
-                    "params": entry_params
+                    "params": entry_params,
                 },
                 "exit_rule": {
                     "indicator": exit_indicator_space.name,
                     "indicator_class": exit_indicator_space.indicator_class,
-                    "params": exit_params
+                    "params": exit_params,
                 },
-                "stop_loss": stop_loss_param
-            }
+                "stop_loss": stop_loss_param,
+            },
         }
         return strategy_config
 
@@ -61,6 +63,7 @@ class StrategyGenerator:
             params[param_space.name] = random.choice(param_space.range)
         return params
 
+
 # --- 示例用法 ---
 def main():
     """演示如何使用 StrategyGenerator。"""
@@ -70,7 +73,9 @@ def main():
     for i in range(3):
         random_strategy = generator.generate_random_strategy(f"GeneratedStrategy_{i+1}")
         import json
+
         print(json.dumps(random_strategy, indent=4))
+
 
 if __name__ == "__main__":
     main()

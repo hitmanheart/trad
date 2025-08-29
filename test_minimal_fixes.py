@@ -3,6 +3,7 @@
 最简核心修复验证 - 不依赖任何外部库
 """
 
+
 def test_autogen_id_field():
     """直接测试autogen生成器的id字段逻辑"""
     print("🔍 测试autogen 'id'字段修复...")
@@ -11,16 +12,16 @@ def test_autogen_id_field():
     def generate_strategy_config(strategy_id):
         """模拟StrategyGenerator.generate方法的核心逻辑"""
         strategy_config = {
-            'id': strategy_id,  # 这是我们添加的修复
-            'name': strategy_id,
-            'enabled': True,
-            'class': 'autogen.generated_strategy.GeneratedStrategy',
-            'symbols': ['AAPL', 'GOOG'],
-            'params': {
-                'indicators': [],
-                'buy_logic': {'operator': 'AND', 'conditions': []},
-                'sell_logic': {'operator': 'AND', 'conditions': []},
-            }
+            "id": strategy_id,  # 这是我们添加的修复
+            "name": strategy_id,
+            "enabled": True,
+            "class": "autogen.generated_strategy.GeneratedStrategy",
+            "symbols": ["AAPL", "GOOG"],
+            "params": {
+                "indicators": [],
+                "buy_logic": {"operator": "AND", "conditions": []},
+                "sell_logic": {"operator": "AND", "conditions": []},
+            },
         }
         return strategy_config
 
@@ -28,12 +29,13 @@ def test_autogen_id_field():
     test_id = "test_strategy_variant_1"
     config = generate_strategy_config(test_id)
 
-    if 'id' in config and config['id'] == test_id:
+    if "id" in config and config["id"] == test_id:
         print(f"✅ 'id'字段正确生成: {config['id']}")
         return True
     else:
         print("❌ 'id'字段缺失或不正确")
         return False
+
 
 def test_configmanager_type_check():
     """测试ConfigManager类型检查逻辑"""
@@ -43,12 +45,12 @@ def test_configmanager_type_check():
     def check_config_manager_type(config_manager):
         """模拟stock_pool_manager.py中修复后的类型检查"""
         # 原始检查
-        from_real_class = str(type(config_manager).__name__) == 'ConfigManager'
+        from_real_class = str(type(config_manager).__name__) == "ConfigManager"
 
         # 修复后的检查 - 允许Mock对象
-        has_mock_name = hasattr(config_manager, '_mock_name')
-        has_spec = hasattr(config_manager, 'spec')
-        is_magic_mock = str(type(config_manager).__name__) == 'MagicMock'
+        has_mock_name = hasattr(config_manager, "_mock_name")
+        has_spec = hasattr(config_manager, "spec")
+        is_magic_mock = str(type(config_manager).__name__) == "MagicMock"
 
         is_mock = has_mock_name or has_spec or is_magic_mock
 
@@ -61,15 +63,15 @@ def test_configmanager_type_check():
             pass
 
     real_cm = MockConfigManager()
-    real_cm.__class__.__name__ = 'ConfigManager'
+    real_cm.__class__.__name__ = "ConfigManager"
 
     # 测试Mock对象
     class MockObject:
         def __init__(self):
-            self._mock_name = 'MockConfigManager'
+            self._mock_name = "MockConfigManager"
 
     mock_cm = MockObject()
-    mock_cm.__class__.__name__ = 'MagicMock'
+    mock_cm.__class__.__name__ = "MagicMock"
 
     # 执行测试
     real_result = check_config_manager_type(real_cm)
@@ -85,6 +87,7 @@ def test_configmanager_type_check():
         print(f"  - 真实ConfigManager: {real_result}")
         print(f"  - Mock对象: {mock_result}")
         return False
+
 
 def test_config_merge_logic():
     """测试OpportunisticTrader配置合并逻辑"""
@@ -130,6 +133,7 @@ def test_config_merge_logic():
         print("❌ 配置合并逻辑错误")
         return False
 
+
 def main():
     """运行所有测试"""
     print("🚀 开始最简核心修复验证...\n")
@@ -150,7 +154,7 @@ def main():
             results.append((test_name, False))
 
     # 汇总结果
-    print("\n" + "="*50)
+    print("\n" + "=" * 50)
     print("📊 验证结果汇总:")
 
     all_passed = True
@@ -160,7 +164,7 @@ def main():
         if not result:
             all_passed = False
 
-    print("\n" + "="*50)
+    print("\n" + "=" * 50)
     if all_passed:
         print("🎉 所有核心修复验证通过！")
         print("\n修复总结:")
@@ -176,6 +180,7 @@ def main():
     else:
         print("💥 部分核心修复验证失败！")
         return 1
+
 
 if __name__ == "__main__":
     exit(main())

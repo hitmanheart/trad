@@ -13,8 +13,9 @@ from datetime import datetime
 import pandas as pd
 
 # 配置日志
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
+
 
 def test_unstack_fix():
     """测试unstack问题的修复"""
@@ -29,7 +30,7 @@ def test_unstack_fix():
         from backtest.engine.backtest_engine import BacktestEngine
 
         # 加载搜索空间
-        with open('autogen/search_space.json') as f:
+        with open("autogen/search_space.json") as f:
             search_space = json.load(f)
 
         generator = StrategyGenerator(search_space)
@@ -45,14 +46,14 @@ def test_unstack_fix():
 
         # 3. 测试评估器
         logger.info("测试策略评估...")
-        start_date = '2023-01-01'
-        end_date = '2023-01-31'  # 短期测试
+        start_date = "2023-01-01"
+        end_date = "2023-01-31"  # 短期测试
 
         performance = evaluator.evaluate(strategy_config, start_date, end_date)
         logger.info(f"✅ 策略评估成功: {performance}")
 
         # 检查是否还是-100%回报率
-        total_return = performance.get('total_return', -1.0)
+        total_return = performance.get("total_return", -1.0)
         if total_return == -1.0:
             logger.warning("⚠️ 仍然返回-100%回报率，可能有其他问题")
             return False
@@ -63,8 +64,10 @@ def test_unstack_fix():
     except Exception as e:
         logger.error(f"❌ 测试失败: {e}")
         import traceback
+
         logger.error(traceback.format_exc())
         return False
+
 
 def test_market_data_structures():
     """测试MarketData类对不同数据结构的处理"""
@@ -75,12 +78,12 @@ def test_market_data_structures():
 
         # 测试1: MultiIndex数据
         logger.info("1. 测试MultiIndex数据...")
-        dates = pd.to_datetime(['2023-01-01', '2023-01-02', '2023-01-03'])
+        dates = pd.to_datetime(["2023-01-01", "2023-01-02", "2023-01-03"])
         data_multi = {
-            ('600519', 'close'): [100, 102, 105],
-            ('600519', 'volume'): [1000, 1100, 1200],
-            ('000001', 'close'): [50, 51, 52],
-            ('000001', 'volume'): [2000, 2100, 2200]
+            ("600519", "close"): [100, 102, 105],
+            ("600519", "volume"): [1000, 1100, 1200],
+            ("000001", "close"): [50, 51, 52],
+            ("000001", "volume"): [2000, 2100, 2200],
         }
         df_multi = pd.DataFrame(data_multi, index=dates)
         df_multi.columns = pd.MultiIndex.from_tuples(df_multi.columns)
@@ -95,10 +98,7 @@ def test_market_data_structures():
 
         # 测试2: 单层索引数据
         logger.info("2. 测试单层索引数据...")
-        data_single = {
-            '600519': [100, 102, 105],
-            '000001': [50, 51, 52]
-        }
+        data_single = {"600519": [100, 102, 105], "000001": [50, 51, 52]}
         df_single = pd.DataFrame(data_single, index=dates)
 
         market_data_single = MarketData(df_single)
@@ -114,8 +114,10 @@ def test_market_data_structures():
     except Exception as e:
         logger.error(f"❌ MarketData测试失败: {e}")
         import traceback
+
         logger.error(traceback.format_exc())
         return False
+
 
 def test_autogen_complete_flow():
     """测试完整的autogen流程"""
@@ -128,7 +130,7 @@ def test_autogen_complete_flow():
         from backtest.engine.backtest_engine import BacktestEngine
 
         # 加载搜索空间
-        with open('autogen/search_space.json') as f:
+        with open("autogen/search_space.json") as f:
             search_space = json.load(f)
 
         generator = StrategyGenerator(search_space)
@@ -136,8 +138,8 @@ def test_autogen_complete_flow():
         evaluator = StrategyEvaluator(backtesting_engine)
 
         # 定义回测周期
-        start_date = '2023-01-01'
-        end_date = '2023-01-31'  # 短期测试避免数据问题
+        start_date = "2023-01-01"
+        end_date = "2023-01-31"  # 短期测试避免数据问题
 
         # 生成和评估2个策略
         num_strategies_to_generate = 2
@@ -156,11 +158,9 @@ def test_autogen_complete_flow():
             try:
                 performance = evaluator.evaluate(strategy_config, start_date, end_date)
                 logger.info(f"策略评估完成: {performance}")
-                evaluation_results.append({
-                    'strategy_id': strategy_id,
-                    'config': strategy_config,
-                    'performance': performance
-                })
+                evaluation_results.append(
+                    {"strategy_id": strategy_id, "config": strategy_config, "performance": performance}
+                )
             except Exception as e:
                 logger.error(f"评估策略 {strategy_id} 时发生错误: {e}")
 
@@ -169,10 +169,10 @@ def test_autogen_complete_flow():
             logger.info("\n--- 策略评估结果 ---")
             success_count = 0
             for result in evaluation_results:
-                perf = result['performance']
-                total_return = perf.get('total_return', -1.0)
-                sharpe_ratio = perf.get('sharpe_ratio', 0.0)
-                max_drawdown = perf.get('max_drawdown', 0.0)
+                perf = result["performance"]
+                total_return = perf.get("total_return", -1.0)
+                sharpe_ratio = perf.get("sharpe_ratio", 0.0)
+                max_drawdown = perf.get("max_drawdown", 0.0)
 
                 logger.info(f"策略 ID: {result['strategy_id']}")
                 logger.info(f"  总回报: {total_return:.2%}")
@@ -194,8 +194,10 @@ def test_autogen_complete_flow():
     except Exception as e:
         logger.error(f"❌ 完整流程测试失败: {e}")
         import traceback
+
         logger.error(traceback.format_exc())
         return False
+
 
 if __name__ == "__main__":
     logger.info("开始测试unstack问题修复...")

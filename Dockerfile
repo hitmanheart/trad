@@ -1,11 +1,10 @@
-# 使用官方Python镜像作为基础，选择兼容性更好的slim版本
-FROM python:3.11-slim
+# 使用官方Python镜像作为基础，选择稳定版本
+FROM python:3.11.9-slim-bookworm
 
 # 设置工作目录
 WORKDIR /app
 
-# 更新apt包列表并安装编译TA-Lib所需的依赖
-# gcc/g++ for c/c++ compiler, wget for downloading ta-lib, build-essential for basic build tools
+# 安装编译TA-Lib所需的依赖
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     g++ \
@@ -42,6 +41,7 @@ COPY . .
 
 # 设置环境变量
 ENV PATH=/usr/local/bin:$PATH:/root/.local/bin \
+    PYTHONPATH=/app:$PYTHONPATH \
     PYTHONUNBUFFERED=1 \
     TZ=Asia/Shanghai \
     LOG_LEVEL=INFO

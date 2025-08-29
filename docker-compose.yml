@@ -8,7 +8,9 @@ services:
       - ./logs:/app/logs
       - model_data:/app/models  # 挂载模型数据卷
       - pip_cache:/root/.cache/pip # 挂载pip缓存
+    working_dir: /app
     environment:
+      - PYTHONPATH=/app
       - PYTHONUNBUFFERED=1
       - TZ=Asia/Shanghai
       - MONGO_HOST=mongo

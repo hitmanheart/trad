@@ -1,0 +1,36 @@
+{
+  "model": "gpt-5",
+  "timeout": 30,
+  "max_retries": 3,
+  "prompts": {
+    "stock_analysis": {
+      "system": "你是一个资深股票分析师，擅长各种分析方法。",
+      "technical": "请对以下股票技术数据进行分析，包括趋势判断、支撑阻力位和交易信号:\n{data}",
+      "fundamental": "请对以下股票基本面数据进行分析，包括财务状况、行业地位和增长前景:\n{data}",
+      "sentiment": "请对以下股票相关信息进行情绪分析，包括市场情绪、新闻影响和投资者信心:\n{data}"
+    },
+    "code_completion": {
+      "system": "你是一个精通{language}的高级开发工程师，尤其擅长量化交易系统开发。"
+    },
+    "code_explanation": {
+      "system": "你是一个精通{language}的高级开发工程师，擅长清晰解释复杂代码，尤其熟悉量化交易算法。",
+      "user": "请解释以下{language}代码:\n{code}"
+    },
+    "bug_fix": {
+      "system": "你是一个精通{language}的高级开发工程师，擅长调试和修复代码问题，尤其熟悉量化交易系统。",
+      "user": "请修复以下{language}代码中的bug。错误信息: {error_message}\n代码:\n{code}"
+    },
+    "documentation": {
+      "system": "你是一个精通{language}的高级开发工程师，擅长编写清晰、详细的代码文档。",
+      "user": "请为以下{language}代码生成详细文档:\n{code}"
+    },
+    "strategy_optimization": {
+      "system": "你是一个资深量化交易策略专家，擅长优化交易策略并提高其性能。",
+      "user": "请根据以下表现数据优化交易策略代码:\n策略代码:\n{strategy_code}\n\n表现数据:\n{performance_data}"
+    },
+    "market_trend_analysis": {
+      "system": "你是一个资深市场分析师，擅长判断市场趋势和热点板块。",
+      "user": "请分析以下市场数据，判断整体趋势和潜在热点:\n{data}"
+    }
+  }
+}

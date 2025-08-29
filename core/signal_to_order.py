@@ -1,8 +1,9 @@
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional
+
+from core.logging.log_config import get_logger
 
 from .data.structures import OrderRequest, OrderSide, Signal
 from .execution.i_portfolio import IPortfolio  # 修正导入，使用 IPortfolio 接口
-from utils.log_config import get_logger
 
 logger = get_logger(__name__)
 
@@ -11,9 +12,10 @@ class SignalConverter:
     """
     将策略生成的信号（target positions）转换为具体的交易订单。
     """
+
     A_SHARE_LOT_SIZE = 100
 
-    def __init__(self, price_field: str = 'last_price', min_trade_value: float = 200.0):
+    def __init__(self, price_field: str = "last_price", min_trade_value: float = 200.0):
         """
         初始化信号转换器。
 
@@ -75,8 +77,8 @@ class SignalConverter:
     def _create_order_request_for_signal(
         self,
         signal: Signal,
-        portfolio: IPortfolio, # 修正类型提示
-        latest_market_data: Dict[str, Dict[str, Any]]
+        portfolio: IPortfolio,  # 修正类型提示
+        latest_market_data: Dict[str, Dict[str, Any]],
     ) -> Optional[OrderRequest]:
         """
         为单个信号创建订单请求。
@@ -86,15 +88,17 @@ class SignalConverter:
         current_quantity = portfolio.get_position(signal.symbol)
 
         latest_price = self._get_latest_price(signal.symbol, latest_market_data)
-        
+
         if not latest_price or latest_price <= 0:
-            logger.warning(f"[{signal.symbol}] Invalid or missing market data for {signal.symbol}, cannot create order.")
+            logger.warning(
+                f"[{signal.symbol}] Invalid or missing market data for {signal.symbol}, cannot create order."
+            )
             return None
 
         decision_value = portfolio.get_decision_value()
         target_value = decision_value * signal.target_position
         target_quantity = int(target_value / latest_price)
-        
+
         logger.info(f"--- Intermediate values for {signal.symbol} ---")
         logger.info(f"  - Portfolio Decision Value: {decision_value:.2f}")
         logger.info(f"  - Signal Target Position: {signal.target_position}")
@@ -122,7 +126,7 @@ class SignalConverter:
             # 为交易费用预留一些缓冲
             max_value_to_buy = available_cash * 0.99
             max_quantity_from_cash = int(max_value_to_buy / latest_price)
-            
+
             logger.info(f"[{signal.symbol}] Cash check for BUY order:")
             logger.info(f"  - Available Cash: {available_cash:.2f}")
             logger.info(f"  - Max Value to Buy (99%): {max_value_to_buy:.2f}")
@@ -137,10 +141,12 @@ class SignalConverter:
         if adjusted_quantity == 0:
             logger.info(f"[{signal.symbol}] Skipping order: adjusted quantity is 0.")
             return None
-            
+
         # 检查最小交易金额
         if (adjusted_quantity * latest_price) < self.min_trade_value:
-            logger.info(f"[{signal.symbol}] Skipping order: trade value ({adjusted_quantity * latest_price:.2f}) is less than min_trade_value ({self.min_trade_value}).")
+            logger.info(
+                f"[{signal.symbol}] Skipping order: trade value ({adjusted_quantity * latest_price:.2f}) is less than min_trade_value ({self.min_trade_value})."
+            )
             return None
 
         order_req = OrderRequest(
@@ -173,7 +179,7 @@ class SignalConverter:
             return price
 
         # 如果配置的字段不存在或无效，尝试使用备用字段
-        fallback_fields = ['close', 'price', 'last_price', 'open']
+        fallback_fields = ["close", "price", "last_price", "open"]
         for field in fallback_fields:
             if field != self.price_field:  # 避免重复检查
                 price = market_data.get(field)
