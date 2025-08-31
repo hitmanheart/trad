@@ -14,7 +14,6 @@ from torch.utils.data import DataLoader
 from transformers import TimeSeriesTransformerConfig, TimeSeriesTransformerForPrediction
 
 from core.logging.log_config import get_logger
-from data.data_processor import DataProcessor
 
 from .market_env_components import (
     MarketDataset,
@@ -101,6 +100,8 @@ class MarketEnvJudge:
         self.is_daily_pipeline_ready = False
         self.is_fifteen_min_pipeline_ready = False
         # 初始化数据处理器
+        from trad_data.data_processor import DataProcessor
+
         self.data_processor = DataProcessor()
         # 市场状态转换矩阵
         self.transition_matrix = None

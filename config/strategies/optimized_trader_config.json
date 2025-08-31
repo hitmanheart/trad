@@ -22,7 +22,7 @@
     },
     "data": {
         "source": "local_csv",
-        "path": "/app/data/mock_data.csv",
+        "path": "/app/trad_data/mock_data.csv",
         "start_date": "2023-01-01",
         "end_date": "2023-12-31"
     }

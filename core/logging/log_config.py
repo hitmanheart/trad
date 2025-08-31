@@ -55,8 +55,10 @@ class LogConfig:
 
     def _initialize(self):
         """初始化日志配置"""
-        # 创建logs目录（如果不存在）
-        self.log_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs")
+        # 创建根目录logs（统一日志目录）
+        self.log_dir = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "logs"
+        )
         if not os.path.exists(self.log_dir):
             os.makedirs(self.log_dir)
 

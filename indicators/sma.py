@@ -5,7 +5,8 @@ from indicators.base import BaseIndicator
 
 
 class SMA(BaseIndicator):
-    def __init__(self, period: int = 20):
+    def __init__(self, period: int = 20, **kwargs):
+        super().__init__(**kwargs)
         self.period = period
 
     def calculate(self, data: pd.DataFrame) -> pd.DataFrame:

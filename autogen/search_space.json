@@ -1,72 +1,314 @@
 {
-    "symbols": [
-        "600519.SH",
-        "601318.SH",
-        "000001.SZ",
-        "000651.SZ",
-        "000333.SZ"
-    ],
-    "indicators": {
-        "SMA": {
-            "window": [
-                10,
-                20,
-                50,
-                100,
-                200
+    "entry_signals": [
+        {
+            "name": "SMACrossover",
+            "indicator_class": "indicators.sma_crossover.SMACrossover",
+            "parameters": [
+                {
+                    "name": "fast_period",
+                    "param_type": "int",
+                    "range": [5, 10, 20]
+                },
+                {
+                    "name": "slow_period",
+                    "param_type": "int",
+                    "range": [30, 50, 60]
+                }
             ]
         },
-        "RSI": {
-            "period": [
-                14,
-                21,
-                28
+        {
+            "name": "RSI",
+            "indicator_class": "indicators.rsi.RSI",
+            "parameters": [
+                {
+                    "name": "period",
+                    "param_type": "int",
+                    "range": [14, 21, 28]
+                },
+                {
+                    "name": "oversold_threshold",
+                    "param_type": "int",
+                    "range": [20, 30]
+                },
+                {
+                    "name": "overbought_threshold",
+                    "param_type": "int",
+                    "range": [70, 80]
+                }
             ]
         },
-        "MACD": {
-            "fast": [
-                12
-            ],
-            "slow": [
-                26
-            ],
-            "signal": [
-                9
+        {
+            "name": "MACD",
+            "indicator_class": "indicators.macd.MACD",
+            "parameters": [
+                {
+                    "name": "fast_period",
+                    "param_type": "int",
+                    "range": [12, 26]
+                },
+                {
+                    "name": "slow_period",
+                    "param_type": "int",
+                    "range": [26, 52]
+                },
+                {
+                    "name": "signal_period",
+                    "param_type": "int",
+                    "range": [9, 14]
+                }
+            ]
+        },
+        {
+            "name": "BollingerBands",
+            "indicator_class": "indicators.bb.BB",
+            "parameters": [
+                {
+                    "name": "window",
+                    "param_type": "int",
+                    "range": [15, 30]
+                },
+                {
+                    "name": "num_std",
+                    "param_type": "float",
+                    "range": [1.5, 3.0]
+                }
+            ]
+        },
+        {
+            "name": "KDJ",
+            "indicator_class": "indicators.kdj.KDJ",
+            "parameters": [
+                {
+                    "name": "n",
+                    "param_type": "int",
+                    "range": [9, 14]
+                },
+                {
+                    "name": "m1",
+                    "param_type": "int",
+                    "range": [2, 5]
+                },
+                {
+                    "name": "m2",
+                    "param_type": "int",
+                    "range": [2, 5]
+                }
+            ]
+        },
+        {
+            "name": "ROC",
+            "indicator_class": "indicators.roc.ROC",
+            "parameters": [
+                {
+                    "name": "period",
+                    "param_type": "int",
+                    "range": [10, 20]
+                }
+            ]
+        },
+        {
+            "name": "CCI",
+            "indicator_class": "indicators.cci.CCI",
+            "parameters": [
+                {
+                    "name": "period",
+                    "param_type": "int",
+                    "range": [14, 28]
+                }
+            ]
+        },
+        {
+            "name": "OBV",
+            "indicator_class": "indicators.obv.OBV",
+            "parameters": [
+                {
+                    "name": "sma_period",
+                    "param_type": "int",
+                    "range": [15, 20, 30]
+                }
+            ]
+        },
+        {
+            "name": "WilliamsR",
+            "indicator_class": "indicators.wr.WilliamsR",
+            "parameters": [
+                {
+                    "name": "period",
+                    "param_type": "int",
+                    "range": [14, 21, 28]
+                }
             ]
         }
-    },
-    "buy_conditions": [
-        [
-            "SMA",
-            "cross_above",
-            "close"
-        ],
-        [
-            "RSI",
-            "less_than",
-            30
-        ],
-        [
-            "MACD",
-            "cross_above",
-            "signal"
-        ]
     ],
-    "sell_conditions": [
-        [
-            "SMA",
-            "cross_below",
-            "close"
-        ],
-        [
-            "RSI",
-            "greater_than",
-            70
-        ],
-        [
-            "MACD",
-            "cross_below",
-            "signal"
-        ]
-    ]
+    "exit_signals": [
+        {
+            "name": "SMACrossover",
+            "indicator_class": "indicators.sma_crossover.SMACrossover",
+            "parameters": [
+                {
+                    "name": "fast_period",
+                    "param_type": "int",
+                    "range": [5, 10, 20]
+                },
+                {
+                    "name": "slow_period",
+                    "param_type": "int",
+                    "range": [30, 50, 60]
+                }
+            ]
+        },
+        {
+            "name": "RSI",
+            "indicator_class": "indicators.rsi.RSI",
+            "parameters": [
+                {
+                    "name": "period",
+                    "param_type": "int",
+                    "range": [14, 21, 28]
+                },
+                {
+                    "name": "oversold_threshold",
+                    "param_type": "int",
+                    "range": [20, 30]
+                },
+                {
+                    "name": "overbought_threshold",
+                    "param_type": "int",
+                    "range": [70, 80]
+                }
+            ]
+        },
+        {
+            "name": "MACD",
+            "indicator_class": "indicators.macd.MACD",
+            "parameters": [
+                {
+                    "name": "fast_period",
+                    "param_type": "int",
+                    "range": [12, 26]
+                },
+                {
+                    "name": "slow_period",
+                    "param_type": "int",
+                    "range": [26, 52]
+                },
+                {
+                    "name": "signal_period",
+                    "param_type": "int",
+                    "range": [9, 14]
+                }
+            ]
+        },
+        {
+            "name": "BollingerBands",
+            "indicator_class": "indicators.bb.BB",
+            "parameters": [
+                {
+                    "name": "window",
+                    "param_type": "int",
+                    "range": [15, 30]
+                },
+                {
+                    "name": "num_std",
+                    "param_type": "float",
+                    "range": [1.5, 3.0]
+                }
+            ]
+        },
+        {
+            "name": "KDJ",
+            "indicator_class": "indicators.kdj.KDJ",
+            "parameters": [
+                {
+                    "name": "n",
+                    "param_type": "int",
+                    "range": [9, 14]
+                },
+                {
+                    "name": "m1",
+                    "param_type": "int",
+                    "range": [2, 5]
+                },
+                {
+                    "name": "m2",
+                    "param_type": "int",
+                    "range": [2, 5]
+                }
+            ]
+        },
+        {
+            "name": "ROC",
+            "indicator_class": "indicators.roc.ROC",
+            "parameters": [
+                {
+                    "name": "period",
+                    "param_type": "int",
+                    "range": [10, 20]
+                }
+            ]
+        },
+        {
+            "name": "CCI",
+            "indicator_class": "indicators.cci.CCI",
+            "parameters": [
+                {
+                    "name": "period",
+                    "param_type": "int",
+                    "range": [14, 28]
+                }
+            ]
+        },
+        {
+            "name": "OBV",
+            "indicator_class": "indicators.obv.OBV",
+            "parameters": [
+                {
+                    "name": "sma_period",
+                    "param_type": "int",
+                    "range": [15, 20, 30]
+                }
+            ]
+        },
+        {
+            "name": "WilliamsR",
+            "indicator_class": "indicators.wr.WilliamsR",
+            "parameters": [
+                {
+                    "name": "period",
+                    "param_type": "int",
+                    "range": [14, 21, 28]
+                }
+            ]
+        }
+    ],
+    "stop_loss_rules": [
+        {
+            "name": "TrailingStopLoss",
+            "indicator_class": "rules.stop_loss.TrailingStopLoss",
+            "parameters": [
+                {
+                    "name": "percentage",
+                    "param_type": "float",
+                    "range": [0.01, 0.05, 0.1]
+                }
+            ]
+        },
+        {
+            "name": "ATRStopLoss",
+            "indicator_class": "rules.stop_loss.ATRStopLoss",
+            "parameters": [
+                {
+                    "name": "atr_period",
+                    "param_type": "int",
+                    "range": [14, 21]
+                },
+                {
+                    "name": "multiplier",
+                    "param_type": "float",
+                    "range": [1.5, 2.0, 3.0]
+                }
+            ]
+        }
+    ],
+    "take_profit_rules": []
 }

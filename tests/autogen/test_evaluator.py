@@ -19,7 +19,21 @@ class TestStrategyEvaluator(unittest.TestCase):
     def setUp(self):
         """Set up a StrategyEvaluator instance for testing."""
         self.mock_backtesting_engine = MagicMock()
-        self.evaluator = StrategyEvaluator(backtesting_engine=self.mock_backtesting_engine)
+        # 为测试提供一个默认的适应度权重配置
+        self.mock_fitness_weights = {
+            "sharpe_ratio": 0.3,
+            "sortino_ratio": 0.2,
+            "max_drawdown": 0.2,
+            "calmar_ratio": 0.1,
+            "total_return": 0.05,
+            "win_rate": 0.1,
+            "profit_factor": 0.05,
+            "novelty_score": 0.0,
+            "context_fit": 0.1,
+        }
+        self.evaluator = StrategyEvaluator(
+            backtesting_engine=self.mock_backtesting_engine, fitness_weights=self.mock_fitness_weights
+        )
 
     def _create_mock_portfolio_history(self):
         """Creates a mock portfolio history DataFrame."""
@@ -75,7 +89,7 @@ class TestStrategyEvaluator(unittest.TestCase):
 
         # Act: Run the evaluator
         strategy_config = {"id": "test_strategy", "symbols": ["AAPL"], "params": {"fast_ma": 10, "slow_ma": 20}}
-        mock_strategy = self.MockStrategy(strategy_config)
+        self.MockStrategy(strategy_config)
         # 创建模拟的 all_data
         mock_all_data = {
             "AAPL": pd.DataFrame(
@@ -100,7 +114,7 @@ class TestStrategyEvaluator(unittest.TestCase):
             ),
         }
 
-        evaluation_results = self.evaluator.evaluate(mock_strategy, "2023-01-01", "2023-12-31", mock_all_data)
+        evaluation_results = self.evaluator.evaluate(strategy_config, "2023-01-01", "2023-12-31", mock_all_data)
 
         # Assert: Check if all expected keys are in the results
         results = evaluation_results["general_performance"]

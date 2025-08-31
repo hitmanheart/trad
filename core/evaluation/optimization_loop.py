@@ -1,5 +1,7 @@
 # g:\gp\trad\core\evaluation\optimization_loop.py
 
+from typing import Optional
+
 from core.evaluation.dynamic_parameter_adjuster import DynamicParameterAdjuster
 from core.evaluation.feedback_analyzer import FeedbackAnalyzer
 from core.logging.log_config import get_logger
@@ -24,7 +26,7 @@ class OptimizationLoop:
         self.parameter_adjuster = parameter_adjuster
         logger.info("自优化循环已初始化。")
 
-    def run_cycle(self, trace_id: str = None):
+    def run_cycle(self, trace_id: Optional[str] = None):
         """
         执行一个完整的优化周期。
 

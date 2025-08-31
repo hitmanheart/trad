@@ -44,8 +44,8 @@ def start_web_interface():
         from config.config_manager import ConfigManager
         from core.data.data_update_service import DataUpdateService
         from core.system_status import SystemStatus
-        from data.data_cache import DataCache
-        from data.loader.data_source_manager import DataSourceManager
+        from trad_data.data_cache import DataCache
+        from trad_data.loader.data_source_manager import DataSourceManager
 
         config_manager = ConfigManager()
         config = config_manager.get_config()
@@ -64,11 +64,11 @@ def start_web_interface():
         incremental_update_service.schedule_incremental_updates()
         logger.info("增量更新服务已在后台启动。")
 
-        # 根据指示，初始化并注入TaskManager
-        from core.system_status import SystemStatus, TaskManager
+        # 初始化TaskManager并注入DataUpdateService
+        from tasks.task_manager import get_task_manager
 
-        system_status = SystemStatus()  # 确保 system_status 可用
-        TaskManager(system_status=system_status, incremental_update_service=incremental_update_service)
+        task_manager = get_task_manager(incremental_update_service=incremental_update_service)
+        task_manager.start()
         logger.info("任务管理器已初始化并注入了增量更新服务。")
 
     except Exception as e:
@@ -133,9 +133,9 @@ def start_strategy_generation(args):
 
     try:
         from config.config_manager import ConfigManager
-        from data.data_cache import DataCache
         from services.strategy_generation_service import StrategyGenerationService
         from strategies.strategy_manager import StrategyManager
+        from trad_data.data_cache import DataCache
 
         # 1. 初始化核心组件
         cm = ConfigManager.get_instance()

@@ -27,7 +27,7 @@ class ExplorerTradingEnv(gym.Env):
     def __init__(
         self, data: pd.DataFrame, window_size: int = 30, initial_balance: float = 100000, trader_id: str = "explorer"
     ):
-        super(ExplorerTradingEnv, self).__init__()
+        super().__init__()
 
         self.data = data
         self.window_size = window_size

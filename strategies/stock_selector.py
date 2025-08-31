@@ -6,11 +6,11 @@ import torch
 
 from config.config_manager import ConfigManager
 from core.logging.log_config import get_logger
-from data.data_processor import DataProcessor
-from data.loader.data_loader import DataLoader
-from data.stock_pool_manager import StockPoolManager
 from strategies.gating_network import GatingNetwork
 from strategies.market_env_judge import MarketEnvJudge
+from trad_data.data_processor import DataProcessor
+from trad_data.loader.data_loader import DataLoader
+from trad_data.stock_pool_manager import StockPoolManager
 
 # 配置日志
 # 统一日志

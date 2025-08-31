@@ -54,17 +54,19 @@ class ArchitectureGuidanceChecker:
         """基于README提供缓存实现的对齐建议（非强制）"""
         suggestions = []
 
-        data_cache_path = self.project_root / "data" / "data_cache.py"
+        data_cache_path = self.project_root / "trad_data" / "data_cache.py"
         if data_cache_path.exists():
             with open(data_cache_path, encoding="utf-8") as f:
                 content = f.read()
 
             if "redis" not in content.lower():
                 suggestions.append(
-                    "🔎 建议：data/data_cache.py 可考虑增加Redis缓存层，以提升热点访问性能（参考README技术栈）"
+                    "🔎 建议：trad_data/data_cache.py 可考虑增加Redis缓存层，以提升热点访问性能（参考README技术栈）"
                 )
             if "mongo" not in content.lower():
-                suggestions.append("🔎 建议：data/data_cache.py 可进一步利用MongoDB作为持久层，支持复杂查询与增量管理")
+                suggestions.append(
+                    "🔎 建议：trad_data/data_cache.py 可进一步利用MongoDB作为持久层，支持复杂查询与增量管理"
+                )
 
         return suggestions
 
@@ -109,9 +111,9 @@ class ArchitectureGuidanceChecker:
         violations = []
 
         # 检查必要的缓存目录
-        cache_dir = self.project_root / "data" / "cache"
+        cache_dir = self.project_root / "trad_data" / "cache"
         if not cache_dir.exists():
-            violations.append("❌ 缺少 data/cache 目录")
+            violations.append("❌ 缺少 trad_data/cache 目录")
 
         return violations
 
@@ -122,7 +124,7 @@ class ArchitectureGuidanceChecker:
         # 检查顶级cache目录（可能是重复的）
         top_cache = self.project_root / "cache"
         if top_cache.exists():
-            warnings.append("⚠️ 顶级cache/目录可能与data/cache/重复，建议清理")
+            warnings.append("⚠️ 顶级cache/目录可能与trad_data/cache/重复，建议清理")
 
         # 检查data_cache目录（可能是遗留的）
         data_cache = self.project_root / "data_cache"

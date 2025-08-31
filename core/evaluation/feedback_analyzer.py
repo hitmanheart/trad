@@ -1,9 +1,10 @@
 # g:\gp\trad\core\evaluation\feedback_analyzer.py
 
 import json
+import os
 
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
@@ -17,14 +18,12 @@ class FeedbackAnalyzer:
     分析审计日志，为策略的自我优化提供反馈。
     """
 
-    def __init__(self, log_dir: Path | str = "g:/gp/trad/logs/audit"):
-        """
-        初始化反馈分析器。
-
-        Args:
-            log_dir (Path | str): 审计日志文件的存储目录。
-        """
+    def __init__(self, log_dir: Optional[Path | str] = None):
+        if log_dir is None:
+            # 使用相对路径而不是绝对路径
+            log_dir = os.path.join(os.getcwd(), "logs", "audit")
         self.log_dir = Path(log_dir)
+        self.log_dir.mkdir(parents=True, exist_ok=True)
         if not self.log_dir.exists():
             logger.warning(f"审计日志目录不存在: {self.log_dir}")
 
@@ -72,7 +71,7 @@ class FeedbackAnalyzer:
         return list(trace_ids)
 
     def get_rebalance_cycles(
-        self, logs: List[Dict[str, Any]] = None, trace_id: str = None
+        self, logs: Optional[List[Dict[str, Any]]] = None, trace_id: Optional[str] = None
     ) -> Dict[str, Dict[str, Any]]:
         """
         从日志中提取完整的再平衡周期（通过 trace_id 关联）。
@@ -108,7 +107,7 @@ class FeedbackAnalyzer:
         return cycles
 
     def get_gating_decisions(
-        self, logs: List[Dict[str, Any]] = None, trace_id: str = None
+        self, logs: Optional[List[Dict[str, Any]]] = None, trace_id: Optional[str] = None
     ) -> Dict[str, List[Dict[str, Any]]]:
         """
         从日志中提取门控网络决策事件。
@@ -139,7 +138,7 @@ class FeedbackAnalyzer:
         return decisions
 
     def get_decision_fusion_cycles(
-        self, logs: List[Dict[str, Any]] = None, trace_id: str = None
+        self, logs: Optional[List[Dict[str, Any]]] = None, trace_id: Optional[str] = None
     ) -> Dict[str, Dict[str, Any]]:
         """
         从日志中提取完整的决策融合周期。
@@ -280,7 +279,7 @@ class FeedbackAnalyzer:
                 continue
 
             # 分析每个标的
-            all_symbols = set(final_signals.keys()) | set(k.split("_")[0] for k in initial_decisions.keys())
+            all_symbols = set(final_signals.keys()) | {k.split("_")[0] for k in initial_decisions}
 
             for symbol in all_symbols:
                 final_pos = final_signals.get(symbol, {}).get("target_position", 0)

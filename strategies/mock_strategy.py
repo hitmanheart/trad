@@ -1,9 +1,11 @@
-from datetime import datetime
-from typing import Any, Dict
+from typing import TYPE_CHECKING, Any, Dict
 
 import pandas as pd
 
 from core.strategies.base_strategy import BaseStrategy
+
+if TYPE_CHECKING:
+    from datetime import datetime
 
 
 class MockStrategy(BaseStrategy):

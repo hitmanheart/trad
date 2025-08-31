@@ -5,10 +5,10 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from config.config_manager import ConfigManager
-from data.data_cache import DataCache
 from services.strategy_generation_service import StrategyGenerationService
 from strategies.base_trader import BaseTrader
 from strategies.strategy_manager import StrategyManager
+from trad_data.data_cache import DataCache
 
 
 class TestStrategyGenerationIntegration(unittest.TestCase):

@@ -169,7 +169,7 @@ def main():
         print("🎉 所有核心修复验证通过！")
         print("\n修复总结:")
         print("1. ✅ autogen/generator.py - 添加了'id'字段到strategy_config")
-        print("2. ✅ data/stock_pool_manager.py - 放宽了ConfigManager类型检查")
+        print("2. ✅ trad_data/stock_pool_manager.py - 放宽了ConfigManager类型检查")
         print("3. ✅ strategies/trader_opportunistic.py - 修复了DataLoader初始化")
         print("\n这些修复应该解决以下测试失败:")
         print("- tests/autogen/test_generator.py::TestStrategyGenerator::test_generate_strategy_structure")

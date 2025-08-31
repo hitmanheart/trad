@@ -6,8 +6,8 @@ from datetime import datetime, timedelta
 
 import pandas as pd
 
-from data.data_processor import DataProcessor
-from data.loader.data_loader import DataLoader
+from trad_data.data_processor import DataProcessor
+from trad_data.loader.data_loader import DataLoader
 
 # 配置日志
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")

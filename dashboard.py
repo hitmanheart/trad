@@ -1,6 +1,43 @@
 import os
 import sys
 
+
+# 在导入任何项目模块之前，先修复Python路径
+# 使用统一的路径修复机制
+from pathlib import Path
+
+# 计算项目根目录
+project_root = Path(__file__).resolve().parent
+if str(project_root) not in sys.path:
+    sys.path.insert(0, str(project_root))
+
+# 确保当前工作目录也在路径中
+current_working_dir = os.getcwd()
+if current_working_dir not in sys.path:
+    sys.path.insert(0, current_working_dir)
+
+# 验证data.loader模块可用
+try:
+    from trad_data.loader.data_loader import DataLoader
+except ImportError as e:
+    # 如果导入失败，尝试更激进的路径修复
+    print(f"DataLoader导入失败，尝试路径修复: {e}")
+
+    # 尝试添加更多可能的路径
+    possible_paths = [
+        project_root,
+        project_root.parent,
+        Path.cwd(),
+        Path.cwd().parent,
+    ]
+
+    for path in possible_paths:
+        path_str = str(path)
+        if path_str not in sys.path:
+            sys.path.insert(0, path_str)
+
+    # 重新尝试导入
+
 from datetime import datetime
 
 import streamlit as st
@@ -12,9 +49,14 @@ from services.service_health import wait_for_services
 from ui.main_ui import MainUI
 
 # HACK: Add project root to sys.path
-project_root = os.path.abspath(os.path.join(os.path.dirname(__file__)))
+project_root = os.path.abspath(os.path.dirname(__file__))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
+
+# 确保当前工作目录也在路径中
+current_dir = os.getcwd()
+if current_dir not in sys.path:
+    sys.path.insert(0, current_dir)
 
 # 初始化日志系统
 quant_system = QuantSystem()
@@ -32,7 +74,18 @@ backtest_engine = quant_system.backtest_engine
 evolutionary_framework = quant_system.evolutionary_framework
 strategy_selector = quant_system.strategy_selector
 arbitrator = quant_system.arbitrator
-config = quant_system.config
+
+# 启动任务管理器
+if not hasattr(task_manager, "_started") or not task_manager._started:
+    task_manager.start()
+    task_manager._started = True
+    logger.info("任务管理器已启动")
+
+# 使用ConfigManager获取完整的UI配置，而不是QuantSystem的回测配置
+from config.config_manager import ConfigManager
+
+config_manager = ConfigManager.get_instance()
+config = config_manager.get_config()
 
 logger.info("成功加载系统组件")
 
@@ -64,12 +117,12 @@ main_ui.update_trading_signals = update_trading_signals
 
 # 等待服务启动
 logger.info("等待必要服务启动...")
-mongodb_host = config.get("mongodb", {}).get("host", "localhost")
-mongodb_port = config.get("mongodb", {}).get("port", 27017)
-mongodb_database = config.get("mongodb", {}).get("database", "trading_system")
-mongodb_uri = f"mongodb://{mongodb_host}:{mongodb_port}/{mongodb_database}"
-redis_host = config.get("redis", {}).get("host", "localhost")
-redis_port = config.get("redis", {}).get("port", 6379)
+from config.config_manager import get_database_config
+
+db_config = get_database_config()
+mongodb_uri = db_config.get("mongodb_uri", "mongodb://mongo:27017/")
+redis_host = db_config.get("redis_host", "redis")
+redis_port = db_config.get("redis_port", 6379)
 
 # 检查服务健康状态
 
@@ -79,6 +132,14 @@ redis_status, mongo_status = wait_for_services(mongodb_uri, redis_host, redis_po
 # 检查并初始化 session_state 属性，解决 pyright(reportAttributeAccessIssue)
 if "selected_tab" not in st.session_state:
     st.session_state.selected_tab = "任务中心"
+
+# 确保系统服务已注册到PageStateManager
+if not st.session_state.get("services_initialized", False):
+    st.session_state.system_status = system_status
+    st.session_state.task_manager = task_manager
+    st.session_state.config = config
+    st.session_state.services_initialized = True
+    logger.info("系统服务已注册到PageStateManager")
 
 # 渲染UI（不包括set_page_config）
 logger.info("开始渲染UI...")

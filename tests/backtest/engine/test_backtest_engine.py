@@ -11,7 +11,7 @@ import pandas as pd
 from backtest.engine.backtest_engine import BacktestEngine
 from config.config_manager import ConfigManager
 from core.data.structures import MarketData
-from data.loader.data_loader import DataLoader
+from trad_data.loader.data_loader import DataLoader
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +87,11 @@ class TestBacktestEngine(unittest.TestCase):
         logger.info("[TEST] 开始模拟StrategyManager。")
         from unittest.mock import MagicMock
 
+        # Mock DataLoader and BacktestDataManager
+        self.mock_data_loader = MagicMock(spec=DataLoader)
+        self.mock_backtest_data_manager = MagicMock()
+        self.mock_backtest_data_manager.get_data.return_value = pd.DataFrame()
+
         self.strategy_manager = MagicMock(spec=StrategyManager)
         self.champion_strategy = MagicMock()
         self.challenger_strategy = MagicMock()
@@ -96,7 +101,7 @@ class TestBacktestEngine(unittest.TestCase):
             "challenger": self.challenger_strategy,
         }
         logger.info("[TEST] StrategyManager模拟完成。")
-        self.engine = BacktestEngine(config_manager=config_manager)
+        self.engine = BacktestEngine(config_manager=config_manager, data_manager=self.mock_backtest_data_manager)
         logger.info("[TEST] setUp方法执行完成。")
 
     def test_run_backtest_event_driven(self):

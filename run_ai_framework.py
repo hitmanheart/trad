@@ -1,26 +1,19 @@
 import json
-import logging
 import os
 
 from backtest.engine.backtest_engine import BacktestEngine
 from config.config_manager import ConfigManager
 from core.evaluation.ssot_evaluator import SSOTEvaluator
 from core.logging.log_config import get_logger
-from data.loader.data_loader import DataLoader
-from data.loader.data_source_manager import DataSourceManager
 from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
 from strategies.ai_traders.genetic_trader import GeneticTrader
 from strategies.ai_traders.trader_stable import TradingEnv
 from strategies.evolutionary_optimizer import ParameterOptimizer as EvolutionaryOptimizer, RewardMechanism
 from strategies.hyperparameter_optimizer import HyperparameterOptimizer
+from trad_data.loader.data_loader import DataLoader
+from trad_data.loader.data_source_manager import DataSourceManager
 
-# 配置日志
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    handlers=[logging.FileHandler("ai_framework.log"), logging.StreamHandler()],
-)
-
+# 使用统一的日志配置
 logger = get_logger(__name__)
 
 
@@ -55,7 +48,8 @@ def main():
     backtest_engine = BacktestEngine(config_manager=cm)
     reward_mechanism = RewardMechanism()
     evaluator = SSOTEvaluator(reward_mechanism=reward_mechanism)
-    results_path = "g:/gp/trad/temp_results"
+    # 使用相对路径而不是绝对路径
+    results_path = os.path.join(os.getcwd(), "temp_results")
     os.makedirs(results_path, exist_ok=True)
     hyperparameter_optimizer = HyperparameterOptimizer(
         backtest_engine=backtest_engine, evaluator=evaluator, results_path=results_path
@@ -100,6 +94,7 @@ def main():
 
 
 if __name__ == "__main__":
-    # 确保配置目录存在
-    os.makedirs("g:/gp/trad/config", exist_ok=True)
+    # 使用相对路径而不是绝对路径
+    config_path = os.path.join(os.getcwd(), "config")
+    os.makedirs(config_path, exist_ok=True)
     main()

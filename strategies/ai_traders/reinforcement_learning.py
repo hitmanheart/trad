@@ -221,7 +221,7 @@ class EvolutionManager:
 
                 if done:
                     trader.update_target_model()
-                    self.logger.info(f"Episode: {e+1}/{episodes}, Total Reward: {total_reward}")
+                    self.logger.info(f"Episode: {e + 1}/{episodes}, Total Reward: {total_reward}")
 
             # 每轮结束后进行经验回放
             if len(trader.memory) > trader.config["batch_size"]:

@@ -1,13 +1,25 @@
 {
-    "convergence_threshold": 0.9,
-    "stagnation_generations": 10,
-    "diversity_threshold": 0.1,
-    "interventions": {
-        "increase_mutation_rate": {
-            "factor": 1.5
-        },
-        "trigger_cataclysm": {
-            "survival_rate": 0.3
-        }
+  "convergence_threshold": 0.95,
+  "diversity_threshold": 0.15,
+  "stagnation_generations": 8,
+  "interventions": {
+    "increase_mutation_rate": {
+      "factor": 1.8,
+      "max_rate": 0.5,
+      "description": "当检测到早熟收敛或停滞时，将变异率提升指定倍数"
+    },
+    "trigger_cataclysm": {
+      "survival_rate": 0.2,
+      "description": "当停滞严重时，触发大灾变：保留最优秀个体，重新生成种群"
+    },
+    "reset_diversity": {
+      "injection_rate": 0.3,
+      "description": "注入新的随机个体来增加多样性"
     }
+  },
+  "monitoring": {
+    "log_level": "INFO",
+    "save_history": true,
+    "history_file": "logs/evolution_monitor.json"
+  }
 }

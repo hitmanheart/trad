@@ -23,7 +23,8 @@ class IndicatorManager:
                     module = importlib.import_module(module_name)
                     for name, obj in inspect.getmembers(module, inspect.isclass):
                         if issubclass(obj, BaseIndicator) and obj is not BaseIndicator:
-                            indicators[name.lower()] = obj()
+                            # Store the class itself, not an instance
+                            indicators[name.lower()] = obj
                 except Exception as e:
                     print(f"Error loading indicator from module {module_name}: {e}")
         except Exception as e:
@@ -52,8 +53,9 @@ class IndicatorManager:
             params = config.get("params", {})
             if name in self.indicators:
                 try:
-                    # The result of the calculation is assigned back to df
-                    df = self.indicators[name].calculate(df, **params)
+                    indicator_class = self.indicators[name]
+                    indicator_instance = indicator_class(**params)
+                    df = indicator_instance.calculate(df)
                 except Exception as e:
                     print(f"Error calculating indicator {name}: {e}")
             else:

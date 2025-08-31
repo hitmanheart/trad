@@ -1,3 +1,8 @@
+"""
+MainUI类 - 兼容版本
+使用新的统一路由系统，但保持向后兼容
+"""
+
 import json
 import os
 
@@ -9,7 +14,6 @@ import pandas as pd
 import streamlit as st
 
 from core.logging.log_config import get_logger
-from ui.stock_pool_stats_ui import show_stock_pool_stats
 
 # 设置matplotlib中文字体
 plt.rcParams["font.family"] = ["SimHei", "WenQuanYi Micro Hei", "Heiti TC"]
@@ -26,6 +30,14 @@ class MainUI:
         self.config = config
         self.project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
         self.latest_trading_signals = None  # 存储最新交易信号
+
+        # 初始化配置管理器和数据加载器
+        from config.config_manager import ConfigManager
+        from trad_data.loader.data_loader import DataLoader
+
+        self.config_manager = ConfigManager.get_instance()
+        self.data_loader = DataLoader()
+
         logger.info("MainUI初始化完成")
 
     def update_trading_signals(self):
@@ -140,6 +152,18 @@ class MainUI:
     def render_data_management(self):
         """渲染数据管理区域"""
         with st.expander("📊 数据管理", expanded=True):
+            try:
+                # 导入并使用完整的数据管理页面
+                from ui.data_management_page import DataManagementPage
+
+                data_page = DataManagementPage(self.system_status, self.task_manager, self.config)
+                data_page.render()
+            except ImportError as e:
+                st.error(f"数据管理功能暂不可用: {e}")
+                st.info("请检查ui/data_management_page.py文件是否存在")
+            except Exception as e:
+                st.error(f"渲染数据管理页面失败: {e}")
+                st.exception(e)
             col1, col2, col3, col4 = st.columns(4)
 
             with col1:
@@ -167,7 +191,7 @@ class MainUI:
                 st.subheader("缓存管理")
                 if st.button("查看缓存数据"):
                     try:
-                        from data.data_manager import DataManager
+                        from trad_data.data_manager import DataManager
 
                         data_manager = DataManager()
                         cache_keys = data_manager.list_cache_keys()
@@ -183,7 +207,7 @@ class MainUI:
 
                 if st.button("清除缓存数据"):
                     try:
-                        from data.data_manager import DataManager
+                        from trad_data.data_manager import DataManager
 
                         data_manager = DataManager()
                         data_manager.clear_cache()
@@ -193,12 +217,13 @@ class MainUI:
 
             with col3:
                 st.subheader("数据源设置")
-                st.write(f"当前数据源: {self.config['data_sources']['preferred']}")
+                preferred_source = next(iter(self.config["data_sources"]["source_priority"]["stock_daily"]), "tushare")
+                st.write(f"当前数据源: {preferred_source}")
 
                 data_source = st.selectbox(
                     "选择数据源",
                     ["tushare", "akshare", "baostock"],
-                    index=["tushare", "akshare", "baostock"].index(self.config["data_sources"]["preferred"]),
+                    index=["tushare", "akshare", "baostock"].index(preferred_source),
                 )
 
                 if data_source == "tushare":
@@ -208,12 +233,29 @@ class MainUI:
 
             with col4:
                 st.subheader("股票池统计")
-                show_stock_pool_stats()
+                try:
+                    from ui.stock_pool_stats_ui import show_stock_pool_stats
+
+                    show_stock_pool_stats()
+                except ImportError as e:
+                    st.error(f"股票池统计功能暂不可用: {e}")
+                except Exception as e:
+                    st.error(f"获取股票池统计失败: {e}")
 
             # 保存数据源配置
             if st.button("保存数据源配置"):
                 try:
-                    self.config["data_sources"]["preferred"] = data_source
+                    # 更新stock_daily的首选数据源
+                    if "stock_daily" in self.config["data_sources"]["source_priority"]:
+                        self.config["data_sources"]["source_priority"]["stock_daily"].insert(0, data_source)
+                        # 去重保持优先级顺序
+                        seen = set()
+                        self.config["data_sources"]["source_priority"]["stock_daily"] = [
+                            x
+                            for x in self.config["data_sources"]["source_priority"]["stock_daily"]
+                            if not (x in seen or seen.add(x))
+                        ]
+
                     if data_source == "tushare":
                         self.config["data_sources"]["tushare"]["api_key"] = api_key
 
@@ -376,6 +418,22 @@ class MainUI:
 
             st.markdown("---")
 
+            # 训练成果可视化入口
+            st.subheader("📊 训练成果分析")
+            if st.button("查看详细训练成果"):
+                st.info("正在跳转到训练成果可视化页面...")
+                st.markdown("[📊 打开训练成果仪表板 →](news_policy_training_dashboard)")
+                st.markdown(
+                    """
+                <script>
+                window.open('/news_policy_training_dashboard', '_blank');
+                </script>
+                """,
+                    unsafe_allow_html=True,
+                )
+
+            st.markdown("---")
+
             # 高级训练配置
             st.subheader("高级训练配置")
             col1, col2 = st.columns(2)
@@ -423,11 +481,15 @@ class MainUI:
         # 页面导航
         st.sidebar.subheader("功能页面")
         if st.sidebar.button("系统概览"):
-            # 刷新页面回到主视图
-            st.experimental_rerun()
+            st.session_state.current_page = "overview"
+            st.rerun()
 
-        st.sidebar.markdown("[系统初始化](initialization.py)")
+        if st.sidebar.button("📊 数据管理"):
+            st.session_state.current_page = "data_management"
+            st.rerun()
+
         st.sidebar.markdown("[回测专题](backtest_analysis.py)")
+        st.sidebar.markdown("[📊 训练成果分析](news_policy_training_dashboard)")
 
         # 添加系统状态信息
         st.sidebar.subheader("当前状态")
@@ -437,15 +499,10 @@ class MainUI:
         st.sidebar.write(f"回测状态: {self.system_status.backtest_status['status']}")
         st.sidebar.write(f"模型训练状态: {self.system_status.model_training_status['status']}")
 
-        # 添加系统退出按钮
+        # 系统控制
         st.sidebar.subheader("系统控制")
-        if st.sidebar.button("🛑 退出系统"):
-            # 停止任务管理器
-            self.task_manager.stop()
-            logger.info("系统已退出")
-            st.sidebar.error("系统已退出")
-            # 强制退出Streamlit应用
-            raise SystemExit("用户请求退出系统")
+        if st.sidebar.button("🔄 重启服务"):
+            st.sidebar.info("服务重启功能开发中...")
 
     def render_main_content(self):
         """渲染主内容区"""
@@ -481,20 +538,67 @@ class MainUI:
 
         # 3. 快捷操作
         st.header("快捷操作")
-        cols = st.columns(3)
+        cols = st.columns(4)
 
         with cols[0]:
-            if st.button("📊 快速加载数据"):
-                # 默认加载上证指数近3年数据
-                today = datetime.now().date()
-                start_date = today - timedelta(days=365 * 3)
-                self.task_manager.add_task(
-                    "data_loading",
-                    symbol="000001.SH",
-                    start_date=start_date.strftime("%Y-%m-%d"),
-                    end_date=today.strftime("%Y-%m-%d"),
-                )
-                st.success(f"已提交数据加载任务: 上证指数 从 {start_date} 到 {today}")
+            # 检查数据状态并显示智能按钮
+            from ui.utils.data_status_checker import DataStatusChecker
+
+            status_checker = DataStatusChecker()
+            data_status = status_checker.check_data_status()
+            button_text, tooltip_text = status_checker.get_recommended_action_text(data_status)
+
+            if data_status["recommend_action"] == "none":
+                st.button(button_text, disabled=True, help=tooltip_text)
+            else:
+                if st.button(button_text, help=tooltip_text):
+                    try:
+                        # 获取股票池管理器来获取所有A股股票
+                        stock_pool_manager = StockPoolManager(self.config_manager)
+                        stock_pool_manager.set_data_loader(self.data_loader)
+
+                        # 获取所有A股股票列表
+                        all_stocks = stock_pool_manager.get_all_stocks()
+
+                        if all_stocks is not None and not all_stocks.empty:
+                            symbols = all_stocks["ts_code"].tolist()
+
+                            if data_status["recommend_action"] == "full_load":
+                                # 全量加载 - 3年数据
+                                today = datetime.now().date()
+                                start_date = today - timedelta(days=365 * 3)
+                                self.task_manager.add_task(
+                                    "batch_data_loading",
+                                    symbols=symbols,
+                                    start_date=start_date.strftime("%Y-%m-%d"),
+                                    end_date=today.strftime("%Y-%m-%d"),
+                                )
+                                st.success(f"已启动全量数据加载任务: {len(symbols)}只A股股票")
+                            else:
+                                # 增量更新
+                                if data_status["latest_date"]:
+                                    start_date = datetime.strptime(
+                                        data_status["latest_date"], "%Y-%m-%d"
+                                    ).date() + timedelta(days=1)
+                                else:
+                                    start_date = datetime.now().date() - timedelta(days=7)
+
+                                today = datetime.now().date()
+                                if start_date <= today:
+                                    self.task_manager.add_task(
+                                        "batch_data_loading",
+                                        symbols=symbols,
+                                        start_date=start_date.strftime("%Y-%m-%d"),
+                                        end_date=today.strftime("%Y-%m-%d"),
+                                    )
+                                    st.success(f"已启动增量更新任务: {len(symbols)}只股票")
+                                else:
+                                    st.info("数据已是最新")
+                        else:
+                            st.warning("无法获取A股股票列表")
+
+                    except Exception as e:
+                        st.error(f"启动任务失败: {e!s}")
 
         with cols[1]:
             if st.button("📈 快速回测"):
@@ -518,6 +622,11 @@ class MainUI:
             if st.button("🚀 启动交易"):
                 self.system_status.set_trading_status("running", 0, "交易已启动")
                 st.success("交易已启动")
+
+        with cols[3]:
+            if st.button("📊 数据管理中心"):
+                st.session_state.current_page = "data_management"
+                st.rerun()
 
         # 4. 交易信号展示区
         st.header("交易信号展示")
@@ -800,20 +909,84 @@ class MainUI:
         # 定期更新数据
         self.periodic_update()
 
-    def render_without_page_config(self, redis_status, mongo_status):
-        """渲染整个UI，但不调用setup_page_config()"""
-        self.render_header()
-        self.render_system_status_monitor()
-        self.render_service_status_monitor(redis_status, mongo_status)
-        st.header("系统功能")
-        self.render_data_management()
-        self.render_strategy_management()
-        self.render_backtest_management()
-        self.render_strategy_execution()
-        self.render_model_training()
-        self.render_sidebar()
-        self.render_main_content()
-        self.render_footer()
+    def render_without_page_config(self, redis_status=None, mongo_status=None):
+        """使用新路由系统渲染UI"""
+        try:
+            # 初始化系统服务到session state
+            from ui.page_factory import initialize_ui_system
 
-        # 定期更新数据
-        self.periodic_update()
+            # 确保系统服务可用
+            services = {"system_status": self.system_status, "task_manager": self.task_manager, "config": self.config}
+
+            # 初始化UI系统
+            initialize_ui_system(**services)
+
+            # 使用新的路由系统渲染
+            from ui.page_factory import render_main_ui
+
+            render_main_ui()
+
+        except Exception as e:
+            logger.error(f"渲染UI时发生错误: {e}")
+            st.error(f"渲染UI时发生错误: {e}")
+
+            # 回退到旧版渲染
+            self._render_legacy_ui()
+
+    def _render_legacy_ui(self):
+        """旧版UI渲染（兼容模式）"""
+        st.sidebar.title("导航")
+
+        pages = {
+            "系统概览": "dashboard",
+            "数据管理": "data_management",
+            "股票池统计": "stock_pool",
+            "数据质量": "data_quality",
+            "新闻政策训练": "news_policy",
+        }
+
+        selected_page = st.sidebar.selectbox("选择页面", list(pages.keys()), key="legacy_page_selector")
+
+        page_key = pages[selected_page]
+
+        # 根据选择的页面渲染内容
+        if page_key == "dashboard":
+            self.render_header()
+            self.render_system_status_monitor()
+            self.render_data_management()
+
+        elif page_key == "data_management":
+            try:
+                from ui.data_management_page import DataManagementPage
+
+                data_page = DataManagementPage(self.system_status, self.task_manager, self.config)
+                data_page.render()
+            except ImportError:
+                st.error("数据管理页面暂不可用")
+
+        elif page_key == "stock_pool":
+            try:
+                from ui.stock_pool_stats_ui import show_stock_pool_stats
+
+                show_stock_pool_stats()
+            except ImportError as e:
+                st.error(f"股票池统计页面暂不可用: {e}")
+            except Exception as e:
+                st.error(f"股票池统计页面加载失败: {e}")
+
+        elif page_key == "data_quality":
+            try:
+                from pages.data_quality_dashboard import show_data_quality_dashboard
+
+                show_data_quality_dashboard()
+            except ImportError:
+                st.error("数据质量页面暂不可用")
+
+        elif page_key == "news_policy":
+            try:
+                from ui.news_policy_training_dashboard import NewsPolicyTrainingDashboard
+
+                news_page = NewsPolicyTrainingDashboard()
+                news_page.render()
+            except ImportError:
+                st.error("新闻政策训练页面暂不可用")

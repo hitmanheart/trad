@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from data.data_processor import DataProcessor
+from trad_data.data_processor import DataProcessor
 
 
 @pytest.fixture(autouse=True)
@@ -100,10 +100,10 @@ def test_calculate_atr(sample_stock_data, full_mock_config):
     processor = DataProcessor(config_manager=mock_cm, indicator_config=indicator_conf)
     output_df = processor.calculate_technical_indicators(sample_stock_data.copy(), frequency="daily")
 
-    expected_col = f"atr_{period}"
-    assert expected_col in output_df.columns
-    # 由于 shift(1) 和 rolling(14)，前14个值应为 NaN
-    assert output_df[expected_col].iloc[:period].isnull().all(), f"ATR 前{period}个值应为 NaN"
+    expected_col = "ATR"
+    # 由于 TR 计算中的 shift(1) 和 rolling(period)，结果的前 period 个值应为 NaN
+    assert output_df[expected_col].iloc[:period].isnull().all(), f"ATR 前 {period} 个值应为 NaN"
+    # 从第 period+1 个值（索引 period）开始，应该都是有效值
     assert output_df[expected_col].iloc[period:].notna().all(), "ATR 后续值不应为 NaN"
     assert not output_df[expected_col].dropna().empty, "ATR 列不应全为 NaN"
 
@@ -125,7 +125,7 @@ def test_calculate_kdj(sample_stock_data, full_mock_config):
     processor = DataProcessor(config_manager=mock_cm, indicator_config=indicator_conf)
     output_df = processor.calculate_technical_indicators(sample_stock_data.copy(), frequency="daily")
 
-    k_col, d_col, j_col = f"k_{n}_{m1}", f"d_{n}_{m1}_{m2}", f"j_{n}_{m1}_{m2}"
+    k_col, d_col, j_col = "K", "D", "J"
     assert k_col in output_df.columns
     assert d_col in output_df.columns
     assert j_col in output_df.columns
@@ -149,7 +149,7 @@ def test_calculate_roc(sample_stock_data, full_mock_config):
     processor = DataProcessor(config_manager=mock_cm, indicator_config=indicator_conf)
     output_df = processor.calculate_technical_indicators(sample_stock_data.copy(), frequency="daily")
 
-    expected_col = f"roc_{period}"
+    expected_col = "ROC"
     assert expected_col in output_df.columns
     assert not output_df[expected_col].dropna().empty, "ROC 列不应全为 NaN"
 
@@ -171,6 +171,6 @@ def test_calculate_cci(sample_stock_data, full_mock_config):
     processor = DataProcessor(config_manager=mock_cm, indicator_config=indicator_conf)
     output_df = processor.calculate_technical_indicators(sample_stock_data.copy(), frequency="daily")
 
-    expected_col = f"cci_{period}"
+    expected_col = "CCI"
     assert expected_col in output_df.columns
     assert not output_df[expected_col].dropna().empty, "CCI 列不应全为 NaN"

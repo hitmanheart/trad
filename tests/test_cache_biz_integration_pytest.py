@@ -20,7 +20,7 @@ import tempfile
 import pandas as pd
 import pytest
 
-from data.data_cache import DataCache
+from trad_data.data_cache import DataCache
 
 
 @pytest.fixture()

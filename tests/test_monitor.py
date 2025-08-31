@@ -16,9 +16,8 @@ class TestStrategyEvolutionMonitor(unittest.TestCase):
             "interventions": {"increase_mutation_rate": {"factor": 1.5}, "trigger_cataclysm": {"survival_rate": 0.2}},
         }
         # Mock the file loading
-        with (
-            patch("builtins.open", unittest.mock.mock_open(read_data=json.dumps(self.config))),
-            patch("pathlib.Path.exists", return_value=True),
+        with patch("builtins.open", unittest.mock.mock_open(read_data=json.dumps(self.config))), patch(
+            "pathlib.Path.exists", return_value=True
         ):
             self.monitor = StrategyEvolutionMonitor(config_path="fake/path/monitor_config.json")
 
@@ -26,8 +25,7 @@ class TestStrategyEvolutionMonitor(unittest.TestCase):
         """Helper to create a mock GeneratedStrategy."""
         strategy = MagicMock()
         strategy.name = name
-        strategy.get_params.return_value = params
-        strategy.to_dict.return_value = {"name": name, "params": params}
+        strategy.parameters = params
         return strategy
 
     def test_observe_and_diagnose_stagnation(self):

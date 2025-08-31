@@ -257,7 +257,23 @@ class StrategyManager:
                 logger.info(f"策略类 {class_name} 的构造函数参数: {list(params.keys())}")
 
                 init_args = {}
-                if "strategy_config" in params:
+
+                # 为 GeneratedStrategy 添加特殊处理
+                if class_name == "GeneratedStrategy":
+                    if "parameters" in params:
+                        init_args["parameters"] = strategy_config.get("parameters", {})
+                        logger.info("为 GeneratedStrategy 设置 'parameters' 参数")
+                    else:
+                        logger.error("GeneratedStrategy 构造函数中缺少 'parameters' 参数。")
+                        return None
+
+                    # 可选地传递 symbols
+                    if "symbols" in params:
+                        # 如果 config 中有 symbols，则使用它，否则默认为空列表
+                        init_args["symbols"] = strategy_config.get("symbols", [])
+                        logger.info("为 GeneratedStrategy 设置 'symbols' 参数")
+
+                elif "strategy_config" in params:
                     init_args["strategy_config"] = strategy_config
                     logger.info(f"为策略 {strategy_name} 设置 strategy_config 参数")
                 elif "config" in params:  # 兼容旧版
@@ -653,7 +669,7 @@ class StrategyManager:
         s1 = re.sub("(.)([A-Z][a-z]+)", r"\1_\2", name)
         return re.sub("([a-z0-9])([A-Z])", r"\1_\2", s1).lower()
 
-    def add_challenger(
+    def add_challenger_strategy(
         self,
         strategy_id: str,
         strategy_class: str,

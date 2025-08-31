@@ -40,7 +40,7 @@ def get_default_search_space() -> StrategySearchSpace:
     # 1. SMA Crossover
     sma_crossover = IndicatorSpace(
         name="SMACrossover",
-        indicator_class="indicators.sma.SMACrossover",
+        indicator_class="indicators.sma_crossover.SMACrossover",
         parameters=[
             ParameterSpace(name="fast_period", param_type="int", range=[5, 10, 20]),
             ParameterSpace(name="slow_period", param_type="int", range=[30, 50, 60]),
@@ -72,10 +72,10 @@ def get_default_search_space() -> StrategySearchSpace:
     # 4. Bollinger Bands
     bollinger_bands = IndicatorSpace(
         name="BollingerBands",
-        indicator_class="indicators.bbands.BollingerBands",
+        indicator_class="indicators.bb.BB",
         parameters=[
-            ParameterSpace(name="period", param_type="int", range=[15, 30]),
-            ParameterSpace(name="std_dev", param_type="float", range=[1.5, 3.0]),
+            ParameterSpace(name="window", param_type="int", range=[15, 30]),
+            ParameterSpace(name="num_std", param_type="float", range=[1.5, 3.0]),
         ],
     )
 
@@ -105,6 +105,24 @@ def get_default_search_space() -> StrategySearchSpace:
         indicator_class="indicators.cci.CCI",
         parameters=[
             ParameterSpace(name="period", param_type="int", range=[14, 28]),
+        ],
+    )
+
+    # 8. OBV (On-Balance Volume)
+    obv_indicator = IndicatorSpace(
+        name="OBV",
+        indicator_class="indicators.obv.OBV",
+        parameters=[
+            ParameterSpace(name="sma_period", param_type="int", range=[15, 20, 30]),
+        ],
+    )
+
+    # 9. Williams %R
+    williams_r_indicator = IndicatorSpace(
+        name="WilliamsR",
+        indicator_class="indicators.wr.WilliamsR",
+        parameters=[
+            ParameterSpace(name="period", param_type="int", range=[14, 21, 28]),
         ],
     )
 
@@ -138,6 +156,8 @@ def get_default_search_space() -> StrategySearchSpace:
             kdj_indicator,
             roc_indicator,
             cci_indicator,
+            obv_indicator,
+            williams_r_indicator,
         ],
         exit_signals=[
             sma_crossover,
@@ -147,6 +167,8 @@ def get_default_search_space() -> StrategySearchSpace:
             kdj_indicator,
             roc_indicator,
             cci_indicator,
+            obv_indicator,
+            williams_r_indicator,
         ],
         stop_loss_rules=[trailing_stop_loss, atr_stop_loss],
         take_profit_rules=[],

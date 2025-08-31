@@ -20,7 +20,7 @@ def test_config_manager_type_check_fix():
     print("🔍 测试ConfigManager类型检查修复...")
 
     try:
-        from data.stock_pool_manager import StockPoolManager
+        from trad_data.stock_pool_manager import StockPoolManager
 
         # 创建一个Mock ConfigManager
         mock_config_manager = MagicMock()
@@ -29,7 +29,7 @@ def test_config_manager_type_check_fix():
 
         # 尝试使用Mock ConfigManager创建StockPoolManager
         # 这在修复前会抛出TypeError
-        pool_manager = StockPoolManager(config_manager=mock_config_manager)
+        StockPoolManager(config_manager=mock_config_manager)
 
         print("✅ StockPoolManager成功接受Mock ConfigManager")
         return True
@@ -137,7 +137,7 @@ def test_data_processor_mock_compatibility():
     print("\n🔍 测试DataProcessor Mock兼容性...")
 
     try:
-        from data.data_processor import DataProcessor
+        from trad_data.data_processor import DataProcessor
 
         # 创建Mock ConfigManager
         mock_config_manager = MagicMock()
@@ -152,7 +152,7 @@ def test_data_processor_mock_compatibility():
         }
 
         # 尝试使用Mock ConfigManager创建DataProcessor
-        processor = DataProcessor(config_manager=mock_config_manager)
+        DataProcessor(config_manager=mock_config_manager)
 
         print("✅ DataProcessor成功接受Mock ConfigManager")
         return True

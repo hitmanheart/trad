@@ -24,7 +24,7 @@
 │   ├── evaluation/         # 评估模块
 │   ├── system_status.py    # 系统状态管理
 │   └── ...
-├── data/                   # 数据处理模块
+├── trad_data/                   # 数据处理模块
 │   ├── loader/             # 数据加载器
 │   ├── sources/            # 数据源适配器
 │   ├── data_processor.py   # 数据清洗与特征工程
@@ -32,6 +32,22 @@
 │   └── ...
 ├── execution/              # 执行模块 (模拟) - 根目录执行相关文件
 ├── indicators/             # 技术指标模块
+├── news/                   # 新闻与政策分析模块
+│   ├── __init__.py         # 模块入口
+│   ├── loaders/            # 新闻数据加载器
+│   │   ├── __init__.py
+│   │   ├── akshare_news_loader.py    # AkShare新闻加载器
+│   │   ├── nbs_news_loader.py        # NBS新闻加载器
+│   │   ├── nda_policy_loader.py      # NDA政策加载器
+│   │   └── reliable_news_loader.py   # 可靠新闻加载器
+│   ├── analyzers/          # 新闻分析器
+│   │   ├── __init__.py
+│   │   └── news_policy_analyzer.py   # 新闻政策分析器
+│   ├── feature_bus.py      # 特征总线
+│   ├── signal_fuser.py     # 信号融合器
+│   └── tests/              # 测试目录
+│       ├── __init__.py
+│       └── test_data_sources.py
 ├── services/               # 外部服务接口
 ├── strategies/             # 策略模块
 │   ├── risk/               # 风险管理模块
@@ -87,7 +103,7 @@ TUSHARE_TOKEN=your_tushare_token
 ## 核心组件
 
 ### 1. 数据加载器 (DataLoader)
-- **文件**: `data/loader/data_loader.py`
+- **文件**: `trad_data/loader/data_loader.py`
 - **职责**: 统一的数据获取入口，支持股票、指数、财务数据等多种数据类型
 - **功能**:
   - 多数据源支持（Tushare、AkShare、Baostock等）
@@ -96,7 +112,7 @@ TUSHARE_TOKEN=your_tushare_token
   - 分钟级数据支持
 
 ### 2. 数据源管理器 (DataSourceManager)
-- **文件**: `data/loader/data_source_manager.py`
+- **文件**: `trad_data/loader/data_source_manager.py`
 - **职责**: 管理不同数据源的加载器实例和优先级配置
 - **功能**:
   - 动态加载器实例化
@@ -104,7 +120,7 @@ TUSHARE_TOKEN=your_tushare_token
   - 系统状态集成
 
 ### 3. 数据映射器 (DataSourceMapper)
-- **文件**: `data/data_mapper.py`
+- **文件**: `trad_data/data_mapper.py`
 - **职责**: 将不同数据源的字段映射到统一标准格式
 - **功能**:
   - 字段映射定义（AkShare、Tushare、Baostock等）
@@ -112,7 +128,7 @@ TUSHARE_TOKEN=your_tushare_token
   - 字段类型转换
 
 ### 4. 数据处理器 (DataProcessor)
-- **文件**: `data/data_processor.py`
+- **文件**: `trad_data/data_processor.py`
 - **职责**: 数据清洗、标准化和特征工程的核心处理模块
 - **功能**:
   - 数据质量验证
@@ -122,7 +138,7 @@ TUSHARE_TOKEN=your_tushare_token
   - 技术指标计算
 
 ### 5. 数据清洗器 (DataCleaner)
-- **文件**: `data/clean_transform.py`
+- **文件**: `trad_data/clean_transform.py`
 - **职责**: 专门负责数据清洗和转换操作
 - **功能**:
   - 数据类型强制转换
@@ -131,7 +147,7 @@ TUSHARE_TOKEN=your_tushare_token
   - 数据标准化
 
 ### 6. 数据缓存 (DataCache)
-- **文件**: `data/data_cache.py`
+- **文件**: `trad_data/data_cache.py`
 - **职责**: 三级缓存架构（内存、Redis、MongoDB）实现高效数据访问
 - **功能**:
   - 内存缓存（MemoryCache）
@@ -144,7 +160,7 @@ TUSHARE_TOKEN=your_tushare_token
 
 系统采用标准字段池机制，统一管理所有数据字段的定义和使用：
 
-- **文件**: `data/standard_fields.py`
+- **文件**: `trad_data/standard_fields.py`
 - **核心字段分类**:
   - 价格字段（open, high, low, close等）
   - 成交量字段（volume, amount, turnover_rate等）
@@ -166,7 +182,7 @@ TUSHARE_TOKEN=your_tushare_token
   - 重复数据检查
 
 ### 2. 数据质量报告
-- **文件**: `data/quality_report.py`
+- **文件**: `trad_data/quality_report.py`
 - **功能**:
   - 数据质量指标统计
   - 缺失值和异常值报告
@@ -176,8 +192,8 @@ TUSHARE_TOKEN=your_tushare_token
 ## 使用示例
 
 ```python
-from data.loader.data_loader import DataLoader
-from data.data_processor import DataProcessor
+from trad_data.loader.data_loader import DataLoader
+from trad_data.data_processor import DataProcessor
 
 # 初始化数据加载器
 loader = DataLoader()
@@ -188,39 +204,74 @@ processor = DataProcessor()
 processed_data = processor.process(stock_data)
 ```
 
-## 数据源优先级配置
+## 缓存配置【生产级三级缓存架构】
 
-系统支持灵活的数据源优先级配置，可根据不同数据类型设置不同的数据源优先级：
+系统采用业界领先的**三级缓存架构**，实现高效数据访问和灵活缓存管理：
 
+### 架构层次
+- **L0 MemoryCache**：内存级缓存，纳秒级响应，支持TTL自动过期
+- **L1 Redis缓存**：分布式缓存，毫秒级响应，支持集群部署
+- **L2 MongoDB持久层**：文档数据库，支持复杂查询和大数据量存储
+
+### 连接配置规则（重要）
+**容器内统一使用服务名连接，永不更改：**
+- Redis主机：`redis` (服务名，端口6379)
+- MongoDB主机：`mongo` (服务名，端口27017)
+
+**日志系统连接：**
+- 日志目录：`logs/` (项目根目录，自动创建)
+- 配置文件：`core/logging/log_config.py` (集中式管理)
+
+**容器外可自定义：**
+- 通过配置文件或环境变量自定义连接地址
+- 支持`localhost`或自定义主机名
+
+### 配置示例
 ```json
-"data_sources": {
-  "source_priority": {
-    "stock_daily": ["akshare", "tushare", "baostock"],
-    "index_daily": ["akshare", "tushare", "baostock"],
-    "stock_minute": ["tushare", "akshare"],
-    "index_minute": ["tushare", "akshare"]
+"cache": {
+  "cache_dir": "./trad_data/cache",
+  "expire_days": {
+    "stock": 1,
+    "index": 14,
+    "financial": 7,
+    "news": 3,
+    "policy": 5,
+    "minute_data": 1
+  },
+  "max_cache_size_mb": 1000,
+  "memory_cache_capacity": 100,
+  "redis_config": {
+    "host": "redis",           // 容器内固定使用服务名
+    "port": 6379,
+    "db": 0,
+    "max_connections": 50
+  },
+  "mongodb_config": {
+    "host": "mongo",           // 容器内固定使用服务名
+    "port": 27017,
+    "database": "trad_cache",
+    "collection": "cache_data"
   }
 }
 ```
 
-## 缓存配置
+### 高级特性
+- **智能降级**：任一缓存层故障时自动降级，保证系统可用性
+- **命中率监控**：实时统计各级缓存命中率，支持性能调优
+- **自动清理**：支持基于LRU的容量管理和TTL过期清理
+- **业务适配**：提供StockDataCache、NewsDataCache等专用封装
+- **故障自愈**：连接失败自动禁用，不影响主程序运行
+- **统一配置**：所有缓存层使用一致的服务名配置，避免混乱
+- **日志集成**：完整的操作日志记录，支持trace_id追踪
 
-系统采用三级缓存架构，支持灵活的缓存配置：
-
-```json
-"cache": {
-  "cache_dir": "./data/cache",
-  "expire_days": {
-    "stock": 7,
-    "index": 14,
-    "financial": 30,
-    "news": 3,
-    "policy": 5
-  },
-  "max_cache_size_mb": 1000,
-  "memory_cache_capacity": 100
-}
-```
+### 日志系统配置（已重构完成）
+- **统一架构**：所有模块使用 `core/logging/log_config.py` 集中配置
+- **日志目录**：`logs/`（项目根目录，自动创建和管理）
+- **使用方式**：`from core.logging.log_config import get_logger`
+- **环境控制**：`LOG_LEVEL=DEBUG docker compose up -d`
+- **轮转策略**：10MB/文件，7天历史，自动清理
+- **专用日志**：`decision.log` 记录交易决策完整链路
+- **Trace ID**：贯穿raw→features→fusion的完整数据血缘追踪
 
 ## 分钟级数据配置与使用（重要）
 
@@ -246,60 +297,99 @@ processed_data = processor.process(stock_data)
 3. **模块化架构**: 各组件职责清晰，便于独立扩展和维护
 4. **标准化接口**: 所有数据处理模块遵循统一的接口规范
 
-# 数据处理流程
+# 数据处理流程【生产级完整链路】
 
-数据处理流程是系统的核心数据流转路径，确保从原始数据到最终分析结果的完整链路：
+数据处理流程是系统的核心数据流转路径，实现从原始数据到最终分析结果的**完整血缘追踪**：
 
-## 1. 数据加载阶段
-- 原始数据通过`data_loader.py`加载
-- 支持多种数据源（Tushare、AkShare、Baostock等）
-- 数据源优先级管理，自动故障切换
+## 1. 数据加载阶段【智能加载】
+- **多源支持**：Tushare、AkShare、Baostock等主流数据源
+- **优先级管理**：智能故障切换和负载均衡
+- **增量更新**：支持断点续传和并发处理
+- **血缘追踪**：为每个数据源分配唯一trace_id
 
-## 2. 数据预处理阶段
-- 数据传入`data_processor.py`进行清洗、标准化和特征工程
-- 缺失值处理和异常值检测
-- 数据类型强制转换
-- 技术指标计算
+## 2. 数据预处理阶段【质量保障】
+- **质量检测**：缺失值、异常值、重复数据自动识别
+- **标准化处理**：统一数据格式和时间边界
+- **特征工程**：技术指标、衍生特征自动计算
+- **质量报告**：JSON格式质量报告自动生成
 
-## 3. 数据分发阶段
-- 处理后的数据按需分发到各个分析模块
-- 支持实时和批量数据分发
+## 3. 数据分发阶段【高效路由】
+- **智能分发**：按需分发到各分析模块
+- **实时/批量**：支持两种处理模式
+- **缓存优化**：三级缓存架构提升访问效率
+- **降级策略**：故障时自动降级处理
 
-## 4. 数据存储阶段
-- 结果数据存储到MongoDB
-- 热点数据缓存到Redis
-- 支持高效的数据检索和访问
+## 4. 数据存储阶段【持久化保障】
+- **MongoDB存储**：结构化数据持久化
+- **Redis缓存**：热点数据高速缓存
+- **血缘追踪**：完整的数据血缘链记录
+- **版本管理**：支持数据版本回溯
 
-## 5. 质量监控阶段
-- 自动生成数据质量报告
-- 异常数据告警机制
-- 数据处理性能监控
+## 5. 质量监控阶段【实时监控】
+- **自动报告**：数据质量报告自动生成
+- **异常告警**：多维度异常检测和告警
+- **性能监控**：处理延迟、吞吐量实时监控
+- **可视化看板**：Streamlit实时数据看板
 
-# UI展示
+## 6. 血缘追踪系统【创新特性】
+- **统一trace_id**：贯穿raw→features→fusion完整链路
+- **审计日志**：每个处理阶段都有详细记录
+- **回溯能力**：支持精确的历史状态回溯
+- **决策复现**：基于trace_id的决策过程复现
 
-为了方便监控数据状态和系统运行情况，Web UI提供了一个专门的"数据看板"页面，展示以下信息：
+# UI展示【增强版数据看板】
 
-## 基础股票池信息
-- **股票总数**: 当前股票池中的股票总数
-- **数据覆盖范围**: 每只股票的数据覆盖时间范围（最早日期 - 最新日期）
+系统提供**专业级数据监控看板**，实现数据全生命周期的可视化追踪：
 
-## 数据更新日志
-- **更新记录**: 显示最近的更新任务记录，包括：
-  - 更新的股票列表
-  - 数据类型（日线、分钟线、财务数据等）
-  - 时间范围
-  - 更新状态（成功/失败）
-  - 更新时间戳
+## 📊 数据血缘追踪看板
+- **trace_id追踪**：完整展示raw→features→fusion数据流转路径
+- **处理阶段审计**：每个处理阶段的详细日志和时间戳
+- **质量指标追踪**：各阶段数据质量指标的实时变化
+- **异常回溯**：支持基于trace_id的异常问题快速定位
 
-## 系统状态监控
-- **数据加载状态**: 实时显示数据加载进度和状态
-- **缓存命中率**: 显示各级缓存的命中率统计
-- **系统性能指标**: CPU、内存使用情况等系统资源监控
+## 📈 基础股票池信息
+- **股票总数统计**：当前股票池中的股票总数和分类统计
+- **数据覆盖范围**：每只股票的数据覆盖时间范围（最早-最新日期）
+- **更新频率分析**：不同数据类型的更新频率统计
+- **完整性评估**：数据完整性的可视化展示
 
-## 策略运行状态
-- **策略执行情况**: 各策略的执行状态和性能指标
-- **风险控制状态**: 风险管理模块的运行状态
-- **交易执行状态**: 模拟交易的执行情况
+## 🔄 数据更新日志【实时更新】
+- **任务执行记录**：
+  - 更新股票列表（支持搜索和筛选）
+  - 数据类型（日线/分钟线/财务/新闻/政策）
+  - 时间范围和数据量统计
+  - 执行状态（成功/失败/进行中）
+  - 详细错误信息和处理建议
+  - 执行耗时和性能指标
+
+## ⚡ 系统状态监控【实时监控】
+- **三级缓存监控**：
+  - L0 MemoryCache：命中率、响应时间、内存占用
+  - L1 Redis：命中率、连接状态、内存使用
+  - L2 MongoDB：查询性能、存储空间、索引状态
+- **数据加载状态**：实时进度条和百分比显示
+- **系统资源监控**：CPU、内存、网络、磁盘使用情况
+- **性能告警**：实时异常检测和告警推送
+
+## 🎯 策略运行状态
+- **策略执行矩阵**：
+  - 各策略执行状态和成功率统计
+  - 策略性能指标（收益、风险、夏普比率等）
+  - 实时信号生成状态
+- **风险控制监控**：
+  - 风险指标实时计算和阈值监控
+  - 风险事件记录和处理结果
+- **交易执行追踪**：
+  - 模拟交易执行详情和成交记录
+  - 交易成本分析和滑点统计
+
+## 📋 数据质量报告【自动生成】
+- **质量指标仪表板**：
+  - 缺失率、异常率、重复率、覆盖度
+  - 时间序列质量趋势图
+  - 异常数据分布热力图
+- **质量报告下载**：支持PDF/Excel格式质量报告导出
+- **改进建议**：基于质量分析的智能优化建议
 
 这样的设计确保了数据获取的自动化和智能化，为后续的量化策略研究和回测提供了坚实、可靠的数据基础，同时方便用户实时监控系统运行状态。
 
@@ -511,50 +601,3 @@ BacktestEngine（回测引擎）
 - **定位**: 整个交易系统的"演练场"，负责驱动历史数据，模拟和编排上述所有角色的协作流程，以评估策略的历史表现。
 - **核心交互**: 在回测过程中，`BacktestEngine` 会调用 `PaperTradingVenue` 作为其核心的交易执行方，从而统一回测与未来模拟交易的环境。
 - **文件**: `backtest/engine/backtest_engine.py`
-
-## 手动配置
-
-如果不使用Docker，请按照以下步骤配置环境：
-
-### 1. 创建虚拟环境
-```bash
-# 使用Anaconda
-conda create -n stock_trading python=3.9
-conda activate stock_trading
-# 安装依赖
-pip install -r requirements.txt
-```
-
-### 2. 配置数据库
-- 安装MongoDB并启动服务（默认端口27017）
-- 安装Redis并启动服务（默认端口6379）
-
-### 3. 配置API密钥
-在`.env`文件中配置Tushare API密钥：
-```
-TUSHARE_TOKEN=your_tushare_token
-```
-
-## 自动更新机制
-
-为了确保readme2.md中的目录结构与项目实际结构保持同步，我们提供了自动更新机制：
-
-### 1. 手动更新
-运行以下脚本可手动更新目录结构：
-```bash
-# Windows
-scripts\update_readme2.bat
-
-# Linux/MacOS 或直接运行Python脚本
-python scripts/update_readme2.py
-```
-
-### 2. 定时自动更新
-在Linux/MacOS系统中，可以通过cron设置定时任务实现自动更新：
-```bash
-# 设置每天凌晨2点自动更新
-python scripts/update_readme2.py --setup-cron
-```
-
-### 3. 开发阶段更新
-在项目开发过程中，建议在重要结构调整后手动运行更新脚本，确保文档与代码保持一致。

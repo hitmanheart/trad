@@ -9,12 +9,12 @@ import numpy as np
 from config.config_manager import ConfigManager
 from core.logging.log_config import get_logger
 from core.trading_engine_structs import SSOTEvaluator
-from data.loader.data_loader import DataLoader
-from data.stock_pool_manager import StockPoolManager
 from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
 from strategies.evolutionary_optimizer import RewardMechanism
 from strategies.strategy_evaluator_selector import StrategySelector
 from strategies.training_manager import TrainingManager
+from trad_data.loader.data_loader import DataLoader
+from trad_data.stock_pool_manager import StockPoolManager
 
 # 统一日志
 logger = get_logger(__name__)

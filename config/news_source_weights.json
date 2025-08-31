@@ -1,0 +1,64 @@
+{
+  "source_weights": {
+    "财联社": {
+      "weight": 0.95,
+      "category": "权威财经",
+      "reliability": 0.98,
+      "description": "财联社实时财经新闻，政策解读权威"
+    },
+    "新华社": {
+      "weight": 0.98,
+      "category": "权威发布",
+      "reliability": 0.99,
+      "description": "新华社官方权威新闻，政策导向"
+    },
+    "人民网": {
+      "weight": 0.96,
+      "category": "权威发布",
+      "reliability": 0.98,
+      "description": "人民网权威新闻，政策解读"
+    },
+    "新浪财经": {
+      "weight": 0.75,
+      "category": "商业媒体",
+      "reliability": 0.85,
+      "description": "新浪财经商业新闻"
+    },
+    "东方财富": {
+      "weight": 0.70,
+      "category": "商业媒体",
+      "reliability": 0.80,
+      "description": "东方财富网财经新闻"
+    },
+    "腾讯财经": {
+      "weight": 0.72,
+      "category": "商业媒体",
+      "reliability": 0.82,
+      "description": "腾讯财经新闻"
+    }
+  },
+  "policy_keywords": [
+    "央行",
+    "证监会",
+    "银保监会",
+    "财政部",
+    "发改委",
+    "国务院",
+    "A股",
+    "股市",
+    "政策",
+    "监管",
+    "降准",
+    "降息",
+    "IPO",
+    "退市",
+    "注册制",
+    "科创板",
+    "创业板",
+    "北交所",
+    "量化交易",
+    "程序化交易"
+  ],
+  "authoritative_threshold": 0.90,
+  "policy_boost_factor": 1.5
+}

@@ -84,8 +84,8 @@ class RiskParityPositionSizer(AbstractPositionSizer):
         This is a simplified example and might need adjustments for a real-world scenario.
         """
         date = initial_order.timestamp
-        all_assets = list(portfolio.positions.keys()) + [initial_order.symbol]
-        all_assets = sorted(list(set(all_assets)))
+        all_assets = [*list(portfolio.positions.keys()), initial_order.symbol]
+        all_assets = sorted(set(all_assets))
 
         returns_list = []
         for asset in all_assets:

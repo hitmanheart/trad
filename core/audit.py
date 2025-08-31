@@ -1,8 +1,10 @@
 import json
+import os
 import uuid
 
 from datetime import datetime
 from pathlib import Path
+from typing import Optional
 
 from loguru import logger
 
@@ -17,13 +19,10 @@ class AuditLogger:
     提供一个用于记录和管理审计日志的中央服务。
     """
 
-    def __init__(self, log_dir: Path | str = "g:/gp/trad/logs/audit"):
-        """
-        初始化审计日志记录器。
-
-        Args:
-            log_dir (Path | str): 审计日志文件的存储目录。
-        """
+    def __init__(self, log_dir: Optional[Path | str] = None):
+        if log_dir is None:
+            # 使用相对路径而不是绝对路径
+            log_dir = os.path.join(os.getcwd(), "logs", "audit")
         self.log_dir = Path(log_dir)
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self.log_file = self.log_dir / f"audit_{datetime.now().strftime('%Y%m%d')}.jsonl"

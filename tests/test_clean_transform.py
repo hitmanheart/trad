@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from data.clean_transform import DataCleaner
+from trad_data.clean_transform import DataCleaner
 
 
 class TestDataCleaner(unittest.TestCase):

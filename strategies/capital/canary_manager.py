@@ -1,8 +1,8 @@
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import pandas as pd
 
-from core.governance.canary_policy import BaseCanaryPolicy  # Updated import
+from core.governance.canary_policy import BaseCanaryPolicy, ContextualCanaryPolicy
 
 
 class CanaryManager:
@@ -29,23 +29,53 @@ class CanaryManager:
         self.config = config
         self.history = []
 
-    def run_evaluation(self, champion_performance: pd.DataFrame, challenger_performance: pd.DataFrame) -> str:
+    def run_evaluation(
+        self,
+        champion_performance: pd.DataFrame,
+        challenger_performance: pd.DataFrame,
+        market_context: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """
         运行完整的评估和决策流程。
 
         Args:
             champion_performance (pd.DataFrame): 冠军策略的历史表现数据。
             challenger_performance (pd.DataFrame): 挑战者策略的历史表现数据。
+            market_context (str, optional): 当前的市场环境。默认为 None。
 
         Returns:
-            str: 决策结果（'PROMOTE', 'ROLLBACK', 'MAINTAIN'）。
+            Dict[str, Any]: 包含决策结果和原因的字典。
         """
         evaluation_result = self.policy.evaluate(champion_performance, challenger_performance)
-        decision = self.policy.decide(evaluation_result)
-        self.record_decision(decision, evaluation_result)
-        return decision
 
-    def record_decision(self, decision: str, evaluation_result: dict):
+        # 如果是上下文感知策略，则传递上下文
+        if isinstance(self.policy, ContextualCanaryPolicy):
+            decision = self.policy.decide(evaluation_result, current_context=market_context)
+        else:
+            decision = self.policy.decide(evaluation_result)
+
+        # 统一决策格式
+        if isinstance(decision, str):
+            decision_details = {"action": decision, "reason": "Decision made by policy."}
+        else:
+            decision_details = decision  # 假设策略返回一个字典
+
+        self.record_decision(decision_details, evaluation_result)
+        return decision_details
+
+    def get_current_market_context(self) -> str:
+        """
+        获取当前的市场环境。
+
+        在真实实现中，这里会调用 MarketEnvJudge 或其他服务来判断。
+        为了简化，我们暂时返回一个固定的值或随机值。
+        """
+        # TODO: 集成 MarketEnvJudge
+        from strategies.market_env_judge import MarketEnvJudge
+
+        return MarketEnvJudge.get_current_environment()
+
+    def record_decision(self, decision: Dict[str, Any], evaluation_result: dict):
         """
         记录灰度决策历史。
 

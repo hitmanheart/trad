@@ -8,6 +8,13 @@ class BaseIndicator(ABC):
     所有技术指标的抽象基类。
     """
 
+    def __init__(self, **kwargs):
+        """
+        存储指标参数。
+        """
+        for key, value in kwargs.items():
+            setattr(self, key, value)
+
     @abstractmethod
     def calculate(self, data: pd.DataFrame) -> pd.DataFrame:
         """

@@ -4,13 +4,16 @@ from .base import BaseIndicator
 
 
 class Momentum(BaseIndicator):
-    def calculate(self, data: pd.DataFrame, period: int = 10) -> pd.DataFrame:
+    def __init__(self, period: int = 10, **kwargs):
+        super().__init__(**kwargs)
+        self.period = period
+
+    def calculate(self, data: pd.DataFrame) -> pd.DataFrame:
         """
         Calculates the Momentum.
 
         Args:
             data (pd.DataFrame): DataFrame with price data.
-            period (int): The period for momentum calculation.
 
         Returns:
             pd.DataFrame: DataFrame with Momentum column added.
@@ -18,6 +21,6 @@ class Momentum(BaseIndicator):
         if "close" not in data.columns:
             raise ValueError("Data must contain 'close' column.")
 
-        data[f"momentum_{period}"] = data["close"] - data["close"].shift(period)
+        data[f"momentum_{self.period}"] = data["close"] - data["close"].shift(self.period)
 
         return data

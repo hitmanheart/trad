@@ -86,6 +86,8 @@ class TestCanaryAnalysisService(unittest.TestCase):
             "reason": "Challenger Sharpe Ratio (2.2) > Champion (1.8) and threshold (1.5)",
         }
         self.service.canary_manager.run_evaluation = MagicMock(return_value=mock_decision)
+        mock_market_context = {"market": "bull"}
+        self.service.canary_manager.get_current_market_context = MagicMock(return_value=mock_market_context)
 
         self.service.run_analysis_cycle()
 
@@ -93,7 +95,7 @@ class TestCanaryAnalysisService(unittest.TestCase):
         self.mock_retriever_instance.get_performance.assert_any_call("champion_v1")
         self.mock_retriever_instance.get_performance.assert_any_call("challenger_a")
         self.service.canary_manager.run_evaluation.assert_called_once_with(
-            self.mock_champion_performance, self.mock_challenger_performance
+            self.mock_champion_performance, self.mock_challenger_performance, market_context=mock_market_context
         )
         self.service.strategy_manager.promote_challenger_to_champion.assert_called_once_with(
             "challenger_a", "production"

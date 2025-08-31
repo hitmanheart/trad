@@ -125,7 +125,7 @@ def setup_cron_job():
         # 获取当前脚本路径
         script_path = os.path.abspath(__file__)
         project_root = Path(script_path).parent.parent
-        readme2_path = project_root / "readme2.md"
+        project_root / "readme2.md"
 
         # 创建cron命令
         cron_command = f"0 2 * * * cd {project_root} && python {script_path}\n"

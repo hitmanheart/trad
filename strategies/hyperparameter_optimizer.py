@@ -408,7 +408,7 @@ class HyperparameterOptimizer:
 
             # 4. 实例化并运行回测引擎
             engine = BacktestEngine(config_manager=config_manager)
-            result = engine.run_backtest(strategy_or_config=backtest_config)
+            engine.run_backtest(strategy_or_config=backtest_config)
 
             # 5. 生成报告并获取输出路径
             report_dir = engine.generate_report()

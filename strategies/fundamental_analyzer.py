@@ -420,7 +420,7 @@ class FundamentalAnalyzer:
 
 if __name__ == "__main__":
     # 测试代码
-    from data.data_processor import DataProcessor
+    from trad_data.data_processor import DataProcessor
 
     data_processor = DataProcessor()
     analyzer = FundamentalAnalyzer(data_processor=data_processor)

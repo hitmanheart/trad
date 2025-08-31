@@ -1,23 +1,22 @@
-# 使用官方Python镜像作为基础，选择稳定版本
-FROM python:3.11.9-slim-bookworm
+# Stage 1: Builder
+FROM python:3.11.9-slim-bookworm as builder
 
-# 设置工作目录
 WORKDIR /app
 
-# 安装编译TA-Lib所需的依赖
+# Change apt source to Tsinghua mirror
+RUN sed -i 's/deb.debian.org/mirrors.tuna.tsinghua.edu.cn/g' /etc/apt/sources.list.d/debian.sources
+
+# Install build dependencies for TA-Lib
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
-    g++ \
     wget \
     build-essential \
-    curl \
-    git \
-    unzip \
+    gcc \
+    g++ \
     && rm -rf /var/lib/apt/lists/*
 
-# 下载并安装TA-Lib
-RUN wget http://prdownloads.sourceforge.net/ta-lib/ta-lib-0.4.0-src.tar.gz && \
-    tar -xzf ta-lib-0.4.0-src.tar.gz && \
+# Download and install TA-Lib from a reliable source
+COPY ta-lib-0.4.0-src.tar.gz .
+RUN tar -xzf ta-lib-0.4.0-src.tar.gz && \
     cd ta-lib/ && \
     ./configure --prefix=/usr && \
     make && \
@@ -25,36 +24,71 @@ RUN wget http://prdownloads.sourceforge.net/ta-lib/ta-lib-0.4.0-src.tar.gz && \
     cd .. && \
     rm -r ta-lib ta-lib-0.4.0-src.tar.gz
 
-# 复制requirements.txt并安装Python依赖
+# Copy requirements files
 COPY requirements.txt requirements-dev.txt ./
-RUN pip install --no-cache-dir --force-reinstall -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple && \
-    pip install --no-cache-dir --force-reinstall -r requirements-dev.txt -i https://pypi.tuna.tsinghua.edu.cn/simple && \
-    pip install TA-Lib -i https://pypi.tuna.tsinghua.edu.cn/simple
+
+# Install Python dependencies
+# First, install numpy as a base dependency
+RUN pip install --user --no-cache-dir numpy>=1.21.0 -i https://pypi.tuna.tsinghua.edu.cn/simple
+
+# Then, install other dependencies from requirements.txt
+RUN pip install --user --no-cache-dir -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple || \
+    (echo "Failed to install from mirror, trying without..." && pip install --user --no-cache-dir -r requirements.txt)
+
+# Install dev dependencies
+RUN pip install --user --no-cache-dir -r requirements-dev.txt -i https://pypi.tuna.tsinghua.edu.cn/simple || \
+    (echo "Failed to install dev deps from mirror, trying without..." && pip install --user --no-cache-dir -r requirements-dev.txt)
+
+# Install TA-Lib python wrapper
+RUN pip install --user --no-cache-dir TA-Lib -i https://pypi.tuna.tsinghua.edu.cn/simple
+
+
+# Stage 2: Final image
+FROM python:3.11.9-slim-bookworm
+
+WORKDIR /app
+
+# Change apt source to Tsinghua mirror
+RUN sed -i 's/deb.debian.org/mirrors.tuna.tsinghua.edu.cn/g' /etc/apt/sources.list.d/debian.sources
+
+# Install runtime dependencies that are not python packages
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    git \
+    unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy installed python packages from builder stage
+COPY --from=builder /root/.local /root/.local
+# Copy TA-Lib library and headers from builder stage
+COPY --from=builder /usr/lib/libta_lib* /usr/lib/
+RUN mkdir -p /usr/include/ta-lib/
+COPY --from=builder /usr/include/ta-lib/* /usr/include/ta-lib/
 
 # Copy pre-downloaded NLTK data
 RUN mkdir -p /usr/local/share/nltk_data/sentiment
 COPY vader_lexicon.zip /usr/local/share/nltk_data/sentiment/
 
-
-# 复制项目代码
+# Copy project code
 COPY . .
 
-# 设置环境变量
-ENV PATH=/usr/local/bin:$PATH:/root/.local/bin \
+# Set environment variables
+ENV PATH=/root/.local/bin:$PATH \
     PYTHONPATH=/app:$PYTHONPATH \
     PYTHONUNBUFFERED=1 \
     TZ=Asia/Shanghai \
-    LOG_LEVEL=INFO
+    LOG_LEVEL=INFO \
+    LD_LIBRARY_PATH=/usr/lib:$LD_LIBRARY_PATH
 
-# 创建日志目录
+# Create logs directory
 RUN mkdir -p /app/logs
 
-# 添加健康检查
+# Add healthcheck
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
     CMD curl --fail http://localhost:8501/_stcore/health || exit 1
 
-# 暴露Streamlit默认端口
+# Expose port
 EXPOSE 8501
 
-# 运行应用
+# Run application
 CMD ["python", "app.py", "--web"]

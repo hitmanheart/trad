@@ -1,15 +1,28 @@
+from typing import Dict, List
+
 import pandas as pd
 
-from data.loader.data_loader import DataLoader
+from backtest.data_handling.data_manager import BacktestDataManager
+from strategies.market_env_judge import MarketEnvJudge
 
 
 class MarketDataProvider:
     """
-    提供市场环境数据。
+    提供市场数据，包括K线和市场环境。
     """
 
-    def __init__(self, data_loader: DataLoader):
-        self.data_loader = data_loader
+    def __init__(self, data_manager: BacktestDataManager):
+        self.data_manager = data_manager
+        self.market_env_judge = MarketEnvJudge()
+
+    def get_all_data(
+        self, symbols: List[str], start_date: str = "2020-01-01", end_date: str = "2023-01-01"
+    ) -> Dict[str, pd.DataFrame]:
+        """
+        获取指定代码和时间范围的所有K线数据。
+        这是一个代理方法，调用内部的DataManager。
+        """
+        return self.data_manager.get_stock_pool_data(symbols, start_date, end_date)
 
     def get_market_env_history(self, start_date: str, end_date: str) -> pd.DataFrame:
         """

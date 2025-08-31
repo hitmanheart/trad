@@ -1,10 +1,13 @@
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
 
 # 定义AI交易员类型
-TRADER_TYPES = ["Conservative", "Trend", "Opportunistic", "Explorer"]
+TRADER_TYPES = ["conservative", "trend", "opportunistic", "explorer"]
+
+
+from backtest.engine.backtest_engine import BacktestEngine
 
 
 class StrategyEvaluator:
@@ -12,12 +15,18 @@ class StrategyEvaluator:
     评估一个给定策略配置在历史数据上的表现，并提供多维度分析。
     """
 
-    def __init__(self, backtesting_engine):
+    def __init__(self, backtesting_engine: BacktestEngine, fitness_weights: Dict[str, Dict[str, float]]):
         """
         初始化评估器。
         :param backtesting_engine: 用于执行回测的引擎。
+        :param fitness_weights: 一个字典，定义了不同交易员类型的适应度计算权重。
         """
+        if not backtesting_engine:
+            raise ValueError("Backtesting engine must be provided.")
+        if not fitness_weights:
+            raise ValueError("Fitness weights must be provided.")
         self.backtesting_engine = backtesting_engine
+        self.fitness_weights = fitness_weights
 
     def evaluate(
         self,
@@ -26,7 +35,7 @@ class StrategyEvaluator:
         end_date: str,
         all_data: dict,
         market_env_history: pd.DataFrame = None,
-        population: List[Dict[str, Any]] = None,
+        population_phenotypes: Optional[List[Dict[str, Any]]] = None,
     ) -> dict:
         """
         执行回测并计算多维性能指标。
@@ -36,7 +45,7 @@ class StrategyEvaluator:
         :param end_date: 回测结束日期。
         :param all_data: 预加载的所有股票数据。
         :param market_env_history: 包含市场环境标签的时间序列DataFrame。
-        :param population: 当前策略所属的种群，用于计算新颖性。
+        :param population_phenotypes: 现有种群的表型列表，用于计算新颖性。
         :return: 一个包含多维评估结果的字典。
         """
         # 1. 运行回测并获取基础结果
@@ -57,11 +66,17 @@ class StrategyEvaluator:
         # 3. 计算情境表现
         contextual_performance = self._calculate_contextual_performance(portfolio_history_df, market_env_history)
 
-        # 4. 计算交易员匹配度
-        trader_fitness = self._calculate_trader_fitness(general_performance, contextual_performance)
+        # 4. 提取当前策略的表型（包含行为特征）
+        current_phenotype = self._get_strategy_phenotype(strategy_config, portfolio_history_df)
 
         # 5. 计算新颖性得分
-        novelty_score = self._calculate_novelty_score(strategy_config, population)
+        novelty_score = self._calculate_novelty_score(
+            current_phenotype, population_phenotypes if population_phenotypes else []
+        )
+        general_performance["novelty_score"] = novelty_score
+
+        # 6. 计算交易员匹配度（现在包含新颖性）
+        trader_fitness = self._calculate_trader_fitness(general_performance, contextual_performance)
 
         return {
             "general_performance": general_performance,
@@ -69,6 +84,7 @@ class StrategyEvaluator:
             "trader_fitness": trader_fitness,
             "novelty_score": novelty_score,
             "portfolio_values": portfolio_history_df["total_value"].values.tolist(),
+            "phenotype": current_phenotype,
         }
 
     def _run_backtest(self, strategy_config, start_date, end_date, all_data):
@@ -146,49 +162,179 @@ class StrategyEvaluator:
         """根据AI交易员画像计算匹配度分数。"""
         fitness_scores = {}
 
-        # 权重可以后续通过配置管理
-        weights = {
-            "Conservative": {"sharpe_ratio": 0.5, "max_drawdown": -0.3, "sortino_ratio": 0.2},
-            "Trend": {"total_return": 0.4, "win_rate": 0.3, "calmar_ratio": 0.3},
-            "Opportunistic": {"profit_factor": 0.5, "total_trades": 0.2, "contextual_volatile_return": 0.3},
-            "Explorer": {"novelty_score": 0.6, "total_return": 0.4},  # 依赖外部传入novelty
-        }
-
         for trader in TRADER_TYPES:
             score = 0
-            for metric, weight in weights.get(trader, {}).items():
+            for metric, weight in self.fitness_weights.get(trader, {}).items():
                 if metric.startswith("contextual"):
                     env = metric.split("_")[1]
                     score += contextual_perf.get(env, {}).get("total_return", 0) * weight
-                elif metric != "novelty_score":  # novelty 在此不处理
+                else:
                     score += general_perf.get(metric, 0) * weight
             fitness_scores[trader] = score
 
         return fitness_scores
 
-    def _calculate_novelty_score(self, strategy_config: Dict[str, Any], population: List[Dict[str, Any]]) -> float:
+    def _get_strategy_phenotype(
+        self, strategy_config: Dict[str, Any], portfolio_history: pd.DataFrame = None
+    ) -> Dict[str, Any]:
         """
-        计算策略的新颖性得分（简化版）。
-        真实实现会更复杂，这里仅作占位。
+        从策略配置和回测历史中提取表型特征。
         """
-        if not population or len(population) < 2:
-            return 0.5  # 如果种群很少，给予一个中等分数
+        params = strategy_config.get("params", {})
 
-        # 简化逻辑：计算与种群中其他策略的参数差异性
-        # 注意：这是一个非常粗略的模拟
-        param_str = str(strategy_config.get("params", {}))
+        # 1. 指标和参数 (Genotype)
+        indicators = params.get("indicators", {})
+        indicator_features = {}
+        for _name, ind_cfg in indicators.items():
+            indicator_features[ind_cfg["class"]] = {k: v for k, v in ind_cfg.items() if k != "class"}
+
+        # 2. 逻辑复杂度 (Genotype)
+        buy_logic = params.get("buy_logic", "")
+        sell_logic = params.get("sell_logic", "")
+        buy_complexity = buy_logic.count(" and ") + buy_logic.count(" or ") + 1
+        sell_complexity = sell_logic.count(" and ") + sell_logic.count(" or ") + 1
+
+        # 3. 环境亲和度 (Genotype)
+        env_affinity = params.get("env_affinity", {})
+
+        # 4. 行为特征 (Phenotype from Behavior)
+        behavioral_features = {}
+        if portfolio_history is not None and not portfolio_history.empty:
+            returns = portfolio_history["total_value"].pct_change().dropna()
+            if not returns.empty:
+                behavioral_features = {
+                    "returns_mean": returns.mean(),
+                    "returns_std": returns.std(),
+                    "returns_skew": returns.skew(),
+                    "returns_kurt": returns.kurtosis(),
+                    # Downsample portfolio values to a fixed length (e.g., 20 points)
+                    "downsampled_equity_curve": np.interp(
+                        np.linspace(0, len(portfolio_history) - 1, 20),
+                        np.arange(len(portfolio_history)),
+                        portfolio_history["total_value"].values,
+                    ).tolist(),
+                }
+
+        return {
+            "indicators": indicator_features,
+            "buy_complexity": buy_complexity,
+            "sell_complexity": sell_complexity,
+            "env_affinity": env_affinity,
+            "behavioral": behavioral_features,
+        }
+
+    def _calculate_phenotype_distance(self, phenotype1: Dict[str, Any], phenotype2: Dict[str, Any]) -> float:
+        """
+        计算两个策略表型之间的距离。
+        """
+        total_distance = 0
+
+        # 1. 指标距离 (Jaccard + Param distance)
+        indicators1 = phenotype1.get("indicators", {})
+        indicators2 = phenotype2.get("indicators", {})
+        ind_set1 = set(indicators1.keys())
+        ind_set2 = set(indicators2.keys())
+
+        union_len = len(ind_set1.union(ind_set2))
+        jaccard_dist = 1 - len(ind_set1.intersection(ind_set2)) / union_len if union_len > 0 else 0
+        total_distance += jaccard_dist
+
+        # 参数距离 (for common indicators)
+        param_dist = 0
+        common_inds = ind_set1.intersection(ind_set2)
+        if common_inds:
+            param_dists = []
+            for ind in common_inds:
+                params1 = indicators1[ind]
+                params2 = indicators2[ind]
+                all_param_keys = set(params1.keys()).union(set(params2.keys()))
+                if not all_param_keys:
+                    continue
+
+                p_dist = 0
+                for key in all_param_keys:
+                    val1 = params1.get(key, 0)
+                    val2 = params2.get(key, 0)
+                    # Normalize by dividing by the sum, prevent division by zero
+                    if isinstance(val1, (int, float)) and isinstance(val2, (int, float)):
+                        denominator = abs(val1) + abs(val2)
+                        p_dist += abs(val1 - val2) / denominator if denominator > 0 else 0
+                param_dists.append(p_dist / len(all_param_keys) if all_param_keys else 0)
+            param_dist = np.mean(param_dists) if param_dists else 0
+        total_distance += param_dist
+
+        # 2. 逻辑复杂度距离
+        buy_c1, buy_c2 = phenotype1.get("buy_complexity", 1), phenotype2.get("buy_complexity", 1)
+        sell_c1, sell_c2 = phenotype1.get("sell_complexity", 1), phenotype2.get("sell_complexity", 1)
+        buy_denom = float(buy_c1 + buy_c2)
+        sell_denom = float(sell_c1 + sell_c2)
+        buy_dist = abs(buy_c1 - buy_c2) / buy_denom if buy_denom > 0 else 0
+        sell_dist = abs(sell_c1 - sell_c2) / sell_denom if sell_denom > 0 else 0
+        logic_dist = (buy_dist + sell_dist) / 2.0
+        total_distance += logic_dist
+
+        # 3. 环境亲和度距离
+        env1 = phenotype1.get("env_affinity", {})
+        env2 = phenotype2.get("env_affinity", {})
+        all_env_keys = set(env1.keys()).union(set(env2.keys()))
+        if all_env_keys:
+            env_dist = 0
+            for key in all_env_keys:
+                val1 = env1.get(key, 0)
+                val2 = env2.get(key, 0)
+                env_dist += abs(val1 - val2)
+            total_distance += env_dist / len(all_env_keys)
+
+        # 4. 行为距离 (Euclidean distance for normalized features)
+        behavior1 = phenotype1.get("behavioral", {})
+        behavior2 = phenotype2.get("behavioral", {})
+        if behavior1 and behavior2:
+            b_dist = 0
+            # a. Returns stats distance
+            stats_keys = ["returns_mean", "returns_std", "returns_skew", "returns_kurt"]
+            for key in stats_keys:
+                val1 = behavior1.get(key, 0)
+                val2 = behavior2.get(key, 0)
+                denominator = max(abs(val1), abs(val2), 1e-6)  # Avoid division by zero
+                b_dist += ((val1 - val2) / denominator) ** 2
+
+            # b. Equity curve distance (Euclidean)
+            curve1 = np.array(behavior1.get("downsampled_equity_curve", []))
+            curve2 = np.array(behavior2.get("downsampled_equity_curve", []))
+            if len(curve1) == len(curve2) and len(curve1) > 0:
+                # Normalize curves to start at 1
+                curve1 /= curve1[0]
+                curve2 /= curve2[0]
+                curve_dist = np.linalg.norm(curve1 - curve2) / np.sqrt(len(curve1))
+                b_dist += curve_dist**2
+
+            total_distance += np.sqrt(b_dist)
+
+        return total_distance
+
+    def _calculate_novelty_score(
+        self, current_phenotype: Dict[str, Any], population_phenotypes: List[Dict[str, Any]], k: int = 10
+    ) -> float:
+        """
+        计算策略的新颖性得分。
+        分数是该策略与种群中k个最近邻居的平均表型距离。
+        """
+        if not population_phenotypes or len(population_phenotypes) < 2:
+            return 0.5
+
         distances = []
-        for other_strategy in population:
-            if other_strategy == strategy_config:
-                continue
-            other_param_str = str(other_strategy.get("params", {}))
-            # 使用Jaccard距离的简化思想
-            set1 = set(param_str)
-            set2 = set(other_param_str)
-            dist = 1 - len(set1.intersection(set2)) / len(set1.union(set2)) if len(set1.union(set2)) > 0 else 0
+        for other_phenotype in population_phenotypes:
+            dist = self._calculate_phenotype_distance(current_phenotype, other_phenotype)
             distances.append(dist)
 
-        return np.mean(distances) if distances else 0.5
+        if not distances:
+            return 0.5
+
+        # Sort distances and take the average of the k-nearest
+        distances.sort()
+        k = min(k, len(distances))
+
+        return np.mean(distances[:k]) if k > 0 else 0.0
 
     def _get_default_evaluation(self) -> dict:
         """返回一组代表评估失败的默认值。"""

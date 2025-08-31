@@ -113,7 +113,7 @@ def test_mini_autogen_flow():
 
         generator = StrategyGenerator(search_space)
         backtest_engine = BacktestEngine()
-        evaluator = StrategyEvaluator(backtest_engine)
+        StrategyEvaluator(backtest_engine)
 
         # 生成3个策略进行测试
         num_strategies = 3
@@ -123,7 +123,7 @@ def test_mini_autogen_flow():
 
         for i in range(num_strategies):
             strategy_id = f"test_strategy_{datetime.now().strftime('%H%M%S')}_{i}"
-            logger.info(f"[{i+1}/{num_strategies}] 生成策略: {strategy_id}")
+            logger.info(f"[{i + 1}/{num_strategies}] 生成策略: {strategy_id}")
 
             # 生成策略
             strategy_config = generator.generate(strategy_id)
