@@ -219,11 +219,9 @@ class DataUpdateService:
                             int((completed_counter / max(1, total_tasks)) * 100),
                             self.system_status.data_loading_status.get("progress", 0) if self.system_status else 0,
                         )
-
                         remaining_tasks = total_tasks - completed_counter
 
                         # 预估剩余时间
-                        estimated_remaining = 0
                         if completed_counter > completed_tasks_at_start:
                             avg_time_per_task = elapsed / (completed_counter - completed_tasks_at_start)
                             estimated_remaining = int(avg_time_per_task * remaining_tasks)

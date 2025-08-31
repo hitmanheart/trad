@@ -193,7 +193,7 @@ class FundEventIntegration:
                 return False
 
             # 检查事件映射
-            return self.event_task_mapping
+            return bool(self.event_task_mapping)
 
         except Exception as e:
             self.logger.error(f"集成验证失败: {e}")
