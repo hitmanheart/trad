@@ -1,7 +1,7 @@
 import pandas as pd
 
 # Load the data
-file_path = "/app/data/mock_data.csv"
+file_path = "/app/trad_data/mock_data.csv"
 try:
     data = pd.read_csv(file_path)
     print(f"Successfully loaded {file_path}")

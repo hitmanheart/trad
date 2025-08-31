@@ -329,7 +329,7 @@ class GeneratedStrategy:
     代表由 autogen 模块自动生成的策略实例。
     """
 
-    content: str  # 策略的完整代码或其可执行表示
+    content: Dict[str, Any]  # 策略的完整代码或其可执行表示
     parameters: Dict[str, Any]  # 策略的超参数
     env_affinity: Dict[str, float]  # 环境亲和度，键为环境标签，值为适应度分数
     strategy_id: str = field(default_factory=lambda: str(uuid.uuid4()))

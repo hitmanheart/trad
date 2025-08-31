@@ -13,11 +13,11 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.evaluation import evaluate_policy
 
 from core.logging.log_config import get_logger
-from data.data_cache import DataCache
-from data.loader.data_loader import DataLoader
+from news.analyzers.news_policy_analyzer import NewsPolicyAnalyzer
 from strategies.ai_traders.base_trader import BaseEnvTrader
-from strategies.news_policy_analyzer import NewsPolicyAnalyzer
 from strategies.risk.risk_manager import RiskManager
+from trad_data.data_cache import DataCache
+from trad_data.loader.data_loader import DataLoader
 
 # 统一日志
 logger = get_logger(__name__)
@@ -392,7 +392,13 @@ class StableTrader(BaseEnvTrader):
         self.data_loader = DataLoader()
         self.risk_manager = RiskManager()
         self.news_analyzer = NewsPolicyAnalyzer()
-        self.cache = DataCache(cache_dir="cache/conservative_trader")
+        # 使用统一配置的缓存目录
+        from config.config_manager import get_config
+
+        unified_config = get_config()
+        cache_config = unified_config.get("cache", {})
+        cache_dir = cache_config.get("cache_dir", "./cache/conservative_trader")
+        self.cache = DataCache(cache_dir=cache_dir)
 
         # 从配置中获取参数
         self.window_size = self.config.get("window_size", 30)
@@ -701,10 +707,11 @@ if __name__ == "__main__":
     log_config.setup_logging()
 
     # 创建 StableTrader 实例
+    config_relative_path = os.path.join(os.getcwd(), "config", "trader_configs", "stable_config.json")
     trader = StableTrader(
         trader_id="stable_trader_001",
         version="1.0.0",
-        config_path="g:/gp/trad/config/trader_configs/stable_config.json",
+        config_path=config_relative_path,
     )
 
     # 加载并准备数据

@@ -25,11 +25,10 @@ def test_strategy_generation_fix():
         "services.strategy_generation_service.EvolutionaryOptimizer"
     ), patch("services.strategy_generation_service.StrategyManager") as mock_sm, patch(
         "services.strategy_generation_service.AIEvolutionaryFramework"
-    ) as mock_ai:
+    ):
         try:
             service = StrategyGenerationService(config_manager=mock_config_manager)
             mock_sm_instance = mock_sm.return_value
-            mock_ai_instance = mock_ai.return_value
 
             # 模拟报告
             mock_report = {

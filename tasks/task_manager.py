@@ -21,11 +21,12 @@ class Task:
 
 
 class TaskManager:
-    def __init__(self, max_workers=5):
+    def __init__(self, max_workers=5, incremental_update_service=None):
         self.max_workers = max_workers
         self.task_queue = queue.Queue()
         self.workers = []
         self.running = False
+        self.incremental_update_service = incremental_update_service
 
     def start(self):
         logger.info("Starting TaskManager with %d workers", self.max_workers)
@@ -63,6 +64,8 @@ class TaskManager:
     def _execute_task(self, task):
         if task.task_type == "data_loading":
             self._load_data(**task.kwargs)
+        elif task.task_type == "batch_data_loading":
+            self._batch_load_data(**task.kwargs)
         elif task.task_type == "backtest":
             self._run_backtest(**task.kwargs)
         elif task.task_type == "train_model":
@@ -72,6 +75,30 @@ class TaskManager:
 
     def _load_data(self, symbol, start_date, end_date):
         logger.info("Loading data for %s from %s to %s", symbol, start_date, end_date)
+        time.sleep(0.5)
+
+    def _batch_load_data(self, symbols, start_date, end_date):
+        """批量加载股票数据"""
+        logger.info("Batch loading data for %d symbols from %s to %s", len(symbols), start_date, end_date)
+
+        # 使用已注入的DataUpdateService实例
+        if self.incremental_update_service:
+            try:
+                logger.info("Starting batch data update for %d symbols using existing service", len(symbols))
+
+                # 使用已初始化的增量更新服务
+                self.incremental_update_service.load_historical_data(
+                    stocks=symbols,
+                    start_date=start_date,
+                    end_date=end_date,
+                )
+
+                logger.info("Batch data loading task dispatched for %d symbols", len(symbols))
+            except Exception as e:
+                logger.error("Error during batch data loading: %s", e)
+        else:
+            logger.error("No DataUpdateService instance available for batch data loading")
+
         time.sleep(0.5)
 
     def _run_backtest(self, strategy_name, symbol, start_date, end_date, initial_capital, risk_level):
@@ -105,10 +132,15 @@ class TaskManager:
 _task_manager_instance = None
 
 
-def get_task_manager(max_workers=5):
+def get_task_manager(max_workers=5, incremental_update_service=None):
     global _task_manager_instance
     if _task_manager_instance is None:
-        _task_manager_instance = TaskManager(max_workers=max_workers)
+        _task_manager_instance = TaskManager(
+            max_workers=max_workers, incremental_update_service=incremental_update_service
+        )
+    elif incremental_update_service is not None and _task_manager_instance.incremental_update_service is None:
+        # 如果已存在实例但没有设置服务，则更新它
+        _task_manager_instance.incremental_update_service = incremental_update_service
     return _task_manager_instance
 
 

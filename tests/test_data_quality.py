@@ -6,10 +6,10 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pandas as pd
 
-from data.alerting_manager import AlertingManager
-from data.missing_value_handler import MissingValueHandler
-from data.outlier_detector import OutlierDetector
-from data.quality_report import DataQualityReport
+from trad_data.alerting_manager import AlertingManager
+from trad_data.missing_value_handler import MissingValueHandler
+from trad_data.outlier_detector import OutlierDetector
+from trad_data.quality_report import DataQualityReport
 
 
 class TestDataQuality(unittest.TestCase):

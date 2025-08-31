@@ -1,0 +1,23 @@
+{
+    "news": {
+        "weight": 1.0,
+        "max_contrib_pct_default": 0.06,
+        "regime_adjustments": {
+            "choppy": 0.04,
+            "trending": 0.08,
+            "volatile": 0.06,
+            "stable": 0.05
+        }
+    },
+    "policy": {
+        "weight": 1.2,
+        "max_contrib_pct_default": 0.08,
+        "regime_adjustments": {
+            "choppy": 0.06,
+            "trending": 0.10,
+            "volatile": 0.08,
+            "stable": 0.07
+        }
+    },
+    "default_cap_pct": 0.06
+}

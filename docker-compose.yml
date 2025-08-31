@@ -1,34 +1,45 @@
+version: '3.8'
+
 services:
-  # 主应用服务
   app:
     build: .
-    command: ["python", "app.py", "--web"]
-    volumes:
-      - .:/app
-      - ./logs:/app/logs
-      - model_data:/app/models  # 挂载模型数据卷
-#      - pip_cache:/root/.cache/pip # 挂载pip缓存
-    working_dir: /app
-    environment:
-      - PYTHONPATH=/app
-      - PYTHONUNBUFFERED=1
-      - TZ=Asia/Shanghai
-      - MONGO_HOST=mongo
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - NLTK_DATA=/usr/local/share/nltk_data
+    container_name: trad-app
     ports:
       - "8501:8501"
+    volumes:
+      - .:/app
+      # 使用相对路径或环境变量而不是硬编码的绝对路径
+      - ${DOCKER_DATA_ROOT:-./docker_data}/data:/app/data
+      - ./logs:/app/logs
+    environment:
+      - PYTHONPATH=/app
+      - NLTK_DATA=/usr/local/share/nltk_data
     depends_on:
       - mongo
       - redis
-    restart: unless-stopped
+    networks:
+      - trad-net
+
+  api:
+    build: .
+    container_name: trad-api
+    command: uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/app
+    environment:
+      - PYTHONPATH=/app
+    depends_on:
+      - mongo
+    networks:
+      - trad-net
 
   # MongoDB服务
   mongo:
     image: mongo:6-jammy
     volumes:
-      - mongo_data:/data/db
+      - mongo_data:/app/trad_data/db
     environment:
       - MONGO_INITDB_DATABASE=trade_db
     ports:
@@ -39,6 +50,8 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+    networks:
+      - trad-net
 
   # Redis服务
   redis:
@@ -53,6 +66,8 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+    networks:
+      - trad-net
 
 # 数据卷配置
 volumes:
@@ -64,4 +79,10 @@ volumes:
     driver_opts:
       type: none
       o: bind
-      device: G:\GP\software\.pip_cache
+      # 使用相对路径而不是硬编码的绝对路径
+      device: ${PIP_CACHE_DIR:-./.pip_cache}
+
+# 网络配置
+networks:
+  trad-net:
+    driver: bridge

@@ -1,0 +1,28 @@
+{
+  "autogen_fitness_weights": {
+    "conservative": {
+      "total_return": 0.1,
+      "sharpe_ratio": 0.4,
+      "sortino_ratio": 0.4,
+      "max_drawdown": -0.1,
+      "novelty_score": 0.1
+    },
+    "trend": {
+      "total_return": 0.3,
+      "sharpe_ratio": 0.3,
+      "calmar_ratio": 0.2,
+      "win_rate": 0.1,
+      "novelty_score": 0.1
+    },
+    "opportunistic": {
+      "total_return": 0.5,
+      "profit_factor": 0.3,
+      "max_drawdown": -0.1,
+      "novelty_score": 0.2
+    },
+    "explorer": {
+      "total_return": 0.2,
+      "novelty_score": 0.8
+    }
+  }
+}

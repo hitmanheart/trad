@@ -137,7 +137,7 @@ class StrategyGenerationService:
             return
 
         # 提取数据
-        variant_id = best_individual["id"]
+        best_individual["id"]
         params = best_individual["params"]
         performance = best_individual["performance"]
 
@@ -172,9 +172,7 @@ class StrategyGenerationService:
 
         # 找到所有基于该策略的挑战者
         base_challengers = [
-            strategy_id
-            for strategy_id in all_strategies.keys()
-            if strategy_id.startswith(f"{base_strategy_name}_challenger_")
+            strategy_id for strategy_id in all_strategies if strategy_id.startswith(f"{base_strategy_name}_challenger_")
         ]
 
         # 计算下一个版本号
@@ -183,13 +181,13 @@ class StrategyGenerationService:
 
         # 添加挑战者策略
         if self.strategy_manager:
-            self.strategy_manager.add_challenger(
+            self.strategy_manager.add_challenger_strategy(
                 strategy_id=challenger_id,
                 strategy_class=base_strategy_class_name,
                 parameters=params,
                 performance_metrics=performance,
             )
 
-            logger.info(f"Successfully added challenger strategy: {challenger_id} " f"with performance: {performance}")
+            logger.info(f"Successfully added challenger strategy: {challenger_id} with performance: {performance}")
         else:
             logger.warning("No strategy manager available to add challenger")

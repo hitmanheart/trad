@@ -1,14 +1,20 @@
 import copy
 import time
+import uuid
 
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import asdict
 from enum import Enum
 from typing import Any, Dict, List, Tuple
 
 import numpy as np
 
+from config.config_manager import ConfigManager
+
 from .evaluator import StrategyEvaluator
 from .generator import StrategyGenerator
 from .monitor import StrategyEvolutionMonitor
+from .persistence.result_persistence import ResultPersistence
 from .search_space import get_default_search_space
 
 
@@ -36,10 +42,21 @@ class AutogenService:
         """
         self.search_space = get_default_search_space()
         self.generator = StrategyGenerator(self.search_space)
-        self.evaluator = StrategyEvaluator(backtesting_engine)
+
+        # 从配置加载适应度权重
+        config_manager = ConfigManager.get_instance()
+        autogen_config = config_manager.get_config().get("autogen_fitness_weights", {})
+
+        # 创建一个统一的评估器实例
+        self.evaluator = StrategyEvaluator(
+            backtesting_engine,
+            fitness_weights=autogen_config,
+        )
+
         self.strategy_manager = strategy_manager
         self.market_data_provider = market_data_provider
         self.monitor = StrategyEvolutionMonitor()
+        self.persistence = ResultPersistence()
 
         # 为每个交易员部落（TraderType）初始化独立的种群
         self.populations = {trader_type: [] for trader_type in TraderType}
@@ -77,7 +94,7 @@ class AutogenService:
                     # 生成新的随机个体以补充种群
                     new_individuals_count = len(population) - survivor_count
                     new_individuals = [
-                        self.generator.generate(strategy_id=f"{trader_type.value}_cataclysm_new_{i+1}")
+                        self.generator.generate(strategy_id=f"{trader_type.value}_cataclysm_new_{i + 1}")
                         for i in range(new_individuals_count)
                     ]
 
@@ -143,6 +160,11 @@ class AutogenService:
                 evaluated_pop.sort(key=lambda x: x[1]["trader_fitness"][trader_type.value], reverse=True)
                 self.best_strategies[trader_type] = evaluated_pop[:top_k]
 
+            # Save results of the current generation
+            self.persistence.save_generation_results(
+                generation=gen + 1, best_strategies=self.best_strategies, population_by_trader=self.populations
+            )
+
             end_time = time.time()
             print(f"\n--- 第 {gen + 1} 代完成 (耗时: {end_time - start_time:.2f}秒) ---")
             self._report_generation_results()
@@ -155,7 +177,7 @@ class AutogenService:
         print("正在初始化所有部落的种群...")
         for trader_type in TraderType:
             self.populations[trader_type] = [
-                self.generator.generate(strategy_id=f"{trader_type.value}_gen_0_pop_{idx+1}")
+                self.generator.generate(strategy_id=f"{trader_type.value}_gen_0_pop_{idx + 1}")
                 for idx in range(population_size)
             ]
         print("所有种群初始化完毕。")
@@ -172,24 +194,88 @@ class AutogenService:
         population_with_eval = []
 
         current_population = self.populations[trader_type]
-        all_data = self.market_data_provider.get_all_data("2021-01-01", "2023-12-31")
 
-        for strategy_config in current_population:
-            evaluation = self.evaluator.evaluate(
-                strategy_config,
-                "2022-01-01",
-                "2022-12-31",
-                all_data,
-                market_env_history,
-                population=current_population,
+        # 从当前种群中收集所有独特的股票代码
+        all_symbols = set()
+        for strategy in current_population:
+            # 假设策略对象有 `symbols` 属性
+            if hasattr(strategy, "symbols") and strategy.symbols:
+                all_symbols.update(strategy.symbols)
+
+        # 一次性获取所有需要的数据
+        all_data = (
+            self.market_data_provider.get_all_data(list(all_symbols), "2021-01-01", "2023-12-31") if all_symbols else {}
+        )
+
+        # 使用并行处理来评估整个种群
+        with ProcessPoolExecutor() as executor:
+            # 为每个策略创建评估任务，此时不传递种群信息
+            futures = {
+                executor.submit(
+                    self.evaluator.evaluate,
+                    strategy_config,
+                    "2022-01-01",
+                    "2022-12-31",
+                    all_data,
+                    market_env_history,
+                    population_phenotypes=[],  # 暂时传入空列表
+                ): strategy_config
+                for strategy_config in current_population
+            }
+
+            # 等待评估完成并收集结果
+            for future in as_completed(futures):
+                strategy_config = futures[future]
+                try:
+                    # 这个评估结果包含了表型，但新颖性得分是临时的
+                    evaluation = future.result()
+                    population_with_eval.append((strategy_config, evaluation))
+                except Exception as e:
+                    print(f"策略评估失败: {getattr(strategy_config, 'id', 'N/A')}, 错误: {e}")
+                    if hasattr(self.evaluator, "_get_default_evaluation"):
+                        default_eval = self.evaluator._get_default_evaluation()
+                        population_with_eval.append((strategy_config, default_eval))
+
+        # --- 新颖性计算和适应度最终确定 ---
+        if not population_with_eval:
+            return []
+
+        # 1. 收集所有表型
+        all_phenotypes = [
+            eval_result[1]["phenotype"] for eval_result in population_with_eval if "phenotype" in eval_result[1]
+        ]
+
+        # 2. 再次循环，计算真实的新颖性并更新适应度
+        final_evaluated_population = []
+        evaluator = self.evaluator
+        for strategy_config, eval_result in population_with_eval:
+            if "phenotype" not in eval_result:
+                final_evaluated_population.append((strategy_config, eval_result))
+                continue
+
+            current_phenotype = eval_result["phenotype"]
+
+            # 从种群中排除自身进行比较
+            other_phenotypes = [p for p in all_phenotypes if p is not current_phenotype]
+
+            # 计算新颖性
+            novelty_score = evaluator._calculate_novelty_score(current_phenotype, other_phenotypes)
+            eval_result["general_performance"]["novelty_score"] = novelty_score
+            eval_result["novelty_score"] = novelty_score
+
+            # 重新计算包含新颖性在内的最终适应度
+            final_fitness = evaluator._calculate_trader_fitness(
+                eval_result["general_performance"], eval_result["contextual_performance"]
             )
-            population_with_eval.append((strategy_config, evaluation))
+            eval_result["trader_fitness"] = final_fitness
 
-        parents = self._selection(population_with_eval, trader_type, num_parents=len(current_population))
+            final_evaluated_population.append((strategy_config, eval_result))
+
+        parents = self._selection(final_evaluated_population, trader_type, num_parents=len(current_population))
         offspring = self._crossover(parents, trader_type, crossover_rate)
         mutated_offspring = self._mutation(offspring, mutation_rate)
         self.populations[trader_type] = mutated_offspring
-        return population_with_eval
+        return final_evaluated_population
 
     def _selection(
         self, evaluated_population: list, trader_type: TraderType, num_parents: int, tournament_size: int = 3
@@ -205,92 +291,76 @@ class AutogenService:
 
     def _crossover(self, parents: list, trader_type: TraderType, crossover_rate: float) -> list:
         """
-        对父代进行交叉操作，生成子代。
-        此版本对策略参数字典中的每个列表（指标、买入/卖出条件）独立执行单点交叉。
+        对父代进行交叉操作，生成子代。（并行版）
         """
-        offspring = []
-        for i in range(0, len(parents), 2):
-            parent1 = parents[i]
-            if i + 1 >= len(parents):
-                offspring.append(parent1)
-                continue
-            parent2 = parents[i + 1]
+        offspring = [None] * len(parents)
+        tasks = {}  # Using a dict to map future to index
 
-            if np.random.rand() < crossover_rate:
-                p1_params = parent1.get_params()
-                p2_params = parent2.get_params()
-
-                if not p1_params or not p2_params:
-                    offspring.extend([parent1, parent2])
+        with ProcessPoolExecutor() as executor:
+            # 1. 提交任务或直接复制
+            for i in range(0, len(parents), 2):
+                if i + 1 >= len(parents):
+                    offspring[i] = copy.deepcopy(parents[i])
                     continue
 
-                # 使用深拷贝以避免修改原始父代参数
-                child1_params = copy.deepcopy(p1_params)
-                child2_params = copy.deepcopy(p2_params)
+                parent1 = parents[i]
+                parent2 = parents[i + 1]
 
-                # 1. 对 'indicators' 进行交叉
-                p1_indicators = p1_params.get("indicators", [])
-                p2_indicators = p2_params.get("indicators", [])
-                min_len_ind = min(len(p1_indicators), len(p2_indicators))
-                if min_len_ind >= 2:
-                    cross_point = np.random.randint(1, min_len_ind)
-                    c1_ind = p1_indicators[:cross_point] + p2_indicators[cross_point:]
-                    c2_ind = p2_indicators[:cross_point] + p1_indicators[cross_point:]
-                    child1_params["indicators"] = c1_ind if c1_ind else p1_indicators
-                    child2_params["indicators"] = c2_ind if c2_ind else p2_indicators
+                if np.random.rand() < crossover_rate:
+                    child1_id = f"{trader_type.value}_child_{i}"
+                    child2_id = f"{trader_type.value}_child_{i + 1}"
 
-                # 2. 对 'buy_logic' 的条件进行交叉
-                p1_buy_cond = p1_params.get("buy_logic", {}).get("conditions", [])
-                p2_buy_cond = p2_params.get("buy_logic", {}).get("conditions", [])
-                min_len_buy = min(len(p1_buy_cond), len(p2_buy_cond))
-                if min_len_buy >= 2:
-                    cross_point = np.random.randint(1, min_len_buy)
-                    c1_buy = p1_buy_cond[:cross_point] + p2_buy_cond[cross_point:]
-                    c2_buy = p2_buy_cond[:cross_point] + p1_buy_cond[cross_point:]
-                    child1_params.setdefault("buy_logic", {})["conditions"] = c1_buy if c1_buy else p1_buy_cond
-                    child2_params.setdefault("buy_logic", {})["conditions"] = c2_buy if c2_buy else p2_buy_cond
+                    future1 = executor.submit(self.generator.crossover, parent1, parent2, child1_id)
+                    tasks[future1] = i
 
-                # 3. 对 'sell_logic' 的条件进行交叉
-                p1_sell_cond = p1_params.get("sell_logic", {}).get("conditions", [])
-                p2_sell_cond = p2_params.get("sell_logic", {}).get("conditions", [])
-                min_len_sell = min(len(p1_sell_cond), len(p2_sell_cond))
-                if min_len_sell >= 2:
-                    cross_point = np.random.randint(1, min_len_sell)
-                    c1_sell = p1_sell_cond[:cross_point] + p2_sell_cond[cross_point:]
-                    c2_sell = p2_sell_cond[:cross_point] + p1_sell_cond[cross_point:]
-                    child1_params.setdefault("sell_logic", {})["conditions"] = c1_sell if c1_sell else p1_sell_cond
-                    child2_params.setdefault("sell_logic", {})["conditions"] = c2_sell if c2_sell else p2_sell_cond
+                    future2 = executor.submit(self.generator.crossover, parent2, parent1, child2_id)
+                    tasks[future2] = i + 1
+                else:
+                    offspring[i] = copy.deepcopy(parent1)
+                    offspring[i + 1] = copy.deepcopy(parent2)
 
-                child1 = parent1.clone()
-                child1.set_params(child1_params)
-                child1.name = f"{trader_type.value}_child_{i}"
+            # 2. 收集结果
+            for future in as_completed(tasks):
+                index = tasks[future]
+                try:
+                    child = future.result()
+                    offspring[index] = child
+                except Exception as e:
+                    print(f"Crossover failed for offspring at index {index}, error: {e}")
+                    # Fallback: use one of the parents
+                    parent_to_use = parents[index]
+                    offspring[index] = copy.deepcopy(parent_to_use)
 
-                child2 = parent2.clone()
-                child2.set_params(child2_params)
-                child2.name = f"{trader_type.value}_child_{i+1}"
-
-                offspring.extend([child1, child2])
-            else:
-                offspring.extend([parent1, parent2])
-
-        return offspring
+        return [o for o in offspring if o is not None]
 
     def _mutation(self, offspring: list, mutation_rate: float) -> list:
         """
-        对子代进行变异操作，随机修改其参数以增加种群多样性。
-
-        :param offspring: 待变异的子代策略列表。
-        :param mutation_rate: 变异概率。
-        :return: 变异后的策略列表。
+        对子代进行变异操作。（并行版）
         """
-        mutated_offspring = []
-        for strategy in offspring:
-            if np.random.rand() < mutation_rate:
-                mutated_strategy = self.generator.mutate(strategy)
-                mutated_offspring.append(mutated_strategy)
-            else:
-                mutated_offspring.append(strategy)
-        return mutated_offspring
+        mutated_offspring = [None] * len(offspring)
+        tasks = {}
+
+        with ProcessPoolExecutor() as executor:
+            # 1. 提交任务或直接复制
+            for i, strategy in enumerate(offspring):
+                if np.random.rand() < mutation_rate:
+                    future = executor.submit(self.generator.mutate, strategy)
+                    tasks[future] = i
+                else:
+                    mutated_offspring[i] = copy.deepcopy(strategy)
+
+            # 2. 收集结果
+            for future in as_completed(tasks):
+                index = tasks[future]
+                try:
+                    mutated_strategy = future.result()
+                    mutated_offspring[index] = mutated_strategy
+                except Exception as e:
+                    print(f"Mutation failed for offspring at index {index}, error: {e}")
+                    # Fallback: use the original offspring
+                    mutated_offspring[index] = copy.deepcopy(offspring[index])
+
+        return [o for o in mutated_offspring if o is not None]
 
     def _report_generation_results(self):
         """汇报当前这一代各部落的最佳策略表现。"""
@@ -321,13 +391,25 @@ class AutogenService:
             print(f"错误：部落 [{trader_type.name}] 没有可注册的最佳策略。请先运行进化流程。")
             return
 
-        best_one_strategy_object = self.best_strategies[trader_type][0][0]
-        strategy_name = getattr(best_one_strategy_object, "name", "未命名策略")
+        # best_strategies stores tuples of (strategy_config, evaluation_result)
+        best_one_config, best_one_eval = self.best_strategies[trader_type][0]
+        strategy_name = getattr(best_one_config, "name", "未命名策略")
         print(f"\n正在将部落 [{trader_type.name}] 的最佳策略 {strategy_name} 注册为环境 '{environment}' 的挑战者...")
 
         try:
-            strategy_config = best_one_strategy_object.to_dict()
-            self.strategy_manager.add_challenger_strategy(environment, strategy_config)
+            # 修正: 为新策略生成唯一ID，并确保使用正确的类名和参数
+            strategy_id = f"gen_{uuid.uuid4().hex[:8]}"
+            strategy_class = "GeneratedStrategy"
+            parameters = asdict(best_one_config).get("parameters", {})
+            performance_metrics = best_one_eval.get("general_performance", {})
+
+            self.strategy_manager.add_challenger_strategy(
+                strategy_id=strategy_id,
+                strategy_class=strategy_class,
+                parameters=parameters,
+                performance_metrics=performance_metrics,
+                env_tag=environment,
+            )
             print("策略已成功注册为挑战者。")
         except Exception as e:
             print(f"注册挑战者时出错: {e}")

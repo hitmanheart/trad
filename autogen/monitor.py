@@ -48,7 +48,7 @@ class StrategyEvolutionMonitor:
         # 将每个策略的参数字典扁平化为键值对元组的集合
         param_sets = []
         for s in strategies:
-            params = s.get_params()
+            params = s.parameters
             # 使用 json.dumps 将非字符串值转换为字符串，以便可以放入集合
             flat_params = {k: json.dumps(v) for k, v in params.items()}
             param_sets.append(set(flat_params.items()))

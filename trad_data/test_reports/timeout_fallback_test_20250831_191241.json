@@ -1,0 +1,16 @@
+{
+  "timestamp": "2025-08-31T19:12:41.234128",
+  "test_results": {
+    "tushare_priority": "passed",
+    "timeout_config": "passed",
+    "health_management": "passed",
+    "fallback_mechanism": "passed",
+    "data_availability": "checked"
+  },
+  "config": {
+    "tushare_timeout_minutes": 90,
+    "akshare_timeout_minutes": 60,
+    "baostock_timeout_minutes": 60,
+    "max_consecutive_failures": 3
+  }
+}

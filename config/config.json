@@ -2,14 +2,19 @@
     "tushare_token": "5f870e6f169ba3ba43fec95ef3c4fc55f6ddc1249eb93d51553244a5",
     "data_sources": {
         "source_priority": {
-            "stock_daily": [
-                "akshare",
+            "stock_basic": [
                 "tushare",
+                "akshare",
+                "baostock"
+            ],
+            "stock_daily": [
+                "tushare",
+                "akshare",
                 "baostock"
             ],
             "index_daily": [
-                "akshare",
                 "tushare",
+                "akshare",
                 "baostock"
             ],
             "stock_minute": [
@@ -57,13 +62,17 @@
     "data_cache_path": "cache",
     "redis": {
         "host": "redis",
-        "port": 6379
+        "port": 6379,
+        "enabled": true,
+        "db": 0
     },
     "mongodb": {
         "host": "mongo",
         "port": 27017,
-        "database": "trading_system"
+        "database": "trading_system",
+        "enabled": true
     },
+    "mongodb_uri": "mongodb://mongo:27017/trading_system",
     "log_level": "INFO",
     "training": {
         "epochs": 100,
@@ -165,21 +174,37 @@
     },
     "canary_config": {
         "analysis_interval_hours": 24,
-        "policy": "SharpeRatioPolicy",
+        "policy": "ContextualCanaryPolicy",
         "policy_config": {
-            "promote_threshold": 0.2,
-            "demote_threshold": -0.1,
+            "default_rules": {
+                "promotion_threshold": 0.1,
+                "rollback_threshold": -0.1
+            },
+            "contextual_rules": {
+                "trend_up": {
+                    "promotion_threshold": 0.15,
+                    "rollback_threshold": -0.05
+                },
+                "trend_down": {
+                    "promotion_threshold": 0.05,
+                    "rollback_threshold": -0.15
+                },
+                "shock": {
+                    "promotion_threshold": 0.08,
+                    "rollback_threshold": -0.08
+                }
+            },
             "min_evaluation_period_days": 30
         }
     },
     "technical_indicators": {
         "enabled": true,
-        "indicators_dir": "g:/gp/trad/indicators",
+        "indicators_dir": "./indicators",
         "frequencies": {
             "daily": [
                 "atr",
                 "kdj",
-c                "roc",
+                "roc",
                 "cci"
             ],
             "weekly": [
@@ -188,6 +213,27 @@ c                "roc",
                 "roc",
                 "cci"
             ]
+        }
+    },
+    "autogen_fitness_weights": {
+        "conservative": {
+            "sharpe_ratio": 0.5,
+            "max_drawdown": -0.3,
+            "sortino_ratio": 0.2
+        },
+        "trend": {
+            "total_return": 0.4,
+            "win_rate": 0.3,
+            "calmar_ratio": 0.3
+        },
+        "opportunistic": {
+            "profit_factor": 0.5,
+            "total_trades": 0.2,
+            "contextual_volatile_return": 0.3
+        },
+        "explorer": {
+            "novelty_score": 0.6,
+            "total_return": 0.4
         }
     }
 }

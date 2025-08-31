@@ -3,6 +3,22 @@ import os
 import sys
 import time
 
+
+# 在导入任何项目模块之前，先修复Python路径
+from pathlib import Path
+
+# 计算项目根目录并添加到Python路径
+current_file = Path(__file__).resolve()
+project_root = current_file.parent
+
+if str(project_root) not in sys.path:
+    sys.path.insert(0, str(project_root))
+
+# 确保当前工作目录也在路径中
+current_working_dir = os.getcwd()
+if current_working_dir not in sys.path:
+    sys.path.insert(0, current_working_dir)
+
 from datetime import datetime, timedelta
 
 import pandas as pd
@@ -13,11 +29,6 @@ from core.logging.log_config import get_logger
 from core.session import TradingSession
 from services.service_health import wait_for_services
 from strategies.strategy_evaluator_selector import StrategySelector
-
-# 添加项目根目录到Python路径
-project_root = os.path.abspath(os.path.dirname(__file__))
-if project_root not in sys.path:
-    sys.path.insert(0, project_root)
 
 logger = get_logger("Main")
 
@@ -83,42 +94,28 @@ class QuantSystem:
 
         # 延迟导入：回测与数据模块
         from backtest.configs.backtest_config_loader import BacktestConfigLoader
-        from backtest.data.data_manager import BacktestDataManager
+        from backtest.data_handling.data_manager import BacktestDataManager
         from backtest.engine.backtest_engine import BacktestEngine
         from backtest.results.result_analyzer import BacktestResultAnalyzer
 
         # 延迟导入：回测训练管控中心
         from core.backtest_training_control_center import BacktestTrainingControlCenter
-
-        # 延迟导入：板块轮动分析器与训练管理器
-        from data.stock_pool_manager import StockPoolManager
         from strategies.sector_rotation_analyzer import SectorRotationAnalyzer
         from strategies.training_manager import TrainingManager
+
+        # 延迟导入：板块轮动分析器与训练管理器
+        from trad_data.stock_pool_manager import StockPoolManager
 
         # 初始化配置加载器
         self.config_loader = BacktestConfigLoader()
         self.config = self.config_loader.load_config()  # 加载默认配置
         logger.info("配置加载器初始化完成")
 
-        # 初始化数据缓存
-        from data.cache.business_cache import UnifiedBusinessCache
-        from data.cache.mongo_cache import MongoCache
-        from data.cache.redis_cache import RedisCache
+        # 初始化数据缓存 - 使用现有的DataCache类
+        from trad_data.data_cache import DataCache
 
-        # The following lines assume self.mongo_db and self.redis_conn are initialized elsewhere.
-        # This change only addresses the cache class structure based on the instructions.
-        mongo_db_conn = getattr(self, "mongo_db", None)
-        redis_db_conn = getattr(self, "redis_conn", None)
-
-        mongo_cache_instance = MongoCache(mongo_db_conn) if mongo_db_conn else None
-        redis_cache_instance = RedisCache(redis_db_conn) if redis_db_conn else None
-
-        self.data_cache = UnifiedBusinessCache(
-            redis_cache=redis_cache_instance,
-            mongo_cache=mongo_cache_instance,
-            config=self.config.get("data_cache_config", {}),
-        )
-        logger.info("统一业务数据缓存初始化完成")
+        self.data_cache = DataCache.get_instance(config=self.config)
+        logger.info("统一数据缓存初始化完成")
 
         # 初始化板块轮动分析器
         self.sector_rotation_analyzer = SectorRotationAnalyzer()
@@ -144,7 +141,10 @@ class QuantSystem:
             self.strategy_manager = None
 
         # 初始化数据管理器
-        self.data_manager = BacktestDataManager()
+        from trad_data.loader.data_loader import DataLoader
+
+        data_loader = DataLoader()
+        self.data_manager = BacktestDataManager(data_loader=data_loader)
         logger.info("数据管理器初始化完成")
 
         # 初始化回测引擎
@@ -266,6 +266,40 @@ class QuantSystem:
             evolutionary_framework=self.evolutionary_framework,
         )
         logger.info("策略选择器初始化完成")
+
+        # 初始化仲裁器
+        from core.signal_to_order import SignalConverter
+        from strategies.double_layer_arbitration import DoubleLayerArbitrator
+        from strategies.planner import Planner
+        from strategies.rebalance_policy import RebalancePolicy
+
+        # 创建再平衡策略
+        rebalance_policy = RebalancePolicy(
+            rebalance_frequency="daily",
+            risk_tolerance=self.config.get("risk", {}).get("tolerance", 0.5),
+            max_deviation=self.config.get("risk", {}).get("max_deviation", 0.05),
+        )
+
+        # 创建信号转换器
+        signal_converter = SignalConverter()
+
+        # 创建规划器
+        planner = Planner(
+            rebalance_policy=rebalance_policy,
+            risk_manager=self.risk_manager,
+            signal_converter=signal_converter,
+            transaction_cost_rate=self.config.get("trading", {}).get("transaction_cost", 0.001),
+        )
+
+        # 创建仲裁器
+        self.arbitrator = DoubleLayerArbitrator(
+            strategy_selector=self.strategy_selector,
+            risk_manager=self.risk_manager,
+            rebalance_policy=rebalance_policy,
+            planner=planner,
+            gating_rules_path="config/gating_rules.json",
+        )
+        logger.info("仲裁器初始化完成")
 
         end_time = time.time()
         logger.info(f"所有组件初始化完成，耗时: {end_time - start_time:.2f}秒")

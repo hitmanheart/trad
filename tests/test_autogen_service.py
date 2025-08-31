@@ -5,137 +5,185 @@ import pytest
 from autogen.autogen_service import AutogenService, TraderType
 from autogen.evaluator import StrategyEvaluator
 from autogen.generator import StrategyGenerator
-from data.data_interface import BaseDataInterface
-from strategies.market_env_judge import MarketEnvJudge
+from backtest.engine.backtest_engine import BacktestEngine
+from core.data.market_data_provider import MarketDataProvider
+from strategies.strategy_manager import StrategyManager
 
 
 @pytest.fixture
 def mock_dependencies():
     """提供 AutogenService 依赖的 mock 对象。"""
-    mock_generator = MagicMock(spec=StrategyGenerator)
-    mock_evaluator = MagicMock(spec=StrategyEvaluator)
-    mock_data_provider = MagicMock(spec=BaseDataInterface)
-    mock_market_judge = MagicMock(spec=MarketEnvJudge)
+    mock_backtest_engine = MagicMock(spec=BacktestEngine)
+    mock_strategy_manager = MagicMock(spec=StrategyManager)
+    mock_data_provider = MagicMock(spec=MarketDataProvider)
 
     # Mock a generated strategy object
     mock_strategy = MagicMock()
     mock_strategy.name = "test_strategy"
-    mock_generator.generate.return_value = mock_strategy
+    # Mock the to_dict method, which is used in register_best_strategy_as_challenger
+    mock_strategy.to_dict.return_value = {"id": "test_strategy", "params": {}}
 
     # Mock an evaluation result
     mock_evaluation = {
-        "sharpe": 1.5,
-        "max_drawdown": 0.1,
-        "fitness": 1.0,
-        "novelty": 0.5,
-        "trader_match_score": {
+        "general_performance": {"sharpe_ratio": 1.5, "total_return": 0.2},
+        "trader_fitness": {
             TraderType.CONSERVATIVE.value: 0.9,
             TraderType.OPPORTUNISTIC.value: 0.5,
             TraderType.TREND.value: 0.6,
             TraderType.EXPLORER.value: 0.9,
         },
     }
-    mock_evaluator.evaluate.return_value = mock_evaluation
 
     # Mock market data and environment
-    # 模拟 get_stock_data 方法，因为 get_all_data 不在接口中
-    mock_data_provider.get_stock_data.return_value = "mock_market_data"
-    mock_market_judge.get_market_env_history.return_value = "mock_market_env_history"
+    mock_data_provider.get_market_env_history.return_value = "mock_market_env_history"
+    mock_data_provider.get_all_data = MagicMock(return_value={})  # Return empty data for simplicity
 
-    return mock_generator, mock_evaluator, mock_data_provider, mock_market_judge
+    mock_config_data = {
+        "autogen_fitness_weights": {
+            "sharpe_ratio": 0.4,
+            "total_return": 0.3,
+            "max_drawdown": -0.1,
+            "win_rate": 0.2,
+        }
+    }
+
+    with patch("autogen.autogen_service.ConfigManager.get_instance") as mock_get_instance:
+        mock_config_manager = MagicMock()
+        mock_config_manager.get_config.return_value = mock_config_data
+        mock_get_instance.return_value = mock_config_manager
+
+        yield (
+            mock_backtest_engine,
+            mock_strategy_manager,
+            mock_data_provider,
+            mock_strategy,
+            mock_evaluation,
+        )
 
 
 def test_autogen_service_initialization(mock_dependencies):
     """测试 AutogenService 是否能被成功初始化。"""
-    mock_generator, mock_evaluator, mock_data_provider, mock_market_judge = mock_dependencies
+    mock_backtest_engine, mock_strategy_manager, mock_data_provider, _, _ = mock_dependencies
 
     service = AutogenService(
-        generator=mock_generator,
-        evaluator=mock_evaluator,
+        backtesting_engine=mock_backtest_engine,
+        strategy_manager=mock_strategy_manager,
         market_data_provider=mock_data_provider,
-        market_env_judge=mock_market_judge,
-        population_size=10,
-        generations=2,
-        elite_size=2,
-        mutation_rate=0.1,
-        crossover_rate=0.7,
     )
 
     assert service is not None
-    assert service.population_size == 10
+    assert isinstance(service.generator, StrategyGenerator)
+    assert isinstance(service.evaluator, StrategyEvaluator)
     assert len(service.populations) == len(TraderType)
-    # Check if populations are initialized
+
+
+@patch("autogen.generator.StrategyGenerator.generate")
+def test_initialize_populations(mock_generate, mock_dependencies):
+    """测试种群初始化逻辑。"""
+    mock_backtest_engine, mock_strategy_manager, mock_data_provider, mock_strategy, _ = mock_dependencies
+    mock_generate.return_value = mock_strategy
+
+    service = AutogenService(
+        backtesting_engine=mock_backtest_engine,
+        strategy_manager=mock_strategy_manager,
+        market_data_provider=mock_data_provider,
+    )
+
+    population_size = 15
+    service._initialize_populations(population_size)
+
+    # 验证每个部落的种群大小是否正确
     for trader_type in TraderType:
-        assert len(service.populations[trader_type]) == 10
-        # Ensure that the generator was called to create strategies
-        mock_generator.generate.assert_called()
+        assert len(service.populations[trader_type]) == population_size
+
+    # 验证 generate 方法是否被正确调用
+    assert mock_generate.call_count == population_size * len(TraderType)
 
 
 @patch("autogen.autogen_service.AutogenService._evolve_one_generation")
 def test_run_evolution(mock_evolve, mock_dependencies):
     """测试 run_evolution 是否按预期调用了进化过程。"""
-    mock_generator, mock_evaluator, mock_data_provider, mock_market_judge = mock_dependencies
+    mock_backtest_engine, mock_strategy_manager, mock_data_provider, _, mock_evaluation = mock_dependencies
+
+    # _evolve_one_generation should return a list of (strategy, evaluation) tuples
+    mock_evolve.return_value = [(MagicMock(), mock_evaluation) for _ in range(10)]
 
     service = AutogenService(
-        generator=mock_generator,
-        evaluator=mock_evaluator,
+        backtesting_engine=mock_backtest_engine,
+        strategy_manager=mock_strategy_manager,
         market_data_provider=mock_data_provider,
-        market_env_judge=mock_market_judge,
-        population_size=10,
-        generations=3,  # Test for 3 generations
-        elite_size=2,
-        mutation_rate=0.1,
-        crossover_rate=0.7,
     )
 
-    service.run_evolution()
+    generations = 3
+    service.run_evolution(generations=generations, population_size=10)
 
     # 验证 _evolve_one_generation 是否被调用了正确的次数
-    assert mock_evolve.call_count == service.generations * len(TraderType)
+    assert mock_evolve.call_count == generations * len(TraderType)
+    mock_data_provider.get_market_env_history.assert_called_once()
 
 
-def test_evolve_one_generation(mock_dependencies):
+class SerialExecutor:
+    """A mock executor that runs tasks serially in the same process."""
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        pass
+
+    def submit(self, fn, *args, **kwargs):
+        from concurrent.futures import Future
+
+        future = Future()
+        try:
+            result = fn(*args, **kwargs)
+            future.set_result(result)
+        except Exception as e:
+            future.set_exception(e)
+        return future
+
+
+@patch("autogen.autogen_service.ProcessPoolExecutor", new=SerialExecutor)
+@patch("autogen.evaluator.StrategyEvaluator.evaluate")
+def test_evolve_one_generation(mock_evaluate, mock_dependencies):
     """测试单代进化逻辑是否正确执行。"""
-    mock_generator, mock_evaluator, mock_data_provider, mock_market_judge = mock_dependencies
+    mock_backtest_engine, mock_strategy_manager, mock_data_provider, mock_strategy, mock_evaluation = mock_dependencies
+    mock_evaluate.return_value = mock_evaluation
 
     service = AutogenService(
-        generator=mock_generator,
-        evaluator=mock_evaluator,
+        backtesting_engine=mock_backtest_engine,
+        strategy_manager=mock_strategy_manager,
         market_data_provider=mock_data_provider,
-        market_env_judge=mock_market_judge,
-        population_size=10,
-        generations=1,
-        elite_size=2,
-        mutation_rate=0.1,
-        crossover_rate=0.7,
     )
+
+    population_size = 10
+    service._initialize_populations(population_size)
 
     # We test one specific trader type
     trader_type_to_test = TraderType.TREND
 
     # Manually call the internal method to test it
-    service._evolve_one_generation(trader_type_to_test, 1)
+    with patch("autogen.autogen_service.AutogenService._selection") as mock_selection, patch(
+        "autogen.autogen_service.AutogenService._crossover"
+    ) as mock_crossover, patch("autogen.autogen_service.AutogenService._mutation") as mock_mutation:
+        # Make mocks return populations to keep the flow
+        mock_selection.return_value = service.populations[trader_type_to_test]
+        mock_crossover.return_value = service.populations[trader_type_to_test]
+        mock_mutation.return_value = service.populations[trader_type_to_test]
 
-    # 1. 验证评估器是否被调用
-    mock_evaluator.evaluate.assert_called()
-    assert mock_evaluator.evaluate.call_count == service.population_size
+        service._evolve_one_generation(trader_type_to_test, {}, 0.7, 0.1)
 
-    # 2. 验证新种群规模是否保持不变
-    assert len(service.populations[trader_type_to_test]) == service.population_size
+        # 1. 验证评估器是否被调用
+        mock_evaluate.assert_called()
+        assert mock_evaluate.call_count == population_size
 
-    # 3. 验证精英策略是否被保留
-    # This is harder to test without seeing the internal selection logic,
-    # but we can check if the generator is called for the non-elite part of the population.
-    # New strategies are generated for population_size - elite_size
-    # The generator is called during initialization (10 times per trader type) and evolution
-    # In this test, we re-initialize, so we expect 4*10 calls, then evolution calls
-    # Let's reset the mock to only count evolution calls
-    mock_generator.reset_mock()
+        # 2. 验证选择、交叉、变异是否被调用
+        mock_selection.assert_called_once()
+        mock_crossover.assert_called_once()
+        mock_mutation.assert_called_once()
 
-    # Re-run the evolution part
-    service._evolve_one_generation(trader_type_to_test, 1)
-
-    # Expected calls = crossover (creates 2 children) + mutation
-    # This is complex to assert precisely without deeper mocking of selection/crossover/mutation.
-    # A simpler check is that the population is not empty and has the right size.
-    assert len(service.populations[trader_type_to_test]) == 10
+        # 3. 验证新种群规模是否保持不变
+        assert len(service.populations[trader_type_to_test]) == population_size

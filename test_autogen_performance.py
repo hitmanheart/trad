@@ -133,7 +133,7 @@ def run_mini_autogen():
 
         for i in range(num_strategies_to_generate):
             strategy_id = f"GeneratedStrategy_{datetime.now().strftime('%Y%m%d%H%M%S')}_{i}"
-            logger.info(f"[{i+1}/{num_strategies_to_generate}] 正在生成策略: {strategy_id}")
+            logger.info(f"[{i + 1}/{num_strategies_to_generate}] 正在生成策略: {strategy_id}")
 
             # 生成策略配置
             strategy_config = generator.generate(strategy_id)

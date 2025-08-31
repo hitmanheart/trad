@@ -8,7 +8,7 @@ import pandas as pd
 from strategies.adaptive_threshold_system import AdaptiveThresholdSystem
 
 
-@mock.patch("strategies.market_env_judge.DataProcessor")
+@mock.patch("trad_data.data_processor.DataProcessor")
 class TestAdaptiveThresholdSystem(unittest.TestCase):
     """
     自适应阈值系统测试类

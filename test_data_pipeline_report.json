@@ -1,0 +1,19 @@
+{
+  "timestamp": "2025-08-30T22:39:34.914381",
+  "results": {
+    "配置加载": false,
+    "数据源管理器": false,
+    "数据缓存": true,
+    "数据处理器": true,
+    "样本数据获取": true,
+    "数据质量管道": true,
+    "技术指标": false,
+    "数据存储": false,
+    "策略集成": true
+  },
+  "summary": {
+    "total": 9,
+    "passed": 5,
+    "failed": 4
+  }
+}

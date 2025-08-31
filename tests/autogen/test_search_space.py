@@ -37,7 +37,7 @@ def test_indicator_creation_from_search_space(indicator_space: IndicatorSpace):
     }
 
     # 2. 创建GeneratedStrategy实例
-    strategy = GeneratedStrategy(config=strategy_config)
+    strategy = GeneratedStrategy(parameters=strategy_config["params"], symbols=strategy_config["symbols"])
     strategy.initialize()
 
     # 3. 验证指标是否被创建
@@ -74,7 +74,7 @@ def test_stop_loss_rule_creation(stop_loss_space: IndicatorSpace):
     }
 
     # 2. 创建GeneratedStrategy实例
-    strategy = GeneratedStrategy(config=strategy_config)
+    strategy = GeneratedStrategy(parameters=strategy_config["params"], symbols=strategy_config["symbols"])
     strategy.initialize()
 
     # 3. 验证指标（规则）是否被创建

@@ -41,13 +41,13 @@ from torch import distributed as dist
 
 from config.config_manager import ConfigManager
 from core.logging.log_config import get_logger
-from data.loader.data_loader import DataLoader
-from data.stock_pool_manager import StockPoolManager
 from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 from strategies.ai_traders.trader_stable import StableTrader
 from strategies.ai_traders.trader_trend import TrendTrader
 from strategies.market_env_judge import MarketEnvJudge
 from strategies.risk.risk_manager import RiskManager
+from trad_data.loader.data_loader import DataLoader
+from trad_data.stock_pool_manager import StockPoolManager
 
 logger = get_logger("TrainingManager")
 

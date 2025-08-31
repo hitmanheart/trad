@@ -5,11 +5,13 @@ from threading import Thread
 
 import schedule
 
-from core.governance.canary_policy import SharpeRatioPolicy
+from core.governance.canary_policy import (
+    SharpeRatioPolicy,
+)
 from core.logging.log_config import get_logger
-from data.performance_retriever import PerformanceRetriever
 from strategies.capital.canary_manager import CanaryManager
 from strategies.strategy_manager import StrategyManager
+from trad_data.performance_retriever import PerformanceRetriever
 
 logger = get_logger(__name__)
 
@@ -82,7 +84,12 @@ class CanaryAnalysisService:
             return
 
         # 2. 运行评估
-        decision = self.canary_manager.run_evaluation(champion_performance, challenger_performance)
+        # 在实际场景中，我们可能需要从外部源（如 MarketEnvJudge）获取当前市场环境
+        # 这里为了演示，我们暂时硬编码一个
+        market_context = self.canary_manager.get_current_market_context()
+        decision = self.canary_manager.run_evaluation(
+            champion_performance, challenger_performance, market_context=market_context
+        )
 
         # 3. 根据决策更新配置
         action = decision.get("action")

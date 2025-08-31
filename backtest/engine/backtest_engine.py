@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from backtest.data.data_manager import BacktestDataManager
+from backtest.data_handling.data_manager import BacktestDataManager
 from backtest.results.standard_report import StandardReport
 from core.data.structures import MarketData, Portfolio
 from core.events import EventQueue, EventType, MarketEvent
@@ -53,7 +53,10 @@ class BacktestEngine:
 
         # 初始化数据管理器
         if data_manager is None:
-            self.data_manager = BacktestDataManager(data_cache_dir="backtest/data/cache")
+            from trad_data.loader.data_loader import DataLoader
+
+            data_loader = DataLoader()
+            self.data_manager = BacktestDataManager(data_loader=data_loader, data_cache_dir="trad_data/cache")
         else:
             self.data_manager = data_manager
 
@@ -82,6 +85,18 @@ class BacktestEngine:
         # self.strategy = None
         # if self.config.get("strategy", {}).get("name"):
         #     self.strategy = self._create_strategy_from_config(self.config)
+
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        # 移除不可序列化的锁
+        if "lock" in state:
+            del state["lock"]
+        return state
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        # 在反序列化后重新创建锁
+        self.lock = threading.Lock()
 
     def _ensure_components_loaded(self):
         """确保所有组件已加载"""

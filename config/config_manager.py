@@ -149,6 +149,19 @@ class ConfigManager:
             except Exception as e:
                 logger.error(f"从文件加载配置失败: {minute_data_config_path}, 错误: {e}")
 
+        # 从外部文件加载 Autogen 配置
+        autogen_config_path = os.path.join(os.path.dirname(__file__), "autogen_config.json")
+        if os.path.exists(autogen_config_path):
+            try:
+                with open(autogen_config_path, encoding="utf-8") as f:
+                    file_config = json.load(f)
+                base_config.update(file_config)
+                logger.info(f"已从 {autogen_config_path} 加载 Autogen 配置")
+            except json.JSONDecodeError:
+                logger.error(f"解析配置文件失败 (JSON格式错误): {autogen_config_path}")
+            except Exception as e:
+                logger.error(f"从文件加载配置失败: {autogen_config_path}, 错误: {e}")
+
         # 验证配置
         validator = ConfigValidator()
         is_valid, errors, validated_config = validator.validate_and_fix_config(base_config)
@@ -164,7 +177,7 @@ class ConfigManager:
 
     def _build_cache_config(self, base_config: Dict[str, Any]) -> Dict[str, Any]:
         """构建缓存配置"""
-        cache_dir = base_config.get("data_cache_path", "./data/cache")
+        cache_dir = base_config.get("data_cache_path", "./trad_data/cache")
 
         return {
             "cache_dir": cache_dir,

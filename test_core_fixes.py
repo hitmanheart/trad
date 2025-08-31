@@ -44,7 +44,7 @@ def test_core_fixes():
 
     # 2. 测试StockPoolManager Mock兼容性
     try:
-        from data.stock_pool_manager import StockPoolManager
+        from trad_data.stock_pool_manager import StockPoolManager
 
         # 创建Mock ConfigManager
         mock_cm = MagicMock()
@@ -52,7 +52,7 @@ def test_core_fixes():
         mock_cm.get_config.return_value = {"stock_pool": {}}
 
         # 这应该不再抛出TypeError
-        pool_manager = StockPoolManager(config_manager=mock_cm)
+        StockPoolManager(config_manager=mock_cm)
         print("✅ StockPoolManager Mock兼容性修复成功")
         results["stock_pool_mock"] = True
 
@@ -73,7 +73,7 @@ def test_core_fixes():
 
         # 简单测试配置合并逻辑
         test_config = {"window_size": 30}
-        trader = OpportunisticTrader.__new__(OpportunisticTrader)  # 创建实例但不调用__init__
+        OpportunisticTrader.__new__(OpportunisticTrader)  # 创建实例但不调用__init__
 
         # 手动测试配置合并逻辑
         default_config = {"window_size": 60, "transaction_cost": 0.0015}

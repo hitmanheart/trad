@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from data.stock_profiler import StockProfiler
+from trad_data.stock_profiler import StockProfiler
 
 
 class TestStockProfiler(unittest.TestCase):

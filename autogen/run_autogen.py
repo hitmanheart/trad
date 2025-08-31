@@ -11,7 +11,8 @@ from autogen.evaluator import StrategyEvaluator
 from backtest.engine.backtest_engine import BacktestEngine
 from config.config_manager import ConfigManager
 from core.data.market_data_provider import MarketDataProvider
-from data.loader.data_loader import DataLoader
+from trad_data.loader.data_loader import DataLoader
+from trad_data.stock_pool_manager import StockPoolManager
 
 # 配置日志
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -27,11 +28,16 @@ def main():
     """自动策略生成和评估的主流程。"""
     logging.info("开始自动策略生成和评估流程...")
 
-    # 0. 初始化配置和数据加载器
+    # 0. 初始化配置和核心组件
     config_manager = ConfigManager()
-    data_loader = DataLoader(config_manager=config_manager, start_incremental_update=False)
-    stock_pool_manager = data_loader.stock_pool_manager
-    stock_pool_manager.set_data_loader(data_loader)  # 注入DataLoader
+
+    # 解决循环依赖：先创建实例，再互相注入
+    data_loader = DataLoader(config_manager=config_manager)
+    stock_pool_manager = StockPoolManager(config_manager=config_manager)
+
+    data_loader.set_stock_pool_manager(stock_pool_manager)
+    stock_pool_manager.set_data_loader(data_loader)
+
     market_data_provider = MarketDataProvider(data_loader)
 
     # 1. 获取基础股票池

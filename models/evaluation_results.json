@@ -1,0 +1,77 @@
+{
+  "timestamp": "2025-08-30T10:39:07.386178",
+  "models": {
+    "news_policy_model_v1": {
+      "version": "1.0.0",
+      "training_date": "2024-01-15",
+      "performance": {
+        "sharpe_ratio": 1.85,
+        "max_drawdown": -8.2,
+        "win_rate": 0.68,
+        "total_return": 23.5,
+        "volatility": 15.3,
+        "calmar_ratio": 2.86,
+        "sortino_ratio": 2.15
+      },
+      "news_policy_metrics": {
+        "news_weight_accuracy": 0.78,
+        "policy_impact_score": 0.82,
+        "sentiment_correlation": 0.71,
+        "breaking_news_reaction": 0.89
+      },
+      "training_history": {
+        "loss_values": [
+          0.45,
+          0.38,
+          0.32,
+          0.28,
+          0.25,
+          0.22,
+          0.2,
+          0.18
+        ],
+        "exploration_rates": [
+          0.3,
+          0.25,
+          0.2,
+          0.15,
+          0.12,
+          0.1,
+          0.08,
+          0.05
+        ]
+      }
+    },
+    "baseline_strategy": {
+      "version": "baseline",
+      "training_date": "2024-01-10",
+      "performance": {
+        "sharpe_ratio": 1.42,
+        "max_drawdown": -12.8,
+        "win_rate": 0.58,
+        "total_return": 15.2,
+        "volatility": 18.7,
+        "calmar_ratio": 1.18,
+        "sortino_ratio": 1.65
+      },
+      "news_policy_metrics": {
+        "news_weight_accuracy": 0.0,
+        "policy_impact_score": 0.0,
+        "sentiment_correlation": 0.0,
+        "breaking_news_reaction": 0.0
+      }
+    }
+  },
+  "ab_test_results": {
+    "test_period": "2024-01-01 to 2024-01-15",
+    "group_a_size": 500,
+    "group_b_size": 500,
+    "significance_level": 0.05,
+    "improvements": {
+      "sharpe_ratio": 30.3,
+      "max_drawdown": -35.9,
+      "win_rate": 17.2,
+      "total_return": 54.6
+    }
+  }
+}

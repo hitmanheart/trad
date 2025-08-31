@@ -1,23 +1,19 @@
 import json
 
-# 配置日志
-import logging
 
+# 配置日志
 from typing import Any, Callable, Dict, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 
 from core.evaluation import SSOTEvaluator
+from core.logging.log_config import get_logger
 from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
 from strategies.market_env_judge import MarketEnvJudge
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    handlers=[logging.FileHandler("strategy_evaluation.log"), logging.StreamHandler()],
-)
-logger = logging.getLogger("StrategySelector")
+# 使用统一的日志配置
+logger = get_logger(__name__)
 
 
 class StrategySelector:

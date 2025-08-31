@@ -1,4 +1,4 @@
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import pandas as pd
 
@@ -148,3 +148,168 @@ class MultiCriteriaPolicy(BaseCanaryPolicy):
             "sortino": sortino if pd.notna(sortino) else 0.0,
             "max_drawdown": max_drawdown if pd.notna(max_drawdown) else 0.0,
         }
+
+
+class ContextualCanaryPolicy(BaseCanaryPolicy):
+    """
+    基于市场环境的灰度发布策略。
+    该策略在评估时会考虑当前的市场环境，并根据不同环境下的表现来加权决策。
+    """
+
+    def evaluate(
+        self,
+        champion_performance: pd.DataFrame,
+        challenger_performance: pd.DataFrame,
+        market_env: pd.DataFrame = None,
+    ) -> Dict[str, Any]:
+        """
+        在不同市场环境下评估挑战者与冠军策略的表现。
+
+        Args:
+            champion_performance (pd.DataFrame): 冠军策略表现，需要 'returns' 列。
+            challenger_performance (pd.DataFrame): 挑战者策略表现，需要 'returns' 列。
+            market_env (pd.DataFrame): 市场环境数据，需要 'environment' 列。
+
+        Returns:
+            Dict[str, Any]: 包含分环境和总体表现的评估结果。
+        """
+        if market_env is None or market_env.empty:
+            return {"error": "Market environment data not provided for ContextualCanaryPolicy"}
+
+        # 合并表现数据和环境数据
+        champion_perf_env = pd.merge(champion_performance, market_env, left_index=True, right_index=True, how="inner")
+        challenger_perf_env = pd.merge(
+            challenger_performance, market_env, left_index=True, right_index=True, how="inner"
+        )
+
+        contextual_results = {}
+        unique_environments = market_env["environment"].unique()
+
+        for env in unique_environments:
+            champ_env_perf = champion_perf_env[champion_perf_env["environment"] == env]
+            chall_env_perf = challenger_perf_env[challenger_perf_env["environment"] == env]
+
+            if not champ_env_perf.empty and not chall_env_perf.empty:
+                contextual_results[env] = {
+                    "champion_sharpe": self._calculate_sharpe(champ_env_perf),
+                    "challenger_sharpe": self._calculate_sharpe(chall_env_perf),
+                }
+
+        # 计算总体表现作为参考
+        overall_results = {
+            "overall_champion_sharpe": self._calculate_sharpe(champion_performance),
+            "overall_challenger_sharpe": self._calculate_sharpe(challenger_performance),
+        }
+
+        return {"contextual": contextual_results, "overall": overall_results}
+
+    def decide(self, evaluation_result: Dict[str, Any], current_context: Optional[str] = None) -> str:
+        """
+        根据当前市场环境和评估结果进行决策。
+
+        Args:
+            evaluation_result (Dict[str, Any]): `evaluate` 方法的返回结果。
+            current_context (str): 当前的市场环境。
+
+        Returns:
+            str: 决策结果 ('PROMOTE', 'ROLLBACK', 'MAINTAIN')。
+        """
+        if "error" in evaluation_result:
+            return "MAINTAIN"  # or log an error
+
+        contextual_rules = self.config.get("contextual_rules", {})
+        default_rules = self.config.get("default_rules", {"promotion_threshold": 0.1, "rollback_threshold": -0.1})
+
+        # 优先使用当前环境的特定规则
+        rules = contextual_rules.get(current_context, default_rules)
+        promotion_threshold = rules.get("promotion_threshold")
+        rollback_threshold = rules.get("rollback_threshold")
+
+        # 从评估结果中获取对应环境的表现
+        context_perf = evaluation_result.get("contextual", {}).get(current_context)
+        if not context_perf:
+            # 如果没有当前环境的数据，则退回至总体表现
+            sharpe_diff = (
+                evaluation_result["overall"]["overall_challenger_sharpe"]
+                - evaluation_result["overall"]["overall_champion_sharpe"]
+            )
+        else:
+            sharpe_diff = context_perf["challenger_sharpe"] - context_perf["champion_sharpe"]
+
+        if sharpe_diff > promotion_threshold:
+            return "PROMOTE"
+        elif sharpe_diff < rollback_threshold:
+            return "ROLLBACK"
+        else:
+            return "MAINTAIN"
+
+    def _calculate_sharpe(self, performance: pd.DataFrame) -> float:
+        if performance.empty or "returns" not in performance.columns or performance["returns"].std() == 0:
+            return 0.0
+        returns = performance["returns"]
+        sharpe_ratio = returns.mean() / returns.std() * (252**0.5)
+        return sharpe_ratio if pd.notna(sharpe_ratio) else 0.0
+
+
+class BayesianABPolicy(BaseCanaryPolicy):
+    """
+    使用贝叶斯A/B测试方法的灰度发布策略。
+    该策略评估挑战者策略优于冠军策略的概率。
+    """
+
+    def evaluate(self, champion_performance: pd.DataFrame, challenger_performance: pd.DataFrame) -> Dict[str, Any]:
+        """
+        使用贝叶斯方法计算挑战者优于冠军的概率。
+
+        Args:
+            champion_performance (pd.DataFrame): 冠军策略表现，需要 'returns' 列。
+            challenger_performance (pd.DataFrame): 挑战者策略表现，需要 'returns' 列。
+
+        Returns:
+            Dict[str, Any]: 包含贝叶斯分析结果的字典。
+        """
+        from scipy.stats import t, ttest_ind
+
+        champ_returns = champion_performance["returns"]
+        chall_returns = challenger_performance["returns"]
+
+        if champ_returns.empty or chall_returns.empty:
+            return {"prob_challenger_is_better": 0.5, "expected_lift": 0}
+
+        # 使用 t 分布作为先验，因为它对小样本更鲁棒
+        df = len(champ_returns) + len(chall_returns) - 2
+        t_stat, p_value = ttest_ind(chall_returns, champ_returns, equal_var=False)
+
+        # 估算挑战者优于冠军的概率
+        # 这是一个简化的估计，实际应用中可能需要更复杂的MCMC模拟
+        prob_better = 1 - t.cdf(
+            0,
+            df,
+            loc=chall_returns.mean() - champ_returns.mean(),
+            scale=(chall_returns.var() / len(chall_returns) + champ_returns.var() / len(champ_returns)) ** 0.5,
+        )
+
+        expected_lift = chall_returns.mean() - champ_returns.mean()
+
+        return {"prob_challenger_is_better": prob_better, "expected_lift": expected_lift}
+
+    def decide(self, evaluation_result: Dict[str, Any]) -> str:
+        """
+        根据贝叶斯概率做出决策。
+
+        Args:
+            evaluation_result (Dict[str, Any]): `evaluate` 方法的返回结果。
+
+        Returns:
+            str: 决策结果 ('PROMOTE', 'ROLLBACK', 'MAINTAIN')。
+        """
+        prob_better = evaluation_result.get("prob_challenger_is_better", 0.5)
+        promotion_threshold = self.config.get("promotion_threshold", 0.95)  # 95%的概率挑战者更好
+        rollback_threshold = self.config.get("rollback_threshold", 0.05)  # 95%的概率冠军更好
+
+        if prob_better > promotion_threshold:
+            return "PROMOTE"
+        elif prob_better < rollback_threshold:
+            return "ROLLBACK"
+        else:
+            return "MAINTAIN"

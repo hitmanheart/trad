@@ -1,0 +1,7 @@
+name: Confirm File Creation and Deletion
+description: Always require user confirmation before creating, rewriting, or deleting files to prevent accidental data loss.
+rules:
+  - tool: default_api.write_to_file
+    requires_approval: true
+  - tool: default_api.delete_file
+    requires_approval: true

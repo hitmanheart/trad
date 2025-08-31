@@ -29,7 +29,7 @@ class TestStrategyGenerationService(unittest.TestCase):
         self.patcher_evo = patch("strategies.evolutionary_optimizer.ParameterOptimizer")
         self.patcher_sm = patch("strategies.strategy_manager.StrategyManager")
         self.patcher_ai_framework = patch("strategies.ai_traders.ai_evolutionary_framework.AIEvolutionaryFramework")
-        self.patcher_data_cache = patch("data.data_cache.DataCache")
+        self.patcher_data_cache = patch("trad_data.data_cache.DataCache")
         # 添加FeedbackAnalyzer和PerformanceAnalyzer的mock
         self.patcher_feedback = patch("core.evaluation.feedback_analyzer.FeedbackAnalyzer")
         self.patcher_performance = patch("core.performance_analyzer.PerformanceAnalyzer")
@@ -111,8 +111,8 @@ class TestStrategyGenerationService(unittest.TestCase):
         )
 
         # 验证最佳策略是否被处理
-        self.mock_strategy_manager_instance.add_challenger.assert_called_once()
-        call_args = self.mock_strategy_manager_instance.add_challenger.call_args[1]
+        self.mock_strategy_manager_instance.add_challenger_strategy.assert_called_once()
+        call_args = self.mock_strategy_manager_instance.add_challenger_strategy.call_args[1]
         self.assertEqual(call_args["strategy_id"], "test_strategy_challenger_1")
         self.assertEqual(call_args["strategy_class"], "test_strategy")
         self.assertEqual(call_args["parameters"], {"param1": 10, "param2": 20})
@@ -125,8 +125,8 @@ class TestStrategyGenerationService(unittest.TestCase):
         # Directly call the method to test its logic
         self.service._process_best_strategy(mock_report, "test_strategy.json")
 
-        # 由于报告不完整，add_challenger 不应该被调用
-        self.mock_strategy_manager_instance.add_challenger.assert_not_called()
+        # 由于报告不完整，add_challenger_strategy 不应该被调用
+        self.mock_strategy_manager_instance.add_challenger_strategy.assert_not_called()
 
 
 if __name__ == "__main__":

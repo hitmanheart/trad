@@ -1,16 +1,18 @@
 import concurrent.futures
+import json
 import logging
 import os
 import threading
 import time
 
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from config.config_manager import ConfigManager
 from core.system_status import SystemStatus
-from data.data_cache import DataCache
-from data.loader.data_source_manager import DataSourceManager
+from trad_data.data_cache import DataCache
+from trad_data.loader.data_source_manager import DataSourceManager
 
 logger = logging.getLogger(__name__)
 
@@ -161,45 +163,90 @@ class DataUpdateService:
         completed_tasks_at_start: int,
         data_type: str = "historical",
     ):
-        """并行更新股票数据，集成进度和断点保存"""
+        """并行更新股票数据，集成进度和断点保存 - 修复并发竞争和状态回退问题"""
         logger.info(
             f"开始并行更新 {len(stocks)} 只股票，共 {len(tasks_to_run)} 个待处理任务，使用 {max_workers} 个工作线程"
         )
 
         last_save_time = time.time()
-        completed_counter = completed_tasks_at_start
+        completed_counter = completed_tasks_at_start  # 从断点继续，绝不重置
         counter_lock = threading.Lock()
+        start_time = time.time()
+
+        # 🔒 关键修复：确保状态初始化只执行一次，避免重复计算
+        if completed_tasks_at_start == 0:
+            # 只有全新任务才重置metadata
+            self._update_metadata(len(stocks), 0)
 
         if self.system_status:
+            # 🔒 关键修复：从正确进度开始，避免回退
+            initial_progress = int((completed_tasks_at_start / max(1, total_tasks)) * 100)
             self.system_status.set_data_loading_status(
                 status="running",
-                progress=0,
+                progress=initial_progress,
                 message=f"{data_type.capitalize()} update: {start_date} - {end_date}",
                 data_type=data_type,
                 start_date=start_date,
                 end_date=end_date,
                 total_stocks=len(stocks),
-                completed_stocks=0,
+                completed_stocks=completed_tasks_at_start,  # 从断点继续
+                total_tasks=total_tasks,
+                completed_tasks=completed_tasks_at_start,
+                start_time=datetime.now().isoformat(),
+                symbols=stocks,
             )
+
+        # 🔍 调试信息
+        logger.info(f"状态初始化: completed_tasks_at_start={completed_tasks_at_start}, total_tasks={total_tasks}")
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = [executor.submit(self._update_single_stock, stock, s, e) for stock, s, e in tasks_to_run]
 
             for future in concurrent.futures.as_completed(futures):
                 try:
-                    future.result()
+                    result = future.result()
+                    if result and result.get("success"):
+                        logger.info(f"成功更新 {result.get('symbol')} 数据")
                 except Exception as e:
                     logger.error(f"任务执行失败: {e}", exc_info=True)
                 finally:
                     with counter_lock:
                         completed_counter += 1
+                        elapsed = time.time() - start_time
+
+                        # 🔒 关键修复：确保进度只增不减
+                        progress_percent = max(
+                            int((completed_counter / max(1, total_tasks)) * 100),
+                            self.system_status.data_loading_status.get("progress", 0) if self.system_status else 0,
+                        )
+
+                        remaining_tasks = total_tasks - completed_counter
+
+                        # 预估剩余时间
+                        estimated_remaining = 0
+                        if completed_counter > completed_tasks_at_start:
+                            avg_time_per_task = elapsed / (completed_counter - completed_tasks_at_start)
+                            estimated_remaining = int(avg_time_per_task * remaining_tasks)
+
+                        # 计算下载速度（基于新增任务）
+                        download_speed = 0
+                        if elapsed > 0:
+                            new_tasks = completed_counter - completed_tasks_at_start
+                            download_speed = new_tasks / (elapsed / 60)  # 股票/分钟
+
                         if self.system_status:
-                            progress_percent = int(completed_counter / max(1, total_tasks) * 100)
-                            self.system_status.set_data_loading_status(
-                                status="running",
+                            self.system_status.update_data_loading_progress(
+                                completed_stocks=completed_counter,
+                                current_stock=tasks_to_run[min(completed_counter - 1, len(tasks_to_run) - 1)][0]
+                                if tasks_to_run and completed_counter > 0
+                                else "",
                                 progress=progress_percent,
-                                message=f"已完成 {completed_counter}/{total_tasks} 个子任务",
+                                download_speed=download_speed,
+                                estimated_time_remaining=estimated_remaining,
                             )
+
+                        # 🔒 关键修复：同步更新metadata.json
+                        self._update_metadata(len(stocks), completed_counter)
 
                         now = time.time()
                         if (now - last_save_time) >= self._progress_save_interval:
@@ -208,35 +255,79 @@ class DataUpdateService:
                                 "completed_tasks": completed_counter,
                                 "total_tasks": total_tasks,
                                 "timestamp": datetime.now().isoformat(),
+                                "elapsed_seconds": elapsed,
+                                "download_speed": download_speed,
+                                "original_completed": completed_tasks_at_start,
                             }
                             key_parts = self._build_progress_key(progress_ctx)
                             self._save_progress_breakpoint(key_parts, progress_doc)
 
         if self.system_status:
+            total_elapsed = time.time() - start_time
             self.system_status.set_data_loading_status(
                 status="completed",
                 progress=100,
                 message=f"{data_type.capitalize()} update completed: {start_date} - {end_date}",
+                total_elapsed_seconds=total_elapsed,
             )
 
         key_parts = self._build_progress_key(progress_ctx)
         self._clear_progress_breakpoint(key_parts)
 
+    def _update_metadata(self, total_stocks: int, downloaded_stocks: int):
+        """更新metadata.json文件以跟踪下载进度"""
+        try:
+            metadata_path = Path("/app/trad_data/unified/raw/stock/daily/metadata.json")
+            metadata_path.parent.mkdir(parents=True, exist_ok=True)
+
+            # 读取现有metadata（如果存在）
+            metadata = {}
+            if metadata_path.exists():
+                try:
+                    with open(metadata_path, encoding="utf-8") as f:
+                        metadata = json.load(f)
+                except Exception:
+                    metadata = {}
+
+            # 更新进度信息
+            metadata.update(
+                {
+                    "total_stocks": total_stocks,
+                    "downloaded_stocks": downloaded_stocks,
+                    "last_update": datetime.now().isoformat(),
+                    "progress_percent": (downloaded_stocks / total_stocks) * 100 if total_stocks > 0 else 0,
+                    "status": "downloading" if downloaded_stocks < total_stocks else "completed",
+                }
+            )
+
+            with open(metadata_path, "w", encoding="utf-8") as f:
+                json.dump(metadata, f, ensure_ascii=False, indent=2)
+
+        except Exception as e:
+            logger.error(f"更新metadata.json失败: {e}")
+
     def _update_single_stock(self, symbol: str, start_date: str, end_date: str):
         """更新单个股票的数据"""
         try:
             df = self.dsm.data_loader.load_data_with_fallback(symbol, start_date, end_date)
-            if df is not None and not df.empty:
-                if self.data_cache:
-                    self.data_cache.save_data_to_cache(
-                        data_type="stock",
-                        stock_code=symbol,
-                        start_date=start_date,
-                        end_date=end_date,
-                        adjust="",
-                        data=df,
-                        source=self.dsm.get_best_source(),
-                    )
+            if df is not None and not df.empty and self.data_cache:
+                self.data_cache.save_data_to_cache(
+                    data_type="stock",
+                    stock_code=symbol,
+                    start_date=start_date,
+                    end_date=end_date,
+                    adjust="",
+                    data=df,
+                    source=self.dsm.get_best_source(),
+                )
+
+            # 更新metadata.json中的进度
+            if self.system_status and self.system_status.data_loading_status:
+                current_status = self.system_status.data_loading_status
+                downloaded = current_status.get("completed_stocks", 0) + 1
+                total = current_status.get("total_stocks", 0)
+                self._update_metadata(total, downloaded)
+
             return {"success": True, "symbol": symbol}
         except Exception as e:
             logger.error(f"更新 {symbol} 数据失败: {e}", exc_info=True)
@@ -282,17 +373,49 @@ class DataUpdateService:
             logger.warning(f"保存断点失败: {e}")
 
     def _load_progress_breakpoint(self, key_parts: List[str]) -> Optional[Dict]:
-        """从业务缓存加载断点"""
+        """从业务缓存加载断点 - 修复断点续传逻辑"""
         if not self.data_cache or not self.config.get("enable_biz_cache", False):
             return None
         try:
-            return self.data_cache.get_business_cache(
+            progress_data = self.data_cache.get_business_cache(
                 key_parts=key_parts,
                 ttl_hint=self._progress_ttl_hint,
                 data_type="meta",
                 prefer=self.config.get("biz_cache_prefer", "kv"),
                 fallback=True,
             )
+
+            if progress_data and isinstance(progress_data, dict):
+                completed_tasks = int(progress_data.get("completed_tasks", 0))
+                original_completed = int(progress_data.get("original_completed", 0))
+
+                # 🔒 关键修复：确保断点数据有效
+                if completed_tasks >= original_completed:
+                    actual_progress = completed_tasks - original_completed
+                    logger.info(
+                        f"📊 从断点恢复: 原始进度={original_completed}, 新增完成={actual_progress}, 总计={completed_tasks}"
+                    )
+                    return progress_data
+                else:
+                    logger.warning(
+                        f"⚠️ 断点数据异常: completed_tasks={completed_tasks}, original_completed={original_completed}"
+                    )
+                    return {"completed_tasks": original_completed, "original_completed": original_completed}
+
+            # 🔍 同时检查metadata.json作为备用恢复源
+            metadata_path = Path("/app/trad_data/unified/raw/stock/daily/metadata.json")
+            if metadata_path.exists():
+                try:
+                    with open(metadata_path, encoding="utf-8") as f:
+                        metadata = json.load(f)
+                        downloaded = metadata.get("downloaded_stocks", 0)
+                        if downloaded > 0:
+                            logger.info(f"📁 从metadata.json恢复进度: {downloaded} 只股票已下载")
+                            return {"completed_tasks": downloaded, "original_completed": 0}
+                except Exception as e:
+                    logger.warning(f"从metadata.json恢复失败: {e}")
+
+            return None
         except Exception as e:
             logger.warning(f"加载断点失败: {e}")
             return None

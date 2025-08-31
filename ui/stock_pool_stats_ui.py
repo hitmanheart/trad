@@ -1,7 +1,7 @@
 import pandas as pd
 import streamlit as st
 
-from data.loader.data_loader import DataLoader
+from trad_data.loader.data_loader import DataLoader
 
 
 def show_stock_pool_stats():
@@ -10,20 +10,23 @@ def show_stock_pool_stats():
     """
     st.title("基础股票池统计")
 
-    # 实例化 DataLoader
-    # 注意：这里需要一个有效的方式来初始化 DataLoader，可能需要访问配置
-    # 暂时使用默认初始化
+    # 获取DataLoader实例
     try:
-        data_loader = DataLoader()
+        data_loader = DataLoader.get_instance()
     except Exception as e:
         st.error(f"初始化数据加载器失败: {e}")
         return
 
     # 获取股票列表
-    # 假设有一个方法可以获取所有股票的列表
-    # 这里我们暂时使用一个硬编码的列表作为示例
-    # 在实际应用中，这应该从一个配置文件或者数据库中获取
-    stock_list = ["000001.SZ", "600000.SH", "000725.SZ"]  # 示例股票
+    try:
+        from trad_data.loader.data_source_manager import DataSourceManager
+
+        dsm = DataSourceManager.get_instance()
+        stock_list = dsm.get_stock_pool()
+    except Exception as e:
+        st.error(f"获取股票池失败: {e}")
+        # 回退到示例股票
+        stock_list = ["000001.SZ", "600000.SH", "000725.SZ"]
 
     if not stock_list:
         st.warning("股票池为空。")
@@ -39,7 +42,7 @@ def show_stock_pool_stats():
     progress_bar = st.progress(0)
     for i, symbol in enumerate(stock_list):
         try:
-            update_info = data_loader.data_cache.get_last_update_info("stock", symbol)
+            update_info = data_loader.cache.get_last_update_info("stock", symbol)
             if update_info:
                 start_date = update_info.get("start_date")
                 end_date = update_info.get("end_date")

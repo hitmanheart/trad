@@ -1,4 +1,4 @@
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import torch
 import torch.nn as nn
@@ -19,10 +19,10 @@ class GatingNetwork(nn.Module):
             input_dim (int): 输入特征的维度。
             num_experts (int): 专家的数量。
         """
-        super(GatingNetwork, self).__init__()
+        super().__init__()
         self.gate = nn.Sequential(nn.Linear(input_dim, 64), nn.ReLU(), nn.Linear(64, num_experts), nn.Softmax(dim=-1))
 
-    def forward(self, x: torch.Tensor, trace_id: str = None) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, trace_id: Optional[str] = None) -> torch.Tensor:
         """
         前向传播。
 
