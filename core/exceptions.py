@@ -62,6 +62,24 @@ class DecisionLogicError(TraderError):
     """当交易决策逻辑失败时引发"""
 
 
+class InsufficientFundsError(TraderError):
+    """当账户资金不足时引发"""
+
+    def __init__(
+        self, message: str = "Insufficient funds.", error_code: int = 400, details: Optional[Dict[str, Any]] = None
+    ):
+        super().__init__(message, error_code, details)
+
+
+class InsufficientPositionError(TraderError):
+    """当持仓不足时引发"""
+
+    def __init__(
+        self, message: str = "Insufficient position.", error_code: int = 400, details: Optional[Dict[str, Any]] = None
+    ):
+        super().__init__(message, error_code, details)
+
+
 class BacktestError(TradingSystemError):
     """回测相关异常"""
 

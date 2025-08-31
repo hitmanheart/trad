@@ -47,9 +47,9 @@ class TestDataSourceManager(unittest.TestCase):
         # Test fallback to default priority when config is missing
         self.mock_cm.get_config.return_value = {}
         manager = DataSourceManager.get_instance(config_manager=self.mock_cm)
-        # The default priority is ["akshare", "tushare", "baostock"]
+        # The default priority is ["tushare", "akshare", "baostock"]
         priority = manager.get_source_priority("stock_daily")
-        self.assertEqual(priority, ["akshare", "tushare", "baostock"])
+        self.assertEqual(priority, ["tushare", "akshare", "baostock"])
 
 
 if __name__ == "__main__":

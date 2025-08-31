@@ -1,3 +1,4 @@
+import logging
 import queue
 import uuid
 
@@ -9,7 +10,10 @@ from typing import Any, Dict, Iterator, Optional, Tuple
 import pandas as pd
 
 from core.events import OrderEvent
+from core.exceptions import InsufficientFundsError, InsufficientPositionError
 from core.position_sizing.sizer_engines import AbstractPositionSizer
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -228,27 +232,40 @@ class Portfolio:
         执行市价单，更新现金和持仓。
         注意：这是一个简化实现，未考虑交易成本和滑点。
         """
-        asset_id = order.asset_id
+        asset_id = order.symbol
         quantity = order.quantity
 
-        if order.side == "BUY":
+        if order.direction == "BUY":
             cost = quantity * price
-            if self.cash >= cost:
-                self.cash -= cost
-                self.positions[asset_id] = self.positions.get(asset_id, 0) + quantity
-            else:
-                # 资金不足，可以记录一个失败的交易或抛出异常
-                pass
-        elif order.side == "SELL":
-            if self.positions.get(asset_id, 0) >= quantity:
-                revenue = quantity * price
-                self.cash += revenue
-                self.positions[asset_id] -= quantity
-                if self.positions[asset_id] == 0:
-                    del self.positions[asset_id]
-            else:
-                # 持仓不足
-                pass
+            if self.cash < cost:
+                logger.warning(
+                    f"Order failed due to insufficient funds. "
+                    f"Order ID: {order.order_id}, "
+                    f"Required: {cost}, Available: {self.cash}"
+                )
+                raise InsufficientFundsError(
+                    f"Insufficient funds to execute order {order.order_id}. "
+                    f"Required: {cost}, Available: {self.cash}"
+                )
+            self.cash -= cost
+            self.positions[asset_id] = self.positions.get(asset_id, 0) + quantity
+        elif order.direction == "SELL":
+            current_position = self.positions.get(asset_id, 0)
+            if current_position < quantity:
+                logger.warning(
+                    f"Order failed due to insufficient position. "
+                    f"Order ID: {order.order_id}, "
+                    f"Required: {quantity}, Available: {current_position}"
+                )
+                raise InsufficientPositionError(
+                    f"Insufficient position to execute order {order.order_id}. "
+                    f"Required: {quantity}, Available: {current_position}"
+                )
+            revenue = quantity * price
+            self.cash += revenue
+            self.positions[asset_id] -= quantity
+            if self.positions[asset_id] == 0:
+                del self.positions[asset_id]
 
     def record_daily_state(self, date: datetime):
         """

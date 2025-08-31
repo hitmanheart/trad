@@ -5,6 +5,12 @@ import pandas as pd
 
 from pydantic import BaseModel
 
+from config.config_manager import ConfigManager
+from core.logging.log_config import get_logger
+from trad_data.data_cache import DataCache
+from trad_data.loader.data_interface import DataInterface as BaseDataInterface
+from trad_data.loader.data_source_manager import DataSourceManager
+
 
 class DataLoaderSettings(BaseModel):
     """
@@ -27,12 +33,6 @@ except Exception:
             raise AttributeError("tushare not available")
 
     ts = _TsShim()
-
-from config.config_manager import ConfigManager
-from core.logging.log_config import get_logger
-from trad_data.data_cache import DataCache
-from trad_data.loader.data_interface import DataInterface as BaseDataInterface
-from trad_data.loader.data_source_manager import DataSourceManager
 
 # 使用统一日志系统
 logger = get_logger(__name__)
@@ -94,7 +94,72 @@ class DataLoader(BaseDataInterface):
         self.cache = data_cache or DataCache.get_instance(config=self.cm.get_config())
 
     def _initialize_data_sources(self):
-        pass
+        """
+        初始化数据源配置，支持预热和降级策略
+        1. 读取配置中的数据源优先级
+        2. 预热各数据源加载器
+        3. 验证数据源可用性
+        4. 配置降级策略
+        """
+        try:
+            # 1. 读取数据源配置
+            data_config = self.config.get("data_sources", {})
+
+            # 2. 验证配置完整性
+            self._validate_data_source_config(data_config)
+
+            # 3. 预热数据源加载器（非阻塞）
+            self._preload_data_sources(data_config)
+
+            # 4. 记录初始化状态
+            logger.info("✅ 数据源初始化完成")
+
+        except Exception as e:
+            logger.error(f"❌ 数据源初始化失败: {e}")
+            # 降级到最小可用配置
+            self._fallback_to_minimal_config()
+
+    def _validate_data_source_config(self, data_config: dict) -> None:
+        """验证数据源配置完整性"""
+        required_keys = ["source_priority", "tushare", "akshare", "baostock"]
+
+        for key in required_keys:
+            if key not in data_config:
+                logger.warning(f"⚠️ 缺少配置项: {key}")
+
+        # 验证Tushare token
+        tushare_config = data_config.get("tushare", {})
+        if not tushare_config.get("token"):
+            logger.warning("⚠️ Tushare token未配置，可能影响Tushare数据源使用")
+
+    def _preload_data_sources(self, data_config: dict) -> None:
+        """预热数据源加载器，验证可用性"""
+        sources = ["tushare", "akshare", "baostock"]
+
+        for source in sources:
+            try:
+                # 尝试获取加载器（不实际加载数据）
+                loader = self.data_source_manager.get_loader(source)
+                if loader:
+                    logger.info(f"✅ {source} 加载器预热成功")
+                else:
+                    logger.warning(f"⚠️ {source} 加载器初始化失败")
+
+            except Exception as e:
+                logger.warning(f"⚠️ {source} 预热失败: {e}")
+                # 更新健康状态
+                self.data_source_manager._update_source_health(source, False)
+
+    def _fallback_to_minimal_config(self) -> None:
+        """降级到最小可用配置"""
+        logger.info("🔄 应用最小可用配置...")
+
+        # 确保至少有Akshare作为后备
+
+        # 更新DataSourceManager的默认配置
+        self.data_source_manager.source_priority = ["akshare", "baostock"]
+
+        logger.info("✅ 最小可用配置已应用")
 
     def set_stock_pool_manager(self, stock_pool_manager: Any):
         """
@@ -175,6 +240,11 @@ class DataLoader(BaseDataInterface):
 
     def load_stock_minute(self, stock_code: str, **kwargs) -> pd.DataFrame | None:
         # The abstract method signature is missing start/end dates, so we expect them in kwargs.
+        if "start_date" not in kwargs or "end_date" not in kwargs:
+            raise ValueError(
+                "调用 `load_stock_minute` 时必须提供 `start_date` 和 `end_date`。"
+                "示例: `load_stock_minute('000001.SZ', start_date='YYYYMMDD', end_date='YYYYMMDD', frequency='5min')`"
+            )
         start_date = kwargs.pop("start_date")
         end_date = kwargs.pop("end_date")
         # Default frequency to 5min if not provided

@@ -9,8 +9,7 @@ from config.config_manager import ConfigManager
 # DataCache import moved to lazy loading
 
 # 配置日志
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
-logger = logging.getLogger("DataSourceManager")
+logger = logging.getLogger(__name__)
 
 
 class DataSourceManager:
@@ -42,6 +41,9 @@ class DataSourceManager:
             self.cm = ConfigManager()
 
         self.config = self.cm.get_config()
+
+        # 初始化时验证配置
+        self._validate_configuration()
 
         # 使用配置中的MongoDB连接信息，如果没有则使用默认值
         mongodb_uri = self.config.get("mongo_uri", "mongodb://mongo:27017/")
@@ -117,6 +119,38 @@ class DataSourceManager:
 
         # 上次全量更新时间
         self.last_full_update = None
+
+    def _validate_configuration(self) -> None:
+        """验证数据源配置完整性"""
+        data_sources = self.config.get("data_sources", {})
+
+        # 验证数据源优先级配置
+        source_priority = data_sources.get("source_priority", {})
+        if not source_priority:
+            logger.warning("⚠️ 未找到数据源优先级配置，使用默认配置")
+
+        # 验证各数据源配置
+        for source in ["tushare", "akshare", "baostock"]:
+            source_config = data_sources.get(source, {})
+            if not source_config and source != "akshare":  # akshare不需要特殊配置
+                logger.info(f"📋 {source} 使用默认配置")
+
+    def get_configured_sources(self) -> List[str]:
+        """获取当前配置中启用的数据源"""
+        data_sources = self.config.get("data_sources", {})
+        enabled_sources = []
+
+        for source in ["tushare", "akshare", "baostock"]:
+            if source in data_sources:
+                config = data_sources[source]
+                # 检查是否被禁用
+                if isinstance(config, dict) and config.get("enabled", True):
+                    enabled_sources.append(source)
+                elif not isinstance(config, dict) or len(config) == 0:
+                    # 空配置或默认配置视为启用
+                    enabled_sources.append(source)
+
+        return enabled_sources
 
     def get_source_priority(self, data_type: str) -> List[str]:
         """
