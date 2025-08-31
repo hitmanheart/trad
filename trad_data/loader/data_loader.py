@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 from typing import Any, ClassVar, List, Optional
+import contextlib
 
 import pandas as pd
 
@@ -88,13 +89,66 @@ class DataLoader(BaseDataInterface):
         self.data_source_manager = DataSourceManager.get_instance()
 
         # 根据配置初始化数据源
+        self.source_loaders: dict[str, Any] = {}
         self._initialize_data_sources()
 
         # 初始化数据缓存（统一配置）
         self.cache = data_cache or DataCache.get_instance(config=self.cm.get_config())
 
     def _initialize_data_sources(self):
-        pass
+        """根据配置注册或预热数据源。
+
+        该方法会读取 ``config.json`` 中 ``data_loader`` 节点下的
+        ``data_sources`` 配置，并按照各数据类型的优先级预先实例化
+        对应的数据源加载器。这样可以在运行时更快地响应请求，并且
+        在启动阶段就能发现潜在的依赖问题。
+
+        当配置缺失或实例化失败时，会记录日志并跳过，回退到
+        ``DataSourceManager`` 的默认行为。
+        """
+
+        if not isinstance(self.config, dict):
+            logger.warning("Invalid data_loader configuration; skip data source initialization")
+            return
+
+        ds_cfg = self.config.get("data_sources", {})
+        if not isinstance(ds_cfg, dict) or not ds_cfg:
+            logger.warning("data_loader config missing 'data_sources'; using default priorities")
+            return
+
+        priority_cfg = ds_cfg.get("source_priority", {})
+        if not isinstance(priority_cfg, dict) or not priority_cfg:
+            logger.warning("No 'source_priority' found in data_loader config; using default priorities")
+            return
+
+        initialized: set[str] = set()
+        for data_type in priority_cfg.keys():
+            try:
+                priorities = self.data_source_manager.get_source_priority(data_type)
+            except Exception as e:  # pragma: no cover - defensive programming
+                logger.error(f"Failed to obtain source priority for {data_type}: {e}")
+                continue
+
+            for source_name in priorities:
+                if source_name in initialized:
+                    continue
+                try:
+                    loader = self.data_source_manager.get_loader(source_name)
+                    if loader is None:
+                        logger.warning(f"Failed to instantiate loader for {source_name}")
+                        continue
+                    self.source_loaders[source_name] = loader
+                    if hasattr(loader, "warm_up"):
+                        with contextlib.suppress(Exception):
+                            loader.warm_up()
+                    initialized.add(source_name)
+                except Exception as e:  # pragma: no cover - defensive programming
+                    logger.error(f"Error initializing data source {source_name}: {e}")
+
+        if not initialized:
+            logger.warning("No data sources were initialized; falling back to on-demand loading")
+        else:
+            logger.info(f"Pre-initialized data sources: {sorted(initialized)}")
 
     def set_stock_pool_manager(self, stock_pool_manager: Any):
         """

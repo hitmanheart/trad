@@ -82,6 +82,24 @@ class TestDataLoader(unittest.TestCase):
         )
         assert_frame_equal(result_df, expected_df)
 
+    def test_initialize_data_sources_uses_config(self):
+        """_initialize_data_sources should honor config and prewarm loaders."""
+        loader = DataLoader.get_instance()
+
+        # Prepare a realistic config
+        loader.config = {
+            "data_sources": {"source_priority": {"stock_daily": ["src_a", "src_b"]}}
+        }
+
+        self.mock_dsm.reset_mock()
+        self.mock_dsm.get_source_priority.return_value = ["src_a", "src_b"]
+
+        loader._initialize_data_sources()
+
+        self.mock_dsm.get_source_priority.assert_called_once_with("stock_daily")
+        self.mock_dsm.get_loader.assert_any_call("src_a")
+        self.mock_dsm.get_loader.assert_any_call("src_b")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
