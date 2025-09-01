@@ -10,7 +10,7 @@ class ImportPathTest(unittest.TestCase):
 
         try:
             # This is the import that fails in other tests
-            from core.exceptions import handle_exception
+            from core.exceptions import handle_exception  # noqa: F401
 
             print("SUCCESS: from core.exceptions import handle_exception")
         except ImportError as e:
@@ -18,7 +18,7 @@ class ImportPathTest(unittest.TestCase):
 
         try:
             # This is another import that fails
-            from core.logging.log_config import get_logger
+            from core.logging.log_config import get_logger  # noqa: F401
 
             print("SUCCESS: from core.logging.log_config import get_logger")
         except ImportError as e:

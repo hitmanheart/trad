@@ -74,7 +74,7 @@ def test_ui_sync():
         time.sleep(2)
         status = system_status.get_data_loading_status()
         print(
-            f"状态 {i+1}: {status['status']}, 进度: {status['progress']}%, "
+            f"状态 {i + 1}: {status['status']}, 进度: {status['progress']}%, "
             f"总股票: {status['total_stocks']}, 已完成: {status['completed_stocks']}"
         )
 

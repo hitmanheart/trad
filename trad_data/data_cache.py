@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import os
 import time
 
@@ -24,6 +25,12 @@ try:
 except ImportError:
     pd = None
 
+# 尝试导入numpy
+try:
+    import numpy as np
+except ImportError:
+    np = None
+
 # 尝试导入数据质量报告模块
 try:
     from trad_data.quality_report import DataQualityReport
@@ -36,20 +43,19 @@ try:
     from cache.mongo_cache import MongoCache
     from cache.redis_cache import RedisCache
 except ImportError as e:
-    logger.warning(f"缓存模块导入失败: {e}")
+    logging.warning(f"缓存模块导入失败: {e}")
     MemoryCache = None
     MongoCache = None
     RedisCache = None
 
-# 数据类型优先级（用于缓存层级）
-DATA_TYPE_PRIORITY = {"stock": 1, "index": 2, "financial": 3, "news": 4}
-
 # 配置日志
-
 from core.logging.log_config import get_logger
 
 # 使用统一的日志配置
 logger = get_logger(__name__)
+
+# 数据类型优先级（用于缓存层级）
+DATA_TYPE_PRIORITY = {"stock": 1, "index": 2, "financial": 3, "news": 4}
 
 
 class DataCache:

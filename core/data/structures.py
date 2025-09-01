@@ -244,8 +244,7 @@ class Portfolio:
                     f"Required: {cost}, Available: {self.cash}"
                 )
                 raise InsufficientFundsError(
-                    f"Insufficient funds to execute order {order.order_id}. "
-                    f"Required: {cost}, Available: {self.cash}"
+                    f"Insufficient funds to execute order {order.order_id}. Required: {cost}, Available: {self.cash}"
                 )
             self.cash -= cost
             self.positions[asset_id] = self.positions.get(asset_id, 0) + quantity

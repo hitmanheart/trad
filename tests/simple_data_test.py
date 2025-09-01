@@ -108,10 +108,10 @@ def test_with_mock_logger():
 
     # 临时替换logger
 
-    try:
+    from contextlib import suppress
+
+    with suppress(Exception):
         # 尝试导入原始的get_logger
-        pass
-    except:
         pass
 
     # 创建mock get_logger函数

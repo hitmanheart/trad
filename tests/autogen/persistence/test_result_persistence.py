@@ -12,9 +12,9 @@ class StrategyWithDict:
 
 class TestResultPersistence(unittest.TestCase):
     @patch("autogen.persistence.result_persistence.MongoPersistenceAdapter")
-    def setUp(self, MockMongoAdapter):
+    def setUp(self, mock_mongo_adapter):
         """Set up the test with a mocked adapter."""
-        self.mock_adapter_instance = MockMongoAdapter.return_value
+        self.mock_adapter_instance = mock_mongo_adapter.return_value
         self.persistence = ResultPersistence()
         # Replace the automatically created adapter with our mock instance
         self.persistence.adapter = self.mock_adapter_instance
@@ -31,14 +31,14 @@ class TestResultPersistence(unittest.TestCase):
         """Test that save_generation_results calls the adapter's method."""
         generation = 1
         # Mocking TraderType enum
-        TraderType = MagicMock()
-        TraderType.CONSERVATIVE.name = "CONSERVATIVE"
+        trader_type = MagicMock()
+        trader_type.CONSERVATIVE.name = "CONSERVATIVE"
 
         best_strategies = {
-            TraderType.CONSERVATIVE: [(self._create_mock_strategy("best_strat_1"), {"sharpe_ratio": 1.5})]
+            trader_type.CONSERVATIVE: [(self._create_mock_strategy("best_strat_1"), {"sharpe_ratio": 1.5})]
         }
         population = {
-            TraderType.CONSERVATIVE: [
+            trader_type.CONSERVATIVE: [
                 self._create_mock_strategy("pop_strat_1"),
                 self._create_mock_strategy("pop_strat_2"),
             ]

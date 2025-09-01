@@ -201,26 +201,26 @@ class TestModelTrainer:
         trainer = ModelTrainer()
         generator = trainer.data_generator
 
-        X, y = generator.generate_training_data(100)
+        x_data, y_data = generator.generate_training_data(100)
 
-        assert X.shape[0] == 100
-        assert y.shape[0] == 100
-        assert X.shape[1] == 10  # 特征数量
-        assert 0 <= y.min() <= 1
-        assert 0 <= y.max() <= 1
+        assert x_data.shape[0] == 100
+        assert y_data.shape[0] == 100
+        assert x_data.shape[1] == 10  # 特征数量
+        assert 0 <= y_data.min() <= 1
+        assert 0 <= y_data.max() <= 1
 
     def test_create_sequences(self):
         """测试序列创建"""
         trainer = ModelTrainer()
 
-        X = np.random.randn(50, 10)
-        y = np.random.rand(50)
+        x_data = np.random.randn(50, 10)
+        y_data = np.random.rand(50)
 
-        X_seq, y_seq = trainer._create_sequences(X, y, window_size=7)
+        x_seq, y_seq = trainer._create_sequences(x_data, y_data, window_size=7)
 
-        assert X_seq.shape[1] == 7  # 序列长度
-        assert X_seq.shape[2] == 10  # 特征维度
-        assert len(X_seq) == len(y_seq)
+        assert x_seq.shape[1] == 7  # 序列长度
+        assert x_seq.shape[2] == 10  # 特征维度
+        assert len(x_seq) == len(y_seq)
 
 
 class TestIntegration:

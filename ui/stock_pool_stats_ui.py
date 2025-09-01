@@ -2,8 +2,10 @@ import pandas as pd
 import streamlit as st
 
 from trad_data.loader.data_loader import DataLoader
+from ui.base_page import error_handler
 
 
+@error_handler
 def show_stock_pool_stats():
     """
     显示基础股票池的统计信息。
@@ -11,22 +13,13 @@ def show_stock_pool_stats():
     st.title("基础股票池统计")
 
     # 获取DataLoader实例
-    try:
-        data_loader = DataLoader.get_instance()
-    except Exception as e:
-        st.error(f"初始化数据加载器失败: {e}")
-        return
+    data_loader = DataLoader.get_instance()
 
     # 获取股票列表
-    try:
-        from trad_data.loader.data_source_manager import DataSourceManager
+    from trad_data.loader.data_source_manager import DataSourceManager
 
-        dsm = DataSourceManager.get_instance()
-        stock_list = dsm.get_stock_pool()
-    except Exception as e:
-        st.error(f"获取股票池失败: {e}")
-        # 回退到示例股票
-        stock_list = ["000001.SZ", "600000.SH", "000725.SZ"]
+    dsm = DataSourceManager.get_instance()
+    stock_list = dsm.get_stock_pool()
 
     if not stock_list:
         st.warning("股票池为空。")
@@ -41,17 +34,14 @@ def show_stock_pool_stats():
 
     progress_bar = st.progress(0)
     for i, symbol in enumerate(stock_list):
-        try:
-            update_info = data_loader.cache.get_last_update_info("stock", symbol)
-            if update_info:
-                start_date = update_info.get("start_date")
-                end_date = update_info.get("end_date")
-                if start_date:
-                    all_start_dates.append(pd.to_datetime(start_date))
-                if end_date:
-                    all_end_dates.append(pd.to_datetime(end_date))
-        except Exception as e:
-            st.error(f"获取 {symbol} 的数据范围失败: {e}")
+        update_info = data_loader.cache.get_last_update_info("stock", symbol)
+        if update_info:
+            start_date = update_info.get("start_date")
+            end_date = update_info.get("end_date")
+            if start_date:
+                all_start_dates.append(pd.to_datetime(start_date))
+            if end_date:
+                all_end_dates.append(pd.to_datetime(end_date))
         progress_bar.progress((i + 1) / len(stock_list))
 
     if all_start_dates and all_end_dates:

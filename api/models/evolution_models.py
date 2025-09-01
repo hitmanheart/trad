@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -21,5 +21,5 @@ class Generation(BaseModel):
 class EvolutionRun(BaseModel):
     run_id: str = Field(..., description="进化运行的唯一标识符")
     start_time: datetime = Field(..., description="运行开始时间")
-    end_time: str = Field(None, description="运行结束时间")
+    end_time: Optional[datetime] = Field(None, description="运行结束时间")
     status: str = Field("completed", description="运行状态 (e.g., running, completed)")

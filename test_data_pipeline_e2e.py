@@ -82,7 +82,7 @@ class DataPipelineE2ETest:
                 return False
 
             available_loaders = [dsm.get_loader(source) for source in dsm.source_priority]
-            available_loaders = [l for l in available_loaders if l is not None]
+            available_loaders = [loader for loader in available_loaders if loader is not None]
 
             if not available_loaders:
                 print_status("数据源管理器", "FAIL", "无可用的数据加载器")

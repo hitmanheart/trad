@@ -32,22 +32,61 @@ class DataUpdateService:
         self.system_status = system_status
         self.last_full_update: Optional[datetime] = None
         self._update_thread: Optional[threading.Thread] = None
+        self._scheduler_lock = threading.Lock()
 
-        # 从配置加载更新调度时间
-        self.update_time_str = self.config.get("incremental_update", {}).get("update_time", "18:00")
+        # 初始化断点续传缓存相关属性
+        self._progress_biz_key_prefix = ["data_update_service"]  # 业务键前缀
+        self._progress_ttl_hint = 7 * 24 * 3600  # 7天TTL（秒）
 
-        # 断点续传相关配置
-        self._progress_biz_key_prefix = ["data_update", "incremental", "progress"]
-        self._progress_save_interval = int(self.config.get("progress_save_interval", 60))
-        self._progress_save_every_stocks = int(self.config.get("progress_save_every_stocks", 20))
-        self._progress_ttl_hint = self.config.get("progress_ttl_hint", None)
+        # 从配置读取进度保存间隔，缺失时使用默认值
+        self._progress_save_interval = self.config.get("data_download", {}).get(
+            "progress_save_interval", self.config.get("progress_save_interval", 30)
+        )
 
-    def schedule_incremental_updates(self):
-        """启动后台线程，按计划定期执行增量更新。"""
-        if self._update_thread and self._update_thread.is_alive():
-            logger.warning("增量更新调度已在运行中。")
-            return
+        # 读取每日增量更新时间配置（默认18:00），从 UI 写入的 /app/config/update_config.json 中加载
+        # - 设计：最小入侵，仅在本服务内部消费该配置，不改动 ConfigManager 契约
+        # - 容错：配置缺失或格式错误时回退为默认值
+        self.update_time_str = "18:00"
+        try:
+            cfg_path = Path("/app/config/update_config.json")
+            if cfg_path.exists():
+                with open(cfg_path, encoding="utf-8") as f:
+                    update_cfg = json.load(f)
+                time_str = update_cfg.get("stock_update_time")
+                if isinstance(time_str, str):
+                    # 基础格式校验 HH:MM，不做复杂校验以保持健壮
+                    try:
+                        datetime.strptime(time_str, "%H:%M")
+                        self.update_time_str = time_str
+                        logger.info(f"已从 update_config.json 读取股票增量更新时间: {self.update_time_str}")
+                    except ValueError:
+                        logger.warning("update_config.json 中 stock_update_time 非法，回退默认 18:00")
+                else:
+                    logger.info("update_config.json 未设置 stock_update_time，使用默认 18:00")
+            else:
+                logger.info("未找到 /app/config/update_config.json，使用默认增量更新时间 18:00")
+        except Exception as e:
+            logger.warning(f"读取更新配置失败（使用默认 18:00）: {e}")
+        # 确保 DataSourceManager 的 data_loader 属性正确设置
+        if not hasattr(self.dsm, "data_loader") or self.dsm.data_loader is None:
+            from trad_data.loader.data_loader import DataLoader
 
+            # 先构造，再显式完成双向注入，避免对 DataLoader.__init__ 的签名假设
+            _dl = DataLoader(config_manager)
+            if hasattr(_dl, "set_data_source_manager"):
+                try:
+                    _dl.set_data_source_manager(self.dsm)
+                except Exception as e:
+                    logger.warning(f"DataLoader 反向注入 DataSourceManager 失败: {e}")
+            if hasattr(self.dsm, "set_data_loader"):
+                try:
+                    self.dsm.set_data_loader(_dl)
+                except Exception as e:
+                    logger.warning(f"DataSourceManager.set_data_loader 调用失败，降级为直接赋值: {e}")
+                    self.dsm.data_loader = _dl
+            else:
+                self.dsm.data_loader = _dl
+            logger.info("DataSourceManager 的 data_loader 属性已初始化。")
         self._update_thread = threading.Thread(target=self._update_periodically, daemon=True)
         self._update_thread.start()
         logger.info(f"增量更新服务已启动，将在每天 {self.update_time_str} 自动执行。")
@@ -75,7 +114,7 @@ class DataUpdateService:
                 time.sleep(3600)
 
     def load_historical_data(self, stocks: List[str], start_date: str, end_date: str):
-        """为指定的股票列表加载历史数据，支持断点续传。"""
+        """为指定的股票列表加载历史数据，支持断点续传和自动重启。"""
         try:
             if not stocks:
                 logger.warning("股票列表为空，无法加载历史数据。")
@@ -87,11 +126,60 @@ class DataUpdateService:
                 "end": end_date,
                 "stocks": ",".join(stocks),
             }
-            self._run_update_task(stocks, start_date, end_date, progress_scope, "historical")
+
+            # 自动重启机制
+            self._auto_restart_load(stocks, start_date, end_date, progress_scope)
 
             logger.info(f"成功为 {len(stocks)} 只股票加载了从 {start_date} 到 {end_date} 的历史数据。")
         except Exception as e:
             logger.error(f"历史数据加载失败: {e}", exc_info=True)
+
+    def _auto_restart_load(self, stocks: List[str], start_date: str, end_date: str, progress_scope: Dict):
+        """自动重启下载机制 - 确保数据100%下载完成"""
+        max_restart_attempts = 5  # 最多重启5次
+        restart_count = 0
+
+        while restart_count < max_restart_attempts:
+            try:
+                # 检查当前进度
+                key_parts = self._build_progress_key(progress_scope)
+                _ = self._load_progress_breakpoint(key_parts)  # 加载断点但不使用，用于检查是否存在
+
+                # 获取实际下载的文件数量
+                actual_downloaded = self._count_downloaded_files()
+                expected_total = len(stocks)
+
+                logger.info(f"自动重启检查: 期望下载{expected_total}只股票，实际已下载{actual_downloaded}只")
+
+                # 如果下载完成，直接返回
+                if actual_downloaded >= expected_total:
+                    logger.info("所有股票数据已下载完成")
+                    return
+
+                # 如果未完成，继续下载剩余股票
+                remaining_stocks = self._get_remaining_stocks(stocks)
+                if remaining_stocks:
+                    logger.info(f"检测到{len(remaining_stocks)}只股票未完成下载，继续下载...")
+                    self._run_update_task(remaining_stocks, start_date, end_date, progress_scope, "historical")
+
+                    # 再次检查是否完成
+                    new_count = self._count_downloaded_files()
+                    if new_count >= expected_total:
+                        logger.info("剩余股票数据下载完成")
+                        return
+
+                restart_count += 1
+                if restart_count < max_restart_attempts:
+                    logger.warning(f"第{restart_count}次重启尝试，等待60秒后重试...")
+                    time.sleep(60)
+
+            except Exception as e:
+                logger.error(f"自动重启过程中发生错误: {e}", exc_info=True)
+                restart_count += 1
+                if restart_count < max_restart_attempts:
+                    time.sleep(60)
+
+        logger.error(f"达到最大重启次数{max_restart_attempts}次，仍有股票未完成下载")
 
     def _run_update_task(self, stocks: List[str], start_date: str, end_date: str, progress_scope: Dict, data_type: str):
         """通用更新任务执行器，支持断点恢复。"""
@@ -112,11 +200,32 @@ class DataUpdateService:
         if completed_tasks_count > 0:
             logger.info(f"从断点恢复，跳过 {completed_tasks_count} 个已完成任务，剩余 {len(tasks_to_run)} 个任务。")
 
+        # 计算本次任务的并发度（方案B）：
+        # 1) 优先使用 config.data_sources.tushare.max_workers；
+        # 2) 其次使用 data_download.lightweight_cache.max_workers；
+        # 3) 最终回退为 min(4, cpu_count)；
+        # 4) 为避免极端配置，最终再与 cpu_count 做一次最小值限幅。
+        _cpu = os.cpu_count() or 4
+        _fallback = min(4, _cpu)
+        try:
+            _configured = int(
+                self.config.get("data_sources", {})
+                .get("tushare", {})
+                .get(
+                    "max_workers",
+                    self.config.get("data_download", {}).get("lightweight_cache", {}).get("max_workers", _fallback),
+                )
+            )
+        except (ValueError, TypeError):
+            _configured = _fallback
+        effective_workers = max(1, min(_configured, _cpu))
+
         self._parallel_update(
             stocks=stocks,
             start_date=start_date,
             end_date=end_date,
-            max_workers=min(8, os.cpu_count() or 4),
+            # 使用上述计算得到的有效并发度，配合 Tushare 全局限频，避免 429
+            max_workers=effective_workers,
             progress_ctx=progress_scope,
             tasks_to_run=tasks_to_run,
             total_tasks=len(all_tasks),
@@ -232,9 +341,24 @@ class DataUpdateService:
                             new_tasks = completed_counter - completed_tasks_at_start
                             download_speed = new_tasks / (elapsed / 60)  # 股票/分钟
 
+                        # 🔧 实时统计实际文件数量，确保显示准确
+                        actual_downloaded = 0
+                        try:
+                            import os
+
+                            data_dir = "/app/trad_data/unified/raw/stock/daily"
+                            if os.path.exists(data_dir):
+                                for file in os.listdir(data_dir):
+                                    if file.endswith("_daily.csv") and "_" in file and not file.startswith("."):
+                                        file_path = os.path.join(data_dir, file)
+                                        if os.path.getsize(file_path) > 100:  # 文件大于100字节
+                                            actual_downloaded += 1
+                        except Exception:
+                            actual_downloaded = completed_counter
+
                         if self.system_status:
                             self.system_status.update_data_loading_progress(
-                                completed_stocks=completed_counter,
+                                completed_stocks=actual_downloaded,  # 使用实际文件统计
                                 current_stock=tasks_to_run[min(completed_counter - 1, len(tasks_to_run) - 1)][0]
                                 if tasks_to_run and completed_counter > 0
                                 else "",
@@ -243,8 +367,8 @@ class DataUpdateService:
                                 estimated_time_remaining=estimated_remaining,
                             )
 
-                        # 🔒 关键修复：同步更新metadata.json
-                        self._update_metadata(len(stocks), completed_counter)
+                        # 🔒 关键修复：同步更新metadata.json - 使用实际文件统计
+                        self._update_metadata(len(stocks), actual_downloaded)
 
                         now = time.time()
                         if (now - last_save_time) >= self._progress_save_interval:
@@ -272,7 +396,7 @@ class DataUpdateService:
         key_parts = self._build_progress_key(progress_ctx)
         self._clear_progress_breakpoint(key_parts)
 
-    def _update_metadata(self, total_stocks: int, downloaded_stocks: int):
+    def _update_metadata(self, total_stocks: int, downloaded_stocks: Optional[int] = None):
         """更新metadata.json文件以跟踪下载进度"""
         try:
             metadata_path = Path("/app/trad_data/unified/raw/stock/daily/metadata.json")
@@ -287,16 +411,47 @@ class DataUpdateService:
                 except Exception:
                     metadata = {}
 
-            # 更新进度信息
-            metadata.update(
-                {
-                    "total_stocks": total_stocks,
-                    "downloaded_stocks": downloaded_stocks,
-                    "last_update": datetime.now().isoformat(),
-                    "progress_percent": (downloaded_stocks / total_stocks) * 100 if total_stocks > 0 else 0,
-                    "status": "downloading" if downloaded_stocks < total_stocks else "completed",
-                }
-            )
+            # 基于实际文件统计已下载股票数 - 修复计数逻辑
+            actual_downloaded = 0
+            if os.path.exists("/app/trad_data/unified/raw/stock/daily"):
+                for file in os.listdir("/app/trad_data/unified/raw/stock/daily"):
+                    if (
+                        file.endswith("_daily.csv")
+                        and "_" in file
+                        and not file.startswith("TEST")
+                        and not file.startswith(".")
+                    ):
+                        actual_downloaded += 1
+
+            # 修复计数器异常：使用实际文件数量，忽略异常计数值
+            if downloaded_stocks is None or downloaded_stocks > total_stocks * 2:
+                downloaded_stocks = actual_downloaded
+            else:
+                downloaded_stocks = max(min(downloaded_stocks, actual_downloaded), actual_downloaded)
+
+            # 确保进度百分比合理
+            progress_percent = (downloaded_stocks / total_stocks) * 100 if total_stocks > 0 else 0
+            progress_percent = min(progress_percent, 100.0)  # 限制最大100%
+
+            # 分离进度信息和股票数据记录
+            progress_info = {
+                "total_stocks": total_stocks,
+                "downloaded_stocks": downloaded_stocks,
+                "last_update": datetime.now().isoformat(),
+                "progress_percent": progress_percent,
+                "status": "downloading" if downloaded_stocks < total_stocks else "completed",
+            }
+
+            # 保留原有的股票数据记录（非progress相关的键）
+            stock_records = {
+                k: v
+                for k, v in metadata.items()
+                if k not in ["total_stocks", "downloaded_stocks", "last_update", "progress_percent", "status"]
+            }
+
+            # 合并进度信息和股票数据记录
+            stock_records.update(progress_info)
+            metadata = stock_records
 
             with open(metadata_path, "w", encoding="utf-8") as f:
                 json.dump(metadata, f, ensure_ascii=False, indent=2)
@@ -307,24 +462,47 @@ class DataUpdateService:
     def _update_single_stock(self, symbol: str, start_date: str, end_date: str):
         """更新单个股票的数据"""
         try:
-            df = self.dsm.data_loader.load_data_with_fallback(symbol, start_date, end_date)
-            if df is not None and not df.empty and self.data_cache:
-                self.data_cache.save_data_to_cache(
-                    data_type="stock",
-                    stock_code=symbol,
-                    start_date=start_date,
-                    end_date=end_date,
-                    adjust="",
-                    data=df,
-                    source=self.dsm.get_best_source(),
+            loader = self.dsm.get_loader("tushare")  # 获取正确的数据加载器
+            df = loader.load_stock_daily(symbol, start_date, end_date)
+            if df is not None and not df.empty:
+                # 保存到缓存层
+                if self.data_cache:
+                    self.data_cache.save_data_to_cache(
+                        data_type="stock",
+                        symbol=symbol,
+                        start_date=start_date,
+                        end_date=end_date,
+                        adjust="",
+                        data=df,
+                    )
+
+                # 保存到文件系统CSV
+                try:
+                    from trad_data.data_manager import UnifiedDataManager
+
+                    dm = UnifiedDataManager()
+                    dm.save_stock_data(symbol, df, data_type="daily")
+                    logger.debug(f"股票 {symbol} 数据已保存到CSV文件")
+                except Exception as e:
+                    logger.warning(f"保存 {symbol} 数据到CSV文件失败: {e}")
+
+            # 更新SystemStatus和metadata.json中的进度
+            if self.system_status:
+                current_status = self.system_status.data_loading_status
+                completed_stocks = current_status.get("completed_stocks", 0) + 1
+                total_stocks = current_status.get("total_stocks", 0)
+
+                # 计算进度百分比
+                total_stocks = current_status.get("total_stocks", 1)
+                progress_percent = int((completed_stocks / max(1, total_stocks)) * 100)
+
+                # 实时更新SystemStatus中的进度
+                self.system_status.update_data_loading_progress(
+                    completed_stocks=completed_stocks, current_stock=symbol, progress=progress_percent
                 )
 
-            # 更新metadata.json中的进度
-            if self.system_status and self.system_status.data_loading_status:
-                current_status = self.system_status.data_loading_status
-                downloaded = current_status.get("completed_stocks", 0) + 1
-                total = current_status.get("total_stocks", 0)
-                self._update_metadata(total, downloaded)
+                # 同步更新metadata.json
+                self._update_metadata(total_stocks, completed_stocks)
 
             return {"success": True, "symbol": symbol}
         except Exception as e:
@@ -432,3 +610,76 @@ class DataUpdateService:
             )
         except Exception as e:
             logger.warning(f"清除断点失败: {e}")
+
+    def _count_downloaded_files(self) -> int:
+        """统计实际下载的CSV文件数量"""
+        try:
+            daily_dir = Path("/app/trad_data/unified/raw/stock/daily")
+            if not daily_dir.exists():
+                return 0
+
+            csv_files = list(daily_dir.glob("*_daily.csv"))
+            return len(csv_files)
+        except Exception as e:
+            logger.warning(f"统计下载文件数量失败: {e}")
+            return 0
+
+    def _get_remaining_stocks(self, all_stocks: List[str]) -> List[str]:
+        """获取尚未完成下载的股票列表"""
+        try:
+            daily_dir = Path("/app/trad_data/unified/raw/stock/daily")
+            if not daily_dir.exists():
+                return all_stocks
+
+            # 获取已下载的股票代码
+            downloaded_codes = set()
+            for csv_file in daily_dir.glob("*_daily.csv"):
+                # 从文件名提取股票代码（格式：000001_0_241_daily.csv）
+                filename = csv_file.stem
+                parts = filename.split("_")
+                if len(parts) >= 1:
+                    stock_code = parts[0]
+                    downloaded_codes.add(stock_code)
+
+            # 返回未下载的股票
+            remaining = [stock for stock in all_stocks if stock not in downloaded_codes]
+            logger.info(f"剩余未下载股票: {len(remaining)}只")
+            return remaining
+
+        except Exception as e:
+            logger.error(f"获取剩余股票列表失败: {e}")
+            return all_stocks  # 出错时返回全部股票，避免遗漏
+
+    def schedule_incremental_updates(self, update_time_str: Optional[str] = None, restart: bool = False) -> bool:
+        """对外调度入口（兼容旧契约）
+        - 可更新每日增量执行时间（格式：HH:MM）
+        - 若线程未启动则启动；restart=True 时确保线程存活并应用新的时间
+        返回：是否成功
+        """
+        try:
+            # 统一加锁，避免竞态
+            if not hasattr(self, "_scheduler_lock"):
+                self._scheduler_lock = threading.Lock()
+            with self._scheduler_lock:
+                if update_time_str:
+                    try:
+                        datetime.strptime(update_time_str, "%H:%M")
+                        self.update_time_str = update_time_str
+                        logger.info(f"已更新每日增量更新时间为 {self.update_time_str}")
+                    except ValueError:
+                        logger.warning(
+                            f"传入的更新时间格式非法（应为 HH:MM）：{update_time_str}，忽略并沿用 {self.update_time_str}"
+                        )
+                # 启动或确保线程运行
+                if self._update_thread is None or not self._update_thread.is_alive():
+                    self._update_thread = threading.Thread(target=self._update_periodically, daemon=True)
+                    self._update_thread.start()
+                    logger.info(f"已启动增量更新调度线程（每日 {self.update_time_str}）")
+                else:
+                    if restart:
+                        # 当前实现中线程内部基于 self.update_time_str 计算下次运行时间，不做强杀，仅更新时间生效于下一轮
+                        logger.info(f"调度线程已在运行，已应用新的时间配置：{self.update_time_str}")
+            return True
+        except Exception as e:
+            logger.error(f"schedule_incremental_updates 执行失败: {e}", exc_info=True)
+            return False

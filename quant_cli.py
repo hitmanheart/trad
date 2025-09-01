@@ -3,10 +3,10 @@ import os
 import sys
 import time
 
-
-# 在导入任何项目模块之前，先修复Python路径
+from datetime import datetime, timedelta
 from pathlib import Path
 
+# 在导入任何项目模块之前，先修复Python路径
 # 计算项目根目录并添加到Python路径
 current_file = Path(__file__).resolve()
 project_root = current_file.parent
@@ -19,8 +19,7 @@ current_working_dir = os.getcwd()
 if current_working_dir not in sys.path:
     sys.path.insert(0, current_working_dir)
 
-from datetime import datetime, timedelta
-
+# ruff: noqa: E402
 import pandas as pd
 
 from config.config_manager import get_config, get_database_config
@@ -92,42 +91,43 @@ class QuantSystem:
         logger.info("开始初始化量化系统组件...")
         start_time = time.time()
 
-        # 延迟导入：回测与数据模块
+        # 按职责顺序初始化各组件
+        self._init_config_loader()
+        self._init_data_layer()
+        self._init_strategy_manager()
+        self._init_backtest_engine()
+        self._init_analysis_tools()
+        self._init_training_system()
+        self._init_system_services()
+        self._init_ai_framework()
+        self._init_arbitrator()
+
+        end_time = time.time()
+        logger.info(f"所有组件初始化完成，耗时: {end_time - start_time:.2f}秒")
+
+    def _init_config_loader(self):
+        """初始化配置加载相关组件"""
         from backtest.configs.backtest_config_loader import BacktestConfigLoader
-        from backtest.data_handling.data_manager import BacktestDataManager
-        from backtest.engine.backtest_engine import BacktestEngine
-        from backtest.results.result_analyzer import BacktestResultAnalyzer
-
-        # 延迟导入：回测训练管控中心
-        from core.backtest_training_control_center import BacktestTrainingControlCenter
-        from strategies.sector_rotation_analyzer import SectorRotationAnalyzer
-        from strategies.training_manager import TrainingManager
-
-        # 延迟导入：板块轮动分析器与训练管理器
-        from trad_data.stock_pool_manager import StockPoolManager
-
-        # 初始化配置加载器
-        self.config_loader = BacktestConfigLoader()
-        self.config = self.config_loader.load_config()  # 加载默认配置
-        logger.info("配置加载器初始化完成")
-
-        # 初始化数据缓存 - 使用现有的DataCache类
-        from trad_data.data_cache import DataCache
-
-        self.data_cache = DataCache.get_instance(config=self.config)
-        logger.info("统一数据缓存初始化完成")
-
-        # 初始化板块轮动分析器
-        self.sector_rotation_analyzer = SectorRotationAnalyzer()
-        logger.info("板块轮动分析器初始化完成")
-
-        # 初始化配置管理器
         from config.config_manager import ConfigManager
 
+        self.config_loader = BacktestConfigLoader()
+        self.config = self.config_loader.load_config()
         self.config_manager = ConfigManager()
-        logger.info("配置管理器初始化完成")
+        logger.info("配置加载器初始化完成")
 
-        # 初始化策略管理器
+    def _init_data_layer(self):
+        """初始化数据层组件"""
+        from backtest.data_handling.data_manager import BacktestDataManager
+        from trad_data.data_cache import DataCache
+        from trad_data.loader.data_loader import DataLoader
+
+        self.data_cache = DataCache.get_instance(config=self.config)
+        data_loader = DataLoader()
+        self.data_manager = BacktestDataManager(data_loader=data_loader)
+        logger.info("数据层组件初始化完成")
+
+    def _init_strategy_manager(self):
+        """初始化策略管理器"""
         try:
             from core.utils.strategy_config_manager import StrategyConfigManager
             from strategies.strategy_manager import StrategyManager
@@ -140,116 +140,92 @@ class QuantSystem:
             logger.error(f"策略管理器初始化失败: {e}")
             self.strategy_manager = None
 
-        # 初始化数据管理器
-        from trad_data.loader.data_loader import DataLoader
+    def _init_backtest_engine(self):
+        """初始化回测引擎"""
+        from backtest.engine.backtest_engine import BacktestEngine
+        from backtest.results.result_analyzer import BacktestResultAnalyzer
+        from strategies.sector_rotation_analyzer import SectorRotationAnalyzer
 
-        data_loader = DataLoader()
-        self.data_manager = BacktestDataManager(data_loader=data_loader)
-        logger.info("数据管理器初始化完成")
-
-        # 初始化回测引擎
         self.backtest_engine = BacktestEngine(config_manager=self.config_manager, data_manager=self.data_manager)
+        self.result_analyzer = BacktestResultAnalyzer()
+        self.sector_rotation_analyzer = SectorRotationAnalyzer()
         logger.info("回测引擎初始化完成")
 
-        # 初始化结果分析器
-        self.result_analyzer = BacktestResultAnalyzer()
-        logger.info("结果分析器初始化完成")
-
-        # 初始化训练管理器（注意：其依赖 gymnasium，若缺失将于实际使用时报错）
-        self.training_manager = TrainingManager()
-        # 创建StockPoolManager实例并设置DataLoader
-        stock_pool_manager = StockPoolManager(self.config_manager)
-        stock_pool_manager.set_data_loader(self.data_manager.data_loader)
-        self.training_manager.setup(self.data_manager.data_loader, stock_pool_manager)
-        logger.info("训练管理器初始化完成")
-
-        # 初始化回测训练管控中心
-        self.control_center = BacktestTrainingControlCenter(
-            self.backtest_engine, self.training_manager, self.config_loader, self.data_manager
-        )
-        logger.info("回测训练管控中心初始化完成")
-
-        # 初始化系统状态和任务管理器
-        from core.system_status import SystemStatus, TaskManager
-
-        self.system_status = SystemStatus()
-        self.task_manager = TaskManager(self.system_status)
-        logger.info("系统状态和任务管理器初始化完成")
-
-        # 初始化风险管理器
-        from strategies.risk.risk_manager import RiskManager
-
-        self.risk_manager = RiskManager()
-        logger.info("风险管理器初始化完成")
-
-        # 初始化反馈分析器和性能分析器
+    def _init_analysis_tools(self):
+        """初始化分析工具"""
         import pandas as pd
 
         from core.evaluation.feedback_analyzer import FeedbackAnalyzer
+        from core.evaluation.ssot_evaluator import SSOTEvaluator
         from core.performance_analyzer import PerformanceAnalyzer
+        from strategies.evolutionary_optimizer import RewardMechanism
 
-        # 反馈分析器，用于分析审计日志
-        # TODO: 从配置中读取日志目录
         self.feedback_analyzer = FeedbackAnalyzer(log_dir="logs/audit")
-        logger.info("反馈分析器初始化完成")
-
-        # 性能分析器，在回测结束后会重新实例化并填充数据
         self.performance_analyzer = PerformanceAnalyzer(
             daily_history=pd.DataFrame(columns=["timestamp", "total_value"]),
             trade_history=[],
             initial_capital=self.config.get("backtest", {}).get("initial_capital", 1000000),
         )
-        logger.info("性能分析器（初始）初始化完成")
 
-        # 初始化策略评估器 (SSOT Evaluator)
-        from core.evaluation.ssot_evaluator import SSOTEvaluator
-        from strategies.evolutionary_optimizer import RewardMechanism
-
-        # 创建奖励机制实例
         reward_mechanism = RewardMechanism()
         self.strategy_evaluator = SSOTEvaluator(
             reward_mechanism=reward_mechanism,
             feedback_analyzer=self.feedback_analyzer,
             performance_analyzer=self.performance_analyzer,
         )
-        logger.info("策略评估器(SSOT)初始化完成")
+        logger.info("分析工具初始化完成")
 
-        # 初始化市场环境判断器
-        from strategies.market_env_judge import MarketEnvJudge
+    def _init_training_system(self):
+        """初始化训练系统"""
+        from core.backtest_training_control_center import BacktestTrainingControlCenter
+        from strategies.training_manager import TrainingManager
+        from trad_data.stock_pool_manager import StockPoolManager
 
-        self.market_judge = MarketEnvJudge()
-        logger.info("市场环境判断器初始化完成")
+        self.training_manager = TrainingManager()
+        stock_pool_manager = StockPoolManager(self.config_manager)
+        stock_pool_manager.set_data_loader(self.data_manager.data_loader)
+        self.training_manager.setup(self.data_manager.data_loader, stock_pool_manager)
 
-        # 初始化动态参数调整器
+        self.control_center = BacktestTrainingControlCenter(
+            self.backtest_engine, self.training_manager, self.config_loader, self.data_manager
+        )
+        logger.info("训练系统初始化完成")
+
+    def _init_system_services(self):
+        """初始化系统服务"""
         from core.evaluation.dynamic_parameter_adjuster import DynamicParameterAdjuster
+        from core.system_status import SystemStatus, TaskManager
+        from strategies.market_env_judge import MarketEnvJudge
+        from strategies.risk.risk_manager import RiskManager
+
+        self.system_status = SystemStatus()
+        self.task_manager = TaskManager(self.system_status)
+        self.risk_manager = RiskManager()
+        self.market_judge = MarketEnvJudge()
 
         self.dynamic_parameter_adjuster = DynamicParameterAdjuster(
             market_judge=self.market_judge,
             evaluator=self.strategy_evaluator,
             strategy_config=self.config.get("strategy", {}),
-            risk_manager=self.risk_manager,  # 传入RiskManager实例
+            risk_manager=self.risk_manager,
             adjustment_rules_path="config/adjustment_rules.json",
         )
-        logger.info("动态参数调整器初始化完成")
+        logger.info("系统服务初始化完成")
 
-        # 初始化AI进化框架
+    def _init_ai_framework(self):
+        """初始化AI进化框架"""
         from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
-
-        # 初始化超参数优化器
+        from strategies.evolutionary_optimizer import ParameterOptimizer as EvolutionaryOptimizer
         from strategies.hyperparameter_optimizer import HyperparameterOptimizer
 
         self.hyperparameter_optimizer = HyperparameterOptimizer(
             backtest_engine=self.backtest_engine, evaluator=self.strategy_evaluator
         )
-        logger.info("超参数优化器初始化完成")
-
-        # 初始化进化优化器
-        from strategies.evolutionary_optimizer import ParameterOptimizer as EvolutionaryOptimizer
 
         self.evolutionary_optimizer = EvolutionaryOptimizer(
-            env_creator=lambda: None,  # 需要提供正确的环境创建函数
-            strategy_creator=lambda params: None,  # 需要提供正确的策略创建函数
-            param_space={},  # 需要提供正确的参数空间
+            env_creator=lambda: None,
+            strategy_creator=lambda params: None,
+            param_space={},
         )
 
         self.evolutionary_framework = AIEvolutionaryFramework(
@@ -258,32 +234,28 @@ class QuantSystem:
             hyperparameter_optimizer=self.hyperparameter_optimizer,
             evolutionary_optimizer=self.evolutionary_optimizer,
         )
-        logger.info("AI进化框架初始化完成")
 
         self.strategy_selector = StrategySelector(
             evaluator=self.strategy_evaluator,
             market_judge=self.market_judge,
             evolutionary_framework=self.evolutionary_framework,
         )
-        logger.info("策略选择器初始化完成")
+        logger.info("AI进化框架初始化完成")
 
-        # 初始化仲裁器
+    def _init_arbitrator(self):
+        """初始化仲裁器"""
         from core.signal_to_order import SignalConverter
         from strategies.double_layer_arbitration import DoubleLayerArbitrator
         from strategies.planner import Planner
         from strategies.rebalance_policy import RebalancePolicy
 
-        # 创建再平衡策略
         rebalance_policy = RebalancePolicy(
             rebalance_frequency="daily",
             risk_tolerance=self.config.get("risk", {}).get("tolerance", 0.5),
             max_deviation=self.config.get("risk", {}).get("max_deviation", 0.05),
         )
 
-        # 创建信号转换器
         signal_converter = SignalConverter()
-
-        # 创建规划器
         planner = Planner(
             rebalance_policy=rebalance_policy,
             risk_manager=self.risk_manager,
@@ -291,7 +263,6 @@ class QuantSystem:
             transaction_cost_rate=self.config.get("trading", {}).get("transaction_cost", 0.001),
         )
 
-        # 创建仲裁器
         self.arbitrator = DoubleLayerArbitrator(
             strategy_selector=self.strategy_selector,
             risk_manager=self.risk_manager,
@@ -300,9 +271,6 @@ class QuantSystem:
             gating_rules_path="config/gating_rules.json",
         )
         logger.info("仲裁器初始化完成")
-
-        end_time = time.time()
-        logger.info(f"所有组件初始化完成，耗时: {end_time - start_time:.2f}秒")
 
     def initialize_strategy_manager(self, config):
         """

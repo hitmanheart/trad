@@ -33,7 +33,7 @@ class DataProcessor:
     def __init__(
         self,
         data_cache: Optional[Any] = None,
-        config_manager: Optional["ConfigManager"] = None,
+        config_manager: Optional[Any] = None,
         indicator_config: Optional[dict] = None,
     ):
         logger.info(

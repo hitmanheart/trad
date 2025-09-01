@@ -4,12 +4,15 @@
 """
 
 import json
+import logging
 import os
 
 from datetime import datetime, timedelta
 from typing import Any, Dict, Optional
 
 import pandas as pd
+
+from ui.base_page import error_handler
 
 
 class DataStatusChecker:
@@ -29,6 +32,7 @@ class DataStatusChecker:
         else:
             self.data_dir = data_dir
 
+    @error_handler
     def check_data_status(self) -> Dict[str, Any]:
         """
         检查当前数据状态
@@ -61,32 +65,35 @@ class DataStatusChecker:
             status["message"] = "股票数据目录不存在，需要全量加载"
             return status
 
-        # 检查metadata.json获取进度信息
-        metadata_path = os.path.join(stock_data_dir, "metadata.json")
-        downloading_info = self._get_downloading_progress(metadata_path)
+        # 首先检查SystemStatus，确认是否真正在运行
+        try:
+            from core.system_status import SystemStatus
 
-        # 扫描所有CSV文件
+            system_status = SystemStatus()
+            loading_status = system_status.get_data_loading_status()
+            is_running = loading_status.get("status") == "running"
+        except Exception as e:
+            # 捕获所有非系统退出的异常
+            logging.warning(f"获取数据加载状态失败: {e}")
+            is_running = False
+
+        # 只有在真正运行时，才使用下载进度信息
+        if is_running:
+            metadata_path = os.path.join(stock_data_dir, "metadata.json")
+            downloading_info = self._get_downloading_progress(metadata_path)
+            status.update({"downloading_progress": downloading_info.get("progress", 0), "message": "正在下载数据中..."})
+        else:
+            # 非运行状态下，重置下载进度为0
+            status["downloading_progress"] = 0.0
+
+        # 扫描所有CSV文件（只在daily目录下）
         csv_files = []
-        for root, _dirs, files in os.walk(stock_data_dir):
-            for file in files:
-                if file.endswith(".csv") and not file.startswith("."):
-                    csv_files.append(os.path.join(root, file))
+        for file in os.listdir(stock_data_dir):
+            if file.endswith(".csv") and not file.startswith("."):
+                csv_files.append(os.path.join(stock_data_dir, file))
 
         if not csv_files:
-            # 如果没有CSV文件但有下载进度，显示下载中状态
-            if downloading_info.get("total_stocks", 0) > 0:
-                status.update(
-                    {
-                        "has_data": False,
-                        "message": "正在下载数据中...",
-                        "data_coverage": downloading_info.get("progress", 0),
-                        "downloading_progress": downloading_info.get("progress", 0),
-                        "total_stocks": downloading_info.get("total_stocks", 0),
-                        "total_days": 0,
-                    }
-                )
-            else:
-                status["message"] = "未找到股票数据文件，需要全量加载"
+            status["message"] = "未找到股票数据文件，需要全量加载"
             return status
 
         # 分析数据文件
@@ -96,14 +103,25 @@ class DataStatusChecker:
 
             for csv_file in csv_files:
                 try:
-                    # 从文件名提取股票代码
+                    # 从文件名提取股票代码（格式：SYMBOL_YYYY-MM-DD_YYYY-MM-DD_daily.csv）
                     filename = os.path.basename(csv_file)
-                    if "_" in filename:
+                    if filename.endswith("_daily.csv") and "_" in filename and not filename.startswith("."):
                         symbol = filename.split("_")[0]
                         stocks.add(symbol)
 
-                    df = pd.read_csv(csv_file, parse_dates=["date"])
-                    if "date" in df.columns and not df.empty:
+                    # 处理CSV文件，正确处理索引列作为日期
+                    df = pd.read_csv(csv_file)
+
+                    # 如果第一列是无名索引列，使用它作为日期
+                    if df.columns[0] == "Unnamed: 0":
+                        df = df.rename(columns={"Unnamed: 0": "date"})
+                    elif "date" not in df.columns:
+                        # 如果第一列有名字但不是'date'，重命名为'date'
+                        df = df.rename(columns={df.columns[0]: "date"})
+
+                    df["date"] = pd.to_datetime(df["date"])
+
+                    if not df.empty:
                         file_dates = df["date"].dt.date.tolist()
                         dates.update(file_dates)
                 except Exception as e:
@@ -131,8 +149,14 @@ class DataStatusChecker:
             )
 
             # 计算数据覆盖率
-            expected_total_stocks = downloading_info.get("total_stocks", 5427)  # 默认A股总数
-            status["data_coverage"] = round((len(stocks) / expected_total_stocks) * 100, 1)
+            expected_total_stocks = downloading_info.get("total_stocks", 5427)
+            if len(stocks) < 10:  # 少量股票时视为测试数据，不显示下载中
+                status["data_coverage"] = 0.0  # 测试数据不计算覆盖率
+                status["message"] = "测试数据，需要全量加载"
+            else:
+                status["data_coverage"] = (
+                    round((len(stocks) / expected_total_stocks) * 100, 1) if expected_total_stocks > 0 else 0.0
+                )
 
             # 检查数据完整性（假设需要至少3年的数据）
             three_years_ago = datetime.now().date() - timedelta(days=3 * 365)
@@ -159,10 +183,31 @@ class DataStatusChecker:
 
         return status
 
+    @error_handler
     def _get_downloading_progress(self, metadata_path: str) -> Dict[str, Any]:
-        """从metadata.json获取下载进度信息"""
+        """获取实时下载进度信息 - 优先使用SystemStatus内存数据"""
+        try:
+            # 优先从SystemStatus获取实时进度
+            from core.system_status import SystemStatus
+
+            system_status = SystemStatus()
+            loading_status = system_status.get_data_loading_status()
+
+            if loading_status.get("status") == "running":
+                return {
+                    "total_stocks": loading_status.get("total_stocks", 5427),
+                    "completed_stocks": loading_status.get("completed_stocks", 0),
+                    "progress": loading_status.get("progress", 0.0),
+                    "current_stock": loading_status.get("current_stock", ""),
+                }
+        except ImportError:
+            pass
+        except Exception as e:
+            print(f"获取SystemStatus进度失败: {e}")
+
+        # 回退到metadata.json
         progress_info = {
-            "total_stocks": 5427,  # 默认A股总数
+            "total_stocks": 5427,
             "completed_stocks": 0,
             "progress": 0.0,
             "current_stock": "",
@@ -173,21 +218,49 @@ class DataStatusChecker:
                 with open(metadata_path, encoding="utf-8") as f:
                     metadata = json.load(f)
 
-                # 从metadata获取进度信息
-                if "progress" in metadata:
-                    progress_info.update(metadata["progress"])
+                # 从metadata.json直接读取进度信息
+                total_stocks = metadata.get("total_stocks", 5427)
+                completed_stocks = metadata.get("downloaded_stocks", 0)
 
-                # 计算百分比进度
-                if progress_info["total_stocks"] > 0:
-                    progress_info["progress"] = round(
-                        (progress_info["completed_stocks"] / progress_info["total_stocks"]) * 100, 1
-                    )
+                # 检查metadata状态是否与实际下载状态一致
+                is_really_running = False
+                try:
+                    from core.system_status import SystemStatus
+
+                    system_status = SystemStatus()
+                    loading_status = system_status.get_data_loading_status()
+                    is_really_running = loading_status.get("status") == "running"
+                except Exception as e:
+                    # 添加异常日志记录
+                    logging.warning(f"验证数据加载状态失败: {e}")
+                    is_really_running = False
+
+                # 如果metadata显示正在下载但实际未运行，或者只有少量测试数据，重置状态
+                if (metadata.get("status") == "downloading" and not is_really_running) or completed_stocks < 10:
+                    metadata["status"] = "idle"  # 改为idle而非interrupted
+                    metadata["progress_percent"] = 0.0
+                    metadata["downloaded_stocks"] = 0  # 重置已下载股票数
+                    with open(metadata_path, "w", encoding="utf-8") as f:
+                        json.dump(metadata, f, indent=2, ensure_ascii=False)
+                    completed_stocks = 0
+                    progress = 0.0
+                else:
+                    progress = round((completed_stocks / total_stocks) * 100, 1) if total_stocks > 0 else 0.0
+
+                progress_info.update(
+                    {
+                        "total_stocks": total_stocks,
+                        "completed_stocks": completed_stocks,
+                        "progress": progress,
+                    }
+                )
 
         except Exception as e:
             print(f"读取metadata.json失败: {e}")
 
         return progress_info
 
+    @error_handler
     def get_recommended_action_text(self, status: Dict[str, Any]) -> tuple[str, str]:
         """
         根据状态获取推荐的按钮文本和提示信息

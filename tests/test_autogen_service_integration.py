@@ -148,11 +148,11 @@ class TestAutogenServiceIntegration(unittest.TestCase):
             # 模拟策略生成
             def mock_generate_side_effect(strategy_id):
                 """side_effect for strategy generation."""
-                import random
+                import secrets
 
                 indicators_config = [
-                    {"name": "SMA", "id": "sma_0", "period": random.choice([10, 20, 30])},
-                    {"name": "RSI", "id": "rsi_0", "period": random.choice([14, 28])},
+                    {"name": "SMA", "id": "sma_0", "period": secrets.choice([10, 20, 30])},
+                    {"name": "RSI", "id": "rsi_0", "period": secrets.choice([14, 28])},
                 ]
                 params = {
                     "indicators": indicators_config,

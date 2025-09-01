@@ -8,7 +8,7 @@ import logging
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import networkx as nx
 
@@ -98,7 +98,7 @@ class EntityRelationExtractor:
         except FileNotFoundError:
             logger.warning(f"配置文件 {self.config_path} 不存在，使用默认配置")
 
-    def extract_entities(self, text: str, timestamp: datetime = None) -> List[Entity]:
+    def extract_entities(self, text: str, timestamp: Optional[datetime] = None) -> List[Entity]:
         """从文本中抽取实体"""
         if timestamp is None:
             timestamp = datetime.now()
@@ -114,7 +114,7 @@ class EntityRelationExtractor:
                     break
 
         # 2. 行业实体识别
-        for industry in self.industry_map.keys():
+        for industry in self.industry_map:
             if industry in text:
                 entities.append(Entity(name=industry, type="industry"))
 
@@ -142,7 +142,9 @@ class EntityRelationExtractor:
 
         return unique_entities
 
-    def extract_relations(self, text: str, entities: List[Entity], timestamp: datetime = None) -> List[Relation]:
+    def extract_relations(
+        self, text: str, entities: List[Entity], timestamp: Optional[datetime] = None
+    ) -> List[Relation]:
         """从文本中抽取关系"""
         if timestamp is None:
             timestamp = datetime.now()

@@ -6,10 +6,12 @@
 from datetime import datetime, timedelta
 
 import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
 import streamlit as st
 
 from core.logging.log_config import get_logger
-from ui.base_page import BasePage, PageStateManager
+from ui.base_page import BasePage, PageStateManager, error_handler
 
 # 设置matplotlib中文字体
 plt.rcParams["font.family"] = ["SimHei", "WenQuanYi Micro Hei", "Heiti TC"]
@@ -24,9 +26,11 @@ class DashboardPage(BasePage):
     def __init__(self):
         super().__init__("dashboard", "系统概览", "📊")
 
+    @error_handler
     def _get_description(self) -> str:
         return "实时监控系统状态、数据更新、回测进度和交易信号"
 
+    @error_handler
     def _render_content(self) -> None:
         """渲染系统概览内容"""
 
@@ -72,6 +76,7 @@ class DashboardPage(BasePage):
         # 渲染结果展示功能
         self._render_results_display()
 
+    @error_handler
     def _render_system_status(self, system_status):
         """渲染系统状态监控"""
         st.header("🔍 系统状态监控")
@@ -93,6 +98,7 @@ class DashboardPage(BasePage):
         # 最后更新时间
         st.caption(f"最后更新时间: {system_status.last_updated.strftime('%Y-%m-%d %H:%M:%S')}")
 
+    @error_handler
     def _render_status_card(self, title: str, status_data: dict, icon: str):
         """渲染状态卡片"""
         status = status_data["status"]
@@ -114,6 +120,7 @@ class DashboardPage(BasePage):
         if status == "running" and progress > 0:
             st.progress(progress / 100)
 
+    @error_handler
     def _render_data_management(self, task_manager):
         """渲染数据管理区域"""
         st.header("📊 数据管理")
@@ -192,11 +199,9 @@ class DashboardPage(BasePage):
                 task_manager.add_task("health_check")
                 self.show_success_message("已提交健康检查任务")
 
+    @error_handler
     def _render_trading_signals(self):
         """渲染交易信号展示区域（包含高级可视化功能）"""
-        import numpy as np
-        import pandas as pd
-
         st.header("📈 交易信号")
 
         # 信号过滤器
@@ -283,10 +288,9 @@ class DashboardPage(BasePage):
         if len(signal_data) >= 3:  # 确保有足够的数据进行可视化
             self._render_signal_visualizations(signal_df)
 
+    @error_handler
     def _render_signal_visualizations(self, signal_df):
         """渲染信号可视化图表"""
-        import numpy as np
-
         st.subheader("📊 信号分析可视化")
 
         col1, col2 = st.columns(2)
@@ -402,6 +406,7 @@ class DashboardPage(BasePage):
         st.pyplot(fig)
         plt.close()
 
+    @error_handler
     def _render_quick_actions(self):
         """渲染快捷操作按钮"""
         st.header("⚡ 快捷操作")
@@ -440,6 +445,7 @@ class DashboardPage(BasePage):
                 st.success("快速回测已启动！")
                 st.rerun()
 
+    @error_handler
     def _render_backtest_management(self):
         """渲染回测管理功能"""
         st.header("🔬 回测管理")
@@ -536,6 +542,7 @@ class DashboardPage(BasePage):
 
             st.dataframe(history_data, use_container_width=True)
 
+    @error_handler
     def _render_model_training(self):
         """渲染模型训练功能"""
         st.header("🧠 模型训练")
@@ -679,6 +686,7 @@ class DashboardPage(BasePage):
                 st.metric("最佳轮次", str(phase2_results["best_epoch"]))
                 st.metric("训练时间", phase2_results["training_time"])
 
+    @error_handler
     def _render_results_display(self):
         """渲染结果展示功能"""
         st.header("📊 结果展示")
@@ -863,6 +871,7 @@ class DashboardPage(BasePage):
                 st.pyplot(fig)
                 plt.close()
 
+    @error_handler
     def render_without_page_config(self):
         """兼容旧接口的方法"""
         self.render()

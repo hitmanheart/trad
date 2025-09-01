@@ -7,6 +7,8 @@ from core.logging.log_config import get_logger
 
 # 使用统一的日志配置
 logger = get_logger(__name__)
+
+# ruff: noqa: E402
 from pathlib import Path
 
 import numpy as np
@@ -98,12 +100,12 @@ async def main():
 
     # 转换dataclass为可序列化的字典
     serializable_results = []
-    for r in zoned_results:
-        if isinstance(r, ZonedEvolutionResult):
-            # 使用 asdict 转换 dataclass
-            from dataclasses import asdict
+    from dataclasses import asdict, is_dataclass
 
-            serializable_results.append(asdict(r))
+    for r in zoned_results:
+        if hasattr(r, "__dict__") or is_dataclass(r):
+            # 使用 asdict 转换 dataclass 或有 __dict__ 的对象
+            serializable_results.append(asdict(r) if is_dataclass(r) else r.__dict__)
         else:
             # 如果已经是字典，直接添加
             serializable_results.append(r)

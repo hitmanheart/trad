@@ -74,12 +74,11 @@ class RLStrategyAdapter(BaseTrader):
         # RL 策略通常需要一个全局的 obs，而不是按标的拆分的
         obs = data.get("obs")
 
-        if obs is None:
+        if obs is None and self.symbols:
             # 如果顶级没有 'obs'，则尝试从与此策略关联的第一个标的中寻找
-            if self.symbols:
-                asset_data = data.get(self.symbols[0])
-                if isinstance(asset_data, dict):
-                    obs = asset_data.get("obs")
+            asset_data = data.get(self.symbols[0])
+            if isinstance(asset_data, dict):
+                obs = asset_data.get("obs")
 
         if obs is None:
             self.logger.warning(f"策略 '{self.name}' 无法在数据中找到 'obs'。")

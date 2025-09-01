@@ -208,10 +208,8 @@ class EventChainTracker:
                     else:
                         max_diff = max(self.time_windows.values())
 
-                    if time_diff <= max_diff:
-                        # 检查因果关系
-                        if self._check_causal_relation(root_event, event):
-                            related.append(event)
+                    if time_diff <= max_diff and self._check_causal_relation(root_event, event):
+                        related.append(event)
 
         # 去重并排序
         unique_events = list({e.id: e for e in related}.values())
@@ -235,10 +233,7 @@ class EventChainTracker:
             return False
 
         # 4. 影响强度检查
-        if effect_event.impact_score < cause_event.impact_score * 0.3:
-            return False
-
-        return True
+        return not effect_event.impact_score < cause_event.impact_score * 0.3
 
     def _create_event_chain(self, root_event: Event, events: List[Event]) -> EventChain:
         """创建事件链"""

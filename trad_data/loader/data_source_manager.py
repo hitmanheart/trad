@@ -1,12 +1,17 @@
 import contextlib
 import logging
+import threading
 
 from datetime import datetime, timedelta
-from typing import Any, ClassVar, Dict, List, Optional, Tuple
+
+# DataCache import moved to lazy loading
+# DataLoader 前向声明，避免循环导入
+from typing import TYPE_CHECKING, Any, ClassVar, Dict, List, Optional, Tuple
 
 from config.config_manager import ConfigManager
 
-# DataCache import moved to lazy loading
+if TYPE_CHECKING:
+    from trad_data.loader.data_loader import DataLoader
 
 # 配置日志
 logger = logging.getLogger(__name__)
@@ -33,7 +38,12 @@ class DataSourceManager:
         if cls in cls._instances:
             del cls._instances[cls]
 
-    def __init__(self, config_manager: Optional[ConfigManager] = None, data_cache: Optional[Any] = None):
+    def __init__(
+        self,
+        config_manager: Optional[ConfigManager] = None,
+        data_cache: Optional[Any] = None,
+        data_loader: Optional["DataLoader"] = None,
+    ):
         if config_manager:
             self.cm = config_manager
         else:
@@ -41,8 +51,16 @@ class DataSourceManager:
             self.cm = ConfigManager()
 
         self.config = self.cm.get_config()
+        # 先初始化 _data_loader，避免后续被覆盖
+        self._data_loader = None  # 延迟初始化，通过 set_data_loader 设置
+
+        # 方案B：新增简易加载器缓存（仅对高频数据源启用，如tushare），并发安全
+        self._loader_cache: Dict[str, Any] = {}
+        self._loader_cache_lock = threading.Lock()
 
         # 初始化时验证配置
+        if data_loader:
+            self.set_data_loader(data_loader)
         self._validate_configuration()
 
         # 使用配置中的MongoDB连接信息，如果没有则使用默认值
@@ -53,7 +71,6 @@ class DataSourceManager:
         self._data_cache = data_cache
         self._mongodb_uri = mongodb_uri
         self._db_name = db_name
-        self._data_loader = None
 
         # 业务适配层配置项 - L0.2 渐进接入
         self.enable_biz_cache = self.config.get("enable_biz_cache", False)
@@ -177,10 +194,45 @@ class DataSourceManager:
     def set_system_status(self, system_status):
         self._system_status = system_status
 
+    # 新增：设置与访问 data_loader，解决 AttributeError 并完成双向注入
+    def set_data_loader(self, data_loader: "DataLoader") -> None:
+        """设置 DataLoader，并注入 DataSourceManager，保持双向引用。
+        :param data_loader: DataLoader 实例
+        """
+        if data_loader is None:
+            logger.error("set_data_loader 接收到 None，忽略设置。")
+            return
+        self._data_loader = data_loader
+        # 反向注入，避免循环依赖问题
+        with contextlib.suppress(Exception):
+            if hasattr(data_loader, "set_data_source_manager"):
+                data_loader.set_data_source_manager(self)
+
+    @property
+    def data_loader(self) -> Optional["DataLoader"]:
+        """对外暴露 data_loader 属性，兼容旧代码路径。"""
+        return self._data_loader
+
+    @data_loader.setter
+    def data_loader(self, loader: "DataLoader") -> None:
+        self.set_data_loader(loader)
+
     def get_loader(self, source_name: str) -> Optional[Any]:
         """
         获取指定数据源的加载器实例。
         """
+        # 确保 _data_loader 已正确初始化
+        if not self._data_loader:
+            logger.error("_data_loader 未初始化，无法获取加载器实例。")
+            return None
+
+        # 方案B：对高频数据源启用简易缓存，避免多实例导致的限频绕过（线程安全）
+        if source_name == "tushare":
+            with self._loader_cache_lock:
+                cached = self._loader_cache.get("tushare")
+                if cached is not None:
+                    return cached
+
         # 动态导入加载器以避免在启动时就依赖所有数据源库
         try:
             source_config = self.config.get("data_sources", {}).get(source_name, {})
@@ -195,7 +247,14 @@ class DataSourceManager:
             elif source_name == "tushare":
                 from trad_data.sources.tushare.tushare_loader import TushareLoader
 
-                return TushareLoader(cfg=source_config)
+                instance = TushareLoader(cfg=source_config)
+                with self._loader_cache_lock:
+                    # 二次检查以避免并发下重复创建
+                    if "tushare" not in self._loader_cache:
+                        self._loader_cache["tushare"] = instance
+                        return instance
+                    else:
+                        return self._loader_cache["tushare"]
             elif source_name == "local":
                 from trad_data.sources.local.csv_loader import CsvLoader
 
@@ -304,7 +363,7 @@ class DataSourceManager:
                     return result
 
         except concurrent.futures.TimeoutError:
-            logger.error(f"⏰ 数据源 {source} 超时 ({timeout//60}分钟)，触发降级")
+            logger.error(f"⏰ 数据源 {source} 超时 ({timeout // 60}分钟)，触发降级")
             self._update_source_health(source, False)
 
         except Exception as e:
@@ -415,4 +474,20 @@ class DataSourceManager:
                 logger.warning(f"❌ {source} 获取失败或为空，继续降级...")
 
         logger.error("❌ 所有数据源获取股票池失败")
+        return []
+
+    def _fetch_stock_pool_tushare(self, exchange: str = "CN") -> List[str]:
+        """从Tushare获取股票池"""
+        try:
+            if exchange == "CN":
+                # 获取A股股票列表
+                stock_list = self.ts_pro.stock_basic(
+                    exchange="", list_status="L", fields="ts_code,symbol,name,area,industry,list_date"
+                )
+                if not stock_list.empty:
+                    return stock_list["ts_code"].tolist()
+
+        except Exception as e:
+            logger.error(f"Tushare获取股票池失败: {e}")
+
         return []

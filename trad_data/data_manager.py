@@ -6,7 +6,7 @@
 import json
 import shutil
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -76,8 +76,20 @@ class UnifiedDataManager:
             filename: 自定义文件名，如果不提供则自动生成
         """
         if filename is None:
-            start_date = data.index.min().strftime("%Y-%m-%d")
-            end_date = data.index.max().strftime("%Y-%m-%d")
+            min_date = data.index.min()
+            max_date = data.index.max()
+
+            # 处理不同类型的日期格式
+            if hasattr(min_date, "strftime"):
+                start_date = min_date.strftime("%Y-%m-%d")
+                end_date = max_date.strftime("%Y-%m-%d")
+            else:
+                # 处理整数或字符串格式
+                start_date = str(min_date)
+                end_date = str(max_date)
+                if len(start_date) == 8:  # YYYYMMDD格式
+                    start_date = f"{start_date[:4]}-{start_date[4:6]}-{start_date[6:8]}"
+                    end_date = f"{end_date[:4]}-{end_date[4:6]}-{end_date[6:8]}"
             filename = f"{symbol}_{start_date}_{end_date}_{data_type}.csv"
 
         save_path = self.get_data_path("raw", "stock", data_type) / filename

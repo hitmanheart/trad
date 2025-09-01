@@ -1,14 +1,42 @@
 """
 基础页面模板系统
-提供统一的页面布局和样式规范
+提供统一的页面布局和样式规范、服务依赖注入和错误处理机制
 """
 
 import time
 
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, Callable
 
 import streamlit as st
+
+from core.logging.log_config import get_logger
+from ui.service_container import service_container
+
+logger = get_logger("base_page")
+
+
+# 统一的错误处理装饰器
+def error_handler(func: Callable) -> Callable:
+    """统一的错误处理装饰器，用于捕获和处理页面方法执行过程中的异常"""
+
+    def wrapper(self, *args, **kwargs):
+        try:
+            return func(self, *args, **kwargs)
+        except Exception as e:
+            error_msg = f"{self.__class__.__name__}.{func.__name__} 执行错误: {e!s}"
+            logger.error(error_msg, exc_info=True)
+
+            # 如果是在_render_content方法中出错，显示统一的错误页面
+            if func.__name__ == "_render_content":
+                self._show_error_page(str(e))
+            else:
+                # 其他方法的错误，记录到session state，让render_content方法在渲染时处理
+                st.session_state.setdefault("page_errors", {})
+                st.session_state["page_errors"][f"{self.__class__.__name__}.{func.__name__}"] = str(e)
+            return None
+
+    return wrapper
 
 
 class BasePage(ABC):
@@ -18,8 +46,35 @@ class BasePage(ABC):
         self.page_id = page_id
         self.title = title
         self.icon = icon
-        self._render_time = None
+        self._render_time: float | None = None
+        self._initialized = False
+        self._initialization_error: str | None = None
+        self._is_loading = False
 
+    def initialize(self) -> bool:
+        """
+        初始化页面（可在首次渲染前或后台异步执行）
+
+        Returns:
+            是否初始化成功
+        """
+        if self._initialized:
+            return True
+
+        try:
+            self._initialize_services()
+            self._initialized = True
+            return True
+        except Exception as e:
+            self._initialization_error = str(e)
+            logger.error(f"页面 {self.page_id} 初始化失败: {e}")
+            return False
+
+    @abstractmethod
+    def _initialize_services(self) -> None:
+        """初始化页面所需服务，子类必须重写此方法"""
+
+    @error_handler
     def render(self) -> None:
         """统一的页面渲染入口"""
         # 设置页面配置（只调用一次）
@@ -32,12 +87,41 @@ class BasePage(ABC):
             # 渲染页面头部
             self._render_header()
 
+            # 检查是否有初始化错误
+            if self._initialization_error:
+                self._show_error_page(self._initialization_error)
+                return
+
+            # 检查是否需要初始化
+            if not self._initialized and not self._is_loading:
+                with self.show_loading_spinner(f"初始化{self.title}页面..."):
+                    self._is_loading = True
+                    success = self.initialize()
+                    self._is_loading = False
+
+                    if not success:
+                        self._show_error_page(self._initialization_error or "页面初始化失败")
+                        return
+
+            # 检查是否有之前记录的错误
+            if st.session_state.get("page_errors"):
+                with st.expander("⚠️ 系统提示", expanded=True):
+                    for error_key, error_msg in st.session_state["page_errors"].items():
+                        st.warning(f"{error_key}: {error_msg}")
+
+                # 提供清除错误按钮
+                if st.button("清除错误提示"):
+                    st.session_state["page_errors"] = {}
+                    st.rerun()
+
             # 渲染主要内容
             with st.container():
                 self._render_content()
 
         except Exception as e:
-            self._render_error(str(e))
+            error_msg = str(e)
+            logger.error(f"页面 {self.page_id} 渲染错误: {error_msg}")
+            self._show_error_page(error_msg)
 
         finally:
             # 计算渲染时间
@@ -153,8 +237,36 @@ class BasePage(ABC):
         """)
 
     @abstractmethod
+    @error_handler
     def _render_content(self) -> None:
         """抽象方法：渲染页面主要内容"""
+
+    def _show_error_page(self, error_message: str) -> None:
+        """显示统一的错误页面"""
+        with st.container():
+            st.markdown("""<div class="error-container">""", unsafe_allow_html=True)
+            st.error("⚠️ 页面加载失败")
+
+            # 显示错误信息的可折叠区域
+            with st.expander("详细错误信息", expanded=False):
+                st.code(error_message, language="text")
+
+                # 显示建议的解决方案
+                st.info("建议的解决方案：")
+                st.markdown("""
+                - 刷新页面重试
+                - 检查网络连接
+                - 如果问题持续，请联系系统管理员
+                """)
+
+            st.markdown("""</div>""", unsafe_allow_html=True)
+
+            # 添加返回主页按钮
+            if st.button("返回系统概览"):
+                from ui.router import PageType, router
+
+                router.navigate_to(PageType.DASHBOARD)
+                st.rerun()
 
     @abstractmethod
     def _get_description(self) -> str:
@@ -190,13 +302,45 @@ class BasePage(ABC):
             unsafe_allow_html=True,
         )
 
+    # 服务依赖注入相关方法
+    def get_service(self, name: str, default: Any = None, wait: bool = False, timeout: float = 5.0) -> Any:
+        """
+        从服务容器获取服务
+
+        Args:
+            name: 服务名称
+            default: 服务不存在时的默认值
+            wait: 是否等待服务初始化完成
+            timeout: 等待超时时间（秒）
+
+        Returns:
+            服务实例或默认值
+        """
+        return service_container.get(name, default=default, wait=wait, timeout=timeout)
+
+    def has_service(self, name: str) -> bool:
+        """
+        检查服务是否存在
+
+        Args:
+            name: 服务名称
+
+        Returns:
+            服务是否存在
+        """
+        return service_container.has(name)
+
 
 class PageStateManager:
-    """页面状态管理器"""
+    """页面状态管理器 - 结合Streamlit session state和服务容器"""
 
     @staticmethod
     def get_state(key: str, default: Any = None) -> Any:
         """获取页面状态"""
+        # 首先尝试从服务容器获取全局服务
+        if service_container.has(key):
+            return service_container.get(key)
+        # 然后尝试从session state获取页面级状态
         return st.session_state.get(key, default)
 
     @staticmethod
@@ -213,4 +357,31 @@ class PageStateManager:
     @staticmethod
     def has_state(key: str) -> bool:
         """检查是否存在状态"""
-        return key in st.session_state
+        return key in st.session_state or service_container.has(key)
+
+    @staticmethod
+    def register_global_service(name: str, service: Any) -> None:
+        """注册全局服务到服务容器"""
+        service_container.register(name, service)
+
+    @staticmethod
+    def get_global_service(name: str, default: Any = None) -> Any:
+        """从服务容器获取全局服务"""
+        return service_container.get(name, default)
+
+    @staticmethod
+    def initialize_page_from_services(page: BasePage) -> bool:
+        """
+        从服务容器初始化页面
+
+        Args:
+            page: 页面实例
+
+        Returns:
+            初始化是否成功
+        """
+        try:
+            return page.initialize()
+        except Exception as e:
+            logger.error(f"初始化页面 {page.page_id} 失败: {e}")
+            return False

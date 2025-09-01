@@ -16,6 +16,7 @@ import seaborn as sns
 import streamlit as st
 
 from core.logging.log_config import get_logger
+from ui.base_page import error_handler
 
 # 设置中文字体
 plt.rcParams["font.family"] = ["SimHei", "WenQuanYi Micro Hei", "Heiti TC"]
@@ -32,6 +33,7 @@ class NewsPolicyTrainingDashboard:
         self.evaluation_results_path = os.path.join(self.models_path, "evaluation_results.json")
         self.training_status_path = os.path.join(self.models_path, "training_status.json")
 
+    @error_handler
     def load_evaluation_results(self) -> Dict[str, Any]:
         """加载训练评估结果"""
         try:
@@ -43,6 +45,7 @@ class NewsPolicyTrainingDashboard:
             logger.error(f"加载评估结果失败: {e}")
             return {}
 
+    @error_handler
     def load_training_history(self) -> pd.DataFrame:
         """加载训练历史数据"""
         # 这里后续会集成实际的训练历史数据
@@ -57,11 +60,13 @@ class NewsPolicyTrainingDashboard:
             }
         )
 
+    @error_handler
     def render_header(self):
         """渲染页面标题"""
         st.title("📊 新闻政策训练成果可视化")
         st.markdown("---")
 
+    @error_handler
     def render_training_overview(self, results: Dict[str, Any]):
         """渲染训练概览"""
         st.header("🎯 训练概览")
@@ -83,6 +88,7 @@ class NewsPolicyTrainingDashboard:
         with col4:
             st.metric("平均胜率", f"{avg_win_rate:.1%}")
 
+    @error_handler
     def render_model_comparison(self, results: Dict[str, Any]):
         """渲染模型对比分析"""
         st.header("📈 模型对比分析")
@@ -120,6 +126,7 @@ class NewsPolicyTrainingDashboard:
         st.subheader("🔥 性能指标热力图")
         self._render_heatmap(df)
 
+    @error_handler
     def _render_radar_chart(self, df: pd.DataFrame):
         """渲染雷达图"""
         fig, ax = plt.subplots(figsize=(10, 8), subplot_kw={"projection": "polar"})
@@ -144,6 +151,7 @@ class NewsPolicyTrainingDashboard:
 
         st.pyplot(fig)
 
+    @error_handler
     def _render_heatmap(self, df: pd.DataFrame):
         """渲染热力图"""
         # 标准化数据用于热力图
@@ -166,6 +174,7 @@ class NewsPolicyTrainingDashboard:
         plt.tight_layout()
         st.pyplot(fig)
 
+    @error_handler
     def render_training_process(self):
         """渲染训练过程监控"""
         st.header("📊 训练过程监控")
@@ -181,6 +190,7 @@ class NewsPolicyTrainingDashboard:
         with tab3:
             self._render_parameter_changes()
 
+    @error_handler
     def _render_training_progress(self):
         """渲染训练进度"""
         # 模拟训练进度数据
@@ -202,6 +212,7 @@ class NewsPolicyTrainingDashboard:
             else:
                 st.info(f"🕐 {row['阶段']}: {row['进度']}%")
 
+    @error_handler
     def _render_loss_curves(self):
         """渲染Loss曲线"""
         # 模拟loss数据
@@ -220,6 +231,7 @@ class NewsPolicyTrainingDashboard:
 
         st.pyplot(fig)
 
+    @error_handler
     def _render_parameter_changes(self):
         """渲染参数变化"""
         # 模拟参数变化数据
@@ -251,6 +263,7 @@ class NewsPolicyTrainingDashboard:
         plt.tight_layout()
         st.pyplot(fig)
 
+    @error_handler
     def render_news_policy_specific(self):
         """渲染新闻政策专项分析"""
         st.header("📰 新闻政策专项分析")
@@ -311,6 +324,7 @@ class NewsPolicyTrainingDashboard:
 
             st.pyplot(fig)
 
+    @error_handler
     def render_download_section(self):
         """渲染下载功能"""
         st.header("📥 结果下载")
@@ -341,6 +355,7 @@ class NewsPolicyTrainingDashboard:
                         mime="text/csv",
                     )
 
+    @error_handler
     def _prepare_csv_data(self, results: Dict[str, Any]) -> str:
         """准备CSV格式数据"""
         import io
@@ -361,6 +376,7 @@ class NewsPolicyTrainingDashboard:
             return output.getvalue()
         return ""
 
+    @error_handler
     def render(self):
         """渲染整个仪表板"""
         self.render_header()

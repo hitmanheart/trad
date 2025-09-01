@@ -1,5 +1,4 @@
 {
-    "tushare_token": "5f870e6f169ba3ba43fec95ef3c4fc55f6ddc1249eb93d51553244a5",
     "data_sources": {
         "source_priority": {
             "stock_basic": [
@@ -28,7 +27,12 @@
         },
         "akshare": {},
         "tushare": {
-            "token": "5f870e6f169ba3ba43fec95ef3c4fc55f6ddc1249eb93d51553244a5"
+            "token": "5f870e6f169ba3ba43fec95ef3c4fc55f6ddc1249eb93d51553244a5",
+            "rate_limit": 1000,
+            "max_workers": 8,
+            "batch_size": 100,
+            "retry_times": 3,
+            "timeout": 30
         },
         "baostock": {}
     },
@@ -83,6 +87,7 @@
         "default_duration": "3y",
         "max_workers": 4
     },
+
     "stock_pool": {
         "st_threshold": true,
         "loss_threshold": 2,
@@ -105,6 +110,16 @@
         "python_unbuffered": 1,
         "timezone": "Asia/Shanghai",
         "random_seed": 42
+    },
+    "data_download": {
+        "lightweight_cache": {
+            "enable_biz_cache": true,
+            "disable_redis": false,
+            "disable_mongo": false,
+            "memory_capacity": 500,
+            "progress_save_interval": 30,
+            "max_workers": 8
+        }
     },
     "data_quality": {
         "enabled": true,

@@ -104,9 +104,10 @@ class SystemStatus:
         updates = {}
 
         if completed_stocks is not None:
-            # 确保已下载数量只增不减
+            # 确保已下载数量只增不减，且不超过总数
             current = self.data_loading_status.get("completed_stocks", 0)
-            updates["completed_stocks"] = max(current, completed_stocks)
+            total_stocks = self.data_loading_status.get("total_stocks", 5427)
+            updates["completed_stocks"] = min(max(current, completed_stocks), total_stocks)
         if current_stock is not None:
             updates["current_stock"] = current_stock
         if completed_trading_days is not None:
@@ -124,22 +125,15 @@ class SystemStatus:
         if last_error is not None:
             updates["last_error"] = last_error
 
-        # 计算总体进度
-        total_stocks = self.data_loading_status.get("total_stocks", 0)
-        total_days = self.data_loading_status.get("total_trading_days", 0)
+        # 计算总体进度 - 简化为仅基于股票的进度计算
+        total_stocks = self.data_loading_status.get("total_stocks", 5427)
 
-        if total_stocks > 0 and total_days > 0:
-            # 基于股票和交易日的双重进度计算
-            stock_progress = (
-                updates.get("completed_stocks", self.data_loading_status.get("completed_stocks", 0)) / total_stocks
-            ) * 100
-            day_progress = (
-                updates.get("completed_trading_days", self.data_loading_status.get("completed_trading_days", 0))
-                / total_days
-            ) * 100
-            # 取平均值作为总体进度
-            total_progress = int((stock_progress + day_progress) / 2)
-            # 确保进度只增不减
+        if total_stocks > 0:
+            # 基于股票数量的简单进度计算
+            current_completed = updates.get("completed_stocks", self.data_loading_status.get("completed_stocks", 0))
+            total_progress = int((current_completed / total_stocks) * 100)
+
+            # 确保进度只增不减，且在合理范围内
             current_progress = self.data_loading_status.get("progress", 0)
             updates["progress"] = max(current_progress, min(100, max(0, total_progress)))
 

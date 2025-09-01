@@ -7,7 +7,7 @@ sys.path.insert(0, "/app")
 
 def test_import(module_name, import_statement):
     try:
-        exec(import_statement)
+        exec(import_statement)  # noqa: S102
         print(f"✓ {module_name} imported successfully")
         return True
     except Exception as e:

@@ -6,7 +6,7 @@ import pandas as pd
 # 定义AI交易员类型
 TRADER_TYPES = ["conservative", "trend", "opportunistic", "explorer"]
 
-
+# ruff: noqa: E402
 from backtest.engine.backtest_engine import BacktestEngine
 
 

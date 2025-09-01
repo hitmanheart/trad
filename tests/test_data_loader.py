@@ -41,7 +41,8 @@ class TestDataLoader(unittest.TestCase):
         self.mock_cm_patcher.start()
         self.addCleanup(self.mock_cm_patcher.stop)
 
-        self.mock_cache_patcher = patch("trad_data.data_cache.DataCache")
+        # Patch DataCache in the module where DataLoader imports it
+        self.mock_cache_patcher = patch("trad_data.loader.data_loader.DataCache")
         mock_cache_class = self.mock_cache_patcher.start()
         self.mock_cache_instance = mock_cache_class.get_instance.return_value
         self.mock_cache_instance.get_data.return_value = None  # Simulate cache miss
@@ -50,6 +51,7 @@ class TestDataLoader(unittest.TestCase):
     def test_load_stock_data_delegates_to_source_manager(self):
         """Tests that load_stock_data correctly delegates its call to the source_manager."""
         loader = DataLoader.get_instance()
+        loader.set_data_source_manager(self.mock_dsm)
         expected_df = pd.DataFrame({"close": [100]})
         self.mock_source_loader.load_stock_daily.return_value = expected_df
 

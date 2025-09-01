@@ -66,6 +66,7 @@ class DataLoader(BaseDataInterface):
         settings: Optional[DataLoaderSettings] = None,
         data_cache: Optional[Any] = None,
         config_manager: Optional["ConfigManager"] = None,
+        data_source_manager: Optional["DataSourceManager"] = None,
     ):
         """
         初始化数据加载器
@@ -85,9 +86,13 @@ class DataLoader(BaseDataInterface):
         self.stock_pool_manager = None  # 初始化为 None，等待后续通过 set_stock_pool_manager 设置
 
         # 直接获取 DataSourceManager 实例
-        self.data_source_manager = DataSourceManager.get_instance()
+        self.data_source_manager = data_source_manager or DataSourceManager.get_instance()
 
         # 根据配置初始化数据源
+        if data_source_manager:
+            self.set_data_source_manager(data_source_manager)
+        else:
+            logger.error("未提供数据源管理器实例，可能导致后续操作失败。")
         self._initialize_data_sources()
 
         # 初始化数据缓存（统一配置）
@@ -157,9 +162,21 @@ class DataLoader(BaseDataInterface):
         # 确保至少有Akshare作为后备
 
         # 更新DataSourceManager的默认配置
-        self.data_source_manager.source_priority = ["akshare", "baostock"]
+        if self.data_source_manager:
+            self.data_source_manager.source_priority = ["akshare", "baostock"]
+        else:
+            logger.error("数据源管理器未初始化，无法应用最小可用配置。")
 
         logger.info("✅ 最小可用配置已应用")
+
+    def set_data_source_manager(self, data_source_manager: Any):
+        """
+        设置数据源管理器实例，以解决循环依赖问题。
+
+        Args:
+            data_source_manager (Any): 数据源管理器实例。
+        """
+        self.data_source_manager = data_source_manager
 
     def set_stock_pool_manager(self, stock_pool_manager: Any):
         """

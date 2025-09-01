@@ -8,16 +8,20 @@ import argparse
 import os
 import sys
 
-from core.logging.log_config import get_logger
-from core.utils.random_utils import set_global_seed
-
 # 添加项目根目录到Python路径
 # HACK: This is to make sure that the project root is in the path
 # so that we can import from the project modules.
-# This should be done before any project-specific imports.
+# This should be done before any project-specific import argparse
+
+# 首先修复路径
 project_root = os.path.abspath(os.path.dirname(__file__))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
+
+# 然后导入其他模块
+# ruff: noqa: E402
+from core.logging.log_config import get_logger
+from core.utils.random_utils import set_global_seed
 
 logger = get_logger("App")
 

@@ -20,12 +20,12 @@ def analyze_metadata():
         symbols = set()
         dates = []
 
-        for key, value in data.items():
+        for _key, value in data.items():
             symbols.add(value.get("symbol", ""))
             dates.append(value.get("last_updated", ""))
 
         print(f"股票数量: {len(symbols)}")
-        print(f"包含的股票: {sorted(list(symbols))[:10]}...")  # 显示前10个
+        print(f"包含的股票: {sorted(symbols)[:10]}...")  # 显示前10个
 
         if dates:
             latest_update = max(dates)
@@ -33,7 +33,7 @@ def analyze_metadata():
 
         # 检查是否有2022-2024年的数据
         recent_data = []
-        for key, value in data.items():
+        for _key, value in data.items():
             end_date = value.get("end_date", "")
             if end_date >= "2022-01-01" and end_date <= "2024-12-31":
                 recent_data.append(value)
