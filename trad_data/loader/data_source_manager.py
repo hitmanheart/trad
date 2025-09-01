@@ -6,9 +6,17 @@ from datetime import datetime, timedelta
 
 # DataCache import moved to lazy loading
 # DataLoader 前向声明，避免循环导入
-from typing import TYPE_CHECKING, Any, ClassVar, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, ClassVar, Dict, List, Optional, Tuple, TypedDict
 
 from config.config_manager import ConfigManager
+
+
+# 定义数据源健康状态的类型结构
+class SourceHealth(TypedDict):
+    last_success: datetime
+    consecutive_failures: int
+    is_healthy: bool
+
 
 if TYPE_CHECKING:
     from trad_data.loader.data_loader import DataLoader
@@ -22,7 +30,7 @@ class DataSourceManager:
     数据源管理器，负责评估、选择和管理数据源
     """
 
-    _instances: ClassVar[Dict] = {}
+    _instances: ClassVar[Dict[type, "DataSourceManager"]] = {}
 
     @classmethod
     def get_instance(cls, config_manager: Optional[ConfigManager] = None) -> "DataSourceManager":
@@ -52,7 +60,7 @@ class DataSourceManager:
 
         self.config = self.cm.get_config()
         # 先初始化 _data_loader，避免后续被覆盖
-        self._data_loader = None  # 延迟初始化，通过 set_data_loader 设置
+        self._data_loader: Optional[DataLoader] = None  # 延迟初始化，通过 set_data_loader 设置
 
         # 方案B：新增简易加载器缓存（仅对高频数据源启用，如tushare），并发安全
         self._loader_cache: Dict[str, Any] = {}
@@ -96,10 +104,10 @@ class DataSourceManager:
         }
 
         # 数据源状态追踪
-        self.source_health = {
-            "tushare": {"last_success": None, "consecutive_failures": 0, "is_healthy": True},
-            "akshare": {"last_success": None, "consecutive_failures": 0, "is_healthy": True},
-            "baostock": {"last_success": None, "consecutive_failures": 0, "is_healthy": True},
+        self.source_health: Dict[str, SourceHealth] = {
+            "tushare": {"last_success": datetime.min, "consecutive_failures": 0, "is_healthy": True},
+            "akshare": {"last_success": datetime.min, "consecutive_failures": 0, "is_healthy": True},
+            "baostock": {"last_success": datetime.min, "consecutive_failures": 0, "is_healthy": True},
         }
 
         # 与 SystemStatus 集成（如果可用）
@@ -479,12 +487,14 @@ class DataSourceManager:
     def _fetch_stock_pool_tushare(self, exchange: str = "CN") -> List[str]:
         """从Tushare获取股票池"""
         try:
-            if exchange == "CN":
+            if exchange == "CN" and self._data_loader and hasattr(self._data_loader, "ts_pro"):
+                # 使用类型安全的方式访问ts_pro属性
+                ts_pro = self._data_loader.ts_pro
                 # 获取A股股票列表
-                stock_list = self.ts_pro.stock_basic(
+                stock_list = ts_pro.stock_basic(
                     exchange="", list_status="L", fields="ts_code,symbol,name,area,industry,list_date"
                 )
-                if not stock_list.empty:
+                if stock_list is not None and not stock_list.empty:
                     return stock_list["ts_code"].tolist()
 
         except Exception as e:

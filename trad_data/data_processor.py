@@ -1,12 +1,16 @@
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Dict, Optional, TypeVar
 
 import pandas as pd
 
+# ConfigManager 导入
+from config.config_manager import ConfigManager
 from core.logging.log_config import get_logger
+from indicators.manager import IndicatorManager
 
-# ConfigManager will be imported in type checking block
+# 其他组件导入
 from trad_data.alerting_manager import AlertingManager
+from trad_data.data_cache import DataCache
 from trad_data.data_cleaner import DataCleaner
 from trad_data.data_validator_module import DataValidator
 from trad_data.feature_calculator import FeatureCalculator
@@ -14,16 +18,18 @@ from trad_data.missing_value_handler import MissingValueHandler
 from trad_data.outlier_detector import OutlierDetector
 from trad_data.quality_report import DataQualityReport
 
-# DataCache will be imported lazily in __new__
+# 预定义类型变量以提高类型提示的可读性
+df_type = TypeVar("df_type", bound=pd.DataFrame)
 
 logger = get_logger(__name__)
 
 
 class DataProcessor:
-    _instance = None
-    _lock = False
+    # 类变量
+    _instance: Optional["DataProcessor"] = None
+    _lock: bool = False
 
-    def __new__(cls, *args, **kwargs):
+    def __new__(cls, *args, **kwargs) -> "DataProcessor":
         logger.info(f"DP.__new__: Called. Instance is {'None' if cls._instance is None else id(cls._instance)}")
         if cls._instance is None:
             logger.info("DP.__new__: No instance found, creating new one.")
@@ -32,10 +38,10 @@ class DataProcessor:
 
     def __init__(
         self,
-        data_cache: Optional[Any] = None,
-        config_manager: Optional[Any] = None,
-        indicator_config: Optional[dict] = None,
-    ):
+        data_cache: Optional[DataCache] = None,
+        config_manager: Optional[ConfigManager] = None,
+        indicator_config: Optional[Dict[str, Any]] = None,
+    ) -> None:
         logger.info(
             f"DP.__init__: Called for instance {id(self)}. Has _initialized: {getattr(self, '_initialized', False)}"
         )
@@ -45,13 +51,23 @@ class DataProcessor:
 
         logger.info(f"DP.__init__: Performing full initialization for instance {id(self)}.")
 
-        # --- Initialize Core Components (Config, Cache, DQ) ---
+        # --- 初始化核心组件的实例变量，并添加类型注解 ---
+        self.cm: ConfigManager | None = None
+        self.config: dict[str, Any] = {}
+        self.cache: DataCache | None = None
+        self.missing_value_handler: MissingValueHandler | None = None
+        self.outlier_detector: OutlierDetector | None = None
+        self.duplicate_check_config: dict[str, Any] = {}
+        self.alerting_manager: AlertingManager | None = None
+        self.data_cleaner: DataCleaner = DataCleaner({})
+        self.data_validator: DataValidator = DataValidator()
+        self.feature_calculator: FeatureCalculator = FeatureCalculator()
+
+        # --- 初始化核心组件 (Config, Cache, DQ) ---
         try:
             if config_manager and hasattr(config_manager, "get_config"):
                 self.cm = config_manager
             else:
-                from config.config_manager import ConfigManager
-
                 self.cm = ConfigManager()
 
             self.config = self.cm.get_config()
@@ -59,8 +75,6 @@ class DataProcessor:
             if data_cache:
                 self.cache = data_cache
             else:
-                from trad_data.data_cache import DataCache
-
                 self.cache = DataCache.get_instance(config=self.config)
 
             dq_config = self.config.get("data_quality", {})
@@ -71,43 +85,31 @@ class DataProcessor:
             self.duplicate_check_config = dq_config.get("duplicate_check", {})
             self.alerting_manager = AlertingManager(dq_config.get("alerting", {}))
             self.data_cleaner = DataCleaner(dq_config)
-            self.data_validator = DataValidator()
-            self.feature_calculator = FeatureCalculator()
         except Exception as e:
             logger.error(f"Failed to initialize core DataProcessor components: {e}")
             # Fallback for core components
             self.cache = None
             self.missing_value_handler = None
-            self.data_cleaner = DataCleaner()
-            self.data_validator = DataValidator()
-            self.feature_calculator = FeatureCalculator()
+            self.outlier_detector = None
+            self.alerting_manager = None
             self.config = {}
             if not hasattr(self, "cm"):
-                from config.config_manager import ConfigManager
-
                 self.cm = None
-            self.outlier_detector = None
             self.duplicate_check_config = {}
-            self.alerting_manager = None
-            self.outlier_detector = None
-            self.duplicate_check_config = {}
-            self.alerting_manager = None
 
         # --- Initialize IndicatorManager ---
         try:
-            self.indicator_manager = None
+            self.indicator_manager: Optional[IndicatorManager] = None
             config_to_use = indicator_config
             if config_to_use is None:
                 config_to_use = self.config.get("technical_indicators", {})
 
             logger.info(f"DP.__init__: Final indicator config for instance {id(self)} is: {config_to_use}")
-            self.indicator_config = config_to_use
+            self.indicator_config: dict[str, Any] = config_to_use
 
             if self.indicator_config and self.indicator_config.get("enabled", True):
                 indicators_dir = self.indicator_config.get("indicators_dir")
                 if indicators_dir:
-                    from indicators.manager import IndicatorManager
-
                     self.indicator_manager = IndicatorManager(indicators_dir=indicators_dir)
                     logger.info(f"IndicatorManager initialized from {indicators_dir}.")
                 else:
@@ -122,7 +124,7 @@ class DataProcessor:
         self._initialized = True
         logger.info(f"DP.__init__: Finished initialization for instance {id(self)}.")
 
-    def clean_data(self, df, data_type):
+    def clean_data(self, df: pd.DataFrame, data_type: str) -> pd.DataFrame:
         """清洗和标准化数据
         data_type: 'daily', '15min', 'index_daily', 'concept', 'margin', 'block_trade', 'fina_indicator'等
         """
@@ -190,12 +192,12 @@ class DataProcessor:
 
         return cleaned_df
 
-    def _validate_data_quality(self, df, data_type):
+    def _validate_data_quality(self, df: pd.DataFrame, data_type: str) -> Dict[str, Any]:
         """数据质量验证检查 - 使用新的DataValidator"""
         validation_result = self.data_validator.validate_data_quality(df)
         return validation_result
 
-    def calculate_technical_indicators(self, df, frequency="daily"):
+    def calculate_technical_indicators(self, df: pd.DataFrame, frequency: str = "daily") -> pd.DataFrame:
         """
         根据指定频率计算技术指标
 
@@ -252,7 +254,9 @@ class DataProcessor:
             )
             return df
 
-    def calculate_minute_env_indicators(self, df, market_index_df, frequency="30min"):
+    def calculate_minute_env_indicators(
+        self, df: pd.DataFrame, market_index_df: pd.DataFrame, frequency: str = "30min"
+    ) -> pd.DataFrame:
         """计算分钟级环境指标（通用版本）
         :param df: 股票分钟级数据
         :param market_index_df: 市场指数分钟级数据
@@ -263,32 +267,36 @@ class DataProcessor:
         return self.feature_calculator.calculate_minute_env_indicators(df, market_index_df, frequency)
 
     # 兼容旧接口
-    def calculate_15min_env_indicators(self, df, market_index_df):
+    def calculate_15min_env_indicators(self, df: pd.DataFrame, market_index_df: pd.DataFrame) -> pd.DataFrame:
         return self.calculate_minute_env_indicators(df, market_index_df, frequency="15min")
 
-    def calculate_financial_ratios(self, df):
+    def calculate_financial_ratios(self, df: pd.DataFrame) -> pd.DataFrame:
         """计算财务比率"""
         # 使用新的FeatureCalculator进行计算
         return self.feature_calculator.calculate_financial_ratios(df)
 
-    def get_cached_data(self, data_type, **kwargs):
+    def get_cached_data(self, data_type: str, **kwargs) -> Optional[Any]:
         """获取缓存数据
-        data_type: 数据类型，如'daily', 'fina_indicator'等
+        data_type: 数据类型，如'stock', 'index'等
         kwargs: 其他参数，如stock_code, start_date, end_date等
         """
         # 生成缓存键所需的参数
         stock_code = kwargs.get("stock_code", "all")
         start_date = kwargs.get("start_date", "20000101")
         end_date = kwargs.get("end_date", datetime.now().strftime("%Y%m%d"))
-        source = kwargs.get("source", "tushare")
         adjust = kwargs.get("adjust", "")
 
-        # 使用data_cache获取缓存
-        return self.cache.get_cached_data(data_type, stock_code, start_date, end_date, adjust, source)
+        # 检查self.cache是否为None
+        if self.cache is None:
+            logger.warning("DataCache is not initialized, cannot get cached data.")
+            return None
 
-    def cache_data(self, data_type, df, **kwargs):
+        # 使用data_cache获取缓存
+        return self.cache.get_cached_data(data_type, stock_code, start_date, end_date, adjust)
+
+    def cache_data(self, data_type: str, df: "pd.DataFrame", **kwargs) -> None:
         """缓存数据
-        data_type: 数据类型，如'daily', 'fina_indicator'等
+        data_type: 数据类型，如'stock', 'index'等
         df: 要缓存的数据
         kwargs: 其他参数，如stock_code, start_date, end_date等
         """
@@ -296,13 +304,24 @@ class DataProcessor:
         stock_code = kwargs.get("stock_code", "all")
         start_date = kwargs.get("start_date", "20000101")
         end_date = kwargs.get("end_date", datetime.now().strftime("%Y%m%d"))
-        source = kwargs.get("source", "tushare")
         adjust = kwargs.get("adjust", "")
 
-        # 使用data_cache保存缓存
-        self.cache.save_data_to_cache(data_type, stock_code, start_date, end_date, adjust, df, source)
+        # 检查self.cache是否为None
+        if self.cache is None:
+            logger.warning("DataCache is not initialized, cannot cache data.")
+            return
 
-    def get_market_env_data(self, index_df, concept_df, limit_list_df, start_date=None, end_date=None):
+        # 使用data_cache保存缓存
+        self.cache.save_data_to_cache(df, data_type, stock_code, start_date, end_date, adjust)
+
+    def get_market_env_data(
+        self,
+        index_df: pd.DataFrame,
+        concept_df: pd.DataFrame,
+        limit_list_df: pd.DataFrame,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> dict[str, Any]:
         """为市场环境官提供数据"""
         # 尝试从缓存获取数据
         cached_data = self.get_cached_data("market_env", start_date=start_date, end_date=end_date)
@@ -347,7 +366,14 @@ class DataProcessor:
 
         return result
 
-    def get_trading_data(self, daily_df, market_env_data=None, stock_code="all", start_date=None, end_date=None):
+    def get_trading_data(
+        self,
+        daily_df: pd.DataFrame,
+        market_env_data: dict[str, Any] | None = None,
+        stock_code: str = "all",
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> pd.DataFrame:
         """为交易策略模块提供数据"""
         # 尝试从缓存获取数据
         cached_df = self.get_cached_data("daily", stock_code=stock_code, start_date=start_date, end_date=end_date)
@@ -374,14 +400,14 @@ class DataProcessor:
 
     def get_fund_behavior_data(
         self,
-        margin_df,
-        block_trade_df,
-        stk_holdertrade_df,
-        ggt_daily_df,
-        stock_code="all",
-        start_date=None,
-        end_date=None,
-    ):
+        margin_df: pd.DataFrame,
+        block_trade_df: pd.DataFrame,
+        stk_holdertrade_df: pd.DataFrame,
+        ggt_daily_df: pd.DataFrame,
+        stock_code: str = "all",
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+    ) -> Dict[str, pd.DataFrame]:
         """为资金行为分析官提供数据"""
         # 尝试从缓存获取数据
         cached_data = self.get_cached_data(
@@ -425,8 +451,14 @@ class DataProcessor:
         return result
 
     def get_fundamental_data(
-        self, fina_indicator_df, top10_holders_df, stock_company_df, stock_code="all", start_date=None, end_date=None
-    ):
+        self,
+        fina_indicator_df: pd.DataFrame,
+        top10_holders_df: pd.DataFrame,
+        stock_company_df: pd.DataFrame,
+        stock_code: str = "all",
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+    ) -> Dict[str, pd.DataFrame]:
         """为基本面分析模块提供数据"""
         # 尝试从缓存获取数据
         cached_data = self.get_cached_data(
@@ -466,8 +498,15 @@ class DataProcessor:
         return result
 
     def get_risk_data(
-        self, daily_df, margin_df, market_env_risk, fundamental_risk, stock_code="all", start_date=None, end_date=None
-    ):
+        self,
+        daily_df: pd.DataFrame,
+        margin_df: pd.DataFrame,
+        market_env_risk: Dict[str, Any],
+        fundamental_risk: Dict[str, Any],
+        stock_code: str = "all",
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """为风险控制模块提供数据"""
         # 尝试从缓存获取数据
         cached_data = self.get_cached_data("risk", stock_code=stock_code, start_date=start_date, end_date=end_date)

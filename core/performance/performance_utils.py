@@ -1,5 +1,6 @@
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 
 plt.rcParams["font.family"] = ["SimHei", "WenQuanYi Micro Hei", "Heiti TC"]
 plt.rcParams["axes.unicode_minus"] = False
@@ -15,7 +16,7 @@ def calculate_returns(data, price_column="close"):
     Returns:
         pd.DataFrame: 包含收益率的数据
     """
-    data = data.copy()
+    data = pd.DataFrame(data).copy()
     data["returns"] = data[price_column].pct_change()
     return data
 

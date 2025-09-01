@@ -130,8 +130,11 @@ class ConfigValidator:
             errors.append(f"配置版本不匹配: {config_version}，当前版本: {self.current_version}")
 
         # 验证日志级别
-        if config["log_level"] not in self.valid_log_levels:
-            errors.append(f"无效的日志级别: {config['log_level']}, 有效选项: {', '.join(self.valid_log_levels)}")
+        log_level = config.get("log_level")
+        if log_level is None:
+            errors.append("log_level missing")
+        elif log_level not in self.valid_log_levels:
+            errors.append(f"无效的日志级别: {log_level}, 有效选项: {', '.join(self.valid_log_levels)}")
 
         # 验证Redis配置
         if not isinstance(config.get("redis"), dict):

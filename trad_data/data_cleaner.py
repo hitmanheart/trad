@@ -2,6 +2,7 @@ import logging
 
 from typing import Any, Dict, Optional
 
+import numpy as np
 import pandas as pd
 
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
@@ -210,7 +211,7 @@ class DataCleaner:
             method: 处理方法 ('clip' 或 'remove')
             threshold: IQR倍数阈值（默认3.0）。原先的Z-score阈值在小样本下不稳定，改为更稳健的IQR方法。
         """
-        numeric_columns = df.select_dtypes(include=[pd.np.number]).columns
+        numeric_columns = df.select_dtypes(include=[np.number]).columns
         df_result = df.copy()
 
         if method == "clip":
@@ -281,9 +282,9 @@ class DataCleaner:
             if method == "standard":
                 s = pd.Series(data_norm.flatten())
                 cur_std = s.std(ddof=1)
-                if cur_std and not pd.np.isclose(cur_std, 1.0):
+                if cur_std and not np.isclose(cur_std, 1.0):
                     data_norm = (s / cur_std).values.reshape(-1, 1)
-            df_norm[col] = pd.np.asarray(data_norm).flatten()
+            df_norm[col] = np.asarray(data_norm).flatten()
             logger.info(f"Normalized column {col} using {method} method")
 
         return df_norm

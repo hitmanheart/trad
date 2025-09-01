@@ -6,6 +6,7 @@
 import time
 
 from abc import ABC, abstractmethod
+from functools import wraps
 from typing import Any, Callable
 
 import streamlit as st
@@ -18,22 +19,46 @@ logger = get_logger("base_page")
 
 # 统一的错误处理装饰器
 def error_handler(func: Callable) -> Callable:
-    """统一的错误处理装饰器，用于捕获和处理页面方法执行过程中的异常"""
+    """统一的错误处理装饰器，用于捕获和处理页面方法执行过程中的异常
 
-    def wrapper(self, *args, **kwargs):
+    兼容两类使用场景：
+    1）实例方法：第一个参数为 self
+    2）普通函数：无 self 参数
+    """
+
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        # 兼容：实例方法与普通函数
+        self = args[0] if len(args) > 0 else None
         try:
-            return func(self, *args, **kwargs)
+            return func(*args, **kwargs)
         except Exception as e:
-            error_msg = f"{self.__class__.__name__}.{func.__name__} 执行错误: {e!s}"
+            func_name = getattr(func, "__name__", str(func))
+            # 当为实例方法时获取类名；否则使用模块名/限定名
+            owner_name = self.__class__.__name__ if self is not None else getattr(func, "__module__", "<module>")
+            error_msg = f"{owner_name}.{func_name} 执行错误: {e!s}"
             logger.error(error_msg, exc_info=True)
 
-            # 如果是在_render_content方法中出错，显示统一的错误页面
-            if func.__name__ == "_render_content":
-                self._show_error_page(str(e))
+            # 针对页面渲染的特殊处理：仅当为 BasePage 实例且渲染方法异常时展示统一错误页
+            if self is not None and func_name == "_render_content":
+                try:
+                    self._show_error_page(str(e))  # type: ignore[attr-defined]
+                except Exception:
+                    # 回退到通用错误展示
+                    st.error(str(e))
             else:
-                # 其他方法的错误，记录到session state，让render_content方法在渲染时处理
-                st.session_state.setdefault("page_errors", {})
-                st.session_state["page_errors"][f"{self.__class__.__name__}.{func.__name__}"] = str(e)
+                # 普通函数或其他方法：
+                # - 若有页面实例：记录到 session_state 供页面统一提示
+                # - 若无页面实例：直接在界面上提示错误（不中断进程）
+                try:
+                    if self is not None:
+                        st.session_state.setdefault("page_errors", {})
+                        st.session_state["page_errors"][f"{owner_name}.{func_name}"] = str(e)
+                    else:
+                        st.error(f"函数 {getattr(func, '__qualname__', func_name)} 执行错误: {e}")
+                except Exception:
+                    # 最后保底：仅写日志
+                    logger.exception("错误处理显示阶段发生异常")
             return None
 
     return wrapper

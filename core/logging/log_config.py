@@ -1,3 +1,5 @@
+# 移除相对导入的复杂逻辑，直接避开cv2/config冲突
+import importlib.util
 import json
 import logging
 import os
@@ -6,10 +8,20 @@ import threading
 
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
-from config.env_loader import config as env_config
 from core.exceptions import handle_exception
 from core.governance.version_control import get_git_commit_hash
+
+# 直接通过绝对路径导入本地config模块
+project_root = Path(__file__).resolve().parent.parent.parent
+config_module_path = project_root / "config" / "env_loader.py"
+
+# 直接载入模块避免与cv2/config.py冲突
+spec = importlib.util.spec_from_file_location("env_loader", config_module_path)
+env_loader_module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(env_loader_module)
+env_config = env_loader_module.config
 
 
 class JsonFormatter(logging.Formatter):

@@ -9,9 +9,9 @@ import logging
 from datetime import datetime
 from typing import Dict, List
 
-from entity_relation_extractor import EntityRelationExtractor
-from event_chain_tracker import EventChainTracker
-from news_policy_analyzer import NewsPolicyAnalyzer
+from .analyzers.news_policy_analyzer import NewsPolicyAnalyzer
+from .entity_relation_extractor import EntityRelationExtractor
+from .event_chain_tracker import EventChainTracker
 
 # 配置日志
 logger = logging.getLogger(__name__)

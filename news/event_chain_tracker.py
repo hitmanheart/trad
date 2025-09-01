@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Set
 
-from entity_relation_extractor import Entity, EntityRelationExtractor
+from .entity_relation_extractor import Entity, EntityRelationExtractor
 
 # 配置日志
 logger = logging.getLogger(__name__)

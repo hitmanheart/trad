@@ -26,6 +26,11 @@ class DashboardPage(BasePage):
     def __init__(self):
         super().__init__("dashboard", "系统概览", "📊")
 
+    def _initialize_services(self) -> None:
+        """初始化页面所需服务"""
+        # Dashboard页面从服务容器和状态管理器获取服务，无需特殊初始化
+        # 服务通过 PageStateManager 统一管理
+
     @error_handler
     def _get_description(self) -> str:
         return "实时监控系统状态、数据更新、回测进度和交易信号"

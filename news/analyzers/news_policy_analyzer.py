@@ -14,6 +14,9 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 
 from core.logging.log_config import get_logger
 
+# 定义用于TF-IDF向量化的token模式（这是一个正则表达式模式，用于匹配单词边界和单词字符，不是密码）
+DEFAULT_TOKEN_PATTERN = r"\b\w+\b"  # noqa: S105
+
 # 下载必要的NLTK数据
 nltk.download("vader_lexicon", quiet=True)
 
@@ -100,7 +103,10 @@ class NewsPolicyAnalyzer:
                     all_keywords.extend(keywords)
 
             # 创建TF-IDF向量化器
-            self.tfidf_vectorizer = TfidfVectorizer(vocabulary=all_keywords, lowercase=True, token_pattern=r"\b\w+\b")
+            # 使用模块级别的DEFAULT_TOKEN_PATTERN常量（正则表达式模式，不是密码）
+            self.tfidf_vectorizer = TfidfVectorizer(
+                vocabulary=all_keywords, lowercase=True, token_pattern=DEFAULT_TOKEN_PATTERN
+            )
 
             logger.info("Successfully initialized TF-IDF vectorizer")
         except Exception as e:
@@ -125,7 +131,7 @@ class NewsPolicyAnalyzer:
             self.policy_tfidf_vectorizer = TfidfVectorizer(
                 vocabulary=policy_keywords,
                 lowercase=True,
-                token_pattern=r"\b\w+\b",
+                token_pattern=DEFAULT_TOKEN_PATTERN,  # 模块级别的正则表达式模式常量，不是密码
                 ngram_range=(1, 2),  # 政策文本可能需要考虑词组
             )
 
@@ -719,7 +725,9 @@ class NewsPolicyAnalyzer:
         from trad_data.loader.data_loader import DataLoader
 
         data_loader = DataLoader()
-        ts_pro = data_loader.ts_pro
+
+        # 使用类型安全的方式访问ts_pro属性
+        ts_pro = data_loader.ts_pro if hasattr(data_loader, "ts_pro") else None
 
         if not ts_pro:
             logger.error("Failed to initialize TUSHARE API")
