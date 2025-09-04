@@ -1,0 +1,29 @@
+# scripts/debug_import_chain.py
+import sys
+import os
+import traceback
+
+# 将项目根目录添加到 Python 模块搜索路径
+
+print("--- sys.path ---")
+for p in sys.path:
+    print(p)
+    print("----------------")
+
+    print("\n--- 正在按顺序导入模块 ---")
+    try:
+        print("1. 导入 strategies.market_env_judge...")
+        from strategies.market_env_judge import MarketEnvJudge
+        print("   ...成功")
+
+        print("2. 导入 core.evaluation.dynamic_parameter_adjuster...")
+        from core.evaluation.dynamic_parameter_adjuster import DynamicParameterAdjuster
+        print("   ...成功")
+
+        # 下一步将在这里添加下一个导入
+
+        except Exception as e:
+            print(f"导入失败: {e}")
+            print("--- Traceback ---")
+            traceback.print_exc()
+            print("----------------------------------------")

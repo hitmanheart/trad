@@ -26,7 +26,7 @@ class TraderEvaluator:
         Args:
             trader_id (str): The unique identifier for the trader.
             performance_history (List[Dict[str, Any]]): A list of dictionaries, where each dictionary
-                                                       represents a performance record for a single period.
+                                                     represents a performance record for a single period.
 
         Returns:
             Dict[str, Any]: A dictionary containing aggregated evaluation metrics. Returns an empty dict
@@ -35,34 +35,32 @@ class TraderEvaluator:
         if not performance_history:
             return {}
 
-        reward_scores = [self.reward_mechanism.calculate_reward(record) for record in performance_history]
-
         # --- Calculate core evaluation metrics ---
-        avg_reward_score = np.mean(reward_scores)
-        reward_stability = np.std(reward_scores) if len(reward_scores) > 1 else 0.0
+        reward_scores = [self.reward_mechanism.calculate_reward(p) for p in performance_history]
+        avg_reward = np.mean(reward_scores)
+        reward_std_dev = np.std(reward_scores)
 
         # Calculate trend of reward scores
+        reward_trend = 0.0
         if len(reward_scores) > 1:
-            x = np.arange(len(reward_scores))
-            y = np.array(reward_scores)
             # Fit a linear trend line (degree 1 polynomial)
-            coeffs = np.polyfit(x, y, 1)
-            performance_trend = coeffs[0]  # The slope of the line
-        else:
-            performance_trend = 0.0
+            coeffs = np.polyfit(range(len(reward_scores)), reward_scores, 1)
+            reward_trend = coeffs[0]  # The slope of the line
 
         # --- Aggregate performance metrics from history ---
         # Assumes all records have the same keys. Extracts all values for each key.
         aggregated_metrics = {
-            key: np.mean([record[key] for record in performance_history]) for key in performance_history[0]
+            key: np.mean([record[key] for record in performance_history if key in record])
+            for key in performance_history[0]
         }
 
         evaluation_summary = {
-            "avg_reward_score": avg_reward_score,
-            "reward_stability": reward_stability,
-            "performance_trend": performance_trend,
+            "trader_id": trader_id,
+            "avg_reward": avg_reward,
+            "reward_std_dev": reward_std_dev,
+            "reward_trend": reward_trend,
+            "aggregated_performance": aggregated_metrics,
             "num_evaluations": len(performance_history),
-            **{f"avg_{key}": value for key, value in aggregated_metrics.items()},
         }
 
         # Record this evaluation

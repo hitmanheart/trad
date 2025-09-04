@@ -1,19 +1,18 @@
 """
 Market Environment Judge - Simplified implementation
-KMeans + Rule-based engine for market state classification
 """
 
-from typing import Dict, Literal
+from typing import Dict
 
 import numpy as np
 
 try:
+    import joblib
+
     from sklearn.cluster import KMeans
 except ImportError:
-    # Fallback implementation when sklearn is not available
     KMeans = None
-
-MarketState = Literal["bull", "bear", "sideways", "volatile"]
+    joblib = None
 
 
 class MarketEnvJudge:
@@ -21,13 +20,14 @@ class MarketEnvJudge:
 
     def __init__(self, kmeans_clusters: int = 4, freq: str = "D"):
         """
-        Initialize market environment judge (KMeans + simple rule engine)
-
         Args:
             kmeans_clusters: Number of KMeans clusters
             freq: Data frequency daily or minute15
         """
-        self.kmeans = KMeans(n_clusters=kmeans_clusters, random_state=42) if KMeans else None
+        if KMeans:
+            self.kmeans = KMeans(n_clusters=kmeans_clusters, random_state=42)
+        else:
+            self.kmeans = None
         self.freq = freq
         self.state_map = {0: "bull", 1: "bear", 2: "sideways", 3: "volatile"}
 
@@ -44,56 +44,72 @@ class MarketEnvJudge:
         if len(market_data) < 20:
             return {"state": "sideways", "reason": "Insufficient data, using fallback strategy", "freq": self.freq}
 
-        # Calculate price momentum
-        price_change = (market_data[-1, 3] - market_data[-20, 3]) / market_data[-20, 3]
-        volatility = np.std(market_data[-20:, 3])
+        # Calculate price momentum and volatility
+        price_change = (market_data[-1, 3] - market_data[0, 3]) / market_data[0, 3]  # Close price change
+        returns = np.diff(market_data[:, 3]) / market_data[:-1, 3]
+        volatility = np.std(returns)
 
-        # Simple rule engine
-        if price_change > 0.05 and volatility < 0.02:
-            state = "bull"
-        elif price_change < -0.05 and volatility < 0.02:
-            state = "bear"
-        elif volatility > 0.05:
-            state = "volatile"
+        if self.kmeans:
+            # Simplified feature: use price change and volatility
+            features = np.array([[price_change, volatility]])
+            cluster = self.kmeans.fit_predict(features)[0]
+            state = self.state_map.get(cluster, "sideways")
         else:
-            state = "sideways"
+            # Fallback logic without KMeans
+            if price_change > 0.05:
+                state = "bull"
+            elif price_change < -0.05:
+                state = "bear"
+            elif volatility > 0.03:
+                state = "volatile"
+            else:
+                state = "sideways"
 
-        return {"state": state, "price_change": float(price_change), "volatility": float(volatility), "freq": self.freq}
+        return {
+            "state": state,
+            "price_change": str(float(price_change)),
+            "volatility": str(float(volatility)),
+            "freq": self.freq,
+        }
 
-    def get_fallback_strategy(self) -> MarketState:
+    def get_fallback_strategy(self) -> str:
         """Get fallback strategy - return when model fails"""
         return "sideways"
 
     def save_model(self, path: str):
         """Save model with versioning"""
-        if self.kmeans is None:
+        if self.kmeans is None or joblib is None:
             return
 
         try:
-            import joblib
-
             joblib.dump({"kmeans": self.kmeans, "version": "v0.1.0"}, path)
-        except ImportError:
-            np.save(path, {"kmeans": None, "version": "v0.1.0"})
+        except Exception as e:
+            print(f"Error saving model: {e}")
 
     def load_model(self, path: str):
         """Load model"""
-        try:
-            import joblib
+        if joblib is None:
+            self.kmeans = None
+            return
 
-            checkpoint = joblib.load(path)
-            self.kmeans = checkpoint.get("kmeans")
-        except (ImportError, FileNotFoundError):
+        try:
+            data = joblib.load(path)
+            self.kmeans = data.get("kmeans")
+        except (ImportError, FileNotFoundError, Exception) as e:
+            print(f"Error loading model: {e}")
             self.kmeans = None
 
 
-# Quick test interface
 def quick_test():
     """Quick interface validation"""
+    print("Running quick test...")
     judge = MarketEnvJudge()
-    dummy_data = np.random.randn(100, 5)  # Mock OHLCV data
-    result = judge.predict_state(dummy_data)
-    print(f"Market state: {result['state']}")
+    # Simulate some market data (25 days, 6 features: O, H, L, C, V, T)
+    market_data = np.random.rand(25, 6) * 100
+    market_data[:, 3] = 100 + np.sin(np.arange(25) / 4) * 10  # Close price
+
+    result = judge.predict_state(market_data)
+    print(f"Prediction result: {result}")
     return result
 
 

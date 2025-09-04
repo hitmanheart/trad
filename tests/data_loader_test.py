@@ -10,9 +10,10 @@ from trad_data.loader.data_source_manager import DataSourceManager
 
 
 class TestDataLoaderIntegration(unittest.TestCase):
+    """测试数据加载器的集成场景"""
+
     def setUp(self):
         """测试前的准备工作"""
-        # 使用测试专用的配置文件，或mock配置
         self.config_manager = ConfigManager()
         self.data_source_manager = DataSourceManager.get_instance(self.config_manager)
         self.data_loader = DataLoader(self.data_source_manager)
@@ -32,9 +33,7 @@ class TestDataLoaderIntegration(unittest.TestCase):
         mock_akshare_load.return_value = None
 
         # 执行加载
-        data = self.data_loader.load_stock_data(
-            stock_code="000001.SZ", data_type="stock_daily", start_date="20240101", end_date="20240101"
-        )
+        data = self.data_loader.load_stock_daily("000001.SZ", "20240101", "20240101")
 
         # 断言Tushare的方法被调用了
         mock_tushare_load.assert_called_once()
@@ -61,9 +60,7 @@ class TestDataLoaderIntegration(unittest.TestCase):
         mock_akshare_load.return_value = pd.DataFrame({"trade_date": ["20240102"], "close": [11]})
 
         # 执行加载
-        data = self.data_loader.load_stock_data(
-            stock_code="000001.SZ", data_type="stock_daily", start_date="20240102", end_date="20240102"
-        )
+        data = self.data_loader.load_stock_daily("000001.SZ", "20240102", "20240102")
 
         # 断言Tushare的方法被调用了
         mock_tushare_load.assert_called_once()
@@ -78,7 +75,3 @@ class TestDataLoaderIntegration(unittest.TestCase):
         self.assertEqual(len(data), 1)
         self.assertEqual(data["close"].iloc[0], 11)
         print("  ✓ Correct data was returned from Akshare.")
-
-
-if __name__ == "__main__":
-    unittest.main()

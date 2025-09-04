@@ -10,6 +10,7 @@ router = APIRouter()
 
 # 依赖注入，获取数据库适配器实例
 def get_db_adapter():
+    """获取MongoDB适配器实例"""
     db = MongoPersistenceAdapter()
     try:
         yield db
@@ -29,7 +30,7 @@ def get_all_runs(db: MongoPersistenceAdapter = Depends(get_db_adapter)):
 @router.get("/runs/{run_id}/generations", response_model=List[Generation])
 def get_generations_for_run(run_id: str, db: MongoPersistenceAdapter = Depends(get_db_adapter)):
     """获取特定进化运行的所有代。"""
-    generations = db.get_generations_by_run_id(run_id)
+    generations = db.get_generations_for_run(run_id)
     if not generations:
         raise HTTPException(status_code=404, detail=f"No generations found for run_id {run_id}")
     return generations
@@ -38,7 +39,7 @@ def get_generations_for_run(run_id: str, db: MongoPersistenceAdapter = Depends(g
 @router.get("/generations/{generation_id}/best_strategy", response_model=Strategy)
 def get_best_strategy_for_generation(generation_id: str, db: MongoPersistenceAdapter = Depends(get_db_adapter)):
     """获取特定代的最佳策略。"""
-    strategy = db.get_best_strategy_by_generation_id(generation_id)
+    strategy = db.get_best_strategy_for_generation(generation_id)
     if not strategy:
-        raise HTTPException(status_code=404, detail=f"No best strategy found for generation_id {generation_id}")
+        raise HTTPException(status_code=404, detail=f"No strategy found for generation_id {generation_id}")
     return strategy

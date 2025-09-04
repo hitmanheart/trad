@@ -1,7 +1,4 @@
-"""
-标准字段池定义 - 系统中所有标准字段的声明、分类与使用指导
-为不同角色/模块提供字段分配
-"""
+"""标准字段池定义 - 系统中所有标准字段的声明、分类与使用指导为不同角色/模块提供字段分配"""
 
 from dataclasses import dataclass
 from typing import ClassVar, Dict, List, Set
@@ -13,7 +10,7 @@ class FieldUsageInfo:
 
     name: str
     dtype: str  # 'float', 'int', 'string', 'datetime'
-    category: str  # 'price', 'volume', 'financial', 'market', 'tech', 'date'
+    category: str  # 'price', 'volume', 'financial', 'market', 'tech', 'date', 'basic'
     importance: str  # 'critical', 'important', 'optional'
     primary_users: List[str]  # 主要使用该字段的角色或模块
     description: str
@@ -90,7 +87,7 @@ class StandardFieldsPool:
         "rsi": FieldUsageInfo("rsi", "float", "tech", "important", ["trend_trader"], "相对强弱指标"),
         "macd": FieldUsageInfo("macd", "float", "tech", "important", ["trend_trader"], "MACD指标"),
         "volatility": FieldUsageInfo("volatility", "float", "tech", "important", ["market_env"], "波动率"),
-        # 新增：布林带指标
+        # 布林带
         "bb_upper": FieldUsageInfo(
             "bb_upper", "float", "tech", "important", ["trend_trader", "opportunity_trader"], "布林带上轨"
         ),
@@ -100,13 +97,13 @@ class StandardFieldsPool:
         "bb_lower": FieldUsageInfo(
             "bb_lower", "float", "tech", "important", ["trend_trader", "opportunity_trader"], "布林带下轨"
         ),
-        # 新增：EMA指标（作为MACD计算基础）
+        # EMA
         "ema_12": FieldUsageInfo("ema_12", "float", "tech", "important", ["trend_trader"], "12日指数移动平均"),
         "ema_26": FieldUsageInfo("ema_26", "float", "tech", "important", ["trend_trader"], "26日指数移动平均"),
-        # 新增：MACD分解指标
+        # MACD 分解
         "dif": FieldUsageInfo("dif", "float", "tech", "important", ["trend_trader"], "MACD DIF线"),
         "dea": FieldUsageInfo("dea", "float", "tech", "important", ["trend_trader"], "MACD DEA线"),
-        # 新增：环境指标
+        # 环境指标
         "amount_pulse": FieldUsageInfo("amount_pulse", "float", "tech", "critical", ["market_env"], "成交额脉冲指标"),
         "rs_relative_strength": FieldUsageInfo(
             "rs_relative_strength", "float", "tech", "critical", ["market_env"], "相对强度指标"
@@ -115,15 +112,12 @@ class StandardFieldsPool:
             "parkinson_vol", "float", "tech", "critical", ["market_env"], "Parkinson波动率"
         ),
         "heat_score": FieldUsageInfo("heat_score", "float", "tech", "critical", ["market_env"], "市场热度得分"),
-        # 新增：ATR 指标
+        # 其他技术指标
         "atr": FieldUsageInfo("atr", "float", "tech", "important", ["trend_trader", "risk_manager"], "平均真实波幅"),
-        # 新增：KDJ 指标
         "kdj_k": FieldUsageInfo("kdj_k", "float", "tech", "important", ["opportunity_trader"], "KDJ K值"),
         "kdj_d": FieldUsageInfo("kdj_d", "float", "tech", "important", ["opportunity_trader"], "KDJ D值"),
         "kdj_j": FieldUsageInfo("kdj_j", "float", "tech", "important", ["opportunity_trader"], "KDJ J值"),
-        # 新增：ROC 指标
         "roc": FieldUsageInfo("roc", "float", "tech", "important", ["trend_trader"], "变动率指标"),
-        # 新增：CCI 指标
         "cci": FieldUsageInfo("cci", "float", "tech", "important", ["opportunity_trader"], "商品通道指标"),
     }
 
@@ -137,55 +131,51 @@ class StandardFieldsPool:
         "concept": FieldUsageInfo("concept", "string", "market", "optional", ["market_env"], "概念板块"),
     }
 
+    # ---------------- 公共方法 ----------------
     @classmethod
     def get_all_fields(cls) -> Dict[str, FieldUsageInfo]:
-        """返回所有字段"""
-        all_fields = {}
-        all_fields.update(cls.PRICE_FIELDS)
-        all_fields.update(cls.VOLUME_FIELDS)
-        all_fields.update(cls.FINANCIAL_FIELDS)
-        all_fields.update(cls.MONEY_FLOW_FIELDS)
-        all_fields.update(cls.TECHNICAL_FIELDS)
-        all_fields.update(cls.MARKET_ENV_FIELDS)
+        """返回所有字段字典"""
+        all_fields: Dict[str, FieldUsageInfo] = {}
+        for group in [
+            cls.PRICE_FIELDS,
+            cls.VOLUME_FIELDS,
+            cls.FINANCIAL_FIELDS,
+            cls.MONEY_FLOW_FIELDS,
+            cls.TECHNICAL_FIELDS,
+            cls.MARKET_ENV_FIELDS,
+        ]:
+            all_fields.update(group)
         return all_fields
 
     @classmethod
     def get_fields_for_role(cls, role: str) -> Set[str]:
-        """根据角色返回所需字段"""
+        """根据角色返回所需字段集合"""
         all_fields = cls.get_all_fields()
-        return {name for name, info in all_fields.items() if role in info.primary_users or "all" in info.primary_users}
+        return {
+            name for name, info in all_fields.items() if (role in info.primary_users) or ("all" in info.primary_users)
+        }
 
     @classmethod
     def get_critical_fields(cls) -> Set[str]:
-        """返回所有关键字段"""
+        """返回所有关键字段名称集合"""
         all_fields = cls.get_all_fields()
         return {name for name, info in all_fields.items() if info.importance == "critical"}
 
     @classmethod
     def get_stock_data_fields(cls) -> List[str]:
-        """股票日线/分钟数据的字段"""
+        """股票日线/分钟数据的字段（去除可推导的字段）"""
         fields = list(cls.PRICE_FIELDS.keys()) + list(cls.VOLUME_FIELDS.keys())
-        # 排除可计算字段
-        return [f for f in fields if f not in ["pre_close", "change"]]
+        excluded = {"pre_close", "change"}
+        return [f for f in fields if f not in excluded]
 
     @classmethod
     def get_index_data_fields(cls) -> List[str]:
         """指数数据字段（包含价格和成交量字段，支持分钟级数据）"""
-        # 指数分钟级数据可能包含 volume/amount，为保持兼容性，放宽字段限制
         fields = list(cls.PRICE_FIELDS.keys()) + list(cls.VOLUME_FIELDS.keys())
-        # 排除可计算字段
-        return [f for f in fields if f not in ["pre_close", "change"]]
+        excluded = {"pre_close", "change"}
+        return [f for f in fields if f not in excluded]
 
     @classmethod
     def get_financial_data_fields(cls) -> List[str]:
         """财务数据字段"""
         return list(cls.FINANCIAL_FIELDS.keys())
-
-
-# 角色字段分配表（用于验证和指导）
-ROLE_FIELD_ALLOCATION = {
-    "market_env_analyzer": StandardFieldsPool.get_fields_for_role("market_env"),
-    "trend_trader": StandardFieldsPool.get_fields_for_role("trend_trader"),
-    "stable_trader": StandardFieldsPool.get_fields_for_role("stable_trader"),
-    "opportunity_trader": StandardFieldsPool.get_fields_for_role("opportunity_trader"),
-}

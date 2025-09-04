@@ -26,5 +26,3 @@ __all__ = [
     "OutlierDetector",
     "StandardDataFormat",
 ]
-
-__version__ = "1.0.0"

@@ -2,6 +2,8 @@ from collections import defaultdict
 
 import pandas as pd
 
+from autogen.autogen_service import TraderType
+
 
 class EvolutionMonitor:
     """
@@ -18,7 +20,6 @@ class EvolutionMonitor:
         :param db_connection: 用于持久化存储的数据库连接（可选）。
         """
         self.db_connection = db_connection
-        # 使用嵌套的defaultdict来存储历史表现数据：{trader_type: {generation: [eval_results]}}
         self.performance_archive = defaultdict(lambda: defaultdict(list))
         self.tribe_kpis = pd.DataFrame()
 
@@ -35,10 +36,8 @@ class EvolutionMonitor:
             if not best_strategies:
                 continue
 
-            # 我们只关心每个部落当前这一代的冠军策略
             best_strategy_config, best_strategy_eval = best_strategies[0]
 
-            # 记录核心信息
             record = {
                 "generation": generation,
                 "strategy_name": best_strategy_config["name"],
@@ -48,8 +47,7 @@ class EvolutionMonitor:
                 **best_strategy_eval["contextual_performance"],
                 "novelty_score": best_strategy_eval["novelty_score"],
             }
-
-            self.performance_archive[trader_type][generation].append(record)
+            self.performance_archive[trader_type.value][generation].append(record)
             print(f"  已归档部落 [{trader_type.name}] 的冠军策略: {record['strategy_name']}")
 
     def update_tribe_kpis(self):
@@ -58,8 +56,8 @@ class EvolutionMonitor:
         """
         print("\n--- 策略进化监察官：正在更新部落长期KPI ---")
         all_records = []
-        for _ in self.performance_archive.values():
-            for records in _.values():
+        for tribe_records in self.performance_archive.values():
+            for records in tribe_records.values():
                 all_records.extend(records)
 
         if not all_records:
@@ -69,17 +67,20 @@ class EvolutionMonitor:
         df = pd.DataFrame(all_records)
 
         # 计算每个部落的聚合KPI
-        kpi_agg = {
-            "avg_fitness": ("fitness", "mean"),
-            "max_fitness": ("fitness", "max"),
-            "avg_sharpe_ratio": ("sharpe_ratio", "mean"),
-            "avg_total_return": ("total_return", "mean"),
-            "win_rate": ("win_rate", lambda x: x.mean()),  # 假设win_rate是0-1的值
-            "avg_novelty": ("novelty_score", "mean"),
-            "generations_tracked": ("generation", "nunique"),
-        }
+        self.tribe_kpis = (
+            df.groupby("trader_type")
+            .agg(
+                avg_fitness=("fitness", "mean"),
+                max_fitness=("fitness", "max"),
+                avg_sharpe_ratio=("sharpe_ratio", "mean"),
+                avg_total_return=("total_return", "mean"),
+                win_rate=("win_rate", lambda x: x.mean()),
+                avg_novelty=("novelty_score", "mean"),
+                generations_tracked=("generation", "nunique"),
+            )
+            .reset_index()
+        )
 
-        self.tribe_kpis = df.groupby("trader_type").agg(**kpi_agg).reset_index()
         print("  部落KPI更新完毕。")
 
     def get_kpi_report(self) -> pd.DataFrame:
@@ -103,31 +104,37 @@ class EvolutionMonitor:
             print("警告：无法推荐冠军，因为没有KPI数据。")
             return None
 
-        champion_tribe_info = self.tribe_kpis.sort_values(by="avg_fitness", ascending=False).iloc[0]
-        champion_trader_type_str = champion_tribe_info["trader_type"]
+        champion_tribe_info = self.tribe_kpis.loc[self.tribe_kpis["avg_fitness"].idxmax()]
+        champion_tribe_value = champion_tribe_info["trader_type"]
 
-        # 从枚举中找到对应的trader_type
-        from autogen.autogen_service import TraderType
-
-        champion_trader_type = TraderType(champion_trader_type_str)
+        try:
+            champion_tribe_enum = TraderType(champion_tribe_value)
+        except ValueError:
+            print(f"错误：未知的部落类型 '{champion_tribe_value}'")
+            return None
 
         # 找到该部落历史上适应度最高的策略
-        tribe_archive = self.performance_archive[champion_trader_type]
-        best_generation = max(tribe_archive.keys(), key=lambda gen: tribe_archive[gen][0]["fitness"])
-        champion_record = tribe_archive[best_generation][0]
+        tribe_archive = self.performance_archive[champion_tribe_value]
+        best_record = max(
+            [record for gen_records in tribe_archive.values() for record in gen_records], key=lambda r: r["fitness"]
+        )
 
         recommendation = {
-            "champion_tribe": champion_trader_type.name,
-            "reason": f"基于最高的平均适应度 ({champion_tribe_info['avg_fitness']:.3f})。",
-            "recommended_strategy_name": champion_record["strategy_name"],
-            "strategy_generation": champion_record["generation"],
-            "strategy_details": champion_record,
+            "champion_tribe": champion_tribe_enum.name,
+            "reason": (
+                f"在 {champion_tribe_info['generations_tracked']} 代的追踪中，"
+                f"平均适应度最高 ({champion_tribe_info['avg_fitness']:.4f})。"
+            ),
+            "recommended_strategy_name": best_record["strategy_name"],
+            "strategy_generation": best_record["generation"],
+            "strategy_details": best_record,
         }
 
         print("\n--- 策略进化监察官：冠军推荐 ---")
         print(f"  推荐部落: {recommendation['champion_tribe']}")
         print(
-            f"  推荐策略: {recommendation['recommended_strategy_name']} (来自第 {recommendation['strategy_generation']} 代)"
+            f"  推荐策略: {recommendation['recommended_strategy_name']} "
+            f"(来自第 {recommendation['strategy_generation']} 代)"
         )
         print(f"  推荐理由: {recommendation['reason']}")
 

@@ -75,11 +75,11 @@ class GeneratedStrategy(BaseTrader):
                     self.logger.warning(f"指标 {instance_id} 计算失败: {e}")
                     indicator_values[instance_id] = None
 
-        decision = self.generate_empty_decision()
-        symbols_to_check = self.symbols or []
-        if not symbols_to_check and hasattr(data, "symbol"):
+        decision = None
+        symbols_to_check = []
+        if hasattr(data, "symbol"):
             symbols_to_check = [data.symbol]
-        elif not symbols_to_check and isinstance(data, dict) and "symbol" in data:
+        elif isinstance(data, dict) and "symbol" in data:
             symbols_to_check = [data["symbol"]]
 
         for symbol in symbols_to_check:
@@ -88,9 +88,9 @@ class GeneratedStrategy(BaseTrader):
                     "action": "buy",
                     "symbol": symbol,
                     "position": 1.0,
-                    "amount": 100,
-                    "price": 0.0,
-                    "confidence": 0.8,
+                    "amount": 100,  # Example amount
+                    "price": 0.0,  # Will be filled by execution engine
+                    "confidence": 0.8,  # Example confidence
                 }
                 break
             elif self._evaluate_logic(self.sell_logic, indicator_values, symbol):
@@ -98,11 +98,12 @@ class GeneratedStrategy(BaseTrader):
                     "action": "sell",
                     "symbol": symbol,
                     "position": 0.0,
-                    "amount": 100,
-                    "price": 0.0,
-                    "confidence": 0.8,
+                    "amount": 100,  # Example amount
+                    "price": 0.0,  # Will be filled by execution engine
+                    "confidence": 0.8,  # Example confidence
                 }
                 break
+
         return decision
 
     def _evaluate_logic(self, logic: dict, values: dict, symbol: str) -> bool:
@@ -110,12 +111,13 @@ class GeneratedStrategy(BaseTrader):
         if not logic or not logic.get("conditions"):
             return False
 
-        operator = logic.get("operator", "AND").upper()
+        operator = logic.get("operator", "AND")
         results = []
 
         for cond in logic["conditions"]:
             instance_id, op, value = cond
             current_value = values.get(instance_id)
+
             if isinstance(current_value, dict):
                 current_value = current_value.get(symbol)
 

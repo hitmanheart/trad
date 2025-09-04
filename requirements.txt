@@ -35,6 +35,7 @@ redis>=4.0.0
 
 # Web框架与可视化
 streamlit>=1.20.0
+streamlit-autorefresh>=0.0.22
 feedparser>=6.0.11
 plotly>=5.0.0
 seaborn>=0.11.0
@@ -52,7 +53,6 @@ jieba>=0.42.1
 # 类型存根
 typing-extensions>=4.0.0
 pandas-stubs>=1.5.3.230320
-numpy-stubs>=0.1.3
 vaderSentiment>=3.3.2
 apscheduler>=3.10.4
 schedule>=1.1.0

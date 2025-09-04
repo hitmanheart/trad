@@ -1,62 +1,47 @@
 #!/usr/bin/env python3
 """正确的数据下载触发脚本"""
 
+import json
 import sys
 import time
+import traceback
 
 from datetime import datetime
+from pathlib import Path
 
+# 将 /app 添加到模块搜索路径
 sys.path.insert(0, "/app")
+
+from core.data.data_update_service import DataUpdateService
+from trad_data.loader.data_source_manager import DataSourceManager
 
 
 def trigger_data_download():
     """触发数据下载并显示进度"""
     try:
-        from config.config_manager import ConfigManager
-        from core.data.data_update_service import DataUpdateService
-        from core.system_status import SystemStatus
-        from trad_data.data_cache import DataCache
-        from trad_data.loader.data_source_manager import DataSourceManager
-
         print("=== 启动数据下载 ===")
 
         # 初始化组件
-        cm = ConfigManager()
-        dsm = DataSourceManager(cm)
-        system_status = SystemStatus()
-        data_cache = DataCache()
-
-        # 创建DataUpdateService
-        dus = DataUpdateService(
-            config_manager=cm, data_source_manager=dsm, data_cache=data_cache, system_status=system_status
-        )
+        source_manager = DataSourceManager()
+        data_service = DataUpdateService(source_manager)
 
         # 获取股票池
-        stocks = dsm.get_stock_pool()
-        print(f"股票池数量: {len(stocks)}")
-
-        if len(stocks) == 0:
+        stocks = source_manager.get_stock_pool()
+        if not stocks:
             print("❌ 股票池为空，无法下载")
             return False
 
         # 获取当前状态
-        loading_status = system_status.get_data_loading_status()
-        print(f"当前数据加载状态: {loading_status}")
+        initial_status = data_service.get_loading_status()
+        print(f"初始状态: {initial_status.get('status', 'unknown')}")
 
         # 触发历史数据下载
-        start_date = "2022-01-01"
-        end_date = "2024-12-31"
-
-        print(f"开始下载 {start_date} 到 {end_date} 的历史数据...")
-
-        # 调用load_historical_data方法
-        result = dus.load_historical_data(stocks=stocks, start_date=start_date, end_date=end_date)
-
-        print(f"下载任务启动结果: {result}")
+        print("触发历史数据下载...")
+        data_service.load_historical_data(stocks, "daily")
 
         # 等待并监控进度
         for i in range(60):  # 等待最多5分钟
-            loading_status = system_status.get_data_loading_status()
+            loading_status = data_service.get_loading_status()
             print(
                 f"\r[{datetime.now().strftime('%H:%M:%S')}] "
                 f"状态: {loading_status.get('status', 'unknown')}, "
@@ -80,8 +65,6 @@ def trigger_data_download():
 
     except Exception as e:
         print(f"❌ 下载失败: {e}")
-        import traceback
-
         traceback.print_exc()
         return False
 
@@ -89,18 +72,14 @@ def trigger_data_download():
 def check_download_results():
     """检查下载结果"""
     try:
-        import json
-
-        from pathlib import Path
-
-        data_dir = Path("/app/trad_data/unified/raw/stock/daily")
+        print("\n=== 下载结果检查 ===")
+        data_dir = Path("trad_data/data/daily")
         if not data_dir.exists():
             print("❌ 数据目录不存在")
             return
 
-        csv_files = list(data_dir.glob("*_daily.csv"))
-        print("\n=== 下载结果检查 ===")
-        print(f"CSV文件数量: {len(csv_files)}")
+        csv_files = list(data_dir.glob("*.csv"))
+        print(f"发现 {len(csv_files)} 个CSV文件。")
 
         if csv_files:
             print("前10个文件:")
@@ -110,15 +89,18 @@ def check_download_results():
         # 检查metadata
         metadata_file = data_dir / "metadata.json"
         if metadata_file.exists():
+            print(f"发现元数据文件: {metadata_file}")
             with open(metadata_file) as f:
                 metadata = json.load(f)
-            print(f"元数据: {metadata}")
+                print(f"元数据中记录了 {len(metadata.get('stocks', []))} 个股票。")
+        else:
+            print("⚠️ 未找到元数据文件。")
 
     except Exception as e:
         print(f"检查结果失败: {e}")
 
 
 if __name__ == "__main__":
-    success = trigger_data_download()
-    time.sleep(5)
-    check_download_results()
+    if trigger_data_download():
+        time.sleep(5)  # 等待文件系统同步
+        check_download_results()

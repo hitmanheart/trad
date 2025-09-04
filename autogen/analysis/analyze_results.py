@@ -53,9 +53,7 @@ def analyze_latest_generation(db_name="autogen_results", collection_name="genera
             best_strategy_pair = data[0]
 
             # 直接通过索引解包
-            strategy_dict = best_strategy_pair[0]
-            eval_results = best_strategy_pair[1]
-            eval_results = best_strategy_pair[1]
+            strategy_dict, eval_results = best_strategy_pair
 
             if not strategy_dict or not eval_results:
                 print("  数据结构不完整，缺少 'strategy' 或 'evaluation'。")
@@ -71,8 +69,8 @@ def analyze_latest_generation(db_name="autogen_results", collection_name="genera
                 print(f"        参数: {indicator.get('params')}")
 
             print("\n    [评估结果]")
-            if eval_results and "performance" in eval_results:
-                performance = eval_results["performance"]
+            performance = eval_results.get("performance", {})
+            if performance:
                 df = pd.DataFrame.from_dict(performance, orient="index", columns=["Value"])
                 print(df)
 

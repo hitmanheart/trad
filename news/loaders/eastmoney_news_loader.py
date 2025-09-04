@@ -27,7 +27,11 @@ class EastMoneyNewsLoader:
         self.source_weight = 0.85  # 东方财富作为主流财经媒体权重
 
     def fetch_news_data(
-        self, symbol: str = "all", start_date: Optional[str] = None, end_date: Optional[str] = None, limit: int = 100
+        self,
+        symbol: str,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+        limit: int = 50,
     ) -> List[Dict[str, Any]]:
         """
         从东方财富获取新闻数据
@@ -41,32 +45,26 @@ class EastMoneyNewsLoader:
         Returns:
             标准化的新闻数据列表，包含标题、内容、时间、来源等信息
         """
+        news_list = []
         try:
             # 设置默认日期范围
             if not end_date:
                 end_date = datetime.now().strftime("%Y-%m-%d")
             if not start_date:
-                start_date = (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d")
+                start_date = (datetime.now() - timedelta(days=3)).strftime("%Y-%m-%d")
 
             logger.info(
                 f"从{self.source_name}获取新闻: symbol={symbol}, date_range=[{start_date}, {end_date}], limit={limit}"
             )
 
-            news_list = []
-
             if symbol == "all":
                 # 获取市场整体新闻 - 使用平安银行作为代表性股票
-                stock_symbol = "000001"
-                news_df = ak.stock_news_em(symbol=stock_symbol)
-
+                news_df = ak.stock_news_em(stock="000001")
                 if news_df is not None and not news_df.empty:
-                    # 按时间倒序排序，取最新新闻
-                    news_df = news_df.sort_values("发布时间", ascending=False)
-                    news_df = news_df.head(limit)
-
+                    news_df = news_df.sort_values(by="发布时间", ascending=False).head(limit)
                     for _, row in news_df.iterrows():
                         news_item = {
-                            "id": f"em_{hash(row['新闻标题'] + str(row['发布时间']))}",
+                            "id": f"em_market_{hash(row['新闻标题'] + str(row['发布时间']))}",
                             "title": str(row["新闻标题"]).strip(),
                             "content": str(row.get("新闻内容", row["新闻标题"])).strip(),
                             "date": str(row["发布时间"]),
@@ -78,16 +76,11 @@ class EastMoneyNewsLoader:
                             "url": str(row.get("新闻链接", "")),
                         }
                         news_list.append(news_item)
-
             else:
                 # 获取特定股票的新闻
-                news_df = ak.stock_news_em(symbol=symbol)
-
+                news_df = ak.stock_news_em(stock=symbol)
                 if news_df is not None and not news_df.empty:
-                    # 按时间倒序排序
-                    news_df = news_df.sort_values("发布时间", ascending=False)
-                    news_df = news_df.head(limit)
-
+                    news_df = news_df.sort_values(by="发布时间", ascending=False).head(limit)
                     for _, row in news_df.iterrows():
                         news_item = {
                             "id": f"em_{symbol}_{hash(row['新闻标题'] + str(row['发布时间']))}",

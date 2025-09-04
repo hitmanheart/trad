@@ -9,8 +9,7 @@ import time
 
 from datetime import datetime
 from functools import wraps
-from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +22,7 @@ class DownloadMonitor:
         self.start_time = None
         self.total_stocks = 0
 
-    def start_monitoring(self, stocks: list, start_date: str, end_date: str):
+    def start_monitoring(self, stocks: List[str]):
         """开始监控一次下载任务"""
         self.start_time = time.time()
         self.total_stocks = len(stocks)
@@ -33,7 +32,6 @@ class DownloadMonitor:
             "download_start",
             {
                 "stocks_count": len(stocks),
-                "date_range": f"{start_date} to {end_date}",
                 "timestamp": datetime.now().isoformat(),
             },
         )
@@ -41,7 +39,7 @@ class DownloadMonitor:
     def _log_checkpoint(self, name: str, data: Dict[str, Any]):
         """记录检查点"""
         checkpoint = {
-            "checkpoint": name,
+            "name": name,
             "timestamp": datetime.now().isoformat(),
             "elapsed": round(time.time() - self.start_time, 2) if self.start_time else 0,
             "data": data,
@@ -54,116 +52,91 @@ class DownloadMonitor:
         else:
             logger.debug(f"📊 {name}: {json.dumps(data, ensure_ascii=False)}")
 
-    def log_stock_progress(self, symbol: str, progress: int, speed: float = 0):
-        """记录单只股票进度"""
-        self._log_checkpoint(
-            "stock_progress",
-            {
-                "symbol": symbol,
-                "progress": progress,
-                "speed_stocks_per_min": round(speed, 2),
-                "estimated_remaining_min": round((self.total_stocks - progress) / max(speed, 0.1), 2)
-                if speed > 0
-                else None,
-            },
-        )
+    def log_stock_progress(self, stock_code: str, success: bool, message: str = ""):
+        """记录单个股票的下载进度"""
+        self._log_checkpoint("stock_progress", {"stock": stock_code, "success": success, "message": message})
 
-    def log_batch_complete(self, batch_size: int, success_count: int, failed_count: int):
-        """记录批次完成"""
-        self._log_checkpoint(
-            "batch_complete",
-            {
-                "batch_size": batch_size,
-                "success": success_count,
-                "failed": failed_count,
-                "success_rate": round(success_count / max(batch_size, 1), 3),
-            },
-        )
-
-    def log_error_recovery(self, symbol: str, error: str, retry_count: int):
-        """记录错误恢复"""
-        self._log_checkpoint("error_recovery", {"symbol": symbol, "error": error, "retry": retry_count})
-
-    def complete_monitoring(self, success_count: int, failed_count: int):
-        """完成监控"""
-        total_time = round(time.time() - self.start_time, 2) if self.start_time else 0
-
+    def complete_monitoring(self, final_status: str):
+        """结束监控"""
         self._log_checkpoint(
             "download_complete",
             {
-                "total_stocks": self.total_stocks,
-                "success": success_count,
-                "failed": failed_count,
-                "total_time_min": round(total_time / 60, 2),
-                "average_speed": round(success_count / max(total_time / 60, 0.1), 2),
+                "final_status": final_status,
+                "total_duration": round(time.time() - self.start_time, 2) if self.start_time else 0,
             },
         )
 
-        # 生成监控报告
-        self._save_monitor_report()
+    def get_summary(self) -> Dict[str, Any]:
+        """获取下载总结"""
+        if not self.start_time:
+            return {}
 
-    def _save_monitor_report(self):
-        """保存监控报告"""
-        report_path = Path("/app/trad_data/download_reports")
-        report_path.mkdir(parents=True, exist_ok=True)
+        success_count = sum(1 for cp in self.checkpoints if cp["name"] == "stock_progress" and cp["data"]["success"])
+        failure_count = self.total_stocks - success_count
 
-        report_file = report_path / f"download_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
-
-        with open(report_file, "w", encoding="utf-8") as f:
-            json.dump(
-                {
-                    "summary": {
-                        "total_checkpoints": len(self.checkpoints),
-                        "total_time": self.checkpoints[-1]["elapsed"] if self.checkpoints else 0,
-                        "monitor_start": self.start_time,
-                    },
-                    "checkpoints": self.checkpoints,
-                },
-                f,
-                ensure_ascii=False,
-                indent=2,
-            )
-
-        logger.info(f"📊 监控报告已保存: {report_file}")
+        return {
+            "total_stocks": self.total_stocks,
+            "success_count": success_count,
+            "failure_count": failure_count,
+            "total_duration": round(time.time() - self.start_time, 2),
+            "start_time": datetime.fromtimestamp(self.start_time).isoformat(),
+        }
 
 
-# 全局监控器实例
+# 全局监控实例
 monitor = DownloadMonitor()
 
 
-def monitor_download(func):
-    """下载监控装饰器"""
+def monitored_download(func):
+    """下载函数装饰器，自动注入监控逻辑"""
 
     @wraps(func)
-    def wrapper(self, *args, **kwargs):
-        # 提取参数用于监控
-        stocks = args[0] if args else kwargs.get("stocks", [])
-        start_date = args[1] if len(args) > 1 else kwargs.get("start_date", "")
-        end_date = args[2] if len(args) > 2 else kwargs.get("end_date", "")
-
-        monitor.start_monitoring(stocks, start_date, end_date)
-
+    def wrapper(stocks: List[str], *args, **kwargs):
+        monitor.start_monitoring(stocks)
         try:
-            result = func(self, *args, **kwargs)
-
-            # 从metadata获取最终结果
-            metadata_path = Path("/app/trad_data/unified/raw/stock/daily/metadata.json")
-            if metadata_path.exists():
-                with open(metadata_path) as f:
-                    metadata = json.load(f)
-                    success = metadata.get("downloaded_stocks", 0)
-                    failed = len(stocks) - success
-                    monitor.complete_monitoring(success, max(failed, 0))
-
+            result = func(stocks, *args, **kwargs)
+            monitor.complete_monitoring("success")
             return result
-
         except Exception as e:
-            logger.error(f"下载失败: {e}")
-            monitor._log_checkpoint("download_error", {"error": str(e)})
+            logger.error(f"下载任务失败: {e}", exc_info=True)
+            monitor.complete_monitoring(f"failed: {e}")
             raise
 
     return wrapper
 
 
-# 使用示例（不修改现有代码）：
-# 在DataUpdateService的load_historical_data方法上添加@monitor_download装饰器
+# 示例：如何使用
+@monitored_download
+def example_download_function(stocks: List[str]):
+    """一个示例下载函数"""
+    print(f"开始下载 {len(stocks)} 只股票的数据...")
+    for i, stock in enumerate(stocks):
+        try:
+            # 模拟下载过程
+            time.sleep(0.1)
+            if i % 10 == 0:
+                # 模拟下载失败
+                raise ValueError(f"下载 {stock} 失败")
+            monitor.log_stock_progress(stock, success=True)
+            print(f"  - {stock} 下载成功")
+        except Exception as e:
+            monitor.log_stock_progress(stock, success=False, message=str(e))
+            print(f"  - {stock} 下载失败: {e}")
+    print("所有股票下载尝试完毕。")
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+
+    # 模拟要下载的股票列表
+    stock_list = [f"SH600{i:03d}" for i in range(25)]
+
+    try:
+        example_download_function(stock_list)
+    except Exception:
+        print("\n下载任务最终失败。")
+
+    # 打印总结报告
+    summary = monitor.get_summary()
+    print("\n--- 下载总结报告 ---")
+    print(json.dumps(summary, indent=2, ensure_ascii=False))

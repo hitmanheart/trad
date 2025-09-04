@@ -44,20 +44,19 @@ class SSOTEvaluator:
         Returns:
             Dict[str, Any]: A dictionary containing the decision data and the correlated performance metrics.
         """
+        if not self.feedback_analyzer or not self.performance_analyzer:
+            return {"error": "FeedbackAnalyzer or PerformanceAnalyzer not initialized."}
+
         # This is a placeholder for more sophisticated analysis.
         # For now, we'll just associate the full analysis with this trace_id.
-
-        decision_cycle = {
-            "rebalance": self.feedback_analyzer.get_rebalance_cycles(trace_id=trace_id),
-            "gating": self.feedback_analyzer.get_gating_decisions(trace_id=trace_id),
-            "fusion": self.feedback_analyzer.get_decision_fusion_cycles(trace_id=trace_id),
-        }
-
-        performance_metrics = self.performance_analyzer.run_analysis()
-
         correlation = {
-            "decision_cycle": decision_cycle,
-            "performance_metrics": performance_metrics,
+            "trace_id": trace_id,
+            "decision_data": {
+                "rebalance": self.feedback_analyzer.get_rebalance_cycles(trace_id=trace_id),
+                "gating": self.feedback_analyzer.get_gating_decisions(trace_id=trace_id),
+                "fusion": self.feedback_analyzer.get_decision_fusion_cycles(trace_id=trace_id),
+            },
+            "performance_metrics": self.performance_analyzer.get_analysis_results(),
         }
 
         self.correlation_results[trace_id] = correlation
@@ -71,12 +70,13 @@ class SSOTEvaluator:
         Returns:
             Dict[str, Any]: A comprehensive report.
         """
-        # In a real scenario, we would iterate through all unique trace_ids
-        # from the feedback_analyzer and run the correlation.
+        if not self.feedback_analyzer:
+            return {"error": "FeedbackAnalyzer not initialized."}
 
         all_trace_ids = self.feedback_analyzer.get_all_trace_ids()
-
         for trace_id in all_trace_ids:
+            # In a real scenario, we would iterate through all unique trace_ids
+            # from the feedback_analyzer and run the correlation.
             self.correlate_decision_to_performance(trace_id)
 
         return self.correlation_results

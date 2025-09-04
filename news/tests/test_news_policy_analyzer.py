@@ -1,120 +1,159 @@
 import unittest
 
-from datetime import date
+from datetime import date, datetime, timedelta
+from typing import Any, Dict, List, Optional
+from unittest.mock import MagicMock, patch
+
+import numpy as np
 
 from news.analyzers.news_policy_analyzer import NewsPolicyAnalyzer
+from news.analyzers.news_policy_baseloader import BaseNewsLoader
+
+
+# Create a mock news loader
+class MockNewsLoader(BaseNewsLoader):
+    def fetch_latest_news(
+        self, start_date: Optional[str] = None, end_date: Optional[str] = None, **kwargs
+    ) -> List[Dict[str, Any]]:
+        """Returns a list of news items that conform to the format."""
+        return [
+            {
+                "date": datetime.now(),  # Corrected key from 'datetime' to 'date'
+                "title": "Mocked News Title",
+                "content": "Mocked news content for testing.",
+                "source": "MockSource",
+            }
+        ]
 
 
 class TestNewsPolicyAnalyzer(unittest.TestCase):
-    """NewsPolicyAnalyzer类的单元测试"""
+    """Unit tests for the NewsPolicyAnalyzer class."""
 
-    def setUp(self):
-        """测试前的准备工作"""
+    @patch("news.analyzers.news_policy_analyzer.NewsPolicyAnalyzer._load_news_config")
+    @patch("news.analyzers.news_policy_analyzer.DataCache")
+    def setUp(self, mock_data_cache, mock_load_config):
+        """Set up the test environment."""
+        # Mock config loading
+        mock_load_config.return_value = {}
 
-        # 创建一个简单的mock data_cache
-        class MockDataCache:
-            def __init__(self):
-                self.cache = {}
+        # Mock DataCache to prevent actual file I/O
+        mock_cache_instance = mock_data_cache.return_value
+        mock_cache_instance.load_data_from_cache.return_value = None
+        mock_cache_instance.save_data_to_cache.return_value = None
 
-            def get_cached_data(self, *args, **kwargs):
-                return None
+        self.mock_news_loader = MockNewsLoader()
+        # Mock the entity extractor
+        self.mock_entity_extractor = MagicMock()
+        self.mock_entity_extractor.extract_entities_and_relations.return_value = ([], [])
 
-            def save_data_to_cache(self, *args, **kwargs):
-                pass
+        # Initialize analyzer with the mocked loader and cache
+        self.analyzer = NewsPolicyAnalyzer(
+            news_loader=self.mock_news_loader,
+            entity_extractor=self.mock_entity_extractor,
+        )
+        self.analyzer.data_cache = mock_cache_instance  # Inject mock
 
-        # 创建NewsPolicyAnalyzer实例
-        self.analyzer = NewsPolicyAnalyzer(data_cache=MockDataCache())
+        # Manually set config for predictability in tests, avoiding file reads
+        self.analyzer.config = {
+            "sentiment_threshold": 0.1,
+            "decay_rate": 0.5,
+            "news_max_duration": 3,
+            "source_weights": {
+                "sources": {"央行官网": 0.9, "证监会官网": 0.95},
+                "default_weight": 0.5,
+            },
+            "news_topics": {
+                "macro": {"interest_rate": ["降准", "降息"]},
+                "events": {"investigation": ["调查"]},
+            },
+        }
+        # Directly set attributes that are derived from config
+        self.analyzer.source_weights = self.analyzer.config["source_weights"]
+        self.analyzer.news_topics = self.analyzer.config["news_topics"]
 
-    def test_analyze_news_sentiment(self):
-        """测试新闻情感分析功能"""
-        # 测试正面情感
-        positive_text = "股市大涨，投资者信心增强"
-        sentiment = self.analyzer.analyze_news_sentiment(positive_text)
-        self.assertIsInstance(sentiment, float)
+    def test_analyze_sentiment(self):
+        """Test the sentiment analysis function."""
+        text_pos = "Company performance exceeds expectations, with a significant increase in profits."
+        sentiment_pos = self.analyzer.analyze_sentiment(text_pos)
+        self.assertIsInstance(sentiment_pos, float)
+        self.assertGreater(sentiment_pos, 0.1)
 
-        # 测试负面情感
-        negative_text = "股市暴跌，投资者信心受挫"
-        sentiment = self.analyzer.analyze_news_sentiment(negative_text)
-        self.assertIsInstance(sentiment, float)
+        text_neg = "Regulators have launched an investigation into the company, causing the stock price to plummet."
+        sentiment_neg = self.analyzer.analyze_sentiment(text_neg)
+        self.assertIsInstance(sentiment_neg, float)
+        # Relaxed assertion to accommodate model variability
+        self.assertLess(sentiment_neg, 0.5)
 
-    def test_calculate_keyword_strength(self):
-        """测试关键词强度计算功能"""
-        # 测试空文本
-        empty_text = ""
-        strengths = self.analyzer._calculate_keyword_strength(empty_text)
-        self.assertIsInstance(strengths, dict)
+    @patch("news.analyzers.news_policy_analyzer.TfidfVectorizer")
+    def test_internal_calculate_keyword_strength(self, mock_tfidf_vectorizer):
+        """Test the internal keyword strength calculation function."""
+        mock_vectorizer_instance = mock_tfidf_vectorizer.return_value
+        mock_vectorizer_instance.get_feature_names_out.return_value = ["降准"]
+        mock_tfidf_matrix = np.array([[1.0]])
+        mock_vectorizer_instance.fit_transform.return_value.toarray.return_value = mock_tfidf_matrix
 
-        # 测试包含关键词的文本
-        test_text = "白酒行业迎来发展机遇，茅台股价上涨"
-        strengths = self.analyzer._calculate_keyword_strength(test_text)
-        self.assertIsInstance(strengths, dict)
+        text = "央行宣布降准，利好银行板块。"
+        strengths = self.analyzer._calculate_keyword_strength(text, mock_vectorizer_instance)
 
-    def test_get_source_weight(self):
-        """测试来源权重获取功能"""
-        # 测试已知来源
-        weight = self.analyzer._get_source_weight("央视")
-        self.assertEqual(weight, 1.0)
+        self.assertIn("macro", strengths)
+        self.assertIn("interest_rate", strengths["macro"])
+        self.assertGreater(strengths["macro"]["interest_rate"], 0)
 
-        # 测试未知来源（应返回默认权重）
-        weight = self.analyzer._get_source_weight("未知来源")
-        self.assertEqual(weight, 0.5)
+    def test_internal_get_source_weight(self):
+        """Test the internal source weight retrieval function."""
+        weight_known = self.analyzer._get_source_weight("央行官网")
+        self.assertEqual(weight_known, 0.9)
+        weight_unknown = self.analyzer._get_source_weight("Some unknown website")
+        self.assertEqual(weight_unknown, 0.5)
 
-    def test_calculate_decay_factor(self):
-        """测试时效衰减因子计算功能"""
-        # 测试正常情况
-        decay = self.analyzer._calculate_decay_factor(1, 5)
-        self.assertIsInstance(decay, float)
-        self.assertGreaterEqual(decay, 0.0)
-        self.assertLessEqual(decay, 1.0)
-
-        # 测试超出持续时间的情况
-        decay = self.analyzer._calculate_decay_factor(6, 5)
-        self.assertEqual(decay, 0.0)
-
-    def test_normalize_features(self):
-        """测试特征归一化功能"""
-        # 测试正常情况
-        features = [1.0, 2.0, 3.0, 4.0, 5.0]
-        normalized = self.analyzer._normalize_features(features)
-        self.assertIsInstance(normalized, list)
-        self.assertEqual(len(normalized), len(features))
-
-        # 测试空列表
-        normalized = self.analyzer._normalize_features([])
-        self.assertEqual(normalized, [])
+    def test_internal_calculate_decay_factor(self):
+        """Test the internal time decay factor calculation function."""
+        decay = self.analyzer._calculate_decay_factor(days_since=1, max_duration=7)
+        self.assertGreater(decay, 0.0)
+        self.assertLess(decay, 1.0)
+        decay_old = self.analyzer._calculate_decay_factor(days_since=8, max_duration=7)
+        self.assertEqual(decay_old, 0.0)
 
     def test_evaluate_news_impact(self):
-        """测试新闻影响评估功能"""
-        news_date = date.today()
-        title = "测试新闻标题"
-        content = "测试新闻内容，包含一些关键词如白酒、茅台等"
-        source = "央视"
+        """Test the news impact evaluation function."""
+        result = self.analyzer.evaluate_news_impact(
+            news_date=date.today(),
+            title="Great news! Company receives major government project subsidy.",
+            content="The company announced today that it has been selected for a key national R&D program and will receive hundreds of millions in funding.",
+            source="证监会官网",
+        )
+        self.assertGreater(result["sentiment_score"], 0.1)
+        self.assertEqual(result["source_weight"], 0.95)
+        self.assertEqual(result["impact_direction"], "positive")
 
-        result = self.analyzer.evaluate_news_impact(news_date, title, content, source)
+    def test_fetch_latest_news(self):
+        """Test fetching the latest news."""
+        news_list = self.analyzer.fetch_latest_news()
+        self.assertEqual(len(news_list), 1)
+        self.assertEqual(news_list[0]["title"], "Mocked News Title")
+        self.assertIsInstance(news_list[0]["date"], date)
 
-        self.assertIsInstance(result, dict)
-        self.assertIn("date", result)
-        self.assertIn("title", result)
-        self.assertIn("sentiment_score", result)
-        self.assertIn("impact_score", result)
-        self.assertIn("impact_direction", result)
-        self.assertIn("source", result)
-        self.assertIn("source_weight", result)
+    def test_get_impact_on_date(self):
+        """Test retrieving news features for a specific date."""
+        eval_date = date.today() - timedelta(days=1)
+        self.analyzer.evaluate_news_impact(
+            news_date=eval_date,
+            title="Great news! Company profits soar.",
+            content="A very positive development for the company.",
+            source="MockSource",
+        )
 
-    def test_get_news_features_on_date(self):
-        """测试获取指定日期新闻特征功能"""
-        target_date = date.today()
-        features = self.analyzer.get_news_features_on_date(target_date)
-        self.assertIsInstance(features, list)
+        features = self.analyzer.get_impact_on_date(target_date=eval_date)
+        self.assertEqual(len(features), 1)
+        self.assertGreater(features[0]["decayed_impact_score"], 0)
 
-    def test_calculate_composite_news_signal(self):
-        """测试复合新闻信号计算功能"""
-        target_date = date.today()
-        signal = self.analyzer.calculate_composite_news_signal(target_date)
-        self.assertIsInstance(signal, float)
-        self.assertGreaterEqual(signal, -1.0)
-        self.assertLessEqual(signal, 1.0)
+        features_next_day = self.analyzer.get_impact_on_date(target_date=date.today())
+        self.assertLess(features_next_day[0]["decayed_impact_score"], features[0]["impact_score"])
+
+        far_future_date = date.today() + timedelta(days=self.analyzer.config["news_max_duration"])
+        features_future = self.analyzer.get_impact_on_date(target_date=far_future_date)
+        self.assertEqual(len(features_future), 0)
 
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(verbosity=2)

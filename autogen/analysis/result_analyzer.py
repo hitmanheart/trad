@@ -16,7 +16,10 @@ class ResultAnalyzer:
     def find_latest_file(self, pattern: str) -> Path | None:
         """Find the latest file in the output directory matching the pattern."""
         try:
-            latest_file = max(self.output_path.glob(pattern), key=lambda f: f.stat().st_mtime)
+            files = list(self.output_path.glob(pattern))
+            if not files:
+                return None
+            latest_file = max(files, key=lambda x: x.stat().st_mtime)
             return latest_file
         except ValueError:
             return None
@@ -26,14 +29,14 @@ class ResultAnalyzer:
         if self.zoned_results_path:
             with open(self.zoned_results_path, encoding="utf-8") as f:
                 self.zoned_data = json.load(f)
-            print(f"✅ Loaded zoned evolution results from: {self.zoned_results_path}")
+                print(f"✅ Loaded zoned evolution results from: {self.zoned_results_path}")
         else:
             print("⚠️ Zoned evolution results file not found.")
 
         if self.trad_results_path:
             with open(self.trad_results_path, encoding="utf-8") as f:
                 self.trad_data = json.load(f)
-            print(f"✅ Loaded traditional evolution results from: {self.trad_results_path}")
+                print(f"✅ Loaded traditional evolution results from: {self.trad_results_path}")
         else:
             print("⚠️ Traditional evolution results file not found.")
 
@@ -42,22 +45,21 @@ class ResultAnalyzer:
         if not self.zoned_data and not self.trad_data:
             return "No data to analyze."
 
-        report = "# 自动策略进化分析报告\n\n"
-
+        report = "# 进化策略分析报告\n\n"
         if self.zoned_data:
             report += self.analyze_zoned_results()
-
         if self.trad_data:
             report += self.analyze_trad_results()
-
         return report
 
     def analyze_zoned_results(self) -> str:
         """Analyzes zoned evolution results and returns a markdown string."""
-        report = "## 📈 分区进化结果分析\n\n"
+        report = "## 分区进化结果分析\n\n"
+        if not self.zoned_data:
+            return report + "没有找到分区进化结果。\n"
 
-        df = pd.json_normalize(self.zoned_data)
-
+        # 转换为DataFrame进行分析
+        df = pd.DataFrame(self.zoned_data)
         if df.empty:
             return report + "没有找到分区进化结果。\n"
 
@@ -87,29 +89,29 @@ class ResultAnalyzer:
             .rename(columns={"strategy_id": "策略数量"})
             .sort_values(by="performance_metrics.sharpe_ratio", ascending=False)
         )
-
         report += env_perf.to_markdown()
         report += "\n\n"
 
         # 最佳策略
         report += "### 最佳环境策略\n"
-        best_strategy = successful_evolutions.loc[successful_evolutions["performance_metrics.sharpe_ratio"].idxmax()]
-        report += f"表现最佳的策略来自 **{best_strategy['environment']}** 环境，策略ID: **{best_strategy['strategy_id']}**。\n"
-        report += f"- **夏普比率**: {best_strategy['performance_metrics.sharpe_ratio']:.3f}\n"
-        report += f"- **总回报率**: {best_strategy['performance_metrics.total_return']:.2%}\n"
-        report += f"- **最大回撤**: {best_strategy['performance_metrics.max_drawdown']:.2%}\n\n"
+        if not successful_evolutions.empty:
+            best_strategy = successful_evolutions.loc[
+                successful_evolutions["performance_metrics.sharpe_ratio"].idxmax()
+            ]
+            report += f"表现最佳的策略来自 **{best_strategy['environment']}** 环境，策略ID: **{best_strategy['strategy_id']}**。\n"
+            report += f"- **夏普比率**: {best_strategy['performance_metrics.sharpe_ratio']:.3f}\n"
+            report += f"- **总回报率**: {best_strategy['performance_metrics.total_return']:.2%}\n"
+            report += f"- **最大回撤**: {best_strategy['performance_metrics.max_drawdown']:.2%}\n\n"
 
         return report
 
     def analyze_trad_results(self) -> str:
         """Analyzes traditional evolution results and returns a markdown string."""
-        report = "## 👑 传统进化结果分析\n\n"
-
+        report = "## 传统进化结果分析\n\n"
         if not self.trad_data:
             return report + "没有找到传统进化结果。\n"
 
         report += "### 各部落最佳策略表现\n"
-
         all_strategies = []
         for trader_type, strategies in self.trad_data.items():
             for s in strategies:
@@ -125,7 +127,6 @@ class ResultAnalyzer:
 
         # 按部落展示最佳策略
         for trader_type in self.trad_data:
-            report += f"#### 部落: {trader_type.upper()}\n"
             trader_df = df[df["trader_type"] == trader_type].sort_values(by="sharpe_ratio", ascending=False)
             if not trader_df.empty:
                 best_strategy = trader_df.iloc[0]
@@ -138,21 +139,21 @@ class ResultAnalyzer:
 
         # 综合最佳
         report += "### 综合最佳策略\n"
-        overall_best = df.loc[df["sharpe_ratio"].idxmax()]
-        report += f"在所有部落中，综合表现最佳的策略来自 **{overall_best['trader_type'].upper()}** 部落。\n"
-        report += f"- **策略ID**: {overall_best['strategy_id']}\n"
-        report += f"- **夏普比率**: {overall_best['sharpe_ratio']:.3f}\n"
-        report += f"- **总回报率**: {overall_best['total_return']:.2%}\n"
+        if not df.empty:
+            overall_best = df.loc[df["sharpe_ratio"].idxmax()]
+            report += f"在所有部落中，综合表现最佳的策略来自 **{overall_best['trader_type'].upper()}** 部落。\n"
+            report += f"- **策略ID**: {overall_best['strategy_id']}\n"
+            report += f"- **夏普比率**: {overall_best['sharpe_ratio']:.3f}\n"
+            report += f"- **总回报率**: {overall_best['total_return']:.2%}\n"
 
         return report
 
 
 if __name__ == "__main__":
-    output_dir = Path(__file__).parent.parent / "output"
+    output_dir = Path("./results")
     analyzer = ResultAnalyzer(output_dir)
     analyzer.load_data()
     report_content = analyzer.analyze()
-
     report_path = output_dir / "analysis_report.md"
     with open(report_path, "w", encoding="utf-8") as f:
         f.write(report_content)

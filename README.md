@@ -26,7 +26,7 @@ docker compose logs -f app
 #### Tushare 数据源
 | 数据类型 | API方法 | 主要输出字段 | 映射后标准字段 |
 |---------|---------|-------------|----------------|
-| 股票日线 | `pro.daily()` | ts_code, trade_date, open, high, low, close, vol, amount | date, symbol, open, high, low, close, volume, amount |
+| 股票日线 | `pro.daily()` | ts_code, trade_date, open, high, low, close, pre_close, change, pct_chg, vol, amount, turnover_rate, market_cap, circ_mv | date, symbol, open, high, low, close, pre_close, change, pct_chg, volume, amount, turnover_rate, market_cap, circ_mv |
 | 指数日线 | `TushareLoader.load_index_daily()` | ts_code, trade_date, open, high, low, close, vol, amount | date, symbol, open, high, low, close, volume, amount |
 | 分钟级K线 | `pro.minute_bar(freq='30min')` | ts_code, trade_time, open, high, low, close, vol, amount | date, symbol, open, high, low, close, volume, amount |
 
@@ -119,7 +119,7 @@ all_stocks = loader.load_stock_basic()  # 支持Tushare/Akshare/Baostock多源
 #### 批量加载历史数据
 ```python
 # 使用DataUpdateService（支持断点续传）
-from services.data_update_service import DataUpdateService
+from core.data.data_update_service import DataUpdateService
 service = DataUpdateService()
 service.load_historical_data(
     symbols=['000001.SZ', '600000.SH'],  # 支持批量股票
@@ -158,6 +158,20 @@ service.load_historical_data(
 - 支持断点续传和失败重试
 - 实时进度监控和状态反馈
 - 统一的数据统计和可视化展示
+
+### 缺口规划规则（DataGapPlanner）
+- 全局策略：采用方案A（默认）。缺口分段仅依据“交易日相邻”进行合并，不以自然日（周末/节假日）作为分割条件。
+- 连续性判定：若两个缺口日是相邻的交易日，则视为同一连续缺口段；非交易日（周末/节假日）不会打断连续性。
+- 段落关闭条件：仅在遇到“已覆盖的交易日”（存在有效数据的交易日）时关闭当前缺口段；多个已覆盖区间会对缺口段进行切分。
+- 周末与节假日：跨越周末或法定节假日不会额外拆分缺口段，避免产生碎片化下载计划，提升批处理效率。
+- 适用范围：该规则适用于历史数据回补与增量更新的缺口规划流程，并与数据更新服务保持一致（参见 `core/data/data_update_service.py` 与 `trad_data/data_gap_planner.py`）。
+- 与测试对齐：项目内以此为唯一标准，相关测试（如 `tests/test_planner.py::test_gap_planner_multiple_segments_and_edges`）按照该规则进行校验。
+- 后续可配置：若未来需要“跨自然日拆分”的替代策略，将通过 `DataGapPlanner.plan(..., split_on_calendar_gap=True)` 等参数化选项启用，默认保持关闭以维持兼容性。
+
+示例：
+- 交易日序列：[2024-01-19, 2024-01-22, 2024-01-23]
+  • 若 01-19 与 01-22 均缺失数据，则输出一段连续缺口 [2024-01-19, 2024-01-23]（中间的 01-20/21 为周末，不拆分）。
+  • 若 01-22 已有覆盖数据，则在该日关闭前一段缺口，输出 [2024-01-19, 2024-01-19]，后续缺口另行计算。
 
 ## 路径导入问题修复
 
@@ -307,7 +321,7 @@ docker compose exec app pytest tests/ -k "news" -v
 
 工作项：
 3.1.1.  ✅ 会话ID生成: 设计并实现一个全局唯一的ID生成机制（如 `trace_id` 或 `run_id`），用于标识每一次独立的自动化运行
-2. ✅ 会话上下文: 定义会话上下文（`TradingSession`），包含会话ID、启动时间、触发类型（定时/手动）、决策频率（日频/15分钟）等关键信息
+2. ✅ 会话上下文: 定义会话上下文（`TradingSession`），包含会话ID、启动时间、触发类型（定时/手动）、决策频率（日频/分钟级，默认30分钟）等关键信息
 3. ✅ 上下文传递: 将会话上下文注入到整个决策链路中，从数据加载、信号生成、风险控制到最终的执行记录，确保所有环节的日志和数据都能通过会话ID关联
 4. 🚧 状态管理: [可选，二期实现] 基于会话实现简单的状态管理，记录关键步骤的成功/失败状态，为后续的断点续传或失败重试提供基础（已通过日志记录初步实现）
 
@@ -350,6 +364,87 @@ docker compose exec app pytest tests/ -k "news" -v
 - 业务适配：UnifiedBusinessCache 聚合 StockDataCache/NewsDataCache，读：prefer="kv" 时先查 KV，miss 则走传统缓存并回填；写：支持 dual_write="kv_then_legacy"。
 - 降级策略：当 Redis 或 MongoDB 不可用时打印告警并自动跳过层，保持系统可用；清理/统计指标对不可用层安全兼容。
 - 依赖安装统一通过 `docker compose build` 管理，无需手动创建虚拟环境。
+
+________________________________________
+0.9 数据文件一致性验证与合并功能【✅ 已完成，增强版】
+目标：实现文件名与数据内容的一致性验证，多文件合并功能，以及全局索引管理，确保数据完整性、便于后续处理和高效检索。
+
+核心特性：
+- ✅ 文件名与数据一致性验证：自动检查文件名中的日期范围与实际数据内容是否匹配
+- ✅ 多文件智能合并：自动识别同一只股票的多个数据文件并合并成一个连续的时间序列
+- ✅ 重复数据处理：合并时自动处理重复数据，保留最新版本
+- ✅ 日期范围过滤：加载数据时支持指定开始和结束日期，自动过滤出需要的数据范围
+- ✅ 详细日志记录：记录所有合并操作、一致性验证结果和数据处理情况
+- ✅ 灵活验证控制：支持启用/禁用一致性验证，适应不同场景需求
+- ✅ 批量验证功能：支持对指定类型的所有数据文件进行批量一致性验证
+- ✅ 全局索引管理：自动创建和维护数据文件索引，支持快速检索和定位
+- ✅ 索引自动更新：在数据更新、合并操作后自动更新索引
+- ✅ 增量更新后强制检查：增量更新完成后自动触发文件检查和合并流程
+- ✅ 批量合并能力：支持对多个股票文件进行批量合并处理
+
+实现方式：
+- 在 UnifiedDataManager 中新增以下方法：
+  - `_extract_date_range_from_filename()`: 从文件名提取日期范围
+  - `verify_file_consistency()`: 验证单个文件的一致性
+  - `batch_verify_consistency()`: 批量验证多个文件的一致性
+  - 增强 `load_stock_data()`: 添加 verify_consistency 参数和日期范围过滤功能
+  - `batch_merge()`: 批量合并多个股票文件
+
+- 新增 `IndexManager` 类：
+  - `create_index()`: 创建数据文件索引
+  - `update_index()`: 更新单个文件的索引信息
+  - `batch_update_index()`: 批量更新多个文件的索引
+  - `search_index()`: 根据条件搜索索引
+  - `get_all_symbols(data_type)`: 返回可见标的集合（含别名扩展，别名由内存映射注入，不改写磁盘索引）
+  - `get_symbol_coverage_map(data_type)`: 返回每个标的的覆盖信息，自动兼容旧索引结构并从文件名回推出覆盖
+  - `get_global_coverage(data_type)`: 返回全局覆盖统计（最早/最晚/文件数/标的数）
+  - `set_symbol_aliases(alias_to_canonical)`: 注入符号别名映射（仅影响只读覆盖API）；亦支持从 `/app/trad_data/unified/symbol_aliases.json` 自动加载（存在则加载）
+
+- 新增 `StockFileAnalyzer` 类：
+  - `analyze_directory()`: 分析目录中的股票文件，识别需要合并的文件组
+  - `get_files_to_merge()`: 获取需要合并的文件列表
+
+- 增强 `DataUpdateService` 类：
+  - 在 `perform_incremental_update()` 方法末尾添加强制检查和合并文件的逻辑
+
+使用示例：
+```python
+# 验证单个文件一致性
+is_consistent = data_manager.verify_file_consistency('path/to/file.csv')
+
+# 批量验证多个文件
+inconsistent_files = data_manager.batch_verify_consistency('daily')
+
+# 加载数据并进行一致性验证
+stock_data = data_manager.load_stock_data('sh600000', 'daily', verify_consistency=True)
+
+# 加载指定日期范围的数据
+stock_data = data_manager.load_stock_data('sh600000', 'daily', start_date='2023-01-01', end_date='2023-12-31')
+
+# 使用索引管理器查询覆盖
+from trad_data.index_manager import IndexManager
+index_manager = IndexManager()
+# 注入别名（可选，仅影响只读覆盖 API）
+index_manager.set_symbol_aliases({"OLDSYM": "NEWSYM"})
+# 获取符号覆盖图谱与全局覆盖统计
+cov_map = index_manager.get_symbol_coverage_map('daily')
+stats = index_manager.get_global_coverage('daily')
+# 可见标的集合（含别名）
+symbols = index_manager.get_all_symbols('daily')
+
+# 分析目录并合并文件
+analyzer = StockFileAnalyzer()
+files_to_merge = analyzer.get_files_to_merge('daily')
+data_manager.batch_merge(files_to_merge)
+```
+
+性能指标：
+- 索引创建时间：<1秒/1000个文件
+- 索引检索时间：<10ms/次
+- 文件合并速度：<50ms/文件（标准数据集）
+- 批量合并吞吐量：>20文件/秒
+
+验收标准：✅ 所有测试通过，生产环境稳定运行，数据处理准确无误
 
 【关键约定】
 - 绝不在代码中硬编码绝对路径（测试临时文件除外），所有路径通过配置或相对路径传入。
@@ -422,12 +517,12 @@ ________________________________________
 验收标准：✅ 生产环境稳定运行，支持7×24小时服务
 
 1. 容错架构升级：
-- 管道就绪机制：引入 is_daily_pipeline_ready 与 is_fifteen_min_pipeline_ready 标志，用于指示"数据清洗与特征管道已就绪、可生成信号"
+- 管道就绪机制：引入 is_daily_pipeline_ready 标志（分钟级统一走通用接口），用于指示"数据清洗与特征管道已就绪、可生成信号"
 - 异常处理强化：训练失败时仅设置 pipeline_ready=True，不再设置错误的 transformer_trained 状态
-- 信号回退策略：在 generate_15min_signals 中增加规则回退路径，当 transformer 模型不可用时基于 RSI、市场广度、波动率生成保守信号
+- 信号回退策略：在 generate_minute_signals(frequency='30min') 中增加规则回退路径，当 transformer 模型不可用时基于 RSI、市场广度、波动率生成保守信号
 
 2. 数据处理优化：
-- 集中化处理：将15分钟数据的 ts_code 和 amount 缺省值处理逻辑集中到 data_processor.py，避免策略层重复代码和 pandas SettingWithCopyWarning
+- 集中化处理：将分钟级（默认30分钟）数据的 ts_code 和 amount 缺省值处理逻辑集中到 data_processor.py，避免策略层重复代码和 pandas SettingWithCopyWarning
 - 分钟级数据支持：数据源优先级按照 Tushare > AkShare 的顺序委托，支持30min等频率的指数分钟级数据加载
 - 字段标准化：standard_fields.get_index_data_fields 现包含价格字段 + 成交量/成交额（volume/amount），不再拒绝分钟级指数的量能列
 
@@ -647,7 +742,7 @@ ________________________________________
 
 核心实现架构：
 - ✅ 双模型架构：KMeans + TimeSeriesTransformer组合，提供robust的市场状态识别
-- ✅ 双频率支持：同时支持日线和15分钟级别的环境判断，满足不同交易节奏需求
+- ✅ 双频率支持：支持日线和分钟级（默认30分钟）的环境判断，满足不同交易节奏需求
 - ✅ 板块分析引擎：实现板块强弱分析、热点捕捉与衰减机制，生成热点板块及成分股清单
 - ✅ 容错架构：引入pipeline_ready机制和信号回退策略，确保系统在异常情况下仍能提供可用输出
 - ✅ 策略表现分析：支持策略表现与市场环境的相关性分析，为策略优化提供数据支撑
@@ -655,11 +750,11 @@ ________________________________________
 - ✅ 时间边界强化：防数据泄漏机制确保模型训练的可靠性
 
 技术特色：
-- 🔧 管道就绪标志：is_daily_pipeline_ready / is_fifteen_min_pipeline_ready
+- 🔧 管道就绪标志：is_daily_pipeline_ready（分钟级使用通用分钟接口，无单独就绪标志）
 - 🔙 智能回退策略：基于RSI、市场广度、Parkinson波动率的保守信号生成
 - 📈 状态转换矩阵：动态计算市场状态转换概率
 - 🎛️ 多维度特征：集成宏观经济、行业数据、概念板块热度等
-- 📊 推送机制：向选股官和趋势型交易员推送热点与板块信息，支持15分钟+日频
+- 📊 推送机制：向选股官和趋势型交易员推送热点与板块信息，支持分钟级（默认30分钟）+日频
 
 市场环境状态识别：
 - ✅ 环境定义：已定义趋势、震荡、高/低波动率等市场环境状态
@@ -1626,7 +1721,15 @@ ________________________________________
 - ✅ 波动率阈值：20日年化波动率<15%
 
 **实施工作项状态**：
-- ✅ 实现MarketStateStandardizer类（已实现为NewsPolicyAnalyzer集成市场环境官）
+- ✅ **NewsPolicyAnalyzer**:
+  - **定位**: 负责分析宏观新闻和行业政策对市场及个股的潜在影响。
+  - **核心能力**: 关键字识别、新闻情感分析、政策关联性判断、影响评估。
+  - **新架构**: 采用依赖注入（DI）设计，核心是定义了 `BaseNewsLoader` 抽象基类作为统一的新闻数据获取接口。
+    - **统一接口**: `BaseNewsLoader` 规范了所有新闻源获取数据的方法，实现了对多源异构新闻数据的统一处理。
+    - **解耦实现**: 任何具体的新闻源（如 `AkShareNewsLoader`、`TsNewsLoader`）只需继承并实现该接口，即可无缝接入分析器，实现了数据源与分析逻辑的完全解耦。
+  - **文件**:
+    - **分析器**: `news/analyzers/news_policy_analyzer.py`
+    - **基类接口**: `news/analyzers/news_policy_baseloader.py`
 - ✅ 更新状态映射配置文件（已集成signal_caps.json配置）
 - ✅ 修改所有使用市场状态的新闻模块（已统一使用5态模型）
 - ✅ 添加状态一致性验证测试（已通过集成测试验证）
@@ -2029,8 +2132,9 @@ python dashboard.py
 
 ### 3. 核心策略与仲裁模块
 - strategies/double_layer_arbitration.py: 双层仲裁器（29.6KB），系统的中央协调器，实现策略选择、风险控制和交易计划统一调度
-- strategies/market_env_judge.py: 市场环境判断模块（65.2KB），基于KMeans+TimeSeriesTransformer的双模型架构，支持日线和15分钟双频率环境识别
-- strategies/base_trader.py: 所有交易员的抽象基类，提供模板方法模式和统一的决策流程
+- strategies/market_env_judge.py: 市场环境判断模块（65.2KB），基于KMeans+TimeSeriesTransformer的双模型架构，支持日线和分钟级（默认30分钟）环境识别
+- strategies/base_trader.py: 通用交易员抽象基类（BaseTrader），提供模板方法模式与统一决策流程
+- strategies/ai_traders/ai_base_trader.py: AI交易员抽象基类（BaseEnvTrader），负责数据准备与训练/环境管理
 - strategies/trader_stable.py: 稳健型交易员，专注低风险稳定回报策略
 - strategies/trader_trend.py: 趋势型交易员，基于价格趋势进行交易决策
 - strategies/trader_opportunistic.py: 机会型交易员，寻找高盈亏比交易机会

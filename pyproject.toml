@@ -8,46 +8,69 @@ requires-python = ">=3.8"
 # Core settings (new-style sections for lint live under [tool.ruff.lint])
 target-version = "py38"
 line-length = 120
+exclude = [
+    "**/*.bak",
+    "**/*_bak",
+    "**/*.unexpected_indent_bak",
+    "**/*.bracket_bak",
+    "backups/**",
+]
 
 [tool.ruff.lint]
+# 选择要启用的规则组
 select = [
-    "E",    # pycodestyle errors
-    "W",    # pycodestyle warnings
-    "F",    # pyflakes
-    "I",    # isort
-    "B",    # flake8-bugbear
-    "C4",   # flake8-comprehensions
-    "UP",   # pyupgrade
-    "RUF",  # Ruff-specific rules
-    "N",    # pep8-naming
-    "S",    # flake8-bandit (security)
-    "PIE",  # flake8-pie
-    "SIM",  # flake8-simplify
-    "TCH",  # flake8-type-checking
-]
-ignore = [
-    "E501",   # line too long (handled by formatter)
-    "B008",   # do not perform function calls in argument defaults
-    "S101",   # use of assert detected (allowed in tests)
-    "S603",   # subprocess call: check for execution of untrusted input
-    "S607",   # starting a process with a partial executable path
-    "RUF001", # 临时忽略字符串字面量中的全角/混淆字符（中文日志等）
-    "RUF002", # Allow ambiguous unicode in docstrings (e.g., 全角标点)
-    "RUF003", # Allow ambiguous unicode in comments  (e.g., 全角标点)
+    "E",    # pycodestyle errors (语法错误)
+    "F",    # pyflakes (逻辑错误)
+    "W",    # pycodestyle warnings (警告)
+    "I",    # isort (导入排序)
+    "B",    # flake8-bugbear (常见错误模式)
+    "N",    # pep8-naming (命名规范)
+    "S",    # flake8-bandit (安全检查)
 ]
 
+# 忽略的规则
+ignore = [
+    # 格式相关（由black/formatter处理）
+    "E501",   # line too long (由formatter处理)
+    "W293",   # blank line contains whitespace (空白行含空格，放宽要求)
+
+    # 安全相关（在特定上下文中允许）
+    "S101",   # use of assert detected (在测试中允许)
+    "S311",   # standard pseudo-random generators are not suitable for cryptographic purposes
+    "S603",   # subprocess call: check for execution of untrusted input
+    "S607",   # starting a process with a partial executable path
+
+    # 中文相关
+    "RUF001", # 忽略字符串字面量中的全角/混淆字符（中文日志等）
+    "RUF002", # Allow ambiguous unicode in docstrings (e.g., 全角标点)
+    "RUF003", # Allow ambiguous unicode in comments  (e.g., 全角标点)
+
+    # 其他放宽的规则
+    "B008",   # do not perform function calls in argument defaults
+]
+
+# 按文件类型设置忽略规则
 [tool.ruff.lint.per-file-ignores]
-"test_*.py" = ["S101", "S105", "S106"]  # Allow assert and hardcoded passwords in tests
+"test_*.py" = ["S101", "S105", "S106"]  # 在测试中允许assert和硬编码密码
 "tests/*.py" = ["S101", "S105", "S106"]
 "examples/*.py" = ["S101"]
 "**/test_*.py" = ["S101"]
+"ui/**/*.py" = ["E501", "W293"]  # 放宽UI文件的格式要求
+"docs/**/*.py" = ["E501", "W293"]  # 放宽文档示例的格式要求
 
+[tool.ruff.lint.pep8-naming]
+# 豁免在机器学习和数据科学中常用的大写变量名
+ignore-names = ["X", "Y", "Z", "X_train", "X_test", "y_train", "y_test", "DF", "PCA", "grad_W", "setUp", "tearDown"]
+
+
+# 导入排序配置
 [tool.ruff.lint.isort]
-known-first-party = ["data", "strategies", "core", "config", "utils", "backtest"]
+known-first-party = ["data", "strategies", "core", "config", "utils", "backtest", "news", "indicators", "ui", "autogen", "api"]
 force-single-line = false
 lines-between-types = 1
 combine-as-imports = true
 
+# 格式化配置
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"

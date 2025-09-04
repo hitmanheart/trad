@@ -1,273 +1,166 @@
 """
-新闻政策专用审计追踪模块
+新闻处理审计追踪
 
-专门用于记录新闻政策相关的评估、权重调整、训练结果等审计信息。
-避免与系统通用审计日志混淆，提供清晰的职责边界。
+记录新闻从获取、分析、信号生成到最终交易决策的全过程，用于调试、回溯和合规。
 """
 
 import json
-import os
-import uuid
+import logging
 
 from datetime import datetime
-from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
-from loguru import logger
+# 配置日志
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 
-class NewsPolicyAuditTrail:
-    """
-    新闻政策专用审计追踪器
+class NewsAuditTrail:
+    """新闻审计追踪记录器"""
 
-    负责记录：
-    1. 政策影响评估过程
-    2. 新闻权重调整历史
-    3. 模型训练结果
-    4. A/B测试数据
-    5. 异常情况和错误处理
-    """
-
-    def __init__(self, log_dir: Optional[Path | str] = None):
-        """初始化审计追踪器"""
-        if log_dir is None:
-            # 使用新闻模块专用的审计目录
-            log_dir = os.path.join(os.getcwd(), "logs", "news_audit")
-
-        self.log_dir = Path(log_dir)
-        self.log_dir.mkdir(parents=True, exist_ok=True)
-
-        # 按日期分文件存储，便于管理和查询
-        today = datetime.now().strftime("%Y%m%d")
-        self.log_file = self.log_dir / f"news_policy_audit_{today}.jsonl"
-
-        logger.info(f"新闻政策审计追踪器初始化完成，日志将写入: {self.log_file}")
-
-    def _generate_trace_id(self) -> str:
-        """生成唯一的追踪ID"""
-        return str(uuid.uuid4())
-
-    def log_policy_evaluation(
-        self,
-        policy_id: str,
-        policy_content: str,
-        affected_stocks: list,
-        impact_scores: Dict[str, float],
-        trace_id: Optional[str] = None,
-    ) -> str:
+    def __init__(self, trace_id: str, db_connection: Optional[Any] = None):
         """
-        记录政策影响评估结果
+        初始化审计追踪实例。
 
         Args:
-            policy_id: 政策唯一标识
-            policy_content: 政策内容摘要
-            affected_stocks: 受影响的股票列表
-            impact_scores: 各股票的影响评分
-            trace_id: 追踪ID，用于关联相关事件
+            trace_id (str): 唯一的追踪ID，用于关联单次处理流程中的所有日志。
+            db_connection (Optional[Any]): 数据库连接实例，用于持久化存储。
+        """
+        if not trace_id:
+            raise ValueError("trace_id 不能为空")
+
+        self.trace_id = trace_id
+        self.db_connection = db_connection
+        self.logs: List[Dict[str, Any]] = []
+        self.start_time = datetime.now()
+
+    def log_event(
+        self,
+        stage: str,
+        status: str,
+        details: Dict[str, Any],
+        event_time: Optional[datetime] = None,
+    ):
+        """
+        记录一个审计事件。
+
+        Args:
+            stage (str): 处理阶段 (e.g., 'fetch', 'sentiment_analysis', 'signal_fusion')。
+            status (str): 事件状态 ('SUCCESS', 'FAILURE', 'INFO')。
+            details (Dict[str, Any]): 事件相关的详细信息。
+            event_time (Optional[datetime]): 事件发生时间，默认为当前时间。
+        """
+        if not all([stage, status, details is not None]):
+            logger.warning("审计事件的关键字段（stage, status, details）不能为空")
+            return
+
+        event = {
+            "trace_id": self.trace_id,
+            "stage": stage,
+            "status": status,
+            "timestamp": (event_time or datetime.now()).isoformat(),
+            "details": details,
+        }
+        self.logs.append(event)
+        logger.info(f"审计日志: trace_id={self.trace_id}, stage={stage}, status={status}")
+
+        # 如果提供了数据库连接，则异步写入
+        if self.db_connection:
+            self._write_to_db(event)
+
+    def _write_to_db(self, event: Dict[str, Any]):
+        """
+        将事件写入数据库（模拟）。
+
+        Args:
+            event (Dict[str, Any]): 要写入的事件。
+        """
+        try:
+            # 模拟数据库写入操作
+            # self.db_connection.get_collection('audit_trails').insert_one(event)
+            logger.debug(f"事件已成功写入数据库: trace_id={event['trace_id']}")
+        except Exception as e:
+            logger.error(f"数据库写入失败: {e}", exc_info=True)
+
+    def get_logs(self) -> List[Dict[str, Any]]:
+        """
+        获取当前追踪实例的所有日志。
 
         Returns:
-            str: 本次日志使用的追踪ID
+            List[Dict[str, Any]]: 日志列表。
         """
-        if trace_id is None:
-            trace_id = self._generate_trace_id()
+        return self.logs
 
-        log_entry = {
-            "trace_id": trace_id,
-            "timestamp": datetime.utcnow().isoformat(),
-            "event_type": "policy_evaluation",
-            "policy_id": policy_id,
-            "policy_content": policy_content[:200],  # 限制内容长度
-            "affected_stocks": affected_stocks,
-            "impact_scores": impact_scores,
-            "total_affected": len(affected_stocks),
-        }
-
-        self._write_log(log_entry)
-        return trace_id
-
-    def log_weight_adjustment(
-        self,
-        news_source: str,
-        old_weight: float,
-        new_weight: float,
-        adjustment_reason: str,
-        performance_delta: float,
-        trace_id: Optional[str] = None,
-    ) -> str:
+    def save_to_file(self, filepath: str):
         """
-        记录新闻权重调整
+        将审计日志保存到文件。
 
         Args:
-            news_source: 新闻来源
-            old_weight: 调整前权重
-            new_weight: 调整后权重
-            adjustment_reason: 调整原因
-            performance_delta: 性能变化
-            trace_id: 追踪ID
+            filepath (str): 保存文件的路径。
         """
-        if trace_id is None:
-            trace_id = self._generate_trace_id()
-
-        log_entry = {
-            "trace_id": trace_id,
-            "timestamp": datetime.utcnow().isoformat(),
-            "event_type": "weight_adjustment",
-            "news_source": news_source,
-            "old_weight": old_weight,
-            "new_weight": new_weight,
-            "weight_change": new_weight - old_weight,
-            "adjustment_reason": adjustment_reason,
-            "performance_delta": performance_delta,
-        }
-
-        self._write_log(log_entry)
-        return trace_id
-
-    def log_training_result(
-        self,
-        model_name: str,
-        training_type: str,
-        metrics: Dict[str, Any],
-        training_duration: float,
-        data_points: int,
-        trace_id: Optional[str] = None,
-    ) -> str:
-        """
-        记录模型训练结果
-
-        Args:
-            model_name: 模型名称
-            training_type: 训练类型（如：adaptive_weight, policy_impact）
-            metrics: 训练指标
-            training_duration: 训练耗时（秒）
-            data_points: 使用的数据点数量
-            trace_id: 追踪ID
-        """
-        if trace_id is None:
-            trace_id = self._generate_trace_id()
-
-        log_entry = {
-            "trace_id": trace_id,
-            "timestamp": datetime.utcnow().isoformat(),
-            "event_type": "training_result",
-            "model_name": model_name,
-            "training_type": training_type,
-            "metrics": metrics,
-            "training_duration": training_duration,
-            "data_points": data_points,
-        }
-
-        self._write_log(log_entry)
-        return trace_id
-
-    def log_ab_test_result(
-        self,
-        test_name: str,
-        variant_a: Dict[str, Any],
-        variant_b: Dict[str, Any],
-        winner: str,
-        confidence: float,
-        trace_id: Optional[str] = None,
-    ) -> str:
-        """
-        记录A/B测试结果
-
-        Args:
-            test_name: 测试名称
-            variant_a: A版本数据
-            variant_b: B版本数据
-            winner: 获胜版本（'A'或'B'）
-            confidence: 置信度
-            trace_id: 追踪ID
-        """
-        if trace_id is None:
-            trace_id = self._generate_trace_id()
-
-        log_entry = {
-            "trace_id": trace_id,
-            "timestamp": datetime.utcnow().isoformat(),
-            "event_type": "ab_test_result",
-            "test_name": test_name,
-            "variant_a": variant_a,
-            "variant_b": variant_b,
-            "winner": winner,
-            "confidence": confidence,
-        }
-
-        self._write_log(log_entry)
-        return trace_id
-
-    def log_weight_reset(
-        self,
-        reset_type: str,
-        old_weights: Dict[str, float],
-        new_weights: Dict[str, float],
-        trace_id: Optional[str] = None,
-    ) -> str:
-        """
-        记录权重重置
-
-        Args:
-            reset_type: 重置类型（config或average）
-            old_weights: 重置前的权重
-            new_weights: 重置后的权重
-            trace_id: 追踪ID
-        """
-        if trace_id is None:
-            trace_id = self._generate_trace_id()
-
-        log_entry = {
-            "trace_id": trace_id,
-            "timestamp": datetime.utcnow().isoformat(),
-            "event_type": "weight_reset",
-            "reset_type": reset_type,
-            "old_weights": old_weights,
-            "new_weights": new_weights,
-            "weight_changes": {
-                k: new_weights.get(k, 0) - old_weights.get(k, 0)
-                for k in set(old_weights.keys()) | set(new_weights.keys())
-            },
-        }
-
-        self._write_log(log_entry)
-        return trace_id
-
-    def log_error(
-        self, error_type: str, error_message: str, context: Dict[str, Any], trace_id: Optional[str] = None
-    ) -> str:
-        """
-        记录异常情况
-
-        Args:
-            error_type: 错误类型
-            error_message: 错误信息
-            context: 错误上下文
-            trace_id: 追踪ID
-        """
-        if trace_id is None:
-            trace_id = self._generate_trace_id()
-
-        log_entry = {
-            "trace_id": trace_id,
-            "timestamp": datetime.utcnow().isoformat(),
-            "event_type": "error",
-            "error_type": error_type,
-            "error_message": error_message,
-            "context": context,
-        }
-
-        self._write_log(log_entry)
-        return trace_id
-
-    def _write_log(self, log_entry: Dict[str, Any]) -> None:
-        """写入日志文件"""
         try:
-            with open(self.log_file, "a", encoding="utf-8") as f:
-                f.write(json.dumps(log_entry, ensure_ascii=False) + "\n")
-        except Exception as e:
-            logger.error(f"写入新闻政策审计日志失败: {e}")
-            logger.error(f"失败的日志条目: {log_entry}")
+            with open(filepath, "w", encoding="utf-8") as f:
+                json.dump(self.logs, f, ensure_ascii=False, indent=2)
+            logger.info(f"审计日志已保存到: {filepath}")
+        except IOError as e:
+            logger.error(f"无法写入审计日志文件 {filepath}: {e}", exc_info=True)
+
+    def __str__(self) -> str:
+        """
+        返回审计追踪的字符串表示。
+        """
+        duration = (datetime.now() - self.start_time).total_seconds()
+        return f"NewsAuditTrail(trace_id='{self.trace_id}', " f"log_count={len(self.logs)}, duration={duration:.2f}s)"
 
 
-# 创建单例实例
-news_audit_trail = NewsPolicyAuditTrail()
+# 示例用法
+def run_audit_trail_example():
+    """运行审计追踪示例"""
+    trace_id = f"trace_{datetime.now().strftime('%Y%m%d%H%M%S')}"
+    audit_trail = NewsAuditTrail(trace_id)
+
+    # 1. 抓取阶段
+    audit_trail.log_event(
+        "fetch_news",
+        "SUCCESS",
+        {"source": "Sina Finance", "count": 150, "duration_ms": 1200},
+    )
+
+    # 2. 情感分析阶段
+    analysis_details = {
+        "model": "bert-base-chinese",
+        "processed_count": 150,
+        "positive": 80,
+        "negative": 40,
+        "neutral": 30,
+        "errors": 0,
+    }
+    audit_trail.log_event("sentiment_analysis", "SUCCESS", analysis_details)
+
+    # 3. 信号融合阶段 - 失败示例
+    fusion_details = {
+        "error": "Market data provider timeout",
+        "fused_signals": 0,
+        "sources_attempted": ["sentiment", "technical", "market_regime"],
+    }
+    audit_trail.log_event("signal_fusion", "FAILURE", fusion_details)
+
+    # 4. 最终决策阶段
+    decision_details = {
+        "final_signal": "HOLD",
+        "reason": "Signal fusion failed, maintaining neutral position.",
+        "confidence": 0.5,
+    }
+    audit_trail.log_event("trading_decision", "INFO", decision_details)
+
+    # 打印和保存日志
+    print(audit_trail)
+    all_logs = audit_trail.get_logs()
+    print("\n--- 完整审计日志 ---")
+    print(json.dumps(all_logs, indent=2, ensure_ascii=False))
+
+    audit_trail.save_to_file(f"{trace_id}_audit_trail.json")
+
+
+if __name__ == "__main__":
+    run_audit_trail_example()

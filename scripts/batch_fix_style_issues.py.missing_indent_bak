@@ -1,0 +1,41 @@
+import os
+import subprocess
+
+
+def run_ruff_fix(file_path):
+"""
+调用 Ruff 工具修复指定文件的风格问题。
+"""
+    try:
+        subprocess.run(["ruff", "check", "--fix", file_path], check=True)
+print(f"修复完成: {file_path}")
+    except subprocess.CalledProcessError as e:
+print(f"修复失败: {file_path}, 错误: {e}")
+
+
+def fix_directory(directory):
+"""
+遍历目录并修复所有 Python 文件的风格问题。
+"""
+    for root, _, files in os.walk(directory):
+        for file in files:
+            if file.endswith(".py"):
+                file_path = os.path.join(root, file)
+run_ruff_fix(file_path)
+
+
+if __name__ == "__main__":
+import sys
+
+    if len(sys.argv) < 2:
+print("请提供需要修复的文件或目录路径。")
+sys.exit(1)
+
+    target_path = sys.argv[1]
+
+    if os.path.isfile(target_path):
+run_ruff_fix(target_path)
+    elif os.path.isdir(target_path):
+fix_directory(target_path)
+    else:
+print("提供的路径无效。")

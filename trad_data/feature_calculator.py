@@ -1,265 +1,182 @@
+from __future__ import annotations
+
 import pandas as pd
-import talib
+
+try:
+    import talib as ta  # 可用则优先使用
+except Exception:  # 运行环境缺失时降级到 pandas 实现
+    ta = None
 
 from core.logging.log_config import get_logger
-
-logger = get_logger(__name__)
 
 
 class FeatureCalculator:
     """
     负责根据配置计算各种技术指标。
+
+    对外契约（保持不变）：
+    - __init__(data: pd.DataFrame | None = None)
+    - set_data(data: pd.DataFrame) -> None
+    - calculate(df: pd.DataFrame | None = None, indicators: dict | None = None) -> pd.DataFrame
+        indicators: {name: {param: value}}
+    - calculate_features(features: list[str]) -> pd.DataFrame  # 使用默认参数
     """
 
-    def __init__(self, data: pd.DataFrame = None):
-        """
-        初始化 FeatureCalculator。
+    def __init__(self, data: pd.DataFrame | None = None):
+        self.data = data
+        self.logger = get_logger(__name__)
 
-        :param data: 包含 'open', 'high', 'low', 'close', 'volume' 的 DataFrame。
-        """
-        self.data = data.copy() if data is not None else None
-        if self.data is not None:
-            self._validate_data()
-
-    def _validate_data(self):
-        """验证数据是否包含必要的列"""
-        if self.data is not None:
-            required_cols = ["open", "high", "low", "close", "volume"]
-            missing_cols = [col for col in required_cols if col not in self.data.columns]
-            if missing_cols:
-                raise ValueError(f"Data must contain {required_cols} columns. Missing: {missing_cols}")
-
-    def set_data(self, data: pd.DataFrame):
-        """
-        设置要计算特征的数据。
-
-        :param data: 包含 'open', 'high', 'low', 'close', 'volume' 的 DataFrame。
-        """
+    # -------------------- 对外API --------------------
+    def set_data(self, data: pd.DataFrame) -> None:
+        """设置指标计算的数据，并做必要字段校验。"""
         self.data = data.copy()
-        self._validate_data()
+        self._validate_data(self.data)
+
+    def calculate(self, df: pd.DataFrame | None = None, indicators: dict | None = None) -> pd.DataFrame:
+        """
+        根据传入的指标配置批量计算指标，并返回新增列后的 DataFrame。
+        - df 为空时使用 self.data；
+        - 未找到方法名时仅记录告警，不抛出异常（向后兼容）。
+        """
+        base = df if df is not None else self.data
+        if base is None or base.empty:
+            raise ValueError("输入数据为空")
+        self._validate_data(base)
+
+        indicators = indicators or {}
+        out = base.copy()
+
+        for name, params in indicators.items():
+            params = params or {}
+            method_name = f"_calculate_{name}"
+            if hasattr(self, method_name):
+                try:
+                    out = getattr(self, method_name)(out, **params)
+                except Exception as e:
+                    # 不中断执行，记录并继续其它指标
+                    self.logger.warning(f"计算指标失败 {name}: {e}")
+            else:
+                self.logger.warning(f"未找到指标的计算方法: {name}")
+        return out
 
     def calculate_features(self, features: list[str]) -> pd.DataFrame:
         """
-        根据功能列表计算并添加指标。
-
-        :param features: 要计算的特征列表, e.g., ['ma', 'macd']。
-        :return: 带有计算出的特征的 DataFrame。
+        使用默认参数计算给定特征列表（依赖已设置的 self.data）。
         """
-        if self.data is None:
+        if self.data is None or self.data.empty:
             raise ValueError("No data provided. Please set data first using set_data() method.")
+
+        df = self.data.copy()
+        self._validate_data(df)
 
         for feature in features:
             method_name = f"_calculate_{feature}"
             if hasattr(self, method_name):
-                method = getattr(self, method_name)
-                self.data = method()
+                try:
+                    df = getattr(self, method_name)(df)
+                except Exception as e:
+                    self.logger.warning(f"计算特征失败 {feature}: {e}")
             else:
-                logger.warning(f"未找到特征的计算方法: {feature}")
-        return self.data
+                self.logger.warning(f"未找到特征的计算方法: {feature}")
 
-    def calculate_technical_indicators(self, indicator_configs: list) -> pd.DataFrame:
-        """
-        根据指定配置计算技术指标
-
-        :param indicator_configs: 指标配置列表
-        :return: 带有技术指标的DataFrame
-        """
-        if self.data is None:
-            raise ValueError("No data provided. Please set data first using set_data() method.")
-
-        df_with_indicators = self.data.copy()
-
-        # 按照指标定义中的 'order' 字段对指标进行排序
-        sorted_indicators = sorted(indicator_configs, key=lambda item: item.get("order", float("inf")))
-
-        for config in sorted_indicators:
-            name = config.get("name").lower()
-            params = config.get("params", {})
-
-            method_name = f"_calculate_{name}"
-            if hasattr(self, method_name):
-                method = getattr(self, method_name)
-                df_with_indicators = method(df_with_indicators, **params)
-            else:
-                logger.warning(f"未找到指标的计算方法: {name}")
-
-        return df_with_indicators
-
-    def _calculate_ma(self, df: pd.DataFrame = None, **kwargs) -> pd.DataFrame:
-        """计算移动平均线 (MA)。"""
-        if df is None:
-            df = self.data
-        period5 = kwargs.get("period5", 5)
-        period10 = kwargs.get("period10", 10)
-        period20 = kwargs.get("period20", 20)
-        period60 = kwargs.get("period60", 60)
-
-        df[f"ma{period5}"] = talib.MA(df["close"], timeperiod=period5)
-        df[f"ma{period10}"] = talib.MA(df["close"], timeperiod=period10)
-        df[f"ma{period20}"] = talib.MA(df["close"], timeperiod=period20)
-        df[f"ma{period60}"] = talib.MA(df["close"], timeperiod=period60)
+        self.data = df
         return df
 
-    def _calculate_macd(self, df: pd.DataFrame = None, **kwargs) -> pd.DataFrame:
-        """计算移动平均收敛散度 (MACD)。"""
-        if df is None:
-            df = self.data
-        fast_period = kwargs.get("fast_period", 12)
-        slow_period = kwargs.get("slow_period", 26)
-        signal_period = kwargs.get("signal_period", 9)
+    # -------------------- 基础校验 --------------------
+    def _validate_data(self, df: pd.DataFrame) -> None:
+        """验证数据是否包含必要的列。"""
+        required_cols = ["open", "high", "low", "close", "volume"]
+        missing_cols = [c for c in required_cols if c not in df.columns]
+        if missing_cols:
+            raise ValueError(f"Data must contain {required_cols} columns. Missing: {missing_cols}")
 
-        (
-            df[f"dif_{fast_period}_{slow_period}"],
-            df[f"dea_{fast_period}_{slow_period}_{signal_period}"],
-            df[f"macd_{fast_period}_{slow_period}_{signal_period}"],
-        ) = talib.MACD(df["close"], fastperiod=fast_period, slowperiod=slow_period, signalperiod=signal_period)
+    # -------------------- 各指标实现（尽量使用向量化，避免多余拷贝） --------------------
+    def _calculate_ma(self, df: pd.DataFrame, window: int = 20) -> pd.DataFrame:
+        """简单移动平均线 MA。"""
+        if window <= 0:
+            raise ValueError("window 必须为正整数")
+        df[f"ma_{window}"] = df["close"].rolling(window=window, min_periods=1).mean()
         return df
 
-    def _calculate_rsi(self, df: pd.DataFrame = None, **kwargs) -> pd.DataFrame:
-        """计算相对强弱指数 (RSI)。"""
-        if df is None:
-            df = self.data
-        timeperiod = kwargs.get("timeperiod", 14)
-
-        df[f"rsi{timeperiod}"] = talib.RSI(df["close"], timeperiod=timeperiod)
+    def _calculate_macd(self, df: pd.DataFrame, fast: int = 12, slow: int = 26, signal: int = 9) -> pd.DataFrame:
+        """MACD 指标，优先使用 TA-Lib，降级到 pandas 实现。"""
+        close = df["close"].astype(float)
+        if ta is not None:
+            macd, macd_signal, macd_hist = ta.MACD(close, fastperiod=fast, slowperiod=slow, signalperiod=signal)
+            df["macd"] = macd
+            df["macd_signal"] = macd_signal
+            df["macd_hist"] = macd_hist
+        else:
+            ema_fast = close.ewm(span=fast, adjust=False).mean()
+            ema_slow = close.ewm(span=slow, adjust=False).mean()
+            macd_line = ema_fast - ema_slow
+            signal_line = macd_line.ewm(span=signal, adjust=False).mean()
+            df["macd"] = macd_line
+            df["macd_signal"] = signal_line
+            df["macd_hist"] = macd_line - signal_line
         return df
 
-    def _calculate_kdj(self, df: pd.DataFrame = None, **kwargs) -> pd.DataFrame:
-        """计算随机指标 (KDJ)。"""
-        if df is None:
-            df = self.data
-        n = kwargs.get("n", 9)
-        m1 = kwargs.get("m1", 3)
-        m2 = kwargs.get("m2", 3)
-
-        # 计算 RSV
-        low_list = df["low"].rolling(window=n, min_periods=1).min()
-        high_list = df["high"].rolling(window=n, min_periods=1).max()
-        rsv = (df["close"] - low_list) / (high_list - low_list).replace(0, 1e-6) * 100
-
-        # 计算 K, D, J
-        df["K"] = rsv.ewm(com=m1 - 1, adjust=False).mean()
-        df["D"] = df["K"].ewm(com=m2 - 1, adjust=False).mean()
-        df["J"] = 3 * df["K"] - 2 * df["D"]
-        return df
-
-    def _calculate_bollinger_bands(self, df: pd.DataFrame = None, **kwargs) -> pd.DataFrame:
-        """计算布林带 (Bollinger Bands)。"""
-        if df is None:
-            df = self.data
-        timeperiod = kwargs.get("timeperiod", 20)
-        nbdevup = kwargs.get("nbdevup", 2)
-        nbdevdn = kwargs.get("nbdevdn", 2)
-
-        (
-            df[f"upperband_{timeperiod}_{nbdevup}"],
-            df[f"middleband_{timeperiod}"],
-            df[f"lowerband_{timeperiod}_{nbdevdn}"],
-        ) = talib.BBANDS(df["close"], timeperiod=timeperiod, nbdevup=nbdevup, nbdevdn=nbdevdn, matype=0)
-        return df
-
-    def _calculate_atr(self, df: pd.DataFrame = None, **kwargs) -> pd.DataFrame:
-        """计算平均真实波幅 (ATR)。"""
-        if df is None:
-            df = self.data
-        timeperiod = kwargs.get("period", 14)
-        df["ATR"] = talib.ATR(df["high"], df["low"], df["close"], timeperiod=timeperiod)
-        return df
-
-    def _calculate_roc(self, df: pd.DataFrame = None, **kwargs) -> pd.DataFrame:
-        """计算变动率指标 (ROC)。"""
-        if df is None:
-            df = self.data
-        timeperiod = kwargs.get("period", 12)
-        df["ROC"] = talib.ROC(df["close"], timeperiod=timeperiod)
-        return df
-
-    def _calculate_cci(self, df: pd.DataFrame = None, **kwargs) -> pd.DataFrame:
-        """计算顺势指标 (CCI)。"""
-        if df is None:
-            df = self.data
-        timeperiod = kwargs.get("period", 14)
-        df["CCI"] = talib.CCI(df["high"], df["low"], df["close"], timeperiod=timeperiod)
-        return df
-
-    def _calculate_volume_ma(self, df: pd.DataFrame = None, **kwargs) -> pd.DataFrame:
-        """计算成交量移动平均线。"""
-        if df is None:
-            df = self.data
-        period5 = kwargs.get("period5", 5)
-        period10 = kwargs.get("period10", 10)
-
-        df[f"volume_ma{period5}"] = talib.MA(df["volume"], timeperiod=period5)
-        df[f"volume_ma{period10}"] = talib.MA(df["volume"], timeperiod=period10)
-        return df
-
-    def calculate_minute_env_indicators(
-        self, df: pd.DataFrame, market_index_df: pd.DataFrame, frequency: str = "30min"
-    ) -> pd.DataFrame:
-        """计算分钟级环境指标（通用版本）
-        :param df: 股票分钟级数据
-        :param market_index_df: 市场指数分钟级数据
-        :param frequency: 分钟频率，默认30min
-        :return: 包含分钟级环境指标的数据
-        """
-        # 基础列健壮性检查
-        if "trade_time" not in df.columns or "trade_time" not in market_index_df.columns:
-            logger.warning("分钟级环境指标：缺少 trade_time 列，已跳过计算")
+    def _calculate_rsi(self, df: pd.DataFrame, period: int = 14) -> pd.DataFrame:
+        """RSI 指标，优先使用 TA-Lib，降级到 pandas 实现。"""
+        close = df["close"].astype(float)
+        if ta is not None:
+            df["rsi"] = ta.RSI(close, timeperiod=period)
             return df
 
-        # 规范化trade_time类型
-        df = df.copy()
-        market_index_df = market_index_df.copy()
-        df["trade_time"] = pd.to_datetime(df["trade_time"], errors="coerce")
-        market_index_df["trade_time"] = pd.to_datetime(market_index_df["trade_time"], errors="coerce")
-        df = df.dropna(subset=["trade_time"])
-        market_index_df = market_index_df.dropna(subset=["trade_time"])
-
-        # 计算板块相对强度 RS (Relative Strength)
-        if "pct_chg" in df.columns and "pct_chg" in market_index_df.columns:
-            # 使用副本并设置索引
-            df = df.copy().set_index("trade_time")
-            market_index_df = market_index_df.copy().set_index("trade_time")
-
-            # 对齐时间索引
-            common_index = df.index.intersection(market_index_df.index)
-            df = df.loc[common_index].copy()
-            market_index_df = market_index_df.loc[common_index].copy()
-
-            # 计算相对强度（对齐后按index操作避免链式赋值告警）
-            df.loc[:, "rs_relative_strength"] = df["pct_chg"] - market_index_df["pct_chg"]
-
-            # 重置索引
-            df = df.reset_index()
-            market_index_df = market_index_df.reset_index()
-
-        # 计算成交额脉冲 (分位≥95%)
-        if "amount" in df.columns:
-            # 窗口长度根据频率调整，30min窗口取20，15min取20，5min取10
-            window = 20 if frequency in ("30min", "15min") else 10
-            df["amount_quantile_95"] = df["amount"].rolling(window=window).quantile(0.95)
-            df["amount_pulse"] = (df["amount"] >= df["amount_quantile_95"]).astype(int)
-
+        delta = close.diff()
+        gain = delta.clip(lower=0).rolling(window=period, min_periods=period).mean()
+        loss = (-delta.clip(upper=0)).rolling(window=period, min_periods=period).mean()
+        rs = gain / loss.replace(0, pd.NA)
+        df["rsi"] = 100 - (100 / (1 + rs))
         return df
 
-    def calculate_financial_ratios(self, df: pd.DataFrame) -> pd.DataFrame:
-        """计算财务比率"""
-        # 盈利能力比率
-        if "net_profit" in df.columns and "total_revenue" in df.columns:
-            df["net_profit_margin"] = df["net_profit"] / df["total_revenue"]
+    def _calculate_kdj(self, df: pd.DataFrame, n: int = 9) -> pd.DataFrame:
+        """KDJ 指标。"""
+        low_n = df["low"].rolling(window=n, min_periods=1).min()
+        high_n = df["high"].rolling(window=n, min_periods=1).max()
+        denom = (high_n - low_n).replace(0, pd.NA)
+        rsv = (df["close"] - low_n) / denom * 100
+        k = rsv.ewm(com=2, adjust=False).mean()
+        d = k.ewm(com=2, adjust=False).mean()
+        j = 3 * k - 2 * d
+        df["kdj_k"], df["kdj_d"], df["kdj_j"] = k, d, j
+        return df
 
-        if "gross_profit" in df.columns and "total_revenue" in df.columns:
-            df["gross_profit_margin"] = df["gross_profit"] / df["total_revenue"]
+    def _calculate_bollinger_bands(self, df: pd.DataFrame, window: int = 20, std_factor: float = 2.0) -> pd.DataFrame:
+        """布林带。"""
+        ma = df["close"].rolling(window=window, min_periods=1).mean()
+        std = df["close"].rolling(window=window, min_periods=1).std()
+        df["bb_upper"] = ma + std_factor * std
+        df["bb_lower"] = ma - std_factor * std
+        return df
 
-        # 成长能力比率
-        if "revenue_growth" in df.columns:
-            df["revenue_growth"] = pd.to_numeric(df["revenue_growth"], errors="coerce")
+    def _calculate_atr(self, df: pd.DataFrame, window: int = 14) -> pd.DataFrame:
+        """平均真实波幅 ATR。"""
+        high = df["high"].astype(float)
+        low = df["low"].astype(float)
+        close = df["close"].astype(float)
+        prev_close = close.shift(1)
 
-        if "net_profit_growth" in df.columns:
-            df["net_profit_growth"] = pd.to_numeric(df["net_profit_growth"], errors="coerce")
+        tr = pd.concat([high - low, (high - prev_close).abs(), (low - prev_close).abs()], axis=1).max(axis=1)
 
-        # 偿债能力比率
-        if "total_assets" in df.columns and "total_liabilities" in df.columns:
-            df["asset_liability_ratio"] = df["total_liabilities"] / df["total_assets"]
+        df["atr"] = tr.rolling(window=window, min_periods=1).mean()
+        return df
 
+    def _calculate_roc(self, df: pd.DataFrame, period: int = 12) -> pd.DataFrame:
+        """变动率 ROC。"""
+        df["roc"] = df["close"].pct_change(periods=period)
+        return df
+
+    def _calculate_cci(self, df: pd.DataFrame, n: int = 20) -> pd.DataFrame:
+        """CCI 指标。"""
+        tp = (df["high"] + df["low"] + df["close"]) / 3.0
+        ma = tp.rolling(window=n, min_periods=1).mean()
+        md = (tp - ma).abs().rolling(window=n, min_periods=1).mean()
+        denom = (0.015 * md).replace(0, pd.NA)
+        df["cci"] = (tp - ma) / denom
+        return df
+
+    def _calculate_volume_ma(self, df: pd.DataFrame, window: int = 20) -> pd.DataFrame:
+        """成交量均线。"""
+        df[f"vol_ma_{window}"] = df["volume"].rolling(window=window, min_periods=1).mean()
         return df

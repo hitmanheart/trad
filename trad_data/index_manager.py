@@ -1,0 +1,316 @@
+import contextlib
+import json
+import logging
+import threading
+
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+# Configure logging
+logger = logging.getLogger(__name__)
+
+
+class IndexManager:
+    """Manages the stock data index."""
+
+    def __init__(
+        self,
+        index_file_path: str = "/app/trad_data/unified/index.json",
+        alias_file_path: str = "/app/trad_data/unified/symbol_aliases.json",
+    ):
+        """Initializes the IndexManager."""
+        self.index_file_path = Path(index_file_path)
+        self.alias_file_path = Path(alias_file_path)
+        self.index_cache: Dict[str, Dict] = {}
+        self.last_update_time: Optional[datetime] = None
+        self.update_lock = threading.RLock()
+        self.cache_ttl_seconds = 3600  # 1 hour
+        self.index_version = "1.0"
+        self._alias_to_canonical: Dict[str, str] = {}
+        self._load_symbol_aliases_safe()
+        self.load_index()
+
+    def _load_symbol_aliases_safe(self):
+        """Loads symbol aliases from a JSON file, ignoring errors."""
+        try:
+            if self.alias_file_path.exists():
+                with self.alias_file_path.open("r", encoding="utf-8") as f:
+                    self._alias_to_canonical = json.load(f)
+                logger.info(f"Loaded {len(self._alias_to_canonical)} symbol aliases from {self.alias_file_path}")
+        except Exception as e:
+            logger.warning(f"Could not load symbol aliases from {self.alias_file_path}: {e}")
+
+    def load_index(self):
+        """Loads the index from the file into the memory cache."""
+        with self.update_lock:
+            try:
+                if self.index_file_path.exists():
+                    with self.index_file_path.open("r", encoding="utf-8") as f:
+                        data = json.load(f)
+                        self.index_cache = data.get("index", {})
+                        self.last_update_time = datetime.now()
+                        logger.info(f"Successfully loaded index with {len(self.index_cache)} entries.")
+                else:
+                    logger.warning(f"Index file not found at {self.index_file_path}. Starting with an empty index.")
+                    self.index_cache = {}
+            except (OSError, json.JSONDecodeError) as e:
+                logger.error(f"Failed to load index file: {e}", exc_info=True)
+                self.index_cache = {}
+
+    def save_index(self):
+        """Saves the current index cache to the file."""
+        with self.update_lock:
+            try:
+                self.index_file_path.parent.mkdir(parents=True, exist_ok=True)
+                with self.index_file_path.open("w", encoding="utf-8") as f:
+                    payload = {
+                        "version": self.index_version,
+                        "last_updated": datetime.now().isoformat(),
+                        "index": self.index_cache,
+                    }
+                    json.dump(payload, f, indent=4)
+                logger.info(f"Successfully saved index with {len(self.index_cache)} entries.")
+            except OSError as e:
+                logger.error(f"Failed to save index file: {e}", exc_info=True)
+
+    def _check_cache_expiry(self) -> bool:
+        """Checks if the cache is expired and reloads if necessary."""
+        if self.last_update_time is None:
+            return True  # Was never loaded
+        is_expired = (datetime.now() - self.last_update_time).total_seconds() > self.cache_ttl_seconds
+        if is_expired:
+            logger.info("Index cache expired. Reloading...")
+            self.load_index()
+        return is_expired
+
+    @staticmethod
+    def _parse_date_range_from_filename(filename: str) -> Optional[Tuple[str, str]]:
+        """Tries to parse a date range (YYYY-MM-DD_YYYY-MM-DD) from a filename."""
+        with contextlib.suppress(Exception):
+            parts = Path(filename).stem.split("_")
+            # Look for date-like parts
+            date_parts = [p for p in parts if len(p) == 10 and p[4] == "-" and p[7] == "-"]
+            if len(date_parts) >= 2:
+                return date_parts[0], date_parts[1]
+        return None
+
+    @staticmethod
+    def _merge_segments(segs: List[Tuple[str, str]]) -> List[Dict[str, str]]:
+        """Merges overlapping or adjacent date segments."""
+        if not segs:
+            return []
+
+        try:
+            parsed = sorted(
+                [(datetime.strptime(s, "%Y-%m-%d"), datetime.strptime(e, "%Y-%m-%d")) for s, e in segs if s and e],
+                key=lambda x: x[0],
+            )
+        except (ValueError, TypeError):
+            return []  # Return empty if dates are malformed
+
+        if not parsed:
+            return []
+
+        merged: List[Tuple[datetime, datetime]] = []
+        for s, e in parsed:
+            if not merged or s > merged[-1][1] + timedelta(days=1):
+                merged.append((s, e))
+            else:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+
+        return [{"start": m[0].strftime("%Y-%m-%d"), "end": m[1].strftime("%Y-%m-%d")} for m in merged]
+
+    def _recompute_coverage(self, files: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Recomputes the coverage field from a list of file entries."""
+        segments: List[Tuple[str, str]] = []
+        earliest, latest = None, None
+
+        for f in files:
+            dr = f.get("date_range")
+            if dr and dr.get("start") and dr.get("end"):
+                s, e = dr["start"], dr["end"]
+                segments.append((s, e))
+                if earliest is None or s < earliest:
+                    earliest = s
+                if latest is None or e > latest:
+                    latest = e
+
+        merged_segments = self._merge_segments(segments)
+        return {
+            "earliest": earliest,
+            "latest": latest,
+            "segments": merged_segments,
+            "file_count": len(files),
+        }
+
+    def _ensure_aggregated_structure(self, key: str, symbol: str, data_type: str) -> Dict[str, Any]:
+        """Ensures the entry for a key is in the new aggregated format."""
+        entry = self.index_cache.get(key, {})
+        if "files" not in entry:
+            # Old structure, upgrade it
+            file_like = {
+                k: entry[k]
+                for k in ("filename", "path", "full_path", "size", "last_modified", "date_range")
+                if k in entry
+            }
+            if not file_like.get("date_range") and file_like.get("filename"):
+                dr = self._parse_date_range_from_filename(file_like["filename"])
+                if dr:
+                    file_like["date_range"] = {"start": dr[0], "end": dr[1]}
+
+            files = [file_like] if file_like else []
+            upgraded = {
+                "symbol": entry.get("symbol", symbol),
+                "data_type": entry.get("data_type", data_type),
+                "files": files,
+            }
+            upgraded["coverage"] = self._recompute_coverage(files)
+
+            # Add back-compat flat fields from the latest file
+            if files:
+                latest_file = max(files, key=lambda f: f.get("last_modified", ""))
+                upgraded.update(
+                    {
+                        k: latest_file.get(k)
+                        for k in ("filename", "path", "full_path", "size", "last_modified", "date_range")
+                    }
+                )
+
+            self.index_cache[key] = upgraded
+            return upgraded
+        return entry
+
+    def _merge_file_into_entry(self, entry: Dict[str, Any], file_info: Dict[str, Any]):
+        """Merges a single file's info into an aggregated entry."""
+        files = entry.get("files", [])
+        filename = file_info.get("filename")
+
+        try:
+            existing_idx = next(i for i, f in enumerate(files) if f.get("filename") == filename)
+            files[existing_idx] = file_info
+        except StopIteration:
+            files.append(file_info)
+
+        entry["files"] = files
+        entry["coverage"] = self._recompute_coverage(files)
+
+        # Update flat fields to represent the most recently modified file
+        if files:
+            latest_file = max(files, key=lambda f: f.get("last_modified", ""))
+            entry.update(
+                {
+                    k: latest_file.get(k)
+                    for k in ("filename", "path", "full_path", "size", "last_modified", "date_range")
+                }
+            )
+
+    def batch_update_index(self, data_type: str = "daily"):
+        """Batch updates the index by scanning the data directory."""
+        from trad_data.data_manager import UnifiedDataManager  # Local import to avoid circular dependency
+
+        with self.update_lock:
+            data_path = UnifiedDataManager.get_data_path(data_type)
+            if not data_path.exists():
+                logger.warning(f"Data directory does not exist: {data_path}")
+                return
+
+            csv_files = list(data_path.rglob("*.csv"))
+            logger.info(f"Found {len(csv_files)} CSV files in {data_path} for update.")
+
+            aggregations: Dict[str, Dict[str, Any]] = {}
+            processed_count = 0
+
+            for file in csv_files:
+                try:
+                    symbol = UnifiedDataManager.get_symbol_from_path(file)
+                    if not symbol:
+                        continue
+
+                    key = f"{symbol}_{data_type}"
+                    filename = file.name
+
+                    file_info = {
+                        "filename": filename,
+                        "path": str(file.relative_to(Path("/app/trad_data"))),
+                        "full_path": str(file),
+                        "size": file.stat().st_size,
+                        "last_modified": datetime.fromtimestamp(file.stat().st_mtime).isoformat(),
+                        "data_type": data_type,
+                    }
+
+                    dr = self._parse_date_range_from_filename(filename)
+                    if dr:
+                        file_info["date_range"] = {"start": dr[0], "end": dr[1]}
+
+                    if key not in aggregations:
+                        aggregations[key] = self._ensure_aggregated_structure(key, symbol, data_type)
+
+                    self._merge_file_into_entry(aggregations[key], file_info)
+                    processed_count += 1
+                except Exception as e:
+                    logger.error(f"Error processing file {file}: {e}", exc_info=True)
+
+            # Write back to the main index cache
+            for key, agg_entry in aggregations.items():
+                self.index_cache[key] = agg_entry
+
+            self.save_index()
+            logger.info(
+                f"Batch update complete. Processed {processed_count} files into {len(aggregations)} index entries."
+            )
+
+    def get_symbol_coverage_map(self, data_type: str = "daily") -> Dict[str, Dict[str, Any]]:
+        """Returns a map of symbol to its data coverage information."""
+        self._check_cache_expiry()
+        coverage_map: Dict[str, Dict[str, Any]] = {}
+
+        for key, info in self.index_cache.items():
+            if not key.endswith(f"_{data_type}"):
+                continue
+
+            symbol = info.get("symbol")
+            if not symbol:
+                continue
+
+            # Ensure structure is aggregated and get coverage
+            agg_entry = self._ensure_aggregated_structure(key, symbol, data_type)
+            if "coverage" in agg_entry:
+                coverage_map[symbol] = agg_entry["coverage"]
+
+        # Expand with aliases
+        if self._alias_to_canonical and coverage_map:
+            for alias, canonical in self._alias_to_canonical.items():
+                if canonical in coverage_map and alias not in coverage_map:
+                    coverage_map[alias] = coverage_map[canonical]
+
+        return coverage_map
+
+    def get_global_coverage(self, data_type: str = "daily") -> Dict[str, Any]:
+        """Returns global coverage statistics for a given data type."""
+        cov_map = self.get_symbol_coverage_map(data_type)
+        if not cov_map:
+            return {"symbols": 0, "total_files": 0, "earliest": None, "latest": None}
+
+        total_files = 0
+        earliest, latest = None, None
+
+        for cov in cov_map.values():
+            total_files += cov.get("file_count", 0)
+            if cov.get("earliest"):
+                if earliest is None or cov["earliest"] < earliest:
+                    earliest = cov["earliest"]
+            if cov.get("latest"):
+                if latest is None or cov["latest"] > latest:
+                    latest = cov["latest"]
+
+        return {
+            "symbols": len(cov_map),
+            "total_files": total_files,
+            "earliest": earliest,
+            "latest": latest,
+        }
+
+
+# Global Index Manager Instance
+global_index_manager = IndexManager()

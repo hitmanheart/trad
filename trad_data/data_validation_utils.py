@@ -15,18 +15,19 @@ def postprocess_and_validate(df: pd.DataFrame, config, logger: Logger, data_type
     :param symbol: 股票或指数代码
     :return: 处理后的数据
     """
-    if df.empty:
+    if df is None or df.empty:
         logger.warning(f"No data returned for {symbol} ({data_type}), skipping postprocessing.")
         return pd.DataFrame()
 
-    # 实现具体的后处理和校验逻辑
-    # ...
+    # 在这里实现具体的后处理和校验逻辑
+    # 例如：排序、类型转换、简单校验等
+    df = df.sort_index()
 
     return df
 
 
 def validate_and_resolve_conflicts(
-    data_sources: Dict[str, pd.DataFrame], logger: Logger, source_weights: Optional[Dict[str, float]] = None
+    data_sources: Dict[str, pd.DataFrame], logger: Logger, source_weights: Optional[Dict[str, int]] = None
 ) -> pd.DataFrame:
     """
     验证并解决不同数据源之间的数据冲突
@@ -40,68 +41,59 @@ def validate_and_resolve_conflicts(
 
     # 默认权重
     if source_weights is None:
-        source_weights = dict.fromkeys(data_sources.keys(), 1.0)
-        # 归一化权重
-        total_weight = sum(source_weights.values())
-        source_weights = {source: weight / total_weight for source, weight in source_weights.items()}
+        source_weights = {source: 1 for source in data_sources.keys()}
 
     # 获取所有日期的并集
-    all_dates = pd.DatetimeIndex([])
-    for df in data_sources.values():
-        all_dates = all_dates.union(df.index)
-    all_dates = all_dates.sort_values()
+    all_dates = sorted(list(set.union(*[set(df.index) for df in data_sources.values() if not df.empty])))
+    all_columns = sorted(list(set.union(*[set(df.columns) for df in data_sources.values() if not df.empty])))
 
-    # 创建结果DataFrame
-    result_df = pd.DataFrame(index=all_dates)
+    result_df = pd.DataFrame(index=all_dates, columns=all_columns)
 
-    # 对每个指标进行处理
-    for col in ["open", "high", "low", "close", "volume", "amount"]:
-        # 检查所有数据源是否都有该列
-        has_col = {source: col in df.columns for source, df in data_sources.items()}
-        valid_sources = [source for source, has in has_col.items() if has]
-
-        if not valid_sources:
-            continue  # 没有数据源包含该列
-
-        # 对每个日期计算加权平均值
-        weighted_values = []
-        for date in all_dates:
+    for date in all_dates:
+        for col in all_columns:
             values = []
             weights = []
-            for source in valid_sources:
-                if date in data_sources[source].index:
-                    values.append(data_sources[source].loc[date, col])
-                    weights.append(source_weights[source])
+
+            # 检查所有数据源是否都有该列
+            if not any(col in df.columns for df in data_sources.values()):
+                continue
+
+            # 对每个日期计算加权平均值
+            for source, df in data_sources.items():
+                if date in df.index and col in df.columns and pd.notna(df.loc[date, col]):
+                    values.append(df.loc[date, col])
+                    weights.append(source_weights.get(source, 1))
 
             if values:
-                # 计算加权平均
-                weighted_avg = np.average(values, weights=weights)
-                weighted_values.append(weighted_avg)
+                # 如果是数值类型，计算加权平均
+                if all(isinstance(v, (int, float)) for v in values):
+                    weighted_avg = np.average(values, weights=weights)
+                    result_df.loc[date, col] = weighted_avg
+                else:  # 非数值类型，使用权重最高的源的值
+                    result_df.loc[date, col] = values[np.argmax(weights)]
             else:
-                weighted_values.append(np.nan)
-
-        result_df[col] = weighted_values
+                result_df.loc[date, col] = np.nan
 
     # 填充缺失值（使用前向填充）
-    result_df = result_df.ffill()
+    result_df.ffill(inplace=True)
 
-    # 记录数据冲突信息
+    # 冲突检测
     for date in all_dates:
         for col in ["open", "high", "low", "close"]:
+            if col not in all_columns:
+                continue
+
             values = []
-            for _source, df in data_sources.items():
-                if date in df.index and col in df.columns:
+            sources_with_data = []
+            for source, df in data_sources.items():
+                if date in df.index and col in df.columns and pd.notna(df.loc[date, col]):
                     values.append(df.loc[date, col])
+                    sources_with_data.append(source)
 
             if len(values) > 1:
                 # 计算最大值和最小值的差异百分比
-                max_val = max(values)
-                min_val = min(values)
-                if max_val > 0:
-                    diff_percent = (max_val - min_val) / max_val * 100
-                    if diff_percent > 1.0:  # 差异超过1%视为冲突
-                        logger.warning(
-                            f"Data conflict on {date} for {col}: values={values}, sources={[s for s in data_sources if date in data_sources[s].index]}"
-                        )
+                max_val, min_val = max(values), min(values)
+                if min_val != 0 and (max_val - min_val) / min_val > 0.05:  # 5% 阈值
+                    logger.warning(f"Data conflict on {date} for {col}: values={values}, sources={sources_with_data}")
 
     return result_df

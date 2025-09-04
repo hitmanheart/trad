@@ -1,0 +1,24 @@
+{
+  "base": "/app",
+  "fixed": [],
+  "skipped": [
+    "/app/core/settings.py",
+    "/app/rules/stop_loss.py",
+    "/app/tests/integration/test_canary_release_workflow.py",
+    "/app/tests/integration/test_optimization_integration.py",
+    "/app/tests/integration/test_risk_position_integration.py",
+    "/app/tests/services/test_canary_analysis_service.py",
+    "/app/tests/services/test_strategy_generation_service.py",
+    "/app/trad_data/data_cleaner.py",
+    "/app/trad_data/data_processor.py",
+    "/app/trad_data/examples/daily_index_check.py",
+    "/app/trad_data/loader/data_loader.py",
+    "/app/trad_data/loader/data_source_manager.py"
+  ],
+  "failed": [],
+  "summary": {
+    "fixed": 0,
+    "skipped": 12,
+    "failed": 0
+  }
+}

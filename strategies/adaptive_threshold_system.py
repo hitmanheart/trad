@@ -11,8 +11,9 @@ from core.logging.log_config import get_logger
 from strategies.hyperparameter_optimizer import HyperparameterOptimizer
 from strategies.market_env_judge import MarketEnvJudge
 
-# 配置日志
-logger = get_logger("AdaptiveThresholdSystem")
+from .base_trader import BaseTrader
+
+logger = get_logger(__name__)
 
 
 class AdaptiveThresholdSystem:
@@ -25,6 +26,8 @@ class AdaptiveThresholdSystem:
         """
         初始化自适应阈值系统
         :param config: 配置字典
+        :param backtest_engine: 回测引擎实例，用于HPO
+        :param evaluator: 评估器实例，用于HPO
         """
         self.config = config or {
             "model_type": "ridge",
@@ -33,21 +36,22 @@ class AdaptiveThresholdSystem:
             "update_frequency": 20,  # 每20个交易日更新一次模型
         }
 
-        # 初始化组件
         self.market_judge = MarketEnvJudge()
         self.model = self._initialize_model()
         self.optimizer = None
         self.trained_market_states = set()
         self.update_count = 0
-
-        # 阈值缓存 - 按市场状态分类
-        self.threshold_cache = {"trend_up": {}, "trend_down": {}, "volatile": {}, "range_bound": {}, "unknown": {}}
-
-        # 依赖注入
         self.backtest_engine = backtest_engine
         self.evaluator = evaluator
+        self.param_space = None
 
-        logger.info("AdaptiveThresholdSystem initialized")
+        self.threshold_cache = {
+            "trend_up": {},
+            "trend_down": {},
+            "volatile": {},
+            "range_bound": {},
+            "unknown": {},
+        }
         logger.info(f"Configuration: {self.config}")
 
     def _initialize_model(self):
@@ -57,30 +61,49 @@ class AdaptiveThresholdSystem:
         if self.config["model_type"] == "ridge":
             return Ridge(alpha=1.0)
         else:
-            # 可扩展其他模型类型
-            logger.warning(f"Unsupported model type: {self.config['model_type']}, using Ridge instead")
+            logger.warning(f"Unsupported model type: {self.config['model_type']}. Defaulting to Ridge.")
             return Ridge(alpha=1.0)
 
-    def setup_optimizer(self, param_space: Dict, results_path: str = "hpo_results/adaptive_threshold"):
+    def setup_optimizer(self, param_space: Dict, results_path: str):
         """
         设置超参数优化器
         :param param_space: 参数空间
         :param results_path: HPO 结果的保存路径
         """
         if not self.backtest_engine or not self.evaluator:
-            logger.error("BacktestEngine and SSOTEvaluator must be provided during initialization.")
+            logger.error("BacktestEngine and SSOTEvaluator must be provided for HPO.")
             self.optimizer = None
             return
 
         self.param_space = param_space
         self.optimizer = HyperparameterOptimizer(
-            backtest_engine=self.backtest_engine,
+            strategy_creator=self._create_mock_trader,
+            param_space=self.param_space,
             evaluator=self.evaluator,
+            backtest_engine=self.backtest_engine,
             results_path=results_path,
         )
         logger.info("Hyperparameter optimizer setup complete")
 
-    def optimize_hyperparameters(self, data: pd.DataFrame, n_trials: int = 100):
+    def _create_mock_trader(self, params: Dict) -> BaseTrader:
+        """
+        创建一个用于优化的模拟交易员
+        """
+
+        class MockTrader(BaseTrader):
+            def __init__(self, **kwargs):
+                super().__init__(**kwargs)
+                self.params = params
+
+            def generate_trading_signals(self, data):
+                signals = pd.DataFrame(index=data.index)
+                signals["signal"] = np.random.randint(-1, 2, size=len(data))
+                signals["target_position"] = signals["signal"]
+                return signals
+
+        return MockTrader(**self.config.get("trader_config", {}))
+
+    def run_hyperparameter_optimization(self, data: pd.DataFrame, n_trials: int) -> Optional[Dict]:
         """
         运行超参数优化
         :param data: 训练数据
@@ -91,33 +114,8 @@ class AdaptiveThresholdSystem:
             logger.error("Optimizer not set up. Call setup_optimizer first.")
             return None
 
-        # 定义一个简化的策略创建器，用于优化
-        def strategy_creator(params):
-            from strategies.base_trader import BaseTrader
-
-            class MockTrader(BaseTrader):
-                def __init__(self, **kwargs):
-                    super().__init__(**kwargs)
-                    self.params = params
-
-                def generate_trading_signals(self, data):
-                    # 模拟信号生成
-                    signals = pd.DataFrame(index=data.index)
-                    signals["signal"] = np.random.randint(0, 2, size=len(data))
-                    signals["target_position"] = signals["signal"]
-                    return signals
-
-            return MockTrader
-
         logger.info(f"Starting hyperparameter optimization with {n_trials} trials...")
-
-        # 运行优化
-        best_params, study = self.optimizer.run_optimization(
-            strategy_creator=strategy_creator,
-            param_space=self.param_space,
-            n_trials=n_trials,
-            data=data,  # 传递数据给回测引擎
-        )
+        best_params, study = self.optimizer.run_optimization(data=data, n_trials=n_trials)
 
         if best_params:
             logger.info(f"Hyperparameter optimization finished. Best params: {best_params}")
@@ -126,66 +124,63 @@ class AdaptiveThresholdSystem:
 
         return best_params
 
-    def train_model(self, market_data: pd.DataFrame, risk_metrics: pd.DataFrame, threshold_data: pd.DataFrame):
+    def train_model(self, market_data: pd.DataFrame, risk_metrics: pd.DataFrame, threshold_data: pd.DataFrame) -> bool:
         """
         训练自适应阈值模型
         :param market_data: 市场数据
-        :param risk_metrics: 风险指标数据
+        :param risk_metrics: 风险指标
         :param threshold_data: 阈值数据
         """
         try:
-            # 合并数据
-            merged_data = pd.merge(market_data, risk_metrics, on="trade_date", how="inner")
-            merged_data = pd.merge(merged_data, threshold_data, on="trade_date", how="inner")
+            merged_data = pd.concat([market_data, risk_metrics, threshold_data], axis=1).dropna()
 
-            # 判断每个交易日的市场状态
             market_states = []
-            for _, row in merged_data.iterrows():
-                # 提取当日市场数据
-                daily_market_data = pd.DataFrame([row])
-                # 判断市场状态
-                state, _, _ = self.market_judge.judge_market_state(daily_market_data)
+            for i in range(len(merged_data)):
+                daily_data = merged_data.iloc[i : i + 1]
+                state, _, _ = self.market_judge.judge_market_state(daily_data)
                 market_states.append(state)
 
             merged_data["market_state"] = market_states
             self.trained_market_states = set(market_states)
-
             logger.info(f"Market states identified: {self.trained_market_states}")
 
-            # 按市场状态分组训练模型
             for state in self.trained_market_states:
                 state_data = merged_data[merged_data["market_state"] == state]
-                if len(state_data) < 10:
-                    logger.warning(f"Not enough data for state {state}, skipping")
+                if len(state_data) < 20:
+                    logger.warning(
+                        f"Not enough data for state {state} (found {len(state_data)} samples), skipping training."
+                    )
                     continue
 
-                # 准备特征和目标
-                x = state_data.drop(["trade_date", "market_state", "target_threshold"], axis=1)
-                y = state_data["target_threshold"]
+                features = [col for col in risk_metrics.columns if col in state_data.columns]
+                target = "threshold"  # Assuming 'threshold' is the column name in threshold_data
 
-                # 划分训练集和测试集
-                x_train, x_test, y_train, y_test = train_test_split(
-                    x, y, train_size=self.config["train_ratio"], random_state=42
+                if target not in state_data.columns:
+                    logger.error(f"Target column '{target}' not found in data for state {state}.")
+                    continue
+
+                X = state_data[features]
+                y = state_data[target]
+
+                X_train, X_test, y_train, y_test = train_test_split(
+                    X, y, test_size=1 - self.config["train_ratio"], random_state=42
                 )
 
-                # 训练模型
                 model = self._initialize_model()
-                model.fit(x_train, y_train)
+                model.fit(X_train, y_train)
 
-                # 评估模型
-                y_pred = model.predict(x_test)
+                y_pred = model.predict(X_test)
                 mse = mean_squared_error(y_test, y_pred)
-                logger.info(f"Model for state {state} - MSE: {mse:.4f}")
+                logger.info(f"Model for state '{state}' trained. MSE: {mse:.4f}")
 
-                # 保存模型和特征列
-                self.threshold_cache[state] = {"model": model, "feature_columns": x.columns.tolist()}
+                self.threshold_cache[state]["model"] = model
+                self.threshold_cache[state]["features"] = features
 
-            self.update_count += 1
-            logger.info("Adaptive threshold models trained successfully")
+            self.update_count = 0
             return True
 
         except Exception as e:
-            logger.error(f"Failed to train adaptive threshold models: {e}")
+            logger.error(f"Failed to train adaptive threshold models: {e}", exc_info=True)
             return False
 
     def get_adaptive_threshold(self, market_data: pd.DataFrame, risk_metrics: pd.DataFrame) -> Tuple[float, Dict]:
@@ -196,13 +191,11 @@ class AdaptiveThresholdSystem:
         :return: 自适应阈值和详细信息
         """
         try:
-            # 判断当前市场状态
             market_state, confidence, state_probs = self.market_judge.judge_market_state(market_data)
             logger.info(f"Current market state: {market_state} (confidence: {confidence:.2f})")
 
-            # 检查是否有对应状态的模型
             if market_state not in self.threshold_cache or "model" not in self.threshold_cache[market_state]:
-                logger.warning(f"No model found for market state {market_state}, using default threshold")
+                logger.warning(f"No model found for market state {market_state}, using default threshold.")
                 return 0.05, {
                     "market_state": market_state,
                     "confidence": confidence,
@@ -210,18 +203,13 @@ class AdaptiveThresholdSystem:
                     "source": "default",
                 }
 
-            # 准备输入特征
-            model_data = pd.merge(market_data, risk_metrics, on="trade_date", how="inner")
-            feature_columns = self.threshold_cache[market_state]["feature_columns"]
-            x = model_data[feature_columns].fillna(0)
+            model_info = self.threshold_cache[market_state]
+            model = model_info["model"]
+            features = model_info["features"]
 
-            # 预测阈值
-            model = self.threshold_cache[market_state]["model"]
-            threshold = model.predict(x)[0]
+            input_features = pd.DataFrame([risk_metrics.iloc[-1]], columns=risk_metrics.columns)[features]
 
-            # 确保阈值在合理范围内
-            threshold = max(0.01, min(0.2, threshold))
-
+            threshold = model.predict(input_features)[0]
             logger.info(f"Predicted threshold: {threshold:.4f} for market state {market_state}")
 
             return threshold, {
@@ -233,10 +221,10 @@ class AdaptiveThresholdSystem:
             }
 
         except Exception as e:
-            logger.error(f"Failed to get adaptive threshold: {e}")
+            logger.error(f"Failed to get adaptive threshold: {e}", exc_info=True)
             return 0.05, {
                 "market_state": "unknown",
-                "confidence": 0.5,
+                "confidence": 0.0,
                 "state_probs": {"unknown": 1.0},
                 "source": "error",
                 "error": str(e),
@@ -251,58 +239,9 @@ class AdaptiveThresholdSystem:
         :param risk_metrics: 风险指标
         :param threshold_data: 阈值数据
         """
+        self.update_count += 1
         if self.update_count >= self.config["update_frequency"]:
             logger.info("Update frequency reached, retraining models...")
             self.train_model(market_data, risk_metrics, threshold_data)
         else:
             logger.info(f"No update needed. Current count: {self.update_count}/{self.config['update_frequency']}")
-
-
-if __name__ == "__main__":
-    # 示例运行
-    dates = pd.date_range(start="2023-01-01", end="2023-12-31", freq="B")
-    n_days = len(dates)
-
-    market_data = pd.DataFrame(
-        {
-            "trade_date": dates,
-            "open": np.random.rand(n_days) * 100 + 1000,
-            "high": np.random.rand(n_days) * 100 + 1050,
-            "low": np.random.rand(n_days) * 100 + 950,
-            "close": np.random.rand(n_days) * 100 + 1000,
-            "volume": np.random.rand(n_days) * 1000000 + 500000,
-        }
-    )
-
-    risk_metrics = pd.DataFrame(
-        {
-            "trade_date": dates,
-            "volatility": np.random.rand(n_days) * 0.05 + 0.01,
-            "skewness": np.random.rand(n_days) * 2 - 1,
-            "kurtosis": np.random.rand(n_days) * 3 + 2,
-            "var_95": np.random.rand(n_days) * 0.03 + 0.01,
-        }
-    )
-
-    threshold_data = pd.DataFrame({"trade_date": dates, "target_threshold": np.random.rand(n_days) * 0.1 + 0.02})
-
-    config = {"model_type": "ridge", "train_ratio": 0.7, "hyperopt_trials": 30, "update_frequency": 10}
-    system = AdaptiveThresholdSystem(config)
-
-    param_space = {
-        "alpha": {"type": "float", "low": 0.1, "high": 10.0},
-        "fit_intercept": {"type": "categorical", "choices": [True, False]},
-    }
-    system.setup_optimizer(param_space)
-
-    # 运行示例优化与训练
-    system.optimize_hyperparameters(20)
-
-    system.train_model(market_data, risk_metrics, threshold_data)
-
-    current_market_data = market_data.tail(1)
-    current_risk_metrics = risk_metrics.tail(1)
-    threshold, info = system.get_adaptive_threshold(current_market_data, current_risk_metrics)
-
-    print(f"Current threshold: {threshold:.4f}")
-    print(f"Threshold info: {info}")

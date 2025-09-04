@@ -63,7 +63,6 @@ MODEL_CONFIGS = {
 
 # 文件路径配置
 PATH_CONFIGS = {
-    "base_dir": os.path.join(os.path.dirname(__file__), ".."),
     "models": {
         "sentiment": os.path.join("news", "ml", "models", "sentiment_model"),
         "policy_impact": os.path.join("news", "ml", "models", "policy_impact_model"),
@@ -84,7 +83,7 @@ RUNTIME_CONFIGS = {
 }
 
 # 阈值配置
-THRESHOLDS = {
+THRESHOLD_CONFIGS = {
     "sentiment": {"positive": 0.3, "neutral": (-0.3, 0.3), "negative": -0.3, "high_confidence": 0.8},
     "policy_impact": {"significant": 0.7, "moderate": (0.4, 0.7), "low": 0.4, "high_confidence": 0.75},
     "anomaly": {"critical": 0.9, "warning": (0.7, 0.9), "normal": 0.7},
@@ -144,7 +143,7 @@ def get_runtime_config(config_type: str) -> Dict[str, Any]:
 
 def get_threshold_config(threshold_type: str) -> Dict[str, Any]:
     """获取阈值配置"""
-    return THRESHOLDS.get(threshold_type, {})
+    return THRESHOLD_CONFIGS.get(threshold_type, {})
 
 
 def get_feature_weights(weight_type: str) -> Dict[str, float]:
@@ -160,13 +159,12 @@ def get_cache_config(cache_type: str) -> Dict[str, Any]:
 # 验证配置
 if __name__ == "__main__":
     # 检查所有必需的路径
-    base_dir = PATH_CONFIGS["base_dir"]
-    for _path_type, paths in PATH_CONFIGS["models"].items():
-        full_path = os.path.join(base_dir, paths)
-        os.makedirs(os.path.dirname(full_path), exist_ok=True)
+    for _, paths in PATH_CONFIGS["models"].items():
+        full_path = os.path.join(os.getcwd(), paths)
+        os.makedirs(full_path, exist_ok=True)
 
-    for _path_type, paths in PATH_CONFIGS["data"].items():
-        full_path = os.path.join(base_dir, paths)
+    for _, paths in PATH_CONFIGS["data"].items():
+        full_path = os.path.join(os.getcwd(), paths)
         os.makedirs(full_path, exist_ok=True)
 
     print("配置验证完成，所有路径已创建")

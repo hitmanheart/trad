@@ -3,13 +3,9 @@
 获取国家数据局政策信息的示例脚本
 """
 
-import os
-import sys
 
 # 添加项目根目录到Python路径
 # 使用相对路径而不是硬编码的绝对路径
-project_path = "/app" if os.path.exists("/app") else os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, project_path)
 
 
 def get_sample_nda_policies():
@@ -52,8 +48,6 @@ def main():
 
     # 获取示例政策数据
     policies = get_sample_nda_policies()
-
-    print(f"共获取到 {len(policies)} 条政策信息：\n")
 
     for i, policy in enumerate(policies, 1):
         print(f"政策 {i}:")

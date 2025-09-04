@@ -1,0 +1,24 @@
+import sys
+import os
+import traceback
+
+# 将项目根目录添加到 sys.path
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
+print("--- sys.path ---")
+for p in sys.path:
+print(p)
+print("----------------")
+print()
+
+print("--- 正在导入模块 ---")
+    try:
+print("1. 正在导入 data.data_processor...")
+from data.data_processor import DataProcessor
+print("   ...导入成功")
+print(f"   DataProcessor object: {DataProcessor}")
+        except Exception as e:
+print(f"   ...导入失败: {e}")
+print("--- Traceback ---")
+traceback.print_exc()
+print("----------------------------------------")

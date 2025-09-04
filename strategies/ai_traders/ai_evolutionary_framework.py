@@ -4,9 +4,8 @@ from typing import Any, Dict
 
 from backtest.engine.backtest_engine import BacktestEngine
 from core.evaluation.ssot_evaluator import SSOTEvaluator
-
-from ..evolutionary_optimizer import ParameterOptimizer as EvolutionaryOptimizer
-from ..hyperparameter_optimizer import HyperparameterOptimizer
+from strategies.evolutionary_optimizer import ParameterOptimizer as EvolutionaryOptimizer
+from strategies.hyperparameter_optimizer import HyperparameterOptimizer
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +37,9 @@ class AIEvolutionaryFramework:
         self.evaluator = evaluator
         self.hpo = hyperparameter_optimizer
         self.evo = evolutionary_optimizer
-        logger.info("AI Evolutionary Framework initialized.")
+        self._strategy_config_name = None
+        self._hpo_config_name = None
+        self._hpo_trials_per_individual = 0
 
     def run_evolutionary_cycle(
         self,
@@ -65,37 +66,38 @@ class AIEvolutionaryFramework:
         self._hpo_config_name = hpo_config_name
         self._hpo_trials_per_individual = hpo_trials_per_individual
 
-        # Run the evolutionary optimization
-        best_params_from_evo = self.evo.run_optimization(
-            generations=evo_generations, evaluate_individual_func=self._evaluate_individual_with_hpo
-        )
+        # Set the evaluation function for the evolutionary optimizer
+        self.evo.evaluation_function = self._evaluate_individual_with_hpo
 
-        logger.info(f"Evolutionary cycle completed. Best parameters found: {best_params_from_evo}")
+        # Run the evolutionary optimization
+        best_params_from_evo = self.evo.run(generations=evo_generations)
+
         logger.info(f"Best overall score from evolution: {self.evo.best_score}")
 
         # Create a unique strategy variant ID
-        strategy_base_name = (
+        base_name = (
             strategy_config_name.replace(".json", "")
             if strategy_config_name.endswith(".json")
             else strategy_config_name
         )
-        variant_id = f"{strategy_base_name}_variant_evo_{evo_generations}_{hpo_trials_per_individual}"
+        strategy_variant_id = f"{base_name}_evo_best"
 
         # Final report - structured to match StrategyGenerationService expectations
         report = {
-            "best_individual": {
-                "id": variant_id,
+            "strategy_variant_id": strategy_variant_id,
+            "generation_source": "AIEvolutionaryFramework",
+            "config": {
                 "params": best_params_from_evo,
                 "performance": {
                     "score": self.evo.best_score,
-                    "sharpe": getattr(self.evo, "best_sharpe", 0.0),  # 如果有的话
-                    "return": getattr(self.evo, "best_return", 0.0),  # 如果有的话
+                    "sharpe": getattr(self.evo, "best_sharpe", 0.0),
+                    "return": getattr(self.evo, "best_return", 0.0),
                 },
             },
             "evolutionary_summary": {
                 "generations": evo_generations,
                 "hpo_trials_per_individual": hpo_trials_per_individual,
-                "total_evaluations": evo_generations * hpo_trials_per_individual,
+                "total_evaluations": evo_generations * self.evo.population_size,  # Approximation
                 "best_score": self.evo.best_score,
             },
         }
@@ -117,26 +119,11 @@ class AIEvolutionaryFramework:
         """
         logger.info(f"Evaluating individual with params: {params}")
 
-        # Here, we need to configure the HPO to use the `params` from the
-        # evolutionary algorithm. This can be done by updating the base
-        # strategy configuration before running the HPO.
-        # For now, we will assume the HPO process can be triggered with
-        # a modified configuration.
-
+        # Assume the HPO process can be triggered with a modified configuration.
         # The `run_optimization` method in HyperparameterOptimizer needs to be
         # adapted to accept parameter overrides.
-        # Let's assume for now it can be done this way.
-
-        # This is a placeholder for the actual implementation of updating the config
-        # and running the HPO.
-        # In a real scenario, you would load the strategy config, update it with `params`,
-        # and then run the HPO.
-
         best_hpo_params, best_hpo_score = self.hpo.run_optimization(
-            strategy_config_name=self._strategy_config_name,
-            hpo_config_name=self._hpo_config_name,
-            n_trials=self._hpo_trials_per_individual,
-            param_overrides=params,  # Pass evolutionary params to HPO
+            parameter_overrides=params, n_trials=self._hpo_trials_per_individual
         )
 
         logger.info(f"HPO for individual completed. Best score: {best_hpo_score}")

@@ -1,5 +1,5 @@
 """
-环境数据分区器 - 基于MarketEnvJudge的历史数据分区
+环境数据分区器 - 基于MarketEnvJudge的历史数据分区功能
 
 功能：
 1. 利用MarketEnvJudge对历史数据进行市场环境打标
@@ -32,7 +32,10 @@ class EnvironmentDataPartitioner:
         self.partition_cache: Dict[str, pd.DataFrame] = {}
 
     def partition_by_environment(
-        self, data: pd.DataFrame, symbol: str = "000001.SH", cache_enabled: bool = True
+        self,
+        data: pd.DataFrame,
+        symbol: str = "000001.SH",
+        cache_enabled: bool = True,
     ) -> Dict[str, pd.DataFrame]:
         """
         按市场环境对数据进行分区
@@ -51,7 +54,7 @@ class EnvironmentDataPartitioner:
             return {}
 
         # 检查缓存
-        cache_key = f"{symbol}_{len(data)}_{data.index[0]}_{data.index[-1]}"
+        cache_key = f"{symbol}_{len(data)}_{hash(str(data.index[-1]))}"
         if cache_enabled and cache_key in self.partition_cache:
             logger.info(f"使用缓存的环境分区数据: {cache_key}")
             return self.partition_cache[cache_key]
@@ -73,7 +76,6 @@ class EnvironmentDataPartitioner:
                 self.partition_cache[cache_key] = partitions
 
             return partitions
-
         except Exception as e:
             logger.error(f"数据分区失败: {e}")
             raise
@@ -81,8 +83,6 @@ class EnvironmentDataPartitioner:
     def _add_environment_labels(self, data: pd.DataFrame, symbol: str) -> pd.DataFrame:
         """为数据添加市场环境标签"""
         labeled_data = data.copy()
-
-        # 逐日判断市场环境
         env_labels = []
         for idx, _row in data.iterrows():
             # 构建当前日期的市场环境数据

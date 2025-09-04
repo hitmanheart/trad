@@ -1,6 +1,6 @@
 # g:\gp\trad\core\evaluation\optimization_loop.py
 
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 from core.evaluation.dynamic_parameter_adjuster import DynamicParameterAdjuster
 from core.evaluation.feedback_analyzer import FeedbackAnalyzer
@@ -24,7 +24,6 @@ class OptimizationLoop:
         """
         self.feedback_analyzer = feedback_analyzer
         self.parameter_adjuster = parameter_adjuster
-        logger.info("自优化循环已初始化。")
 
     def run_cycle(self, trace_id: Optional[str] = None):
         """
@@ -41,56 +40,60 @@ class OptimizationLoop:
 
         # 1. 分析反馈
         logs = self.feedback_analyzer.load_logs()
-        rebalance_cycles = self.feedback_analyzer.get_rebalance_cycles(logs, trace_id=trace_id)
-        gating_decisions = self.feedback_analyzer.get_gating_decisions(logs, trace_id=trace_id)
+        rebalance_cycles = self.feedback_analyzer.get_rebalance_cycles(logs, trace_id)
+        gating_decisions = self.feedback_analyzer.get_gating_decisions(logs, trace_id)
 
         # 2. 从反馈中提取见解 (Insights)
-        insights = self._extract_insights(rebalance_cycles, gating_decisions)
+        insights = self._extract_insights_from_analysis(rebalance_cycles, gating_decisions)
 
         # 3. 将见解融入参数调整器
-        self.parameter_adjuster.incorporate_feedback(insights)
-
-        logger.info("优化周期执行完毕。参数调整器已更新反馈见解。")
+        if insights:
+            self.parameter_adjuster.incorporate_feedback(insights)
+            logger.info("优化周期执行完毕。参数调整器已更新反馈见解。")
+        else:
+            logger.info("未从分析中提取到有效见解，参数调整器未更新。")
 
         # 4. (占位) 基于更新后的内部状态，生成新的参数建议
-        # new_params = self.parameter_adjuster.suggest_parameters(current_market_data)
+        # new_params = self.parameter_adjuster.suggest_parameters(current_market_condition)
         # logger.info(f"生成新的参数建议: {new_params}")
 
-    def _extract_insights(self, rebalance_cycles, gating_decisions) -> dict:
+    def _extract_insights_from_analysis(self, rebalance_cycles: Dict, gating_decisions: Dict) -> Dict[str, Any]:
         """
         从分析结果中提取结构化的见解。
         （此为简化实现，未来可扩展）
         """
-        insights = {"rebalance_feedback": {}, "gating_feedback": {}}
+        insights: Dict[str, Any] = {
+            "rebalance_feedback": {},
+            "gating_feedback": {},
+        }
 
-        # 示例：分析再平衡缩放因子
-        scaling_factors = [
-            cycle["after_rebalance"]["scaling_factor"]
-            for cycle in rebalance_cycles.values()
-            if "after_rebalance" in cycle and "scaling_factor" in cycle["after_rebalance"]
-        ]
+        # 分析再平衡表现
+        if rebalance_cycles:
+            scaling_factors = [
+                cycle["after_rebalance"]["scaling_factor"]
+                for cycle in rebalance_cycles.values()
+                if "after_rebalance" in cycle and "scaling_factor" in cycle["after_rebalance"]
+            ]
+            if scaling_factors:
+                avg_scaling = sum(scaling_factors) / len(scaling_factors)
+                insights["rebalance_feedback"]["avg_scaling_factor"] = avg_scaling
 
-        if scaling_factors:
-            avg_scaling = sum(scaling_factors) / len(scaling_factors)
-            insights["rebalance_feedback"]["average_scaling_factor"] = avg_scaling
-            if avg_scaling > 1.2:
-                insights["rebalance_feedback"]["trend"] = "over_reacting"
-            elif avg_scaling < 0.8:
-                insights["rebalance_feedback"]["trend"] = "under_reacting"
-            else:
-                insights["rebalance_feedback"]["trend"] = "balanced"
+                if avg_scaling > 1.2:
+                    insights["rebalance_feedback"]["trend"] = "over_reacting"
+                elif avg_scaling < 0.8:
+                    insights["rebalance_feedback"]["trend"] = "under_reacting"
+                else:
+                    insights["rebalance_feedback"]["trend"] = "balanced"
 
         # 分析门控决策
         if gating_decisions:
-            # gating_decisions 是一个 Dict[str, List[Dict[str, Any]]]，需要展平 处理
-            all_decisions = []
-            for _trace_id, decisions_list in gating_decisions.items():
+            all_decisions: List[Dict[str, Any]] = []
+            for decisions_list in gating_decisions.values():
                 all_decisions.extend(decisions_list)
 
-            warn_count = sum(1 for d in all_decisions if d.get("data", {}).get("decision") == "WARN")
-            total_decisions = len(all_decisions)
-            warn_frequency = warn_count / total_decisions if total_decisions > 0 else 0
-            insights["gating_feedback"]["warn_frequency"] = warn_frequency
+            analysis_result = self.feedback_analyzer.analyze_gating_performance(gating_decisions)
+            if analysis_result:
+                insights["gating_feedback"] = analysis_result
 
         logger.info(f"提取的反馈见解: {insights}")
         return insights

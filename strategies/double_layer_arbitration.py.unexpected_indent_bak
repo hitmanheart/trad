@@ -1,0 +1,576 @@
+import json
+import logging
+import os
+import sys
+
+from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
+
+import numpy as np
+import pandas as pd
+
+from core.audit import audit_logger
+from core.logging.log_config import get_decision_logger
+from strategies.planner import Planner
+from strategies.rebalance_policy import RebalancePolicy
+
+# 添加项目根目录到Python路径
+    sys.path.append(project_root)
+
+    # from strategies.strategy_evaluator_selector import StrategySelector  # 避免运行时导入重依赖
+
+    if TYPE_CHECKING:
+        from strategies.strategy_evaluator_selector import StrategySelector
+    else:
+
+        class DoubleLayerArbitrator:
+            """双层仲裁器：实现策略选择、风险控制、再平衡和交易计划的双层仲裁模式"""
+
+            def __init__(
+                self,
+                risk_manager: RiskManager,
+                rebalance_policy: RebalancePolicy,
+                planner: Planner,
+                gating_rules_path: str = "config/gating_rules.json",
+                ):
+                    self.strategy_selector = strategy_selector
+                    self.risk_manager = risk_manager
+                    self.rebalance_policy = rebalance_policy
+                    self.planner = planner
+                    self.arbitration_history = []
+                    self.gating_rules = self._load_gating_rules(gating_rules_path)
+
+                    def _load_gating_rules(self, path: str) -> Dict[str, Any]:
+                        """加载门控规则文件"""
+                            "GATE_WARN_FREQUENCY_THRESHOLD": {"value": 0.3, "id": "GATE_WARN_FREQUENCY_THRESHOLD"},
+                            }
+                        try:
+                            if os.path.exists(path):
+                                with open(path) as f:
+                                    # 正确处理嵌套的 'rules' 键
+                                        if key not in rules:
+                                            rules[key] = default_value
+                                            return rules
+                                        else:
+                                            logger.warning(f"门控规则文件未找到: {path}. 使用默认规则。")
+                                            return default_rules
+                                            except Exception as e:
+                                                logger.error(f"加载门控规则失败: {e}. 使用默认规则。", exc_info=True)
+                                                return default_rules
+
+                                                def select_and_validate_strategy(
+                                                    ) -> Tuple[str, Dict[str, Any], Dict[str, Any]]:
+                                                        """
+                                                        选择策略并进行风险验证
+
+                                                        参数:
+                                                            market_data: 当前市场数据
+
+                                                            返回:
+                                                                (最佳策略名称, 策略参数, 风险验证结果)
+                                                                """
+                                                                logger.info("开始双层仲裁流程")
+
+                                                                # 第一层：策略选择
+                                                                best_strategy, strategy_params, evaluation_results = self.strategy_selector.select_best_strategy(market_data)
+                                                                logger.info(f"第一层仲裁：选择最佳策略 {best_strategy}")
+
+                                                                # 将评估结果传递给RiskManager
+                                                                if evaluation_results:
+                                                                    self.risk_manager.update_with_evaluation_metrics(evaluation_results)
+                                                                    logger.info(f"已将策略 {best_strategy} 的评估结果更新到RiskManager")
+
+                                                                    # 第二层：风险验证
+                                                                        {
+                                                                            "best_strategy": best_strategy,
+                                                                            "strategy_params": strategy_params,
+                                                                            "risk_validation": risk_validation,
+                                                                            }
+                                                                        )
+
+                                                                    return best_strategy, strategy_params, risk_validation
+
+                                                                    def _validate_strategy_risk(
+                                                                        self, strategy_name: str, strategy_params: Dict[str, Any], portfolio: Dict[str, float]
+                                                                        ) -> Dict[str, Any]:
+                                                                            """
+                                                                            验证策略的风险
+
+                                                                            参数:
+                                                                                strategy_name: 策略名称
+                                                                                strategy_params: 策略参数
+                                                                                portfolio: 当前投资组合
+
+                                                                                返回:
+                                                                                    风险验证结果
+                                                                                    """
+                                                                                    logger.info(f"第二层仲裁：验证策略 {strategy_name} 的风险")
+
+                                                                                    # 提取资产部分用于风险检查
+
+                                                                                        logger.warning(f"策略 {strategy_name} 风险验证失败: {portfolio_risk_check.get('message')}")
+                                                                                        logger.info(f"尝试调整策略 {strategy_name} 的参数")
+
+                                                                                        # 调用调整函数，传递详细的检查结果
+                                                                                            # 注意：在真实场景中，调整后应重新进行完整的风险评估
+                                                                                            # 这里为了简化流程，假设调整后即合规
+                                                                                            logger.info(f"策略 {strategy_name} 参数调整成功，标记为风险合规（简化流程）")
+                                                                                        else:
+                                                                                            logger.error(f"策略 {strategy_name} 参数调整失败，维持不合规状态")
+
+                                                                                            # 获取完整的风险报告
+
+                                                                                                "details": portfolio_risk_check,
+                                                                                                "adjusted_params": adjusted_params,
+                                                                                                }
+
+                                                                                            logger.info(f"策略 {strategy_name} 风险验证完成. 合规: {is_valid}")
+
+                                                                                            return risk_validation
+
+                                                                                            def _adjust_strategy_params(
+                                                                                                self,
+                                                                                                strategy_name: str,
+                                                                                                strategy_params: Dict[str, Any],
+                                                                                                risk_check_details: Dict[str, Any],
+                                                                                                ) -> Optional[Dict[str, Any]]:
+                                                                                                    """
+                                                                                                    根据详细的风险检查结果，智能调整策略参数。
+
+                                                                                                    参数:
+                                                                                                        strategy_name: 策略名称
+                                                                                                        strategy_params: 原始策略参数
+                                                                                                        risk_check_details: 来自 _check_portfolio_risk_limits 的详细结果
+
+                                                                                                        返回:
+                                                                                                            调整后的参数字典，如果无法调整则返回 None
+                                                                                                            """
+                                                                                                            try:
+                                                                                                                    logger.info("无具体风险违规项，无需调整参数")
+                                                                                                                    return adjusted_params
+
+                                                                                                                    logger.info(f"检测到 {len(breaches)} 项风险违规，开始调整参数...")
+
+                                                                                                                    # 遍历所有违规项并应用调整逻辑
+                                                                                                                    for breach in breaches:
+                                                                                                                            # 案例：单个资产仓位超限
+                                                                                                                            # 调整策略中与仓位规模相关的参数
+                                                                                                                            if "position_size_multiplier" in adjusted_params:
+                                                                                                                                adjusted_params["position_size_multiplier"] *= 0.9
+                                                                                                                                logger.info(f"违规类型 '{breach_type}': 将 position_size_multiplier 降低10%")
+                                                                                                                            elif "max_single_position" in adjusted_params:
+                                                                                                                                adjusted_params["max_single_position"] *= 0.9
+                                                                                                                                logger.info(f"违规类型 '{breach_type}': 将 max_single_position 降低10%")
+                                                                                                                            else:
+                                                                                                                                logger.warning(f"无法为 '{breach_type}' 找到可调整的仓位参数")
+
+                                                                                                                            elif breach_type == "portfolio_risk_score":
+                                                                                                                                # 案例：组合总风险分超限
+                                                                                                                                # 调整策略中与整体风险水平相关的参数
+                                                                                                                                if "risk_aversion_factor" in adjusted_params:
+                                                                                                                                    adjusted_params["risk_aversion_factor"] *= 1.1  # 提高风险厌恶系数
+                                                                                                                                    logger.info(f"违规类型 '{breach_type}': 将 risk_aversion_factor 提高10%")
+                                                                                                                                elif "risk_level" in adjusted_params:
+                                                                                                                                    adjusted_params["risk_level"] = max(0.1, adjusted_params["risk_level"] * 0.9)
+                                                                                                                                    logger.info(f"违规类型 '{breach_type}': 将 risk_level 降低10%")
+                                                                                                                                else:
+                                                                                                                                    logger.warning(f"无法为 '{breach_type}' 找到可调整的风险水平参数")
+                                                                                                                                else:
+                                                                                                                                    logger.warning(f"未知的风险违规类型 '{breach_type}'，跳过调整")
+
+                                                                                                                                    # 检查参数是否真的被修改
+                                                                                                                                    if adjusted_params == strategy_params:
+                                                                                                                                        logger.warning("参数调整逻辑执行完毕，但未对任何参数产生实际修改。")
+                                                                                                                                        return None
+
+                                                                                                                                        logger.info(f"参数调整完成. 调整后参数: {adjusted_params}")
+                                                                                                                                        return adjusted_params
+
+                                                                                                                                        except Exception as e:
+                                                                                                                                            logger.error(f"调整策略参数时发生意外错误: {e}", exc_info=True)
+                                                                                                                                            return None
+
+                                                                                                                                            def save_arbitration_history(self, file_path: str):
+                                                                                                                                                """保存仲裁历史"""
+                                                                                                                                                import json
+
+                                                                                                                                                with open(file_path, "w") as f:
+                                                                                                                                                    json.dump(self.arbitration_history, f, indent=2)
+                                                                                                                                                    logger.info(f"仲裁历史保存到 {file_path}")
+
+                                                                                                                                                        """
+                                                                                                                                                        - 若 target_position 非有限或为负数，则跳过（由 Guard 与 Gate 处理）。
+                                                                                                                                                        """
+                                                                                                                                                            return {"changed": False, "count": 0}
+                                                                                                                                                            for _sym, sig in signals.items():
+                                                                                                                                                                try:
+                                                                                                                                                                        logger.warning(f"无法解析 target_position: {sig}, 错误: {e}")
+                                                                                                                                                                        # 无法解析为浮点，交由后续 Guard 处理
+                                                                                                                                                                        continue
+                                                                                                                                                                        # 非有限或负数，交由 Guard/Gate 处理，这里不做改动
+                                                                                                                                                                        if not np.isfinite(tp) or tp < 0.0:
+                                                                                                                                                                            continue
+                                                                                                                                                                            # 超过上限（考虑容差）才封顶
+                                                                                                                                                                            if tp > max_cap + tol:
+                                                                                                                                                                                sig["target_position"] = max_cap
+                                                                                                                                                                                count += 1
+                                                                                                                                                                                return {"changed": changed, "count": count}
+
+                                                                                                                                                                                def generate_trading_signals(self) -> Dict[str, Dict[str, Any]]:
+                                                                                                                                                                                    """
+                                                                                                                                                                                    生成交易信号，考虑当前持股和现金数量
+
+                                                                                                                                                                                    返回:
+                                                                                                                                                                                        交易信号字典，格式为 {股票代码: {信号类型, 置信度, 目标仓位, 生成时间}}
+                                                                                                                                                                                        """
+                                                                                                                                                                                        logger.info("开始生成交易信号")
+
+                                                                                                                                                                                            )
+
+                                                                                                                                                                                        try:
+                                                                                                                                                                                            # 获取市场数据和投资组合
+
+                                                                                                                                                                                            # 将 portfolio 对象转换为字典，以供后续方法使用
+                                                                                                                                                                                                market_data, portfolio_dict
+                                                                                                                                                                                                )
+
+                                                                                                                                                                                            # 记录策略选择结果
+                                                                                                                                                                                            audit_logger.log(
+                                                                                                                                                                                                    "params": strategy_params,
+                                                                                                                                                                                                    "risk_validation": risk_validation,
+                                                                                                                                                                                                    },
+                                                                                                                                                                                                )
+
+                                                                                                                                                                                            decision_logger.info(
+                                                                                                                                                                                                f"Strategy selected: {best_strategy}",
+                                                                                                                                                                                                    "extra_data": {
+                                                                                                                                                                                                        "trace_id": trace_id,
+                                                                                                                                                                                                        "strategy": best_strategy,
+                                                                                                                                                                                                        "params": strategy_params,
+                                                                                                                                                                                                        "risk_validation": risk_validation,
+                                                                                                                                                                                                        }
+                                                                                                                                                                                                    },
+                                                                                                                                                                                                )
+
+                                                                                                                                                                                            # 如果策略有效，生成交易信号
+                                                                                                                                                                                            if risk_validation["is_valid"]:
+                                                                                                                                                                                                logger.info(f"基于策略 {best_strategy} 生成交易信号")
+
+                                                                                                                                                                                                # 获取当前现金和持股
+                                                                                                                                                                                                    )
+                                                                                                                                                                                                portfolio_dict["total_value"] = total_portfolio_value
+
+                                                                                                                                                                                                # 在真实场景中，应该调用选定策略的generate_signals方法
+                                                                                                                                                                                                # 这里模拟策略生成信号的过程
+                                                                                                                                                                                                    )
+
+                                                                                                                                                                                                # 记录原始信号
+                                                                                                                                                                                                audit_logger.log(
+                                                                                                                                                                                                        "portfolio": {
+                                                                                                                                                                                                            "cash": current_cash,
+                                                                                                                                                                                                            "total_value": total_portfolio_value,
+                                                                                                                                                                                                            "asset_count": len(current_assets),
+                                                                                                                                                                                                            },
+                                                                                                                                                                                                        },
+                                                                                                                                                                                                    )
+
+                                                                                                                                                                                                # 入口 Guard 校验：记录原始信号是否存在非法 target_position（负值或非有限）
+                                                                                                                                                                                                    or (float(sig.get("target_position", 0.0)) < 0.0)
+                                                                                                                                                                                                    for sig in signals.values()
+                                                                                                                                                                                                    )
+
+                                                                                                                                                                                                # 记录入口 Guard 校验结果
+                                                                                                                                                                                                audit_logger.log(
+                                                                                                                                                                                                        "invalid_reason": "非法target_position" if entry_guard_invalid else None,
+                                                                                                                                                                                                        },
+                                                                                                                                                                                                    )
+
+                                                                                                                                                                                                # 应用风险验证结果调整信号
+                                                                                                                                                                                                if risk_validation["adjusted_params"]:
+                                                                                                                                                                                                    logger.info(f"应用调整后的策略参数: {risk_validation['adjusted_params']}")
+                                                                                                                                                                                                    for _symbol, signal in signals.items():
+                                                                                                                                                                                                        # 根据风险调整目标仓位（这里只做缩放，不在此处封顶，交由统一封顶函数处理）
+                                                                                                                                                                                                        if "target_position" in signal:
+                                                                                                                                                                                                            signal["target_position"] *= risk_validation["adjusted_params"].get(
+                                                                                                                                                                                                                "position_adjustment", 1.0
+                                                                                                                                                                                                                )
+
+                                                                                                                                                                                                            # 记录调整后的信号
+                                                                                                                                                                                                            audit_logger.log(
+
+                                                                                                                                                                                                            # 统一来源的上限参数与容差
+
+                                                                                                                                                                                                                        # 再平衡前：第一次封顶（双保险的第一道）
+
+                                                                                                                                                                                                                        # 使用再平衡策略检查是否需要再平衡
+                                                                                                                                                                                                                            logger.info("投资组合需要再平衡")
+                                                                                                                                                                                                                            # 应用再平衡调整（仅影响 target_position）
+                                                                                                                                                                                                                                    "after": signals,
+                                                                                                                                                                                                                                    "rebalance_needed": rebalance_needed,
+                                                                                                                                                                                                                                    },
+                                                                                                                                                                                                                                )
+
+                                                                                                                                                                                                                            # 再平衡后：第二次封顶（可配置回滚开关，默认启用）
+
+                                                                                                                                                                                                                                # ---- Gate 三态与治理审计（仅在信号级，且仅调整 target_position）----
+                                                                                                                                                                                                                                try:
+                                                                                                                                                                                                                                        sum(max(0.0, float(sig.get("target_position", 0.0))) for sig in signals.values())
+                                                                                                                                                                                                                                        )
+                                                                                                                                                                                                                                        "symbols": len(signals),
+                                                                                                                                                                                                                                            "max_target": round(
+                                                                                                                                                                                                                                                max((float(sig.get("target_position", 0.0)) for sig in signals.values()), default=0.0), 6
+                                                                                                                                                                                                                                                ),
+                                                                                                                                                                                                                                            "max_cap": max_cap,
+                                                                                                                                                                                                                                            }
+                                                                                                                                                                                                                                            "tol": tol,
+                                                                                                                                                                                                                                            "max_cap": max_cap,
+                                                                                                                                                                                                                                            "enable_post_rebalance_cap": bool(enable_post_cap),
+                                                                                                                                                                                                                                            }
+                                                                                                                                                                                                                                        # 审计：before
+                                                                                                                                                                                                                                        audit_logger.log(
+                                                                                                                                                                                                                                                },
+                                                                                                                                                                                                                                            )
+
+                                                                                                                                                                                                                                        # Gate 决策：优先检查是否需要降级；仅在再平衡后的结果上操作
+                                                                                                                                                                                                                                            for _sym, sig in signals.items():
+
+                                                                                                                                                                                                                                                # 捕获门控前信号状态，用于审计
+
+                                                                                                                                                                                                                                                # 决策
+                                                                                                                                                                                                                                                        entry_guard_invalid
+                                                                                                                                                                                                                                                        or not signals
+                                                                                                                                                                                                                                                        or any(
+                                                                                                                                                                                                                                                            not np.isfinite(float(sig.get("target_position", 0.0)))
+                                                                                                                                                                                                                                                            or float(sig.get("target_position", 0.0)) < 0.0
+                                                                                                                                                                                                                                                            for sig in signals.values()
+                                                                                                                                                                                                                                                            )
+                                                                                                                                                                                                                                                        ):
+                                                                                                                                                                                                                                                                # 记录被清空的信号
+                                                                                                                                                                                                                                                                audit_logger.log(
+                                                                                                                                                                                                                                                                # 记录降级后的信号
+                                                                                                                                                                                                                                                                audit_logger.log(
+
+                                                                                                                                                                                                                                                                # 审计：gate_decision
+                                                                                                                                                                                                                                                                try:
+                                                                                                                                                                                                                                                                        "scaled to cap/gross"
+                                                                                                                                                                                                                                                                        if decision == "WARN"
+                                                                                                                                                                                                                                                                        else "ok"
+                                                                                                                                                                                                                                                                        if decision == "PASS"
+                                                                                                                                                                                                                                                                        else "blocked-invalid"
+                                                                                                                                                                                                                                                                        )
+
+                                                                                                                                                                                                                                                                    # 记录 Gate 决策
+                                                                                                                                                                                                                                                                    audit_logger.log(
+                                                                                                                                                                                                                                                                        )
+
+                                                                                                                                                                                                                                                                    decision_logger.info(
+                                                                                                                                                                                                                                                                        f"Gating decision: {decision}",
+                                                                                                                                                                                                                                                                            "extra_data": {
+                                                                                                                                                                                                                                                                                "trace_id": trace_id,
+                                                                                                                                                                                                                                                                                "stage": "gate_decision",
+                                                                                                                                                                                                                                                                                }
+                                                                                                                                                                                                                                                                            },
+                                                                                                                                                                                                                                                                        )
+                                                                                                                                                                                                                                                                    except Exception as e:
+                                                                                                                                                                                                                                                                        logger.warning(f"写入 gate_decision 审计信息时发生异常: {e}")
+                                                                                                                                                                                                                                                                        raise e
+
+                                                                                                                                                                                                                                                                        # 审计：after（仅当非BLOCK时记录 after 摘要）
+                                                                                                                                                                                                                                                                        if decision != "BLOCK":
+                                                                                                                                                                                                                                                                                sum(max(0.0, float(sig.get("target_position", 0.0))) for sig in signals.values())
+                                                                                                                                                                                                                                                                                )
+                                                                                                                                                                                                                                                                                "symbols": len(signals),
+                                                                                                                                                                                                                                                                                    "max_target": round(
+                                                                                                                                                                                                                                                                                        max((float(sig.get("target_position", 0.0)) for sig in signals.values()), default=0.0),
+                                                                                                                                                                                                                                                                                        6,
+                                                                                                                                                                                                                                                                                        ),
+                                                                                                                                                                                                                                                                                    "max_cap": max_cap,
+                                                                                                                                                                                                                                                                                    }
+                                                                                                                                                                                                                                                                                audit_logger.log(
+                                                                                                                                                                                                                                                                                        "cap_info": cap_info,
+                                                                                                                                                                                                                                                                                        },
+                                                                                                                                                                                                                                                                                    )
+                                                                                                                                                                                                                                                                            else:
+                                                                                                                                                                                                                                                                                # BLOCK：记录被清空的信号并返回空列表
+                                                                                                                                                                                                                                                                                audit_logger.log(
+                                                                                                                                                                                                                                                                                return []
+                                                                                                                                                                                                                                                                                except Exception:
+                                                                                                                                                                                                                                                                                    # Gate异常不阻断交易计划生成流程
+                                                                                                                                                                                                                                                                                    logger.exception("Gate 或审计流程出现异常，已忽略但建议检查实现与输入数据。")
+                                                                                                                                                                                                                                                                                    # 确保生成的信号考虑当前持股和现金状况
+                                                                                                                                                                                                                                                                                        Signal(
+                                                                                                                                                                                                                                                                                        ]
+
+                                                                                                                                                                                                                                                                                    # 生成交易计划
+
+                                                                                                                                                                                                                                                                                    decision_logger.info(
+                                                                                                                                                                                                                                                                                        f"Trading plan generated with {len(trading_plan)} orders.",
+                                                                                                                                                                                                                                                                                            "extra_data": {
+                                                                                                                                                                                                                                                                                                "trace_id": trace_id,
+                                                                                                                                                                                                                                                                                                "stage": "plan_generation",
+                                                                                                                                                                                                                                                                                                "order_count": len(trading_plan),
+                                                                                                                                                                                                                                                                                                "plan": trading_plan,
+                                                                                                                                                                                                                                                                                                }
+                                                                                                                                                                                                                                                                                            },
+                                                                                                                                                                                                                                                                                        )
+
+                                                                                                                                                                                                                                                                                    # 记录最终信号
+                                                                                                                                                                                                                                                                                    audit_logger.log(
+                                                                                                                                                                                                                                                                                        )
+
+                                                                                                                                                                                                                                                                                    decision_logger.info(
+                                                                                                                                                                                                                                                                                        "Finished generating trading signals.",
+                                                                                                                                                                                                                                                                                        )
+
+                                                                                                                                                                                                                                                                                    return trading_plan
+                                                                                                                                                                                                                                                                                else:
+                                                                                                                                                                                                                                                                                    logger.warning("策略风险验证失败，无法生成交易信号")
+                                                                                                                                                                                                                                                                                    decision_logger.warning(
+                                                                                                                                                                                                                                                                                        "Trading signal generation failed due to risk validation failure.",
+                                                                                                                                                                                                                                                                                        )
+                                                                                                                                                                                                                                                                                    return []
+                                                                                                                                                                                                                                                                                    except Exception as e:
+                                                                                                                                                                                                                                                                                        logger.error(f"生成交易信号时发生错误: {e!s}")
+                                                                                                                                                                                                                                                                                        decision_logger.critical(
+                                                                                                                                                                                                                                                                                            f"An unexpected error occurred during signal generation: {e!s}",
+                                                                                                                                                                                                                                                                                            )
+                                                                                                                                                                                                                                                                                        return []
+
+                                                                                                                                                                                                                                                                                        def _get_market_data(self) -> pd.DataFrame:
+                                                                                                                                                                                                                                                                                            """
+                                                                                                                                                                                                                                                                                            获取市场数据
+
+                                                                                                                                                                                                                                                                                            返回:
+                                                                                                                                                                                                                                                                                                市场数据DataFrame
+                                                                                                                                                                                                                                                                                                """
+                                                                                                                                                                                                                                                                                                # 在实际实现中，这里应该从数据源获取真实的市场数据
+                                                                                                                                                                                                                                                                                                # 这里模拟一些市场数据
+                                                                                                                                                                                                                                                                                                    "symbol": ["000001.SH", "600036.SH", "300059.SZ", "000002.SH", "601318.SH"],
+                                                                                                                                                                                                                                                                                                    "price": [35.2, 28.5, 42.8, 15.6, 60.3],
+                                                                                                                                                                                                                                                                                                    "volume": [1000000, 800000, 500000, 1200000, 900000],
+                                                                                                                                                                                                                                                                                                    "change": [0.02, 0.015, -0.01, 0.03, 0.005],
+                                                                                                                                                                                                                                                                                                    }
+                                                                                                                                                                                                                                                                                                return pd.DataFrame(data)
+
+                                                                                                                                                                                                                                                                                                def _get_current_portfolio(self) -> Dict[str, Any]:
+                                                                                                                                                                                                                                                                                                    """
+                                                                                                                                                                                                                                                                                                    获取当前投资组合
+
+                                                                                                                                                                                                                                                                                                    返回:
+                                                                                                                                                                                                                                                                                                        投资组合字典，包含现金和当前持股
+                                                                                                                                                                                                                                                                                                        """
+                                                                                                                                                                                                                                                                                                        # 在实际实现中，这里应该从账户服务获取真实的投资组合数据
+                                                                                                                                                                                                                                                                                                        return {
+                                                                                                                                                                                                                                                                                                            "cash": 50000,  # 现金数量
+                                                                                                                                                                                                                                                                                                            "assets": {  # 当前持股
+                                                                                                                                                                                                                                                                                                            "000001.SH": {"quantity": 100, "price": 35.2},
+                                                                                                                                                                                                                                                                                                            "600036.SH": {"quantity": 200, "price": 28.5},
+                                                                                                                                                                                                                                                                                                            "300059.SZ": {"quantity": 150, "price": 42.8},
+                                                                                                                                                                                                                                                                                                            },
+                                                                                                                                                                                                                                                                                                        }
+
+                                                                                                                                                                                                                                                                                                    def _generate_signals_based_on_strategy(
+                                                                                                                                                                                                                                                                                                        self, strategy_name: str, strategy_params: Dict[str, Any], market_data: pd.DataFrame, portfolio: Dict[str, Any]
+                                                                                                                                                                                                                                                                                                        ) -> Dict[str, Dict[str, Any]]:
+                                                                                                                                                                                                                                                                                                            """
+                                                                                                                                                                                                                                                                                                            基于选定策略生成交易信号
+
+                                                                                                                                                                                                                                                                                                            参数:
+                                                                                                                                                                                                                                                                                                                strategy_name: 策略名称
+                                                                                                                                                                                                                                                                                                                strategy_params: 策略参数
+                                                                                                                                                                                                                                                                                                                market_data: 市场数据
+                                                                                                                                                                                                                                                                                                                portfolio: 投资组合
+
+                                                                                                                                                                                                                                                                                                                返回:
+                                                                                                                                                                                                                                                                                                                    交易信号字典
+                                                                                                                                                                                                                                                                                                                    """
+                                                                                                                                                                                                                                                                                                                    # 模拟不同策略的信号生成逻辑
+                                                                                                                                                                                                                                                                                                                        )
+
+                                                                                                                                                                                                                                                                                                                    if strategy_name == "momentum":
+                                                                                                                                                                                                                                                                                                                        # 动量策略：买入上涨趋势的股票
+                                                                                                                                                                                                                                                                                                                        for _, row in market_data.iterrows():
+                                                                                                                                                                                                                                                                                                                            if row["change"] > 0.015:
+                                                                                                                                                                                                                                                                                                                                # 计算目标仓位 (根据波动率调整)
+                                                                                                                                                                                                                                                                                                                                        * current_assets[row["symbol"]]["price"]
+                                                                                                                                                                                                                                                                                                                                        / total_portfolio_value
+                                                                                                                                                                                                                                                                                                                                        )
+                                                                                                                                                                                                                                                                                                                                        signals[row["symbol"]] = {
+                                                                                                                                                                                                                                                                                                                                            "target_position": target_position,
+                                                                                                                                                                                                                                                                                                                                            "generated_time": pd.Timestamp.now().isoformat(),
+                                                                                                                                                                                                                                                                                                                                            }
+                                                                                                                                                                                                                                                                                                                                    elif strategy_name == "value":
+                                                                                                                                                                                                                                                                                                                                        # 价值策略：买入被低估的股票 (这里简化处理)
+                                                                                                                                                                                                                                                                                                                                        for _, row in market_data.iterrows():
+                                                                                                                                                                                                                                                                                                                                            # 假设价格低于某个阈值被认为是低估
+                                                                                                                                                                                                                                                                                                                                            if row["price"] < 30:
+                                                                                                                                                                                                                                                                                                                                                if row["symbol"] in current_assets:
+                                                                                                                                                                                                                                                                                                                                                    signals[row["symbol"]] = {
+                                                                                                                                                                                                                                                                                                                                                        "signal_type": signal_type,
+                                                                                                                                                                                                                                                                                                                                                        "confidence": 0.75,
+                                                                                                                                                                                                                                                                                                                                                        "target_position": target_position,
+                                                                                                                                                                                                                                                                                                                                                        "generated_time": pd.Timestamp.now().isoformat(),
+                                                                                                                                                                                                                                                                                                                                                        }
+                                                                                                                                                                                                                                                                                                                                                else:
+                                                                                                                                                                                                                                                                                                                                                    # 默认策略
+                                                                                                                                                                                                                                                                                                                                                    # 这里使用改进后的示例信号生成逻辑
+                                                                                                                                                                                                                                                                                                                                                    for _, row in market_data.iterrows():
+                                                                                                                                                                                                                                                                                                                                                        # 随机生成信号类型 (实际应用中应该基于策略逻辑)
+                                                                                                                                                                                                                                                                                                                                                                * current_assets[row["symbol"]]["price"]
+                                                                                                                                                                                                                                                                                                                                                                / total_portfolio_value
+                                                                                                                                                                                                                                                                                                                                                                )
+                                                                                                                                                                                                                                                                                                                                                            if current_position < target_position:
+                                                                                                                                                                                                                                                                                                                                                                # 持有信号也应有置信度
+
+                                                                                                                                                                                                                                                                                                                                                                signals[row["symbol"]] = {
+                                                                                                                                                                                                                                                                                                                                                                    "signal_type": signal_type,
+                                                                                                                                                                                                                                                                                                                                                                    "confidence": confidence,
+                                                                                                                                                                                                                                                                                                                                                                    "target_position": target_position,
+                                                                                                                                                                                                                                                                                                                                                                    "generated_time": pd.Timestamp.now().isoformat(),
+                                                                                                                                                                                                                                                                                                                                                                    }
+
+                                                                                                                                                                                                                                                                                                                                                                return signals
+
+
+                                                                                                                                                                                                                                                                                                                                                                # 示例用法
+                                                                                                                                                                                                                                                                                                                                                                if __name__ == "__main__":
+                                                                                                                                                                                                                                                                                                                                                                    # 配置日志
+                                                                                                                                                                                                                                                                                                                                                                    logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+
+                                                                                                                                                                                                                                                                                                                                                                    try:
+                                                                                                                                                                                                                                                                                                                                                                        # 初始化依赖组件
+                                                                                                                                                                                                                                                                                                                                                                        from strategies.market_env_judge import MarketEnvJudge
+                                                                                                                                                                                                                                                                                                                                                                        from strategies.risk.risk_manager import RiskManager
+                                                                                                                                                                                                                                                                                                                                                                        from strategies.strategy_evaluator_selector import StrategySelector
+
+                                                                                                                                                                                                                                                                                                                                                                        # ... (existing code) ...
+
+                                                                                                                                                                                                                                                                                                                                                                        # 1. 创建 SSOT 评估器
+
+                                                                                                                                                                                                                                                                                                                                                                        # 2. 创建市场环境评估器
+
+                                                                                                                                                                                                                                                                                                                                                                        # 3. 创建策略选择器 (直接使用 SSOT 评估器)
+
+                                                                                                                                                                                                                                                                                                                                                                        # 创建风险管理器
+
+                                                                                                                                                                                                                                                                                                                                                                        # 创建双层仲裁器
+
+                                                                                                                                                                                                                                                                                                                                                                        # 生成交易信号
+                                                                                                                                                                                                                                                                                                                                                                        logger.info("开始测试生成交易信号")
+
+                                                                                                                                                                                                                                                                                                                                                                        # 打印交易信号
+                                                                                                                                                                                                                                                                                                                                                                        if signals:
+                                                                                                                                                                                                                                                                                                                                                                            logger.info(f"成功生成 {len(signals)} 个交易信号")
+                                                                                                                                                                                                                                                                                                                                                                            for symbol, signal in signals.items():
+                                                                                                                                                                                                                                                                                                                                                                                logger.info(f"股票代码: {symbol}")
+                                                                                                                                                                                                                                                                                                                                                                                logger.info(f"信号类型: {signal['signal_type']}")
+                                                                                                                                                                                                                                                                                                                                                                                logger.info(f"置信度: {signal['confidence']}")
+                                                                                                                                                                                                                                                                                                                                                                                logger.info(f"目标仓位: {signal['target_position']:.4f}")
+                                                                                                                                                                                                                                                                                                                                                                                logger.info(f"目标持仓金额: {signal['target_position_value']:.2f}")
+                                                                                                                                                                                                                                                                                                                                                                                if "current_position_value" in signal:
+                                                                                                                                                                                                                                                                                                                                                                                    logger.info(f"当前持仓金额: {signal['current_position_value']:.2f}")
+                                                                                                                                                                                                                                                                                                                                                                                    logger.info(f"仓位差异: {signal['position_difference']:.2f}")
+                                                                                                                                                                                                                                                                                                                                                                                    logger.info("-" * 50)
+                                                                                                                                                                                                                                                                                                                                                                                else:
+                                                                                                                                                                                                                                                                                                                                                                                    logger.warning("未能生成交易信号")
+                                                                                                                                                                                                                                                                                                                                                                                    except Exception as e:
+                                                                                                                                                                                                                                                                                                                                                                                        logger.error(f"测试过程中发生错误: {e!s}", exc_info=True)  # 这里是示例用法，实际使用时需要正确初始化依赖

@@ -14,8 +14,14 @@ class TushareMapper:
         "high": "high",
         "low": "low",
         "close": "close",
+        "pre_close": "pre_close",
+        "change": "change",
+        "pct_chg": "pct_chg",
         "vol": "volume",
         "amount": "amount",
+        "turnover_rate": "turnover_rate",
+        "market_cap": "market_cap",
+        "circ_mv": "circ_mv",
     }
 
     # 分钟k线特有字段
@@ -24,7 +30,7 @@ class TushareMapper:
         "volume": "volume",
     }
 
-    # 财务指标映射（示例，后续补齐）
+    # 财务指标映射
     financial_mapping: ClassVar[Dict[str, str]] = {
         "end_date": "report_date",
         "eps": "eps",
@@ -33,7 +39,6 @@ class TushareMapper:
         "total_assets": "total_assets",
         "total_liab": "total_liabilities",
         "revenue": "revenue",
-        # "growth_rate": 需计算或另源
     }
 
     @staticmethod
@@ -46,8 +51,9 @@ class TushareMapper:
 
     @staticmethod
     def map_minute(df: pd.DataFrame) -> pd.DataFrame:
-        mapping = {**TushareMapper.price_mapping, **TushareMapper.minute_extra_mapping}
-        return df.rename(columns=mapping)
+        # 结合通用价格映射和分钟特定映射
+        combined_mapping = {**TushareMapper.price_mapping, **TushareMapper.minute_extra_mapping}
+        return df.rename(columns=combined_mapping)
 
     @staticmethod
     def map_financial(df: pd.DataFrame) -> pd.DataFrame:

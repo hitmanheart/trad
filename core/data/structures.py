@@ -1,25 +1,27 @@
-import logging
-import queue
-import uuid
+from __future__ import annotations
 
-from dataclasses import dataclass, field
+import queue
+
+from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, Iterator, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Iterator
 
 import pandas as pd
 
 from core.events import OrderEvent
 from core.exceptions import InsufficientFundsError, InsufficientPositionError
-from core.position_sizing.sizer_engines import AbstractPositionSizer
 
-logger = logging.getLogger(__name__)
+# 原先此处直接导入会造成循环依赖：from core.position_sizing.sizer_engines import AbstractPositionSizer
+# 调整为仅在类型检查时导入，运行时不引入依赖，避免循环导入
+if TYPE_CHECKING:
+    from core.position_sizing.sizer_engines import AbstractPositionSizer
 
 
 @dataclass
 class Position:
     """
-    代表一个持仓。
+    最小持仓对象，仅包含标的与数量。
     """
 
     asset_id: str
@@ -28,21 +30,21 @@ class Position:
 
 class MarketData:
     """
-    封装和提供回测所需的市场数据。
+    提供回测所需的最小市场数据接口。
+    - data: 行为日期索引（DatetimeIndex），列为 MultiIndex[(symbol, field)] 或 单层列名 symbol。
+    - price_field: 用于估值/回测的价格字段，默认 'close'。
     """
 
     def __init__(self, data: pd.DataFrame, price_field: str = "close"):
         if not isinstance(data.index, pd.DatetimeIndex):
             raise ValueError("数据索引必须是 pd.DatetimeIndex 类型。")
-        self.data = data
-        self.price_field = price_field
-
-        # 根据列索引类型初始化assets列表
-        if isinstance(data.columns, pd.MultiIndex):
-            self.assets = data.columns.get_level_values(0).unique().tolist()
+        self.data: pd.DataFrame = data.sort_index()
+        self.price_field: str = price_field
+        # 资产列表：MultiIndex 取 level 0；否则取全部列名
+        if isinstance(self.data.columns, pd.MultiIndex):
+            self.assets = self.data.columns.get_level_values(0).unique().tolist()
         else:
-            # 对于单层索引，将每个列名作为一个资产
-            self.assets = data.columns.tolist()
+            self.assets = [str(c) for c in self.data.columns.tolist()]
 
     @property
     def start_date(self) -> datetime:
@@ -52,306 +54,235 @@ class MarketData:
     def end_date(self) -> datetime:
         return self.data.index.max()
 
-    def get_history_for_symbol(self, symbol: str, date: datetime, lookback_days: int) -> Optional[pd.DataFrame]:
+    def get_history_for_symbol(self, symbol: str, date: datetime, lookback_days: int) -> pd.DataFrame | None:
         """
-        获取指定标的在特定日期前回溯一段时间的历史数据。
-
-        Args:
-            symbol: 标的ID.
-            date: 结束日期（包含）.
-            lookback_days: 回溯天数.
-
-        Returns:
-            一个包含历史数据的DataFrame，如果数据不足则返回None.
+        获取指定标的在特定日期前（含当日）的最近 N 天历史数据。
+        返回包含各字段列的 DataFrame；若数据不足返回 None。
         """
         if symbol not in self.assets:
             return None
-
-        # 获取到指定日期的所有数据
+        # 截取到指定日期（含）
         data_up_to_date = self.data.loc[:date]
-
-        # 根据列索引类型筛选特定标的
+        if data_up_to_date.empty:
+            return None
         if isinstance(self.data.columns, pd.MultiIndex):
-            symbol_data = data_up_to_date.xs(symbol, level=0, axis=1)
-        else:
-            # 对于单层索引，直接选择列
-            if symbol in data_up_to_date.columns:
-                symbol_data = data_up_to_date[[symbol]]
-            else:
+            try:
+                symbol_data = data_up_to_date.loc[:, symbol]
+            except KeyError:
                 return None
-
-        # 如果数据点少于回溯天数，则认为历史数据不足
+        else:
+            if symbol not in data_up_to_date.columns:
+                return None
+            symbol_data = data_up_to_date[[symbol]].rename(columns={symbol: self.price_field})
         if len(symbol_data) < lookback_days:
             return None
-
-        # 返回最近N天的数据
         return symbol_data.tail(lookback_days)
 
-    def get_snapshot(self, date: datetime) -> Dict[str, Dict[str, Any]]:
+    def get_snapshot(self, date: datetime) -> dict[str, dict[str, Any]]:
         """
         获取指定日期的市场快照。
-
-        Args:
-            date: 日期。
-
-        Returns:
-            一个包含市场快照的字典。
+        返回：{ symbol: { price_field: value, 'price': value, ... } }
+        若该日不存在数据，返回空字典。
         """
         if date not in self.data.index:
             return {}
-
+        snapshot: dict[str, dict[str, Any]] = {}
         if isinstance(self.data.columns, pd.MultiIndex):
-            snapshot = self.data.loc[date].unstack(level=0).T.to_dict("index")
+            row = self.data.loc[date]
+            for sym in self.assets:
+                if sym in row.index.get_level_values(0):
+                    fields = row.loc[sym]
+                    price_val = float(
+                        fields.get(self.price_field, float("nan")) if hasattr(fields, "get") else float("nan")
+                    )
+                    d = {}
+                    for k, v in fields.items():
+                        d[k] = float(v) if pd.notna(v) else None
+                    d.setdefault("price", price_val)
+                    d.setdefault(self.price_field, price_val)
+                    snapshot[sym] = d
         else:
-            daily_data = self.data.loc[date]
-            snapshot = {}
-            for col in daily_data.index:
-                asset_id = str(col)
-                snapshot[asset_id] = {"close": daily_data[col], "price": daily_data[col]}
+            row = self.data.loc[date]
+            for col in self.data.columns:
+                val = float(row[col]) if pd.notna(row[col]) else None
+                snapshot[str(col)] = {self.price_field: val, "price": val}
         return snapshot
 
-    def iter_dates(self) -> Iterator[Tuple[datetime, Dict[str, Dict[str, Any]]]]:
-        """
-        按日期迭代市场数据，生成每个时间点的市场快照。
-        """
-        for date in self.data.index:
-            yield date, self.get_snapshot(date)
+    def iter_dates(self) -> Iterator[tuple[datetime, dict[str, dict[str, Any]]]]:
+        for dt in self.data.index:
+            yield dt, self.get_snapshot(dt)
 
 
 class Portfolio:
     """
-    管理投资组合的状态，包括现金、持仓和历史价值。
+    管理投资组合的状态，包括现金、持仓和历史价值（最小实现）。
     """
 
     def __init__(
         self,
-        initial_capital: float,
-        start_date: datetime,
-        event_queue: queue.Queue,
-        market_data: "MarketData",
-        position_sizer: Optional[AbstractPositionSizer] = None,
+        initial_capital: float = 0.0,
+        start_date: datetime | None = None,
+        event_queue: queue.Queue | None = None,
+        market_data: MarketData | None = None,
+        position_sizer: AbstractPositionSizer | None = None,
     ):
-        self.initial_capital = initial_capital
-        self.start_date = start_date
-        self.cash = initial_capital
-        self.positions: Dict[str, float] = {}
-        self.holdings_value = 0.0
-        self.total_value = initial_capital
-        self.decision_value = initial_capital  # 新增：用于交易决策的基准价值
-        self.history = []
+        self.initial_capital = float(initial_capital or 0.0)
+        self.start_date = start_date or datetime.now()
+        self.cash: float = float(initial_capital or 0.0)
+        self.positions: dict[str, float] = {}
+        self.holdings_value: float = 0.0
+        self.total_value: float = float(initial_capital or 0.0)
+        self.decision_value: float = float(initial_capital or 0.0)
+        self.history: list = []
         self.position_sizer = position_sizer
-        self.event_queue = event_queue
+        self.event_queue = event_queue or queue.Queue()
         self.market_data = market_data
 
-    def process_signal(self, signal_event):
+    # ---------- 交易与事件 ----------
+    def process_signal(self, signal_event) -> None:
         """
-        处理交易信号，计算订单大小并生成订单事件。
+        处理交易信号，交由 position_sizer 计算订单规模并入队。
+        保持事件/字段契约，仅最小实现。
         """
-        sized_order = self.position_sizer.size_order(self, signal_event, self.market_data)
+        if self.position_sizer is None:
+            return
+        direction = "BUY" if str(signal_event.signal_type).upper() in {"BUY", "LONG"} else "SELL"
+        initial_order = OrderEvent(
+            strategy_tag=signal_event.strategy_tag,
+            symbol=signal_event.symbol,
+            order_type="MARKET",
+            quantity=0,
+            direction=direction,
+            price=None,
+            order_id=None,
+            metadata={},
+        )
+        sized_order = self.position_sizer.size_order(self, initial_order, self.market_data)
+        if sized_order and sized_order.quantity and sized_order.quantity > 0:
+            self.event_queue.put(sized_order)
 
-        if sized_order and sized_order.quantity > 0:
-            order_event = OrderEvent(
-                asset_id=sized_order.asset_id,
-                quantity=sized_order.quantity,
-                side=sized_order.side,
-                order_type=OrderType.MARKET,
-                order_id=sized_order.order_id,
-                strategy_tag=signal_event.signal_source,
-            )
-            self.event_queue.put(order_event)
-
-    def process_next_market_data(self, symbol: str, date: datetime):
+    def execute_market_order(self, order: OrderEvent, price: float) -> None:
         """
-        处理下一个交易日的市场数据
+        以市价执行订单（最小实现）。
+        - BUY: 需要现金充足；
+        - SELL: 需要持仓充足；
+        成功后更新现金与持仓，不处理滑点与费用（最小实现）。
         """
-        # 这里可以添加具体的实现逻辑
-        # 目前是一个简单的占位实现
+        if price is None or price <= 0:
+            raise ValueError("无效的成交价格。")
+        qty = int(order.quantity or 0)
+        if qty <= 0:
+            return
+        symbol = order.symbol
+        side = str(order.direction).upper()
+        if side == "BUY":
+            cost = float(price) * qty
+            if self.cash + 1e-12 < cost:
+                raise InsufficientFundsError(f"资金不足：需要 {cost:.2f}，可用 {self.cash:.2f}")
+            self.cash -= cost
+            self.positions[symbol] = self.positions.get(symbol, 0.0) + qty
+        elif side == "SELL":
+            pos = float(self.positions.get(symbol, 0.0))
+            if pos + 1e-12 < qty:
+                raise InsufficientPositionError(f"持仓不足：{symbol} 现有 {pos}，试图卖出 {qty}")
+            self.positions[symbol] = pos - qty
+            if self.positions[symbol] <= 0:
+                self.positions.pop(symbol, None)
+            proceeds = float(price) * qty
+            self.cash += proceeds
+        else:
+            return
+        self.total_value = self.cash + self.holdings_value
 
-    def update_market_value(self, market_data: Dict[str, Any], price_field: str = "close", from_snapshot: bool = True):
+    # ---------- 估值 ----------
+    def update_market_value(
+        self, market_data: dict[str, Any], price_field: str = "close", from_snapshot: bool = True
+    ) -> None:
         """
         根据最新的市场价格更新持仓市值。
-
-        Args:
-            market_data: 市场数据，可以是以下两种格式之一：
-                1. 市场快照格式 (from_snapshot=True): Dict[str, Dict[str, Any]]
-                   例如：{'STOCK_A': {'close': 10.0, 'open': 9.5}, 'STOCK_B': {'close': 20.0}}
-                2. 价格字典格式 (from_snapshot=False): Dict[str, float]
-                   例如：{'STOCK_A': 10.0, 'STOCK_B': 20.0}
-            price_field: 当使用市场快照格式时，用于获取价格的字段名
-            from_snapshot: 是否从市场快照格式更新价值
+        - market_data: 可为快照 {sym: {field: val}}，或价格字典 {sym: price}。
+        - price_field: 使用的价格字段名（快照时有效）。
+        - from_snapshot: True 表示传入的是快照格式。
         """
         self.holdings_value = 0.0
         for asset_id, quantity in self.positions.items():
             if asset_id not in market_data:
                 continue
-
             if from_snapshot:
-                # 从市场快照格式获取价格
-                if price_field in market_data[asset_id]:
-                    price = market_data[asset_id][price_field]
-                    if price > 0:  # 确保价格有效
-                        self.holdings_value += quantity * price
+                info = market_data[asset_id]
+                price = info.get(price_field) if isinstance(info, dict) else None
+                if price is None:
+                    price = info.get("price") if isinstance(info, dict) else None
             else:
-                # 直接从价格字典获取价格
-                price = market_data[asset_id]
-                if price > 0:  # 确保价格有效
-                    self.holdings_value += quantity * price
-
+                price = market_data.get(asset_id)
+            if price is None or price <= 0:
+                continue
+            self.holdings_value += float(quantity) * float(price)
         self.total_value = self.cash + self.holdings_value
 
     def update_decision_value(
-        self, market_data: Dict[str, Any], price_field: str = "close", from_snapshot: bool = True
-    ):
+        self, market_data: dict[str, Any], price_field: str = "close", from_snapshot: bool = True
+    ) -> None:
         """
-        根据市场价格更新用于交易决策的基准价值。这个价值将用于计算目标持仓数量。
-
-        Args:
-            market_data: 市场数据，格式同 update_market_value
-            price_field: 当使用市场快照格式时，用于获取价格的字段名
-            from_snapshot: 是否从市场快照格式更新价值
+        根据市场价格更新用于交易决策的基准价值。最小实现与市值一致。
         """
-        holdings_value = 0.0
-        for asset_id, quantity in self.positions.items():
-            if asset_id not in market_data:
-                continue
+        self.update_market_value(market_data, price_field=price_field, from_snapshot=from_snapshot)
+        self.decision_value = self.total_value
 
-            if from_snapshot:
-                if price_field in market_data[asset_id]:
-                    price = market_data[asset_id][price_field]
-                    if price > 0:
-                        holdings_value += quantity * price
-            else:
-                price = market_data[asset_id]
-                if price > 0:
-                    holdings_value += quantity * price
+    # ---------- 其他占位 ----------
+    def process_next_market_data(self, symbol: str, date: datetime) -> None:
+        """占位方法，保持契约。"""
+        return
 
-        self.decision_value = self.cash + holdings_value
-
-    def execute_market_order(self, order, price: float):
-        """
-        执行市价单，更新现金和持仓。
-        注意：这是一个简化实现，未考虑交易成本和滑点。
-        """
-        asset_id = order.symbol
-        quantity = order.quantity
-
-        if order.direction == "BUY":
-            cost = quantity * price
-            if self.cash < cost:
-                logger.warning(
-                    f"Order failed due to insufficient funds. "
-                    f"Order ID: {order.order_id}, "
-                    f"Required: {cost}, Available: {self.cash}"
-                )
-                raise InsufficientFundsError(
-                    f"Insufficient funds to execute order {order.order_id}. Required: {cost}, Available: {self.cash}"
-                )
-            self.cash -= cost
-            self.positions[asset_id] = self.positions.get(asset_id, 0) + quantity
-        elif order.direction == "SELL":
-            current_position = self.positions.get(asset_id, 0)
-            if current_position < quantity:
-                logger.warning(
-                    f"Order failed due to insufficient position. "
-                    f"Order ID: {order.order_id}, "
-                    f"Required: {quantity}, Available: {current_position}"
-                )
-                raise InsufficientPositionError(
-                    f"Insufficient position to execute order {order.order_id}. "
-                    f"Required: {quantity}, Available: {current_position}"
-                )
-            revenue = quantity * price
-            self.cash += revenue
-            self.positions[asset_id] -= quantity
-            if self.positions[asset_id] == 0:
-                del self.positions[asset_id]
-
-    def record_daily_state(self, date: datetime):
-        """
-        记录当天的投资组合状态。
-        """
+    def record_daily_state(self, date: datetime) -> None:
+        """记录当天的投资组合状态。"""
         record = {
             "date": date,
             "total_value": self.total_value,
             "cash": self.cash,
             "holdings_value": self.holdings_value,
-            "positions": self.positions.copy(),
+            "positions": dict(self.positions),
         }
         self.history.append(record)
 
     def get_history(self) -> pd.DataFrame:
-        """
-        以DataFrame格式返回投资组合的历史记录。
-        """
+        """以DataFrame格式返回投资组合的历史记录。"""
+        if not self.history:
+            return pd.DataFrame(columns=["total_value", "cash", "holdings_value", "positions"])  # 空框架
         return pd.DataFrame(self.history).set_index("date")
 
 
+# ========== 交易最小契约（为 SignalConverter 与测试提供） ==========
 class OrderSide(Enum):
-    """订单方向"""
+    """买卖方向枚举。"""
 
-    BUY = "BUY"  # 买入
-    SELL = "SELL"  # 卖出
-
-
-class OrderType(Enum):
-    """订单类型"""
-
-    MARKET = "MARKET"  # 市价单
-    LIMIT = "LIMIT"  # 限价单
-
-
-class OrderStatus(Enum):
-    """订单状态"""
-
-    PENDING_SUBMIT = "PENDING_SUBMIT"  # 待提交
-    SUBMITTED = "SUBMITTED"  # 已提交
-    PARTIALLY_FILLED = "PARTIALLY_FILLED"  # 部分成交
-    FILLED = "FILLED"  # 完全成交
-    CANCELLED = "CANCELLED"  # 已取消
-    FAILED = "FAILED"  # 失败
+    BUY = "BUY"
+    SELL = "SELL"
 
 
 @dataclass
 class Signal:
     """
-    交易信号，由策略生成，表达对某个标的的目标持仓比例。
+    策略信号（最小定义）
+    - symbol: 标的代码
+    - target_position: 目标仓位（0.0~1.0 的权重或占比）
+    - signal_source: 信号来源标识（可选）
     """
 
     symbol: str
-    target_position: float  # 目标持仓比例（占总资产的百分比）
-    signal_source: str  # 信号来源（策略名）
-    timestamp: datetime = field(default_factory=datetime.now)
+    target_position: float
+    signal_source: str | None = None
 
 
 @dataclass
 class OrderRequest:
     """
-    订单请求，由SignalConverter生成，用于向执行端发起交易。
+    下单请求（最小定义）
+    - asset_id: 标的代码
+    - side: 方向（BUY/SELL）
+    - quantity: 股数（已按最小手数取整）
     """
 
     asset_id: str
-    quantity: int
     side: OrderSide
-    order_type: OrderType = OrderType.MARKET
-    limit_price: Optional[float] = None  # 对于市价单，此项可为None
-    order_id: str = field(default_factory=lambda: str(uuid.uuid4()))
-    tags: Optional[Dict[str, Any]] = None
-    timestamp: datetime = field(default_factory=datetime.now)
-
-
-@dataclass
-class GeneratedStrategy:
-    """
-    代表由 autogen 模块自动生成的策略实例。
-    """
-
-    content: Dict[str, Any]  # 策略的完整代码或其可执行表示
-    parameters: Dict[str, Any]  # 策略的超参数
-    env_affinity: Dict[str, float]  # 环境亲和度，键为环境标签，值为适应度分数
-    strategy_id: str = field(default_factory=lambda: str(uuid.uuid4()))
-    language: str = "python"  # 策略实现的语言
-    performance_metrics: Optional[Dict[str, float]] = None  # 回测或实盘性能指标
-    creation_timestamp: datetime = field(default_factory=datetime.now)
-    last_updated_timestamp: datetime = field(default_factory=datetime.now)
-    version: int = 1
-    author: str = "autogen"
+    quantity: int

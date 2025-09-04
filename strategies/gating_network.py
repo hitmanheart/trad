@@ -34,15 +34,13 @@ class GatingNetwork(nn.Module):
             torch.Tensor: 每个专家的权重。
         """
         weights = self.gate(x)
-
         if trace_id:
             audit_logger.log(
-                stage="gating_decision",
-                event="expert_weights_calculated",
                 trace_id=trace_id,
-                data={"input_features": x.tolist(), "output_weights": weights.tolist()},
+                stage="gating",
+                message="Gating network produced expert weights.",
+                data={"input_shape": x.shape, "weights": weights.tolist()},
             )
-
         return weights
 
 
@@ -57,18 +55,17 @@ def get_gating_input(market_env: Dict[str, Any], stock_features: Dict[str, Any])
     Returns:
         torch.Tensor: 门控网络的输入张量。
     """
-    # 在这里，你需要根据实际的数据格式来构建输入张量。
     # 这是一个示例，假设我们将市场环境的概率分布和一些股票特征拼接起来。
-
-    market_state_probs = market_env.get("state_probabilities", [0.25, 0.25, 0.25, 0.25])
+    market_probs = market_env.get("state_probabilities", [0.25, 0.25, 0.25, 0.25])
 
     # 你需要根据 stock_selector.py 中获取的特征来填充这里
-    stock_feature_values = [
+    features = [
         stock_features.get("feature1", 0),
         stock_features.get("feature2", 0),
         # ...
     ]
 
-    combined_features = market_state_probs + stock_feature_values
+    # 确保所有部分都是数值
+    combined_features = market_probs + features
 
     return torch.tensor(combined_features, dtype=torch.float32)

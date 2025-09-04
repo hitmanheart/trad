@@ -13,7 +13,6 @@ from .missing_value_handler import MissingValueHandler
 from .outlier_detector import OutlierDetector
 from .quality_report import DataQualityReport
 
-# Configure the logger for this module
 logger = logging.getLogger(__name__)
 
 
@@ -36,24 +35,19 @@ class DataValidator:
         self.data_type = data_type
         self.config = config
         self.is_enabled = config.get("enabled", False)
-
-        # Initialize the report tool first, as it might be used even if other handlers are disabled.
-        report_config = self.config.get("report", {})
-        self.report = DataQualityReport(data_type, report_config)
+        self.report = DataQualityReport(data_type, config.get("report_config", {}))
 
         if not self.is_enabled:
-            logger.info(f"[DataValidator] for data type '{self.data_type}' is disabled.")
             return
 
-        # Initialize individual handlers based on the configuration
-        mv_config = self.config.get("policies", {}).get("missing_values", {})
-        if mv_config.get("enabled", False):
+        mv_config = self.config.get("missing_values")
+        if mv_config and mv_config.get("enabled", False):
             self.missing_value_handler = MissingValueHandler(mv_config)
         else:
             self.missing_value_handler = None
 
-        od_config = self.config.get("policies", {}).get("outliers", {})
-        if od_config.get("enabled", False):
+        od_config = self.config.get("outliers")
+        if od_config and od_config.get("enabled", False):
             self.outlier_detector = OutlierDetector(od_config)
         else:
             self.outlier_detector = None
@@ -68,8 +62,8 @@ class DataValidator:
 
         Returns:
             A tuple containing:
-                - pd.DataFrame: The cleaned and validated DataFrame.
-                - DataQualityReport: The quality report containing details of the validation.
+            - pd.DataFrame: The cleaned and validated DataFrame.
+            - DataQualityReport: The quality report containing details of the validation.
         """
         if not self.is_enabled:
             logger.debug(f"[DataValidator] Validation skipped for '{self.data_type}' as it is disabled.")
@@ -121,14 +115,12 @@ class DataValidator:
 
     def _check_and_warn(self, report: DataQualityReport, symbol: str):
         """
-        Checks the quality report against thresholds and logs warnings.
+        Checks the quality report for any issues that exceed thresholds and logs warnings.
         """
         summary = report.get_summary()
-        thresholds = self.config.get("warning_thresholds", {})
+        thresholds = self.config.get("alert_thresholds", {})
 
-        missing_ratio_threshold = thresholds.get("total_missing_ratio", 0.1)  # 10%
-        outlier_ratio_threshold = thresholds.get("total_outlier_ratio", 0.05)  # 5%
-
+        missing_ratio_threshold = thresholds.get("missing_value_ratio", 0.05)
         if summary.get("total_missing_ratio", 0) > missing_ratio_threshold:
             logger.warning(
                 f"DATA_QUALITY_ALERT for {symbol}: "
@@ -136,6 +128,7 @@ class DataValidator:
                 f"exceeds threshold ({missing_ratio_threshold:.2%})"
             )
 
+        outlier_ratio_threshold = thresholds.get("outlier_ratio", 0.01)
         if summary.get("total_outlier_ratio", 0) > outlier_ratio_threshold:
             logger.warning(
                 f"DATA_QUALITY_ALERT for {symbol}: "

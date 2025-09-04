@@ -29,7 +29,7 @@ class EventQueue:
         """
         self._queue = queue.Queue(maxsize=maxsize)
 
-    def put(self, event: Event, block: bool = True, timeout: Optional[float] = None):
+    def put(self, event: Event, block: bool = True, timeout: Optional[float] = None) -> None:
         """
         向队列中添加事件
 
@@ -74,13 +74,13 @@ class EventQueue:
         """
         return self._queue.qsize()
 
-    def task_done(self):
+    def task_done(self) -> None:
         """
         标记任务完成
         """
         self._queue.task_done()
 
-    def join(self):
+    def join(self) -> None:
         """
         等待队列中的所有任务完成
         """

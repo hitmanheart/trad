@@ -3,24 +3,39 @@
 from importlib import import_module
 from typing import Any
 
+# PEP 582: Lazy loading for submodules
 __all__ = [
     "BaseTrader",
     "ExplorerTrader",
     "MarketEnvJudge",
     "ParameterOptimizer",
+    "AIEvolutionaryFramework",
+    "BaseEnvTrader",
+    "GeneticTrader",
+    "EvolutionManager",
+    "RLAgent",
+    "AdaptiveThresholdSystem",
 ]
 
-_MODULE_ATTR_MAP = {
-    "BaseTrader": "strategies.base_trader",
-    "ParameterOptimizer": "strategies.evolutionary_optimizer",
-    "ExplorerTrader": "strategies.trader_explorer",
-    "MarketEnvJudge": "strategies.market_env_judge",
+_module_mapping = {
+    "AIEvolutionaryFramework": "ai_traders.ai_evolutionary_framework",
+    "BaseEnvTrader": "ai_traders.ai_base_trader",
+    "GeneticTrader": "ai_traders.genetic_trader",
+    "EvolutionManager": "ai_traders.reinforcement_learning",
+    "RLAgent": "ai_traders.base_agent",
+    "BaseTrader": "base_trader",
+    "ExplorerTrader": "trader_explorer",
+    "MarketEnvJudge": "market_env_judge",
+    "ParameterOptimizer": "evolutionary_optimizer",
+    "AdaptiveThresholdSystem": "adaptive_threshold_system",
 }
 
 
-def __getattr__(name: str) -> Any:  # PEP 562: module-level __getattr__
-    module_name = _MODULE_ATTR_MAP.get(name)
-    if module_name is None:
-        raise AttributeError(f"module 'strategies' has no attribute {name!r}")
-    module = import_module(module_name)
-    return getattr(module, name)
+def __getattr__(name: str) -> Any:
+    """
+    PEP 562: module-level __getattr__ for lazy loading.
+    """
+    if name in _module_mapping:
+        module = import_module(f".{_module_mapping[name]}", __name__)
+        return getattr(module, name)
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")

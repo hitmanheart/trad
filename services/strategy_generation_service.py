@@ -2,9 +2,14 @@ import logging
 
 from typing import Any, Dict, Optional
 
+from backtest.engine.backtest_engine import BacktestEngine
 from config.config_manager import ConfigManager
+from core.evaluation.ssot_evaluator import SSOTEvaluator
+from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
+from strategies.evolutionary_optimizer import ParameterOptimizer, RewardMechanism
+from strategies.hyperparameter_optimizer import HyperparameterOptimizer
 
-# 延迟导入以避免循环依赖，但在模块级别声明以支持测试mock
+# 延迟导入以避免循环依赖
 from strategies.strategy_manager import StrategyManager
 
 logger = logging.getLogger(__name__)
@@ -28,81 +33,63 @@ class StrategyGenerationService:
         """
         self.config_manager = config_manager
         self.strategy_manager = strategy_manager
+        self.ai_framework: Optional[AIEvolutionaryFramework] = None
         self._setup_ai_framework()
 
     def _setup_ai_framework(self):
         """延迟初始化AI进化框架及其依赖组件"""
         try:
-            # 从 strategies.ai_traders.ai_evolutionary_framework 导入 AIEvolutionaryFramework
-            from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
-
             # 初始化BacktestEngine（如果尚未初始化）
-            if not hasattr(self, "backtest_engine") or self.backtest_engine is None:
-                from backtest.engine.backtest_engine import BacktestEngine
-
-                self.backtest_engine = BacktestEngine(self.config_manager)
+            backtest_engine = BacktestEngine(self.config_manager)
 
             # 初始化RewardMechanism并配置奖励函数
-            from strategies.evolutionary_optimizer import RewardMechanism
-
             reward_mechanism = RewardMechanism()
-            reward_mechanism.add_reward_function(lambda perf: perf.get("sharpe_ratio", 0), weight=0.4)
             reward_mechanism.add_reward_function(lambda perf: perf.get("total_return", 0), weight=0.3)
             reward_mechanism.add_reward_function(lambda perf: perf.get("sortino_ratio", 0), weight=0.3)
 
             # 初始化SSOTEvaluator
-            from core.evaluation.ssot_evaluator import SSOTEvaluator
-
-            self.evaluator = SSOTEvaluator(reward_mechanism=reward_mechanism)
+            evaluator = SSOTEvaluator(reward_mechanism=reward_mechanism)
 
             # 初始化HyperparameterOptimizer
-            from strategies.hyperparameter_optimizer import HyperparameterOptimizer
-
-            self.hpo = HyperparameterOptimizer(self.backtest_engine, self.evaluator)
+            hpo = HyperparameterOptimizer(backtest_engine, evaluator)
 
             # 初始化EvolutionaryOptimizer
-            from strategies.evolutionary_optimizer import ParameterOptimizer
-
             # 在实际使用中需要提供env_creator, strategy_creator, param_space参数
             # 在测试中这些参数会被mock，所以这里传递None或空值
-            self.evo_optimizer = ParameterOptimizer(None, None, {})
+            evo_optimizer = ParameterOptimizer(None, None, {})
 
             # 初始化AIEvolutionaryFramework
-            self.ai_framework = AIEvolutionaryFramework(
-                self.backtest_engine, self.evaluator, self.hpo, self.evo_optimizer
-            )
-            logger.info("AI进化框架初始化成功")
+            self.ai_framework = AIEvolutionaryFramework(backtest_engine, evaluator, hpo, evo_optimizer)
         except Exception as e:
             logger.error(f"AI进化框架初始化失败: {e}", exc_info=True)
             raise
 
     def run_generation_cycle(
-        self, strategy_config_name: str, hpo_config_name: str, evo_generations: int, hpo_trials_per_individual: int
+        self, strategy_config_name: str = "default", evo_generations: int = 10, hpo_trials_per_individual: int = 20
     ):
         """
         运行策略生成周期
 
         Args:
             strategy_config_name: 基础策略配置名称
-            hpo_config_name: 超参数优化配置名称
             evo_generations: 进化代数
             hpo_trials_per_individual: 每个个体的HPO试验次数
         """
         logger.info(
             f"Starting strategy generation cycle: strategy={strategy_config_name}, "
-            f"hpo={hpo_config_name}, evo_generations={evo_generations}, "
-            f"hpo_trials={hpo_trials_per_individual}"
+            f"evo_generations={evo_generations}, hpo_trials={hpo_trials_per_individual}"
         )
 
         try:
-            # 调用AI进化框架执行策略优化
             if self.ai_framework is None:
                 logger.error("AI framework is not available")
                 return
 
+            # 调用AI进化框架执行策略优化
+            # 注意：run_evolutionary_cycle 的参数需要与定义匹配
             report = self.ai_framework.run_evolutionary_cycle(
                 strategy_config_name=strategy_config_name,
-                hpo_config_name=hpo_config_name,
+                hpo_config_name="default",
                 evo_generations=evo_generations,
                 hpo_trials_per_individual=hpo_trials_per_individual,
             )
@@ -129,65 +116,44 @@ class StrategyGenerationService:
             return
 
         best_individual = report["best_individual"]
-
-        # 检查报告数据完整性
-        required_fields = ["id", "params", "performance"]
-        if not all(field in best_individual for field in required_fields):
+        if not best_individual or "id" not in best_individual or "params" not in best_individual:
             logger.warning(f"Incomplete best individual data: {best_individual}")
             return
 
         # 提取数据
-        best_individual["id"]
-        params = best_individual["params"]
-        performance = best_individual["performance"]
+        best_params = best_individual["params"]
 
         # 获取基础策略配置
-        all_strategy_configs = self.config_manager.get_config().get("strategies", {})
-        base_strategy_config = all_strategy_configs.get(base_strategy_config_name)
-
+        base_strategy_config = self.config_manager.get_strategy_config(base_strategy_config_name)
         if not base_strategy_config:
             logger.error(f"Base strategy config not found: {base_strategy_config_name}")
             return
 
         # 获取策略类名
-        base_strategy_class_name = base_strategy_config.get("class")
-        if not base_strategy_class_name:
+        strategy_class_name = base_strategy_config.get("class")
+        if not strategy_class_name:
             logger.error(f"No class found in base strategy config: {base_strategy_config}")
             return
 
         # 处理策略名称（移除.json后缀）
-        base_strategy_name = base_strategy_config_name.replace(".json", "")
+        strategy_name = base_strategy_config_name.replace(".json", "")
 
         # 获取现有策略列表，计算新的挑战者版本号
-        all_strategies = self.strategy_manager.get_all_strategies() if self.strategy_manager else {}
-
-        # 确保all_strategies是字典类型，处理测试环境中可能返回列表的情况
-        if isinstance(all_strategies, list):
-            # 在测试环境中，可能返回空列表，转换为空字典
-            all_strategies = {}
-
-        # 再次确保all_strategies是字典类型
-        if not isinstance(all_strategies, dict):
-            all_strategies = {}
-
-        # 找到所有基于该策略的挑战者
-        base_challengers = [
-            strategy_id for strategy_id in all_strategies if strategy_id.startswith(f"{base_strategy_name}_challenger_")
-        ]
-
-        # 计算下一个版本号
-        next_version = len(base_challengers) + 1
-        challenger_id = f"{base_strategy_name}_challenger_{next_version}"
+        existing_strategies = (
+            self.strategy_manager.get_strategies_by_name(strategy_name) if self.strategy_manager else {}
+        )
+        next_version = len(existing_strategies) + 1
+        challenger_name = f"{strategy_name}_challenger_v{next_version}"
 
         # 添加挑战者策略
         if self.strategy_manager:
             self.strategy_manager.add_challenger_strategy(
-                strategy_id=challenger_id,
-                strategy_class=base_strategy_class_name,
-                parameters=params,
-                performance_metrics=performance,
+                name=challenger_name,
+                strategy_class=strategy_class_name,
+                parameters=best_params,
+                parent_strategy=strategy_name,
+                generation_report=report,
             )
-
-            logger.info(f"Successfully added challenger strategy: {challenger_id} with performance: {performance}")
+            logger.info(f"Added new challenger strategy: {challenger_name}")
         else:
             logger.warning("No strategy manager available to add challenger")

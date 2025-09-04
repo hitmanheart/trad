@@ -5,42 +5,44 @@ import sys
 
 import pandas as pd
 
-# 将项目根目录添加到Python路径中，以便导入其他模块
+# 将项目根目录添加到Python路径中
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config.config_manager import config_manager
 from core.logging.log_config import get_logger
 from core.signal_to_order import SignalConverter
 from strategies.double_layer_arbitration import DoubleLayerArbitrator
+from strategies.market_env_judge import MarketEnvJudge
+from strategies.strategy_evaluator_selector import StrategySelector
 
 # 获取日志记录器
-logger = get_logger(__name__)
+logger = get_logger("reproduce_decision")
 
 
-def find_decision_log_by_trace_id(trace_id: str) -> dict:
+def find_decision_log_by_trace_id(trace_id: str) -> dict | None:
     """
     根据 trace_id 从决策日志文件中查找对应的日志记录。
-
-    Args:
-        trace_id (str): 要查找的决策跟踪ID。
-
-    Returns:
-        dict: 找到的JSON格式的日志记录，如果未找到则返回None。
     """
-    log_file = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs", "decision.log")
-    if not os.path.exists(log_file):
-        logger.error(f"决策日志文件不存在: {log_file}")
+    log_dir = config_manager.get_log_dir()
+    decision_log_path = os.path.join(log_dir, "decision_process.log")
+
+    if not os.path.exists(decision_log_path):
+        logger.error(f"决策日志文件不存在: {decision_log_path}")
         return None
 
-    with open(log_file, encoding="utf-8") as f:
-        for line in f:
-            try:
-                log_entry = json.loads(line)
-                if log_entry.get("extra_data", {}).get("trace_id") == trace_id:
-                    logger.info(f"成功找到 trace_id '{trace_id}' 的决策日志。")
-                    return log_entry
-            except json.JSONDecodeError:
-                continue
+    try:
+        with open(decision_log_path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    log_entry = json.loads(line)
+                    if log_entry.get("trace_id") == trace_id:
+                        logger.info(f"成功找到 trace_id '{trace_id}' 的决策日志。")
+                        return log_entry
+                except json.JSONDecodeError:
+                    continue
+    except Exception as e:
+        logger.error(f"读取决策日志文件时出错: {e}", exc_info=True)
+
     logger.warning(f"未能在日志文件中找到 trace_id '{trace_id}' 的记录。")
     return None
 
@@ -48,32 +50,26 @@ def find_decision_log_by_trace_id(trace_id: str) -> dict:
 def reproduce_decision(trace_id: str) -> dict:
     """
     根据给定的 trace_id 复现历史决策，并返回结构化的比对结果。
-
-    Args:
-        trace_id (str): 要复现的决策的跟踪ID。
-
-    Returns:
-        dict: 包含复现状态和详细信息的字典。
     """
     log_entry = find_decision_log_by_trace_id(trace_id)
+
     if not log_entry:
         return {"trace_id": trace_id, "status": "failure", "reason": "log_not_found", "details": {}}
 
-    # 从日志中提取所需信息
-    extra_data = log_entry.get("extra_data", {})
-    stage = extra_data.get("stage")
-
+    stage = log_entry.get("stage")
     if stage != "generate_trading_signals":
         logger.error(f"此脚本目前只支持复现 'generate_trading_signals' 阶段的决策，而日志的阶段是 '{stage}'。")
         return {"trace_id": trace_id, "status": "failure", "reason": "unsupported_stage", "details": {"stage": stage}}
 
-    # 提取决策所需的核心数据
     try:
-        market_data_summary = extra_data["context"]["market_data_summary"]
-        current_positions = extra_data["context"]["current_positions"]
-        account_info = extra_data["context"]["account_info"]
-        # 将JSON数据转换回Pandas DataFrame
-        market_data = pd.DataFrame(market_data_summary)
+        context = log_entry["context"]["before"]
+        original_signals = log_entry["context"]["after"]["signals"]
+        original_gate_decision = log_entry["context"]["gate_decision"]
+
+        market_data = {k: pd.DataFrame(v) for k, v in context["market_data"].items()}
+        account_snapshot = context["account_snapshot"]
+        strategy_options = context["strategy_options"]
+
     except KeyError as e:
         logger.error(f"决策日志中缺少关键数据: {e}")
         return {
@@ -85,42 +81,19 @@ def reproduce_decision(trace_id: str) -> dict:
 
     logger.info("成功从日志中提取决策所需上下文数据。")
 
-    # 初始化策略执行器
     try:
-        # 1. 导入依赖
-        from core.evaluation.ssot_evaluator import RewardMechanism, SSOTEvaluator
-        from strategies.market_env_judge import MarketEnvJudge
-        from strategies.planner import Planner
-        from strategies.rebalance_policy import RebalancePolicy
-        from strategies.risk.risk_manager import RiskManager
-        from strategies.strategy_evaluator_selector import StrategySelector
-
-        # 2. 创建依赖实例
-        # 注意：这里的实例化使用了默认参数。在真实的复现场景中，可能需要从配置或日志中加载更精确的参数。
-        ssot_evaluator = SSOTEvaluator(reward_mechanism=RewardMechanism())
-        market_judge = MarketEnvJudge()
-        strategy_selector = StrategySelector(ssot_evaluator, market_judge, None)
-        risk_manager = RiskManager()
-        rebalance_policy = RebalancePolicy()
-
-        # 从配置中读取交易成本费率，如果不存在则使用默认值
-        transaction_cost_rate = config_manager.get("trading.transaction_cost_rate", 0.001)
-        signal_converter = SignalConverter()
-        planner = Planner(
-            rebalance_policy=rebalance_policy,
-            risk_manager=risk_manager,
-            transaction_cost_rate=transaction_cost_rate,
-            signal_converter=signal_converter,
+        # 初始化依赖
+        market_env_judge = MarketEnvJudge()
+        strategy_selector = StrategySelector(market_env_judge)
+        signal_converter = SignalConverter(
+            fee_rate=config_manager.get("trading.fee_rate", 0.001),
+            min_commission=config_manager.get("trading.min_commission", 5),
         )
 
-        # 3. 初始化仲裁器
-        arbitrator = DoubleLayerArbitrator(
-            strategy_selector=strategy_selector,
-            risk_manager=risk_manager,
-            rebalance_policy=rebalance_policy,
-            planner=planner,
-        )
+        # 初始化仲裁器
+        arbitrator = DoubleLayerArbitrator(strategy_selector, signal_converter)
         logger.info("DoubleLayerArbitrator 初始化成功。")
+
     except Exception as e:
         logger.error(f"初始化 DoubleLayerArbitrator 失败: {e}", exc_info=True)
         return {
@@ -130,23 +103,20 @@ def reproduce_decision(trace_id: str) -> dict:
             "details": {"error": str(e)},
         }
 
-    # 调用决策逻辑
     try:
         logger.info("开始调用 generate_trading_signals 方法复现决策...")
         reproduced_signals, reproduced_gate_decision = arbitrator.generate_trading_signals(
-            market_data, current_positions, account_info
+            market_data, account_snapshot, strategy_options
         )
         logger.info("决策逻辑执行完毕。")
+
     except Exception as e:
         logger.error(f"执行 generate_trading_signals 过程中发生错误: {e}", exc_info=True)
         return {"trace_id": trace_id, "status": "failure", "reason": "execution_error", "details": {"error": str(e)}}
 
-    # 比较复现结果与原始结果
-    original_signals = extra_data.get("result", {}).get("trading_signals")
-    original_gate_decision = extra_data.get("result", {}).get("gate_decision")
-
-    signals_match = reproduced_signals == original_signals
-    gate_decision_match = reproduced_gate_decision == original_gate_decision
+    # 比较结果
+    signals_match = original_signals == reproduced_signals
+    gate_decision_match = original_gate_decision == reproduced_gate_decision
 
     if signals_match and gate_decision_match:
         logger.info(f"✅ 复现成功！trace_id '{trace_id}' 的决策结果与原始记录完全一致。")
@@ -175,9 +145,9 @@ def reproduce_decision(trace_id: str) -> dict:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="根据决策日志ID复现历史决策过程。")
+    parser = argparse.ArgumentParser(description="复现历史交易决策。")
     parser.add_argument("trace_id", help="要复现的决策的 trace_id。")
     args = parser.parse_args()
 
     result = reproduce_decision(args.trace_id)
-    print(json.dumps(result, indent=4))
+    print(json.dumps(result, indent=4, ensure_ascii=False))

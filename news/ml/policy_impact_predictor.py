@@ -5,11 +5,9 @@ LSTM政策影响预测模型
 
 import json
 import logging
-import pickle
 
-from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
@@ -19,6 +17,8 @@ import torch.optim as optim
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
+# 日志配置
+logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
@@ -27,40 +27,29 @@ class LSTMPolicyImpactModel(nn.Module):
 
     def __init__(
         self,
-        input_size: int = 10,
+        input_size: int,
         hidden_size: int = 64,
         num_layers: int = 2,
         output_size: int = 1,
         dropout: float = 0.2,
     ):
         super().__init__()
-
         self.hidden_size = hidden_size
         self.num_layers = num_layers
 
-        # LSTM层
-        self.lstm = nn.LSTM(
-            input_size=input_size,
-            hidden_size=hidden_size,
-            num_layers=num_layers,
-            batch_first=True,
-            dropout=dropout if num_layers > 1 else 0,
-            bidirectional=False,
+        self.lstm = nn.LSTM(input_size, hidden_size, num_layers, batch_first=True, dropout=dropout)
+        self.fc = nn.Sequential(
+            nn.Linear(hidden_size, 32),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(32, output_size),
+            nn.Sigmoid(),  # 输出归一化到0-1
         )
 
-        # 全连接层
-        self.fc = nn.Sequential(nn.Linear(hidden_size, 32), nn.ReLU(), nn.Dropout(dropout), nn.Linear(32, output_size))
-
     def forward(self, x):
-        # x shape: (batch_size, seq_len, input_size)
-        lstm_out, (hidden, cell) = self.lstm(x)
-
-        # 使用最后一个时间步的输出
-        last_output = lstm_out[:, -1, :]  # (batch_size, hidden_size)
-
-        # 通过全连接层
-        output = self.fc(last_output)  # (batch_size, output_size)
-
+        lstm_out, _ = self.lstm(x)
+        last_hidden_state = lstm_out[:, -1, :]
+        output = self.fc(last_hidden_state)
         return output
 
 
@@ -68,212 +57,6 @@ class PolicyImpactFeatureEngineer:
     """政策影响特征工程"""
 
     def __init__(self):
-        self.feature_columns = [
-            "sentiment_score",  # 情感得分
-            "keyword_strength",  # 关键词强度
-            "source_authority",  # 来源权威性
-            "policy_category",  # 政策类别
-            "sector_relevance",  # 行业相关性
-            "market_context",  # 市场环境
-            "volatility_index",  # 波动率指数
-            "liquidity_impact",  # 流动性影响
-            "time_decay_factor",  # 时间衰减因子
-            "historical_response",  # 历史响应模式
-        ]
-
-    def extract_features(self, policy_data: Dict) -> np.ndarray:
-        """提取政策特征"""
-        features = []
-
-        for col in self.feature_columns:
-            value = policy_data.get(col, 0.0)
-            features.append(float(value))
-
-        return np.array(features)
-
-    def create_sequence_features(self, policy_history: List[Dict], window_size: int = 7) -> np.ndarray:
-        """创建时序特征序列"""
-        sequences = []
-
-        for i in range(len(policy_history) - window_size + 1):
-            window = policy_history[i : i + window_size]
-            sequence_features = []
-
-            for policy in window:
-                features = self.extract_features(policy)
-                sequence_features.append(features)
-
-            sequences.append(sequence_features)
-
-        return np.array(sequences)
-
-
-class PolicyImpactPredictor:
-    """政策影响预测器"""
-
-    def __init__(self, model_path: Optional[str] = None):
-        self.model_path = model_path or "models/policy_impact/lstm_predictor"
-        self.model = None
-        self.feature_engineer = PolicyImpactFeatureEngineer()
-        self.scaler = StandardScaler()
-        self.sequence_scaler = MinMaxScaler()
-
-        # 模型参数
-        self.input_size = 10
-        self.hidden_size = 64
-        self.num_layers = 2
-        self.window_size = 7
-
-        self.load_model()
-
-    def load_model(self):
-        """加载训练好的模型"""
-        try:
-            model_file = Path(self.model_path) / "lstm_model.pth"
-            if model_file.exists():
-                logger.info(f"加载LSTM模型: {model_file}")
-
-                self.model = LSTMPolicyImpactModel(
-                    input_size=self.input_size, hidden_size=self.hidden_size, num_layers=self.num_layers
-                )
-
-                self.model.load_state_dict(torch.load(model_file, map_location="cpu"))
-                self.model.eval()
-
-                # 加载标准化器
-                scaler_file = Path(self.model_path) / "scaler.pkl"
-                if scaler_file.exists():
-                    with open(scaler_file, "rb") as f:
-                        self.scaler = pickle.load(f)
-
-            else:
-                logger.warning("模型文件不存在，使用回退方案")
-                self.model = None
-
-        except Exception as e:
-            logger.error(f"模型加载失败: {e}")
-            self.model = None
-
-    def prepare_prediction_data(self, policy_sequence: List[Dict]) -> np.ndarray:
-        """准备预测数据"""
-        if len(policy_sequence) < self.window_size:
-            # 填充不足的数据
-            padding_needed = self.window_size - len(policy_sequence)
-            padding = [policy_sequence[0]] * padding_needed
-            policy_sequence = padding + policy_sequence
-
-        # 创建特征序列
-        features = []
-        for policy in policy_sequence[-self.window_size :]:
-            feature_vector = self.feature_engineer.extract_features(policy)
-            features.append(feature_vector)
-
-        features = np.array(features)
-
-        # 标准化
-        if hasattr(self.scaler, "mean_"):
-            features_scaled = self.scaler.transform(features.reshape(-1, features.shape[-1]))
-            features_scaled = features_scaled.reshape(features.shape)
-        else:
-            features_scaled = features
-
-        return features_scaled
-
-    def predict_impact(self, policy_sequence: List[Dict]) -> Dict[str, float]:
-        """预测政策影响"""
-        if not policy_sequence:
-            return self._fallback_prediction()
-
-        try:
-            # 准备数据
-            features = self.prepare_prediction_data(policy_sequence)
-
-            if self.model is not None:
-                # LSTM预测
-                features_tensor = torch.FloatTensor(features).unsqueeze(0)  # 添加batch维度
-
-                with torch.no_grad():
-                    prediction = self.model(features_tensor)
-                    impact_score = float(torch.sigmoid(prediction[0][0]))
-
-                confidence = self._calculate_confidence(policy_sequence)
-
-                return {
-                    "predicted_impact": impact_score,
-                    "confidence": confidence,
-                    "direction": "positive" if impact_score > 0.5 else "negative",
-                    "magnitude": abs(impact_score - 0.5) * 2,
-                    "model_used": "lstm",
-                }
-            else:
-                # 回退到基于规则的预测
-                return self._fallback_prediction(policy_sequence)
-
-        except Exception as e:
-            logger.error(f"预测失败: {e}")
-            return self._fallback_prediction()
-
-    def _fallback_prediction(self, policy_sequence: Optional[List[Dict]] = None) -> Dict[str, float]:
-        """回退预测方案"""
-        if policy_sequence:
-            latest_policy = policy_sequence[-1]
-            sentiment = latest_policy.get("sentiment_score", 0)
-            keyword_strength = latest_policy.get("keyword_strength", 0)
-
-            # 基于规则的预测
-            base_impact = min(1.0, abs(sentiment) * 0.8 + keyword_strength * 0.3)
-            impact_score = 0.5 + (base_impact * 0.5 if sentiment > 0 else -base_impact * 0.5)
-
-            confidence = min(0.7, abs(sentiment) * 0.4 + keyword_strength * 0.2 + 0.3)
-        else:
-            impact_score = 0.5
-            confidence = 0.3
-
-        return {
-            "predicted_impact": impact_score,
-            "confidence": confidence,
-            "direction": "positive" if impact_score > 0.5 else "negative",
-            "magnitude": abs(impact_score - 0.5) * 2,
-            "model_used": "fallback",
-        }
-
-    def _calculate_confidence(self, policy_sequence: List[Dict]) -> float:
-        """计算预测置信度"""
-        if not policy_sequence:
-            return 0.3
-
-        latest_policy = policy_sequence[-1]
-
-        # 基于数据质量的置信度
-        sentiment_confidence = abs(latest_policy.get("sentiment_score", 0))
-        keyword_confidence = latest_policy.get("keyword_strength", 0)
-        source_confidence = latest_policy.get("source_authority", 0.5)
-
-        # 基于序列长度的置信度
-        sequence_confidence = min(1.0, len(policy_sequence) / self.window_size)
-
-        # 综合置信度
-        confidence = (
-            sentiment_confidence * 0.3 + keyword_confidence * 0.2 + source_confidence * 0.2 + sequence_confidence * 0.3
-        )
-
-        return min(1.0, confidence)
-
-
-class PolicyDataGenerator:
-    """政策数据生成器 - 用于训练数据准备"""
-
-    def __init__(self):
-        self.policy_types = [
-            "货币政策",
-            "财政政策",
-            "产业政策",
-            "监管政策",
-            "税收政策",
-            "贸易政策",
-            "科技政策",
-            "环保政策",
-        ]
         self.feature_columns = [
             "sentiment_score",
             "keyword_strength",
@@ -287,203 +70,262 @@ class PolicyDataGenerator:
             "historical_response",
         ]
 
-    def generate_training_data(self, num_samples: int = 1000) -> Tuple[np.ndarray, np.ndarray]:
-        """生成训练数据"""
-        data = []
-        labels = []
+    def extract_features(self, policy_data: Dict) -> np.ndarray:
+        """从单条政策数据中提取特征"""
+        features = [float(policy_data.get(col, 0.0)) for col in self.feature_columns]
+        return np.array(features)
 
-        for _ in range(num_samples):
-            # 模拟政策数据
-            policy = {
-                "sentiment_score": np.random.uniform(-1, 1),
-                "keyword_strength": np.random.uniform(0, 1),
-                "source_authority": np.random.uniform(0.3, 1.0),
-                "policy_category": np.random.choice(self.policy_types),
-                "sector_relevance": np.random.uniform(0, 1),
-                "market_context": np.random.uniform(-0.5, 0.5),
-                "volatility_index": np.random.uniform(0.1, 0.8),
-                "liquidity_impact": np.random.uniform(0, 0.5),
-                "time_decay_factor": np.random.uniform(0.5, 1.0),
-                "historical_response": np.random.uniform(-0.5, 0.5),
+    def create_sequence_features(self, policy_history: List[Dict], window_size: int = 7) -> np.ndarray:
+        """从历史政策中创建时序特征序列"""
+        sequences = []
+        for i in range(len(policy_history) - window_size + 1):
+            window = policy_history[i : i + window_size]
+            sequence_features = [self.extract_features(p) for p in window]
+            sequences.append(sequence_features)
+        return np.array(sequences)
+
+
+class PolicyImpactPredictor:
+    """政策影响预测器"""
+
+    def __init__(self, model_path: Optional[str] = None):
+        self.model_path = Path(model_path or "models/policy_impact/lstm_predictor")
+        self.model: Optional[LSTMPolicyImpactModel] = None
+        self.feature_engineer = PolicyImpactFeatureEngineer()
+        self.scaler = StandardScaler()
+        self.sequence_scaler = MinMaxScaler()
+
+        self.input_size = len(self.feature_engineer.feature_columns)
+        self.hidden_size = 64
+        self.num_layers = 2
+        self.window_size = 7
+
+        self.load_model()
+
+    def load_model(self):
+        """加载训练好的模型和标准化器"""
+        model_file = self.model_path / "model.pth"
+        scaler_file = self.model_path / "scaler.json"
+
+        if model_file.exists() and scaler_file.exists():
+            try:
+                self.model = LSTMPolicyImpactModel(self.input_size, self.hidden_size, self.num_layers)
+                self.model.load_state_dict(torch.load(model_file, map_location="cpu"))
+                self.model.eval()
+
+                with open(scaler_file, "r") as f:
+                    scaler_data = json.load(f)
+                    self.scaler = StandardScaler()
+                    self.scaler.mean_ = np.array(scaler_data["mean_"])
+                    self.scaler.scale_ = np.array(scaler_data["scale_"])
+                logger.info(f"模型已从 {self.model_path} 加载")
+            except Exception as e:
+                logger.error(f"模型加载失败: {e}")
+                self.model = None
+        else:
+            logger.warning("模型文件或scaler不存在，将使用回退方案")
+            self.model = None
+
+    def _prepare_data(self, policy_sequence: List[Dict]) -> Optional[torch.Tensor]:
+        """准备用于预测的数据"""
+        if len(policy_sequence) < self.window_size:
+            logger.warning("数据序列长度不足，无法进行预测")
+            return None
+
+        sequence_window = policy_sequence[-self.window_size :]
+        features = np.array([self.feature_engineer.extract_features(p) for p in sequence_window])
+        features_scaled = self.scaler.transform(features)
+        features_tensor = torch.FloatTensor(features_scaled).unsqueeze(0)  # (1, window_size, input_size)
+        return features_tensor
+
+    def predict_impact(self, policy_sequence: List[Dict]) -> Dict[str, Any]:
+        """预测政策影响"""
+        if not policy_sequence or self.model is None:
+            return self._fallback_prediction(policy_sequence)
+
+        data_tensor = self._prepare_data(policy_sequence)
+        if data_tensor is None:
+            return self._fallback_prediction(policy_sequence)
+
+        try:
+            with torch.no_grad():
+                prediction = self.model(data_tensor)
+                impact_score = prediction.item()
+
+            return {
+                "predicted_impact": impact_score,
+                "confidence": self._calculate_confidence(policy_sequence),
+                "direction": "positive" if impact_score > 0.5 else "negative",
+                "magnitude": abs(impact_score - 0.5) * 2,
+                "model_used": "lstm",
+            }
+        except Exception as e:
+            logger.error(f"LSTM预测失败: {e}")
+            return self._fallback_prediction(policy_sequence)
+
+    def _fallback_prediction(self, policy_sequence: Optional[List[Dict]] = None) -> Dict[str, Any]:
+        """回退预测方案，基于规则"""
+        if not policy_sequence:
+            return {
+                "predicted_impact": 0.5,
+                "confidence": 0.1,
+                "direction": "neutral",
+                "magnitude": 0.0,
+                "model_used": "fallback",
             }
 
-            # 生成标签（模拟真实影响）
-            impact = (
-                policy["sentiment_score"] * 0.4
-                + policy["keyword_strength"] * 0.3
-                + policy["source_authority"] * 0.2
-                + policy["sector_relevance"] * 0.1
-            )
+        latest_policy = policy_sequence[-1]
+        sentiment = latest_policy.get("sentiment_score", 0.5)
+        strength = latest_policy.get("keyword_strength", 0.5)
+        authority = latest_policy.get("source_authority", 0.5)
 
-            # 归一化到0-1
-            impact_normalized = (impact + 1) / 2
-            labels.append(impact_normalized)
+        impact_score = (sentiment * 0.6) + (strength * 0.2) + (authority * 0.2)
+        impact_score = np.clip(impact_score, 0, 1)
 
-            # 提取特征
-            features = []
-            for key in self.feature_columns:
-                features.append(policy[key])
-            data.append(features)
+        return {
+            "predicted_impact": impact_score,
+            "confidence": 0.4,  # 回退方案置信度较低
+            "direction": "positive" if impact_score > 0.5 else "negative",
+            "magnitude": abs(impact_score - 0.5) * 2,
+            "model_used": "fallback_rule_based",
+        }
 
-        return np.array(data), np.array(labels)
+    def _calculate_confidence(self, policy_sequence: List[Dict]) -> float:
+        """计算预测置信度"""
+        if not policy_sequence:
+            return 0.3
+
+        # 简单示例：基于数据质量和一致性
+        sentiments = [p.get("sentiment_score", 0.5) for p in policy_sequence[-self.window_size :]]
+        consistency = 1 - np.std(sentiments)
+        data_quality = np.mean([p.get("source_authority", 0.5) for p in policy_sequence[-self.window_size :]])
+
+        confidence = 0.6 * data_quality + 0.4 * consistency
+        return min(1.0, confidence)
 
 
-class ModelTrainer:
-    """模型训练器"""
+class PolicyDataGenerator:
+    """用于生成模拟训练数据的工具"""
 
-    def __init__(self, model_path: str = "models/policy_impact"):
-        self.model_path = Path(model_path)
-        self.model_path.mkdir(parents=True, exist_ok=True)
-
-        self.model = None
-        self.scaler = StandardScaler()
+    def __init__(self):
         self.feature_engineer = PolicyImpactFeatureEngineer()
-        self.data_generator = PolicyDataGenerator()
 
-    def train_model(
-        self, training_data: Optional[List[Dict]] = None, epochs: int = 50, batch_size: int = 32
-    ) -> Dict[str, float]:
-        """训练LSTM模型"""
+    def generate_synthetic_data(self, num_samples: int, window_size: int) -> Tuple[np.ndarray, np.ndarray]:
+        """生成合成的特征和标签"""
+        num_features = len(self.feature_engineer.feature_columns)
+        x_data = np.random.rand(num_samples, window_size, num_features)
+        y_data = np.random.rand(num_samples, 1)
 
-        # 准备训练数据
-        if training_data is None:
-            generator = PolicyDataGenerator()
-            X, y = generator.generate_training_data(2000)
-        else:
-            # 使用真实数据
-            X, y = self._prepare_real_data(training_data)
+        # 模拟一些关系
+        for i in range(num_samples):
+            sentiment_seq = x_data[i, :, 0]
+            strength_seq = x_data[i, :, 1]
+            # 目标值与情感和强度的均值相关
+            y_data[i] = np.clip(np.mean(sentiment_seq) * 0.7 + np.mean(strength_seq) * 0.3, 0, 1)
 
-        # 创建序列数据
-        X_seq, y_seq = self._create_sequences(X, y)
-
-        # 数据标准化
-        X_scaled = self.scaler.fit_transform(X_seq.reshape(-1, X_seq.shape[-1])).reshape(X_seq.shape)
-
-        # 划分训练集和测试集
-        X_train, X_test, y_train, y_test = train_test_split(X_scaled, y_seq, test_size=0.2, random_state=42)
-
-        # 转换为PyTorch张量
-        X_train_tensor = torch.FloatTensor(X_train)
-        y_train_tensor = torch.FloatTensor(y_train).unsqueeze(1)
-        X_test_tensor = torch.FloatTensor(X_test)
-        y_test_tensor = torch.FloatTensor(y_test).unsqueeze(1)
-
-        # 创建数据加载器
-        train_dataset = torch.utils.data.TensorDataset(X_train_tensor, y_train_tensor)
-        train_loader = torch.utils.data.DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
-
-        # 初始化模型
-        self.model = LSTMPolicyImpactModel(input_size=X_train.shape[-1], hidden_size=64, num_layers=2)
-
-        # 训练配置
-        criterion = nn.MSELoss()
-        optimizer = optim.Adam(self.model.parameters(), lr=0.001)
-
-        # 训练循环
-        self.model.train()
-        train_losses = []
-
-        for epoch in range(epochs):
-            epoch_loss = 0.0
-            for batch_X, batch_y in train_loader:
-                optimizer.zero_grad()
-                outputs = self.model(batch_X)
-                loss = criterion(outputs, batch_y)
-                loss.backward()
-                optimizer.step()
-                epoch_loss += loss.item()
-
-            avg_loss = epoch_loss / len(train_loader)
-            train_losses.append(avg_loss)
-
-            if epoch % 10 == 0:
-                logger.info(f"Epoch {epoch}, Loss: {avg_loss:.4f}")
-
-        # 评估模型
-        self.model.eval()
-        with torch.no_grad():
-            test_outputs = self.model(X_test_tensor)
-            test_loss = criterion(test_outputs, y_test_tensor)
-
-        # 保存模型
-        torch.save(self.model.state_dict(), self.model_path / "lstm_model.pth")
-
-        # 保存标准化器
-        with open(self.model_path / "scaler.pkl", "wb") as f:
-            pickle.dump(self.scaler, f)
-
-        # 保存训练信息
-        training_info = {
-            "final_train_loss": float(train_losses[-1]),
-            "final_test_loss": float(test_loss),
-            "epochs": epochs,
-            "batch_size": batch_size,
-            "input_size": X_train.shape[-1],
-            "training_date": datetime.now().isoformat(),
-        }
-
-        with open(self.model_path / "training_info.json", "w") as f:
-            json.dump(training_info, f, indent=2, ensure_ascii=False)
-
-        return training_info
-
-    def _create_sequences(self, X: np.ndarray, y: np.ndarray, window_size: int = 7) -> Tuple[np.ndarray, np.ndarray]:
-        """创建序列数据"""
-        sequences = []
-        targets = []
-
-        for i in range(len(X) - window_size):
-            sequences.append(X[i : i + window_size])
-            targets.append(y[i + window_size - 1])
-
-        return np.array(sequences), np.array(targets)
-
-    def _prepare_real_data(self, training_data: List[Dict]) -> Tuple[np.ndarray, np.ndarray]:
-        """准备真实训练数据"""
-        X = []
-        y = []
-
-        for data in training_data:
-            features = self.feature_engineer.extract_features(data)
-            impact = data.get("actual_impact", 0.5)
-
-            X.append(features)
-            y.append(impact)
-
-        return np.array(X), np.array(y)
+        return x_data, y_data
 
 
+def train_model(
+    data_generator: PolicyDataGenerator,
+    model_save_path: Path,
+    num_epochs: int = 20,
+    batch_size: int = 32,
+    learning_rate: float = 0.001,
+):
+    """训练LSTM模型"""
+    logger.info("开始训练模型...")
+    model_save_path.mkdir(parents=True, exist_ok=True)
+
+    # 1. 生成数据
+    x_data, y_data = data_generator.generate_synthetic_data(num_samples=1000, window_size=7)
+
+    # 2. 数据标准化
+    scaler = StandardScaler()
+    x_reshaped = x_data.reshape(-1, x_data.shape[2])
+    x_scaled_reshaped = scaler.fit_transform(x_reshaped)
+    x_scaled = x_scaled_reshaped.reshape(x_data.shape)
+
+    # 3. 划分数据集
+    x_train, x_test, y_train, y_test = train_test_split(x_scaled, y_data, test_size=0.2, random_state=42)
+
+    # 4. 创建Tensor
+    x_train_tensor = torch.FloatTensor(x_train)
+    y_train_tensor = torch.FloatTensor(y_train)
+    x_test_tensor = torch.FloatTensor(x_test)
+    y_test_tensor = torch.FloatTensor(y_test)
+
+    # 5. 初始化模型、损失函数和优化器
+    input_size = x_data.shape[2]
+    model = LSTMPolicyImpactModel(input_size=input_size)
+    criterion = nn.MSELoss()
+    optimizer = optim.Adam(model.parameters(), lr=learning_rate)
+
+    # 6. 训练循环
+    for epoch in range(num_epochs):
+        model.train()
+        optimizer.zero_grad()
+        outputs = model(x_train_tensor)
+        loss = criterion(outputs, y_train_tensor)
+        loss.backward()
+        optimizer.step()
+
+        if (epoch + 1) % 5 == 0:
+            logger.info(f"Epoch [{epoch+1}/{num_epochs}], Loss: {loss.item():.4f}")
+
+    # 7. 评估模型
+    model.eval()
+    with torch.no_grad():
+        test_outputs = model(x_test_tensor)
+        test_loss = criterion(test_outputs, y_test_tensor)
+        logger.info(f"测试集损失: {test_loss.item():.4f}")
+
+    # 8. 保存模型和scaler
+    torch.save(model.state_dict(), model_save_path / "model.pth")
+    scaler_data = {
+        "mean_": scaler.mean_.tolist(),
+        "scale_": scaler.scale_.tolist(),
+    }
+    with open(model_save_path / "scaler.json", "w") as f:
+        json.dump(scaler_data, f)
+
+    logger.info(f"模型已保存到 {model_save_path}")
+    return {"final_test_loss": test_loss.item()}
+
+
+# 主函数：用于测试
 if __name__ == "__main__":
-    # 测试训练器
-    trainer = ModelTrainer()
+    # 1. 训练一个模拟模型
+    model_path = Path("models/policy_impact/lstm_predictor_test")
+    data_gen = PolicyDataGenerator()
+    training_info = train_model(data_gen, model_path, num_epochs=10)
+    print(f"训练完成，最终测试损失: {training_info['final_test_loss']:.4f}")
 
-    # 训练模型
-    training_info = trainer.train_model(epochs=20)
+    # 2. 使用训练好的模型进行预测
+    predictor = PolicyImpactPredictor(model_path=str(model_path))
 
-    print("训练完成!")
-    print(f"最终训练损失: {training_info['final_train_loss']:.4f}")
-    print(f"最终测试损失: {training_info['final_test_loss']:.4f}")
+    # 3. 创建模拟的政策序列
+    np.random.seed(42)
+    mock_policy_sequence = []
+    for _ in range(10):
+        mock_policy_sequence.append(
+            {
+                "sentiment_score": np.random.uniform(0.2, 0.8),
+                "keyword_strength": np.random.uniform(0.3, 0.9),
+                "source_authority": np.random.uniform(0.5, 1.0),
+                "policy_category": np.random.randint(0, 5),
+                "sector_relevance": np.random.uniform(0.1, 1.0),
+                "market_context": np.random.uniform(0.4, 0.6),
+                "volatility_index": np.random.uniform(0.1, 0.4),
+                "liquidity_impact": np.random.uniform(0.2, 0.7),
+                "time_decay_factor": 1.0,
+                "historical_response": 0.7,
+            }
+        )
 
-    # 测试预测器
-    predictor = PolicyImpactPredictor()
+    # 4. 进行预测
+    prediction = predictor.predict_impact(mock_policy_sequence)
 
-    # 模拟政策序列
-    test_sequence = [
-        {
-            "sentiment_score": 0.8,
-            "keyword_strength": 0.9,
-            "source_authority": 0.95,
-            "policy_category": "货币政策",
-            "sector_relevance": 0.85,
-            "market_context": 0.2,
-            "volatility_index": 0.3,
-            "liquidity_impact": 0.4,
-            "time_decay_factor": 1.0,
-            "historical_response": 0.7,
-        }
-    ]
-
-    prediction = predictor.predict_impact(test_sequence)
     print("\n预测结果:")
     for key, value in prediction.items():
         print(f"{key}: {value}")

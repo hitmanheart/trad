@@ -5,6 +5,7 @@
 
 import json
 import logging
+import pathlib
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -317,6 +318,7 @@ class EntityRelationExtractor:
 
     def save_graph(self, filepath: str):
         """保存关系图"""
+        pathlib.Path(filepath).parent.mkdir(parents=True, exist_ok=True)
         data = {
             "nodes": [
                 {"name": node, "type": self.graph.nodes[node]["type"], "aliases": self.graph.nodes[node]["aliases"]}

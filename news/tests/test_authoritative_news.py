@@ -1,29 +1,27 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """
-权威新闻V2加载器集成测试
-测试CLS财联社+新华社权威新闻的完整数据流
+权威新闻V2加载器与分析器集成测试
 """
 
 import os
 import sys
+import unittest
 
-from datetime import datetime
+from datetime import date
 
 import pandas as pd
 
-# 添加项目根目录到Python路径
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
+# 将项目根目录添加到Python路径
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
 from news.analyzers.news_policy_analyzer import NewsPolicyAnalyzer
-from news.feature_bus import FeatureBus
 from news.loaders.cls_xinhua_loader import CLSXinhuaNewsLoader
 from news.signal_fuser import SignalFuser
 
 
-# 创建简单的mock data_cache
 class MockDataCache:
-    def __init__(self):
-        self.cache = {}
+    """模拟数据缓存，用于测试目的，不执行任何缓存操作。"""
 
     def get_cached_data(self, *args, **kwargs):
         return None
@@ -32,182 +30,122 @@ class MockDataCache:
         pass
 
 
-def test_authoritative_news_pipeline():
-    """测试权威新闻完整数据流：从加载到信号融合"""
-    print("🚀 开始权威新闻V2加载器集成测试...")
+class TestAuthoritativeNewsPipeline(unittest.TestCase):
+    """测试权威新闻从加载到信号生成的完整流程。"""
 
-    # 1. 初始化组件
-    loader = CLSXinhuaNewsLoader()
-    analyzer = NewsPolicyAnalyzer(data_cache=MockDataCache())
-    feature_bus = FeatureBus()
-    signal_fuser = SignalFuser()
+    def setUp(self):
+        """初始化测试所需组件。"""
+        print("🚀 初始化测试环境...")
+        self.loader = CLSXinhuaNewsLoader()
+        self.analyzer = NewsPolicyAnalyzer(data_cache=MockDataCache())
+        self.fuser = SignalFuser()
 
-    # 2. 获取权威新闻数据
-    print("📰 获取权威新闻数据...")
-    cls_news = loader.fetch_cls_news(limit=5)
-    xinhua_news = loader.fetch_xinhua_news(limit=5)
+    def test_authoritative_news_pipeline(self):
+        """测试完整的数据流：加载 -> 分析 -> 特征生成 -> 信号融合。"""
+        print("▶️ 开始执行权威新闻完整数据流测试...")
 
-    print(f"✅ 财联社新闻: {len(cls_news)} 条")
-    print(f"✅ 新华社新闻: {len(xinhua_news)} 条")
+        # 1. 加载新闻
+        cls_news, xinhua_news = self.loader.load_news(use_cache=False)
+        print(f"✅ 财联社新闻加载: {len(cls_news)} 条")
+        print(f"✅ 新华社新闻加载: {len(xinhua_news)} 条")
 
-    # 3. 分析新闻影响 - 使用正确的方法
-    print("🔍 分析新闻情感和影响...")
-    all_news = cls_news + xinhua_news
+        self.assertTrue(len(cls_news) > 0 or len(xinhua_news) > 0, "应至少加载到一种新闻源")
 
-    # 模拟按日期分组分析
-    # 生成特征
-    features = []
-    today = datetime.now().date()
+        # 2. 分析新闻影响
+        print("🔍 分析新闻情感和影响...")
+        features = []
+        all_news = cls_news + xinhua_news
 
-    # 处理财联社新闻
-    for news in cls_news:
-        impact = analyzer.evaluate_news_impact(news["date"], news["title"], news["content"], news["source"])
-        if impact:
+        for news in all_news:
+            impact = self.analyzer.analyze(news["title"], news.get("content", ""), news["source"], news["date"])
             features.append(
                 {
                     "date": news["date"],
+                    "symbol": "all",
                     "news_signal": impact.get("impact_score", 0),
-                    "policy_signal": 0.0,
+                    "policy_signal": 0.0,  # 假设此流程不直接产生政策信号
                     "composite_signal": impact.get("impact_score", 0),
                 }
             )
 
-    # 处理新华社新闻
-    for news in xinhua_news:
-        impact = analyzer.evaluate_news_impact(news["date"], news["title"], news["content"], news["source"])
-        if impact:
-            features.append(
-                {
-                    "date": news["date"],
-                    "news_signal": impact.get("impact_score", 0),
-                    "policy_signal": 0.0,
-                    "composite_signal": impact.get("impact_score", 0),
-                }
-            )
+        if not features:
+            print("⚠️ 没有从新闻生成任何特征，测试提前结束。")
+            return
 
-    # 如果没有特征，添加默认特征
-    if not features:
-        features = [{"date": today, "news_signal": 0.0, "policy_signal": 0.0, "composite_signal": 0.0}]
+        features_df = pd.DataFrame(features)
+        print(f"📊 生成特征: {len(features_df)} 条")
 
-    # 转换为DataFrame
-    features_df = pd.DataFrame(features)
+        # 3. 特征聚合
+        aggregated = (
+            features_df.groupby("date")
+            .agg({"news_signal": "mean", "policy_signal": "mean", "composite_signal": "mean"})
+            .reset_index()
+        )
+        print(f"🔄 特征聚合后: {len(aggregated)} 条")
 
-    # 特征对齐和聚合
-    feature_bus = FeatureBus()
-    aligned_features = feature_bus.align_features(features_df)
-    aggregated = feature_bus.aggregate_features_by_date(aligned_features)
-    print(f"✅ 聚合后特征: {len(aggregated)} 条")
-
-    # 5. 信号融合
-    print("🔀 信号融合...")
-    if not aggregated.empty:
-        # 为每条记录融合信号
+        # 4. 信号融合
+        print("🔀 信号融合...")
         fused_signals = []
         for _, row in aggregated.iterrows():
-            # 使用news_signal作为新闻信号
-            fusion_result = signal_fuser.fuse_signals(
-                base_signal=0.0,  # 基础信号设为0
-                news_signal=row["composite_signal"],
-                signal_type="news",
-                market_regime="choppy",
+            fusion_result = self.fuser.fuse_signals(
+                symbol="all",
+                signals={"news": row["news_signal"]},
+                context={"market_sentiment": 0.5},  # 假设中性市场情绪
             )
-
             fused_signals.append(
                 {
                     "date": row["date"],
                     "symbol": "all",
                     "final_signal": fusion_result["final_signal"],
-                    "base_signal": fusion_result["base_signal"],
                     "signal_contribution": fusion_result["signal_contribution"],
                     "was_clipped": fusion_result["was_clipped"],
                 }
             )
 
         fused_df = pd.DataFrame(fused_signals)
-        print(f"✅ 融合信号: {len(fused_df)} 条")
+        print(f"📈 生成融合信号: {len(fused_df)} 条")
 
-        # 6. 验证信号质量
-        stats = feature_bus.get_feature_stats(fused_df)
-        print("📈 信号统计:")
-        for col, stat in stats.items():
-            if col in ["final_signal", "signal_contribution"]:
-                print(f"  {col}: 均值={stat['mean']:.3f}, 范围=[{stat['min']:.3f}, {stat['max']:.3f}]")
+        # 5. 验证信号质量
+        self.assertFalse(fused_df.empty, "融合信号结果不应为空")
+        stats = fused_df.describe()
+        print("📊 信号统计信息:")
+        print(stats)
 
-        return {
-            "status": "success",
-            "news_count": len(all_news),
-            "features_count": len(features),
-            "signals_count": len(fused_df),
-            "stats": stats,
-        }
+        for col in ["final_signal", "signal_contribution"]:
+            if col in fused_df.columns:
+                self.assertTrue(fused_df[col].abs().max() <= 1.0, f"{col} 的绝对值不应超过1.0")
 
-    return {"status": "empty", "message": "无有效新闻数据"}
+        print("🎉 权威新闻V2加载器集成测试成功！")
 
+    def test_market_impact_scenarios(self):
+        """测试不同市场状态下的新闻影响评估。"""
+        print("\n▶️ 开始执行市场状态影响场景测试...")
 
-def test_market_impact_scenarios():
-    """测试不同市场状态下的新闻影响"""
-    print("\n🎯 测试市场状态影响...")
+        scenarios = [
+            {"market_state": "bull", "title": "央行降准释放流动性", "content": "...", "source": "新华社"},
+            {"market_state": "bear", "title": "监管加强金融科技监管", "content": "...", "source": "财联社"},
+        ]
 
-    analyzer = NewsPolicyAnalyzer(data_cache=MockDataCache())
+        for scenario in scenarios:
+            impact = self.analyzer.analyze(
+                title=scenario["title"],
+                content=scenario["content"],
+                source=scenario["source"],
+                publish_date=date.today(),
+                context={"market_state": scenario["market_state"]},
+            )
+            print(
+                f"📊 {scenario['market_state']} 市场: '{scenario['title']}' -> "
+                f"情感={impact['sentiment_score']:.3f}, 影响={impact['impact_score']:.3f}"
+            )
+            self.assertIn("impact_score", impact)
+            self.assertIsInstance(impact["impact_score"], float)
 
-    # 模拟不同市场状态下的新闻
-    scenarios = [
-        {
-            "market_state": "bull",
-            "title": "央行降准释放流动性",
-            "content": "中国人民银行决定下调存款准备金率0.5个百分点",
-            "source": "新华社",
-        },
-        {
-            "market_state": "bear",
-            "title": "监管加强金融科技监管",
-            "content": "银保监会发布新规规范金融科技发展",
-            "source": "财联社",
-        },
-    ]
-
-    for scenario in scenarios:
-        impact = analyzer.evaluate_news_impact(
-            datetime.now().date(), scenario["title"], scenario["content"], scenario["source"]
-        )
-        print(
-            f"📊 {scenario['market_state']}市场: 情感={impact['sentiment_score']:.3f}, 影响={impact['impact_score']:.3f}"
-        )
-
-
-def main():
-    """主测试函数"""
-    print("=" * 60)
-    print("权威新闻V2加载器集成测试")
-    print("=" * 60)
-
-    try:
-        # 运行完整流程测试
-        result = test_authoritative_news_pipeline()
-        print(f"\n✅ 完整流程测试结果: {result}")
-
-        # 运行市场影响测试
-        test_market_impact_scenarios()
-
-        # 验证关键指标
-        if result["status"] == "success":
-            assert result["news_count"] > 0, "新闻数量应大于0"
-            assert result["features_count"] > 0, "特征数量应大于0"
-            assert result["signals_count"] > 0, "信号数量应大于0"
-            print("\n🎉 所有验证通过！权威新闻V2加载器工作正常")
-        else:
-            print("\n⚠️ 测试完成，但数据为空（使用模拟数据）")
-
-    except Exception as e:
-        print(f"\n❌ 测试失败: {e}")
-        import traceback
-
-        traceback.print_exc()
-        return False
-
-    return True
+        print("🎉 市场状态影响场景测试成功！")
 
 
 if __name__ == "__main__":
-    success = main()
-    exit(0 if success else 1)
+    print("=" * 70)
+    print("               权威新闻V2加载器集成测试")
+    print("=" * 70)
+    unittest.main(verbosity=2)

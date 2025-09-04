@@ -28,17 +28,15 @@ class PositionSizer:
             pd.DataFrame: 包含 'symbol' 和 'target_position' 的最终仓位 DataFrame。
         """
         # 1. 获取环境调整因子
-        env_adjustment = self.env_policy.get_adjustment_factor()
+        adjustment_factor = self.env_policy.get_adjustment_factor()
 
-        # 2. 应用环境调整
+        # 2. 应用调整因子到原始信号
         adjusted_signals = raw_signals.copy()
-        adjusted_signals["adjusted_signal"] = adjusted_signals["signal_strength"] * env_adjustment
+        adjusted_signals["adjusted_strength"] = adjusted_signals["signal_strength"] * adjustment_factor
 
         # 3. 获取风险模型建议的仓位
-        risk_adjusted_positions = self.risk_manager.size_positions(adjusted_signals)
+        final_positions = self.risk_manager.size_positions(adjusted_signals)
 
         # 4. TODO: 在此可以加入更多逻辑，例如组合优化
-
-        final_positions = risk_adjusted_positions[["symbol", "target_position"]]
 
         return final_positions

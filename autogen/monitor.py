@@ -9,14 +9,12 @@ import numpy as np
 class StrategyEvolutionMonitor:
     """
     策略进化监察官 (Strategy Evolution Monitor)
-
     作为进化生态的独立监控与干预系统，解决早熟收敛、进化停滞和种群多样性丧失等问题。
     """
 
     def __init__(self, config_path: str = "config/monitor_config.json"):
         """
         初始化监察官。
-
         Args:
             config_path (str): 监控配置文件的路径。
         """
@@ -44,7 +42,6 @@ class StrategyEvolutionMonitor:
         """
         if len(strategies) < 2:
             return 0.0
-
         # 将每个策略的参数字典扁平化为键值对元组的集合
         param_sets = []
         for s in strategies:
@@ -53,7 +50,7 @@ class StrategyEvolutionMonitor:
             flat_params = {k: json.dumps(v) for k, v in params.items()}
             param_sets.append(set(flat_params.items()))
 
-        total_distance = 0
+        total_distance = 0.0
         num_pairs = 0
         for i in range(len(param_sets)):
             for j in range(i + 1, len(param_sets)):
@@ -64,13 +61,11 @@ class StrategyEvolutionMonitor:
                 jaccard_distance = 1.0 - (intersection / union) if union > 0 else 0.0
                 total_distance += jaccard_distance
                 num_pairs += 1
-
         return total_distance / num_pairs if num_pairs > 0 else 0.0
 
     def observe(self, generation: int, populations: Dict[str, List[Any]], fitnesses: Dict[str, List[float]]):
         """
         观察并记录每个部落在当前代的状态。
-
         Args:
             generation (int): 当前进化的代数。
             populations (Dict[str, List[Any]]): 所有部落的种群，以交易员类型为键。
@@ -81,7 +76,6 @@ class StrategyEvolutionMonitor:
             pop_fitnesses = fitnesses.get(trader_type, [])
             if not pop_fitnesses:
                 continue
-
             gen_data[trader_type] = {
                 "generation": generation,
                 "max_fitness": np.max(pop_fitnesses),
@@ -94,7 +88,6 @@ class StrategyEvolutionMonitor:
     def diagnose(self) -> Dict[str, List[str]]:
         """
         根据历史观察数据，诊断进化过程中的问题。
-
         Returns:
             Dict[str, List[str]]: 每个部落的诊断问题列表。
         """
@@ -108,9 +101,8 @@ class StrategyEvolutionMonitor:
             diagnoses[trader_type] = []
 
             # 1. 诊断早熟收敛 (Premature Convergence)
-            convergence_threshold = self.config.get("convergence_threshold", 0.9)
+            convergence_threshold = self.config.get("convergence_threshold", 0.95)
             diversity_threshold = self.config.get("diversity_threshold", 0.1)
-            # 当平均适应度非常接近最大适应度，且多样性很低时
             if (data["avg_fitness"] / data["max_fitness"]) > convergence_threshold and data[
                 "diversity"
             ] < diversity_threshold:
@@ -125,20 +117,15 @@ class StrategyEvolutionMonitor:
                     if trader_type in self.history[-i]
                 ]
                 # 如果过去N代的最大适应度没有显著提升
-                if (
-                    len(recent_max_fitnesses) == stagnation_generations and np.std(recent_max_fitnesses) < 1e-6
-                ):  # 使用标准差判断是否变化
+                if len(recent_max_fitnesses) == stagnation_generations and np.std(recent_max_fitnesses) < 1e-6:
                     diagnoses[trader_type].append("stagnation")
-
         return diagnoses
 
     def recommend_interventions(self, diagnoses: Dict[str, List[str]]) -> Dict[str, List[Dict[str, Any]]]:
         """
         根据诊断结果，推荐干预措施。
-
         Args:
             diagnoses (Dict[str, List[str]]): 每个部落的诊断问题列表。
-
         Returns:
             Dict[str, List[Dict[str, Any]]]]: 每个部落的干预建议列表。
         """
@@ -153,8 +140,7 @@ class StrategyEvolutionMonitor:
                         recommendations[trader_type].append(
                             {"action": "increase_mutation_rate", "params": increase_mutation_config}
                         )
-
-                    # 如果停滞非常严重，可以考虑触发“大灾变”
+                    # 如果停滞非常严重，可以考虑触发"大灾变"
                     if problem == "stagnation":
                         cataclysm_config = self.config.get("interventions", {}).get("trigger_cataclysm", {})
                         if cataclysm_config:

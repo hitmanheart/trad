@@ -26,7 +26,7 @@ class TradingSession:
         self.session_id: str = session_id or f"session_{uuid.uuid4()}"
         self.start_time: datetime = datetime.now()
         self.end_time: Optional[datetime] = None
-        self.status: str = "running"  # States: running, completed, failed
+        self.status: str = "running"
         self.parameters: Dict[str, Any] = kwargs
         self.results: Dict[str, Any] = {}
         self._log_entries: list[str] = []
@@ -48,8 +48,7 @@ class TradingSession:
         Args:
             message: The log message to add.
         """
-        timestamp = datetime.now().isoformat()
-        self._log_entries.append(f"[{timestamp}] {message}")
+        self._log_entries.append(f"{datetime.now().isoformat()}: {message}")
 
     def get_logs(self) -> list[str]:
         """Returns all log entries for the session."""

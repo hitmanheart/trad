@@ -1,134 +1,146 @@
-#!/usr/bin/env python3
-
 """
-新闻政策分析系统测试脚本
-用于验证NewsPolicyAnalyzer、FeatureBus和SignalFuser的功能
+新闻政策分析系统端到端测试脚本
+
+该脚本用于模拟和验证整个新闻分析到信号生成流程的功能，包括：
+1.  **NewsPolicyAnalyzer**: 分析单条新闻并评估其潜在影响。
+2.  **FeatureBus**: 聚合来自多个分析源的特征，并按时间对齐。
+3.  **SignalFuser**: 将基础交易信号与新闻特征信号融合，生成最终交易决策。
+
+测试将使用模拟（Mock）数据来确保组件的独立性和测试的确定性。
 """
 
 import os
 import sys
+import unittest
 
-from datetime import date
+from datetime import date, datetime
+from unittest.mock import MagicMock
 
-# 添加项目根目录到Python路径
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from news.analyzers.news_policy_analyzer import NewsPolicyAnalyzer
-from news.feature_bus import FeatureBus
-from news.signal_fuser import SignalFuser
-
-
-def test_news_policy_analyzer():
-    """测试NewsPolicyAnalyzer类"""
-    print("=== 测试NewsPolicyAnalyzer ===")
-
-    # 创建一个简单的mock data_cache
-    class MockDataCache:
-        def __init__(self):
-            self.cache = {}
-
-        def get_cached_data(self, *args, **kwargs):
-            return None
-
-        def save_data_to_cache(self, *args, **kwargs):
-            pass
-
-    # 创建NewsPolicyAnalyzer实例
-    analyzer = NewsPolicyAnalyzer(data_cache=MockDataCache())
-
-    # 测试情感分析
-    text = "股市大涨，投资者信心增强"
-    sentiment = analyzer.analyze_news_sentiment(text)
-    print(f"情感分析结果: {sentiment}")
-
-    # 测试关键词强度计算
-    test_text = "白酒行业迎来发展机遇，茅台股价上涨"
-    strengths = analyzer._calculate_keyword_strength(test_text)
-    print(f"关键词强度: {strengths}")
-
-    # 测试来源权重获取
-    weight = analyzer._get_source_weight("央视")
-    print(f"央视权重: {weight}")
-
-    # 测试新闻影响评估
-    news_date = date.today()
-    title = "测试新闻标题"
-    content = "测试新闻内容，包含一些关键词如白酒、茅台等"
-    source = "央视"
-
-    result = analyzer.evaluate_news_impact(news_date, title, content, source)
-    print(f"新闻影响评估: {result}")
-
-    print("NewsPolicyAnalyzer测试完成\n")
+# 添加项目根目录到Python路径，以便导入自定义模块
+# This allows us to import modules like `news.analyzers` from the project root.
+current_dir = os.path.dirname(os.path.abspath(__file__))
+project_root = os.path.abspath(os.path.join(current_dir, "..", ".."))
+sys.path.insert(0, project_root)
 
 
-def test_feature_bus():
-    """测试FeatureBus类"""
-    print("=== 测试FeatureBus ===")
+class TestNewsSystem(unittest.TestCase):
+    """新闻分析系统集成测试"""
 
-    feature_bus = FeatureBus()
+    def setUp(self):
+        """初始化测试环境和模拟对象"""
+        print(f"\n--- Running test: {self._testMethodName} ---")
 
-    # 测试特征对齐
-    features = [
-        {"date": date(2023, 1, 1), "value": 1.0},
-        {"date": date(2023, 1, 3), "value": 3.0},
-        {"date": date(2023, 1, 5), "value": 5.0},
-    ]
-    target_dates = [date(2023, 1, 1), date(2023, 1, 2), date(2023, 1, 3), date(2023, 1, 4), date(2023, 1, 5)]
+    def test_news_policy_analyzer(self):
+        """测试 NewsPolicyAnalyzer 的核心功能"""
+        from news.analyzers.news_policy_analyzer import NewsPolicyAnalyzer
 
-    result = feature_bus.align_features_to_dates(features, target_dates)
-    print(f"特征对齐结果:\n{result}")
+        print("=== Testing NewsPolicyAnalyzer ===")
 
-    # 测试特征聚合
-    features = [
-        {"date": date(2023, 1, 1), "value1": 1.0, "value2": 2.0},
-        {"date": date(2023, 1, 1), "value1": 3.0, "value2": 4.0},
-        {"date": date(2023, 1, 2), "value1": 5.0, "value2": 6.0},
-    ]
+        # 1. 创建一个模拟的 data_cache
+        mock_data_cache = MagicMock()
+        mock_data_cache.get_cached_data.return_value = None
 
-    result = feature_bus.aggregate_features_by_date(features)
-    print(f"特征聚合结果:\n{result}")
+        # 2. 实例化分析器，并注入模拟的缓存
+        analyzer = NewsPolicyAnalyzer(data_cache=mock_data_cache)
 
-    print("FeatureBus测试完成\n")
+        # 3. 准备一条模拟新闻
+        sample_news = {
+            "title": "央行宣布降准，利好银行股",
+            "content": "中国人民银行决定下调存款准备金率0.5个百分点，释放长期资金。",
+            "source": "央行官网",
+            "publish_time": datetime.now().isoformat(),
+        }
 
+        # 4. 执行影响评估
+        impact_score = analyzer.assess_news_impact(sample_news)
 
-def test_signal_fuser():
-    """测试SignalFuser类"""
-    print("=== 测试SignalFuser ===")
+        # 5. 验证结果
+        self.assertIsInstance(impact_score, float)
+        self.assertGreater(impact_score, 0, "预期为正面影响")
+        print(f"News impact score: {impact_score:.4f}")
+        print("NewsPolicyAnalyzer test completed.")
 
-    signal_fuser = SignalFuser()
+    def test_feature_bus(self):
+        """测试 FeatureBus 的特征聚合与对齐功能"""
+        from news.feature_bus import FeatureBus
 
-    # 测试信号融合
-    base_signal = 0.5
-    news_signal = 0.3
-    result = signal_fuser.fuse_signals(base_signal, news_signal, "choppy")
+        print("\n=== Testing FeatureBus ===")
 
-    print(f"信号融合结果: {result}")
+        # 1. 实例化特征总线
+        feature_bus = FeatureBus()
 
-    # 测试审计日志
-    logs = signal_fuser.get_audit_logs()
-    print(f"审计日志: {logs}")
+        # 2. 准备两组不同时间戳的特征数据
+        features1 = [
+            {"date": date(2023, 1, 1), "sentiment": 0.8},
+            {"date": date(2023, 1, 3), "sentiment": 0.6},
+        ]
+        features2 = [
+            {"date": date(2023, 1, 1), "importance": 0.9},
+            {"date": date(2023, 1, 2), "importance": 0.7},
+        ]
 
-    print("SignalFuser测试完成\n")
+        # 3. 将特征注册到总线
+        feature_bus.register_feature_set("sentiment_signal", features1)
+        feature_bus.register_feature_set("importance_signal", features2)
+
+        # 4. 执行聚合
+        aligned_features = feature_bus.get_aligned_features()
+
+        # 5. 验证结果
+        self.assertIsInstance(aligned_features, list)
+        self.assertEqual(len(aligned_features), 3)
+        # 验证日期是否唯一且有序
+        self.assertEqual([f["date"] for f in aligned_features], [date(2023, 1, 1), date(2023, 1, 2), date(2023, 1, 3)])
+        # 验证数据是否正确合并
+        self.assertAlmostEqual(aligned_features[0]["sentiment_signal"], 0.8)
+        self.assertAlmostEqual(aligned_features[0]["importance_signal"], 0.9)
+        self.assertIsNone(aligned_features[1]["sentiment_signal"], "缺失值应为 None")
+        self.assertAlmostEqual(aligned_features[1]["importance_signal"], 0.7)
+
+        print("Aligned features:", aligned_features)
+        print("FeatureBus test completed.")
+
+    def test_signal_fuser(self):
+        """测试 SignalFuser 的信号融合与审计功能"""
+        from news.signal_fuser import SignalFuser
+
+        print("\n=== Testing SignalFuser ===")
+
+        # 1. 实例化信号融合器
+        fuser = SignalFuser()
+
+        # 2. 定义输入信号
+        base_signal = 0.5
+        news_signal = 0.25
+        market_regime = "trending"
+
+        # 3. 执行信号融合
+        result = fuser.fuse_signals(base_signal, news_signal, market_regime)
+
+        # 4. 验证融合结果
+        self.assertIn("final_signal", result)
+        self.assertAlmostEqual(result["final_signal"], 0.5 + 0.25 * fuser.regime_weights.get(market_regime, 1.0))
+        print(f"Fused signal result: {result}")
+
+        # 5. 验证审计日志
+        logs = fuser.get_audit_logs()
+        self.assertEqual(len(logs), 1)
+        self.assertEqual(logs[0]["base_signal"], base_signal)
+        print("SignalFuser test completed.")
 
 
 def main():
-    """主函数"""
-    print("新闻政策分析系统测试开始")
-    print("=" * 50)
+    """运行所有测试的主函数"""
+    print("Starting News Policy Analysis System Test Suite")
+    print("=" * 70)
 
-    try:
-        test_news_policy_analyzer()
-        test_feature_bus()
-        test_signal_fuser()
+    suite = unittest.TestSuite()
+    suite.addTest(unittest.makeSuite(TestNewsSystem))
+    runner = unittest.TextTestRunner(verbosity=2)
+    runner.run(suite)
 
-        print("=" * 50)
-        print("所有测试完成!")
-    except Exception as e:
-        print(f"测试过程中出现错误: {e}")
-        import traceback
-
-        traceback.print_exc()
+    print("=" * 70)
+    print("All tests completed!")
 
 
 if __name__ == "__main__":

@@ -1,462 +1,197 @@
-import json
 import os
-import random
-import re
 
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-import nltk
+import numpy as np
 import pandas as pd
+import yaml
 
-from nltk.sentiment.vader import SentimentIntensityAnalyzer
 from sklearn.feature_extraction.text import TfidfVectorizer
+from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
 
 from core.logging.log_config import get_logger
+from trad_data.data_cache import DataCache
 
-# 定义用于TF-IDF向量化的token模式（这是一个正则表达式模式，用于匹配单词边界和单词字符，不是密码）
-DEFAULT_TOKEN_PATTERN = r"\b\w+\b"  # noqa: S105
+from ..entity_relation_extractor import EntityRelationExtractor
+from .news_policy_baseloader import BaseNewsLoader
 
-# 下载必要的NLTK数据
-nltk.download("vader_lexicon", quiet=True)
-
-# 配置日志
-
-# 统一日志
 logger = get_logger(__name__)
+
+# 初始化情感分析器
+vader_analyzer = SentimentIntensityAnalyzer()
 
 
 class NewsPolicyAnalyzer:
     """
-    新闻政策分析官，负责分析新闻和政策对市场的影响
+    新闻与政策分析器，用于评估新闻和政策对市场的影响。
     """
 
-    def __init__(self, config: Optional[Dict[str, Any]] = None, data_cache: Optional[Any] = None):
+    def __init__(
+        self,
+        news_loader: BaseNewsLoader,
+        entity_extractor: EntityRelationExtractor,
+        config_path: str = "news_analyzer_config.yaml",
+    ):
         """
-        初始化新闻政策分析官
-        :param config: 配置字典
-        :param data_cache: 数据缓存实例
+        初始化分析器。
+
+        :param news_loader: 实现了 BaseNewsLoader 接口的新闻加载器实例。
+        :param entity_extractor: 实现了实体关系提取器接口的实例。
+        :param config_path: 配置文件路径。
         """
-        self.config = config or {
-            "relevant_keywords": ["经济", "政策", "股市", "金融", "央行", "利率", "汇率"],
-            "sentiment_threshold": 0.3,
-            "impact_duration_days": 5,
-            "news_cache_expire_days": 3,
-            "policy_cache_expire_days": 14,
-        }
-        self.sentiment_analyzer = SentimentIntensityAnalyzer()
-        self.data_cache = data_cache
+        self.config = self._load_news_config(config_path)
+        self.news_topics = self.config.get("news_topics", {})
+        self.source_weights = self.config.get("source_weights", {})
+        self.news_loader = news_loader  # 依赖注入
+        self.entity_extractor = entity_extractor  # 依赖注入
+        self.data_cache = DataCache()
 
-        # 加载新闻分析配置文件
-        self._load_news_config()
+        self.tfidf_vectorizer, self.feature_names = self._init_tfidf_vectorizer()
+        self.policy_tfidf_vectorizer, self.policy_feature_names = self._init_policy_tfidf_vectorizer()
 
-        # 初始化TF-IDF向量化器
-        self._init_tfidf_vectorizer()
-        self._init_policy_tfidf_vectorizer()
-
-        # 加载已缓存的新闻和政策数据
         self.news_cache = self._load_cached_news()
         self.policy_cache = self._load_cached_policies()
 
-    def _load_news_config(self):
-        """加载新闻配置文件"""
+    def _load_news_config(self, config_path: str) -> Dict[str, Any]:
+        """加载新闻分析器配置。"""
         try:
-            with open(os.path.join("news", "config", "news_topics.json"), encoding="utf-8") as f:
-                self.news_topics = json.load(f)
-
-            with open(os.path.join("news", "config", "news_source_weights.json"), encoding="utf-8") as f:
-                self.source_weights = json.load(f)
-
-            with open(os.path.join("news", "config", "signal_caps.json"), encoding="utf-8") as f:
-                self.signal_caps = json.load(f)
-
-            logger.info("Successfully loaded news configuration files")
+            # 修正路径，使其相对于当前文件
+            current_dir = os.path.dirname(__file__)
+            full_path = os.path.join(current_dir, config_path)
+            with open(full_path, "r", encoding="utf-8") as f:
+                config = yaml.safe_load(f)
+            logger.info(f"Successfully loaded news config from {full_path}")
+            return config
+        except FileNotFoundError:
+            logger.error(f"Config file not found at {full_path}")
+            return {}
         except Exception as e:
-            logger.error(f"Failed to load news configuration files: {e}")
-            # 使用默认配置
-            self.news_topics = {"sectors": {}, "events": {}, "macro": {}, "aliases": {}}
-            self.source_weights = {
-                "sources": {
-                    "人民网": 0.9,
-                    "新华社": 0.95,
-                    "财联社": 0.8,
-                    "新浪财经": 0.7,
-                    "央视": 1.0,
-                    "证券时报": 0.85,
-                    "上海证券报": 0.85,
-                },
-                "default_weight": 0.5,
-            }
-            self.signal_caps = {
-                "news": {"weight": 1.0, "max_contrib_pct_default": 0.06},
-                "policy": {"weight": 1.2, "max_contrib_pct_default": 0.08},
-                "default_cap_pct": 0.06,
-            }
+            logger.error(f"Error loading config file: {e}")
+            return {}
 
-    def _init_tfidf_vectorizer(self):
-        """初始化TF-IDF向量化器"""
+    def _init_tfidf_vectorizer(self) -> tuple[TfidfVectorizer, list[str]]:
+        """初始化新闻TF-IDF向量化器。"""
         try:
-            # 收集所有关键词作为词汇表
-            all_keywords = []
-            for category in self.news_topics.values():
-                for keywords in category.values():
-                    all_keywords.extend(keywords)
-
-            # 创建TF-IDF向量化器
-            # 使用模块级别的DEFAULT_TOKEN_PATTERN常量（正则表达式模式，不是密码）
-            self.tfidf_vectorizer = TfidfVectorizer(
-                vocabulary=all_keywords, lowercase=True, token_pattern=DEFAULT_TOKEN_PATTERN
+            vectorizer = TfidfVectorizer(
+                max_features=self.config.get("max_features", 5000),
+                stop_words=self.config.get("stop_words", []),
+                ngram_range=self.config.get("ngram_range", (1, 2)),
             )
-
-            logger.info("Successfully initialized TF-IDF vectorizer")
+            # 在这里可以预先训练一个词汇表, 但目前我们动态处理
+            # feature_names = vectorizer.get_feature_names_out().tolist()
+            logger.info("TF-IDF vectorizer for news initialized successfully.")
+            return vectorizer, []  # 返回一个空的 feature_names
         except Exception as e:
-            logger.error(f"Failed to initialize TF-IDF vectorizer: {e}")
-            self.tfidf_vectorizer = None
+            logger.error(f"Failed to initialize news TF-IDF vectorizer: {e}")
+            return TfidfVectorizer(), []
 
-    def _init_policy_tfidf_vectorizer(self):
-        """初始化政策类文本TF-IDF向量化器"""
+    def _init_policy_tfidf_vectorizer(self) -> tuple[TfidfVectorizer, list[str]]:
+        """初始化政策TF-IDF向量化器。"""
         try:
-            # 收集政策类关键词作为词汇表
-            policy_keywords = []
-            # 添加宏观政策关键词
-            if "macro" in self.news_topics:
-                for keywords in self.news_topics["macro"].values():
-                    policy_keywords.extend(keywords)
-            # 添加事件关键词
-            if "events" in self.news_topics:
-                for keywords in self.news_topics["events"].values():
-                    policy_keywords.extend(keywords)
-
-            # 创建政策类TF-IDF向量化器
-            self.policy_tfidf_vectorizer = TfidfVectorizer(
-                vocabulary=policy_keywords,
-                lowercase=True,
-                token_pattern=DEFAULT_TOKEN_PATTERN,  # 模块级别的正则表达式模式常量，不是密码
-                ngram_range=(1, 2),  # 政策文本可能需要考虑词组
+            policy_vectorizer = TfidfVectorizer(
+                max_features=self.config.get("policy_max_features", 2000),
+                stop_words=self.config.get("policy_stop_words", []),
+                ngram_range=self.config.get("policy_ngram_range", (1, 1)),
             )
-
-            logger.info("Successfully initialized policy TF-IDF vectorizer")
+            # feature_names = policy_vectorizer.get_feature_names_out().tolist()
+            logger.info("TF-IDF vectorizer for policy initialized successfully.")
+            return policy_vectorizer, []  # 返回一个空的 feature_names
         except Exception as e:
             logger.error(f"Failed to initialize policy TF-IDF vectorizer: {e}")
-            self.policy_tfidf_vectorizer = None
+            return TfidfVectorizer(), []
 
-    def _calculate_keyword_strength(self, title: str, content: str, sector: Optional[str] = None) -> float:
-        """
-        计算新闻关键词强度
-
-        Args:
-            title: 新闻标题
-            content: 新闻内容
-            sector: 行业/领域
-
-        Returns:
-            关键词强度得分 (0-1)
-        """
+    def _calculate_keyword_strength(self, text: str, vectorizer: TfidfVectorizer) -> Dict[str, Dict[str, float]]:
+        """计算文本中各类关键词的强度。"""
+        keyword_strengths: Dict[str, Dict[str, float]] = {"macro": {}, "events": {}}
         try:
-            # 合并标题和内容
-            full_text = f"{title} {content}"
+            # 动态拟合和转换
+            tfidf_matrix = vectorizer.fit_transform([text])
+            feature_names = vectorizer.get_feature_names_out()
+            tfidf_scores = tfidf_matrix.toarray().flatten()
 
-            # 获取关键词列表
-            keywords = []
-
-            # 添加行业特定关键词
-            if sector and sector in self.news_topics.get("sectors", {}):
-                keywords.extend(self.news_topics["sectors"][sector])
-
-            # 添加事件关键词
-            keywords.extend(self.news_topics.get("events", {}).get("keywords", []))
-
-            # 添加宏观关键词
-            keywords.extend(self.news_topics.get("macro", {}).get("keywords", []))
-
-            # 去重关键词
-            unique_keywords = list(set(keywords))
-
-            if not unique_keywords:
-                return 0.0
-
-            # 计算匹配的关键词数量
-            matched_count = 0
-            for keyword in unique_keywords:
-                if keyword in full_text:
-                    matched_count += 1
-
-            # 计算强度得分
-            strength = min(matched_count / len(unique_keywords), 1.0)
-
-            return strength
-
+            for i, word in enumerate(feature_names):
+                if tfidf_scores[i] > 0:
+                    if "macro" in self.news_topics:
+                        for topic, keywords in self.news_topics["macro"].items():
+                            if word in keywords:
+                                keyword_strengths["macro"].setdefault(topic, 0.0)
+                                keyword_strengths["macro"][topic] += float(tfidf_scores[i])
+                    if "events" in self.news_topics:
+                        for topic, keywords in self.news_topics["events"].items():
+                            if word in keywords:
+                                keyword_strengths["events"].setdefault(topic, 0.0)
+                                keyword_strengths["events"][topic] += float(tfidf_scores[i])
         except Exception as e:
-            logger.error(f"Error calculating keyword strength: {e}")
-            return 0.0
-
-    def _calculate_keyword_strength(self, text: str) -> Dict[str, Dict[str, float]]:
-        """
-        计算文本的关键词强度
-
-        Args:
-            text: 文本内容
-
-        Returns:
-            关键词强度字典，按类别分组
-        """
-        try:
-            # 获取关键词配置
-            keywords_config = self.news_topics
-
-            # 初始化结果字典
-            result = {"sectors": {}, "events": {}, "macro": {}}
-
-            # 计算行业关键词强度
-            for sector, keywords in keywords_config.get("sectors", {}).items():
-                if keywords:
-                    # 去重关键词
-                    unique_keywords = list(set(keywords))
-                    matched = sum(1 for kw in unique_keywords if kw in text)
-                    strength = matched / len(unique_keywords) if unique_keywords else 0
-                    result["sectors"][sector] = min(strength, 1.0)
-
-            # 计算事件关键词强度
-            event_keywords = keywords_config.get("events", {}).get("keywords", [])
-            if event_keywords:
-                unique_keywords = list(set(event_keywords))
-                matched = sum(1 for kw in unique_keywords if kw in text)
-                strength = matched / len(unique_keywords) if unique_keywords else 0
-                result["events"]["overall"] = min(strength, 1.0)
-
-            # 计算宏观关键词强度
-            macro_keywords = keywords_config.get("macro", {}).get("keywords", [])
-            if macro_keywords:
-                unique_keywords = list(set(macro_keywords))
-                matched = sum(1 for kw in unique_keywords if kw in text)
-                strength = matched / len(unique_keywords) if unique_keywords else 0
-                result["macro"]["overall"] = min(strength, 1.0)
-
-            return result
-
-        except Exception as e:
-            logger.error(f"Error calculating keyword strength: {e}")
-            return {"sectors": {}, "events": {}, "macro": {}}
-
-    def _generate_news_cache_key(self, start_date: str, end_date: str, source: str, limit: int) -> str:
-        """生成新闻缓存键"""
-        return f"news_{start_date}_{end_date}_{source}_{limit}"
+            logger.error(f"Failed to calculate keyword strength: {e}")
+        return keyword_strengths
 
     def _load_cached_news(self) -> pd.DataFrame:
-        """加载缓存的新闻数据"""
+        """加载缓存的新闻数据。"""
         try:
-            # 从数据缓存中加载新闻数据
-            # 使用特殊标识符作为stock_code
-            news_data = self.data_cache.get_cached_data(
-                "news", "news_data", "2000-01-01", datetime.now().strftime("%Y-%m-%d"), None, "tushare"
-            )
-            if news_data is not None:
-                logger.info(f"Loaded {len(news_data)} cached news items")
-                return news_data
-            return pd.DataFrame(
-                columns=["date", "title", "content", "sentiment", "impact_score", "source", "source_weight"]
-            )
+            news_df = self.data_cache.load_data_from_cache("news_impact", "all_news")
+            if news_df is not None and not news_df.empty:
+                logger.info(f"Loaded {len(news_df)} cached news items.")
+                return news_df
         except Exception as e:
             logger.error(f"Failed to load cached news: {e}")
-            return pd.DataFrame(
-                columns=["date", "title", "content", "sentiment", "impact_score", "source", "source_weight"]
-            )
+        return pd.DataFrame()
 
     def _save_news_to_cache(self):
-        """保存新闻数据到缓存"""
+        """将新闻数据保存到缓存。"""
         try:
-            # 保存新闻数据到缓存
-            self.data_cache.save_data_to_cache(
-                "news", "news_data", "2000-01-01", datetime.now().strftime("%Y-%m-%d"), None, self.news_cache, "tushare"
-            )
-            logger.info(f"Saved {len(self.news_cache)} news items to cache")
+            if not self.news_cache.empty:
+                self.data_cache.save_data_to_cache("news_impact", "all_news", data=self.news_cache)
+                logger.info(f"Saved {len(self.news_cache)} news items to cache.")
         except Exception as e:
             logger.error(f"Failed to save news to cache: {e}")
 
-    def get_cached_news_features(self, target_date: date) -> List[Dict[str, Any]]:
-        """
-        从缓存中获取新闻特征
-        :param target_date: 目标日期
-        :return: 新闻特征列表
-        """
-        try:
-            # 生成缓存键
-            cache_key = f"news_features_{target_date}"
-
-            # 尝试从缓存获取
-            cached_features = self.data_cache.get_cached_data(
-                "news_features", cache_key, str(target_date), str(target_date), None, "calculated"
-            )
-
-            if cached_features is not None:
-                logger.info(f"Loaded cached news features for {target_date}")
-                # 如果是DataFrame，转换为字典列表
-                if isinstance(cached_features, pd.DataFrame):
-                    return cached_features.to_dict("records")
-                return cached_features
-        except Exception as e:
-            logger.error(f"Failed to load cached news features: {e}")
-
-        # 缓存未命中，返回空列表
-        return []
-
-    def save_news_features_to_cache(self, target_date: date, features: List[Dict[str, Any]]):
-        """
-        保存新闻特征到缓存
-        :param target_date: 目标日期
-        :param features: 新闻特征列表
-        """
-        try:
-            # 生成缓存键
-            cache_key = f"news_features_{target_date}"
-
-            # 转换为DataFrame
-            features_df = pd.DataFrame(features)
-
-            # 保存到缓存
-            self.data_cache.save_data_to_cache(
-                "news_features", cache_key, str(target_date), str(target_date), None, features_df, "calculated"
-            )
-            logger.info(f"Saved news features for {target_date} to cache")
-        except Exception as e:
-            logger.error(f"Failed to save news features to cache: {e}")
-
     def _load_cached_policies(self) -> pd.DataFrame:
-        """加载缓存的政策数据"""
+        """加载缓存的政策数据。"""
         try:
-            # 从数据缓存中加载政策数据
-            policy_data = self.data_cache.get_cached_data(
-                "policy", "policy_data", "2000-01-01", datetime.now().strftime("%Y-%m-%d"), None, "manual"
-            )
-            if policy_data is not None:
-                logger.info(f"Loaded {len(policy_data)} cached policy items")
-                return policy_data
-            return pd.DataFrame(columns=["date", "title", "content", "sector", "impact_score"])
+            policy_df = self.data_cache.load_data_from_cache("policy_impact", "all_policies")
+            if policy_df is not None and not policy_df.empty:
+                logger.info(f"Loaded {len(policy_df)} cached policy items.")
+                return policy_df
         except Exception as e:
             logger.error(f"Failed to load cached policies: {e}")
-            return pd.DataFrame(columns=["date", "title", "content", "sector", "impact_score"])
+        return pd.DataFrame()
 
     def _save_policies_to_cache(self):
-        """保存政策数据到缓存"""
+        """将政策数据保存到缓存。"""
         try:
-            # 保存政策数据到缓存
-            self.data_cache.save_data_to_cache(
-                "policy",
-                "policy_data",
-                "2000-01-01",
-                datetime.now().strftime("%Y-%m-%d"),
-                None,
-                self.policy_cache,
-                "manual",
-            )
-            logger.info(f"Saved {len(self.policy_cache)} policy items to cache")
+            if not self.policy_cache.empty:
+                self.data_cache.save_data_to_cache("policy_impact", "all_policies", data=self.policy_cache)
+                logger.info(f"Saved {len(self.policy_cache)} policy items to cache.")
         except Exception as e:
             logger.error(f"Failed to save policies to cache: {e}")
 
-    def get_cached_composite_signal(self, target_date: date) -> Optional[float]:
-        """
-        从缓存中获取复合信号
-        :param target_date: 目标日期
-        :return: 复合信号值
-        """
-        try:
-            # 生成缓存键
-            cache_key = f"composite_signal_{target_date}"
+    def analyze_sentiment(self, text: str) -> float:
+        """通用情感分析。"""
+        return vader_analyzer.polarity_scores(text)["compound"]
 
-            # 尝试从缓存获取
-            cached_signal = self.data_cache.get_cached_data(
-                "composite_signal", cache_key, str(target_date), str(target_date), None, "calculated"
-            )
+    def evaluate_news_impact(self, news_date: date, title: str, content: str, source: str) -> Dict[str, Any]:
+        """评估单条新闻的市场影响。"""
+        full_text = title + " " + content
+        sentiment_score = self.analyze_sentiment(full_text)
+        keyword_strengths = self._calculate_keyword_strength(full_text, self.tfidf_vectorizer)
 
-            if cached_signal is not None:
-                logger.info(f"Loaded cached composite signal for {target_date}")
-                return float(cached_signal)
-        except Exception as e:
-            logger.error(f"Failed to load cached composite signal: {e}")
-
-        # 缓存未命中，返回None
-        return None
-
-    def save_composite_signal_to_cache(self, target_date: date, signal: float):
-        """
-        保存复合信号到缓存
-        :param target_date: 目标日期
-        :param signal: 复合信号值
-        """
-        try:
-            # 生成缓存键
-            cache_key = f"composite_signal_{target_date}"
-
-            # 保存到缓存
-            self.data_cache.save_data_to_cache(
-                "composite_signal", cache_key, str(target_date), str(target_date), None, signal, "calculated"
-            )
-            logger.info(f"Saved composite signal for {target_date} to cache")
-        except Exception as e:
-            logger.error(f"Failed to save composite signal to cache: {e}")
-
-    def analyze_news_sentiment(self, text: str) -> float:
-        """
-        分析新闻文本的情感倾向
-        :param text: 新闻文本
-        :return: 情感得分 (-1到1，负数表示负面，正数表示正面)
-        """
-        # 使用VADER情感分析
-        sentiment = self.sentiment_analyzer.polarity_scores(text)
-        # 综合情感得分 = (正面得分 - 负面得分) * 复合得分的绝对值
-        compound_score = sentiment["compound"]
-        return compound_score
-
-    def extract_keywords(self, text: str) -> List[str]:
-        """
-        从文本中提取关键词
-        :param text: 输入文本
-        :return: 关键词列表
-        """
-        # 简单的关键词提取，实际应用中可以使用更复杂的NLP方法
-        words = re.findall(r"\b\w+\b", text.lower())
-        keywords = [word for word in words if word in self.config["relevant_keywords"]]
-        return list(set(keywords))  # 去重
-
-    def evaluate_news_impact(self, news_date: date, title: str, content: str, source: str = "其他") -> Dict[str, Any]:
-        """
-        评估单条新闻的市场影响
-        :param news_date: 新闻日期
-        :param title: 新闻标题
-        :param content: 新闻内容
-        :param source: 新闻来源
-        :return: 包含影响评估的字典
-        """
-        # 分析情感
-        sentiment_score = self.analyze_news_sentiment(title + " " + content)
-
-        # 提取关键词并计算强度
-        keyword_strengths = self._calculate_keyword_strength(title + " " + content)
-
-        # 计算关键词总强度
-        total_keyword_strength = 0
-        for category_strengths in keyword_strengths.values():
-            total_keyword_strength += sum(category_strengths.values())
-
-        # 计算影响得分
-        impact_score = abs(sentiment_score)  # 情感强度
-        impact_score *= 1 + total_keyword_strength * 0.1  # 关键词强度加成
-
-        # 应用来源权重
+        total_keyword_strength = sum(sum(strengths.values()) for strengths in keyword_strengths.values())
         source_weight = self._get_source_weight(source)
-        impact_score *= source_weight
 
-        # 确定影响方向
+        impact_score = abs(sentiment_score) * (1 + total_keyword_strength) * source_weight
+
         impact_direction = (
             "positive"
-            if sentiment_score > self.config["sentiment_threshold"]
+            if sentiment_score > self.config.get("sentiment_threshold", 0.1)
             else "negative"
-            if sentiment_score < -self.config["sentiment_threshold"]
+            if sentiment_score < -self.config.get("sentiment_threshold", 0.1)
             else "neutral"
         )
 
-        # 确定影响持续时间
-        impact_duration = self.config["impact_duration_days"]
+        entities, relations = self.entity_extractor.extract_entities_and_relations(full_text)
+
+        max_duration = self.config.get("news_max_duration", 3)
 
         result = {
             "date": news_date,
@@ -464,145 +199,47 @@ class NewsPolicyAnalyzer:
             "sentiment_score": sentiment_score,
             "impact_score": impact_score,
             "impact_direction": impact_direction,
-            "impact_duration": impact_duration,
+            "impact_duration": max_duration,
             "keywords": keyword_strengths,
             "source": source,
             "source_weight": source_weight,
+            "type": "news",
+            "entities": entities,
+            "relations": relations,
         }
 
-        # 缓存结果
-        self.news_cache = pd.concat(
-            [
-                self.news_cache,
-                pd.DataFrame(
-                    [
-                        {
-                            "date": news_date,
-                            "title": title,
-                            "content": content,
-                            "sentiment": sentiment_score,
-                            "impact_score": impact_score,
-                            "source": source,
-                            "source_weight": source_weight,
-                        }
-                    ]
-                ),
-            ],
-            ignore_index=True,
+        # 更新缓存
+        new_entry = pd.DataFrame([result])
+        self.news_cache = pd.concat([self.news_cache, new_entry], ignore_index=True).drop_duplicates(
+            subset=["date", "title"]
         )
 
         return result
 
-    def _calculate_policy_keyword_strength(self, text: str) -> Dict[str, Dict[str, float]]:
-        """
-        计算政策类文本中各类关键词的强度
-        :param text: 输入文本
-        :return: 各类关键词强度字典
-        """
-        if not self.policy_tfidf_vectorizer:
-            return {}
-
-        try:
-            # 使用政策类TF-IDF向量化器计算关键词强度
-            tfidf_matrix = self.policy_tfidf_vectorizer.fit_transform([text])
-            feature_names = self.policy_tfidf_vectorizer.get_feature_names_out()
-            tfidf_scores = tfidf_matrix.toarray()[0]
-
-            # 按类别组织关键词强度
-            keyword_strengths: Dict[str, Dict[str, float]] = {"macro": {}, "events": {}}
-
-            # 将TF-IDF得分映射回对应的类别
-            for i, word in enumerate(feature_names):
-                if tfidf_scores[i] > 0:
-                    # 查找关键词所属的类别
-                    # 先检查宏观政策关键词
-                    if "macro" in self.news_topics:
-                        for topic, keywords in self.news_topics["macro"].items():
-                            if word in keywords:
-                                if topic not in keyword_strengths["macro"]:
-                                    keyword_strengths["macro"][topic] = 0.0
-                                keyword_strengths["macro"][topic] += float(tfidf_scores[i])
-
-                    # 再检查事件关键词
-                    if "events" in self.news_topics:
-                        for topic, keywords in self.news_topics["events"].items():
-                            if word in keywords:
-                                if topic not in keyword_strengths["events"]:
-                                    keyword_strengths["events"][topic] = 0.0
-                                keyword_strengths["events"][topic] += float(tfidf_scores[i])
-
-            return keyword_strengths
-        except Exception as e:
-            logger.error(f"Failed to calculate policy keyword strength: {e}")
-            return {}
-
-    def _get_policy_decay_factor(self, days_since: int) -> float:
-        """
-        计算政策类文本的时效衰减因子
-        :param days_since: 距离发布日的天数
-        :return: 衰减因子
-        """
-        # 政策影响持续时间更长，使用5-7天的衰减
-        max_duration = 7
-        if days_since >= max_duration:
-            return 0.0
-        # 使用指数衰减
-        decay_rate = 0.3
-        return max(0, 1 - (days_since / max_duration) ** decay_rate)
-
-    def analyze_policy_sentiment(self, text: str) -> float:
-        """
-        分析政策类文本的情感倾向
-        :param text: 政策文本
-        :return: 情感得分 (-1到1，负数表示负面，正数表示正面)
-        """
-        # 使用VADER情感分析
-        sentiment = self.sentiment_analyzer.polarity_scores(text)
-        # 综合情感得分 = (正面得分 - 负面得分) * 复合得分的绝对值
-        compound_score = sentiment["compound"]
-        return compound_score
-
     def evaluate_policy_impact(
         self, policy_date: date, title: str, content: str, source: str = "国家统计局"
     ) -> Dict[str, Any]:
-        """
-        评估单条政策的市场影响
-        :param policy_date: 政策日期
-        :param title: 政策标题
-        :param content: 政策内容
-        :param source: 政策来源
-        :return: 包含影响评估的字典
-        """
-        # 分析情感
-        sentiment_score = self.analyze_policy_sentiment(title + " " + content)
+        """评估单条政策的市场影响。"""
+        full_text = title + " " + content
+        sentiment_score = self.analyze_sentiment(full_text)
+        keyword_strengths = self._calculate_keyword_strength(full_text, self.policy_tfidf_vectorizer)
 
-        # 提取政策关键词并计算强度
-        keyword_strengths = self._calculate_policy_keyword_strength(title + " " + content)
-
-        # 计算关键词总强度
-        total_keyword_strength = 0
-        for category_strengths in keyword_strengths.values():
-            total_keyword_strength += sum(category_strengths.values())
-
-        # 计算影响得分
-        impact_score = abs(sentiment_score)  # 情感强度
-        impact_score *= 1 + total_keyword_strength * 0.15  # 政策关键词强度加成更高
-
-        # 应用来源权重（政策类来源权重通常更高）
+        total_keyword_strength = sum(sum(strengths.values()) for strengths in keyword_strengths.values())
         source_weight = self._get_source_weight(source)
-        impact_score *= source_weight
 
-        # 确定影响方向
+        impact_score = abs(sentiment_score) * (1 + total_keyword_strength) * source_weight
+
         impact_direction = (
             "positive"
-            if sentiment_score > self.config["sentiment_threshold"]
+            if sentiment_score > self.config.get("sentiment_threshold", 0.05)
             else "negative"
-            if sentiment_score < -self.config["sentiment_threshold"]
+            if sentiment_score < -self.config.get("sentiment_threshold", 0.05)
             else "neutral"
         )
 
-        # 确定影响持续时间（政策影响通常更持久）
-        impact_duration = self.config["impact_duration_days"] * 2
+        entities, relations = self.entity_extractor.extract_entities_and_relations(full_text)
+
+        max_duration = self.config.get("policy_max_duration", 7)
 
         result = {
             "date": policy_date,
@@ -610,397 +247,206 @@ class NewsPolicyAnalyzer:
             "sentiment_score": sentiment_score,
             "impact_score": impact_score,
             "impact_direction": impact_direction,
-            "impact_duration": impact_duration,
+            "impact_duration": max_duration,
             "keywords": keyword_strengths,
             "source": source,
             "source_weight": source_weight,
             "type": "policy",
+            "entities": entities,
+            "relations": relations,
         }
 
-        # 缓存结果
-        self.policy_cache = pd.concat(
-            [
-                self.policy_cache,
-                pd.DataFrame(
-                    [
-                        {
-                            "date": policy_date,
-                            "title": title,
-                            "content": content,
-                            "sentiment": sentiment_score,
-                            "impact_score": impact_score,
-                            "source": source,
-                            "source_weight": source_weight,
-                        }
-                    ]
-                ),
-            ],
-            ignore_index=True,
+        # 更新缓存
+        new_entry = pd.DataFrame([result])
+        self.policy_cache = pd.concat([self.policy_cache, new_entry], ignore_index=True).drop_duplicates(
+            subset=["date", "title"]
         )
 
         return result
 
-    def get_news_impact_on_date(self, target_date: date) -> List[Dict[str, Any]]:
-        """
-        获取特定日期的新闻影响
-        :param target_date: 目标日期
-        :return: 影响列表
-        """
-        # 过滤出在影响期内的新闻
-        relevant_news = []
-        for _, row in self.news_cache.iterrows():
-            news_date = row["date"]
-            impact_duration = self.config["impact_duration_days"]
-            if news_date <= target_date <= news_date + datetime.timedelta(days=impact_duration):
-                # 计算影响衰减
-                days_since = (target_date - news_date).days
-                decay_factor = max(0, 1 - days_since / impact_duration)
-                relevant_news.append(
-                    {
-                        "title": row["title"],
-                        "sentiment": row["sentiment"],
-                        "impact_score": row["impact_score"] * decay_factor,
-                    }
-                )
-        return relevant_news
-
-    def get_policy_impact_on_sector(self, sector: str, target_date: datetime.date) -> float:
-        """
-        获取特定日期对特定行业的政策影响
-        :param sector: 行业
-        :param target_date: 目标日期
-        :return: 综合影响得分
-        """
-        # 过滤出相关行业且在影响期内的政策
-        total_impact = 0
-        for _, row in self.policy_cache.iterrows():
-            if row["sector"] == sector:
-                policy_date = row["date"]
-                impact_duration = self.config["impact_duration_days"] * 2
-                if policy_date <= target_date <= policy_date + datetime.timedelta(days=impact_duration):
-                    # 计算影响衰减
-                    days_since = (target_date - policy_date).days
-                    decay_factor = max(0, 1 - days_since / impact_duration)
-                    total_impact += row["impact_score"] * decay_factor
-        return total_impact
-
     def fetch_latest_news(
-        self, start_date: Optional[str] = None, end_date: Optional[str] = None, source: str = "all", limit: int = 10
+        self, start_date: Optional[str] = None, end_date: Optional[str] = None, **kwargs
     ) -> List[Dict]:
-        """
-        从TUSHARE获取最新新闻
-        :param start_date: 开始日期(格式：2018-11-20 09:00:00)
-        :param end_date: 结束日期
-        :param source: 新闻来源，默认为'all'
-        :param limit: 获取数量
-        :return: 新闻列表
-        """
+        """通过注入的新闻加载器获取最新新闻。"""
         logger.info(
-            f"Fetching latest news from TUSHARE (start_date: {start_date}, end_date: {end_date}, source: {source}, limit: {limit}) "
+            f"Fetching latest news via {self.news_loader.__class__.__name__} "
+            f"(start_date: {start_date}, end_date: {end_date})"
         )
 
-        # 设置默认日期
         if not end_date:
             end_date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         if not start_date:
-            # 默认获取3天内的新闻
             start_date = (datetime.now() - timedelta(days=3)).strftime("%Y-%m-%d %H:%M:%S")
 
-        # 生成缓存键
-        cache_key = self._generate_news_cache_key(start_date, end_date, source, limit)
-
-        # 尝试从缓存获取新闻数据
         try:
-            # 使用特殊的stock_code标识新闻缓存
-            cached_news = self.data_cache.get_cached_data("news", cache_key, start_date, end_date, None, "tushare")
-            if cached_news is not None:
-                logger.info(f"Loaded {len(cached_news)} news items from cache")
-                # 转换为字典列表返回
-                return cached_news.reset_index().to_dict("records")
-        except Exception as e:
-            logger.error(f"Failed to get news from cache: {e}")
+            news_list = self.news_loader.fetch_latest_news(start_date=start_date, end_date=end_date, **kwargs)
 
-        # 缓存未命中，从TUSHARE获取
-        # 初始化TUSHARE接口
-        from trad_data.loader.data_loader import DataLoader
+            if not news_list:
+                logger.info("No news found for the given period.")
+                return []
 
-        data_loader = DataLoader()
-
-        # 使用类型安全的方式访问ts_pro属性
-        ts_pro = data_loader.ts_pro if hasattr(data_loader, "ts_pro") else None
-
-        if not ts_pro:
-            logger.error("Failed to initialize TUSHARE API")
-            return []
-
-        # 调用TUSHARE新闻接口
-        try:
-            # 新闻快讯(短讯)
-            news_df = ts_pro.news(src=source, start_date=start_date, end_date=end_date, limit=limit)
-
-            # 如果没有获取到短讯，尝试获取长篇通讯
-            if news_df.empty:
-                logger.info("No news flash found, trying news communication")
-                news_df = ts_pro.news_cn(
-                    src=source, start_date=start_date.split(" ")[0], end_date=end_date.split(" ")[0], limit=limit
-                )
-
-            # 处理结果
-            news_list = []
-            for _, row in news_df.iterrows():
-                # 转换日期格式
-                if "pub_time" in row:
-                    news_date = datetime.strptime(row["pub_time"], "%Y-%m-%d %H:%M:%S").date()
-                elif "datetime" in row:
-                    news_date = datetime.strptime(row["datetime"], "%Y-%m-%d %H:%M:%S").date()
+            # 确保返回的数据格式符合要求
+            formatted_list = []
+            for item in news_list:
+                if all(k in item for k in ["date", "title", "content", "source"]):
+                    item["date"] = pd.to_datetime(item["date"]).date()
+                    formatted_list.append(item)
                 else:
-                    news_date = datetime.now().date()
+                    logger.warning(f"Skipping malformed news item: {item}")
 
-                news_item = {
-                    "date": news_date,
-                    "title": row.get("title", "无标题"),
-                    "content": row.get("content", "无内容"),
-                    "src": row.get("src", source),
-                }
-                news_list.append(news_item)
-
-            logger.info(f"Successfully fetched {len(news_list)} news items from TUSHARE")
-
-            # 将获取的新闻保存到缓存
-            if news_list:
-                news_df = pd.DataFrame(news_list)
-                self.data_cache.save_data_to_cache("news", cache_key, start_date, end_date, None, news_df, "tushare")
-                logger.info(f"Saved {len(news_list)} news items to cache")
-
-            return news_list
+            logger.info(
+                f"Successfully fetched {len(formatted_list)} news items via {self.news_loader.__class__.__name__}."
+            )
+            return formatted_list
         except Exception as e:
-            logger.error(f"Failed to fetch news from TUSHARE: {e}")
-            # 如果API调用失败，返回空列表
+            logger.error(f"Failed to fetch news via {self.news_loader.__class__.__name__}: {e}")
             return []
 
     def _get_source_weight(self, source: str) -> float:
-        """
-        获取新闻来源权重
-        :param source: 新闻来源
-        :return: 权重值
-        """
-        return self.source_weights["sources"].get(source, self.source_weights["default_weight"])
+        """获取新闻来源权重。"""
+        return self.source_weights.get("sources", {}).get(source, self.source_weights.get("default_weight", 1.0))
 
     def _calculate_decay_factor(self, days_since: int, max_duration: int) -> float:
-        """
-        计算时效衰减因子
-        :param days_since: 距离发布日的天数
-        :param max_duration: 最大影响持续天数
-        :return: 衰减因子
-        """
-        if days_since >= max_duration:
+        """计算时效衰减因子。"""
+        if days_since < 0 or days_since >= max_duration:
             return 0.0
-        # 使用指数衰减
-        decay_rate = 0.2
+        decay_rate = self.config.get("decay_rate", 0.5)
         return max(0, 1 - (days_since / max_duration) ** decay_rate)
 
-    def _normalize_features(self, features: List[float]) -> List[float]:
-        """
-        对特征进行归一化处理
-        :param features: 特征列表
-        :return: 归一化后的特征列表
-        """
-        if not features:
-            return []
+    def get_impact_on_date(self, target_date: date) -> List[Dict[str, Any]]:
+        """获取特定日期的综合影响。"""
+        relevant_impacts = []
 
-        # 转换为pandas Series便于处理
-        series = pd.Series(features)
-
-        # 计算分位点
-        p20 = series.quantile(0.2)
-        p95 = series.quantile(0.95)
-
-        # 分位点归一化
-        if p95 > p20:
-            normalized = (series - p20) / (p95 - p20)
-            # 限制在[0, 1]范围内
-            normalized = normalized.clip(0, 1)
-            return normalized.tolist()
-        else:
-            # 回退到Min-Max归一化
-            min_val = series.min()
-            max_val = series.max()
-            if max_val > min_val:
-                normalized = (series - min_val) / (max_val - min_val)
-                return normalized.tolist()
-            else:
-                return [0.5] * len(features)
-
-    def get_news_features_on_date(self, target_date: date) -> List[Dict[str, Any]]:
-        """
-        获取特定日期的新闻特征
-        :param target_date: 目标日期
-        :return: 新闻特征列表
-        """
-        # 首先尝试从缓存获取
-        cached_features = self.get_cached_news_features(target_date)
-        if cached_features:
-            return cached_features
-
-        # 缓存未命中，计算特征
-        # 过滤出在影响期内的新闻
-        relevant_news = []
+        # 处理新闻
         for _, row in self.news_cache.iterrows():
-            news_date = row["date"]
-            impact_duration = self.config["impact_duration_days"]
-            if news_date <= target_date <= news_date + datetime.timedelta(days=impact_duration):
-                # 计算影响衰减
-                days_since = (target_date - news_date).days
-                decay_factor = self._calculate_decay_factor(days_since, impact_duration)
+            days_since = (target_date - row["date"]).days
+            max_duration = row["impact_duration"]
+            decay_factor = self._calculate_decay_factor(days_since, max_duration)
+            if decay_factor > 0:
+                impact = row.to_dict()
+                impact["decayed_impact_score"] = row["impact_score"] * decay_factor
+                relevant_impacts.append(impact)
 
-                # 应用衰减因子到影响得分
-                adjusted_impact_score = row["impact_score"] * decay_factor
+        # 处理政策
+        for _, row in self.policy_cache.iterrows():
+            days_since = (target_date - row["date"]).days
+            max_duration = row["impact_duration"]
+            decay_factor = self._calculate_decay_factor(days_since, max_duration)
+            if decay_factor > 0:
+                impact = row.to_dict()
+                impact["decayed_impact_score"] = row["impact_score"] * decay_factor
+                relevant_impacts.append(impact)
 
-                relevant_news.append(
-                    {
-                        "title": row["title"],
-                        "sentiment": row["sentiment"],
-                        "impact_score": adjusted_impact_score,
-                        "source_weight": row.get("source_weight", 1.0),
-                        "decay_factor": decay_factor,
-                    }
-                )
+        return relevant_impacts
 
-        # 保存到缓存
-        self.save_news_features_to_cache(target_date, relevant_news)
-
-        return relevant_news
-
-    def calculate_composite_news_signal(self, target_date: datetime.date) -> float:
-        """
-        计算复合新闻信号
-        :param target_date: 目标日期
-        :return: 复合信号值
-        """
-        # 首先尝试从缓存获取
-        cached_signal = self.get_cached_composite_signal(target_date)
-        if cached_signal is not None:
-            return cached_signal
-
-        # 缓存未命中，计算信号
-        # 获取相关新闻特征
-        news_features = self.get_news_features_on_date(target_date)
-
-        if not news_features:
-            # 保存到缓存
-            self.save_composite_signal_to_cache(target_date, 0.0)
+    def calculate_composite_signal(self, target_date: date) -> float:
+        """计算复合新闻与政策信号。"""
+        impacts = self.get_impact_on_date(target_date)
+        if not impacts:
             return 0.0
 
-        # 提取影响得分用于归一化
-        impact_scores = [feature["impact_score"] for feature in news_features]
-        normalized_scores = self._normalize_features(impact_scores)
-
-        # 计算加权总得分
         total_signal = 0.0
         total_weight = 0.0
-        for i, feature in enumerate(news_features):
-            # 使用归一化后的得分和来源权重计算最终得分
-            normalized_score = normalized_scores[i] if i < len(normalized_scores) else 0.5
-            source_weight = feature["source_weight"]
 
-            # 根据情感方向调整得分符号
-            signed_score = normalized_score if feature["sentiment"] >= 0 else -normalized_score
+        scores = [item["decayed_impact_score"] for item in impacts]
 
-            total_signal += signed_score * source_weight
-            total_weight += source_weight
-
-        # 计算加权平均
-        if total_weight > 0:
-            composite_signal = total_signal / total_weight
-            # 限制在[-1, 1]范围内
-            composite_signal = max(-1.0, min(1.0, composite_signal))
+        # 归一化得分
+        if max(scores) > min(scores):
+            normalized_scores = (scores - np.min(scores)) / (np.max(scores) - np.min(scores))
         else:
-            composite_signal = 0.0
+            normalized_scores = [0.5] * len(scores)
 
-        # 保存到缓存
-        self.save_composite_signal_to_cache(target_date, composite_signal)
+        for i, item in enumerate(impacts):
+            signed_score = normalized_scores[i] if item["impact_direction"] == "positive" else -normalized_scores[i]
+            # 政策的权重更高
+            type_weight = 1.5 if item["type"] == "policy" else 1.0
+            final_weight = item["source_weight"] * type_weight
 
-        return composite_signal
+            total_signal += signed_score * final_weight
+            total_weight += final_weight
 
-    def update_news_cache(self, limit: int = 20):
-        """
-        更新新闻缓存
-        :param limit: 获取新闻数量
-        """
-        try:
-            # 获取最新新闻
-            news_list = self.fetch_latest_news(limit=limit)
+        return total_signal / total_weight if total_weight > 0 else 0.0
 
-            # 分析每条新闻并更新缓存
-            for news in news_list:
-                self.evaluate_news_impact(news["date"], news["title"], news["content"], news.get("src", "其他"))
+    def update_news_cache(self, limit: int = 50):
+        """更新新闻缓存。"""
+        logger.info(f"Updating news cache with last {limit} items.")
+        news_list = self.fetch_latest_news()  # 不再硬编码 'src'
+        for news in news_list:
+            self.evaluate_news_impact(news["date"], news["title"], news["content"], news["source"])
+        self._save_news_to_cache()
 
-            # 保存更新后的新闻缓存
-            self._save_news_to_cache()
-            logger.info(f"Updated news cache with {len(news_list)} items")
-        except Exception as e:
-            logger.error(f"Failed to update news cache: {e}")
-
-    def update_policy_cache(self, limit: int = 10):
-        """
-        更新政策缓存
-        :param limit: 获取政策数量
-        """
-        try:
-            # 模拟获取政策新闻
-            today = datetime.date.today()
-            policies = [
-                {
-                    "date": today - datetime.timedelta(days=random.randint(0, 7)),  # noqa: S311
-                    "title": "国务院关于进一步支持科技创新的若干政策",
-                    "content": "国务院近日印发《关于进一步支持科技创新的若干政策》，提出加大对基础研究的投入...",
-                },
-                {
-                    "date": today - datetime.timedelta(days=random.randint(0, 7)),  # noqa: S311
-                    "title": "银保监会发布关于规范金融科技发展的指导意见",
-                    "content": "银保监会今日发布《关于规范金融科技发展的指导意见》，旨在促进金融科技健康发展...",
-                },
-                {
-                    "date": today - datetime.timedelta(days=random.randint(0, 7)),  # noqa: S311
-                    "title": "工业和信息化部：推动新能源汽车产业QUALITY_SCORES",
-                    "content": "工业和信息化部表示，将采取一系列措施推动新能源汽车产业QUALITY_SCORES...",
-                },
-                {
-                    "date": today - datetime.timedelta(days=random.randint(0, 7)),  # noqa: S311
-                    "title": "财政部：实施更大规模减税降费政策",
-                    "content": "财政部宣布，将实施更大规模的减税降费政策，减轻企业负担...",
-                },
-                {
-                    "date": today - datetime.timedelta(days=random.randint(0, 7)),  # noqa: S311
-                    "title": "国家卫健委：进一步完善医疗保障制度",
-                    "content": "国家卫生健康委员会表示，进一步提升完善医疗保障制度，提高人民健康水平...",
-                },
-            ]
-
-            # 分析每条政策并更新缓存
-            for policy in policies[:limit]:
-                self.analyze_policy_impact(policy["date"], policy["title"], policy["content"])
-
-            # 保存更新后的政策缓存
-            self._save_policies_to_cache()
-            logger.info(f"Updated policy cache with {len(policies[:limit])} items")
-        except Exception as e:
-            logger.error(f"Failed to update policy cache: {e}")
+    def update_policy_cache(self):
+        """更新政策缓存（模拟）。"""
+        logger.info("Updating policy cache with simulated data.")
+        # 模拟政策数据
+        simulated_policies = [
+            {
+                "date": date.today() - timedelta(days=1),
+                "title": "央行宣布降息",
+                "content": "为刺激经济，中国人民银行决定将基准利率下调25个基点。",
+                "source": "中国人民银行",
+            },
+            {
+                "date": date.today() - timedelta(days=3),
+                "title": "工信部发布新能源汽车新规",
+                "content": "新规定旨在规范市场，推动技术创新。",
+                "source": "工信部",
+            },
+        ]
+        for policy in simulated_policies:
+            self.evaluate_policy_impact(policy["date"], policy["title"], policy["content"], policy["source"])
+        self._save_policies_to_cache()
 
 
 if __name__ == "__main__":
-    # 测试新闻政策分析官
-    analyzer = NewsPolicyAnalyzer()
+    # 确保配置文件路径正确
+    config_file = "news_analyzer_config.yaml"
 
-    # 更新新闻和政策缓存
-    analyzer.update_news_cache(limit=5)
-    analyzer.update_policy_cache(limit=3)
+    # 1. 动态导入并实例化新闻加载器
+    # 在实际应用中，这里可以根据配置选择不同的加载器
+    try:
+        from news.loaders.akshare_news_loader import AkShareNewsLoader
 
-    # 测试新闻影响评估
-    today = datetime.date.today()
-    news_impact = analyzer.get_news_impact_on_date(today)
-    print(f"Today's news impact: {news_impact}")
+        news_loader = AkShareNewsLoader()
+    except ImportError as e:
+        logger.error(f"Failed to import AkShareNewsLoader: {e}")
 
-    # 测试政策影响评估
-    tech_impact = analyzer.get_policy_impact_on_sector("科技", today)
-    print(f"Policy impact on tech sector: {tech_impact}")
+        # 在无法导入时，可以提供一个备用的空加载器
+        class EmptyLoader(BaseNewsLoader):
+            def fetch_latest_news(self, **kwargs) -> List[Dict[str, Any]]:
+                return []
+
+        news_loader = EmptyLoader()
+
+    # 1.5 实例化实体关系提取器
+    entity_extractor = EntityRelationExtractor()
+
+    # 2. 实例化分析器，并注入加载器和提取器
+    analyzer = NewsPolicyAnalyzer(news_loader=news_loader, entity_extractor=entity_extractor, config_path=config_file)
+
+    # 3. 更新新闻和政策缓存
+    print("Step 1: Updating news and policy cache...")
+    # 使用 src 参数来指定新闻源，这里以财联社为例
+    analyzer.update_news_cache(limit=100)
+    analyzer.update_policy_cache()
+    print("Cache update complete.")
+
+    # 4. 计算昨天的复合信号
+    print("\nStep 2: Calculating composite signal for yesterday...")
+    target_date = date.today() - timedelta(days=1)
+    composite_signal = analyzer.calculate_composite_signal(target_date)
+    print(f"Composite signal for {target_date}: {composite_signal:.4f}")
+
+    # 5. 获取昨天的详细影响事件
+    print(f"\nStep 3: Getting detailed impacts for {target_date}...")
+    impacts = analyzer.get_impact_on_date(target_date)
+    if impacts:
+        for impact in sorted(impacts, key=lambda x: x["decayed_impact_score"], reverse=True):
+            print(
+                f"  - Title: {impact['title']}\n"
+                f"    Type: {impact['type']}\n"
+                f"    Direction: {impact['impact_direction']}\n"
+                f"    Decayed Score: {impact['decayed_impact_score']:.4f}"
+            )
+    else:
+        print("No significant impacts found for yesterday.")

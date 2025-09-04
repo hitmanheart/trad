@@ -1,25 +1,21 @@
-import logging
+import functools
 import time
 
 
 def timer_decorator(func):
-    """计时器装饰器，用于记录函数执行时间
-
-    Args:
-        func (function): 被装饰的函数
-
-    Returns:
-        function: 装饰后的函数
+    """
+    A decorator that prints the execution time of the function it decorates.
     """
 
+    @functools.wraps(func)
     def wrapper(*args, **kwargs):
+        """
+        Wrapper function to time the execution.
+        """
         start_time = time.time()
         result = func(*args, **kwargs)
         end_time = time.time()
-        execution_time = end_time - start_time
-
-        logger = logging.getLogger(func.__name__)
-        logger.info(f"函数 {func.__name__} 执行时间: {execution_time:.4f} 秒")
+        print(f"Function {func.__name__} took {end_time - start_time:.4f} seconds to execute.")
         return result
 
     return wrapper

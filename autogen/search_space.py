@@ -36,7 +36,6 @@ def get_default_search_space() -> StrategySearchSpace:
     这个函数定义了可以用于生成策略的各种技术指标及其参数范围。
     """
     # --- Entry/Exit Signal Indicators ---
-
     # 1. SMA Crossover
     sma_crossover = IndicatorSpace(
         name="SMACrossover",
@@ -127,7 +126,6 @@ def get_default_search_space() -> StrategySearchSpace:
     )
 
     # --- Stop Loss Rule Indicators ---
-
     # 1. Trailing Stop Loss
     trailing_stop_loss = IndicatorSpace(
         name="TrailingStopLoss",

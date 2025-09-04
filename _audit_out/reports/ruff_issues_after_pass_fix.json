@@ -1,0 +1,12 @@
+统计完成：
+- 扫描基准: /app
+- 语法错误计数: 353，类型分布: {'syntax': 341, 'missing_indented_block': 12}
+- Ruff Top 规则：
+  invalid-syntax: 19037
+  E701: 239
+  F401: 57
+  B018: 21
+  I001: 6
+  F821: 4
+  F706: 1
+- 报告文件: /app/_audit_out/reports/style_stats_20250903_164033.json

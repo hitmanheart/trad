@@ -1,100 +1,88 @@
-import json
-import os
+#!/usr/bin/env python3
+"""
+AI 进化框架主运行脚本
 
-from backtest.engine.backtest_engine import BacktestEngine
+该脚本负责设置和执行整个AI策略的进化流程，包括：
+1.  加载配置和市场数据。
+2.  创建用于回测和训练的交易环境 (TradingEnv)。
+3.  定义遗传算法的参数空间和策略创建逻辑。
+4.  实例化并运行 AI 进化框架 (AIEvolutionaryFramework)，该框架使用进化优化器 (EvolutionaryOptimizer) 来寻找最优的交易策略。
+"""
+
+from optim.evolutionary_optimizer import EvolutionaryOptimizer
+
 from config.config_manager import ConfigManager
 from core.evaluation.ssot_evaluator import SSOTEvaluator
 from core.logging.log_config import get_logger
+from data.data_loader import DataLoader
 from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
 from strategies.ai_traders.genetic_trader import GeneticTrader
 from strategies.ai_traders.trader_stable import TradingEnv
-from strategies.evolutionary_optimizer import ParameterOptimizer as EvolutionaryOptimizer, RewardMechanism
-from strategies.hyperparameter_optimizer import HyperparameterOptimizer
-from trad_data.loader.data_loader import DataLoader
-from trad_data.loader.data_source_manager import DataSourceManager
 
-# 使用统一的日志配置
-logger = get_logger(__name__)
+# 初始化日志
+logger = get_logger("AIRunner")
 
 
 def main():
     """主函数，用于设置和运行AI进化框架"""
-    logger.info("Setting up AI Evolutionary Framework...")
+    logger.info("🚀 启动 AI 进化框架...")
 
-    # 1. 配置ConfigManager
-    cm = ConfigManager.get_instance()
-    # 使用容器内的绝对路径确保文件被找到
-    cm.update_config_from_file("/app/config/test_config.json")
-
-    # 2. 实例化数据加载器并加载数据
-    # 2. 实例化数据加载器并加载数据
-    dsm = DataSourceManager.get_instance(config_manager=cm)
-    data_loader = DataLoader.get_instance(config_manager=cm, data_cache=dsm.data_cache)
-    # 从 test_config.json 获取数据配置
-    strategy_config = cm.get_config().get("TestStrategy")
-    if not strategy_config:
-        logger.error("Failed to load 'TestStrategy' configuration. Aborting.")
-        return
-
-    data_source_config = strategy_config["data_source"]
-    symbol = data_source_config["symbols"][0]
-    start_date = data_source_config["start_date"]
-    end_date = data_source_config["end_date"]
-    data = data_loader.load_stock_data(
-        symbol=symbol, start_date=start_date, end_date=end_date, data_config=data_source_config
-    )
-
-    # 3. 实例化核心组件
-    backtest_engine = BacktestEngine(config_manager=cm)
-    reward_mechanism = RewardMechanism()
-    evaluator = SSOTEvaluator(reward_mechanism=reward_mechanism)
-    # 使用相对路径而不是绝对路径
-    results_path = os.path.join(os.getcwd(), "temp_results")
-    os.makedirs(results_path, exist_ok=True)
-    hyperparameter_optimizer = HyperparameterOptimizer(
-        backtest_engine=backtest_engine, evaluator=evaluator, results_path=results_path
-    )
-
-    # 为 EvolutionaryOptimizer 创建 env_creator 和 strategy_creator
-    def env_creator(data_slice):
-        return TradingEnv(data=data_slice)
-
-    # 创建一个临时环境以获取 state_size 和 action_size
-    temp_env = env_creator(data)
-    state_size = temp_env.observation_space.shape[0] * temp_env.observation_space.shape[1]
-    action_size = temp_env.action_space.n
-
-    def strategy_creator(params):
-        # params from param_space will be passed here
-        return GeneticTrader(state_size=state_size, action_size=action_size, config=params)
-
-    param_space = {"learning_rate": [0.001, 0.01], "batch_size": [32, 64]}
-
-    evolutionary_optimizer = EvolutionaryOptimizer(
-        env_creator=env_creator, strategy_creator=strategy_creator, param_space=param_space, n_jobs=1
-    )
-
-    # 4. 实例化AI进化框架
-    ai_framework = AIEvolutionaryFramework(
-        backtest_engine=backtest_engine,
-        evaluator=evaluator,
-        hyperparameter_optimizer=hyperparameter_optimizer,
-        evolutionary_optimizer=evolutionary_optimizer,
-    )
-
-    # 5. 运行进化周期
-    logger.info("Starting evolutionary cycle...")
     try:
-        report = ai_framework.run_evolutionary_cycle(strategy_config_name="TestStrategy", hpo_config_name="TestHPO")
-        logger.info("Evolutionary cycle finished successfully.")
-        logger.info(f"Final Report: {json.dumps(report, indent=4)}")
+        # 1. 初始化配置管理器
+        logger.info("🔧 加载配置...")
+        config_manager = ConfigManager()
 
-    except Exception:
-        logger.error("An error occurred during the evolutionary cycle.", exc_info=True)
+        # 2. 加载数据
+        logger.info("📊 加载数据...")
+        data_loader = DataLoader(config_manager)
+        market_data = data_loader.load_all_historical_data()
+        if market_data.empty:
+            logger.error("❌ 未加载任何市场数据，无法继续。请检查数据源配置。")
+            return
+        logger.info(f"✅ 数据加载完成，共 {len(market_data)} 条记录。")
+
+        # 3. 实例化核心组件
+        logger.info("🛠️ 实例化核心组件...")
+        ssot_evaluator = SSOTEvaluator(config_manager)
+
+        # 定义环境创建函数
+        def env_creator(data_slice):
+            return TradingEnv(data=data_slice)
+
+        # 创建一个临时环境以获取 state_size 和 action_size
+        temp_env = env_creator(market_data.iloc[:2])  # 使用少量数据进行初始化
+        state_size = temp_env.observation_space.shape[0]
+        action_size = temp_env.action_space.n
+
+        # 定义策略创建函数
+        def strategy_creator(params):
+            return GeneticTrader(state_size, action_size, params)
+
+        # 定义参数空间
+        param_space = {"layer_sizes": [32, 64, 128], "mutation_rate": (0.01, 0.2), "crossover_rate": (0.6, 0.9)}
+
+        # 4. 实例化进化优化器
+        logger.info("🧬 实例化进化优化器...")
+        optimizer = EvolutionaryOptimizer(
+            param_space=param_space,
+            strategy_creator=strategy_creator,
+            env_creator=env_creator,
+            evaluator=ssot_evaluator,
+            population_size=config_manager.get("ai_framework.population_size", 50),
+            generations=config_manager.get("ai_framework.generations", 20),
+        )
+
+        # 5. 实例化AI进化框架
+        ai_framework = AIEvolutionaryFramework(config_manager=config_manager, optimizer=optimizer, data=market_data)
+
+        # 6. 运行进化周期
+        logger.info("🏃‍♂️ 开始进化周期...")
+        ai_framework.run_evolutionary_cycle()
+        logger.info("✅ 进化周期成功完成。")
+
+    except Exception as e:
+        logger.error(f"❌ 在进化周期中发生错误: {e}", exc_info=True)
 
 
 if __name__ == "__main__":
-    # 使用相对路径而不是绝对路径
-    config_path = os.path.join(os.getcwd(), "config")
-    os.makedirs(config_path, exist_ok=True)
     main()

@@ -56,7 +56,6 @@ class StockProfiler:
         """根据ATR指标分析波动性画像"""
         rule = self.profiling_rules["volatility"]
         indicator = rule["indicator"]
-
         if indicator not in stock_data.columns or stock_data[indicator].dropna().empty:
             logger.warning(f"缺少或全为NaN的指标: {indicator}，无法进行波动性画像分析。")
             return profile
@@ -86,9 +85,11 @@ class StockProfiler:
             logger.warning("缺少或全为NaN的KDJ指标，无法进行趋势强度画像分析。")
             return profile
 
-        latest_k = stock_data[k_col].iloc[-1]
-        latest_d = stock_data[d_col].iloc[-1]
-        latest_j = stock_data[j_col].iloc[-1]
+        latest_k, latest_d, latest_j = (
+            stock_data[k_col].iloc[-1],
+            stock_data[d_col].iloc[-1],
+            stock_data[j_col].iloc[-1],
+        )
 
         if pd.notna(latest_k) and pd.notna(latest_d):
             # 趋势强度判断 (J值 > K值 > D值，且K值在70以上，为强势多头)
@@ -114,22 +115,20 @@ class StockProfiler:
         """根据ROC指标分析动量画像"""
         rule = self.profiling_rules["momentum"]
         indicator = rule["indicator"]
-
         if indicator not in stock_data.columns or stock_data[indicator].dropna().empty:
             logger.warning(f"缺少或全为NaN的指标: {indicator}，无法进行动量画像分析。")
             return profile
 
         latest_value = stock_data[indicator].iloc[-1]
 
-        if pd.notna(latest_value):
-            if latest_value > rule["strong_threshold"]:
-                profile["tags"].append(rule["strong_tag"])
-                profile["scores"]["momentum"] = "strong"
-            elif latest_value < rule["weak_threshold"]:
-                profile["tags"].append(rule["weak_tag"])
-                profile["scores"]["momentum"] = "weak"
-            else:
-                profile["scores"]["momentum"] = "neutral"
+        if pd.notna(latest_value) and latest_value > rule["strong_threshold"]:
+            profile["tags"].append(rule["strong_tag"])
+            profile["scores"]["momentum"] = "strong"
+        elif latest_value < rule["weak_threshold"]:
+            profile["tags"].append(rule["weak_tag"])
+            profile["scores"]["momentum"] = "weak"
+        else:
+            profile["scores"]["momentum"] = "neutral"
 
         return profile
 
@@ -137,22 +136,20 @@ class StockProfiler:
         """根据CCI指标分析市场情绪画像"""
         rule = self.profiling_rules["market_sentiment"]
         indicator = rule["indicator"]
-
         if indicator not in stock_data.columns or stock_data[indicator].dropna().empty:
             logger.warning(f"缺少或全为NaN的指标: {indicator}，无法进行市场情绪画像分析。")
             return profile
 
         latest_value = stock_data[indicator].iloc[-1]
 
-        if pd.notna(latest_value):
-            if latest_value > rule["overbought_threshold"]:
-                profile["tags"].append(rule["overbought_tag"])
-                profile["scores"]["sentiment"] = "overbought"
-            elif latest_value < rule["oversold_threshold"]:
-                profile["tags"].append(rule["oversold_tag"])
-                profile["scores"]["sentiment"] = "oversold"
-            else:
-                profile["scores"]["sentiment"] = "neutral"
+        if pd.notna(latest_value) and latest_value > rule["overbought_threshold"]:
+            profile["tags"].append(rule["overbought_tag"])
+            profile["scores"]["sentiment"] = "overbought"
+        elif latest_value < rule["oversold_threshold"]:
+            profile["tags"].append(rule["oversold_tag"])
+            profile["scores"]["sentiment"] = "oversold"
+        else:
+            profile["scores"]["sentiment"] = "neutral"
 
         return profile
 
@@ -168,8 +165,6 @@ class StockProfiler:
             return {}
 
         profile = {"tags": [], "scores": {}}
-
-        # 应用各项画像分析规则
         profile = self._profile_volatility(stock_data, profile)
         profile = self._profile_trend_strength(stock_data, profile)
         profile = self._profile_momentum(stock_data, profile)

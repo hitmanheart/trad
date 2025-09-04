@@ -28,15 +28,12 @@ class TestPortfolio(unittest.TestCase):
             strategy_tag="test_strategy",
             symbol="AAPL",
             order_type="MARKET",
-            quantity=100,
+            quantity=1_000_000,  # 远超资金
             direction="BUY",
-            order_id="test_order",
         )
-        price = 2000.0  # 总成本 200000 > 100000
-
+        price = 150.0
         with self.assertRaises(InsufficientFundsError):
             self.portfolio.execute_market_order(order, price)
-
         # 验证现金和持仓没有变化
         self.assertEqual(self.portfolio.cash, self.initial_capital)
         self.assertNotIn("AAPL", self.portfolio.positions)
@@ -47,16 +44,12 @@ class TestPortfolio(unittest.TestCase):
             strategy_tag="test_strategy",
             symbol="AAPL",
             order_type="MARKET",
-            quantity=50,
+            quantity=10,  # 没有持仓
             direction="SELL",
-            order_id="test_order",
         )
         price = 150.0
-
-        # 初始没有 AAPL 持仓
         with self.assertRaises(InsufficientPositionError):
             self.portfolio.execute_market_order(order, price)
-
         # 验证现金和持仓没有变化
         self.assertEqual(self.portfolio.cash, self.initial_capital)
         self.assertNotIn("AAPL", self.portfolio.positions)
@@ -65,23 +58,19 @@ class TestPortfolio(unittest.TestCase):
         """测试部分持仓不足时出售引发 InsufficientPositionError"""
         # 先建立部分持仓
         self.portfolio.positions["AAPL"] = 20
-        self.portfolio.cash = 80000  # 假设之前有交易
-
+        self.portfolio.cash = 80_000  # 假设之前有交易
         order = OrderEvent(
             strategy_tag="test_strategy",
             symbol="AAPL",
             order_type="MARKET",
-            quantity=30,
+            quantity=30,  # 超过现有 20 股
             direction="SELL",
-            order_id="test_order",
         )
         price = 150.0
-
         with self.assertRaises(InsufficientPositionError):
             self.portfolio.execute_market_order(order, price)
-
         # 验证现金和持仓没有变化
-        self.assertEqual(self.portfolio.cash, 80000)
+        self.assertEqual(self.portfolio.cash, 80_000)
         self.assertEqual(self.portfolio.positions.get("AAPL"), 20)
 
 

@@ -33,10 +33,12 @@ class IOrder(ABC):
     @abstractmethod
     def to_dict(self) -> Dict[str, Any]:
         """将订单转换为字典"""
+        raise NotImplementedError
 
     @abstractmethod
     def validate(self) -> bool:
         """验证订单有效性"""
+        raise NotImplementedError
 
 
 @dataclass
@@ -52,7 +54,7 @@ class Order(IOrder):
     status: OrderStatus = OrderStatus.PENDING
     tags: Optional[Dict[str, Any]] = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.validate()
 
     def to_dict(self) -> Dict[str, Any]:
@@ -61,19 +63,21 @@ class Order(IOrder):
             "asset_id": self.asset_id,
             "quantity": self.quantity,
             "side": self.side,
-            "order_type": self.order_type.value,
+            "order_type": self.order_type.value if isinstance(self.order_type, OrderType) else str(self.order_type),
             "limit_price": self.limit_price,
-            "time_in_force": self.time_in_force.value,
+            "time_in_force": self.time_in_force.value
+            if isinstance(self.time_in_force, TimeInForce)
+            else str(self.time_in_force),
             "created_at": self.created_at.isoformat(),
-            "status": self.status.value,
+            "status": self.status.value if isinstance(self.status, OrderStatus) else str(self.status),
             "tags": self.tags,
         }
 
     def validate(self) -> bool:
         if self.quantity <= 0:
             raise ValueError("Quantity must be positive.")
-        if self.side not in ["BUY", "SELL"]:
+        if self.side.upper() not in ["BUY", "SELL"]:
             raise ValueError("Side must be 'BUY' or 'SELL'.")
-        if self.order_type == OrderType.LIMIT and self.limit_price is None:
-            raise ValueError("Limit price must be set for LIMIT orders.")
+        if self.order_type == OrderType.LIMIT and (self.limit_price is None or self.limit_price <= 0):
+            raise ValueError("Limit price must be set and > 0 for LIMIT orders.")
         return True

@@ -1,0 +1,153 @@
+import importlib
+import logging
+
+from typing import TYPE_CHECKING, Any, ClassVar, Dict, List, Optional
+
+from config.config_manager import ConfigManager
+
+if TYPE_CHECKING:
+    # 仅用于类型提示，避免运行时循环依赖
+    from trad_data.loader.data_loader import DataLoader
+
+logger = logging.getLogger(__name__)
+
+
+class DataSourceManager:
+    """
+    数据源管理器（最小可用实现）
+    - 负责：
+    1) 维护数据源优先级（从配置读取，缺省为 [tushare, akshare, baostock]）
+    2) 提供 get_loader 按名称返回具体数据源 Loader 的实例（按需懒加载并缓存）
+    3) 与 DataLoader 双向注入，避免循环依赖问题
+    """
+
+    _instances: ClassVar[Dict[type, "DataSourceManager"]] = {}
+
+    @classmethod
+    def get_instance(cls, config_manager: Optional[ConfigManager] = None) -> "DataSourceManager":
+        """获取单例实例。"""
+        if cls not in cls._instances:
+            cls._instances[cls] = cls(config_manager=config_manager)
+        return cls._instances[cls]
+
+    @classmethod
+    def reset_instance(cls) -> None:
+        """重置单例（仅用于测试环境）。"""
+        if cls in cls._instances:
+            del cls._instances[cls]
+
+    def __init__(self, config_manager: Optional[ConfigManager] = None) -> None:
+        # 1) 配置管理器优先使用传入的实例，其次尝试单例获取，最后直接构造
+        if config_manager is not None:
+            self.cm = config_manager
+        else:
+            # ConfigManager 可能实现了 get_instance；若没有则直接构造
+            self.cm = getattr(ConfigManager, "get_instance", ConfigManager)()
+
+        # 2) 读取配置，若异常则使用空配置，避免初始化失败
+        try:
+        except Exception:
+            logger.warning("ConfigManager.get_config() 调用失败，使用空配置继续运行。")
+            self.config = {}
+
+        # 3) 默认数据源优先级（缺省回退用）
+        except Exception:
+            pass
+        self.source_priority: List[str] = ["tushare", "akshare", "baostock"]
+
+        # 4) 运行期状态
+        self._data_loader: Optional["DataLoader"] = None
+        self._system_status: Any = None
+
+        # 5) 懒加载 Loader 缓存（按源名缓存实例）
+        self._loader_cache: Dict[str, Any] = {}
+
+    # --------------------------- 对外 API ---------------------------
+    def set_system_status(self, system_status: Any) -> None:
+        """注入系统状态对象（可选），便于统一进度与健康度汇报。"""
+        self._system_status = system_status
+
+    def set_data_loader(self, data_loader: "DataLoader") -> None:
+        """注入 DataLoader 并进行双向绑定。
+        - 设计意图：避免在模块层面直接互相导入导致的循环依赖
+        """
+        if data_loader is None:
+            logger.error("set_data_loader 收到 None，忽略。")
+            return
+        self._data_loader = data_loader
+        # 尝试反向注入，若对方未实现该方法则忽略
+        try:
+            if hasattr(data_loader, "set_data_source_manager"):
+        except Exception as e:
+            logger.debug("反向注入 DataSourceManager 失败: %s", e)
+
+        except Exception:
+            pass
+
+    @property
+    def data_loader(self) -> Optional["DataLoader"]:
+        """兼容旧路径的属性访问。"""
+        return self._data_loader
+
+    @data_loader.setter
+        self.set_data_loader(loader)
+
+    def get_source_priority(self, data_type: str) -> List[str]:
+        """根据数据类型返回数据源优先级。
+        - 优先从配置读取：config["data_sources"]["source_priority"][data_type]
+        - 否则回退到默认优先级 ["tushare", "akshare", "baostock"]
+        """
+        try:
+            ds_cfg = self.config.get("data_sources", {})
+            sp = ds_cfg.get("source_priority", {})
+            val = sp.get(data_type)
+            if isinstance(val, list) and all(isinstance(x, str) for x in val):
+                return val
+        except Exception as e:
+            logger.debug("读取配置中的 source_priority 失败: %s", e)
+        except Exception:
+            pass
+        return list(self.source_priority)
+
+    def get_loader(self, source_name: str) -> Optional[Any]:
+        """按名称返回数据源 Loader 实例（懒加载 + 缓存）。
+        - 当前支持的最小集合：tushare、akshare
+        - 其他名称返回 None（测试仅依赖前两者）
+        """
+        if not source_name:
+            return None
+
+        # 命中缓存直接返回，避免重复实例化
+        cached = self._loader_cache.get(source_name)
+        if cached is not None:
+            return cached
+
+        # 懒加载：按名称映射到模块与类
+        mapping = {
+            "tushare": ("trad_data.sources.tushare.tushare_loader", "TushareLoader"),
+            "akshare": ("trad_data.sources.akshare.akshare_loader", "AkshareLoader"),
+            # 预留占位，当前测试未使用到 baostock
+            # "baostock": ("trad_data.sources.baostock.baostock_loader", "BaostockLoader"),
+        }
+        mod_cls = mapping.get(source_name)
+        if not mod_cls:
+            logger.debug("未支持的数据源: %s", source_name)
+            return None
+
+        module_name, class_name = mod_cls
+        try:
+            module = importlib.import_module(module_name)
+            cls = getattr(module, class_name)
+            # Loader 的构造签名不做强假设，这里仅传递 config_manager，如不接受则回退无参
+            try:
+                instance = cls(config_manager=self.cm)
+            except TypeError:
+                instance = cls()
+            # 缓存并返回
+            except Exception:
+                pass
+            self._loader_cache[source_name] = instance
+            return instance
+        except Exception as e:
+            logger.warning("加载数据源失败 %s: %s", source_name, e)
+            return None

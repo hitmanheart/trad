@@ -1,5 +1,6 @@
 """
 统一市场状态提供器
+
 为新闻模块和其他下游模块提供标准化的市场状态获取接口
 """
 
@@ -7,7 +8,7 @@ from typing import Any, Dict, Optional
 
 import pandas as pd
 
-from strategies.market_env_judge import MarketEnvJudge
+from core.market_env_judge import MarketEnvJudge
 
 from .state_mapper import MarketStateMapper
 
@@ -24,6 +25,26 @@ class MarketStateProvider:
         """
         self.market_env_judge = market_env_judge or MarketEnvJudge()
         self._cache: Dict[str, Any] = {}
+
+    def _generate_cache_key(
+        self,
+        index_data: Optional[pd.DataFrame] = None,
+        concept_data: Optional[pd.DataFrame] = None,
+        macro_data: Optional[pd.DataFrame] = None,
+        industry_data: Optional[pd.DataFrame] = None,
+    ) -> str:
+        """根据输入数据的哈希生成缓存键"""
+        # 一个简单的缓存键生成逻辑，实际应用中可能需要更稳健的哈希
+        key_parts = []
+        if index_data is not None and not index_data.empty:
+            key_parts.append(str(pd.util.hash_pandas_object(index_data).sum()))
+        if concept_data is not None and not concept_data.empty:
+            key_parts.append(str(pd.util.hash_pandas_object(concept_data).sum()))
+        if macro_data is not None and not macro_data.empty:
+            key_parts.append(str(pd.util.hash_pandas_object(macro_data).sum()))
+        if industry_data is not None and not industry_data.empty:
+            key_parts.append(str(pd.util.hash_pandas_object(industry_data).sum()))
+        return "_".join(key_parts)
 
     def get_current_market_state(
         self,
@@ -46,33 +67,16 @@ class MarketStateProvider:
         Returns:
             str: 新闻模块格式的市场状态 (trending/choppy/volatile/stable)
         """
-        # 生成缓存键
-        cache_key = f"{len(index_data)}_{hash(str(index_data.tail(1).values))}"
-
+        cache_key = self._generate_cache_key(index_data, concept_data, macro_data, industry_data)
         if use_cache and cache_key in self._cache:
-            return self._cache[cache_key]
+            return self._cache[cache_key]["news_state"]
 
         try:
-            # 使用市场环境官判断市场状态
-            market_state, confidence, probabilities = self.market_env_judge.judge_market_state(
-                index_data=index_data, concept_data=concept_data, macro_data=macro_data, industry_data=industry_data
-            )
-
-            # 转换为新闻模块格式
-            news_state = MarketStateMapper.marketenv_to_news(market_state)
-
-            # 缓存结果
+            details = self.get_market_state_with_details(index_data, concept_data, macro_data, industry_data)
             if use_cache:
-                self._cache[cache_key] = news_state
-
-            return news_state
-
-        except Exception as e:
-            # 异常时返回稳定状态
-            from core.logging.log_config import get_logger
-
-            logger = get_logger(__name__)
-            logger.warning(f"获取市场状态失败，使用默认状态: {e}")
+                self._cache[cache_key] = details
+            return details["news_state"]
+        except Exception:
             return "stable"
 
     def get_unified_market_state(
@@ -89,13 +93,8 @@ class MarketStateProvider:
             str: 统一格式的市场状态
         """
         try:
-            market_state, confidence, probabilities = self.market_env_judge.judge_market_state(
-                index_data=index_data, concept_data=concept_data, macro_data=macro_data, industry_data=industry_data
-            )
-
-            unified_state = MarketStateMapper.marketenv_to_unified(market_state)
-            return unified_state.value
-
+            details = self.get_market_state_with_details(index_data, concept_data, macro_data, industry_data)
+            return details["unified_state"]
         except Exception:
             return "stable"
 
@@ -114,7 +113,10 @@ class MarketStateProvider:
         """
         try:
             market_state, confidence, probabilities = self.market_env_judge.judge_market_state(
-                index_data=index_data, concept_data=concept_data, macro_data=macro_data, industry_data=industry_data
+                index_data=index_data,
+                concept_data=concept_data,
+                macro_data=macro_data,
+                industry_data=industry_data,
             )
 
             unified_state = MarketStateMapper.marketenv_to_unified(market_state)
@@ -128,7 +130,6 @@ class MarketStateProvider:
                 "probabilities": probabilities,
                 "timestamp": pd.Timestamp.now().isoformat(),
             }
-
         except Exception as e:
             return {
                 "original_state": "unknown",

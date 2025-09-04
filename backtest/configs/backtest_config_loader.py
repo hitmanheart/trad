@@ -23,13 +23,11 @@ class BacktestConfigLoader:
         加载回测配置
 
         Args:
-            config_path: 配置文件路径，为None时加载默认配置
 
         Returns:
-            验证后的配置字典
+        验证后的配置字典
         """
         if config_path is None:
-            config_path = self.default_config_path
             self.logger.info(f"使用默认配置: {config_path}")
         else:
             self.logger.info(f"加载配置: {config_path}")
@@ -53,9 +51,6 @@ class BacktestConfigLoader:
         # 确保输出目录存在
         if "reporting" in config and "output_dir" in config["reporting"]:
             output_dir = config["reporting"]["output_dir"]
-            if not os.path.isabs(output_dir):
-                output_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), output_dir)
-                config["reporting"]["output_dir"] = output_dir
             os.makedirs(output_dir, exist_ok=True)
 
         return config
@@ -81,8 +76,8 @@ class BacktestConfigLoader:
             return False
 
         backtest_config = config["backtest"]
-        required_backtest_fields = ["initial_capital", "start_date", "end_date"]
-        for field in required_backtest_fields:
+        required_fields = ["start_date", "end_date", "initial_capital"]
+        for field in required_fields:
             if field not in backtest_config:
                 self.logger.error(f"回测配置缺少必填字段: {field}")
                 return False
@@ -98,7 +93,6 @@ class BacktestConfigLoader:
         # 验证风险配置
         if "risk_management" in config:
             risk_config = config["risk_management"]
-            # 验证风险级别
             if "risk_level" in risk_config and not (1 <= risk_config["risk_level"] <= 5):
                 self.logger.error("风险级别必须在1-5之间")
                 return False
@@ -170,8 +164,8 @@ class BacktestConfigLoader:
 
 if __name__ == "__main__":
     # 测试配置加载器
-    config_loader = BacktestConfigLoader()
-    config = config_loader.load_config()
+    loader = BacktestConfigLoader()
+    config = loader.load_config()
     if config:
         print("配置加载成功")
         print(json.dumps(config, ensure_ascii=False, indent=2))

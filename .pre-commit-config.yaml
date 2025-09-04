@@ -1,33 +1,61 @@
+# ============================================================================
+# Pre-commit Configuration for Trad Quantitative Trading System
+# ============================================================================
+
 repos:
+  # ---------------------------
+  # Python Code Quality Tools
+  # ---------------------------
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.4.10
     hooks:
       - id: ruff
+        name: Ruff Linting & Fixing
         args: ["--fix", "--config", "pyproject.toml"]
       - id: ruff-format
+        name: Ruff Formatting
 
+  # ---------------------------
+  # General File Checks
+  # ---------------------------
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v4.6.0
     hooks:
       - id: check-yaml
+        name: Check YAML Syntax
       - id: end-of-file-fixer
+        name: Fix End of Files
         exclude: \.json$
       - id: trailing-whitespace
+        name: Trim Trailing Whitespace
       - id: mixed-line-ending
+        name: Fix Line Endings
+        args: ["--fix=lf"]  # 使用LF换行符
 
+  # ---------------------------
+  # Typo and Spelling Checks
+  # ---------------------------
   - repo: https://github.com/codespell-project/codespell
     rev: v2.3.0
     hooks:
       - id: codespell
-        args: ["--ignore-words-list=assertin,THS,befores"]
-        exclude: "^(ui/|docs/|tushare_api_docs/|results/|logs/|data_cache/)"
+        name: Check Spelling
+        args: ["--ignore-words-list=assertin,THS,befores,nd"]
+        exclude: "^(ui/|docs/|tushare_api_docs/|results/|logs/|data_cache/|_audit_out/|backups/|.*\\.bak.*$)"
 
+  # ---------------------------
+  # Security Checks
+  # ---------------------------
   - repo: https://github.com/PyCQA/bandit
     rev: 1.7.9
     hooks:
       - id: bandit
+        name: Security Issues Scanner
         args: ["-c", "pyproject.toml", "--exit-zero", "--format", "json"]
         exclude: "tests|examples|ui|docs|tushare_api_docs"
 
+  # ---------------------------
+  # Type Checking (Docker only)
+  # ---------------------------
   # Note: mypy and pyright are only available inside Docker container
   # Use scripts/dev.sh for full code quality checks including mypy and pyright

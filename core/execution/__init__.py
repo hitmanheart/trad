@@ -9,4 +9,12 @@ from .i_reconciler import IReconciler
 from .i_slippage_model import ISlippageModel
 from .i_trade import ITrade
 
-__all__ = ["IExecution", "IFeeModel", "IOrder", "IPortfolio", "IReconciler", "ISlippageModel", "ITrade"]
+__all__ = [
+    "IExecution",
+    "IFeeModel",
+    "IOrder",
+    "IPortfolio",
+    "IReconciler",
+    "ISlippageModel",
+    "ITrade",
+]

@@ -9,10 +9,11 @@ import importlib
 import os
 import sys
 
-from typing import Dict
+from typing import Dict, List
 
-# 确保项目根目录在 Python 路径中
-project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# 将项目根目录添加到 Python 路径中
+# 这使得脚本可以从任何位置运行，并能正确导入项目模块
+project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
@@ -20,8 +21,77 @@ print(f"项目根目录: {project_root}")
 print(f"Python 路径已更新: {project_root in sys.path}")
 
 
-def check_critical_dependencies() -> Dict[str, bool]:
-    """检查关键依赖模块"""
+def check_dependencies(dep_list: List[str], check_type: str) -> Dict[str, bool]:
+    """
+    通用依赖检查函数
+
+    :param dep_list: 要检查的依赖项列表
+    :param check_type: 检查类型（例如 "关键依赖" 或 "项目模块"）
+    :return: 包含检查结果的字典
+    """
+    print(f"\n=== 检查 {check_type} ===")
+    results = {}
+    for dep in dep_list:
+        try:
+            importlib.import_module(dep)
+            print(f"✅ {dep} - 正常")
+            results[dep] = True
+        except ImportError as e:
+            print(f"❌ {dep} - 缺失或导入失败: {e}")
+            results[dep] = False
+        except Exception as e:
+            print(f"⚠️  {dep} - 检查时出现意外异常: {e}")
+            results[dep] = False
+    return results
+
+
+def check_dotenv_functionality() -> bool:
+    """
+    专门检查 dotenv 功能是否正常
+
+    :return: 如果功能正常则返回 True，否则返回 False
+    """
+    print("\n=== 检查 dotenv 功能 ===")
+    try:
+        from dotenv import load_dotenv
+
+        # 测试基本导入
+        print("✅ dotenv 模块导入成功")
+
+        # 创建一个临时的 .env 文件用于测试
+        temp_env_file = os.path.join(project_root, ".env.test_check")
+        with open(temp_env_file, "w") as f:
+            f.write("TEST_DOTENV_VAR=success")
+
+        # 测试加载功能
+        load_dotenv(dotenv_path=temp_env_file)
+        print("✅ load_dotenv 执行成功")
+
+        # 测试环境变量读取
+        test_var = os.getenv("TEST_DOTENV_VAR")
+        if test_var == "success":
+            print("✅ 环境变量读取成功")
+            status = True
+        else:
+            print("❌ 环境变量读取失败")
+            status = False
+
+        # 清理临时文件
+        os.remove(temp_env_file)
+        return status
+
+    except Exception as e:
+        print(f"❌ dotenv 功能异常: {e}")
+        return False
+
+
+def main() -> int:
+    """
+    主检查函数，执行所有检查并报告结果
+
+    :return: 成功返回 0，失败返回 1
+    """
+    print("--- 开始依赖检查 ---")
 
     critical_deps = [
         "pandas",
@@ -39,28 +109,6 @@ def check_critical_dependencies() -> Dict[str, bool]:
         "sklearn",
         "optuna",
     ]
-
-    results = {}
-
-    print("=== 检查关键依赖模块 ===")
-    for dep in critical_deps:
-        try:
-            importlib.import_module(dep)
-            print(f"✅ {dep} - 正常")
-            results[dep] = True
-        except ImportError as e:
-            print(f"❌ {dep} - 缺失: {e}")
-            results[dep] = False
-        except Exception as e:
-            print(f"⚠️  {dep} - 异常: {e}")
-            results[dep] = False
-
-    return results
-
-
-def check_project_modules() -> Dict[str, bool]:
-    """检查项目核心模块"""
-
     project_modules = [
         "config.env_loader",
         "config.config_manager",
@@ -69,84 +117,36 @@ def check_project_modules() -> Dict[str, bool]:
         "utils.logger",
     ]
 
-    results = {}
-
-    print("\n=== 检查项目核心模块 ===")
-    for module in project_modules:
-        try:
-            importlib.import_module(module)
-            print(f"✅ {module} - 正常")
-            results[module] = True
-        except ImportError as e:
-            print(f"❌ {module} - 导入失败: {e}")
-            results[module] = False
-        except Exception as e:
-            print(f"⚠️  {module} - 异常: {e}")
-            results[module] = False
-
-    return results
-
-
-def check_dotenv_functionality():
-    """专门检查 dotenv 功能"""
-    print("\n=== 检查 dotenv 功能 ===")
-
-    try:
-        import os
-
-        from dotenv import load_dotenv
-
-        # 测试基本导入
-        print("✅ dotenv 模块导入成功")
-
-        # 测试加载功能
-        load_dotenv()
-        print("✅ load_dotenv 执行成功")
-
-        # 测试环境变量读取
-        test_var = os.getenv("TEST_VAR", "default_value")
-        print(f"✅ 环境变量读取功能正常: TEST_VAR={test_var}")
-
-        return True
-
-    except Exception as e:
-        print(f"❌ dotenv 功能异常: {e}")
-        return False
-
-
-def main():
-    """主检查函数"""
-    print("开始依赖检查...")
-
-    # 检查关键依赖
-    dep_results = check_critical_dependencies()
-
-    # 检查项目模块
-    proj_results = check_project_modules()
-
-    # 检查 dotenv 功能
+    # 执行检查
+    dep_results = check_dependencies(critical_deps, "关键依赖模块")
+    module_results = check_dependencies(project_modules, "项目核心模块")
     dotenv_ok = check_dotenv_functionality()
 
-    # 汇总结果
-    print("\n=== 检查结果汇总 ===")
-
+    # 汇总失败的项
     failed_deps = [dep for dep, ok in dep_results.items() if not ok]
-    failed_modules = [mod for mod, ok in proj_results.items() if not ok]
+    failed_modules = [mod for mod, ok in module_results.items() if not ok]
+
+    # 打印最终报告
+    print("\n--- 检查结果汇总 ---")
+    has_errors = False
 
     if failed_deps:
-        print(f"❌ 缺失依赖: {', '.join(failed_deps)}")
+        print(f"❌ 缺失的关键依赖: {', '.join(failed_deps)}")
+        has_errors = True
 
     if failed_modules:
-        print(f"❌ 模块问题: {', '.join(failed_modules)}")
+        print(f"❌ 导入失败的项目模块: {', '.join(failed_modules)}")
+        has_errors = True
 
     if not dotenv_ok:
         print("❌ dotenv 功能异常")
+        has_errors = True
 
-    if not failed_deps and not failed_modules and dotenv_ok:
+    if not has_errors:
         print("✅ 所有检查通过！")
         return 0
     else:
-        print("❌ 发现问题，请检查上述输出")
+        print("\n❌ 发现问题，请检查上述输出")
         return 1
 
 

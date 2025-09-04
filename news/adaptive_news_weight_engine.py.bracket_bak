@@ -1,0 +1,320 @@
+"""
+新闻政策自适应权重引擎
+基于贝叶斯更新和效果反馈的动态权重调整系统
+
+核心功能：
+1. 贝叶斯权重更新：基于预测效果动态调整来源权重
+2. 多时间窗口训练：协调新闻/政策与股票的不同训练周期
+3. 实时触发机制：重大事件即时响应
+4. 效果反馈闭环：基于实际表现持续优化
+"""
+
+import json
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Dict, List, Optional
+
+import numpy as np
+import pandas as pd
+
+from loguru import logger
+
+from . import news_audit_trail
+
+
+@dataclass
+class WeightUpdateRecord:
+"""权重更新记录"""
+
+source: str
+old_weight: float
+new_weight: float
+
+
+    @dataclass
+    class TrainingTrigger:
+"""训练触发记录"""
+
+
+
+        class AdaptiveNewsWeightEngine:
+"""
+新闻政策自适应权重引擎
+
+核心算法：
+1. 贝叶斯更新：P(weight|performance) ∝ P(performance|weight) * P(weight)
+2. 滑动窗口：基于最近N天的预测效果
+3. 异常检测：识别权重异常波动
+4. 防过拟合：权重变化平滑和边界控制
+"""
+
+            def __init__(
+self,
+                cache_dir: str = "models/news_weights",
+                window_size: int = 30,
+):
+"""
+初始化自适应权重引擎
+
+Args:
+config_path: 配置文件路径
+cache_dir: 权重缓存目录
+window_size: 滑动窗口大小（天）
+"""
+                        self.config_path = config_path
+                        self.cache_dir = Path(cache_dir)
+                        self.cache_dir.mkdir(parents=True, exist_ok=True)
+
+                        self.window_size = window_size
+                        self.weights_cache = {}
+                        self.performance_history = []
+                        self.training_triggers = []
+
+                        # 加载配置
+                        self.config = self._load_config()
+                        self.current_weights = self._load_initial_weights()
+
+                        # 审计追踪
+
+logger.info("AdaptiveNewsWeightEngine 初始化完成")
+
+                        def _load_config(self) -> Dict:
+"""加载配置"""
+"news": 3,  # 天
+"policy": 14,  # 天
+"emergency": 0,  # 即时
+},
+"weight_bounds": {
+"min_weight": 0.1,
+"max_weight": 2.0,
+"max_daily_change": 0.1,  # 最大日变化幅度
+},
+"performance_metrics": {"sharpe_weight": 0.4, "win_rate_weight": 0.3, "max_drawdown_weight": 0.3},
+"smoothing_factor": 0.1,  # 权重平滑系数
+}
+
+                            try:
+                                if Path(self.config_path).exists():
+                                    with open(self.config_path, encoding="utf-8") as f:
+                                        # 合并默认配置
+default_config.update(config)
+                                        except Exception as e:
+logger.warning(f"配置文件加载失败，使用默认配置: {e}")
+
+return default_config
+
+                                            def _load_initial_weights(self) -> Dict[str, float]:
+"""加载初始权重"""
+                                                    try:
+                                                        with open(weights_path, encoding="utf-8") as f:
+return json.load(f)
+                                                            except Exception as e:
+logger.warning(f"权重缓存加载失败: {e}")
+
+                                                                # 使用配置文件中的静态权重作为初始值
+                                                                try:
+                                                                    with open("news/config/news_source_weights.json", encoding="utf-8") as f:
+                                                                        except Exception as e:
+logger.error(f"初始权重加载失败: {e}")
+return {"default": 1.0}
+
+"""保存当前权重到缓存"""
+                                                                                try:
+                                                                                    with open(weights_path, "w", encoding="utf-8") as f:
+                                                                                        json.dump(weights, f, ensure_ascii=False, indent=2)
+                                                                                        except Exception as e:
+logger.error(f"权重保存失败: {e}")
+
+"""
+计算来源的预测表现评分
+
+Args:
+predictions: 预测值序列
+actual_returns: 实际收益序列
+source: 新闻来源
+
+Returns:
+float: 0-1之间的表现评分
+"""
+                                                                                                        if len(predictions) < 10:  # 数据量不足
+return 0.5
+
+                                                                                                        try:
+                                                                                                            # 计算夏普比率
+
+                                                                                                            # 计算胜率
++ win_rate * weights["win_rate_weight"]
++ drawdown_score * weights["max_drawdown_weight"]
+)
+
+
+                                                                                                            except Exception as e:
+logger.error(f"计算表现评分失败: {e}")
+return 0.5
+
+                                                                                                                def update_weights_bayesian(
+) -> List[WeightUpdateRecord]:
+"""
+基于贝叶斯推断更新权重
+
+Args:
+performance_data: {source: {predictions, actual_returns}}
+learning_rate: 学习率
+
+Returns:
+List[WeightUpdateRecord]: 权重更新记录
+"""
+                                                                                                                                    if source not in self.current_weights:
+continue
+
+                                                                                                                                        self.current_weights[source] = new_weight
+
+
+                                                                                                                                        # 审计记录
+news_audit_trail.log_weight_adjustment(
+
+                                                                                                                                        if updates:
+self._save_weights(self.current_weights)
+logger.info(f"权重更新完成: {len(updates)} 个来源")
+
+return updates
+
+                                                                                                                                            def _apply_weight_constraints(self, new_weight: float, old_weight: float) -> float:
+"""应用权重约束"""
+
+                                                                                                                                                # 边界约束
+return new_weight
+
+                                                                                                                                                def should_trigger_training(
+) -> Optional[TrainingTrigger]:
+"""
+判断是否触发训练
+
+Args:
+news_data: 新闻统计数据 {source: count}
+
+Returns:
+Optional[TrainingTrigger]: 触发信息或None
+"""
+                                                                                                                                                                if total_urgent >= emergency_threshold:
+return trigger
+
+                                                                                                                                                                    # 检查定期更新
+                                                                                                                                                                        with open(last_update_file) as f:
+
+                                                                                                                                                                            # 新闻数据更新检查
+self.training_triggers.append(trigger)
+return trigger
+
+                                                                                                                                                                                # 政策数据更新检查
+                                                                                                                                                                                if days_since_news >= self.config["update_frequencies"]["policy"]:
+self.training_triggers.append(trigger)
+return trigger
+
+return None
+
+                                                                                                                                                                                    def get_weight_summary(self) -> Dict[str, float]:
+"""获取当前权重摘要"""
+return self.current_weights.copy()
+
+                                                                                                                                                                                        def get_performance_history(self, days: int = 30) -> pd.DataFrame:
+"""获取指定天数的表现历史"""
+                                                                                                                                                                                            datetime.now() - timedelta(days=days)
+
+                                                                                                                                                                                            # 这里应该从性能数据库获取
+                                                                                                                                                                                            # 暂时返回空DataFrame
+return pd.DataFrame()
+
+                                                                                                                                                                                            def reset_weights(self, reset_to_config: bool = False):
+"""重置权重到初始值"""
+
+                                                                                                                                                                                                if reset_to_config:
+                                                                                                                                                                                                    self.current_weights = self._load_initial_weights()
+                                                                                                                                                                                                else:
+                                                                                                                                                                                                    # 重置为平均权重
+
+self._save_weights(self.current_weights)
+
+                                                                                                                                                                                                    # 审计记录
+news_audit_trail.log_weight_reset(
+)
+
+                                                                                                                                                                                                    def export_weights(self, filepath: str):
+"""导出权重到文件"""
+
+                                                                                                                                                                                                        with open(filepath, "w", encoding="utf-8") as f:
+
+                                                                                                                                                                                                            def import_weights(self, filepath: str):
+"""从文件导入权重"""
+                                                                                                                                                                                                                try:
+                                                                                                                                                                                                                    with open(filepath, encoding="utf-8") as f:
+
+                                                                                                                                                                                                                        self.current_weights = data.get("weights", {})
+self._save_weights(self.current_weights)
+
+logger.info(f"权重导入完成: {filepath}")
+
+                                                                                                                                                                                                                        except Exception as e:
+logger.error(f"权重导入失败: {e}")
+
+
+                                                                                                                                                                                                                            class WeightPerformanceMonitor:
+"""权重表现监控器"""
+
+                                                                                                                                                                                                                                    self.engine = engine
+                                                                                                                                                                                                                                    self.alert_thresholds = {"max_weight_change": 0.5, "min_performance_score": 0.3, "max_consecutive_losses": 5}
+
+                                                                                                                                                                                                                                    def check_weight_health(self) -> Dict[str, List[str]]:
+"""检查权重健康状态"""
+                                                                                                                                                                                                                                            if weight > 1.5 or weight < 0.3:
+alerts["warnings"].append(f"{source} 权重异常: {weight:.3f}")
+
+                                                                                                                                                                                                                                                # 检查表现评分
+                                                                                                                                                                                                                                                # 这里应该查询性能数据库
+
+return alerts
+
+                                                                                                                                                                                                                                                def generate_health_report(self) -> str:
+"""生成健康报告"""
+
+
+                                                                                                                                                                                                                                                    ## 健康检查结果
+- 错误: {len(health["errors"])}
+
+                                                                                                                                                                                                                                                    ## 建议
+"""
+
+                                                                                                                                                                                                                                                    if health["warnings"]:
+                                                                                                                                                                                                                                                        report += "\n### 警告项\n" + "\n".join(f"- {w}" for w in health["warnings"])
+
+                                                                                                                                                                                                                                                        if health["errors"]:
+                                                                                                                                                                                                                                                            report += "\n### 错误项\n" + "\n".join(f"- {e}" for e in health["errors"])
+
+return report
+
+
+                                                                                                                                                                                                                                                            # 使用示例和测试函数
+                                                                                                                                                                                                                                                            def demo_adaptive_engine():
+"""演示自适应权重引擎"""
+
+                                                                                                                                                                                                                                                                for source in sources:
+                                                                                                                                                                                                                                                                    if source in engine.current_weights:
+
+                                                                                                                                                                                                                                                                        # 更新权重
+
+print("权重更新结果:")
+                                                                                                                                                                                                                                                                        for update in updates:
+print(f"  {update.source}: {update.old_weight:.3f} → {update.new_weight:.3f}")
+
+                                                                                                                                                                                                                                                                            # 检查训练触发
+
+                                                                                                                                                                                                                                                                            if trigger:
+print(f"训练触发: {trigger.trigger_type}, 影响分数: {trigger.impact_score}")
+
+return engine
+
+
+                                                                                                                                                                                                                                                                                if __name__ == "__main__":
+print("\n当前权重:", engine.get_weight_summary())

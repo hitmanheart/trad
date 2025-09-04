@@ -18,7 +18,6 @@ class MongoPersistenceAdapter:
     def __init__(self, db_name="autogen_results", collection_name="generations"):
         """
         初始化 MongoDB 连接。
-
         Args:
             db_name (str): 数据库名称。
             collection_name (str): 集合名称。
@@ -32,30 +31,25 @@ class MongoPersistenceAdapter:
     def save_generation_results(self, generation_data):
         """
         将单代的结果保存到 MongoDB。
-
         Args:
             generation_data (dict): 包含代数、最佳策略和种群数据的字典。
-
         Returns:
             ObjectId: 插入文档的 ID。
         """
         # 为MongoDB准备数据，确保所有数据都是可序列化的
         data_to_insert = self._prepare_for_mongo(generation_data)
         data_to_insert["saved_at"] = datetime.utcnow()
-
         result = self.collection.insert_one(data_to_insert)
         return result.inserted_id
 
     def get_all_runs(self):
         """
         获取所有进化运行的摘要列表。
-        一个“运行”由具有相同 `run_id` 的所有代组成。
+        一个"运行"由具有相同 `run_id` 的所有代组成。
         """
         pipeline = [
             {"$match": {"run_id": {"$ne": None}}},
-            {
-                "$sort": {"saved_at": 1}  # 按时间排序，以确定首次运行时间
-            },
+            {"$sort": {"saved_at": 1}},  # 按时间排序，以确定首次运行时间
             {"$group": {"_id": "$run_id", "start_time": {"$first": "$saved_at"}, "generation_count": {"$sum": 1}}},
             {
                 "$project": {

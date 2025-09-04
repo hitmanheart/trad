@@ -7,10 +7,8 @@
 3. anomaly_detector: 实时异常检测系统
 
 使用示例：
-    from news.ml import NewsMLManager
+from news.ml import NewsMLManager
 
-    manager = NewsMLManager()
-    results = manager.process_news_pipeline(news_items)
 """
 
 from .anomaly_detector import AnomalyAlertSystem, RealTimeAnomalyMonitor

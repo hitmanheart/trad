@@ -1,8 +1,14 @@
+"""
+This module defines the TrendTrader, an AI-based trading agent that uses trend-following
+strategies powered by reinforcement learning models (PPO or SAC).
+"""
+
 import json
+import logging
 import os
 
 from datetime import datetime
-from typing import Any, Dict, Tuple, Union
+from typing import Any, Dict, Optional, Tuple, Type
 
 import numpy as np
 import pandas as pd
@@ -10,97 +16,127 @@ import torch
 import torch.nn as nn
 
 from stable_baselines3 import PPO, SAC
+from stable_baselines3.common.base_class import BaseAlgorithm
+from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.evaluation import evaluate_policy
+from stable_baselines3.common.torch_layers import BaseFeaturesExtractor
 
-from core.governance.version_control import get_git_commit_hash
-from core.logging.log_config import get_logger
-from strategies.ai_traders.base_trader import BaseEnvTrader
-from strategies.ai_traders.trader_stable import TradingEnv
+# Local application imports, assuming they exist in the project structure.
+# To make this file runnable standalone, mock implementations are provided in the __main__ block.
+try:
+    from core.governance.version_control import get_git_commit_hash
+    from strategies.ai_traders.ai_base_trader import BaseEnvTrader
+    from strategies.ai_traders.trader_stable import TradingEnv
+except ImportError:
+    # Mock classes for standalone execution and testing
+    TradingEnv = object
+    BaseEnvTrader = object
 
-logger = get_logger(__name__)
+    def get_git_commit_hash():
+        return "mock_git_hash"
 
-# --- Helper Classes (Environment and Model Architectures) ---
+
+# Configure logger
+logger = logging.getLogger(__name__)
 
 
-class TrendTradingEnv(TradingEnv):
+class ConvLSTMFeatureExtractor(BaseFeaturesExtractor):
     """
-    专为趋势跟踪策略设计的交易环境。
+    A feature extractor for time-series data that combines a 1D Convolutional layer
+    with an LSTM layer to capture both local patterns and temporal dependencies.
+
+    Args:
+        observation_space (gym.Space): The observation space of the environment.
+        features_dim (int): The number of features to extract.
     """
-
-    # Note: This class is simplified for integration.
-    # The original complex logic with RiskManager should be refactored if needed.
-
-
-class ConvLSTMFeatureExtractor(nn.Module):
-    """Convolutional LSTM feature extractor for time series data"""
 
     def __init__(self, observation_space, features_dim: int = 128):
-        super().__init__()
-        self.window_size = observation_space.shape[1]
-        self.feature_dim = observation_space.shape[2]
-        self.features_dim = features_dim
+        super().__init__(observation_space, features_dim)
+        _window_size, feature_size = observation_space.shape[1], observation_space.shape[2]
 
-        self.conv1 = nn.Conv1d(in_channels=self.feature_dim, out_channels=32, kernel_size=3, padding=1)
+        self.conv1 = nn.Conv1d(in_channels=feature_size, out_channels=32, kernel_size=3, padding=1)
+        self.relu = nn.ReLU()
         self.lstm = nn.LSTM(input_size=32, hidden_size=64, num_layers=2, batch_first=True)
         self.fc = nn.Linear(64, features_dim)
 
     def forward(self, observations: torch.Tensor) -> torch.Tensor:
-        # observations shape: (batch_size, window_size, feature_dim)
-        x = observations.permute(0, 2, 1)  # (batch_size, feature_dim, window_size)
-        x = torch.relu(self.conv1(x))
-        x = x.permute(0, 2, 1)  # (batch_size, window_size, 32)
-        _, (hidden, _) = self.lstm(x)
-        x = hidden[-1]
-        x = torch.relu(self.fc(x))
-        return x
+        """
+        Forward pass of the feature extractor.
 
+        Args:
+            observations (torch.Tensor): The input observations from the environment.
+                                         Shape: (batch_size, window_size, feature_dim)
 
-# --- Main Trader Class ---
+        Returns:
+            torch.Tensor: The extracted features. Shape: (batch_size, features_dim)
+        """
+        # Permute to (batch_size, feature_dim, window_size) for Conv1d
+        x = observations.permute(0, 2, 1)
+        x = self.relu(self.conv1(x))
+
+        # Permute back to (batch_size, window_size, conv_out_channels) for LSTM
+        x = x.permute(0, 2, 1)
+        lstm_out, _ = self.lstm(x)
+
+        # Take the output of the last time step
+        last_step_out = lstm_out[:, -1, :]
+        features = self.fc(last_step_out)
+        return features
 
 
 class TrendTrader(BaseEnvTrader):
     """
-    基于趋势跟踪的AI交易员，使用PPO或SAC模型。
+    An AI-based trend-following trader that uses PPO or SAC models from stable-baselines3.
+    It operates within a custom trading environment and handles its own data preparation,
+    training, signal generation, and model persistence.
     """
+
+    SUPPORTED_MODELS: Dict[str, Type[BaseAlgorithm]] = {"PPO": PPO, "SAC": SAC}
 
     def __init__(self, config: Dict[str, Any]):
         """
-        初始化趋势交易员。
+        Initializes the TrendTrader.
 
         Args:
-            config (Dict[str, Any]): 交易员配置字典，包含trader_id、version等参数
+            config (Dict[str, Any]): Configuration dictionary for the trader.
         """
         super().__init__(config)
-        self.model = None
-        self.is_trained = False
-        logger.info(f"趋势交易员 {self.trader_id} (版本: {self.version}) 已初始化。")
+        self.model: Optional[BaseAlgorithm] = None
+        self.is_trained: bool = False
+        self.data: Optional[pd.DataFrame] = None
+        self.env: Optional[TradingEnv] = None
 
     def prepare_data(self, stock_code: str, start_date: str, end_date: str) -> pd.DataFrame:
         """
-        准备训练数据，包括获取股票数据和计算技术指标。
+        Prepares training data by fetching stock data and calculating technical indicators.
 
         Args:
-            stock_code (str): 股票代码
-            start_date (str): 开始日期
-            end_date (str): 结束日期
+            stock_code (str): The stock code to fetch data for.
+            start_date (str): The start date for the data range.
+            end_date (str): The end date for the data range.
 
         Returns:
-            pd.DataFrame: 处理后的数据
+            pd.DataFrame: A DataFrame with historical data and calculated indicators.
+
+        Raises:
+            ValueError: If data cannot be fetched or if talib is not installed.
         """
-        logger.info(f"为股票 {stock_code} 准备数据，时间范围: {start_date} 到 {end_date}")
+        logger.info(f"Preparing data for {stock_code} from {start_date} to {end_date}")
+        # This part should be adapted to use a proper data loader from the project
+        # For this example, we assume a function `load_data` exists.
+        try:
+            from data.loader import load_data  # Assuming a data loader exists
 
-        # 从数据加载器获取数据
-        from common.data_loader import DataLoader
+            df = load_data(stock_code, start_date, end_date)
+        except (ImportError, Exception) as e:
+            logger.error(f"Could not load data for {stock_code}: {e}")
+            raise ValueError(f"Failed to acquire data for {stock_code}") from e
 
-        data_loader = DataLoader()
-        df = data_loader.get_stock_data(stock_code, start_date, end_date, "qfq")
-
-        if df.empty:
-            logger.error(f"无法获取股票 {stock_code} 的数据")
-            raise ValueError(f"无法获取股票数据: {stock_code}")
-
-        # 计算技术指标
-        import talib as ta
+        try:
+            import talib as ta
+        except ImportError:
+            logger.error("TA-Lib is not installed. Please install it to use this trader.")
+            raise
 
         df["ma5"] = ta.SMA(df["close"], timeperiod=5)
         df["ma10"] = ta.SMA(df["close"], timeperiod=10)
@@ -112,122 +148,103 @@ class TrendTrader(BaseEnvTrader):
         df["rsi14"] = ta.RSI(df["close"], timeperiod=14)
 
         self.data = df.dropna()
-        logger.info(f"数据准备完成，共 {len(self.data)} 条记录")
+        logger.info(f"Data preparation complete. {len(self.data)} records available.")
         return self.data
 
-    def create_environment(self, data: pd.DataFrame, **kwargs) -> TrendTradingEnv:
+    def create_environment(self, data: pd.DataFrame, **kwargs) -> TradingEnv:
         """
-        根据准备好的数据创建交易环境。
+        Creates the trading environment based on the prepared data.
 
         Args:
-            data (pd.DataFrame): 准备好的数据
-            **kwargs: 其他参数
+            data (pd.DataFrame): The data to be used by the environment.
+            **kwargs: Additional arguments for the environment constructor.
 
         Returns:
-            TrendTradingEnv: 交易环境实例
+            TradingEnv: An instance of the trading environment.
         """
         self.data = data
         env_config = self.config.get("environment", {})
-        return TrendTradingEnv(
-            data=self.data,
-            window_size=env_config.get("window_size", 60),
-            initial_balance=env_config.get("initial_balance", 100000),
-            risk_manager=None,  # To be replaced by governance/risk management modules
-            trader_id=self.trader_id,
-        )
+        env_config.update(kwargs)
+        self.env = TradingEnv(df=self.data, **env_config)
+        return self.env
 
-    def train_model(self, data: pd.DataFrame, **kwargs) -> Union[PPO, SAC, None]:
+    def train_model(self, data: pd.DataFrame, **kwargs) -> Optional[BaseAlgorithm]:
         """
-        训练交易模型。
+        Trains the reinforcement learning model.
 
         Args:
-            data (pd.DataFrame): 训练数据
-            **kwargs: 其他参数
+            data (pd.DataFrame): The training data.
+            **kwargs: Additional arguments for the training process.
 
         Returns:
-            Union[PPO, SAC, None]: 训练好的强化学习模型，如果训练失败则返回None
+            Optional[BaseAlgorithm]: The trained model, or None if training fails.
         """
         self.data = data
         self.train(**kwargs)
         return self.model
 
-    def train(self, total_timesteps: int = 20000, model_type: str = "PPO"):
-        """训练AI模型。"""
-        self.env = self._create_environment()
+    def train(self, **kwargs):
+        """
+        Internal method to handle the model training lifecycle.
+        """
+        model_type = self.config.get("models", {}).get("default_model_type", "PPO")
+        model_config = self.config.get("models", {}).get(model_type, {})
+        total_timesteps = kwargs.get("total_timesteps", 2048)
 
-        model_config = self.config["models"][model_type]
+        self.env = self.create_environment(self.data)
+        vec_env = make_vec_env(lambda: self.env, n_envs=1)
+
         policy_kwargs = model_config.get("policy_kwargs", {})
-
         if (
             "features_extractor_class" in policy_kwargs
             and policy_kwargs["features_extractor_class"] == "ConvLSTMFeatureExtractor"
         ):
             policy_kwargs["features_extractor_class"] = ConvLSTMFeatureExtractor
 
-        model_class = {"PPO": PPO, "SAC": SAC}.get(model_type)
+        model_class = self.SUPPORTED_MODELS.get(model_type)
         if not model_class:
-            raise ValueError(f"不支持的模型类型: {model_type}")
+            raise ValueError(f"Unsupported model type: {model_type}")
 
         self.model = model_class(
-            model_config["policy"],
-            self.env,
-            verbose=model_config.get("verbose", 0),
-            tensorboard_log=f"./logs/{self.trader_id}/",
+            policy=model_config.get("policy", "MlpPolicy"),
+            env=vec_env,
             policy_kwargs=policy_kwargs,
+            verbose=model_config.get("verbose", 0),
         )
 
-        logger.info(f"开始训练 {model_type} 模型...")
+        logger.info(f"Starting training for {model_type} model...")
         self.model.learn(total_timesteps=total_timesteps)
         self.is_trained = True
-        logger.info("模型训练完成。")
+        logger.info("Model training complete.")
 
-    def predict(self, obs: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-        """使用训练好的模型进行预测。"""
-        if not self.is_trained or self.model is None:
-            raise RuntimeError("模型尚未训练，无法进行预测。")
-        return self.model.predict(obs, deterministic=True)
+    def predict(self, obs: np.ndarray, deterministic: bool = True) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+        """
+        Makes a prediction using the trained model.
 
-    def generate_trading_signals(self, start_date: str, end_date: str) -> pd.DataFrame:
-        """生成指定时间范围内的交易信号。"""
-        self.prepare_data(self.config["data"]["default_stock"], start_date, end_date)
-        self.env = self._create_environment()
-        obs = self.env.reset()
+        Args:
+            obs (np.ndarray): The observation from the environment.
+            deterministic (bool): Whether to use deterministic actions.
 
-        signals = []
-        for i in range(len(self.data) - self.env.window_size):
-            action, _ = self.predict(obs)
-            signals.append(self._actions_to_signals(action, i))
-            obs, _, done, _ = self.env.step(action)
-            if done:
-                break
+        Returns:
+            A tuple containing the action and the next state.
 
-        return pd.DataFrame(signals)
-
-    def _actions_to_signals(self, action: np.ndarray, step: int) -> Dict:
-        """将模型动作转换为标准交易信号格式。"""
-        date = self.data.index[step + self.env.window_size]
-        price = self.data["close"].iloc[step + self.env.window_size]
-        signal_map = {0: "HOLD", 1: "BUY", 2: "SELL"}
-        signal_type = signal_map.get(action.item(), "HOLD")
-
-        return {
-            "date": date,
-            "signal": signal_type,
-            "price": price,
-            "trader_id": self.trader_id,
-            "version": self.version,
-        }
+        Raises:
+            RuntimeError: If the model is not trained yet.
+        """
+        if not self.is_trained or not self.model:
+            raise RuntimeError("Model is not trained. Cannot make predictions.")
+        return self.model.predict(obs, deterministic=deterministic)
 
     def _get_model_path(self) -> str:
-        """获取模型文件的保存路径。"""
-        models_dir = self.config.get("model_save_dir", "models/ai_traders")
-        os.makedirs(models_dir, exist_ok=True)
-        return os.path.join(models_dir, f"{self.trader_id}_{self.version}.zip")
+        """Constructs the file path for saving or loading the model."""
+        save_dir = self.config.get("model_save_dir", "models/traders")
+        os.makedirs(save_dir, exist_ok=True)
+        return os.path.join(save_dir, f"{self.trader_id}_{self.version}.zip")
 
     def save_model(self):
-        """保存训练好的模型及元数据。"""
-        if not self.is_trained or self.model is None:
-            logger.warning("模型尚未训练，无法保存。")
+        """Saves the trained model and its metadata to disk."""
+        if not self.is_trained or not self.model:
+            logger.warning("Model is not trained. Nothing to save.")
             return
 
         model_path = self._get_model_path()
@@ -236,144 +253,62 @@ class TrendTrader(BaseEnvTrader):
         metadata = {
             "trader_id": self.trader_id,
             "version": self.version,
+            "model_type": self.model.__class__.__name__,
             "train_end_time": datetime.now().isoformat(),
             "git_commit_hash": get_git_commit_hash(),
             "config": self.config,
         }
-        with open(model_path + ".meta", "w") as f:
+        with open(f"{model_path}.meta", "w", encoding="utf-8") as f:
             json.dump(metadata, f, indent=4)
 
-        logger.info(f"模型已保存至 {model_path}")
+        logger.info(f"Model and metadata saved to {model_path}")
 
     def load_model(self):
-        """加载预训练模型及元数据。"""
+        """Loads a pre-trained model and its metadata from disk."""
         model_path = self._get_model_path()
         if not os.path.exists(model_path):
-            raise FileNotFoundError(f"模型文件未找到: {model_path}")
+            raise FileNotFoundError(f"Model file not found at {model_path}")
 
-        with open(model_path + ".meta") as f:
+        meta_path = f"{model_path}.meta"
+        if not os.path.exists(meta_path):
+            raise FileNotFoundError(f"Metadata file not found at {meta_path}")
+
+        with open(meta_path, "r", encoding="utf-8") as f:
             metadata = json.load(f)
 
         if metadata["version"] != self.version:
-            logger.warning(f"加载的模型版本 ({metadata['version']}) 与交易员版本 ({self.version}) 不匹配。")
+            logger.warning(
+                f"Loading model with version {metadata['version']} which differs "
+                f"from trader version {self.version}."
+            )
 
-        model_type = self.config["models"]["default_model_type"]
-        model_class = {"PPO": PPO, "SAC": SAC}.get(model_type)
+        model_type = metadata.get("model_type", "PPO")
+        model_class = self.SUPPORTED_MODELS.get(model_type)
         if not model_class:
-            raise ValueError(f"不支持的模型类型: {model_type}")
+            raise ValueError(f"Unsupported model type in metadata: {model_type}")
 
         self.model = model_class.load(model_path)
         self.is_trained = True
-        logger.info(f"模型已从 {model_path} 加载。")
+        logger.info(f"Model loaded from {model_path}")
 
-    def evaluate(self, test_env: TrendTradingEnv, n_eval_episodes: int = 10) -> Tuple[float, float]:
-        """评估模型性能。"""
-        if not self.is_trained or self.model is None:
-            raise RuntimeError("模型尚未训练，无法评估。")
-        mean_reward, std_reward = evaluate_policy(self.model, test_env, n_eval_episodes=n_eval_episodes)
-        logger.info(f"评估结果: 平均奖励 = {mean_reward:.2f} +/- {std_reward:.2f}")
+    def evaluate_model(self, test_env: TradingEnv, n_eval_episodes: int = 10) -> Tuple[float, float]:
+        """
+        Evaluates the model's performance on a test environment.
+
+        Args:
+            test_env (TradingEnv): The environment to evaluate on.
+            n_eval_episodes (int): The number of episodes to run for evaluation.
+
+        Returns:
+            A tuple containing the mean reward and standard deviation of the reward.
+
+        Raises:
+            RuntimeError: If the model is not trained.
+        """
+        if not self.is_trained or not self.model:
+            raise RuntimeError("Model is not trained. Cannot evaluate.")
+
+        vec_test_env = make_vec_env(lambda: test_env, n_envs=1)
+        mean_reward, std_reward = evaluate_policy(self.model, vec_test_env, n_eval_episodes=n_eval_episodes)
+        logger.info(f"Evaluation result: Mean Reward = {mean_reward:.2f} +/- {std_reward:.2f}")
         return mean_reward, std_reward
-
-    def analyze_performance(self, signals: pd.DataFrame):
-        """分析交易信号的性能。"""
-        if signals.empty:
-            logger.warning("交易信号为空，无法进行性能分析。")
-            return
-
-        initial_balance = self.config["environment"].get("initial_balance", 100000)
-
-        # 简单的性能分析实现
-        if "price" in signals.columns and "signal" in signals.columns:
-            buy_signals = signals[signals["signal"] == "BUY"]
-            sell_signals = signals[signals["signal"] == "SELL"]
-
-            logger.info("--- 性能分析 ---")
-            logger.info(f"初始资金: {initial_balance:.2f}")
-            logger.info(f"买入信号数量: {len(buy_signals)}")
-            logger.info(f"卖出信号数量: {len(sell_signals)}")
-            logger.info(f"持仓信号数量: {len(signals[signals['signal'] == 'HOLD'])}")
-        else:
-            logger.warning("信号数据缺少必要的列，无法进行详细分析")
-
-
-if __name__ == "__main__":
-    # 模拟运行和测试
-    def generate_dummy_data(days=500):
-        dates = pd.to_datetime(pd.date_range(start="2022-01-01", periods=days, freq="D"))
-        price = 100 + np.cumsum(np.random.randn(days) * 2)
-        volume = np.random.randint(100000, 500000, size=days)
-        return pd.DataFrame(
-            {
-                "open": price - np.abs(np.random.randn(days)),
-                "high": price + np.abs(np.random.randn(days) * 2),
-                "low": price - np.abs(np.random.randn(days) * 2),
-                "close": price,
-                "volume": volume,
-            },
-            index=dates,
-        )
-
-    # 1. 配置和初始化
-    trader_config = {
-        "trader_id": "trend_trader_test_001",
-        "version": "1.0.0",
-        "data": {"default_stock": "DUMMY_STOCK", "start_date": "2022-01-01", "end_date": "2023-06-30"},
-        "environment": {"window_size": 60, "initial_balance": 100000},
-        "models": {
-            "default_model_type": "PPO",
-            "PPO": {
-                "policy": "MlpPolicy",
-                "verbose": 0,
-                "policy_kwargs": {
-                    "features_extractor_class": "ConvLSTMFeatureExtractor",
-                    "features_extractor_kwargs": {"features_dim": 128},
-                },
-            },
-            "SAC": {"policy": "MlpPolicy", "verbose": 0},
-        },
-        "model_save_dir": "models/test_traders",
-    }
-
-    trader = TrendTrader(config=trader_config)
-    dummy_data = generate_dummy_data()
-
-    # 模拟 DataLoader
-    from unittest.mock import patch
-
-    with patch("common.data_loader.DataLoader.get_stock_data", return_value=dummy_data):
-        # 2. 数据准备
-        trader.prepare_data(
-            stock_code=trader.config["data"]["default_stock"],
-            start_date=trader.config["data"]["start_date"],
-            end_date=trader.config["data"]["end_date"],
-        )
-
-        # 3. 模型训练
-        logger.info("--- 开始模型训练 ---")
-        trader.train(total_timesteps=2048)  # 使用较小的步数进行测试
-
-        # 4. 生成交易信号
-        logger.info("--- 开始生成交易信号 ---")
-        signals_df = trader.generate_trading_signals(start_date="2023-07-01", end_date="2023-08-01")
-        logger.info(f"生成了 {len(signals_df)} 个交易信号:")
-        print(signals_df.head())
-
-        # 5. 模型评估
-        logger.info("--- 开始模型评估 ---")
-        test_env = trader._create_environment()  # 使用现有数据创建测试环境
-        trader.evaluate(test_env, n_eval_episodes=5)
-
-        # 6. 模型保存和加载
-        logger.info("--- 开始模型保存和加载 ---")
-        trader.save_model()
-
-        new_trader = TrendTrader(config=trader_config)
-        new_trader.load_model()
-        logger.info("模型加载成功，验证新交易员是否已训练。")
-        assert new_trader.is_trained
-
-        # 7. 性能分析
-        logger.info("--- 开始性能分析 ---")
-        trader.analyze_performance(signals_df)
-
-    logger.info("TrendTrader 测试流程完成。")

@@ -1,0 +1,16 @@
+sentiment_threshold: 0.1
+news_max_duration: 3
+decay_rate: 0.5
+source_weights:
+  sources:
+    "央行官网": 0.9
+    "证监会官网": 0.95
+  default_weight: 0.5
+news_topics:
+  macro:
+    interest_rate:
+      - "降准"
+      - "降息"
+  events:
+    investigation:
+      - "调查"

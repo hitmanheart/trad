@@ -20,6 +20,7 @@ class ReliableNewsLoader:
     """可靠的权威新闻源加载器"""
 
     def __init__(self):
+        """初始化会话和新闻源"""
         self.session = requests.Session()
         self.session.headers.update(
             {
@@ -32,11 +33,11 @@ class ReliableNewsLoader:
             "people_finance": {
                 "url": "http://finance.people.com.cn/rss/pf.xml",
                 "name": "人民网财经",
-                "weight": 0.9,
+                "weight": 1.0,
                 "category": "权威新闻",
             },
             "xinhua_finance": {
-                "url": "http://www.news.cn/fortune/rss.xml",
+                "url": "http://www.news.cn/rss/finance.xml",
                 "name": "新华社财经",
                 "weight": 0.95,
                 "category": "权威新闻",
@@ -55,71 +56,75 @@ class ReliableNewsLoader:
             },
         }
 
-    def _parse_date(self, date_str: str) -> Optional[datetime]:
-        """解析日期字符串"""
-        try:
-            if hasattr(date_str, "timetuple"):
-                return datetime.fromtimestamp(time.mktime(date_str.timetuple()))
-            return datetime.strptime(str(date_str)[:19], "%Y-%m-%dT%H:%M:%S")
-        except:
+    def _parse_date(self, date_str: Any) -> datetime:
+        """解析多种格式的日期字符串"""
+        if hasattr(date_str, "timetuple"):
+            return datetime.fromtimestamp(time.mktime(date_str.timetuple()))
+
+        formats_to_try = [
+            "%Y-%m-%dT%H:%M:%S",
+            "%a, %d %b %Y %H:%M:%S %z",
+            "%a, %d %b %Y %H:%M:%S %Z",
+        ]
+
+        for fmt in formats_to_try:
             try:
-                return datetime.strptime(str(date_str)[:19], "%Y-%m-%d %H:%M:%S")
-            except:
-                return datetime.now()
+                return datetime.strptime(str(date_str), fmt)
+            except (ValueError, TypeError):
+                continue
+
+        logger.debug(f"所有日期格式解析失败: {date_str}, 回退到当前时间")
+        return datetime.now()
 
     def _fetch_rss_feed(self, source_key: str, source_config: dict, days_back: int = 7) -> List[Dict[str, Any]]:
         """获取单个RSS源的新闻"""
         news_list = []
+        url = source_config.get("url")
+        if not url:
+            logger.warning(f"跳过 {source_config['name']} 因为缺少URL")
+            return news_list
 
         try:
             logger.info(f"获取 {source_config['name']} RSS源...")
-
-            # 使用feedparser解析RSS
-            feed = feedparser.parse(source_config["url"])
+            feed = feedparser.parse(url)
 
             if feed.bozo:
-                logger.warning(f"RSS解析警告: {feed.bozo_exception}")
+                logger.warning(f"RSS解析警告 for {source_config['name']}: {feed.bozo_exception}")
 
             cutoff_date = datetime.now() - timedelta(days=days_back)
 
             for entry in feed.entries:
                 try:
-                    # 解析发布时间
-                    pub_date = self._parse_date(entry.get("published", entry.get("updated", "")))
-
-                    # 检查时间范围
+                    pub_date = self._parse_date(entry.get("published_parsed") or entry.get("published"))
                     if pub_date < cutoff_date:
                         continue
 
-                    # 提取内容
-                    title = entry.get("title", "").strip()
-                    summary = entry.get("summary", "").strip()
-                    link = entry.get("link", "")
-
+                    title = entry.get("title")
                     if not title:
                         continue
 
+                    summary = entry.get("summary", title)
+                    link = entry.get("link", "")
+
                     # 生成唯一ID
-                    news_id = hashlib.md5(f"{title}{link}".encode()).hexdigest()[:16]
+                    unique_id = hashlib.sha256(f"{title}{link}".encode("utf-8")).hexdigest()
 
-                    news_item = {
-                        "id": news_id,
-                        "title": title,
-                        "content": summary or title,
-                        "url": link,
-                        "publish_time": pub_date.strftime("%Y-%m-%d %H:%M:%S"),
-                        "source": source_config["name"],
-                        "source_weight": source_config["weight"],
-                        "category": source_config["category"],
-                        "symbol": "all",
-                        "importance": 3,
-                        "keywords": [],
-                    }
-
-                    news_list.append(news_item)
-
+                    news_list.append(
+                        {
+                            "id": unique_id,
+                            "title": title,
+                            "content": summary,
+                            "publish_time": pub_date.strftime("%Y-%m-%d %H:%M:%S"),
+                            "source": source_config["name"],
+                            "source_weight": source_config.get("weight", 0.5),
+                            "category": source_config["category"],
+                            "symbol": "all",
+                            "importance": 3,
+                            "keywords": [],
+                        }
+                    )
                 except Exception as e:
-                    logger.debug(f"解析条目失败: {e}")
+                    logger.debug(f"解析条目失败 for {source_config['name']}: {e}")
                     continue
 
             logger.info(f"{source_config['name']} 获取 {len(news_list)} 条新闻")
@@ -140,37 +145,18 @@ class ReliableNewsLoader:
     ) -> List[Dict[str, Any]]:
         """
         DataLoader统一接口方法
-
-        Args:
-            symbol: 股票代码 (暂时支持'all')
-            days_back: 回溯天数
-            limit: 数量限制
-            include_authoritative: 是否包含权威新闻
-            start_date: 开始日期 (YYYY-MM-DD格式，可选)
-            end_date: 结束日期 (YYYY-MM-DD格式，可选)
-
-        Returns:
-            标准化的新闻列表
         """
         all_news = []
 
-        # 确定要使用的源
-        sources_to_use = {}
-        if include_authoritative:
-            sources_to_use = self.authoritative_sources.copy()
-        else:
-            # 只使用非权威源
-            sources_to_use = {k: v for k, v in self.authoritative_sources.items() if v["weight"] < 0.8}
+        sources_to_fetch = self.authoritative_sources
+        if not include_authoritative:
+            sources_to_fetch = {k: v for k, v in self.authoritative_sources.items() if v["category"] != "权威新闻"}
 
-        # 从每个源获取新闻
-        for source_key, source_config in sources_to_use.items():
+        for source_key, source_config in sources_to_fetch.items():
             try:
-                news = self._fetch_rss_feed(source_key, source_config, days_back)
-                all_news.extend(news)
-
-                # 避免过于频繁的请求
-                time.sleep(0.5)
-
+                news_items = self._fetch_rss_feed(source_key, source_config, days_back)
+                all_news.extend(news_items)
+                time.sleep(0.5)  # 避免过于频繁的请求
             except Exception as e:
                 logger.error(f"处理 {source_config['name']} 时出错: {e}")
                 continue
@@ -178,19 +164,15 @@ class ReliableNewsLoader:
         # 按权重和发布时间排序
         all_news.sort(key=lambda x: (x["source_weight"], x["publish_time"]), reverse=True)
 
-        # 去重 (基于标题相似度)
-        seen_titles = set()
+        # 去重 (基于标题)
         unique_news = []
-
+        seen_titles = set()
         for news in all_news:
-            title_key = news["title"][:50].lower()
-            if title_key not in seen_titles:
-                seen_titles.add(title_key)
+            if news["title"] not in seen_titles:
                 unique_news.append(news)
+                seen_titles.add(news["title"])
 
-        # 限制数量
         result = unique_news[:limit]
-
         logger.info(f"权威新闻源总计获取 {len(result)} 条新闻")
         return result
 
@@ -198,62 +180,58 @@ class ReliableNewsLoader:
         """测试新闻源连通性"""
         print("🎯 权威新闻源连通性测试")
         print("=" * 50)
-
         success_count = 0
-        total_sources = len(self.authoritative_sources)
 
         for _source_key, source_config in self.authoritative_sources.items():
+            url = source_config.get("url")
+            if not url:
+                print(f"   🟡 跳过 - {source_config['name']} (无URL)")
+                continue
             try:
                 print(f"测试 {source_config['name']}...")
-
-                feed = feedparser.parse(source_config["url"])
+                feed = feedparser.parse(url)
 
                 if not feed.bozo and hasattr(feed, "entries") and len(feed.entries) > 0:
                     print(f"   ✅ 成功 - {len(feed.entries)} 条新闻")
                     success_count += 1
                 else:
-                    print(f"   ❌ 失败 - {feed.bozo_exception if feed.bozo else '无数据'}")
-
+                    error_msg = feed.bozo_exception if feed.bozo else "无数据"
+                    print(f"   ❌ 失败 - {error_msg}")
             except Exception as e:
                 print(f"   ❌ 错误: {e}")
 
-        print(f"\\n📊 测试结果: {success_count}/{total_sources} 个源可用")
         return success_count > 0
 
 
-# 测试函数
 def test_reliable_news_loader():
     """测试可靠新闻源加载器"""
+    logging.basicConfig(level=logging.INFO)
     print("🚀 测试ReliableNewsLoader")
     print("=" * 60)
 
     loader = ReliableNewsLoader()
 
     # 测试连通性
-    if loader.test_connectivity():
-        print("\\n📰 获取新闻数据...")
+    is_connected = loader.test_connectivity()
 
+    if is_connected:
+        print("\n📰 获取新闻数据...")
         try:
-            news = loader.fetch_news_data(symbol="000001", days_back=3, limit=5, include_authoritative=True)
-
-            print(f"\\n✅ 成功获取 {len(news)} 条权威新闻")
-
+            news = loader.fetch_news_data(days_back=3, limit=10)
             if news:
-                print("\\n📋 新闻样本:")
+                print(f"\n✅ 成功获取 {len(news)} 条权威新闻")
+                print("\n📋 新闻样本:")
                 for i, item in enumerate(news[:3], 1):
-                    source = item["source"]
-                    title = item["title"][:60]
-                    weight = item["source_weight"]
-                    time_str = item["publish_time"]
-                    print(f"   {i}. [{weight:.2f}] {source}: {title}... ({time_str})")
-
-            return True
-
+                    print(f"  {i}. [{item['source']}] {item['title']} ({item['publish_time']})")
+                return True
+            else:
+                print("🤷‍♂️ 未获取到新闻，请检查新闻源或网络。")
+                return False
         except Exception as e:
             print(f"❌ 获取新闻失败: {e}")
             return False
     else:
-        print("❌ 无可用新闻源")
+        print("❌ 无可用新闻源，无法进行数据获取测试。")
         return False
 
 

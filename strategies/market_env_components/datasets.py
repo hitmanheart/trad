@@ -1,3 +1,5 @@
+import warnings
+
 import torch
 
 from torch.utils.data import Dataset
@@ -14,12 +16,17 @@ class MarketDataset(Dataset):
 
     def __getitem__(self, idx):
         # 提取上下文窗口和预测窗口
-        context = self.data[idx : idx + self.context_length]
-        target = self.data[idx + self.context_length : idx + self.context_length + self.prediction_length]
-        # 转换为PyTorch张量 (序列长度, 特征数)
-        context = torch.tensor(context, dtype=torch.float32)
-        target = torch.tensor(target, dtype=torch.float32)
-        return context, target
+        context_end = idx + self.context_length
+        prediction_end = context_end + self.prediction_length
+
+        context = self.data[idx:context_end]
+        prediction = self.data[context_end:prediction_end]
+
+        # 转换为torch tensor
+        context_tensor = torch.tensor(context.values, dtype=torch.float32)
+        prediction_tensor = torch.tensor(prediction.values, dtype=torch.float32)
+
+        return context_tensor, prediction_tensor
 
 
 class MarketMinuteDataset(Dataset):
@@ -35,14 +42,25 @@ class MarketMinuteDataset(Dataset):
 
     def __getitem__(self, idx):
         # 提取上下文窗口和预测窗口
-        context = self.data[idx : idx + self.context_length]
-        target = self.data[idx + self.context_length : idx + self.context_length + self.prediction_length]
-        # 转换为PyTorch张量 (序列长度, 特征数)
-        context = torch.tensor(context, dtype=torch.float32)
-        target = torch.tensor(target, dtype=torch.float32)
-        return context, target
+        context_end = idx + self.context_length
+        prediction_end = context_end + self.prediction_length
+
+        context = self.data.iloc[idx:context_end]
+        prediction = self.data.iloc[context_end:prediction_end]
+
+        # 转换为torch tensor
+        context_tensor = torch.tensor(context.values, dtype=torch.float32)
+        prediction_tensor = torch.tensor(prediction.values, dtype=torch.float32)
+
+        return context_tensor, prediction_tensor
 
 
-# 兼容旧接口：保留旧类名
+# 兼容旧接口：保留旧类名，但标注弃用
 class Market15minDataset(MarketMinuteDataset):
-    pass
+    def __init__(self, *args, **kwargs):
+        warnings.warn(
+            "Market15minDataset 已弃用，请使用 MarketMinuteDataset 以支持通用分钟级频率。",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        super().__init__(*args, **kwargs)

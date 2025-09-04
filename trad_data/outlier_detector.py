@@ -1,4 +1,4 @@
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import numpy as np
 import pandas as pd
@@ -6,96 +6,130 @@ import pandas as pd
 
 class OutlierDetector:
     """
-    A class to detect and handle outliers in a pandas DataFrame based on configured policies.
+    基于配置在 pandas DataFrame 中检测并（可选）处理异常值。
+
+    配置示例：
+    {
+        "method": "iqr",                 # 默认方法：iqr | z_score
+        "threshold": 1.5,                # 当 method==iqr 时为 IQR 倍数；当 method==z_score 时为 Z 分数阈值
+        "columns": ["C"],               # 可选：仅检测这些列；未提供时检测所有数值列
+        "override": [                    # 可选：对特定列覆盖方法与阈值
+            {"field": "A", "method": "z_score", "threshold": 3.0}
+        ],
+        "handle_method": "clip"         # 可选：clip 表示对检测到的异常值按阈值裁剪；未提供则只报告不修改数据
+    }
     """
 
     def __init__(self, config: Dict[str, Any]):
-        """
-        Initializes the OutlierDetector with a configuration.
+        if not isinstance(config, dict):
+            raise ValueError("OutlierDetector config must be a dict")
+        if not config:
+            # 允许空配置，但给出合理默认值
+            config = {"method": "iqr", "threshold": 1.5}
 
-        Args:
-            config (Dict[str, Any]): The outlier detection configuration, typically from `data_quality.policies`.
-                                      It should contain a default 'method' and parameters,
-                                      and an optional 'override' list for field-specific rules.
-        """
-        if not config or "method" not in config:
-            raise ValueError("Outlier detection config must be provided and contain a 'method'.")
         self.config = config
         self.default_method = config.get("method", "iqr")
-        self.default_iqr_multiplier = config.get("iqr_multiplier", 1.5)
-        self.default_z_score_threshold = config.get("z_score_threshold", 3.0)
-        self.overrides = {item["field"]: item for item in config.get("override", [])}
+        # 统一使用一个键名 threshold 表示阈值
+        self.default_threshold = config.get("threshold", 1.5 if self.default_method == "iqr" else 3.0)
 
-    def handle(self, df: pd.DataFrame) -> (pd.DataFrame, Dict[str, List[int]]):
+        # 覆盖规则：list[{field, method?, threshold?}] -> dict[field] = {...}
+        overrides = config.get("override", []) or []
+        self.overrides: Dict[str, Dict[str, Any]] = {}
+        for item in overrides:
+            f = item.get("field")
+            if not f:
+                continue
+            self.overrides[f] = item
+
+        self.columns = config.get("columns")  # 可能为 None
+        self.handle_method = config.get("handle_method")  # 可能为 None 或 "clip"
+
+    def handle(self, df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, List[int]]]:
         """
-        Detects and handles outliers in the DataFrame based on the configured policies.
-
-        For now, outlier handling is limited to reporting. In the future, this can be
-        extended to clipping, removing, or replacing outliers.
-
-        Args:
-            df (pd.DataFrame): The input DataFrame to process.
-
-        Returns:
-            tuple: A tuple containing:
-                - pd.DataFrame: The DataFrame with outliers handled (currently, just returns the original df).
-                - Dict[str, List[int]]: A dictionary mapping column names to lists of outlier indices.
+        检测并（可选）处理异常值。
+        返回 (df_clean, outlier_info)；outlier_info[col] = 异常行索引列表。
         """
-        outlier_info = {}
+        if df is None or df.empty:
+            return df, {}
+
         df_clean = df.copy()
+        outlier_info: Dict[str, List[int]] = {}
 
-        # 获取要检查的列
-        columns_to_check = self.config.get("columns", [])
-        if not columns_to_check:
-            columns_to_check = [col for col in df.columns if pd.api.types.is_numeric_dtype(df[col])]
+        # 确定需要检测的列
+        if self.columns:
+            columns_to_check = [c for c in self.columns if c in df_clean.columns]
+        else:
+            columns_to_check = [c for c in df_clean.columns if pd.api.types.is_numeric_dtype(df_clean[c])]
 
         for col in columns_to_check:
-            if not pd.api.types.is_numeric_dtype(df[col]):
+            if not pd.api.types.is_numeric_dtype(df_clean[col]):
                 continue
 
-            method = self.config.get("method", self.default_method)
+            method, threshold = self._resolve_method_and_threshold(col)
+
             if method == "iqr":
-                iqr_multiplier = self.config.get("threshold", self.default_iqr_multiplier)
-                outliers = self._detect_iqr(df[col], iqr_multiplier)
+                mask = self._detect_iqr(df_clean[col].astype(float), float(threshold))
+                indices = df_clean.index[mask].tolist()
+                bounds = self._iqr_bounds(df_clean[col].astype(float), float(threshold))
             elif method == "z_score":
-                z_score_threshold = self.config.get("threshold", self.default_z_score_threshold)
-                outliers = self._detect_z_score(df[col], z_score_threshold)
+                mask = self._detect_z_score(df_clean[col].astype(float), float(threshold))
+                indices = df_clean.index[mask].tolist()
+                bounds = self._zscore_bounds(df_clean[col].astype(float), float(threshold))
             else:
+                # 未知方法，跳过
                 continue
 
-            if not outliers.empty:
-                outlier_info[col] = outliers.index.tolist()
-
-        # 如果配置了处理策略，则处理异常值
-        if self.config.get("handle_method") == "clip":
-            for col, indices in outlier_info.items():
-                if indices:
-                    q1 = df_clean[col].quantile(0.25)
-                    q3 = df_clean[col].quantile(0.75)
-                    iqr = q3 - q1
-                    lower_bound = q1 - (iqr * self.default_iqr_multiplier)
-                    upper_bound = q3 + (iqr * self.default_iqr_multiplier)
-                    df_clean.loc[indices, col] = df_clean.loc[indices, col].clip(lower_bound, upper_bound)
-
-        if outlier_info:
-            print(f"[OutlierDetector] Outliers detected: {outlier_info}")
+            if indices:
+                outlier_info[col] = indices
+                if self.handle_method == "clip" and bounds is not None:
+                    lower, upper = bounds
+                    # 仅对检测到的异常位置进行裁剪，避免无谓修改
+                    df_clean.loc[indices, col] = df_clean.loc[indices, col].clip(lower, upper)
 
         return df_clean, outlier_info
 
-    def _detect_iqr(self, series: pd.Series, multiplier: float) -> pd.Series:
-        """Detects outliers using the IQR method."""
+    def _resolve_method_and_threshold(self, col: str) -> Tuple[str, float]:
+        o = self.overrides.get(col) or {}
+        method = o.get("method", self.default_method)
+        threshold = o.get("threshold", self.default_threshold)
+
+        # 合理兜底
+        if method not in ("iqr", "z_score"):
+            method = self.default_method if self.default_method in ("iqr", "z_score") else "iqr"
+
+        try:
+            threshold = float(threshold)
+        except (ValueError, TypeError):
+            threshold = 1.5 if method == "iqr" else 3.0
+
+        return method, threshold
+
+    def _iqr_bounds(self, series: pd.Series, multiplier: float) -> Tuple[float, float]:
         q1 = series.quantile(0.25)
         q3 = series.quantile(0.75)
         iqr = q3 - q1
-        lower_bound = q1 - (iqr * multiplier)
-        upper_bound = q3 + (iqr * multiplier)
-        return series[(series < lower_bound) | (series > upper_bound)]
+        lower = q1 - multiplier * iqr
+        upper = q3 + multiplier * iqr
+        return float(lower), float(upper)
+
+    def _detect_iqr(self, series: pd.Series, multiplier: float) -> pd.Series:
+        lower, upper = self._iqr_bounds(series, multiplier)
+        return (series < lower) | (series > upper)
+
+    def _zscore_bounds(self, series: pd.Series, threshold: float) -> Tuple[float, float] | None:
+        mean = float(series.mean())
+        std = float(series.std(ddof=0))
+        if std == 0 or np.isnan(std):
+            return None
+        lower = mean - threshold * std
+        upper = mean + threshold * std
+        return float(lower), float(upper)
 
     def _detect_z_score(self, series: pd.Series, threshold: float) -> pd.Series:
-        """Detects outliers using the Z-score method."""
         mean = series.mean()
-        std = series.std()
-        if std == 0:
-            return pd.Series(dtype=series.dtype)
+        std = series.std(ddof=0)
+        if std == 0 or np.isnan(std):
+            return pd.Series([False] * len(series), index=series.index)
+
         z_scores = (series - mean) / std
-        return series[np.abs(z_scores) > threshold]
+        return np.abs(z_scores) > threshold

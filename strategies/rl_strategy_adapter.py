@@ -10,7 +10,7 @@ logger = get_logger(__name__)
 class RLStrategyAdapter(BaseTrader):
     """
     强化学习策略适配器。
-    将一个基于 aymnasium.Env 的环境和一个预训练的RL模型封装成一个标准的 BaseTrader 策略。
+    将一个基于 gymnasium.Env 的环境和一个预训练的RL模型封装成一个标准的 BaseTrader 策略。
     """
 
     def __init__(self, strategy_config: Dict[str, Any], data_cache: Any = None):
@@ -35,12 +35,12 @@ class RLStrategyAdapter(BaseTrader):
             self.model = self._load_model()
             if self.rl_env is not None and self.model is not None:
                 self.obs, _ = self.rl_env.reset()
-                self.logger.info(f"RLStrategyAdapter '{self.name}' initialized successfully.")
             else:
                 # 如果环境或模型未能创建/加载，则记录警告但仍允许继续
                 # 这对于测试环境很重要，因为可能使用mock对象
-                self.logger.warning(
-                    f"RLStrategyAdapter '{self.name}' initialized with limited functionality (env={self.rl_env is not None}, model={self.model is not None})."
+                logger.warning(
+                    f"RLStrategyAdapter '{self.name}' initialized with limited functionality "
+                    f"(env={self.rl_env is not None}, model={self.model is not None})."
                 )
                 # 只有当rl_env不为None时才调用reset()
                 if self.rl_env is not None:
@@ -48,7 +48,7 @@ class RLStrategyAdapter(BaseTrader):
                 else:
                     self.obs = None
         except Exception as e:
-            self.logger.error(f"Failed to initialize RLStrategyAdapter '{self.name}': {e}", exc_info=True)
+            logger.error(f"Failed to initialize RLStrategyAdapter '{self.name}': {e}", exc_info=True)
             self._transition_to(TraderStatus.ERROR)
             raise TraderInitializationError(f"Error initializing RLStrategyAdapter '{self.name}'") from e
 
@@ -72,16 +72,15 @@ class RLStrategyAdapter(BaseTrader):
 
         # 从传入的 market_data 中动态提取最新的观测值
         # RL 策略通常需要一个全局的 obs，而不是按标的拆分的
-        obs = data.get("obs")
+        obs = market_data.get("obs")  # 假设obs在market_data的顶层
 
         if obs is None and self.symbols:
             # 如果顶级没有 'obs'，则尝试从与此策略关联的第一个标的中寻找
-            asset_data = data.get(self.symbols[0])
-            if isinstance(asset_data, dict):
-                obs = asset_data.get("obs")
+            if self.symbols and data.get(self.symbols[0]):
+                obs = data[self.symbols[0]].get("obs")
 
         if obs is None:
-            self.logger.warning(f"策略 '{self.name}' 无法在数据中找到 'obs'。")
+            logger.warning(f"策略 '{self.name}' 无法在数据中找到 'obs'。")
             return self.generate_empty_decision()
 
         # 使用模型进行预测
@@ -114,13 +113,11 @@ class RLStrategyAdapter(BaseTrader):
         if signals:
             # 根据主要动作返回统一的action
             if action == 1:
-                main_action = "buy"
+                return {"action": "buy", "signals": signals}
             elif action == 2:
-                main_action = "sell"
+                return {"action": "sell", "signals": signals}
             else:
-                main_action = "hold"
-
-            return {"action": main_action, "signals": signals}
+                return self.generate_empty_decision()
         else:
             return self.generate_empty_decision()
 
@@ -131,7 +128,9 @@ class RLStrategyAdapter(BaseTrader):
     def _update_state(self, trade_decision: Dict[str, Any]):
         """状态更新逻辑。RL适配器的状态由其内部环境和模型管理。"""
         # 在RL环境中，状态通常在 `step` 函数后更新，这里可以留空或添加额外逻辑
+        pass
 
     def _log_metrics(self, trade_decision: Dict[str, Any]):
         """记录适配器特有的指标。"""
         # 可以记录与RL相关的特定指标，例如动作分布等
+        pass

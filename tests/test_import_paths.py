@@ -1,25 +1,33 @@
+"""
+测试导入路径
+"""
+
 import os
 import sys
-import unittest
+
+import pytest
+
+# 添加项目根目录到Python路径
+project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if project_root not in sys.path:
+    sys.path.insert(0, project_root)
 
 
-class ImportPathTest(unittest.TestCase):
-    def test_sys_path_and_imports(self):
-        print("Current working directory:", os.getcwd())
-        print("sys.path:", sys.path)
+def test_imports():
+    """测试基本导入"""
+    try:
+        from core.audit import audit_logger
+        from indicators.atr import ATR
+        from trad_data.loader.email_loader import EmailLoader
+        from ui.utils.router import Router
 
-        try:
-            # This is the import that fails in other tests
-            from core.exceptions import handle_exception  # noqa: F401
+        assert audit_logger is not None
+        assert ATR is not None
+        assert EmailLoader is not None
+        assert Router is not None
 
-            print("SUCCESS: from core.exceptions import handle_exception")
-        except ImportError as e:
-            self.fail(f"FAIL: from core.exceptions import handle_exception -> {e}")
-
-        try:
-            # This is another import that fails
-            from core.logging.log_config import get_logger  # noqa: F401
-
-            print("SUCCESS: from core.logging.log_config import get_logger")
-        except ImportError as e:
-            self.fail(f"FAIL: from core.logging.log_config import get_logger -> {e}")
+        print("✅ 所有导入测试通过")
+        assert True
+    except ImportError as e:
+        print(f"❌ 导入测试失败: {e}")
+        pytest.fail(f"Import failed: {e}")

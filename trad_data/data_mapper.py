@@ -5,7 +5,7 @@ import pandas as pd
 
 # 配置日志
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
-logger = logging.getLogger("DataSourceMapper")
+logger = logging.getLogger(__name__)
 
 
 class DataSourceMapper:
@@ -49,8 +49,14 @@ class DataSourceMapper:
             "high": "high",
             "low": "low",
             "close": "close",
+            "pre_close": "pre_close",
+            "change": "change",
+            "pct_chg": "pct_chg",
             "vol": "volume",
             "amount": "amount",
+            "turnover_rate": "turnover_rate",
+            "market_cap": "market_cap",
+            "circ_mv": "circ_mv",
         }
 
         self.baostock_mapping = {
@@ -70,38 +76,27 @@ class DataSourceMapper:
         :return: 映射后的DataFrame
         """
         try:
-            logger.info(f"Original akshare columns: {list(df.columns)}")
-
-            # 重命名列
             df = df.rename(columns=self.akshare_mapping)
-            logger.info(
-                f"Mapped akshare fields: {list(self.akshare_mapping.keys())} -> {list(self.akshare_mapping.values())}"
-            )
-            logger.info(f"Columns after mapping: {list(df.columns)}")
+            logger.info(f"Mapped akshare fields. Columns after mapping: {list(df.columns)}")
 
-            # 确保date列存在
             if "date" not in df.columns:
                 logger.error("'date' column not found after initial mapping")
-                # 扩展搜索，查找所有可能的日期列
                 date_columns = [
                     col
                     for col in df.columns
                     if any(keyword in col.lower() for keyword in ["date", "日期", "time", "datetime"])
                 ]
-                if date_columns:
-                    for col in date_columns:
-                        logger.info(f"Found potential date column: {col}")
-                        try:
-                            # 尝试转换为datetime以验证
-                            pd.to_datetime(df[col])
-                            df = df.rename(columns={col: "date"})
-                            logger.info(f"Successfully renamed {col} to 'date'")
-                            break
-                        except Exception as e:
-                            logger.warning(f"Column {col} cannot be converted to datetime, skipping: {e}")
+                for col in date_columns:
+                    logger.info(f"Found potential date column: {col}")
+                    try:
+                        pd.to_datetime(df[col])
+                        df = df.rename(columns={col: "date"})
+                        logger.info(f"Successfully renamed '{col}' to 'date'")
+                        break
+                    except Exception as e:
+                        logger.warning(f"Column {col} cannot be converted to datetime, skipping: {e}")
                 else:
                     logger.error("No potential date column found in akshare data")
-                    # 创建一个基于索引的日期列作为最后的手段
                     if not df.empty:
                         logger.warning("Creating date column from index")
                         df["date"] = df.index
@@ -111,11 +106,9 @@ class DataSourceMapper:
                         except Exception as e:
                             logger.error(f"Failed to convert index to 'date' column: {e}")
 
-            # 确保date列是datetime类型
             if "date" in df.columns:
                 with contextlib.suppress(Exception):
                     df["date"] = pd.to_datetime(df["date"])
-
             return df
         except Exception as e:
             logger.error(f"Error mapping akshare fields: {e}")
@@ -128,11 +121,8 @@ class DataSourceMapper:
         :return: 映射后的DataFrame
         """
         try:
-            # 重命名列
             df = df.rename(columns=self.tushare_mapping)
-            logger.info(
-                f"Mapped tushare fields: {list(self.tushare_mapping.keys())} -> {list(self.tushare_mapping.values())}"
-            )
+            logger.info(f"Mapped tushare fields. Columns after mapping: {list(df.columns)}")
             return df
         except Exception as e:
             logger.error(f"Error mapping tushare fields: {e}")
@@ -145,11 +135,8 @@ class DataSourceMapper:
         :return: 映射后的DataFrame
         """
         try:
-            # 重命名列
             df = df.rename(columns=self.baostock_mapping)
-            logger.info(
-                f"Mapped baostock fields: {list(self.baostock_mapping.keys())} -> {list(self.baostock_mapping.values())}"
-            )
+            logger.info(f"Mapped baostock fields. Columns after mapping: {list(df.columns)}")
             return df
         except Exception as e:
             logger.error(f"Error mapping baostock fields: {e}")
@@ -172,11 +159,12 @@ class DataSourceMapper:
             logger.warning(f"Unsupported data source for mapping: {source}")
             return df
 
-    # 新增：AkShare 指数数据字段映射，保证与 data_interface 中的标准一致
     def map_akshare_index_fields(self, df: pd.DataFrame) -> pd.DataFrame:
+        """
+        新增：AkShare 指数数据字段映射，保证与 data_interface 中的标准一致
+        """
         try:
-            index_mapping = {
-                "日期": "date",
+            akshare_index_mapping = {
                 "time": "date",
                 "datetime": "date",
                 "开盘": "open",
@@ -186,15 +174,9 @@ class DataSourceMapper:
                 "成交量": "volume",
                 "成交额": "amount",
             }
-            # 先按指数映射重命名
-            df = df.rename(columns=index_mapping)
-            # 回退：若仍未包含 date，则复用通用 akshare 映射尝试
-            if "date" not in df.columns:
-                df = df.rename(columns=self.akshare_mapping)
-            # 规范日期
-            if "date" in df.columns:
-                with contextlib.suppress(Exception):
-                    df["date"] = pd.to_datetime(df["date"])
+            df = df.rename(columns=akshare_index_mapping)
+            with contextlib.suppress(Exception):
+                df["date"] = pd.to_datetime(df["date"])
             return df
         except Exception as e:
             logger.error(f"Error mapping akshare index fields: {e}")
@@ -205,7 +187,7 @@ class DataSourceMapper:
         将Tushare指数数据字段映射到标准格式
         """
         try:
-            index_mapping = {
+            tushare_index_mapping = {
                 "trade_date": "date",
                 "ts_code": "symbol",
                 "open": "open",
@@ -215,11 +197,9 @@ class DataSourceMapper:
                 "vol": "volume",
                 "amount": "amount",
             }
-            df = df.rename(columns=index_mapping)
-            # 规范日期
-            if "date" in df.columns:
-                with contextlib.suppress(Exception):
-                    df["date"] = pd.to_datetime(df["date"])
+            df = df.rename(columns=tushare_index_mapping)
+            with contextlib.suppress(Exception):
+                df["date"] = pd.to_datetime(df["date"])
             return df
         except Exception as e:
             logger.error(f"Error mapping tushare index fields: {e}")
@@ -231,7 +211,7 @@ class DataSourceMapper:
         """
         try:
             # Baostock指数数据格式与股票数据基本一致
-            index_mapping = {
+            baostock_index_mapping = {
                 "date": "date",
                 "open": "open",
                 "high": "high",
@@ -240,11 +220,9 @@ class DataSourceMapper:
                 "volume": "volume",
                 "amount": "amount",
             }
-            df = df.rename(columns=index_mapping)
-            # 规范日期
-            if "date" in df.columns:
-                with contextlib.suppress(Exception):
-                    df["date"] = pd.to_datetime(df["date"])
+            df = df.rename(columns=baostock_index_mapping)
+            with contextlib.suppress(Exception):
+                df["date"] = pd.to_datetime(df["date"])
             return df
         except Exception as e:
             logger.error(f"Error mapping baostock index fields: {e}")
@@ -258,10 +236,8 @@ class DataSourceMapper:
             # 导入 TushareMapper 的财务字段映射
             from trad_data.sources.tushare.tushare_mapper import TushareMapper
 
-            df = TushareMapper.map_financial(df)
-            logger.info(
-                f"Mapped tushare financial fields: {list(TushareMapper.financial_mapping.keys())} -> {list(TushareMapper.financial_mapping.values())}"
-            )
+            df = df.rename(columns=TushareMapper.financial_mapping)
+            logger.info("Mapped tushare financial fields.")
             # 规范日期
             if "end_date" in df.columns:
                 with contextlib.suppress(Exception):

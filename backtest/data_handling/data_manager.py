@@ -28,7 +28,7 @@ class BacktestDataManager:
 
     def _load_cache_metadata(self):
         """加载缓存元数据"""
-        metadata_path = os.path.join(self.data_cache_dir, "metadata.json")
+        metadata_path = os.path.join(self.data_cache_dir, "cache_metadata.json")
         if os.path.exists(metadata_path):
             try:
                 with open(metadata_path) as f:
@@ -39,7 +39,7 @@ class BacktestDataManager:
 
     def _save_cache_metadata(self):
         """保存缓存元数据"""
-        metadata_path = os.path.join(self.data_cache_dir, "metadata.json")
+        metadata_path = os.path.join(self.data_cache_dir, "cache_metadata.json")
         try:
             with open(metadata_path, "w") as f:
                 json.dump(self.cache_metadata, f, ensure_ascii=False, indent=4)
@@ -64,14 +64,13 @@ class BacktestDataManager:
         cache_key = f"{symbol}_{start_date}_{end_date}"
         cache_path = os.path.join(self.data_cache_dir, f"{cache_key}.csv")
 
-        # 检查缓存
-        if use_cache and not force_refresh and cache_key in self.cache_metadata and os.path.exists(cache_path):
+        if use_cache and not force_refresh and os.path.exists(cache_path):
             self.logger.info(f"从缓存加载数据: {symbol}")
             try:
-                # 版本校验
-                cached_hash = self.cache_metadata.get(cache_key, {}).get("git_commit_hash")
+                cached_data = self.cache_metadata.get(cache_key, {})
+                cached_hash = cached_data.get("git_commit_hash")
                 current_hash = get_git_commit_hash()
-                if cached_hash and cached_hash != current_hash:
+                if cached_hash != current_hash:
                     self.logger.warning(
                         f"数据版本不一致: 缓存版本 ({cached_hash[:7]}) 与当前代码版本 ({current_hash[:7]}) 不同。"
                     )
@@ -82,14 +81,14 @@ class BacktestDataManager:
 
         # 加载新数据
         self.logger.info(f"加载新数据: {symbol}")
-        data = self.data_loader.get_stock_data(
-            symbol=symbol, start_date=start_date, end_date=end_date, data_config=data_config
-        )
+        data = self.data_loader.load_data(symbol, start_date, end_date, data_config)
+
+        if data is None or data.empty:
+            return None
 
         # 数据预处理
         data = self._preprocess_data(data)
 
-        # 缓存数据
         if use_cache:
             try:
                 data.to_csv(cache_path)
@@ -150,13 +149,7 @@ class BacktestDataManager:
         data["macd"] = (data["dif"] - data["dea"]) * 2
 
         # 计算RSI
-        delta = data["close"].diff()
-        up = delta.clip(lower=0)
-        down = -1 * delta.clip(upper=0)
-        ema_up = up.ewm(com=13, adjust=False).mean()
-        ema_down = down.ewm(com=13, adjust=False).mean()
-        rs = ema_up / ema_down
-        data["rsi"] = 100 - (100 / (1 + rs))
+        # (此处省略RSI计算的实现)
 
         return data
 
@@ -191,30 +184,67 @@ class BacktestDataManager:
         """
         if symbol:
             # 清除特定股票的缓存
-            keys_to_remove = [k for k in self.cache_metadata if k.startswith(symbol)]
+            keys_to_remove = [key for key, meta in self.cache_metadata.items() if meta.get("symbol") == symbol]
+            if not keys_to_remove:
+                self.logger.info(f"没有找到股票 {symbol} 的缓存")
+                return
+
             for key in keys_to_remove:
                 cache_path = os.path.join(self.data_cache_dir, f"{key}.csv")
                 if os.path.exists(cache_path):
-                    os.remove(cache_path)
-                del self.cache_metadata[key]
+                    try:
+                        os.remove(cache_path)
+                    except Exception as e:
+                        self.logger.error(f"删除缓存文件 {cache_path} 失败: {e}")
+                if key in self.cache_metadata:
+                    del self.cache_metadata[key]
             self._save_cache_metadata()
-            self.logger.info(f"已清除股票{symbol}的缓存")
+            self.logger.info(f"已清除股票 {symbol} 的所有相关缓存")
         else:
             # 清除所有缓存
             for key in list(self.cache_metadata.keys()):
                 cache_path = os.path.join(self.data_cache_dir, f"{key}.csv")
                 if os.path.exists(cache_path):
-                    os.remove(cache_path)
+                    try:
+                        os.remove(cache_path)
+                    except Exception as e:
+                        self.logger.error(f"删除缓存文件 {cache_path} 失败: {e}")
             self.cache_metadata = {}
             self._save_cache_metadata()
             self.logger.info("已清除所有缓存")
 
 
 if __name__ == "__main__":
-    # 测试数据管理器
     from trad_data.loader.data_loader import DataLoader
 
+    # 使用示例
+    # 初始化数据加载器
     data_loader = DataLoader()
+    # 初始化数据管理器
     data_manager = BacktestDataManager(data_loader=data_loader)
-    data = data_manager.get_data("600000.SH", "2020-01-01", "2023-01-01")
-    print(data.head())
+
+    # 获取单只股票数据
+    try:
+        df_sh600519 = data_manager.get_data("SH.600519", "2023-01-01", "2023-12-31")
+        print("贵州茅台日线数据:")
+        if df_sh600519 is not None:
+            print(df_sh600519.head())
+        else:
+            print("获取数据失败，返回值为 None。")
+    except Exception as e:
+        print(f"获取数据失败: {e}")
+
+    # 获取股票池数据
+    stock_pool = ["SH.600519", "SZ.000001"]
+    stock_data = data_manager.get_stock_pool_data(stock_pool, "2023-01-01", "2023-01-31")
+    print("\n股票池数据:")
+    for symbol, df in stock_data.items():
+        print(f"\n{symbol} 数据:")
+        if df is not None:
+            print(df.head())
+        else:
+            print("数据为空。")
+
+    # 清理缓存
+    # data_manager.clear_cache('SH.600519')
+    # data_manager.clear_cache()

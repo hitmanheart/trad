@@ -1,48 +1,40 @@
+"""
+告警管理器模块
+"""
+
 import logging
 
-from typing import TYPE_CHECKING, Any, Dict
+from typing import Any, Dict, List
 
-if TYPE_CHECKING:
-    from trad_data.quality_report import DataQualityReport
+logger = logging.getLogger(__name__)
 
 
 class AlertingManager:
-    """
-    负责根据数据质量报告和配置的阈值，检查并触发告警。
-    """
+    """告警管理器"""
 
-    def __init__(self, alert_config: Dict[str, Any]):
-        """
-        初始化告警管理器。
+    def __init__(self):
+        """初始化告警管理器"""
+        self.alerts: Dict[str, Dict[str, Any]] = {}
 
-        Args:
-            alert_config (Dict[str, Any]): 告警相关的配置，
-                                             例如：{'enabled': True, 'threshold': {'missing_ratio': 0.1, 'outlier_ratio': 0.05}}
-        """
-        self.config = alert_config
-        self.logger = logging.getLogger(self.__class__.__name__)
+    def add_alert(self, symbol: str, alert_type: str, threshold: float, message: str) -> None:
+        """添加告警"""
+        if symbol not in self.alerts:
+            self.alerts[symbol] = {}
 
-    def check_alerts(self, quality_report: "DataQualityReport"):
-        """
-        根据数据质量报告检查是否需要触发告警。
+        self.alerts[symbol][alert_type] = {"threshold": threshold, "message": message, "triggered": False}
 
-        Args:
-            quality_report (DataQualityReport): 数据质量报告对象。
-        """
-        if not self.config.get("enabled", False):
-            return
+    def check_alerts(self, symbol: str, current_value: float) -> List[str]:
+        """检查告警"""
+        triggered = []
 
-        self.logger.info("开始检查数据质量告警...")
+        if symbol in self.alerts:
+            for alert_type, alert_info in self.alerts[symbol].items():
+                if current_value >= alert_info["threshold"] and not alert_info["triggered"]:
+                    triggered.append(alert_info["message"])
+                    self.alerts[symbol][alert_type]["triggered"] = True
 
-        thresholds = self.config.get("thresholds", {})  # Use 'thresholds' to be consistent
-        report_summary = quality_report.get_summary()
+        return triggered
 
-        for metric, threshold_value in thresholds.items():
-            actual_value = report_summary.get(metric)
 
-            if actual_value is not None and threshold_value is not None and actual_value > threshold_value:
-                self.logger.warning(
-                    f"数据质量告警: {metric}过高! 阈值: {threshold_value:.2%}, 实际: {actual_value:.2%}"
-                )
-
-        self.logger.info("数据质量告警检查完成。")
+# 创建全局告警管理器实例
+alerting_manager = AlertingManager()

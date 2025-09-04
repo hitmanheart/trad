@@ -1,0 +1,42 @@
+import pandas as pd
+import talib
+
+from indicators.base import BaseIndicator
+
+
+class SMACrossover(BaseIndicator):
+"""
+计算快慢两条移动平均线的交叉信号。
+"""
+
+    def __init__(self, fast_period: int = 10, slow_period: int = 30):
+"""
+初始化 SMA 交叉指标。
+
+Args:
+fast_period (int): 快周期。
+slow_period (int): 慢周期。
+"""
+            self.fast_period = fast_period
+            self.slow_period = slow_period
+            self.name = f"SMACrossover_{fast_period}_{slow_period}"
+
+            def calculate(self, data: pd.DataFrame) -> pd.DataFrame:
+"""
+计算快慢 SMA 并生成交叉信号。
+
+Args:
+data (pd.DataFrame): 包含 "close" 价格的 DataFrame。
+
+Returns:
+pd.DataFrame: 增加了 SMA 和交叉信号列的 DataFrame。
+"""
+
+                        # 生成交叉/死叉信号
+                            (data[fast_sma_col] > data[slow_sma_col]) & (data[fast_sma_col].shift(1) <= data[slow_sma_col].shift(1))
+                            ] = 1
+signal[
+                            (data[fast_sma_col] < data[slow_sma_col]) & (data[fast_sma_col].shift(1) >= data[slow_sma_col].shift(1))
+                            ] = -1
+                        data["sma_crossover_signal"] = signal
+return data

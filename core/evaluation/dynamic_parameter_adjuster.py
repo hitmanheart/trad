@@ -44,8 +44,6 @@ class DynamicParameterAdjuster:
         self.gating_rules = self._load_gating_rules(gating_rules_path)
         self.adjustment_history = []
 
-        logger.info("DynamicParameterAdjuster initialized.")
-
     def _load_adjustment_rules(self, file_path: Optional[str]) -> Dict[str, Any]:
         """
         加载参数调整规则。
@@ -55,8 +53,7 @@ class DynamicParameterAdjuster:
             try:
                 with open(file_path) as f:
                     rules = json.load(f)
-                    logger.info(f"Loaded parameter adjustment rules from {file_path}")
-                    return rules
+                return rules
             except Exception as e:
                 logger.error(f"Failed to load adjustment rules from {file_path}: {e}")
                 return {}
@@ -72,8 +69,7 @@ class DynamicParameterAdjuster:
             try:
                 with open(file_path) as f:
                     rules = json.load(f)
-                    logger.info(f"Loaded gating rules from {file_path}")
-                    return rules
+                return rules
             except Exception as e:
                 logger.error(f"Failed to load gating rules from {file_path}: {e}")
                 return []
@@ -133,16 +129,17 @@ class DynamicParameterAdjuster:
         applied_rule = "none"
 
         for rule_name, rule in self.adjustment_rules.items():
-            if rule.get("market_state") == market_state:
-                if confidence >= rule.get("confidence_threshold", 0.7):
-                    adjustments = rule.get("parameter_adjustments", {})
-                    suggested_params.update(adjustments)
-                    applied_rule = rule_name
-                    logger.info(
-                        f"Applied rule '{rule_name}' for market state '{market_state}' "
-                        f"with confidence {confidence:.2f}. Adjustments: {adjustments}"
-                    )
-                    break
+            if rule.get("market_state") == market_state and confidence >= rule.get("confidence_threshold", 0.7):
+                adjustments = rule.get("adjustments", {})
+                for param, adjustment in adjustments.items():
+                    if param in suggested_params:
+                        suggested_params[param] *= 1 + adjustment
+                applied_rule = rule_name
+                logger.info(
+                    f"Applied rule '{rule_name}' for market state '{market_state}' "
+                    f"with confidence {confidence:.2f}. Adjustments: {adjustments}"
+                )
+                break
 
         if applied_rule != "none":
             self.record_adjustment(market_state, confidence, applied_rule, suggested_params)
@@ -155,19 +152,8 @@ class DynamicParameterAdjuster:
         吸收来自反馈分析的见解，并调整内部规则。
         """
         logger.info(f"Incorporating feedback insights: {insights}")
-
-        adjustment_rules_updated = False
-        gating_rules_updated = False
-
-        # 1. 处理再平衡反馈
-        rebalance_feedback = insights.get("rebalance_feedback", {})
-        if rebalance_feedback:
-            adjustment_rules_updated = self._adjust_rebalance_rules(rebalance_feedback) or adjustment_rules_updated
-
-        # 2. 处理门控决策反馈
-        gating_feedback = insights.get("gating_feedback", {})
-        if gating_feedback:
-            gating_rules_updated = self._adjust_gating_rules(gating_feedback) or gating_rules_updated
+        adjustment_rules_updated = self._adjust_rebalance_rules(insights.get("rebalance_feedback", {}))
+        gating_rules_updated = self._adjust_gating_rules(insights.get("gating_feedback", {}))
 
         if adjustment_rules_updated:
             logger.info("Adjustment rules have been updated in memory.")
@@ -195,31 +181,19 @@ class DynamicParameterAdjuster:
         for rule_name, rule in self.adjustment_rules.items():
             if "parameter_adjustments" in rule:
                 adjustments = rule["parameter_adjustments"]
-                for key, value in adjustments.items():
+                for key, value in adjustments.copy().items():
                     if not isinstance(value, (int, float)):
                         continue
 
-                    original_value = value
-                    new_value = value
-
-                    if "window" in key:
-                        if trend == "over_reacting":
-                            new_value = int(value * 1.1)
-                        elif trend == "under_reacting":
-                            new_value = int(value * 0.9)
-                        new_value = max(1, new_value)
-                    elif "factor" in key or "multiplier" in key:
-                        if trend == "over_reacting":
-                            new_value = value * 0.95
-                        elif trend == "under_reacting":
-                            new_value = value * 1.05
-
-                    if new_value != original_value:
-                        adjustments[key] = new_value
-                        rules_updated = True
-                        logger.info(
-                            f"Adjusted rebalance rule '{rule_name}', parameter '{key}': {original_value} -> {new_value}"
-                        )
+                    if "window" in key and trend == "over_reacting":
+                        original_value = value
+                        new_value = int(value * 1.2)  # 增加窗口
+                        if new_value != original_value:
+                            adjustments[key] = new_value
+                            rules_updated = True
+                            logger.info(
+                                f"Adjusted rebalance rule '{rule_name}', parameter '{key}': {original_value} -> {new_value}"
+                            )
         return rules_updated
 
     def _adjust_gating_rules(self, gating_feedback: Dict[str, Any]) -> bool:
@@ -227,18 +201,16 @@ class DynamicParameterAdjuster:
         根据门控决策反馈调整相关规则。
         """
         warn_frequency = gating_feedback.get("warn_frequency", 0.0)
-        if warn_frequency <= 0.3:  # 阈值，与测试中的阈值一致
+        if warn_frequency < 0.5:
             logger.info("No significant gating warnings detected. No rule adjustments made.")
             return False
 
         rules_updated = False
-        # 直接修改加载到内存的门控规则
         for rule in self.gating_rules:
             if rule.get("id") == "GATE_GROSS_EXPOSURE_LIMIT" and rule.get("adjustable"):
-                original_value = rule["value"]
-                # 如果警告太多，说明敞口限制可能太宽松，收紧一些
-                new_value = original_value * 0.98  # 每次收紧2%
-                rule["value"] = new_value
+                original_value = rule["parameters"]["max_exposure"]
+                new_value = original_value * 1.1  # 放宽限制
+                rule["parameters"]["max_exposure"] = new_value
                 rules_updated = True
                 logger.info(
                     f"Adjusted gating rule '{rule['id']}': {original_value} -> {new_value} due to high WARN frequency ({warn_frequency:.2f})."

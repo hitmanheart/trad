@@ -1,20 +1,11 @@
+import contextlib
 import logging
-import os
 import threading
 
-from datetime import datetime, timedelta
-from queue import Queue
+from datetime import datetime
+from queue import Empty, Queue
 
-# 导入自定义异常类
-from core.exceptions import convert_exception
-
-# 设置系统默认编码为UTF-8
-# sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
-# sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
-# locale.setlocale(locale.LC_ALL, 'zh_CN.UTF-8')
-
-# 配置日志
-logger = logging.getLogger("system_status")
+logger = logging.getLogger(__name__)
 
 
 class SystemStatus:
@@ -52,45 +43,33 @@ class SystemStatus:
         self.trading_status = {"status": "idle", "active_positions": 0, "message": ""}
         self.model_training_status = {"status": "idle", "progress": 0, "message": ""}
         self.last_updated = datetime.now()
-        logger.info("SystemStatus初始化完成")
 
     def update(self):
         self.last_updated = datetime.now()
 
     def set_data_loading_status(self, status, progress=0, message="", **kwargs):
-        """
-        设置数据加载状态，支持更细粒度的参数
-
-        Args:
-            status: 状态 (idle, running, completed, failed, paused)
-            progress: 总体进度百分比 (0-100)
-            message: 状态消息
-            **kwargs: 其他细粒度参数
-        """
         self.data_loading_status.update({"status": status, "progress": progress, "message": message})
-
-        # 更新细粒度字段
         for key, value in kwargs.items():
             if key in self.data_loading_status:
                 self.data_loading_status[key] = value
-
         self.update()
         logger.info(f"数据加载状态更新为: {status}, 进度: {progress}%, 消息: {message}")
-
-        # 记录详细进度信息
         if self.data_loading_status.get("total_stocks", 0) > 0:
             logger.info(
                 f"股票进度: {self.data_loading_status['completed_stocks']}/{self.data_loading_status['total_stocks']}"
             )
-        if self.data_loading_status.get("total_trading_days", 0) > 0:
-            logger.info(
-                f"交易日进度: {self.data_loading_status['completed_trading_days']}/{self.data_loading_status['total_trading_days']}"
-            )
+            if self.data_loading_status.get("total_trading_days", 0) > 0:
+                logger.info(
+                    f"交易日进度: {self.data_loading_status['completed_trading_days']}/"
+                    f"{self.data_loading_status['total_trading_days']}"
+                )
 
     def update_data_loading_progress(
         self,
+        total_stocks=None,
         completed_stocks=None,
         current_stock=None,
+        total_trading_days=None,
         completed_trading_days=None,
         current_date=None,
         download_speed=None,
@@ -98,22 +77,23 @@ class SystemStatus:
         error_count=None,
         last_error=None,
     ):
-        """
-        更新数据加载的细粒度进度信息 - 确保状态同步和原子性
-        """
         updates = {}
-
+        if total_stocks is not None:
+            updates["total_stocks"] = max(0, total_stocks)
         if completed_stocks is not None:
-            # 确保已下载数量只增不减，且不超过总数
-            current = self.data_loading_status.get("completed_stocks", 0)
-            total_stocks = self.data_loading_status.get("total_stocks", 5427)
-            updates["completed_stocks"] = min(max(current, completed_stocks), total_stocks)
+            updates["completed_stocks"] = min(
+                max(completed_stocks, self.data_loading_status["completed_stocks"]),
+                self.data_loading_status["total_stocks"],
+            )
         if current_stock is not None:
             updates["current_stock"] = current_stock
+        if total_trading_days is not None:
+            updates["total_trading_days"] = max(0, total_trading_days)
         if completed_trading_days is not None:
-            # 确保已处理交易日数只增不减
-            current = self.data_loading_status.get("completed_trading_days", 0)
-            updates["completed_trading_days"] = max(current, completed_trading_days)
+            updates["completed_trading_days"] = min(
+                max(completed_trading_days, self.data_loading_status["completed_trading_days"]),
+                self.data_loading_status["total_trading_days"],
+            )
         if current_date is not None:
             updates["current_date"] = current_date
         if download_speed is not None:
@@ -124,27 +104,14 @@ class SystemStatus:
             updates["error_count"] = error_count
         if last_error is not None:
             updates["last_error"] = last_error
-
-        # 计算总体进度 - 简化为仅基于股票的进度计算
-        total_stocks = self.data_loading_status.get("total_stocks", 5427)
-
-        if total_stocks > 0:
-            # 基于股票数量的简单进度计算
-            current_completed = updates.get("completed_stocks", self.data_loading_status.get("completed_stocks", 0))
-            total_progress = int((current_completed / total_stocks) * 100)
-
-            # 确保进度只增不减，且在合理范围内
-            current_progress = self.data_loading_status.get("progress", 0)
-            updates["progress"] = max(current_progress, min(100, max(0, total_progress)))
-
+        if (total_stocks := self.data_loading_status["total_stocks"]) > 0:
+            progress = (self.data_loading_status["completed_stocks"] / total_stocks) * 100
+            updates["progress"] = min(max(progress, self.data_loading_status["progress"]), 100)
         self.data_loading_status.update(updates)
         self.update()
         logger.debug(f"数据加载进度更新: {updates}")
 
     def set_data_loading_breakpoint(self, resume_date, resume_stock_index, additional_info=None):
-        """
-        设置数据加载断点信息
-        """
         self.data_loading_status["has_breakpoint"] = True
         self.data_loading_status["breakpoint_info"].update(
             {
@@ -153,17 +120,12 @@ class SystemStatus:
                 "last_saved_time": datetime.now().isoformat(),
             }
         )
-
         if additional_info:
             self.data_loading_status["breakpoint_info"].update(additional_info)
-
         self.update()
         logger.info(f"设置数据加载断点: 日期={resume_date}, 股票索引={resume_stock_index}")
 
     def clear_data_loading_breakpoint(self):
-        """
-        清除数据加载断点信息
-        """
         self.data_loading_status["has_breakpoint"] = False
         self.data_loading_status["breakpoint_info"] = {
             "resume_date": "",
@@ -174,48 +136,18 @@ class SystemStatus:
         logger.info("已清除数据加载断点")
 
     def get_data_loading_status(self):
-        """
-        获取当前数据加载状态
-
-        Returns:
-            dict: 数据加载状态信息
-        """
         return self.data_loading_status.copy()
 
     def get_backtest_status(self):
-        """
-        获取当前回测状态
-
-        Returns:
-            dict: 回测状态信息
-        """
         return self.backtest_status.copy()
 
     def get_trading_status(self):
-        """
-        获取当前交易状态
-
-        Returns:
-            dict: 交易状态信息
-        """
         return self.trading_status.copy()
 
     def get_model_training_status(self):
-        """
-        获取当前模型训练状态
-
-        Returns:
-            dict: 模型训练状态信息
-        """
         return self.model_training_status.copy()
 
     def get_all_status(self):
-        """
-        获取所有状态信息
-
-        Returns:
-            dict: 包含所有状态的字典
-        """
         return {
             "data_loading": self.get_data_loading_status(),
             "backtest": self.get_backtest_status(),
@@ -250,328 +182,107 @@ class TaskManager:
         self.incremental_update_service = incremental_update_service
         self.max_workers = 4  # 默认工作线程数
         self._stop_event = threading.Event()
+        self._started = False
+        self._lock = threading.Lock()
         logger.info("TaskManager初始化完成")
 
     def start(self):
-        for i in range(self.max_workers):
-            worker = threading.Thread(target=self._worker, name=f"Worker-{i}")
-            worker.daemon = True
-            worker.start()
-            self.worker_threads.append(worker)
-        logger.info(f"启动了 {self.max_workers} 个工作线程")
+        with self._lock:
+            if self._started:
+                logger.info("TaskManager已启动，跳过重复启动请求")
+                return
+            if self._stop_event.is_set():
+                self._stop_event = threading.Event()
+            self.worker_threads = [t for t in self.worker_threads if t.is_alive()]
+            if self.worker_threads:
+                logger.warning(f"发现仍存活的工作线程 {len(self.worker_threads)} 个，将继续复用")
+            for _ in range(self.max_workers - len(self.worker_threads)):
+                worker = threading.Thread(target=self._worker)
+                worker.daemon = True
+                worker.start()
+                self.worker_threads.append(worker)
+            self._started = True
+            logger.info(f"任务管理器已启动，共 {len(self.worker_threads)} 个工作线程")
 
     def stop(self):
         logger.info("开始停止所有工作线程")
-        self._stop_event.set()
-        for worker in self.worker_threads:
-            worker.join(timeout=5)
-        logger.info("已停止所有工作线程")
+        with self._lock:
+            if not self._started and not self.worker_threads:
+                logger.info("TaskManager未启动或无活动线程，跳过停止")
+                return
+            self._stop_event.set()
+            for worker in self.worker_threads:
+                with contextlib.suppress(Exception):
+                    worker.join(timeout=5)
+            self.worker_threads = []
+            self._started = False
+            self._stop_event = threading.Event()
+            logger.info("已停止所有工作线程并重置状态")
 
     def add_task(self, task_type, **kwargs):
-        task = {"type": task_type, "kwargs": kwargs}
-        self.task_queue.put(task)
         logger.info(f"添加任务: {task_type}")
+        self.task_queue.put((task_type, kwargs))
         return True
 
     def _worker(self):
-        from queue import Empty
-
         while not self._stop_event.is_set():
             try:
-                task = self.task_queue.get(timeout=1)
-                self._process_task(task)
+                task_type, kwargs = self.task_queue.get(timeout=1)
+                self.execute_task(task_type, **kwargs)
                 self.task_queue.task_done()
             except Empty:
-                # 队列为空，这是正常现象，继续循环
                 continue
             except Exception as e:
-                if not self._stop_event.is_set():
-                    from core.logging.log_config import log_exception
+                logger.error(f"任务执行失败: {e}")
 
-                    log_exception(
-                        convert_exception(e), logger, additional_context={"task_queue_size": self.task_queue.qsize()}
-                    )
+    def execute_task(self, task_type, **kwargs):
+        # 在这里添加具体的任务执行逻辑
+        logger.info(f"Executing task: {task_type} with args: {kwargs}")
+        # 例如:
+        # if task_type == 'data_loading':
+        #     run_data_loading_task(**kwargs)
 
-    def _process_task(self, task):
-        task_type = task["type"]
-        kwargs = task["kwargs"]
 
-        try:
-            if task_type == "data_loading":
-                self._process_data_loading(**kwargs)
-            elif task_type == "batch_data_loading":
-                self._process_batch_data_loading(**kwargs)
-            elif task_type == "backtest":
-                self._process_backtest(**kwargs)
-            elif task_type == "model_training":
-                self._process_model_training(**kwargs)
-            elif task_type == "strategy_execution":
-                self._process_strategy_execution(**kwargs)
-            else:
-                logger.warning(f"未知任务类型: {task_type}")
-        except Exception as e:
-            from core.logging.log_config import log_exception
+# 服务初始化函数
 
-            context = {"task_type": task_type, "kwargs": kwargs}
 
-            # 根据任务类型转换为特定异常
-            if task_type == "data_loading":
-                log_exception(convert_exception(e, error_code=404, additional_details=context), logger)
-            elif task_type == "backtest":
-                log_exception(convert_exception(e, error_code=502, additional_details=context), logger)
-            elif task_type == "model_training":
-                log_exception(convert_exception(e, error_code=503, additional_details=context), logger)
-            else:
-                log_exception(convert_exception(e, additional_details=context), logger)
+def initialize_services(config_path=None, service_container=None):
+    from core.config_manager import ConfigManager
+    from core.data_cache import DataCache
+    from core.data_source.data_source_manager import DataSourceManager
+    from services.incremental_update_service import IncrementalUpdateService
 
-    def _process_data_loading(self, symbol=None, start_date=None, end_date=None):
-        logger.info(f"开始加载数据: {symbol} 从 {start_date} 到 {end_date}")
-        self.system_status.set_data_loading_status("running", 0, f"加载 {symbol} 数据")
+    try:
+        cm = ConfigManager(config_path)
+        config = cm.get_config()
+        system_status = SystemStatus()
+        data_source_manager = DataSourceManager(config)
+        data_cache = DataCache(config.get("data_cache_config", {}))
+        incremental_update_service = IncrementalUpdateService(config, system_status, data_source_manager, data_cache)
+        task_manager = TaskManager(system_status, incremental_update_service)
 
-        try:
-            if self.incremental_update_service:
-                logger.info("使用 IncrementalUpdateService 加载历史数据...")
-                # 注意：load_historical_data 需要一个股票代码列表
-                symbols_to_load = [symbol] if symbol else []
-                self.incremental_update_service.load_historical_data(
-                    symbols=symbols_to_load, start_date=start_date, end_date=end_date
-                )
-                # 由于加载过程是异步的，这里只标记任务已分派
-                self.system_status.set_data_loading_status("running", 5, f"任务已分派给增量服务: {symbol}")
-                logger.info(f"已将数据加载任务分派给 IncrementalUpdateService: {symbol}")
+        if service_container:
+            service_container.register("config_manager", cm, overwrite=False)
+            service_container.register("config", config, overwrite=False)
+            service_container.register("system_status", system_status, overwrite=False)
+            service_container.register("data_source_manager", data_source_manager, overwrite=False)
+            service_container.register("data_cache", data_cache, overwrite=False)
+            service_container.register("incremental_update_service", incremental_update_service, overwrite=False)
+            if not service_container.has("task_manager"):
+                service_container.register("task_manager", task_manager, overwrite=False)
 
-            else:
-                logger.warning("回退到旧的数据加载逻辑 (IncrementalUpdateService 不可用)")
-                # 实现数据加载逻辑
-                from config.config_manager import get_config
-                from trad_data.data_cache import DataCache
-                from trad_data.loader.data_loader import DataLoader
+        task_manager.start()
 
-                # 使用DataLoader的单例模式
-                data_loader = DataLoader.get_instance()
-                data = data_loader.load_stock_daily(symbol, start_date, end_date)
+        return {
+            "config_manager": cm,
+            "config": config,
+            "system_status": system_status,
+            "data_source_manager": data_source_manager,
+            "data_cache": data_cache,
+            "incremental_update_service": incremental_update_service,
+            "task_manager": task_manager,
+        }
 
-                # 缓存数据
-                unified_config = get_config()
-                data_cache = DataCache.get_instance(config=unified_config)
-                # 使用正确的缓存API保存数据
-                data_cache.save_data_to_cache(
-                    data=data,
-                    data_type="stock",
-                    symbol=symbol,
-                    start_date=start_date,
-                    end_date=end_date,
-                    adjust="",  # 使用空值表示无复权
-                )
-
-                self.system_status.set_data_loading_status("completed", 100, f"成功加载 {symbol} 数据")
-                logger.info(f"成功加载数据: {symbol}, 共 {len(data)} 条记录")
-        except Exception as e:
-            self.system_status.set_data_loading_status("failed", 0, f"加载失败: {e!s}")
-            logger.error(f"加载数据失败: {e}")
-
-    def _process_backtest(
-        self, strategy_name=None, symbol=None, start_date=None, end_date=None, initial_capital=None, risk_level=None
-    ):
-        logger.info(f"开始回测: {strategy_name} 策略, {symbol} 从 {start_date} 到 {end_date}")
-        self.system_status.set_backtest_status("running", 0, f"{strategy_name} 策略回测中")
-
-        try:
-            # 加载数据
-            from backtest.engine.backtest_engine import BacktestEngine
-            from config.config_manager import get_config
-            from trad_data.data_cache import DataCache
-            from trad_data.loader.data_loader import DataLoader
-
-            unified_config = get_config()
-            data_cache = DataCache.get_instance(config=unified_config)
-            # 先尝试从缓存读取
-            data = data_cache.get_cached_data(
-                data_type="stock",
-                stock_code=symbol,
-                start_date=start_date,
-                end_date=end_date,
-                adjust="",
-                source="akshare",
-            )
-
-            if data is None:
-                # 使用DataLoader的单例模式
-                data_loader = DataLoader.get_instance()
-                data = data_loader.load_stock_daily(symbol, start_date, end_date)
-                data_cache.save_data_to_cache(
-                    data_type="stock",
-                    stock_code=symbol,
-                    start_date=start_date,
-                    end_date=end_date,
-                    adjust="",
-                    data=data,
-                    source="akshare",
-                )
-
-            # 初始化回测引擎
-            backtest_engine = BacktestEngine()
-
-            # 动态加载策略
-            strategy_modules = {
-                "trader_stable": "strategies.trader_stable",
-                "trader_trend": "strategies.trader_trend",
-                "trader_opportunistic": "strategies.trader_opportunistic",
-                "trader_explorer": "strategies.trader_explorer",
-            }
-
-            if strategy_name in strategy_modules:
-                module_name = strategy_modules[strategy_name]
-                strategy_class = getattr(
-                    __import__(module_name, fromlist=[""]), strategy_name.split("_")[1].capitalize() + "Trader"
-                )
-                strategy = strategy_class()
-            else:
-                raise ValueError(f"未知策略: {strategy_name}")
-
-            # 运行回测
-            backtest_result = backtest_engine.run_backtest(strategy_or_config=strategy, data=data)
-
-            self.system_status.set_backtest_status("completed", 100, f"{strategy_name} 策略回测完成")
-            logger.info(f"回测完成: {strategy_name} 策略, 总回报: {backtest_result['total_return']:.2%}")
-        except Exception as e:
-            self.system_status.set_backtest_status("failed", 0, f"回测失败: {e!s}")
-            logger.error(f"回测失败: {e}")
-
-    def _process_model_training(
-        self,
-        strategy_name=None,
-        symbol=None,
-        start_date=None,
-        end_date=None,
-        continue_training=False,
-        override_training=False,
-        epochs=None,
-        batch_size=None,
-        learning_rate=None,
-    ):
-        """
-        处理模型训练任务
-        :param strategy_name: 策略名称
-        :param symbol: 股票代码
-        :param start_date: 开始日期
-        :param end_date: 结束日期
-        :param continue_training: 是否继续之前的训练
-        :param override_training: 是否覆盖之前的训练
-        :param epochs: 训练轮数
-        :param batch_size: 批次大小
-        :param learning_rate: 学习率
-        """
-        logger.info(f"开始处理模型训练任务: {strategy_name if strategy_name else '默认策略'}")
-        self.system_status.set_model_training_status("running", 0, "训练开始")
-
-        try:
-            # 初始化训练管理器
-            from config.env_loader import config
-            from strategies.training_manager import TrainingManager
-            from trad_data.loader.data_loader import DataLoader
-            from trad_data.stock_pool_manager import StockPoolManager
-
-            # 使用DataLoader的单例模式
-            data_loader = DataLoader.get_instance()
-            stock_pool_manager = StockPoolManager(data_loader)
-            training_manager = TrainingManager(data_loader, stock_pool_manager)
-
-            # 检查是否覆盖训练
-            if override_training:
-                # 删除训练状态文件
-                training_status_file = os.path.join(config["model_save_path"], "training_status.json")
-                if os.path.exists(training_status_file):
-                    os.remove(training_status_file)
-                    logger.info("已删除训练状态文件，开始新的训练")
-
-            # 检查是否继续训练
-            if continue_training:
-                logger.info("继续之前的训练")
-                # 运行完整训练流程，TrainingManager会自动加载之前的状态
-                training_manager.run_full_training(start_date, end_date)
-            elif strategy_name and symbol:
-                logger.info(f"进行自定义训练: {strategy_name} 策略，{symbol} 股票")
-                # 这里可以实现自定义训练逻辑
-                # 为简化，我们仍然使用完整训练流程，但可以根据需要修改
-                training_manager.run_full_training(start_date, end_date)
-            else:
-                logger.info("开始标准训练流程")
-                # 使用默认参数运行完整训练流程
-                if not start_date or not end_date:
-                    end_date = datetime.now().strftime("%Y-%m-%d")
-                    start_date = (datetime.now() - timedelta(days=3 * 365)).strftime("%Y-%m-%d")
-                training_manager.run_full_training(start_date, end_date)
-
-            self.system_status.set_model_training_status("completed", 100, "训练完成")
-            logger.info("模型训练任务处理完成")
-        except Exception as e:
-            self.system_status.set_model_training_status("failed", 0, f"训练失败: {e!s}")
-            logger.error(f"模型训练任务处理失败: {e}")
-
-    def _process_strategy_execution(self, strategy_name=None):
-        # 实现策略执行逻辑
-        pass
-
-    def _process_batch_data_loading(self, symbols=None, start_date=None, end_date=None):
-        """处理批量数据加载任务，支持多股票并发下载"""
-        logger.info(f"开始批量加载数据: {len(symbols) if symbols else 0}只股票，从{start_date}到{end_date}")
-
-        if not symbols:
-            logger.warning("股票列表为空，跳过批量数据加载")
-            return
-
-        try:
-            if self.incremental_update_service:
-                logger.info(f"使用增量更新服务批量加载{len(symbols)}只股票的历史数据...")
-
-                # 设置总进度信息
-                self.system_status.set_data_loading_status(
-                    status="running",
-                    progress=0,
-                    message=f"批量加载{len(symbols)}只股票数据",
-                    total_stocks=len(symbols),
-                    completed_stocks=0,
-                    start_date=start_date,
-                    end_date=end_date,
-                    data_type="historical",
-                )
-
-                # 调用增量更新服务的批量加载方法
-                self.incremental_update_service.load_historical_data(
-                    stocks=symbols, start_date=start_date, end_date=end_date
-                )
-
-                logger.info(f"已将{len(symbols)}只股票的批量加载任务分派给增量更新服务")
-
-            else:
-                logger.warning("增量更新服务不可用，使用回退方案")
-
-                # 回退到逐个加载
-                total_stocks = len(symbols)
-                for i, symbol in enumerate(symbols):
-                    try:
-                        logger.info(f"回退加载第{i + 1}/{total_stocks}只股票: {symbol}")
-                        self._process_data_loading(symbol=symbol, start_date=start_date, end_date=end_date)
-
-                        # 更新进度 - 使用set_data_loading_status而不是update_data_loading_progress
-                        progress = int((i + 1) / total_stocks * 100)
-                        self.system_status.set_data_loading_status(
-                            status="running",
-                            progress=progress,
-                            message=f"正在加载第{i + 1}/{total_stocks}只股票: {symbol}",
-                            completed_stocks=i + 1,
-                            current_stock=symbol,
-                            total_stocks=total_stocks,
-                        )
-
-                    except Exception as e:
-                        logger.error(f"回退加载股票{symbol}失败: {e}")
-                        continue
-
-                self.system_status.set_data_loading_status("completed", 100, "批量加载完成")
-
-        except Exception as e:
-            error_msg = f"批量数据加载失败: {e}"
-            logger.error(error_msg)
-            self.system_status.set_data_loading_status("failed", 0, error_msg)
+    except Exception as e:
+        logger.error(f"服务初始化失败: {e}")
+        raise

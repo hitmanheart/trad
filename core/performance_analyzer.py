@@ -22,20 +22,23 @@ class PerformanceAnalyzer:
         self.daily_history = daily_history
         self.trade_history = trade_history
         self.initial_capital = initial_capital
-        self.returns = self.daily_history["total_value"].pct_change().dropna()
+        if not self.daily_history.empty:
+            self.returns = self.daily_history["total_value"].pct_change().dropna()
+        else:
+            self.returns = pd.Series(dtype=float)
 
     def calculate_total_return(self) -> float:
         """Calculates the total return."""
         if self.daily_history.empty:
             return 0.0
-        final_value = self.daily_history["total_value"].iloc[-1]
-        return (final_value - self.initial_capital) / self.initial_capital
+        total_return = (self.daily_history["total_value"].iloc[-1] / self.initial_capital) - 1
+        return total_return
 
     def calculate_sharpe_ratio(self, risk_free_rate: float = 0.0) -> float:
         """Calculates the Sharpe ratio."""
-        if self.returns.empty:
+        if self.returns.empty or self.returns.std() == 0:
             return 0.0
-        excess_returns = self.returns - risk_free_rate / 252
+        excess_returns = self.returns - risk_free_rate / 252  # Assuming daily returns
         if excess_returns.std() == 0:
             return 0.0
         return np.sqrt(252) * excess_returns.mean() / excess_returns.std()
@@ -88,4 +91,5 @@ class PerformanceAnalyzer:
             "calmar_ratio": self.calculate_calmar_ratio(),
             "trade_count": len(self.trade_history),
         }
+
         return analysis

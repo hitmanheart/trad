@@ -12,7 +12,7 @@ class PerformanceRetriever:
     负责从性能数据库（如MongoDB）中检索策略的历史表现数据。
     """
 
-    def __init__(self, db_config: dict):
+    def __init__(self, db_config: dict | None):
         """
         初始化数据库连接。
 
@@ -21,13 +21,13 @@ class PerformanceRetriever:
                               如果为 None，则该检索器将处于禁用状态。
         """
         self.db_config = db_config
-        self.client = None
+        self.client: MongoClient | None = None
         self.db = None
         self.collection = None
         if self.db_config:
             self._connect()
         else:
-            logger.warning("数据库配置未提供，PerformanceRetriever 将处于禁用状态。")
+            logger.warning("PerformanceRetriever 未提供数据库配置，将处于禁用状态。")
 
     def _connect(self):
         """建立到MongoDB的连接。"""
@@ -35,7 +35,13 @@ class PerformanceRetriever:
             logger.error("无法连接，因为数据库配置缺失。")
             return
         try:
-            self.client = MongoClient(self.db_config["host"], self.db_config["port"])
+            self.client = MongoClient(
+                self.db_config["host"],
+                self.db_config["port"],
+                serverSelectionTimeoutMS=5000,  # 设置连接超时
+            )
+            # The ismaster command is cheap and does not require auth.
+            self.client.admin.command("ismaster")
             self.db = self.client[self.db_config["database"]]
             self.collection = self.db[self.db_config["collection"]]
             logger.info(f"成功连接到性能数据库: {self.db_config['host']}:{self.db_config['port']}")
@@ -55,7 +61,7 @@ class PerformanceRetriever:
         Returns:
             pd.DataFrame: 包含每日收益率、波动率等指标的DataFrame，如果找不到数据则返回空的DataFrame。
         """
-        if not self.client:
+        if not self.client or self.collection is None:
             logger.error("数据库未连接，无法获取性能数据。")
             return pd.DataFrame()
 
@@ -68,20 +74,25 @@ class PerformanceRetriever:
             query["date"] = {"$lte": end_date}
 
         try:
-            cursor = self.collection.find(query).sort("date", 1)
-            data = list(cursor)
-            if not data:
+            cursor = self.collection.find(query)
+            df = pd.DataFrame(list(cursor))
+            if df.empty:
                 logger.warning(f"在数据库中未找到策略ID为 '{strategy_id}' 的性能数据。")
                 return pd.DataFrame()
 
-            df = pd.DataFrame(data)
-            df["date"] = pd.to_datetime(df["date"])
-            df = df.set_index("date")
             # 假设数据中包含 'daily_return' 字段
             if "daily_return" not in df.columns:
                 logger.warning(f"策略 '{strategy_id}' 的性能数据中缺少 'daily_return' 字段。")
 
-            return df.drop(columns=["_id", "strategy_id"])
+            # 删除MongoDB的内部_id字段
+            if "_id" in df.columns:
+                df = df.drop(columns=["_id"])
+
+            # 也可以选择性删除 strategy_id，因为调用时已经知道
+            if "strategy_id" in df.columns:
+                df = df.drop(columns=["strategy_id"])
+
+            return df
         except Exception as e:
             logger.error(f"从数据库检索策略 '{strategy_id}' 的性能数据时出错: {e}", exc_info=True)
             return pd.DataFrame()
@@ -91,41 +102,3 @@ class PerformanceRetriever:
         if self.client:
             self.client.close()
             logger.info("性能数据库连接已关闭。")
-
-
-if __name__ == "__main__":
-    # 示例用法
-    # 假设有一个本地运行的MongoDB实例，并且配置在 config.json 中
-    import json
-
-    with open("config/config.json") as f:
-        config = json.load(f)
-
-    # 假设这是你的性能数据库配置
-    performance_db_config = {
-        "host": "localhost",
-        "port": 27017,
-        "database": "performance_db",
-        "collection": "daily_metrics",
-    }
-
-    retriever = PerformanceRetriever(performance_db_config)
-
-    # 示例：获取一个策略的表现数据
-    # 在实际使用前，需要确保数据库中有数据
-    # retriever.collection.insert_many([
-    #     {'date': '2023-01-01', 'strategy_id': 'champion_v1', 'daily_return': 0.01, 'sharpe': 1.5},
-    #     {'date': '2023-01-02', 'strategy_id': 'champion_v1', 'daily_return': -0.005, 'sharpe': 1.4},
-    #     {'date': '2023-01-01', 'strategy_id': 'challenger_x', 'daily_return': 0.015, 'sharpe': 1.8},
-    #     {'date': '2023-01-02', 'strategy_id': 'challenger_x', 'daily_return': -0.002, 'sharpe': 1.7},
-    # ])
-
-    champion_perf = retriever.get_performance("champion_v1")
-    print("冠军策略表现:")
-    print(champion_perf)
-
-    challenger_perf = retriever.get_performance("challenger_x")
-    print("\n挑战者策略表现:")
-    print(challenger_perf)
-
-    retriever.close()

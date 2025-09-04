@@ -1,5 +1,4 @@
-"""
-This module acts as a proxy to make the autogen-created strategies
+"""This module acts as a proxy to make the autogen-created strategies
 compatible with the StrategyManager's loading mechanism.
 """
 

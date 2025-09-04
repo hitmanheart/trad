@@ -3,10 +3,6 @@ from typing import Any, Dict, List
 
 import pandas as pd
 
-from core.logging.log_config import get_logger
-
-logger = get_logger(__name__)
-
 
 class FeatureBus:
     """
@@ -15,7 +11,7 @@ class FeatureBus:
 
     def __init__(self):
         """初始化特征总线"""
-        self.feature_cache = {}
+        self.feature_cache: Dict[str, pd.DataFrame] = {}
 
     def align_features_to_dates(self, features: List[Dict[str, Any]], target_dates: List[date]) -> pd.DataFrame:
         """
@@ -25,8 +21,7 @@ class FeatureBus:
         :return: 对齐后的DataFrame
         """
         # 创建以目标日期为索引的DataFrame
-        aligned_df = pd.DataFrame(index=target_dates)
-        aligned_df.index = pd.to_datetime(aligned_df.index)
+        aligned_df = pd.DataFrame(index=pd.to_datetime(target_dates))
 
         # 如果没有特征数据，返回空的DataFrame
         if not features:
@@ -34,14 +29,14 @@ class FeatureBus:
 
         # 将特征数据转换为DataFrame
         features_df = pd.DataFrame(features)
-        if "date" in features_df.columns:
-            features_df["date"] = pd.to_datetime(features_df["date"])
-            features_df.set_index("date", inplace=True)
+        if "date" not in features_df.columns:
+            return aligned_df  # 或者抛出异常
+
+        features_df["date"] = pd.to_datetime(features_df["date"])
+        features_df.set_index("date", inplace=True)
 
         # 合并数据，使用前向填充对齐
-        aligned_df = aligned_df.merge(features_df, left_index=True, right_index=True, how="left")
-
-        # 前向填充缺失值
+        aligned_df = aligned_df.join(features_df)
         aligned_df.fillna(method="ffill", inplace=True)
 
         # 用0填充剩余的NaN值
@@ -66,10 +61,18 @@ class FeatureBus:
         if "date" in features.columns:
             features["date"] = pd.to_datetime(features["date"]).dt.date
 
-        # 填充缺失值
-        aligned_df = features.fillna(0)
+        # 假设我们需要一个完整的日期范围来对齐
+        if "date" in features.columns:
+            date_range = pd.date_range(start=features["date"].min(), end=features["date"].max(), freq="D")
+            aligned_df = pd.DataFrame(index=date_range)
+            features.set_index(pd.to_datetime(features["date"]), inplace=True)
+            aligned_df = aligned_df.join(features.drop(columns=["date"]))
+            aligned_df.fillna(method="ffill", inplace=True)
+            aligned_df.reset_index(inplace=True)
+            aligned_df.rename(columns={"index": "date"}, inplace=True)
+            return aligned_df
 
-        return aligned_df
+        return features  # 如果没有日期列，无法对齐
 
     def aggregate_features_by_date(self, features: pd.DataFrame) -> pd.DataFrame:
         """
@@ -81,7 +84,7 @@ class FeatureBus:
         Returns:
             聚合后的特征DataFrame
         """
-        if features.empty:
+        if features.empty or "date" not in features.columns:
             return pd.DataFrame(columns=["date", "news_signal", "policy_signal", "composite_signal"])
 
         # 按日期聚合
@@ -104,13 +107,11 @@ class FeatureBus:
             return df
 
         # 只对数值列进行标准化
-        numeric_columns = df.select_dtypes(include=["number"]).columns.tolist()
-
-        if not numeric_columns:
+        numeric_columns = df.select_dtypes(include=["float64", "int64"]).columns
+        if len(numeric_columns) == 0:
             return df
 
         normalized_df = df.copy()
-
         if method == "zscore":
             # Z-score标准化
             normalized_df[numeric_columns] = (df[numeric_columns] - df[numeric_columns].mean()) / df[
@@ -127,6 +128,7 @@ class FeatureBus:
                 df[numeric_columns].quantile(0.75) - df[numeric_columns].quantile(0.25)
             )
 
+        normalized_df.fillna(0, inplace=True)  # 处理除以0产生的NaN
         return normalized_df
 
     def get_feature_stats(self, df: pd.DataFrame) -> Dict[str, Any]:
@@ -139,8 +141,7 @@ class FeatureBus:
             return {}
 
         stats = {}
-        numeric_columns = df.select_dtypes(include=["number"]).columns.tolist()
-
+        numeric_columns = df.select_dtypes(include=["float64", "int64"]).columns
         for col in numeric_columns:
             stats[col] = {
                 "mean": df[col].mean(),

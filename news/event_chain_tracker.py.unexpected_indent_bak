@@ -1,0 +1,322 @@
+"""
+事件链追踪模块
+实现政策发布→市场反应→公司响应的完整事件链识别和追踪
+"""
+
+import json
+import logging
+import re
+
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Dict, List, Optional, Set
+
+from .entity_relation_extractor import Entity, EntityRelationExtractor
+
+# 配置日志
+
+
+@dataclass
+class Event:
+    """事件类"""
+
+    parent_id: Optional[str] = None  # 父事件ID
+
+
+    @dataclass
+    class EventChain:
+        """事件链类"""
+
+        id: str
+        entities: Set[str]  # 涉及的所有实体
+
+        @property
+        def start_time(self) -> datetime:
+            return self.events[0].timestamp if self.events else self.root_event.timestamp
+
+            @property
+            def end_time(self) -> datetime:
+                return self.events[-1].timestamp if self.events else self.root_event.timestamp
+
+
+                class EventChainTracker:
+                    """事件链追踪器"""
+
+                        self.extractor = extractor
+                        self.events = {}  # event_id -> Event
+                        self.entity_events = defaultdict(list)  # entity -> List[event_id]
+
+                        # 事件类型映射
+                        self.event_patterns = {
+                            "policy_release": [
+                                r"央行.*?(降准|降息|加息)",
+                                r"财政部.*?(减税|降费)",
+                                r"证监会.*?(新规|调整)",
+                                r"国务院.*?(印发|发布).*?(政策|意见)",
+                                ],
+                            "market_reaction": [
+                                r"(银行|券商|地产|医药|新能源)板块.*?大涨",
+                                r"(沪指|深指|创业板)指数.*?上涨",
+                                r"(资金|主力).*?流入",
+                                r"(期货|期权).*?涨停",
+                                ],
+                            "company_response": [
+                                r"(公司|企业).*?回应",
+                                r"(公告|声明).*?(影响|利好|利空)",
+                                r"(预计|预期).*?受益",
+                                r"(计划|准备).*?调整",
+                                ],
+                            "sector_impact": [
+                                r"(行业|板块).*?(受益|受损)",
+                                r"(产业链|供应链).*?影响",
+                                r"(上下游|相关).*?波及",
+                                r"(整体|普遍).*?上涨",
+                                ],
+                            }
+
+                        # 时间窗口配置（分钟）
+                        self.time_windows = {
+                            "policy_to_market": 30,  # 政策到市场反应
+                            "market_to_company": 60,  # 市场到公司响应
+                            "company_to_sector": 120,  # 公司到行业影响
+                            }
+
+                        def process_news_batch(self, news_list: List[Dict]) -> List[Event]:
+                            """处理一批新闻，识别事件"""
+                            for news in news_list:
+                                    events.append(event)
+                                    self.events[event.id] = event
+
+                                    # 建立实体-事件映射
+                                    for entity in event.entities:
+
+                                        return events
+
+                                        def _identify_event(self, news: Dict) -> Optional[Event]:
+                                            """从单条新闻识别事件"""
+                                                for pattern in patterns:
+                                                    if re.search(pattern, title + content):
+                                                        break
+                                                            break
+
+                                                            if not event_type:
+                                                                return None
+
+                                                                # 抽取实体
+
+                                                                # 计算情感得分
+
+                                                                # 计算影响得分
+
+
+                                                                return event
+
+                                                                def build_event_chains(self, events: List[Event]) -> List[EventChain]:
+                                                                    """构建事件链"""
+                                                                            continue
+
+                                                                            # 查找相关事件
+
+
+                                                                            # 标记为已处理
+                                                                            for e in related_events:
+                                                                                processed.add(e.id)
+
+                                                                                return chains
+
+                                                                                def _find_related_events(self, root_event: Event, all_events: List[Event]) -> List[Event]:
+                                                                                    """查找与根事件相关的事件"""
+
+                                                                                    # 基于实体和时间窗口查找
+                                                                                    for entity in root_event.entities:
+
+                                                                                        for event_id in entity_events:
+                                                                                                # 检查时间关系
+                                                                                                    if time_diff <= max_diff and self._check_causal_relation(root_event, event):
+
+                                                                                                        # 去重并排序
+
+                                                                                                        return unique_events
+
+                                                                                                        def _check_causal_relation(self, cause_event: Event, effect_event: Event) -> bool:
+                                                                                                            """检查因果关系"""
+                                                                                                            # 1. 时间顺序检查
+                                                                                                            if effect_event.timestamp <= cause_event.timestamp:
+                                                                                                                return False
+
+                                                                                                                # 2. 实体重叠检查
+                                                                                                                    return False
+
+                                                                                                                    # 3. 情感一致性检查
+                                                                                                                    if cause_event.sentiment * effect_event.sentiment < 0:  # 情感相反
+                                                                                                                    return False
+
+                                                                                                                    # 4. 影响强度检查
+                                                                                                                    return not effect_event.impact_score < cause_event.impact_score * 0.3
+
+                                                                                                                    def _create_event_chain(self, root_event: Event, events: List[Event]) -> EventChain:
+                                                                                                                        """创建事件链"""
+
+                                                                                                                        # 确保根事件在首位
+                                                                                                                        if events[0] != root_event:
+
+
+
+                                                                                                                                self.event_chains[chain_id] = chain
+                                                                                                                                return chain
+
+                                                                                                                                def _calculate_sentiment(self, text: str) -> float:
+                                                                                                                                    """计算文本情感得分"""
+                                                                                                                                        return 0.0
+
+                                                                                                                                        return (positive_count - negative_count) / total
+
+                                                                                                                                        def _calculate_impact_score(self, event_type: str, entities: List[Entity], text: str) -> float:
+                                                                                                                                            """计算事件影响得分"""
+
+                                                                                                                                            return base_score * entity_factor * length_factor
+
+                                                                                                                                            def get_active_chains(self, time_window: timedelta = timedelta(hours=2)) -> List[EventChain]:
+                                                                                                                                                """获取活跃的事件链"""
+                                                                                                                                                for chain in self.event_chains.values():
+                                                                                                                                                    if now - chain.end_time <= time_window:
+
+                                                                                                                                                        return sorted(active_chains, key=lambda x: x.impact_strength, reverse=True)
+
+                                                                                                                                                        def get_chain_by_entity(self, entity_name: str) -> List[EventChain]:
+                                                                                                                                                            """获取涉及特定实体的事件链"""
+                                                                                                                                                            for chain in self.event_chains.values():
+                                                                                                                                                                if entity_name in chain.entities:
+                                                                                                                                                                    chains.append(chain)
+
+                                                                                                                                                                    return sorted(chains, key=lambda x: x.start_time, reverse=True)
+
+                                                                                                                                                                    def predict_next_events(self, chain: EventChain) -> List[Dict]:
+                                                                                                                                                                        """预测事件链的下一步发展"""
+                                                                                                                                                                        if not chain.events:
+                                                                                                                                                                            return []
+
+                                                                                                                                                                                predictions.append(
+                                                                                                                                                                                    {
+                                                                                                                                                                                        "type": "market_reaction",
+                                                                                                                                                                                        "entities": last_event.entities,
+                                                                                                                                                                                        "expected_time": last_event.timestamp + timedelta(minutes=15),
+                                                                                                                                                                                        "confidence": 0.7,
+                                                                                                                                                                                        }
+                                                                                                                                                                                    )
+
+                                                                                                                                                                            elif last_event.type == "market_reaction":
+                                                                                                                                                                                predictions.append(
+                                                                                                                                                                                    {
+                                                                                                                                                                                        "type": "company_response",
+                                                                                                                                                                                        "entities": last_event.entities,
+                                                                                                                                                                                        "expected_time": last_event.timestamp + timedelta(minutes=30),
+                                                                                                                                                                                        "confidence": 0.6,
+                                                                                                                                                                                        }
+                                                                                                                                                                                    )
+
+                                                                                                                                                                            elif last_event.type == "company_response":
+                                                                                                                                                                                predictions.append(
+                                                                                                                                                                                    {
+                                                                                                                                                                                        "type": "sector_impact",
+                                                                                                                                                                                        "entities": last_event.entities,
+                                                                                                                                                                                        "expected_time": last_event.timestamp + timedelta(minutes=60),
+                                                                                                                                                                                        "confidence": 0.5,
+                                                                                                                                                                                        }
+                                                                                                                                                                                    )
+
+                                                                                                                                                                                return predictions
+
+                                                                                                                                                                                def export_chains(self, filepath: str):
+                                                                                                                                                                                    """导出事件链数据"""
+                                                                                                                                                                                    for chain in self.event_chains.values():
+                                                                                                                                                                                            "root_event_id": chain.root_event.id,
+                                                                                                                                                                                            "events": [e.id for e in chain.events],
+                                                                                                                                                                                            "entities": list(chain.entities),
+                                                                                                                                                                                            "duration_seconds": chain.duration.total_seconds(),
+                                                                                                                                                                                            "impact_strength": chain.impact_strength,
+                                                                                                                                                                                            "start_time": chain.start_time.isoformat(),
+                                                                                                                                                                                            "end_time": chain.end_time.isoformat(),
+                                                                                                                                                                                            }
+
+                                                                                                                                                                                        for event in self.events.values():
+                                                                                                                                                                                                "type": event.type,
+                                                                                                                                                                                                "title": event.title,
+                                                                                                                                                                                                "content": event.content,
+                                                                                                                                                                                                "timestamp": event.timestamp.isoformat(),
+                                                                                                                                                                                                "entities": event.entities,
+                                                                                                                                                                                                "sentiment": event.sentiment,
+                                                                                                                                                                                                "impact_score": event.impact_score,
+                                                                                                                                                                                                "source": event.source,
+                                                                                                                                                                                                }
+                                                                                                                                                                                            data["events"].append(event_data)
+
+                                                                                                                                                                                            with open(filepath, "w", encoding="utf-8") as f:
+                                                                                                                                                                                                json.dump(data, f, ensure_ascii=False, indent=2)
+
+                                                                                                                                                                                                def load_chains(self, filepath: str):
+                                                                                                                                                                                                    """加载事件链数据"""
+                                                                                                                                                                                                    try:
+                                                                                                                                                                                                        with open(filepath, encoding="utf-8") as f:
+
+                                                                                                                                                                                                            # 加载事件
+                                                                                                                                                                                                            for event_data in data["events"]:
+                                                                                                                                                                                                                self.events[event.id] = event
+
+                                                                                                                                                                                                                # 建立实体-事件映射
+                                                                                                                                                                                                                for entity in event.entities:
+                                                                                                                                                                                                                    if event.id not in self.entity_events[entity]:
+                                                                                                                                                                                                                        self.entity_events[entity].append(event.id)
+
+                                                                                                                                                                                                                        # 加载事件链
+                                                                                                                                                                                                                        for chain_data in data["event_chains"]:
+                                                                                                                                                                                                                            if root_event and events:
+                                                                                                                                                                                                                                self.event_chains[chain.id] = chain
+
+                                                                                                                                                                                                                                except FileNotFoundError:
+
+
+                                                                                                                                                                                                                                    # 使用示例
+                                                                                                                                                                                                                                    if __name__ == "__main__":
+                                                                                                                                                                                                                                        # 初始化
+
+                                                                                                                                                                                                                                        # 示例新闻数据
+                                                                                                                                                                                                                                            {
+                                                                                                                                                                                                                                                "title": "央行宣布降准0.5个百分点，释放长期资金约1万亿元",
+                                                                                                                                                                                                                                                "content": "中国人民银行决定于2024年1月15日下调金融机构存款准备金率0.5个百分点，预计将释放长期资金约1万亿元。",
+                                                                                                                                                                                                                                                "publish_time": "2024-01-15T09:00:00",
+                                                                                                                                                                                                                                                "source": "央行官网",
+                                                                                                                                                                                                                                                },
+                                                                                                                                                                                                                                            {
+                                                                                                                                                                                                                                                "title": "银行板块集体大涨，工商银行涨超5%",
+                                                                                                                                                                                                                                                "content": "受降准消息刺激，银行板块今日集体大涨，工商银行、建设银行等龙头股涨幅居前。",
+                                                                                                                                                                                                                                                "publish_time": "2024-01-15T09:30:00",
+                                                                                                                                                                                                                                                "source": "新浪财经",
+                                                                                                                                                                                                                                                },
+                                                                                                                                                                                                                                            {
+                                                                                                                                                                                                                                                "title": "工商银行回应：降准将改善银行盈利能力",
+                                                                                                                                                                                                                                                "content": "工商银行表示，央行降准有助于降低银行资金成本，改善盈利能力，对银行业构成实质性利好。",
+                                                                                                                                                                                                                                                "publish_time": "2024-01-15T10:00:00",
+                                                                                                                                                                                                                                                "source": "工商银行公告",
+                                                                                                                                                                                                                                                },
+                                                                                                                                                                                                                                            ]
+
+                                                                                                                                                                                                                                        # 处理新闻
+
+                                                                                                                                                                                                                                        # 构建事件链
+
+                                                                                                                                                                                                                                        # 输出结果
+                                                                                                                                                                                                                                        print(f"识别到 {len(events)} 个事件")
+                                                                                                                                                                                                                                        print(f"构建 {len(chains)} 条事件链")
+
+                                                                                                                                                                                                                                        for chain in chains:
+                                                                                                                                                                                                                                            print(f"\n事件链 {chain.id}:")
+                                                                                                                                                                                                                                            print(f"  持续时间: {chain.duration}")
+                                                                                                                                                                                                                                            print(f"  影响强度: {chain.impact_strength}")
+                                                                                                                                                                                                                                            print(f"  涉及实体: {chain.entities}")
+
+                                                                                                                                                                                                                                            for event in chain.events:
+                                                                                                                                                                                                                                                print(f"    {event.timestamp} - {event.type}: {event.title}")
+
+                                                                                                                                                                                                                                                # 保存数据

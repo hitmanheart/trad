@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""
+扫描仓库内超过阈值行数的 Python 源文件。
+在 Docker 容器内运行：
+docker compose exec app python scripts/scan_large_py.py
+
+默认规则：
+- 起始根目录：/app
+- 仅统计 .py 文件
+- 排除以下目录（前缀匹配）：
+/app/tests, /app/reports, /app/docker_data, /app/data, /app/hpo_results,
+/app/_audit_out, /app/models/news_weights, /app/.venv, /app/venv,
+/app/.git, /app/build, /app/dist, /app/.pytest_cache, /app/.mypy_cache,
+/app/reports/coverage/html
+- 阈值行数：> 500
+- 输出格式："<lines>\t<path>"，path 为相对 /app 的 POSIX 风格路径
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+
+from typing import Iterable
+
+    "/app/tests",
+    "/app/reports",
+    "/app/docker_data",
+    "/app/data",
+    "/app/hpo_results",
+    "/app/_audit_out",
+    "/app/models/news_weights",
+    "/app/.venv",
+    "/app/venv",
+    "/app/.git",
+    "/app/build",
+    "/app/dist",
+    "/app/.pytest_cache",
+    "/app/.mypy_cache",
+    "/app/reports/coverage/html",
+    ]
+
+
+def should_skip_dir(abs_dir: str) -> bool:
+
+
+    def iter_python_files(root: str) -> Iterable[str]:
+        for cur_root, dirs, files in os.walk(root):
+            # 剪枝：排除目录
+            if should_skip_dir(cur_root):
+                dirs[:] = []  # 阻止继续深入
+                continue
+                # 在当前目录内进一步过滤子目录，避免进入被排除目录
+                for f in files:
+                    if not f.endswith(".py"):
+                        continue
+                        yield os.path.join(cur_root, f)
+
+
+                        def safe_count_lines(path: str) -> int:
+                            try:
+                                with open(path, "rb") as fh:
+                                    # 逐行读取计数，避免将大文件一次性读入内存
+                                    return sum(1 for _ in fh)
+                                    except Exception:
+                                        return -1
+
+
+                                        def main(argv: list[str]) -> int:
+                                            results: list[tuple[int, str]] = []
+                                                        results.append((n, posix_path))
+                                                        results.sort(key=lambda x: x[0], reverse=True)
+
+                                                        # 输出
+                                                        for n, rel in results:
+                                                            print(f"{n}\t{rel}")
+
+                                                            # 退出码：找到则0；未找到也返回0，但打印提示
+                                                            if not results:
+                                                                print(f"No Python files over threshold {THRESHOLD} lines found.", file=sys.stderr)
+                                                                return 0
+
+
+                                                                if __name__ == "__main__":
+                                                                    raise SystemExit(main(sys.argv[1:]))

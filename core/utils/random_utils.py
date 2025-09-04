@@ -1,26 +1,62 @@
+"""
+随机工具模块
+"""
+
+import os
 import random
+import string
+import time
 
-import numpy as np
-
-from config.env_loader import config
-
-try:
-    import torch
-except ImportError:
-    torch = None
+from typing import Optional
 
 
-def set_global_seed():
+def generate_random_string(length: int = 8) -> str:
+    """生成随机字符串"""
+    return "".join(random.choices(string.ascii_letters + string.digits, k=length))
+
+
+def generate_random_id(prefix: str = "") -> str:
+    """生成随机ID"""
+    return f"{prefix}{generate_random_string(12)}"
+
+
+def set_global_seed(seed: Optional[int] = None) -> int:
     """
-    从配置文件中读取并设置全局随机种子。
+    设置全局随机种子，确保可复现性。
+    - 不引入新依赖；对 numpy/torch 采用“可选设置”，存在才设置。
+    - 返回最终使用的种子值，便于审计与日志记录。
 
-    注意：如果未安装torch，将跳过GPU随机种子设置。
+    参数:
+    seed: 指定的随机种子；若为 None，将基于时间与进程ID生成。
+    返回:
+    实际使用的随机种子。
     """
-    seed = config.get("system", {}).get("random_seed")
-    if seed is not None:
-        random.seed(seed)
+    if seed is None:
+        seed = int(time.time() * 1000) ^ os.getpid()
+
+    seed = int(seed) % (2**32)
+
+    random.seed(seed)
+
+    try:
+        import numpy as np
+
         np.random.seed(seed)
-        if torch is not None:
-            if torch.cuda.is_available():
-                torch.cuda.manual_seed_all(seed)
-            torch.manual_seed(seed)
+    except ImportError:
+        pass
+
+    try:
+        import torch
+
+        torch.manual_seed(seed)
+        torch.cuda.manual_seed_all(seed)
+        try:
+            torch.use_deterministic_algorithms(True)
+        except AttributeError:
+            pass
+    except ImportError:
+        pass
+
+    os.environ["PYTHONHASHSEED"] = str(seed)
+
+    return seed

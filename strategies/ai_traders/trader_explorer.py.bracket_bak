@@ -1,0 +1,208 @@
+import json
+import os
+
+from datetime import datetime
+from typing import Any, ClassVar, Dict, Tuple
+
+import gym
+import numpy as np
+import pandas as pd
+
+from analysis.pnl_analysis import PnLAnalyser
+from common.utils import get_git_commit_hash, get_logger
+from gym import spaces
+from stable_baselines3 import SAC
+from stable_baselines3.common.evaluation import evaluate_policy
+
+from strategies.ai_traders.ai_base_trader import BaseEnvTrader
+
+
+
+class ExplorerTradingEnv(gym.Env):
+"""为探索性交易设计的环境，可能包含更强的随机性或独特的奖励机制。"""
+
+
+    def __init__(
+):
+super().__init__()
+
+            self.data = data
+            self.initial_balance = initial_balance
+
+            self.observation_space = spaces.Box(
+)
+
+            self.current_step = 0
+            self.balance = self.initial_balance
+            self.shares_held = 0
+            self.net_worth = self.initial_balance
+
+            def reset(self) -> np.ndarray:
+                self.current_step = 0
+                self.balance = self.initial_balance
+                self.shares_held = 0
+                self.net_worth = self.initial_balance
+return self._next_observation()
+
+                def _next_observation(self) -> np.ndarray:
+
+                    def step(self, action: int) -> Tuple[np.ndarray, float, bool, Dict]:
+                        self.current_step += 1
+
+                        # 执行交易
+
+                        # 计算奖励
+
+                        # 结束条件
+
+
+                        def _take_action(self, action: int, current_price: float):
+                            # 简单交易逻辑
+                            if action == 1 and self.balance > current_price:  # Buy
+                            self.shares_held += self.balance / current_price
+                            self.balance = 0
+                        elif action == 2 and self.shares_held > 0:  # Sell
+                        self.balance += self.shares_held * current_price
+                        self.shares_held = 0
+
+                        self.net_worth = self.balance + self.shares_held * current_price
+
+
+                        class ExplorerTrader(BaseEnvTrader):
+"""使用SAC算法进行探索性交易的交易员。"""
+
+                            def __init__(self, config: Dict[str, Any]):
+super().__init__(config)
+                                self.model = None
+
+                                def _create_environment(self) -> ExplorerTradingEnv:
+"""创建并返回探索性交易环境。"""
+return ExplorerTradingEnv(
+)
+
+                                    def train(self, total_timesteps: int = 10000, model_type: str = "SAC"):
+"""训练SAC模型。"""
+                                        self.env = self._create_environment()
+
+
+                                        self.model = SAC(
+self.env,
+)
+
+logger.info(f"开始训练 {model_type} 模型...")
+                                        self.model.learn(total_timesteps=total_timesteps)
+                                        self.is_trained = True
+logger.info("模型训练完成。")
+
+                                        def predict(self, obs: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+"""使用训练好的模型进行预测。"""
+                                            if not self.is_trained or self.model is None:
+raise RuntimeError("模型尚未训练，无法进行预测。")
+                                                return self.model.predict(obs, deterministic=True)
+
+"""生成指定时间范围内的交易信号。"""
+                                                    self.env = self._create_environment()
+
+                                                    for i in range(len(self.data) - self.env.window_size):
+                                                        action, _ = self.predict(obs)
+                                                        if done:
+break
+
+return pd.DataFrame(signals)
+
+                                                            def _actions_to_signals(self, action: np.ndarray, step: int) -> Dict:
+"""将动作转换为交易信号。"""
+return {
+"price": float(self.data["close"].iloc[step + self.env.window_size]),
+}
+
+                                                                def _get_model_path(self) -> str:
+"""获取模型文件的保存路径。"""
+return os.path.join(models_dir, f"{self.trader_id}_{self.version}.zip")
+
+                                                                    def save_model(self):
+"""保存训练好的模型及元数据。"""
+                                                                        if not self.is_trained or self.model is None:
+logger.warning("模型尚未训练，无法保存。")
+return
+
+
+"version": self.version,
+"train_end_time": datetime.now().isoformat(),
+"git_commit_hash": get_git_commit_hash(),
+"config": self.config,
+}
+                                                                            with open(model_path + ".meta", "w") as f:
+                                                                                json.dump(metadata, f, indent=4)
+
+logger.info(f"模型已保存至 {model_path}")
+
+                                                                                def load_model(self):
+"""加载预训练模型及元数据。"""
+                                                                                    if not os.path.exists(model_path):
+raise FileNotFoundError(f"模型文件未找到: {model_path}")
+
+                                                                                        with open(model_path + ".meta") as f:
+
+                                                                                            if metadata["version"] != self.version:
+logger.warning(f"加载的模型版本 ({metadata['version']}) 与交易员版本 ({self.version}) 不匹配。")
+
+                                                                                                self.model = SAC.load(model_path)
+                                                                                                self.is_trained = True
+logger.info(f"模型已从 {model_path} 加载。")
+
+"""评估模型在测试环境下的表现。"""
+                                                                                                    if not self.model:
+raise RuntimeError("模型未加载或未训练，无法进行评估。")
+
+                                                                                                        mean_reward, std_reward = evaluate_policy(self.model, test_env, n_eval_episodes=n_eval_episodes)
+                                                                                                        logger.info(f"评估结果：平均回报={mean_reward}, 标准差={std_reward}")
+return mean_reward, std_reward
+
+                                                                                                        def analyze_performance(self, signals: pd.DataFrame):
+"""对交易信号进行绩效分析。"""
+
+
+                                                                                                            if __name__ == "__main__":
+                                                                                                                # 示例：运行一个简单的训练与评估流程
+                                                                                                                def generate_dummy_data(days=500):
+
+                                                                                                                    # 1. 配置和初始化
+"trader_id": "explorer_trader_test_001",
+"version": "1.0.0",
+"data": {"default_stock": "DUMMY_EXPLORER_STOCK", "start_date": "2022-01-01", "end_date": "2023-06-30"},
+"environment": {"window_size": 30, "initial_balance": 100000},
+"model_save_dir": "models/test_traders",
+}
+
+
+                                                                                                                    # 模拟 DataLoader
+from unittest.mock import patch
+
+                                                                                                                        # 2. 数据准备
+)
+
+                                                                                                                        # 3. 模型训练
+logger.info("--- 开始模型训练 ---")
+                                                                                                                        trader.train(total_timesteps=1024)  # 使用较小的步数进行测试
+
+                                                                                                                        # 4. 生成交易信号
+logger.info("--- 开始生成交易信号 ---")
+print(signals_df.head())
+
+                                                                                                                        # 5. 模型评估
+logger.info("--- 开始模型评估 ---")
+                                                                                                                        trader.evaluate(test_env, n_eval_episodes=5)
+
+                                                                                                                        # 6. 模型保存和加载
+logger.info("--- 开始模型保存和加载 ---")
+trader.save_model()
+
+logger.info("模型加载成功，验证新交易员是否已训练。")
+assert new_trader.is_trained
+
+                                                                                                                        # 7. 性能分析
+logger.info("--- 开始性能分析 ---")
+trader.analyze_performance(signals_df)
+
+logger.info("ExplorerTrader 测试流程完成。")

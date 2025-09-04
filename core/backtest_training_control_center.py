@@ -6,21 +6,15 @@ from datetime import datetime
 from backtest.configs.backtest_config_loader import BacktestConfigLoader
 from backtest.engine.backtest_engine import BacktestEngine
 from backtest.results.result_analyzer import BacktestResultAnalyzer
-from core.evaluation.ssot_evaluator import RewardMechanism, SSOTEvaluator
 from core.logging.log_config import get_logger
 from core.signal_to_order import SignalConverter
-from core.system_status import SystemStatus
-from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+from core.system_status import SystemStatus, TaskManager
 from strategies.ai_traders.trader_stable import StableTrader
 from strategies.ai_traders.trader_trend import TrendTrader
 from strategies.double_layer_arbitration import DoubleLayerArbitrator
 from strategies.market_env_judge import MarketEnvJudge
-from strategies.planner import Planner
-from strategies.rebalance_policy import RebalancePolicy
-from strategies.risk.risk_manager import RiskManager
 from strategies.strategy_evaluator_selector import StrategySelector
 from strategies.training_manager import TrainingManager
-from tasks.task_manager import TaskManager
 
 
 class BacktestTrainingControlCenter:
@@ -32,11 +26,24 @@ class BacktestTrainingControlCenter:
     def __init__(self, backtest_engine=None, training_manager=None, config_loader=None, data_manager=None):
         self.logger = get_logger("backtest_training_control_center")
         self.config_loader = config_loader or BacktestConfigLoader()
-        self.task_manager = TaskManager()
-        self.system_status = SystemStatus()
-        self.backtest_engine = backtest_engine or BacktestEngine()
-        self.training_manager = training_manager or TrainingManager()
-        self.data_manager = data_manager
+        # 通过统一装配工厂获取共享实例，避免重复实例与状态分裂
+        try:
+            from core.system_status import assemble_runtime_services
+
+            assembled = assemble_runtime_services()
+            self.task_manager = assembled["task_manager"]
+            self.system_status = assembled["system_status"]
+            self.backtest_engine = assembled.get("backtest_engine")
+            self.training_manager = assembled.get("training_manager")
+            self.data_manager = assembled.get("data_manager")
+        except Exception:
+            # 兜底：若装配失败，回退到本地实例（保持兼容，不影响交互命令行使用）
+            self.system_status = SystemStatus()
+            self.task_manager = TaskManager(system_status=self.system_status)
+            self.backtest_engine = backtest_engine or BacktestEngine()
+            self.training_manager = training_manager or TrainingManager()
+            self.data_manager = data_manager
+
         self.running_tasks = {}
         self.lock = threading.Lock()
 
@@ -50,8 +57,7 @@ class BacktestTrainingControlCenter:
         # 显示主菜单
         while True:
             self._show_main_menu()
-            choice = input("请选择操作 (1-7): ")
-
+            choice = input("请输入您的选择: ")
             if choice == "1":
                 self._create_backtest_task()
             elif choice == "2":
@@ -90,37 +96,29 @@ class BacktestTrainingControlCenter:
         创建回测任务
         """
         print("\n===== 创建回测任务 =====")
+        config_path = (
+            input("请输入配置文件路径 (默认为 default_backtest_config.yml): ") or "configs/default_backtest_config.yml"
+        )
+        print(f"使用默认配置: {config_path}")
 
-        # 选择配置文件
-        config_path = input("请输入配置文件路径 (直接回车使用默认配置): ").strip()
-        if not config_path:
-            project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-            config_path = os.path.join(project_root, "backtest", "configs", "backtest_config_template.json")
-            print(f"使用默认配置: {config_path}")
-
-        # 验证配置文件
         if not os.path.exists(config_path):
             print(f"配置文件不存在: {config_path}")
             return
 
-        # 加载配置
         config = self.config_loader.load_config(config_path)
-        if config is None:
+        if not config:
             print("配置加载失败")
             return
 
-        # 选择策略
+        strategies = self.config_loader.get_available_strategies(config)
         print("\n可用策略:")
-        strategies = ["DoubleLayerArbitration", "ConservativeTrader", "TrendTrader", "OpportunisticTrader"]
         for i, strategy in enumerate(strategies):
             print(f"{i + 1}. {strategy}")
 
-        strategy_choice = input("请选择策略 (1-4): ").strip()
         try:
-            strategy_index = int(strategy_choice) - 1
-            if 0 <= strategy_index < len(strategies):
-                strategy_name = strategies[strategy_index]
-                print(f"选择策略: {strategy_name}")
+            choice = int(input("请选择策略: ")) - 1
+            if 0 <= choice < len(strategies):
+                strategy_name = strategies[choice]
             else:
                 print("无效的选择")
                 return
@@ -128,37 +126,23 @@ class BacktestTrainingControlCenter:
             print("请输入有效的数字")
             return
 
-        # 创建回测引擎
         self.backtest_engine = BacktestEngine(config_path)
-
-        # 加载数据
-        symbol = input("请输入标的代码 (如: 000001.SZ): ").strip()
-        if not symbol:
-            symbol = "000001.SZ"  # 默认上证指数
-            print(f"使用默认标的: {symbol}")
-
-        data = self.backtest_engine.load_data(symbol)
-        if data.empty:
+        data = self.backtest_engine.load_data()
+        if data is None:
             print("数据加载失败")
             return
 
-        # 创建策略实例 (这里需要根据实际策略类来实例化)
         strategy = self._create_strategy_instance(strategy_name)
         if strategy is None:
             print("策略创建失败")
             return
 
-        # 创建回测任务
-        task_id = f"backtest_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-        print(f"创建回测任务: {task_id}")
+        task_id = f"backtest_{datetime.now().strftime('%Y%m%d%H%M%S')}"
 
-        # 提交任务到任务管理器
         def backtest_task():
             try:
                 self.system_status.update_status(task_id, "running")
-                self.backtest_engine.run_backtest(strategy_or_config=strategy, data=data)
-                report_path = self.backtest_engine.generate_report()
-                report_dir = os.path.dirname(report_path)
+                report_dir, report_path = self.backtest_engine.run_backtest(strategy_or_config=strategy, data=data)
                 self.system_status.update_status(
                     task_id, "completed", {"report_dir": report_dir, "report_path": report_path}
                 )
@@ -176,19 +160,15 @@ class BacktestTrainingControlCenter:
         创建训练任务
         """
         print("\n===== 创建训练任务 =====")
-
-        # 选择模型类型
+        models = self.training_manager.get_available_models()
         print("可用模型类型:")
-        models = ["LSTM", "GRU", "Transformer", "XGBoost", "LightGBM"]
         for i, model in enumerate(models):
             print(f"{i + 1}. {model}")
 
-        model_choice = input("请选择模型类型 (1-5): ").strip()
         try:
-            model_index = int(model_choice) - 1
-            if 0 <= model_index < len(models):
-                model_type = models[model_index]
-                print(f"选择模型: {model_type}")
+            choice = int(input("请选择模型类型: ")) - 1
+            if 0 <= choice < len(models):
+                model_type = models[choice]
             else:
                 print("无效的选择")
                 return
@@ -196,38 +176,16 @@ class BacktestTrainingControlCenter:
             print("请输入有效的数字")
             return
 
-        # 输入训练参数
-        epochs = input("请输入训练轮数 (默认: 100): ").strip()
-        epochs = int(epochs) if epochs else 100
+        symbol = input("请输入训练标的 (默认为 all): ") or "all"
+        print(f"使用默认标的: {symbol}")
 
-        batch_size = input("请输入批次大小 (默认: 32): ").strip()
-        batch_size = int(batch_size) if batch_size else 32
+        task_id = f"training_{datetime.now().strftime('%Y%m%d%H%M%S')}"
 
-        learning_rate = input("请输入学习率 (默认: 0.001): ").strip()
-        learning_rate = float(learning_rate) if learning_rate else 0.001
-
-        # 选择训练数据
-        symbol = input("请输入标的代码 (如: 000001.SZ): ").strip()
-        if not symbol:
-            symbol = "000001.SZ"  # 默认上证指数
-            print(f"使用默认标的: {symbol}")
-
-        # 创建训练任务
-        task_id = f"training_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-        print(f"创建训练任务: {task_id}")
-
-        # 提交任务到任务管理器
         def training_task():
             try:
                 self.system_status.update_status(task_id, "running")
                 # 调用训练管理器进行训练
-                result = self.training_manager.train_model(
-                    model_type=model_type,
-                    symbol=symbol,
-                    epochs=epochs,
-                    batch_size=batch_size,
-                    learning_rate=learning_rate,
-                )
+                result = self.training_manager.train_model(model_type, symbol)
                 self.system_status.update_status(task_id, "completed", result)
                 self.logger.info(f"训练任务完成: {task_id}")
             except Exception as e:
@@ -243,76 +201,62 @@ class BacktestTrainingControlCenter:
         查看任务状态
         """
         print("\n===== 任务状态 =====")
-        tasks = self.system_status.get_tasks_by_type(["backtest", "training"])
-
+        tasks = self.system_status.get_all_tasks()
         if not tasks:
             print("当前没有任务")
             return
 
         print("| 任务ID | 类型 | 状态 | 创建时间 | 上次更新时间 |")
         print("|--------|------|------|----------|--------------|")
-
         for task_id, task_info in tasks.items():
             task_type = "回测" if task_id.startswith("backtest") else "训练"
-            status = task_info.get("status", "未知")
-            create_time = task_info.get("create_time", "未知")
-            update_time = task_info.get("update_time", "未知")
-            print(f"| {task_id} | {task_type} | {status} | {create_time} | {update_time} |")
+            print(
+                f"| {task_id} | {task_type} | {task_info.get('status', '未知')} | {task_info.get('create_time', '未知')} | {task_info.get('update_time', '未知')} |"
+            )
 
-        # 查看详细信息
-        task_id = input("请输入要查看详细信息的任务ID (直接回车返回): ").strip()
-        if task_id and task_id in tasks:
-            task_info = tasks[task_id]
-            print(f"\n任务详情: {task_id}")
-            print(f"类型: {'回测' if task_id.startswith('backtest') else '训练'}")
+        task_id_to_view = input("\n输入任务ID查看详细信息 (或按Enter跳过): ")
+        if task_id_to_view in tasks:
+            task_info = tasks[task_id_to_view]
+            print(f"\n任务详情: {task_id_to_view}")
+            print(f"类型: {'回测' if task_id_to_view.startswith('backtest') else '训练'}")
             print(f"状态: {task_info.get('status', '未知')}")
-            print(f"创建时间: {task_info.get('create_time', '未知')}")
             print(f"上次更新时间: {task_info.get('update_time', '未知')}")
-            print(f"详细信息: {task_info.get('details', '无')}")
+            if "details" in task_info:
+                print(f"详情: {task_info['details']}")
 
     def _view_backtest_results(self):
         """
         查看回测结果
         """
         print("\n===== 回测结果 =====")
-
-        # 获取所有已完成的回测任务
-        backtest_tasks = {
+        completed_tasks = {
             k: v
             for k, v in self.system_status.get_tasks_by_type(["backtest"]).items()
             if v.get("status") == "completed"
         }
 
-        if not backtest_tasks:
+        if not completed_tasks:
             print("当前没有已完成的回测任务")
             return
 
-        # 按时间排序
-        sorted_tasks = sorted(backtest_tasks.items(), key=lambda x: x[1].get("update_time", ""), reverse=True)
+        sorted_tasks = sorted(completed_tasks.items(), key=lambda item: item[1]["update_time"], reverse=True)
 
         print("| 任务ID | 完成时间 | 报告目录 |")
         print("|--------|----------|----------|")
-
         for task_id, task_info in sorted_tasks:
-            update_time = task_info.get("update_time", "未知")
-            report_dir = task_info.get("details", {}).get("report_dir", "未知")
-            print(f"| {task_id} | {update_time} | {report_dir} |")
+            print(f"| {task_id} | {task_info['update_time']} | {task_info['details'].get('report_dir', 'N/A')} |")
 
-        # 选择要查看的回测结果
-        task_id = input("请输入要查看的回测任务ID (直接回车返回): ").strip()
-        if task_id and task_id in backtest_tasks:
-            report_dir = backtest_tasks[task_id].get("details", {}).get("report_dir")
+        task_id_to_view = input("\n输入任务ID查看详细结果 (或按Enter跳过): ")
+        if task_id_to_view in completed_tasks:
+            report_dir = completed_tasks[task_id_to_view]["details"].get("report_dir")
             if report_dir and os.path.exists(report_dir):
                 print(f"打开回测报告目录: {report_dir}")
-                # 使用结果分析器加载并显示结果
                 analyzer = BacktestResultAnalyzer(report_dir)
-                if analyzer.load_results():
-                    analyzer.print_summary()
-                    # 可视化结果
-                    visualize = input("是否显示可视化图表? (y/n): ").strip().lower()
-                    if visualize == "y":
-                        # 这里可以调用可视化函数
-                        print("正在生成可视化图表...")
+                analyzer.print_summary()
+                # 可视化结果
+                # 这里可以调用可视化函数
+                print("正在生成可视化图表...")
+                analyzer.plot_results()
             else:
                 print(f"报告目录不存在: {report_dir}")
 
@@ -321,37 +265,31 @@ class BacktestTrainingControlCenter:
         查看训练结果
         """
         print("\n===== 训练结果 =====")
-
-        # 获取所有已完成的训练任务
-        training_tasks = {
+        completed_tasks = {
             k: v
             for k, v in self.system_status.get_tasks_by_type(["training"]).items()
             if v.get("status") == "completed"
         }
 
-        if not training_tasks:
+        if not completed_tasks:
             print("当前没有已完成的训练任务")
             return
 
-        # 按时间排序
-        sorted_tasks = sorted(training_tasks.items(), key=lambda x: x[1].get("update_time", ""), reverse=True)
+        sorted_tasks = sorted(completed_tasks.items(), key=lambda item: item[1]["update_time"], reverse=True)
 
         print("| 任务ID | 模型类型 | 完成时间 | 准确率 |")
         print("|--------|----------|----------|--------|")
-
         for task_id, task_info in sorted_tasks:
-            model_type = task_info.get("details", {}).get("model_type", "未知")
-            update_time = task_info.get("update_time", "未知")
-            accuracy = task_info.get("details", {}).get("accuracy", "未知")
-            print(f"| {task_id} | {model_type} | {update_time} | {accuracy} |")
+            details = task_info.get("details", {})
+            print(
+                f"| {task_id} | {details.get('model_type', '未知')} | {task_info['update_time']} | {details.get('accuracy', '未知')} |"
+            )
 
-        # 选择要查看的训练结果
-        task_id = input("请输入要查看的训练任务ID (直接回车返回): ").strip()
-        if task_id and task_id in training_tasks:
-            details = training_tasks[task_id].get("details", {})
-            print(f"\n训练详情: {task_id}")
+        task_id_to_view = input("\n输入任务ID查看详细结果 (或按Enter跳过): ")
+        if task_id_to_view in completed_tasks:
+            details = completed_tasks[task_id_to_view].get("details", {})
+            print(f"\n训练详情: {task_id_to_view}")
             print(f"模型类型: {details.get('model_type', '未知')}")
-            print(f"训练轮数: {details.get('epochs', '未知')}")
             print(f"准确率: {details.get('accuracy', '未知')}")
             print(f"损失值: {details.get('loss', '未知')}")
             print(f"模型路径: {details.get('model_path', '未知')}")
@@ -361,23 +299,19 @@ class BacktestTrainingControlCenter:
         系统监控
         """
         print("\n===== 系统监控 =====")
-
-        # 获取系统状态
         status = self.system_status.get_system_status()
+        resources = self.system_status.get_resource_usage()
+        task_stats = self.system_status.get_task_statistics()
 
         print("服务状态:")
         for service, service_status in status.get("services", {}).items():
             print(f"  - {service}: {service_status}")
 
         print("\n资源使用:")
-        resources = status.get("resources", {})
-        print(f"  - CPU使用率: {resources.get('cpu_usage', '未知')}%")
         print(f"  - 内存使用率: {resources.get('memory_usage', '未知')}%")
         print(f"  - 磁盘使用率: {resources.get('disk_usage', '未知')}%")
 
         print("\n任务统计:")
-        task_stats = status.get("task_stats", {})
-        print(f"  - 总任务数: {task_stats.get('total', 0)}")
         print(f"  - 运行中: {task_stats.get('running', 0)}")
         print(f"  - 已完成: {task_stats.get('completed', 0)}")
         print(f"  - 失败: {task_stats.get('failed', 0)}")
@@ -397,23 +331,14 @@ class BacktestTrainingControlCenter:
         try:
             if strategy_name == "DoubleLayerArbitration":
                 # 1. 创建依赖实例
-                ssot_evaluator = SSOTEvaluator(reward_mechanism=RewardMechanism())
-                market_judge = MarketEnvJudge()
-                # TODO: data_provider 依赖缺失，暂时用 None
-                strategy_selector = StrategySelector(ssot_evaluator, market_judge, None)
-                risk_manager = RiskManager()
-                rebalance_policy = RebalancePolicy()
+                market_env_judge = MarketEnvJudge()
+                strategy_selector = StrategySelector()
                 signal_converter = SignalConverter()
-                planner = Planner(
-                    rebalance_policy=rebalance_policy, risk_manager=risk_manager, signal_converter=signal_converter
-                )
-
                 # 2. 初始化仲裁器
                 return DoubleLayerArbitrator(
+                    market_env_judge=market_env_judge,
                     strategy_selector=strategy_selector,
-                    risk_manager=risk_manager,
-                    rebalance_policy=rebalance_policy,
-                    planner=planner,
+                    signal_converter=signal_converter,
                 )
             elif strategy_name == "ConservativeTrader":
                 # ConservativeTrader 是 StableTrader 的别名，使用相同的配置
@@ -423,16 +348,10 @@ class BacktestTrainingControlCenter:
                 else:
                     self.logger.error("BacktestEngine未正确配置，无法创建ConservativeTrader(StableTrader)")
                     return None
-            elif strategy_name == "TrendTrader":
-                if self.backtest_engine and self.backtest_engine.config:
-                    return TrendTrader(config=self.backtest_engine.config)
-                else:
-                    self.logger.error("BacktestEngine未正确配置，无法创建TrendTrader")
-                    return None
-            elif strategy_name == "OpportunisticTrader":
-                return OpportunisticTrader()
+            elif strategy_name == "TrendTrader" and self.backtest_engine and self.backtest_engine.config:
+                return TrendTrader(config=self.backtest_engine.config)
             else:
-                self.logger.error(f"未知策略: {strategy_name}")
+                self.logger.error(f"未知策略或BacktestEngine未正确配置: {strategy_name}")
                 return None
         except Exception as e:
             self.logger.error(f"创建策略实例失败: {e}")
@@ -441,5 +360,5 @@ class BacktestTrainingControlCenter:
 
 if __name__ == "__main__":
     # 启动回测与训练管控中心
-    control_center = BacktestTrainingControlCenter()
-    control_center.start()
+    center = BacktestTrainingControlCenter()
+    center.start()

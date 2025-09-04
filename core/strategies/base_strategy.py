@@ -33,3 +33,4 @@ class BaseStrategy(ABC):
         Returns:
             Dict[str, float]: 目标仓位字典, e.g., {'AAPL': 0.5, 'GOOG': -0.2}
         """
+        raise NotImplementedError

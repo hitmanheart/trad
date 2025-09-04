@@ -3,116 +3,108 @@
 自动更新readme2.md中的项目目录结构
 """
 
-import os
 import subprocess
+import sys
 
 from pathlib import Path
 
+# --- 配置 --- #
+ROOT_PATH = Path(__file__).parent.parent
+README_PATH = ROOT_PATH / "readme2.md"
+EXCLUDE_DIRS = {
+    "__pycache__",
+    ".git",
+    ".idea",
+    ".vscode",
+    "build",
+    "dist",
+    "*.egg-info",
+    "node_modules",
+    ".venv",
+    "venv",
+    "docs",
+    "backups",
+}
+EXCLUDE_FILES = {".DS_Store"}
+STRUCTURE_START_MARKER = "<!-- DIRECTORY_STRUCTURE_START -->"
+STRUCTURE_END_MARKER = "<!-- DIRECTORY_STRUCTURE_END -->"
 
-def get_directory_structure(root_path, exclude_dirs=None):
+
+def get_directory_structure(root_path: Path, exclude_dirs: set, exclude_files: set) -> str:
     """
-    获取目录结构
+    生成目录结构的字符串表示。
 
     Args:
-        root_path: 项目根路径
-        exclude_dirs: 要排除的目录列表
+        root_path: 要遍历的根路径。
+        exclude_dirs: 要排除的目录名称集合。
+        exclude_files: 要排除的文件名称集合。
 
     Returns:
-        目录结构的字符串表示
+        格式化后的目录树字符串。
     """
-    if exclude_dirs is None:
-        exclude_dirs = {".git", "__pycache__", ".pytest_cache", ".vscode", ".idea", "node_modules"}
+    lines = []
 
-    def _walk_directory(path, prefix="", is_last=True):
-        """递归遍历目录"""
-        entries = []
+    def _walk(path: Path, prefix: str = ""):
+        # 获取目录下所有条目，并进行排序
         try:
-            # 获取目录中的所有项目
-            items = sorted(os.listdir(path))
+            items = sorted(list(path.iterdir()), key=lambda p: (p.is_file(), p.name.lower()))
         except PermissionError:
-            return [f"{prefix}└── [权限被拒绝]"]
+            lines.append(f"{prefix}└── [权限被拒绝]")
+            return
 
-        # 过滤掉要排除的目录
-        items = [item for item in items if item not in exclude_dirs]
+        # 过滤掉需要排除的目录和文件
+        items = [item for item in items if item.name not in exclude_dirs and item.name not in exclude_files]
 
         for i, item in enumerate(items):
-            item_path = os.path.join(path, item)
-            is_last_item = i == len(items) - 1
+            is_last = i == len(items) - 1
+            connector = "└── " if is_last else "├── "
+            lines.append(f"{prefix}{connector}{item.name}")
 
-            if os.path.isdir(item_path):
-                # 目录
-                dir_prefix = "└── " if is_last_item else "├── "
-                entries.append(f"{prefix}{dir_prefix}{item}/")
+            if item.is_dir():
+                new_prefix = prefix + ("    " if is_last else "│   ")
+                _walk(item, new_prefix)
 
-                # 递归处理子目录
-                extension = "    " if is_last_item else "│   "
-                sub_entries = _walk_directory(item_path, prefix + extension, is_last_item)
-                entries.extend(sub_entries)
-            else:
-                # 文件
-                file_prefix = "└── " if is_last_item else "├── "
-                # 添加文件大小信息
-                try:
-                    size = os.path.getsize(item_path)
-                    size_str = f" ({format_file_size(size)})"
-                except (OSError, FileNotFoundError):
-                    size_str = ""
-                entries.append(f"{prefix}{file_prefix}{item}{size_str}")
-
-        return entries
-
-    def format_file_size(size):
-        """格式化文件大小"""
-        for unit in ["B", "KB", "MB", "GB"]:
-            if size < 1024.0:
-                return f"{size:.1f}{unit}" if unit != "B" else f"{int(size)}{unit}"
-            size /= 1024.0
-        return f"{size:.1f}TB"
-
-    # 开始构建目录结构
-    structure = ["/gp/trad"]
-    structure.extend(_walk_directory(root_path, "", True))
-    return "\n".join(structure)
+    lines.append(f"{root_path.name}/")
+    _walk(root_path)
+    return "\n".join(lines)
 
 
-def update_readme2_structure():
-    """更新readme2.md中的目录结构"""
-    project_root = Path(__file__).parent.parent
-    # readme2_path = project_root / "readme2.md"  # 未使用变量，注释掉
+def update_readme_structure(readme_path: Path, structure: str) -> bool:
+    """
+    更新README文件中的目录结构部分。
 
-    # 获取当前目录结构
-    dir_structure = get_directory_structure(str(project_root))
+    Args:
+        readme_path: README文件的路径。
+        structure: 新的目录结构字符串。
 
-    # 读取readme2.md内容
+    Returns:
+        如果更新成功，返回True，否则返回False。
+    """
     try:
-        with open(readme2_path, encoding="utf-8") as f:
+        with open(readme_path, "r", encoding="utf-8") as f:
             content = f.read()
     except FileNotFoundError:
-        print(f"错误: 找不到文件 {readme2_path}")
+        print(f"错误: 找不到文件 {readme_path}")
         return False
 
-    # 替换目录结构部分
-    start_marker = "## 目录结构\n```"
-    end_marker = "```"
+    start_index = content.find(STRUCTURE_START_MARKER)
+    end_index = content.find(STRUCTURE_END_MARKER)
 
-    start_idx = content.find(start_marker)
-    if start_idx == -1:
-        print("错误: 找不到目录结构开始标记")
+    if start_index == -1:
+        print(f"错误: 在文件中找不到开始标记: {STRUCTURE_START_MARKER}")
+        return False
+    if end_index == -1:
+        print(f"错误: 在文件中找不到结束标记: {STRUCTURE_END_MARKER}")
         return False
 
-    end_idx = content.find(end_marker, start_idx + len(start_marker))
-    if end_idx == -1:
-        print("错误: 找不到目录结构结束标记")
-        return False
+    new_content = (
+        content[: start_index + len(STRUCTURE_START_MARKER)] + "\n```\n" + structure + "\n```\n" + content[end_index:]
+    )
 
-    # 构建新的内容
-    new_content = content[: start_idx + len(start_marker)] + "\n" + dir_structure + content[end_idx:]
-
-    # 写入更新后的内容
     try:
-        with open(readme2_path, "w", encoding="utf-8") as f:
+        with open(readme_path, "w", encoding="utf-8") as f:
             f.write(new_content)
-        print("readme2.md中的目录结构已成功更新")
+        print(f"{readme_path.name} 中的目录结构已成功更新。")
         return True
     except Exception as e:
         print(f"错误: 更新文件失败 - {e}")
@@ -120,44 +112,50 @@ def update_readme2_structure():
 
 
 def setup_cron_job():
-    """设置定时任务（仅适用于Unix系统）"""
+    """
+    设置一个cron定时任务来每天运行此脚本（仅适用于Linux/macOS）。
+    """
+    if sys.platform == "win32":
+        print("定时任务设置仅在Linux/macOS上受支持。请在Windows上使用任务计划程序。")
+        return
+
     try:
-        # 获取当前脚本路径
-        script_path = os.path.abspath(__file__)
-        project_root = Path(script_path).parent.parent
-        project_root / "readme2.md"
+        script_path = Path(__file__).resolve()
+        cron_command = f"0 2 * * * {sys.executable} {script_path}\n"
 
-        # 创建cron命令
-        cron_command = f"0 2 * * * cd {project_root} && python {script_path}\n"
-
-        # 获取当前cron任务
-        result = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
-        current_crontab = result.stdout
-
-        # 检查是否已存在该任务
-        if script_path in current_crontab:
-            print("定时任务已存在")
+        # 检查任务是否已存在
+        result = subprocess.run(["crontab", "-l"], capture_output=True, text=True, check=True)
+        if cron_command in result.stdout:
+            print("定时任务已存在，无需重复设置。")
             return
 
         # 添加新任务
-        new_crontab = current_crontab + cron_command
-        process = subprocess.Popen(["crontab", "-"], stdin=subprocess.PIPE, text=True)
-        process.communicate(input=new_crontab)
+        new_crontab = result.stdout + cron_command
+        subprocess.run(["crontab", "-"], input=new_crontab, text=True, check=True)
+        print("定时任务已成功设置，每天凌晨2点自动更新目录结构。")
 
-        if process.returncode == 0:
-            print("定时任务已成功设置，每天凌晨2点自动更新readme2.md")
-        else:
-            print("设置定时任务失败")
+    except FileNotFoundError:
+        print("错误: 'crontab' 命令未找到。请确保您在Linux/macOS环境中，并且cron服务已安装。")
+    except subprocess.CalledProcessError as e:
+        print(f"执行crontab命令失败: {e.stderr}")
     except Exception as e:
         print(f"设置定时任务时出错: {e}")
 
 
-if __name__ == "__main__":
-    import sys
-
-    if len(sys.argv) > 1 and sys.argv[1] == "--setup-cron":
-        # 设置定时任务
+def main():
+    """
+    主函数，处理命令行参数并执行相应操作。
+    """
+    if "--setup-cron" in sys.argv:
+        print("正在设置定时任务...")
         setup_cron_job()
     else:
-        # 更新目录结构
-        update_readme2_structure()
+        print("正在生成目录结构...")
+        structure = get_directory_structure(ROOT_PATH, EXCLUDE_DIRS, EXCLUDE_FILES)
+        print("目录结构生成完毕。")
+        print("正在更新 readme2.md...")
+        update_readme_structure(README_PATH, structure)
+
+
+if __name__ == "__main__":
+    main()

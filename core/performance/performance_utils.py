@@ -2,11 +2,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+# 设置matplotlib支持中文显示的字体
 plt.rcParams["font.family"] = ["SimHei", "WenQuanYi Micro Hei", "Heiti TC"]
 plt.rcParams["axes.unicode_minus"] = False
 
 
-def calculate_returns(data, price_column="close"):
+def calculate_returns(data: pd.DataFrame, price_column: str = "close") -> pd.DataFrame:
     """计算收益率
 
     Args:
@@ -16,12 +17,11 @@ def calculate_returns(data, price_column="close"):
     Returns:
         pd.DataFrame: 包含收益率的数据
     """
-    data = pd.DataFrame(data).copy()
     data["returns"] = data[price_column].pct_change()
     return data
 
 
-def calculate_cumulative_returns(data, returns_column="returns"):
+def calculate_cumulative_returns(data: pd.DataFrame, returns_column: str = "returns") -> pd.DataFrame:
     """计算累计收益率
 
     Args:
@@ -31,12 +31,13 @@ def calculate_cumulative_returns(data, returns_column="returns"):
     Returns:
         pd.DataFrame: 包含累计收益率的数据
     """
-    data = data.copy()
     data["cumulative_returns"] = (1 + data[returns_column]).cumprod() - 1
     return data
 
 
-def plot_equity_curve(data, cumulative_returns_column="cumulative_returns", title="净值曲线"):
+def plot_equity_curve(
+    data: pd.DataFrame, cumulative_returns_column: str = "cumulative_returns", title: str = "净值曲线"
+) -> plt.Figure:
     """绘制净值曲线
 
     Args:
@@ -56,7 +57,7 @@ def plot_equity_curve(data, cumulative_returns_column="cumulative_returns", titl
     return fig
 
 
-def calculate_max_drawdown(data, cumulative_returns_column="cumulative_returns"):
+def calculate_max_drawdown(data: pd.DataFrame, cumulative_returns_column: str = "cumulative_returns") -> float:
     """计算最大回撤
 
     Args:
@@ -67,17 +68,17 @@ def calculate_max_drawdown(data, cumulative_returns_column="cumulative_returns")
         float: 最大回撤
     """
     # 计算净值
-    net_value = 1 + data[cumulative_returns_column]
+    equity_curve = 1 + data[cumulative_returns_column]
     # 计算累积最大值
-    cumulative_max = net_value.cummax()
+    cumulative_max = equity_curve.cummax()
     # 计算回撤
-    drawdown = (net_value - cumulative_max) / cumulative_max
+    drawdown = (equity_curve - cumulative_max) / cumulative_max
     # 计算最大回撤
     max_drawdown = drawdown.min()
     return max_drawdown
 
 
-def calculate_sharpe_ratio(data, returns_column="returns", risk_free_rate=0.03):
+def calculate_sharpe_ratio(data: pd.DataFrame, returns_column: str = "returns", risk_free_rate: float = 0.03) -> float:
     """计算夏普比率
 
     Args:
@@ -97,7 +98,7 @@ def calculate_sharpe_ratio(data, returns_column="returns", risk_free_rate=0.03):
     return sharpe_ratio
 
 
-def calculate_sortino_ratio(data, returns_column="returns", risk_free_rate=0.03):
+def calculate_sortino_ratio(data: pd.DataFrame, returns_column: str = "returns", risk_free_rate: float = 0.03) -> float:
     """计算索提诺比率
 
     Args:
@@ -111,7 +112,7 @@ def calculate_sortino_ratio(data, returns_column="returns", risk_free_rate=0.03)
     # 计算年化收益率
     annualized_return = data[returns_column].mean() * 252
     # 计算下行波动率
-    downside_returns = data[returns_column][data[returns_column] < 0]
+    downside_returns = data[data[returns_column] < 0][returns_column]
     downside_volatility = downside_returns.std() * np.sqrt(252)
     # 计算索提诺比率
     sortino_ratio = (annualized_return - risk_free_rate) / downside_volatility

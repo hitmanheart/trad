@@ -43,35 +43,27 @@ class ResultPersistence:
             if len(data) > 0:
                 strategy_obj = data[0]
                 fitness_values = data.fitness.values
-
                 # 将评估分数的元组转换为带键的字典
                 eval_metrics = ["sharpe", "sortino", "max_drawdown", "win_rate", "profit_factor"]
                 eval_results_dict = dict(zip(eval_metrics, fitness_values))
-
                 # 创建配对并递归地准备它以便存储
                 # 下面的元组处理器会将其转换为列表
                 strategy_eval_pair = (strategy_obj, eval_results_dict)
                 return self._prepare_data(strategy_eval_pair)
             else:
                 return None  # 处理空的Individual
-
         if dataclasses.is_dataclass(data) and not isinstance(data, type):
             return self._prepare_data(dataclasses.asdict(data))
-
         # 新增：处理 HallOfFame 对象，它像列表一样，但需要特殊处理
         if isinstance(data, tools.HallOfFame):
             # HallOfFame 包含一个 Individual 列表，我们将其作为普通列表处理
             return [self._prepare_data(item) for item in data]
-
         if hasattr(data, "to_dict"):
             return self._prepare_data(data.to_dict())
-
         if isinstance(data, dict):
             return {(k.name if hasattr(k, "name") else k): self._prepare_data(v) for k, v in data.items()}
-
         if isinstance(data, (list, tuple)):
             return [self._prepare_data(item) for item in data]
-
         if isinstance(data, (np.integer, np.int64)):
             return int(data)
         if isinstance(data, (np.floating, np.float64)):
@@ -84,10 +76,8 @@ class ResultPersistence:
             return data.to_pydatetime()
         if pd.isna(data):
             return None
-
         if isinstance(data, (str, int, float, bool, type(None))):
             return data
-
         # Fallback for any other type
         print(f"[DEBUG] _prepare_data: Fallback to str() for type {type(data)} with value: {str(data)[:200]}")
         return str(data)

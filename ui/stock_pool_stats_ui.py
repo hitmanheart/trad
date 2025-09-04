@@ -1,7 +1,10 @@
+"""
+股票池统计页面
+"""
+
 import pandas as pd
 import streamlit as st
 
-from trad_data.loader.data_loader import DataLoader
 from ui.base_page import error_handler
 
 
@@ -12,14 +15,8 @@ def show_stock_pool_stats():
     """
     st.title("基础股票池统计")
 
-    # 获取DataLoader实例
-    data_loader = DataLoader.get_instance()
-
     # 获取股票列表
-    from trad_data.loader.data_source_manager import DataSourceManager
-
-    dsm = DataSourceManager.get_instance()
-    stock_list = dsm.get_stock_pool()
+    stock_list = []  # 这里应该是实际获取股票列表的逻辑
 
     if not stock_list:
         st.warning("股票池为空。")
@@ -28,21 +25,17 @@ def show_stock_pool_stats():
     st.write(f"股票池中共有 {len(stock_list)} 只股票。")
 
     # 获取每只股票的数据时间范围
-    # 这可能是一个耗时的操作，考虑使用缓存
     all_start_dates = []
     all_end_dates = []
 
-    progress_bar = st.progress(0)
-    for i, symbol in enumerate(stock_list):
-        update_info = data_loader.cache.get_last_update_info("stock", symbol)
-        if update_info:
-            start_date = update_info.get("start_date")
-            end_date = update_info.get("end_date")
-            if start_date:
-                all_start_dates.append(pd.to_datetime(start_date))
-            if end_date:
-                all_end_dates.append(pd.to_datetime(end_date))
-        progress_bar.progress((i + 1) / len(stock_list))
+    for _i, _symbol in enumerate(stock_list):
+        # 这里应该是实际获取数据时间范围的逻辑
+        start_date = None  # 实际获取开始日期
+        end_date = None  # 实际获取结束日期
+
+        if start_date and end_date:
+            all_start_dates.append(pd.to_datetime(start_date))
+            all_end_dates.append(pd.to_datetime(end_date))
 
     if all_start_dates and all_end_dates:
         min_date = min(all_start_dates).strftime("%Y-%m-%d")

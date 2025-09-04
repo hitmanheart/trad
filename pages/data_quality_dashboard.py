@@ -8,24 +8,24 @@ st.set_page_config(page_title="数据质量报告", layout="wide")
 
 st.title("数据质量报告")
 
-# --- Helper Functions ---
-
 
 def get_latest_report(report_dir="data_cache/quality_reports"):
     """Finds the latest data quality report in the specified directory."""
     if not os.path.exists(report_dir):
         return None
+
     files = [os.path.join(report_dir, f) for f in os.listdir(report_dir) if f.endswith(".json")]
+
     if not files:
         return None
-    latest_file = max(files, key=os.path.getmtime)
-    return latest_file
+
+    return max(files, key=os.path.getctime)
 
 
 def load_report_data(report_path):
     """Loads the data from a JSON report file."""
     try:
-        with open(report_path, encoding="utf-8") as f:
+        with open(report_path, "r", encoding="utf-8") as f:
             return json.load(f)
     except (FileNotFoundError, json.JSONDecodeError) as e:
         st.error(f"加载报告失败: {e}")
@@ -53,14 +53,22 @@ def display_detail_section(title, data, columns_to_display=None):
             st.info("无相关数据。")
             return
 
-        df = pd.DataFrame(data)
+        # If data is a list of dicts, convert to DataFrame
+        if isinstance(data, list):
+            df = pd.DataFrame(data)
+        elif isinstance(data, dict):
+            df = pd.DataFrame([data])
+        else:
+            st.write(data)
+            return
+
         if columns_to_display:
             df = df[columns_to_display]
+
         st.dataframe(df)
 
 
 # --- Main Application ---
-
 report_file = get_latest_report()
 
 if not report_file:
@@ -70,22 +78,20 @@ else:
     report_data = load_report_data(report_file)
 
     if report_data:
-        summary = report_data.get("summary", {})
+        summary = report_data.get("summary")
         display_summary(summary)
 
         st.divider()
 
         # Display detailed sections
-        display_detail_section("初始状态", [report_data.get("initial_state", {})])
-        display_detail_section("最终状态", [report_data.get("final_state", {})])
+        display_detail_section("初始状态", report_data.get("initial_state", {}))
+        display_detail_section("最终状态", report_data.get("final_state", {}))
         display_detail_section("重复值检测", report_data.get("duplicates_detected", []))
         display_detail_section(
             "缺失值处理",
             report_data.get("missing_values_handled", []),
-            columns_to_display=["field", "missing_count", "strategy", "fill_value"],
         )
         display_detail_section(
             "异常值处理",
             report_data.get("outliers_detected", []),
-            columns_to_display=["field", "outlier_count", "method", "details"],
         )

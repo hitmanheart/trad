@@ -1,5 +1,5 @@
-import numpy as np
-import pandas as pd
+from datetime import datetime
+from typing import Any, Dict
 
 from .base_strategy import BaseStrategy
 
@@ -7,40 +7,72 @@ from .base_strategy import BaseStrategy
 class SimpleMAStrategy(BaseStrategy):
     """
     一个简单的移动平均线交叉策略。
-    当短期均线上穿长期均线时，产生买入信号 (1)。
-    当短期均线下穿长期均线时，产生卖出信号 (-1)。
+    当短期均线上穿长期均线时，产生买入信号 (1.0)。
+    当短期均线下穿长期均线时，产生卖出信号 (-1.0)。
+    其他情况无信号 (0.0)。
     """
 
-    def generate_signals(self, data: pd.DataFrame) -> pd.DataFrame:
+    def __init__(self, config: dict):
         """
-        根据收盘价计算移动平均线并生成信号。
+        初始化策略，并从配置中读取均线周期。
+        """
+        super().__init__(config)
+        self.short_window = self.params.get("short_window", 20)
+        self.long_window = self.params.get("long_window", 50)
+        if self.short_window >= self.long_window:
+            raise ValueError("短期均线周期必须小于长期均线周期")
+
+    def generate_signals(
+        self, timestamp: datetime, market_snapshot: Dict[str, Any], market_data: Any
+    ) -> Dict[str, float]:
+        """
+        根据市场数据为每个代码生成交易信号。
 
         Args:
-            data (pd.DataFrame): 市场数据，必须包含 'close' 列。
+            timestamp (datetime): 当前时间戳。
+            market_snapshot (Dict[str, Any]): 当前市场快照。
+            market_data (Any): 历史市场数据提供者。
 
         Returns:
-            pd.DataFrame: 包含 'signal' 列的 DataFrame。
+            Dict[str, float]: 目标仓位字典, e.g., {'AAPL': 1.0, 'GOOG': -1.0}
         """
-        if "close" not in data.columns:
-            raise ValueError("数据中必须包含 'close' 列")
+        signals = {}
+        for symbol in self.symbols:
+            # 获取计算所需的最少历史数据
+            required_days = self.long_window + 1
+            hist_data = market_data.get_history_for_symbol(symbol, timestamp, required_days)
 
-        short_window = self.params.get("short_window", 5)
-        long_window = self.params.get("long_window", 20)
+            if hist_data is None or len(hist_data) < self.long_window:
+                signals[symbol] = 0.0
+                continue
 
-        signals = pd.DataFrame(index=data.index)
-        signals["signal"] = 0.0
+            if "close" not in hist_data.columns:
+                # 如果没有 'close' 列，则跳过这个 symbol
+                signals[symbol] = 0.0
+                continue
 
-        # 计算移动平均线
-        signals["short_mavg"] = data["close"].rolling(window=short_window, min_periods=1, center=False).mean()
-        signals["long_mavg"] = data["close"].rolling(window=long_window, min_periods=1, center=False).mean()
+            # 计算移动平均线
+            short_mavg = hist_data["close"].rolling(window=self.short_window).mean()
+            long_mavg = hist_data["close"].rolling(window=self.long_window).mean()
 
-        # 创建信号
-        signals["signal"][short_window:] = np.where(
-            signals["short_mavg"][short_window:] > signals["long_mavg"][short_window:], 1.0, 0.0
-        )
-        signals["positions"] = signals["signal"].diff()
+            # 确保有足够的数据来判断交叉
+            if len(long_mavg.dropna()) < 2:
+                signals[symbol] = 0.0
+                continue
 
-        # 将信号简化为买入(1)和卖出(-1)
-        signals["signal"] = signals["positions"].apply(lambda x: 1 if x > 0 else (-1 if x < 0 else 0))
+            # 获取最新的两个时间点的值
+            prev_short = short_mavg.iloc[-2]
+            curr_short = short_mavg.iloc[-1]
+            prev_long = long_mavg.iloc[-2]
+            curr_long = long_mavg.iloc[-1]
 
-        return signals[["signal"]]
+            # 判断金叉 (上穿)
+            if curr_short > curr_long and prev_short <= prev_long:
+                signals[symbol] = 1.0
+            # 判断死叉 (下穿)
+            elif curr_short < curr_long and prev_short >= prev_long:
+                signals[symbol] = -1.0
+            else:
+                signals[symbol] = 0.0  # 无信号，保持现有仓位
+
+        return signals

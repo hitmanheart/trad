@@ -1,70 +1,64 @@
+"""审计日志模块"""
+
 import json
 import os
-import uuid
 
 from datetime import datetime
-from pathlib import Path
-from typing import Optional
-
-from loguru import logger
+from typing import Any, Dict, Optional
 
 
 def generate_trace_id() -> str:
-    """生成一个唯一的跟踪ID。"""
-    return str(uuid.uuid4())
+    """生成唯一的跟踪ID"""
+    return f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
 
 
 class AuditLogger:
-    """
-    提供一个用于记录和管理审计日志的中央服务。
-    """
+    """审计日志记录器"""
 
-    def __init__(self, log_dir: Optional[Path | str] = None):
-        if log_dir is None:
-            # 使用相对路径而不是绝对路径
-            log_dir = os.path.join(os.getcwd(), "logs", "audit")
-        self.log_dir = Path(log_dir)
-        self.log_dir.mkdir(parents=True, exist_ok=True)
-        self.log_file = self.log_dir / f"audit_{datetime.now().strftime('%Y%m%d')}.jsonl"
-        logger.info(f"审计日志服务初始化完成，日志将写入: {self.log_file}")
+    def __init__(self, log_dir: str = "logs"):
+        """初始化审计日志记录器"""
+        self.log_dir = log_dir
+        os.makedirs(log_dir, exist_ok=True)
 
-    def _generate_trace_id(self) -> str:
-        """生成一个唯一的跟踪ID。"""
-        return generate_trace_id()
-
-    def log(self, stage: str, event: str, data: dict, trace_id: str | None = None) -> str:
+    def log(
+        self,
+        stage: str,
+        event: Optional[str] = None,
+        data: Optional[Dict[str, Any]] = None,
+        trace_id: Optional[str] = None,
+    ) -> str:
         """
-        记录一条审计日志。
-
-        Args:
-            stage (str): 交易流程的阶段 (例如: rebalance_signals, gate_decision)。
-            event (str): 事件的具体名称 (例如: before_rebalance, after_rebalance)。
-            data (dict): 与事件相关的上下文数据。
-            trace_id (str | None, optional): 用于关联一系列事件的跟踪ID。如果未提供，将生成一个新的ID。
-
-        Returns:
-            str: 本次日志使用的跟踪ID。
+        记录审计日志
+        - 兼容旧签名：log(stage, data)
+        - 新签名：log(stage=..., event=..., data=..., trace_id=...)
+        返回：trace_id，便于调用方串联上下文
         """
+        # 兼容旧签名（第二个位置参数是 data 字典）
+        if data is None and isinstance(event, dict):
+            data, event = event, None
+
         if trace_id is None:
-            trace_id = self._generate_trace_id()
+            trace_id = generate_trace_id()
 
-        log_entry = {
+        data = data or {}
+
+        log_entry: Dict[str, Any] = {
+            "timestamp": datetime.now().isoformat(),
             "trace_id": trace_id,
-            "timestamp": datetime.utcnow().isoformat(),
             "stage": stage,
-            "event": event,
             "data": data,
         }
+        if event is not None:
+            log_entry["event"] = event
 
+        log_file = os.path.join(self.log_dir, f"audit_{datetime.now().strftime('%Y%m%d')}.jsonl")
         try:
-            with open(self.log_file, "a", encoding="utf-8") as f:
+            with open(log_file, "a", encoding="utf-8") as f:
                 f.write(json.dumps(log_entry, ensure_ascii=False) + "\n")
         except Exception as e:
-            logger.error(f"写入审计日志失败: {e}")
-            logger.error(f"失败的日志条目: {log_entry}")
-
+            print(f"写入审计日志失败: {e}")
         return trace_id
 
 
-# 创建一个单例实例，方便在整个应用中调用
+# 创建全局审计日志实例
 audit_logger = AuditLogger()

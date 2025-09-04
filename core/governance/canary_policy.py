@@ -17,9 +17,8 @@ class BaseCanaryPolicy:
 
         Args:
             champion_performance (pd.DataFrame): 冠军策略的历史表现数据。
-                                                  需要包含 'returns' 列。
             challenger_performance (pd.DataFrame): 挑战者策略的历史表现数据。
-                                                   需要包含 'returns' 列。
+            需要包含 'returns' 列。
 
         Returns:
             Dict[str, Any]: 包含评估结果的字典。
@@ -47,7 +46,6 @@ class SharpeRatioPolicy(BaseCanaryPolicy):
     def evaluate(self, champion_performance: pd.DataFrame, challenger_performance: pd.DataFrame) -> Dict[str, Any]:
         champion_sharpe = self._calculate_sharpe(champion_performance)
         challenger_sharpe = self._calculate_sharpe(challenger_performance)
-
         return {
             "champion_sharpe": champion_sharpe,
             "challenger_sharpe": challenger_sharpe,
@@ -57,8 +55,7 @@ class SharpeRatioPolicy(BaseCanaryPolicy):
     def decide(self, evaluation_result: Dict[str, Any]) -> str:
         sharpe_diff = evaluation_result.get("sharpe_diff", 0)
         promotion_threshold = self.config.get("promotion_threshold", 0.1)
-        rollback_threshold = self.config.get("rollback_threshold", -0.1)
-
+        rollback_threshold = self.config.get("rollback_threshold", -0.05)
         if sharpe_diff > promotion_threshold:
             return "PROMOTE"
         elif sharpe_diff < rollback_threshold:
@@ -70,11 +67,11 @@ class SharpeRatioPolicy(BaseCanaryPolicy):
         """计算年化夏普比率"""
         if performance.empty or "returns" not in performance.columns:
             return 0.0
-
-        returns = performance["returns"]
-        # 假设无风险利率为0，交易日为252天
-        sharpe_ratio = returns.mean() / returns.std() * (252**0.5)
-        return sharpe_ratio if pd.notna(sharpe_ratio) else 0.0
+        # Assuming daily returns, 252 trading days
+        daily_returns = performance["returns"]
+        if daily_returns.std() == 0:
+            return 0.0
+        return (daily_returns.mean() / daily_returns.std()) * (252**0.5)
 
 
 class MultiCriteriaPolicy(BaseCanaryPolicy):
@@ -96,25 +93,26 @@ class MultiCriteriaPolicy(BaseCanaryPolicy):
         return comparison
 
     def decide(self, evaluation_result: Dict[str, Any]) -> str:
+        rules = self.config.get("rules", [])
+        promotion_threshold = self.config.get("promotion_score_threshold", 1)
+        rollback_threshold = self.config.get("rollback_score_threshold", 1)
+
         promotion_score = 0
         rollback_score = 0
 
-        rules = self.config.get("rules", [])
         for rule in rules:
-            kpi = rule["kpi"]
-            diff_key = f"diff_{kpi}"
-            diff_value = evaluation_result.get(diff_key, 0)
+            kpi = rule.get("kpi")
+            diff_value = evaluation_result.get(f"diff_{kpi}")
+            if diff_value is None:
+                continue
 
-            # 提升规则检查
+            # 晋升规则检查
             if "promote_if_greater_than" in rule and diff_value > rule["promote_if_greater_than"]:
                 promotion_score += rule.get("weight", 1)
 
             # 回滚规则检查
             if "rollback_if_less_than" in rule and diff_value < rule["rollback_if_less_than"]:
                 rollback_score += rule.get("weight", 1)
-
-        promotion_threshold = self.config.get("promotion_score_threshold", 1)
-        rollback_threshold = self.config.get("rollback_score_threshold", 1)
 
         if promotion_score >= promotion_threshold:
             return "PROMOTE"
@@ -128,19 +126,16 @@ class MultiCriteriaPolicy(BaseCanaryPolicy):
             return {"sharpe": 0.0, "sortino": 0.0, "max_drawdown": 0.0}
 
         returns = performance["returns"]
-
-        # 夏普比率
-        sharpe = returns.mean() / returns.std() * (252**0.5)
-
-        # 索提诺比率
+        # Sharpe Ratio
+        sharpe = (returns.mean() / returns.std()) * (252**0.5) if returns.std() != 0 else 0.0
+        # Sortino Ratio
         negative_returns = returns[returns < 0]
         downside_std = negative_returns.std()
-        sortino = returns.mean() / downside_std * (252**0.5) if downside_std > 0 else 0.0
-
-        # 最大回撤
-        cumulative_returns = (1 + returns).cumprod()
-        peak = cumulative_returns.expanding(min_periods=1).max()
-        drawdown = (cumulative_returns - peak) / peak
+        sortino = (returns.mean() / downside_std) * (252**0.5) if downside_std != 0 else 0.0
+        # Max Drawdown
+        cumulative = (1 + returns).cumprod()
+        peak = cumulative.expanding(min_periods=1).max()
+        drawdown = (cumulative - peak) / peak
         max_drawdown = drawdown.min()
 
         return {
@@ -177,31 +172,24 @@ class ContextualCanaryPolicy(BaseCanaryPolicy):
             return {"error": "Market environment data not provided for ContextualCanaryPolicy"}
 
         # 合并表现数据和环境数据
-        champion_perf_env = pd.merge(champion_performance, market_env, left_index=True, right_index=True, how="inner")
-        challenger_perf_env = pd.merge(
-            challenger_performance, market_env, left_index=True, right_index=True, how="inner"
-        )
+        champ_perf_env = pd.merge(champion_performance, market_env, left_index=True, right_index=True, how="inner")
+        chall_perf_env = pd.merge(challenger_performance, market_env, left_index=True, right_index=True, how="inner")
 
-        contextual_results = {}
-        unique_environments = market_env["environment"].unique()
-
-        for env in unique_environments:
-            champ_env_perf = champion_perf_env[champion_perf_env["environment"] == env]
-            chall_env_perf = challenger_perf_env[challenger_perf_env["environment"] == env]
-
-            if not champ_env_perf.empty and not chall_env_perf.empty:
-                contextual_results[env] = {
-                    "champion_sharpe": self._calculate_sharpe(champ_env_perf),
-                    "challenger_sharpe": self._calculate_sharpe(chall_env_perf),
-                }
+        results_by_env = {}
+        for env in chall_perf_env["environment"].unique():
+            champ_env_perf = champ_perf_env[champ_perf_env["environment"] == env]
+            chall_env_perf = chall_perf_env[chall_perf_env["environment"] == env]
+            results_by_env[env] = {
+                "challenger_sharpe": self._calculate_sharpe(chall_env_perf),
+                "champion_sharpe": self._calculate_sharpe(champ_env_perf),
+            }
 
         # 计算总体表现作为参考
-        overall_results = {
+        results_by_env["overall"] = {
             "overall_champion_sharpe": self._calculate_sharpe(champion_performance),
             "overall_challenger_sharpe": self._calculate_sharpe(challenger_performance),
         }
-
-        return {"contextual": contextual_results, "overall": overall_results}
+        return results_by_env
 
     def decide(self, evaluation_result: Dict[str, Any], current_context: Optional[str] = None) -> str:
         """
@@ -217,24 +205,19 @@ class ContextualCanaryPolicy(BaseCanaryPolicy):
         if "error" in evaluation_result:
             return "MAINTAIN"  # or log an error
 
-        contextual_rules = self.config.get("contextual_rules", {})
-        default_rules = self.config.get("default_rules", {"promotion_threshold": 0.1, "rollback_threshold": -0.1})
+        promotion_threshold = self.config.get("promotion_threshold", 0.1)
+        rollback_threshold = self.config.get("rollback_threshold", -0.05)
 
         # 优先使用当前环境的特定规则
-        rules = contextual_rules.get(current_context, default_rules)
-        promotion_threshold = rules.get("promotion_threshold")
-        rollback_threshold = rules.get("rollback_threshold")
-
-        # 从评估结果中获取对应环境的表现
-        context_perf = evaluation_result.get("contextual", {}).get(current_context)
-        if not context_perf:
-            # 如果没有当前环境的数据，则退回至总体表现
-            sharpe_diff = (
-                evaluation_result["overall"]["overall_challenger_sharpe"]
-                - evaluation_result["overall"]["overall_champion_sharpe"]
-            )
+        if current_context and current_context in evaluation_result:
+            context_res = evaluation_result[current_context]
+            sharpe_diff = context_res["challenger_sharpe"] - context_res["champion_sharpe"]
         else:
-            sharpe_diff = context_perf["challenger_sharpe"] - context_perf["champion_sharpe"]
+            # 如果没有当前环境的数据，则退回至总体表现
+            overall_res = evaluation_result.get("overall", {})
+            sharpe_diff = overall_res.get("overall_challenger_sharpe", 0) - overall_res.get(
+                "overall_champion_sharpe", 0
+            )
 
         if sharpe_diff > promotion_threshold:
             return "PROMOTE"
@@ -246,9 +229,7 @@ class ContextualCanaryPolicy(BaseCanaryPolicy):
     def _calculate_sharpe(self, performance: pd.DataFrame) -> float:
         if performance.empty or "returns" not in performance.columns or performance["returns"].std() == 0:
             return 0.0
-        returns = performance["returns"]
-        sharpe_ratio = returns.mean() / returns.std() * (252**0.5)
-        return sharpe_ratio if pd.notna(sharpe_ratio) else 0.0
+        return (performance["returns"].mean() / performance["returns"].std()) * (252**0.5)
 
 
 class BayesianABPolicy(BaseCanaryPolicy):
@@ -268,28 +249,31 @@ class BayesianABPolicy(BaseCanaryPolicy):
         Returns:
             Dict[str, Any]: 包含贝叶斯分析结果的字典。
         """
-        from scipy.stats import t, ttest_ind
+        from scipy.stats import t
 
         champ_returns = champion_performance["returns"]
         chall_returns = challenger_performance["returns"]
 
         if champ_returns.empty or chall_returns.empty:
-            return {"prob_challenger_is_better": 0.5, "expected_lift": 0}
+            return {"prob_challenger_is_better": 0.5, "expected_lift": 0.0}
 
         # 使用 t 分布作为先验，因为它对小样本更鲁棒
-        df = len(champ_returns) + len(chall_returns) - 2
-        t_stat, p_value = ttest_ind(chall_returns, champ_returns, equal_var=False)
+        mean_c, var_c, n_c = champ_returns.mean(), champ_returns.var(), len(champ_returns)
+        mean_ch, var_ch, n_ch = chall_returns.mean(), chall_returns.var(), len(chall_returns)
 
         # 估算挑战者优于冠军的概率
         # 这是一个简化的估计，实际应用中可能需要更复杂的MCMC模拟
-        prob_better = 1 - t.cdf(
-            0,
-            df,
-            loc=chall_returns.mean() - champ_returns.mean(),
-            scale=(chall_returns.var() / len(chall_returns) + champ_returns.var() / len(champ_returns)) ** 0.5,
-        )
+        df = n_c + n_ch - 2
+        pooled_var = ((n_c - 1) * var_c + (n_ch - 1) * var_ch) / df
+        se_diff = (pooled_var * (1 / n_c + 1 / n_ch)) ** 0.5
 
-        expected_lift = chall_returns.mean() - champ_returns.mean()
+        if se_diff == 0:
+            prob_better = 0.5 if mean_ch > mean_c else 0.0
+        else:
+            t_stat = (mean_ch - mean_c) / se_diff
+            prob_better = 1 - t.cdf(0, df, loc=t_stat, scale=1)
+
+        expected_lift = (mean_ch - mean_c) / abs(mean_c) if mean_c != 0 else 0.0
 
         return {"prob_challenger_is_better": prob_better, "expected_lift": expected_lift}
 
@@ -304,8 +288,8 @@ class BayesianABPolicy(BaseCanaryPolicy):
             str: 决策结果 ('PROMOTE', 'ROLLBACK', 'MAINTAIN')。
         """
         prob_better = evaluation_result.get("prob_challenger_is_better", 0.5)
-        promotion_threshold = self.config.get("promotion_threshold", 0.95)  # 95%的概率挑战者更好
-        rollback_threshold = self.config.get("rollback_threshold", 0.05)  # 95%的概率冠军更好
+        promotion_threshold = self.config.get("promotion_threshold", 0.95)  # 95%的概率优于冠军
+        rollback_threshold = self.config.get("rollback_threshold", 0.5)  # 低于50%的概率，说明可能更差
 
         if prob_better > promotion_threshold:
             return "PROMOTE"

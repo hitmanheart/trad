@@ -1,56 +1,32 @@
-import numpy as np
+"""
+波动率指标模块
+"""
+
 import pandas as pd
 
-from .base import BaseIndicator
+
+def calculate_atr(data: pd.DataFrame, period: int = 14) -> pd.Series:
+    """计算平均真实波幅(ATR)"""
+    high = data["high"]
+    low = data["low"]
+    close = data["close"]
+
+    tr1 = high - low
+    tr2 = abs(high - close.shift())
+    tr3 = abs(low - close.shift())
+
+    tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
+    atr = tr.rolling(window=period).mean()
+
+    return atr
 
 
-class Volatility(BaseIndicator):
-    def __init__(self, window: int = 20, **kwargs):
-        super().__init__(**kwargs)
-        self.window = window
+def calculate_bollinger_bands(data: pd.DataFrame, period: int = 20, std_dev: float = 2) -> pd.DataFrame:
+    """计算布林带"""
+    sma = data["close"].rolling(window=period).mean()
+    std = data["close"].rolling(window=period).std()
 
-    def calculate(self, data: pd.DataFrame) -> pd.DataFrame:
-        """
-        Calculates the Volatility.
+    upper_band = sma + (std * std_dev)
+    lower_band = sma - (std * std_dev)
 
-        Args:
-            data (pd.DataFrame): DataFrame with price data.
-
-        Returns:
-            pd.DataFrame: DataFrame with Volatility column added.
-        """
-        if "close" not in data.columns:
-            raise ValueError("Data must contain 'close' column.")
-
-        data[f"volatility_{self.window}"] = (
-            data["close"].rolling(window=self.window).std() / data["close"].rolling(window=self.window).mean()
-        )
-
-        return data
-
-
-class ParkinsonVolatility(BaseIndicator):
-    def __init__(self, window: int = 20, **kwargs):
-        super().__init__(**kwargs)
-        self.window = window
-
-    def calculate(self, data: pd.DataFrame) -> pd.DataFrame:
-        """
-        Calculates the Parkinson Volatility.
-
-        Args:
-            data (pd.DataFrame): DataFrame with price data.
-
-        Returns:
-            pd.DataFrame: DataFrame with Parkinson Volatility column added.
-        """
-        if "high" not in data.columns or "low" not in data.columns:
-            raise ValueError("Data must contain 'high' and 'low' columns.")
-
-        log_ho_lo = np.log(data["high"] / data["low"])
-
-        data[f"parkinson_volatility_{self.window}"] = np.sqrt(
-            (1 / (4 * np.log(2))) * (log_ho_lo**2).rolling(window=self.window).mean()
-        )
-
-        return data
+    return pd.DataFrame({"upper": upper_band, "middle": sma, "lower": lower_band})

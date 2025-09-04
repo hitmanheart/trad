@@ -1,11 +1,9 @@
+import logging
+
 from typing import Any, Dict, List, Optional
 
-from core.logging.log_config import get_logger
-
 from .data.structures import OrderRequest, OrderSide, Signal
-from .execution.i_portfolio import IPortfolio  # 修正导入，使用 IPortfolio 接口
-
-logger = get_logger(__name__)
+from .execution.i_portfolio import IPortfolio
 
 
 class SignalConverter:
@@ -18,7 +16,6 @@ class SignalConverter:
     def __init__(self, price_field: str = "last_price", min_trade_value: float = 200.0):
         """
         初始化信号转换器。
-
         Args:
             price_field (str): 用于计算交易价值的市场价格字段，默认为 'last_price'。
             min_trade_value (float): 生成订单的最小交易价值。
@@ -29,138 +26,168 @@ class SignalConverter:
     def convert(
         self,
         signals: List[Signal],
-        portfolio: IPortfolio,  # 修正类型提示
+        portfolio: IPortfolio,
         latest_market_data: Dict[str, Dict[str, Any]],
     ) -> List[OrderRequest]:
         """
         将信号列表转换为订单请求列表。
-
         Args:
             signals (List[Signal]): 策略生成的信号列表。
             portfolio (IPortfolio): 当前的投资组合。
             latest_market_data (Dict[str, Dict[str, Any]]): 最新的市场数据快照。
-
         Returns:
             List[OrderRequest]: 交易订单请求列表。
         """
-        order_requests = []
+        order_requests: List[OrderRequest] = []
+        decision_value = self._get_decision_value(portfolio, latest_market_data)
 
-        def sort_key(signal: Signal):
-            """排序函数，优先处理卖单。"""
+        def is_sell_signal(signal: Signal) -> bool:
+            """判断信号是否为卖单（目标数量 < 当前数量）。"""
             latest_price = self._get_latest_price(signal.symbol, latest_market_data)
             if not latest_price or latest_price <= 0:
-                return False  # 无法确定价格，视为非卖单
-
-            decision_value = portfolio.get_decision_value()
-            target_value = decision_value * signal.target_position
+                return False
+            target_value = decision_value * float(signal.target_position)
             target_quantity = int(target_value / latest_price)
-            current_quantity = portfolio.get_position(signal.symbol)
-
-            # 目标数量小于当前数量，表示是卖单，应优先处理
+            current_quantity = self._get_current_position(portfolio, signal.symbol)
             return target_quantity < current_quantity
 
-        # 卖单优先，reverse=True 使 True (卖单) 排在前面
-        sorted_signals = sorted(signals, key=sort_key, reverse=True)
+        # 卖单优先
+        sorted_signals = sorted(signals, key=is_sell_signal, reverse=True)
 
         for signal in sorted_signals:
-            order_request = self._create_order_request_for_signal(signal, portfolio, latest_market_data)
-
+            order_request = self._create_order_request_for_signal(signal, portfolio, latest_market_data, decision_value)
             if order_request:
-                latest_price = self._get_latest_price(order_request.asset_id, latest_market_data)
-                if latest_price is not None and (order_request.quantity * latest_price) >= self.min_trade_value:
+                latest_price = self._get_latest_price(signal.symbol, latest_market_data)
+                if latest_price and (order_request.quantity * latest_price) >= self.min_trade_value:
                     order_requests.append(order_request)
-                else:
-                    logger.info(f"Skipping trade for {signal.symbol} due to small trade value or missing price.")
-
         return order_requests
+
+    # -------------------- 回退适配方法 --------------------
+
+    def _get_current_position(self, portfolio: Any, symbol: str) -> int:
+        """
+        获取当前持仓数量，适配多种组合接口：
+        - get_total_position(symbol)
+        - get_position(symbol)
+        - positions 字典（{symbol: [lots]}）
+        """
+        # 优先接口方法
+        if hasattr(portfolio, "get_total_position"):
+            try:
+                return int(portfolio.get_total_position(symbol) or 0)
+            except Exception as e:
+                logging.debug(f"Probing portfolio.get_total_position for {symbol} failed: {e}")
+        if hasattr(portfolio, "get_position"):
+            try:
+                return int(portfolio.get_position(symbol) or 0)
+            except Exception as e:
+                logging.debug(f"Probing portfolio.get_position for {symbol} failed: {e}")
+        # 兜底从 positions 聚合
+        lots = None
+        try:
+            lots = getattr(portfolio, "positions", {}).get(symbol, [])
+        except Exception as e:
+            logging.warning(f"Could not get lots for {symbol} from portfolio.positions: {e}")
+            lots = []
+        try:
+            return int(sum(getattr(lot, "quantity", 0) for lot in lots))
+        except Exception as e:
+            logging.error(f"Could not sum quantity from lots for {symbol}: {e}")
+            return 0
+        return 0
+
+    def _get_available_cash(self, portfolio: Any) -> float:
+        """获取可用现金，优先 get_available_cash，其次 get_cash，兜底 0。"""
+        if hasattr(portfolio, "get_available_cash"):
+            try:
+                return float(portfolio.get_available_cash() or 0.0)
+            except Exception as e:
+                logging.debug(f"Probing portfolio.get_available_cash failed: {e}")
+        if hasattr(portfolio, "get_cash"):
+            try:
+                return float(portfolio.get_cash() or 0.0)
+            except Exception as e:
+                logging.debug(f"Probing portfolio.get_cash failed: {e}")
+        # 兜底属性 cash
+        try:
+            return float(getattr(portfolio, "cash", 0.0))
+        except Exception as e:
+            logging.warning(f"Could not get cash from portfolio.cash attribute: {e}")
+            return 0.0
+
+    def _get_decision_value(self, portfolio: Any, latest_market_data: Dict[str, Dict[str, Any]]) -> float:
+        """
+        获取用于按权重分配的决策价值：
+        - 优先 portfolio.get_decision_value()
+        - 否则估算：现金 + Σ(各标的总持仓 * 最新价)
+        """
+        if hasattr(portfolio, "get_decision_value"):
+            try:
+                v = float(portfolio.get_decision_value())
+                if v > 0:
+                    return v
+            except Exception as e:
+                logging.debug(f"Probing portfolio.get_decision_value failed: {e}")
+
+        cash = self._get_available_cash(portfolio)
+        holdings_value = 0.0
+        for symbol, _md in (latest_market_data or {}).items():
+            qty = self._get_current_position(portfolio, symbol)
+            if qty <= 0:
+                continue
+            price = self._get_latest_price(symbol, latest_market_data) or 0.0
+            if price > 0:
+                holdings_value += qty * price
+        return cash + holdings_value
+
+    # -------------------- 内部核心计算 --------------------
 
     def _create_order_request_for_signal(
         self,
         signal: Signal,
-        portfolio: IPortfolio,  # 修正类型提示
+        portfolio: IPortfolio,
         latest_market_data: Dict[str, Dict[str, Any]],
+        decision_value: float,
     ) -> Optional[OrderRequest]:
         """
         为单个信号创建订单请求。
         如果不需要交易，则返回 None。
         """
-        logger.info(f"--- Creating order request for signal: {signal} ---")
-        current_quantity = portfolio.get_position(signal.symbol)
-
+        current_quantity = self._get_current_position(portfolio, signal.symbol)
         latest_price = self._get_latest_price(signal.symbol, latest_market_data)
 
         if not latest_price or latest_price <= 0:
-            logger.warning(
-                f"[{signal.symbol}] Invalid or missing market data for {signal.symbol}, cannot create order."
-            )
             return None
 
-        decision_value = portfolio.get_decision_value()
-        target_value = decision_value * signal.target_position
+        target_value = decision_value * float(signal.target_position)
         target_quantity = int(target_value / latest_price)
-
-        logger.info(f"--- Intermediate values for {signal.symbol} ---")
-        logger.info(f"  - Portfolio Decision Value: {decision_value:.2f}")
-        logger.info(f"  - Signal Target Position: {signal.target_position}")
-        logger.info(f"  - => Target Value: {target_value:.2f}")
-        logger.info(f"  - Latest Price: {latest_price}")
-        logger.info(f"  - => Target Quantity (int): {target_quantity}")
-        logger.info(f"  - Current Quantity: {current_quantity}")
-
         position_difference = target_quantity - current_quantity
-        logger.info(f"  - => Position Difference: {position_difference}")
 
+        # 小于一手不交易
         if abs(position_difference) < self.A_SHARE_LOT_SIZE:
-            logger.info(
-                f"[{signal.symbol}] Skipping order: absolute position difference ({abs(position_difference)}) "
-                f"is less than lot size ({self.A_SHARE_LOT_SIZE})."
-            )
             return None
 
         side = OrderSide.BUY if position_difference > 0 else OrderSide.SELL
         quantity_to_trade = abs(position_difference)
-        logger.info(f"[{signal.symbol}] Ideal quantity to trade: {quantity_to_trade}")
 
         if side == OrderSide.BUY:
-            available_cash = portfolio.get_cash()
-            # 为交易费用预留一些缓冲
-            max_value_to_buy = available_cash * 0.99
+            available_cash = self._get_available_cash(portfolio)
+            max_value_to_buy = available_cash * 0.99  # 预留 1% 缓冲
             max_quantity_from_cash = int(max_value_to_buy / latest_price)
-
-            logger.info(f"[{signal.symbol}] Cash check for BUY order:")
-            logger.info(f"  - Available Cash: {available_cash:.2f}")
-            logger.info(f"  - Max Value to Buy (99%): {max_value_to_buy:.2f}")
-            logger.info(f"  - Max Quantity from Cash: {max_quantity_from_cash}")
-
             quantity_to_trade = min(quantity_to_trade, max_quantity_from_cash)
-            logger.info(f"[{signal.symbol}] Quantity after cash constraint: {quantity_to_trade}")
 
         adjusted_quantity = self._round_to_lot_size(quantity_to_trade, self.A_SHARE_LOT_SIZE)
-        logger.info(f"[{signal.symbol}] Adjusted quantity (rounded to lot size): {adjusted_quantity}")
 
         if adjusted_quantity == 0:
-            logger.info(f"[{signal.symbol}] Skipping order: adjusted quantity is 0.")
             return None
 
-        # 检查最小交易金额
         if (adjusted_quantity * latest_price) < self.min_trade_value:
-            logger.info(
-                f"[{signal.symbol}] Skipping order: trade value ({adjusted_quantity * latest_price:.2f}) is less than min_trade_value ({self.min_trade_value})."
-            )
             return None
 
-        order_req = OrderRequest(
-            asset_id=signal.symbol,
-            quantity=adjusted_quantity,
-            side=side,
-        )
-        logger.info(f"Successfully created OrderRequest for {signal.symbol}: {order_req}")
-        return order_req
+        return OrderRequest(asset_id=signal.symbol, side=side, quantity=int(adjusted_quantity))
 
     def _round_to_lot_size(self, quantity: float, lot_size: int) -> int:
-        """
-        将数量向下取整到最接近的手数。
-        """
+        """将数量向下取整到最接近的手数。"""
         return int(quantity // lot_size * lot_size)
 
     def _get_latest_price(self, symbol: str, latest_market_data: Dict[str, Dict[str, Any]]) -> Optional[float]:
@@ -168,24 +195,20 @@ class SignalConverter:
         从市场数据快照中获取标的最新价格。
         如果配置的价格字段不存在，会尝试使用备用字段。
         """
-        market_data = latest_market_data.get(symbol)
+        market_data = (latest_market_data or {}).get(symbol)
         if not market_data:
-            logger.warning(f"No market data found for symbol '{symbol}'.")
             return None
 
-        # 首先尝试使用配置的价格字段
         price = market_data.get(self.price_field)
         if isinstance(price, (int, float)) and price > 0:
-            return price
+            return float(price)
 
-        # 如果配置的字段不存在或无效，尝试使用备用字段
         fallback_fields = ["close", "price", "last_price", "open"]
         for field in fallback_fields:
-            if field != self.price_field:  # 避免重复检查
-                price = market_data.get(field)
-                if isinstance(price, (int, float)) and price > 0:
-                    logger.info(f"Using fallback price field '{field}' for symbol '{symbol}' (value: {price})")
-                    return price
+            if field == self.price_field:
+                continue
+            price = market_data.get(field)
+            if isinstance(price, (int, float)) and price > 0:
+                return float(price)
 
-        logger.warning(f"Could not find valid price for symbol '{symbol}' with any price field.")
         return None

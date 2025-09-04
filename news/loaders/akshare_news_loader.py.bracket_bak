@@ -1,0 +1,102 @@
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+import akshare as ak
+
+from core.logging.log_config import get_logger
+
+
+
+class AkShareNewsLoader:
+"""
+AkShare新闻数据加载器
+"""
+
+    def __init__(self):
+"""初始化AkShare新闻加载器"""
+
+        def fetch_news_data(
+) -> List[Dict[str, Any]]:
+"""
+从AkShare获取新闻数据
+:param symbol: 股票代码或'all'
+:param limit: 限制返回数量
+:return: 新闻数据列表
+"""
+                try:
+                    # 如果没有指定日期，获取最近的数据
+
+                            # 获取新闻数据
+                            # 使用AkShare的财经新闻接口
+                            if symbol == "all":
+                                # 获取市场级新闻 - 使用新浪财经财经新闻
+                                try:
+                                        # 如果新浪财经新闻为空，使用个股新闻作为备选
+                                            # 获取个股新闻
+                                            if news_df is None or news_df.empty:
+return []
+
+                                                # 处理数据格式
+                                                    # 尝试不同的日期列名
+                                                        if col in row:
+
+                                                            # 尝试不同的标题列名
+                                                                if col in row:
+
+                                                                    # 尝试不同的内容列名
+                                                                        if col in row:
+
+                                                                            # 尝试不同的来源列名
+                                                                                if col in row:
+
+"title": row[title_col] if title_col else "无标题",
+"content": row[content_col] if content_col else "无内容",
+"source": row[source_col] if source_col else "AkShare",
+}
+
+                                                                                    # 如果指定了股票代码，需要进一步筛选
+                                                                                    if symbol != "all":
+                                                                                        # 这里可以添加股票相关的筛选逻辑
+pass
+
+
+return news_list
+
+                                                                                        except Exception as e:
+return []
+
+                                                                                            def fetch_financial_news(
+) -> List[Dict[str, Any]]:
+"""
+获取指定股票的财经新闻
+:param symbol: 股票代码
+:return: 财经新闻列表
+"""
+                                                                                                    try:
+                                                                                                        # 获取股票相关的新闻
+                                                                                                        # 使用AkShare的个股新闻接口
+                                                                                                        if stock_news_df is None or stock_news_df.empty:
+return []
+
+                                                                                                            # 处理数据格式
+                                                                                                                # 尝试不同的日期列名
+                                                                                                                    if col in row:
+
+                                                                                                                        # 尝试不同的标题列名
+                                                                                                                            if col in row:
+
+                                                                                                                                # 尝试不同的内容列名
+                                                                                                                                    if col in row:
+
+"date": row[date_col] if date_col else datetime.now().strftime("%Y-%m-%d"),
+"title": row[title_col] if title_col else "无标题",
+"content": row[content_col] if content_col else "无内容",
+"source": "东方财富",
+"symbol": symbol,
+}
+
+
+return news_list
+
+                                                                                                                                        except Exception as e:
+return []

@@ -5,10 +5,29 @@ import random
 from collections import deque
 from typing import Dict, List, Optional
 
-from core.exceptions import TradingSystemError as TradingSystemException, handle_exception
+import torch
+import torch.nn as nn
+import torch.optim as optim
 
-# 使用统一的日志和异常处理
+from core.exceptions import TradingSystemError as TradingSystemException, handle_exception
 from core.logging.log_config import get_logger, log_exception
+
+
+# 定义一个简单的神经网络模型
+class RiskOptimizerModel(nn.Module):
+    def __init__(self, input_size=5, output_size=3):
+        super().__init__()
+        self.fc1 = nn.Linear(input_size, 128)
+        self.fc2 = nn.Linear(128, 64)
+        self.fc3 = nn.Linear(64, output_size)
+        self.relu = nn.ReLU()
+        self.sigmoid = nn.Sigmoid()
+
+    def forward(self, x):
+        x = self.relu(self.fc1(x))
+        x = self.relu(self.fc2(x))
+        x = self.sigmoid(self.fc3(x))
+        return x
 
 
 class RiskParameterOptimizer:
@@ -18,9 +37,9 @@ class RiskParameterOptimizer:
 
     def __init__(self, config: Optional[Dict] = None):
         self.config = config or {}
-        self.model = None
-        self.train_history = []
-        self.best_params = {}
+        self.model: Optional[RiskOptimizerModel] = None
+        self.train_history: List[Dict] = []
+        self.best_params: Dict = {}
         self.initialized = False
         self.logger = get_logger("risk_optimizer")
         self.logger.info("初始化风险参数优化器")
@@ -31,13 +50,7 @@ class RiskParameterOptimizer:
         初始化优化器
         """
         try:
-            # 尝试导入强化学习库
-            import torch
-            import torch.nn as nn
-            import torch.optim as optim
-
-            # 检查是否有预训练模型
-            model_path = self.config.get("model_path", "models/risk_optimizer_model.pth")
+            model_path = "models/risk_optimizer_model.pth"
             if os.path.exists(model_path):
                 try:
                     self.model = torch.load(model_path)
@@ -46,24 +59,7 @@ class RiskParameterOptimizer:
                     log_exception(e, self.logger, {"model_path": model_path})
                     self.model = None
 
-            # 如果没有模型，创建一个新的
             if self.model is None:
-                # 定义一个简单的神经网络模型
-                class RiskOptimizerModel(nn.Module):
-                    def __init__(self, input_size=5, output_size=3):
-                        super().__init__()
-                        self.fc1 = nn.Linear(input_size, 128)
-                        self.fc2 = nn.Linear(128, 64)
-                        self.fc3 = nn.Linear(64, output_size)
-                        self.relu = nn.ReLU()
-                        self.sigmoid = nn.Sigmoid()
-
-                    def forward(self, x):
-                        x = self.relu(self.fc1(x))
-                        x = self.relu(self.fc2(x))
-                        x = self.sigmoid(self.fc3(x))
-                        return x
-
                 self.model = RiskOptimizerModel()
                 self.logger.info("创建新的风险优化器模型")
 
@@ -98,44 +94,31 @@ class RiskParameterOptimizer:
             return
 
         try:
-            import torch
+            self.memory.append((state, action, reward, next_state, done))
 
-            # 将状态和动作转换为张量
-            state_tensor = torch.FloatTensor(state)
-            action_tensor = torch.FloatTensor(action)
-            reward_tensor = torch.FloatTensor([reward])
-            next_state_tensor = torch.FloatTensor(next_state)
-
-            # 存储经验
-            self.memory.append((state_tensor, action_tensor, reward_tensor, next_state_tensor, done))
-
-            # 如果经验足够，开始训练
             if len(self.memory) > self.batch_size:
-                # 随机采样一批经验
                 minibatch = random.sample(self.memory, self.batch_size)
 
-                for state_t, _action_t, reward_t, next_state_t, done_t in minibatch:
-                    # 计算目标Q值
-                    target = reward_t if done_t else reward_t + self.gamma * torch.max(self.model(next_state_t))
+                states = torch.tensor([i[0] for i in minibatch], dtype=torch.float32)
+                actions = torch.tensor([i[1] for i in minibatch], dtype=torch.float32)
+                rewards = torch.tensor([i[2] for i in minibatch], dtype=torch.float32)
+                next_states = torch.tensor([i[3] for i in minibatch], dtype=torch.float32)
+                dones = torch.tensor([i[4] for i in minibatch], dtype=torch.float32)
 
-                    # 计算当前Q值
-                    current_q = self.model(state_t)
+                target = rewards + self.gamma * torch.max(self.model(next_states), dim=1)[0] * (1 - dones)
 
-                    # 计算损失
-                    loss = self.criterion(current_q, target)
+                current_q = self.model(states).gather(1, actions.long().unsqueeze(1)).squeeze(1)
 
-                    # 反向传播和优化
-                    self.optimizer.zero_grad()
-                    loss.backward()
-                    self.optimizer.step()
+                loss = self.criterion(current_q, target)
 
-                # 衰减探索率
+                self.optimizer.zero_grad()
+                loss.backward()
+                self.optimizer.step()
+
                 if self.epsilon > self.epsilon_min:
                     self.epsilon *= self.epsilon_decay
 
-                # 记录训练历史
                 self.train_history.append({"loss": loss.item(), "epsilon": self.epsilon})
-
                 self.logger.debug(f"训练批次完成，损失: {loss.item():.4f}, 探索率: {self.epsilon:.4f}")
 
         except Exception as e:
@@ -152,16 +135,11 @@ class RiskParameterOptimizer:
             return [0.02, 0.05, 0.1]
 
         try:
-            import torch
-
-            state_tensor = torch.FloatTensor(state)
             with torch.no_grad():
-                prediction = self.model(state_tensor).numpy()
-
-            # 确保预测值在合理范围内
-            risk_params = [max(0.01, min(0.5, p)) for p in prediction]
-            self.logger.debug(f"预测风险参数: {risk_params}")
-            return risk_params
+                state_tensor = torch.tensor(state, dtype=torch.float32).unsqueeze(0)
+                prediction = self.model(state_tensor)
+                risk_params = prediction.squeeze(0).tolist()
+                return risk_params
 
         except Exception as e:
             handle_exception(TradingSystemException(f"预测风险参数失败: {e}", 5004), self.logger)
@@ -177,9 +155,6 @@ class RiskParameterOptimizer:
             return
 
         try:
-            import torch
-
-            # 确保目录存在
             os.makedirs(os.path.dirname(path), exist_ok=True)
             torch.save(self.model, path)
             self.logger.info(f"模型保存成功: {path}")
@@ -193,8 +168,6 @@ class RiskParameterOptimizer:
         :param path: 加载路径
         """
         try:
-            import torch
-
             if os.path.exists(path):
                 self.model = torch.load(path)
                 self.logger.info(f"模型加载成功: {path}")

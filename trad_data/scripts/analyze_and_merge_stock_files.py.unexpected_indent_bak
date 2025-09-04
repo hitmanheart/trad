@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+
+"""
+股票数据文件分析与批量合并工具
+
+功能：
+1. 分析当前股票数据文件情况，统计同一只股票存在多个文件的数量
+2. 提供批量合并功能，将同一只股票的多个文件合并为一个
+3. 生成分析报告
+
+使用方法：
+在容器内执行: python trad_data/scripts/analyze_and_merge_stock_files.py
+可选参数:
+    --merge: 执行实际合并操作
+    --type: 指定数据类型 (默认: daily)
+    """
+
+    from __future__ import annotations
+
+    import logging
+    import os
+    import sys
+
+    from datetime import datetime
+
+    try:
+        from trad_data.data_manager import UnifiedDataManager
+        except Exception:
+            # 兼容直接脚本运行：当作为独立脚本执行时，动态添加项目根目录到 Python 路径后再导入
+            sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+            from trad_data.data_manager import UnifiedDataManager
+
+            # 配置日志
+            logging.basicConfig(
+                )
+
+
+            class StockFileAnalyzer:
+                """股票数据文件分析器"""
+
+                def __init__(self, data_type: str = "daily"):
+                    """初始化分析器"""
+                    self.data_type = data_type
+                    self.data_manager = UnifiedDataManager()
+                    self.data_path = self.data_manager.get_data_path("raw", "stock", data_type)
+
+                        """验证合并结果，检查股票文件是否保持了单一文件策略"""
+
+                        if stats is None:
+
+                            # 重新分析当前文件情况
+                            logger.info(f"验证后多文件股票数: {new_multi_file_count}")
+
+                            if new_multi_file_count < stats["multi_file_symbols_count"]:
+                                logger.info(f"合并成功减少了 {stats['multi_file_symbols_count'] - new_multi_file_count} 只多文件股票")
+                            elif new_multi_file_count == stats["multi_file_symbols_count"]:
+                                logger.info("没有新增多文件股票，合并结果保持稳定")
+                            else:
+                                logger.warning(f"发现 {new_multi_file_count - stats['multi_file_symbols_count']} 只新的多文件股票")
+
+                                return new_multi_file_count
+
+                                def analyze(self) -> dict:
+                                    """分析当前股票数据文件情况"""
+                                    logger.info(f"开始分析{self.data_type}类型的股票数据文件，路径: {self.data_path}")
+
+                                    # 确保目录存在
+                                    if not self.data_path.exists():
+                                        logger.error(f"数据目录不存在: {self.data_path}")
+                                        return {}
+
+                                        # 获取所有CSV文件
+
+                                        # 按股票代码分组
+                                        for file in csv_files:
+                                            # 提取股票代码（假设文件名格式为: SYMBOL_YYYY-MM-DD_YYYY-MM-DD_daily.csv）
+
+                                                # 统计结果
+
+                                                # 计算统计数据
+                                                    "multi_file_details": {sym: len(files) for sym, files in multi_file_symbols.items()},
+                                                    "symbol_to_files": symbol_to_files,
+                                                    }
+
+                                                # 打印分析结果
+                                                self._print_analysis_results(stats)
+
+                                                return stats
+
+                                                def _print_analysis_results(self, stats: dict):
+                                                    """打印分析结果"""
+                                                    logger.info("===== 股票数据文件分析结果 ======")
+                                                    logger.info(f"总文件数: {stats['total_files']}")
+                                                    logger.info(f"股票总数: {stats['total_symbols']}")
+                                                    logger.info(f"单文件股票数: {stats['single_file_symbols_count']}")
+                                                    logger.info(f"多文件股票数: {stats['multi_file_symbols_count']}")
+
+                                                    if stats["multi_file_details"]:
+                                                        # 计算平均文件数
+
+                                                        # 找出文件数最多的股票
+
+                                                        # 按文件数分组统计
+                                                        for count in stats["multi_file_details"].values():
+
+                                                            logger.info("文件数分布:")
+                                                            for count, num_symbols in sorted(file_count_dist.items()):
+                                                                logger.info(f"  {count}个文件: {num_symbols}只股票")
+
+                                                                def batch_merge(self, stats: dict | None = None):
+                                                                    """批量合并多文件股票"""
+                                                                    if stats is None:
+                                                                        if not stats.get("multi_file_symbols_count", 0):
+                                                                            logger.info("没有需要合并的股票文件")
+                                                                            return 0
+
+                                                                            logger.info(f"开始批量合并{stats['multi_file_symbols_count']}只股票的数据文件...")
+
+                                                                            # 记录开始时间
+
+                                                                            # 跟踪成功和失败的合并
+                                                                                try:
+                                                                                    logger.info(f"合并股票 {symbol} 的数据文件...")
+                                                                                    # 使用data_manager的load_stock_data方法触发合并
+                                                                                    self.data_manager.load_stock_data(symbol, self.data_type)
+                                                                                    success_count += 1
+                                                                                    logger.info(f"成功合并股票 {symbol} 的数据文件")
+                                                                                    except Exception as e:
+                                                                                        logger.error(f"合并股票 {symbol} 的数据文件失败: {e}")
+                                                                                        failed_count += 1
+
+                                                                                        # 记录结束时间
+
+                                                                                        # 打印合并结果
+                                                                                        logger.info("===== 批量合并结果 ======")
+                                                                                        logger.info(f"成功合并: {success_count}只股票")
+                                                                                        logger.info(f"合并失败: {failed_count}只股票")
+                                                                                        if failed_symbols:
+                                                                                            logger.info(f"失败的股票代码: {', '.join(failed_symbols)}")
+
+                                                                                            return success_count
+
+                                                                                            def generate_report(self, stats: dict | None = None) -> str:
+                                                                                                """生成分析报告"""
+                                                                                                if stats is None:
+                                                                                                    report.append(f"**数据类型**: {self.data_type}")
+                                                                                                    report.append(f"**数据目录**: {self.data_path}")
+                                                                                                    report.append("")
+                                                                                                    report.append("## 统计概览")
+                                                                                                    report.append(f"- 总文件数: {stats['total_files']}")
+                                                                                                    report.append(f"- 股票总数: {stats['total_symbols']}")
+                                                                                                    report.append(f"- 单文件股票数: {stats['single_file_symbols_count']}")
+                                                                                                    report.append(f"- 多文件股票数: {stats['multi_file_symbols_count']}")
+
+                                                                                                    if stats["multi_file_details"]:
+                                                                                                        report.append(f"- 多文件股票的平均文件数: {avg_files:.2f}")
+                                                                                                        report.append(f"- 文件数最多的股票: {max_files[0]} ({max_files[1]}个文件)")
+
+                                                                                                        # 保存报告到文件
+                                                                                                            f.write("\n".join(report))
+
+                                                                                                            logger.info(f"分析报告已保存到: {report_file}")
+                                                                                                            return report_file
+
+                                                                                                            def suggest_index_file(self):
+                                                                                                                """评估是否需要创建索引文件"""
+                                                                                                                logger.info("===== 索引文件建议 ======")
+
+                                                                                                                # 检查当前文件数量
+                                                                                                                total_size += file.stat().st_size
+
+                                                                                                                if sample_size > 0:
+
+                                                                                                                    # 索引文件建议
+                                                                                                                    if total_files > 1000:
+                                                                                                                        logger.info("建议: 当前文件数量较多(>1000)，创建索引文件可以提高数据加载速度")
+                                                                                                                        logger.info("索引文件可以包含: 股票代码、数据范围、文件路径、文件大小等元数据")
+                                                                                                                        logger.info("这样在加载数据时可以快速定位所需文件，避免遍历所有文件")
+                                                                                                                    else:
+                                                                                                                        logger.info("当前文件数量较少，暂时不需要创建索引文件")
+                                                                                                                        logger.info("建议在文件数量超过1000时考虑创建索引文件")
+
+
+                                                                                                                        def parse_args():
+                                                                                                                            """解析命令行参数"""
+                                                                                                                            parser.add_argument(
+                                                                                                                                "--type",
+                                                                                                                                )
+                                                                                                                            parser.add_argument("--report", action="store_true", help="生成分析报告")
+                                                                                                                            parser.add_argument("--index-check", action="store_true", help="评估是否需要创建索引文件")
+                                                                                                                            parser.add_argument("--validate", action="store_true", help="验证合并结果")
+                                                                                                                            return parser.parse_args()
+
+
+                                                                                                                            def main():
+                                                                                                                                """主函数"""
+
+
+                                                                                                                                # 分析文件情况
+
+                                                                                                                                # 生成报告
+
+                                                                                                                                    # 执行合并
+                                                                                                                                    if args.merge:
+                                                                                                                                        analyzer.batch_merge(stats)
+
+                                                                                                                                        # 评估索引文件
+                                                                                                                                        if args.index_check:
+                                                                                                                                            analyzer.suggest_index_file()
+
+                                                                                                                                            # 验证合并结果
+                                                                                                                                            if args.validate:
+                                                                                                                                                analyzer.validate_merge_result(stats)
+
+                                                                                                                                                # 如果没有指定操作，打印使用建议
+                                                                                                                                                if not any([args.merge, args.report, args.index_check, args.validate]):
+                                                                                                                                                    logger.info("使用建议:")
+                                                                                                                                                    logger.info("1. 运行 'python trad_data/scripts/analyze_and_merge_stock_files.py --merge' 执行实际合并")
+                                                                                                                                                    logger.info("2. 运行 'python trad_data/scripts/analyze_and_merge_stock_files.py --report' 生成详细报告")
+                                                                                                                                                    logger.info(
+                                                                                                                                                        "3. 运行 'python trad_data/scripts/analyze_and_merge_stock_files.py --index-check' 评估索引文件需求"
+                                                                                                                                                        )
+                                                                                                                                                    logger.info("4. 运行 'python trad_data/scripts/analyze_and_merge_stock_files.py --validate' 验证合并结果")
+
+
+                                                                                                                                                    if __name__ == "__main__":
+                                                                                                                                                        main()

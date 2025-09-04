@@ -9,3 +9,4 @@ class TrendStrategy(ABC):
     @abstractmethod
     def calculate(self, market_data: pd.DataFrame) -> float:
         """Calculate the trend strength based on market data."""
+        pass

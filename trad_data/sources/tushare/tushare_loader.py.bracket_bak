@@ -1,0 +1,228 @@
+import secrets
+import threading
+import time
+
+from datetime import datetime, timedelta
+
+import pandas as pd
+import tushare as ts
+
+from core.logging.log_config import get_logger
+from trad_data.data_mapper import DataSourceMapper
+from trad_data.loader.loader_interface import DataInterface
+from trad_data.standard_data_format import StandardDataFormat
+
+
+# 🔧 全局共享限频控制 - 模块级别，所有TushareLoader实例共享
+
+class TushareLoader(DataInterface):
+"""
+Tushare数据源加载器，用于获取股票、指数等金融数据。
+"""
+
+    def __init__(self, cfg=None):
+"""
+初始化TushareLoader。
+
+Args:
+cfg (dict, optional): 配置信息. Defaults to None.
+"""
+super().__init__(cfg)
+            # 修复配置获取方式，从完整的配置字典中获取tushare_token
+            self.token = config.get("tushare_token")
+            if not self.token:
+                # 如果全局配置中没有找到，尝试从tushare子配置中获取
+
+                if not self.token:
+raise ValueError("Tushare token is not configured in config.json")
+                    self.pro = ts.pro_api(self.token)
+
+                    # 实例级配置（用于重试策略，但限频使用全局共享）
+                    self.rate_limit_retry_count = 3  # 最大重试次数
+                    self.base_retry_delay = 20  # 基础重试延迟（秒）
+                    self.max_retry_delay = 120  # 最大重试延迟（秒）
+
+                    self.mapper = DataSourceMapper()
+                        f"TushareLoader initialized with global 480 calls/minute limit and exponential backoff retry (base={self.base_retry_delay}s, max={self.max_retry_delay}s)"
+)
+
+                    @property
+                    def rate_limit_retry_delay(self) -> float:
+"""向后兼容性：返回基础重试延迟，实际使用指数退避策略"""
+return self.base_retry_delay
+
+                        @property
+                        def call_interval(self) -> float:
+"""向后兼容性：返回全局限频的调用间隔（秒）。所有实例共享该值。"""
+return _GLOBAL_CALL_INTERVAL
+
+                            def _wait_rate_limit(self):
+"""全局共享限频控制 - 所有TushareLoader实例使用同一份限频状态"""
+
+                                with _GLOBAL_RATE_LOCK:
+logger.debug(f"过去1分钟Tushare调用次数: {_GLOBAL_CALL_COUNT}")
+
+                                            _GLOBAL_CALL_COUNT += 1
+
+                                            def _handle_rate_limit_error(self, attempt: int, max_attempts: int, error_msg: str) -> bool:
+"""
+处理频率限制错误 - 使用指数退避 + 随机抖动策略
+
+Args:
+attempt: 当前重试次数 (0-based)
+max_attempts: 最大重试次数
+error_msg: 错误信息
+
+Returns:
+bool: 是否应该继续重试
+"""
+                                                        if "每分钟最多访问" in str(error_msg) or "429" in str(error_msg) and attempt < max_attempts:
+                                                            # 指数退避：base_delay * (2 ^ attempt) + 随机抖动
+logger.warning(
+                                                                f"(第{attempt + 1}/{max_attempts}次，基础延迟={exponential_delay:.1f}s，抖动={jitter:.1f}s)"
+)
+time.sleep(total_delay)
+return True
+                                                        else:
+logger.error(f"达到最大重试次数{max_attempts}次，跳过该股票")
+return False
+return False
+
+                                                            @staticmethod
+                                                            def _to_ts_symbol(symbol: str) -> str:
+"""将标准股票代码转换为Tushare格式"""
+                                                                if "." in symbol:
+return symbol
+                                                                    if symbol.startswith(("000", "001", "002", "003", "300")):
+return f"{symbol}.SZ"
+                                                                        if symbol.startswith("6"):
+return f"{symbol}.SH"
+                                                                            # 对于指数等其他情况，直接返回
+return symbol
+
+                                                                            def load_stock_daily(self, stock_code: str, start_date: str, end_date: str, **kwargs) -> pd.DataFrame | None:
+"""
+从Tushare获取A股日线行情数据。
+当请求的数据范围无数据时，自动尝试获取最近30天的数据。
+"""
+                                                                                for attempt in range(max_attempts):
+                                                                                    try:
+logger.info(
+)
+logger.debug(f"Requesting data range: {start_date} to {end_date}")
+self._wait_rate_limit()
+                                                                                        if df.empty:
+logger.warning(f"No daily stock data returned from Tushare for {ts_code}")
+
+                                                                                            # 尝试获取最近30天的数据，以确定是否有可用数据
+logger.info("Attempting to fetch recent data to check availability")
+                                                                                            if not recent_df.empty:
+logger.info(f"Found recent data for {ts_code}, using it instead")
+logger.warning(f"No recent data available for {ts_code}")
+return None
+
+                                                                                                if not StandardDataFormat.validate_standard_schema(df, "stock"):
+logger.warning(f"TushareLoader: schema validation failed for {ts_code}")
+return pd.DataFrame()
+
+logger.info(f"Successfully fetched {len(df)} rows of daily stock data for {ts_code} from Tushare.")
+return df
+                                                                                                    except Exception as e:
+                                                                                                        if not self._handle_rate_limit_error(attempt, max_attempts - 1, str(e)):
+logger.error(f"Failed to fetch daily stock data for {ts_code} from Tushare: {e}")
+return None
+
+                                                                                                            def load_stock_minute(
+                                                                                                                self, stock_code: str, start_date: str, end_date: str, freq: str = "1min", **kwargs
+) -> pd.DataFrame | None:
+"""
+从Tushare获取A股分钟级行情数据。
+"""
+                                                                                                                    for attempt in range(max_attempts):
+                                                                                                                        try:
+logger.info(
+f"Fetching {freq} stock data for {ts_code} from Tushare... (尝试{attempt + 1}/{max_attempts})"
+)
+self._wait_rate_limit()
+logger.warning(f"No {freq} stock data returned from Tushare for {ts_code}")
+return None
+
+                                                                                                                                if not StandardDataFormat.validate_standard_schema(df, "stock"):
+logger.warning(f"TushareLoader: schema validation failed for {ts_code} minute data")
+return pd.DataFrame()
+
+logger.info(f"Successfully fetched {len(df)} rows of {freq} stock data for {ts_code} from Tushare.")
+return df
+                                                                                                                                    except Exception as e:
+                                                                                                                                        if not self._handle_rate_limit_error(attempt, max_attempts - 1, str(e)):
+logger.error(f"Failed to fetch {freq} stock data for {ts_code} from Tushare: {e}")
+return None
+
+                                                                                                                                            def load_index_daily(self, index_code: str, start_date: str, end_date: str, **kwargs) -> pd.DataFrame | None:
+"""
+从Tushare获取指数日线行情数据。
+"""
+                                                                                                                                                for attempt in range(max_attempts):
+                                                                                                                                                    try:
+logger.info(
+f"Fetching daily index data for {ts_code} from Tushare... (尝试{attempt + 1}/{max_attempts})"
+)
+self._wait_rate_limit()
+logger.warning(f"No daily index data returned from Tushare for {ts_code}")
+return None
+
+                                                                                                                                                            if not StandardDataFormat.validate_standard_schema(df, "index"):
+logger.warning(f"TushareLoader: schema validation failed for {ts_code}")
+return pd.DataFrame()
+
+logger.info(f"Successfully fetched {len(df)} rows of daily index data for {ts_code} from Tushare.")
+return df
+                                                                                                                                                                except Exception as e:
+                                                                                                                                                                    if not self._handle_rate_limit_error(attempt, max_attempts - 1, str(e)):
+logger.error(f"Failed to fetch daily index data for {ts_code} from Tushare: {e}")
+return None
+
+"""
+从Tushare获取A股股票基本信息列表。
+
+Args:
+exchange (str): 交易所代码，如SSE上交所、SZSE深交所，默认为空表示所有交易所
+fields (str): 指定返回字段，默认为空表示返回所有字段
+
+Returns:
+pd.DataFrame: 股票基本信息DataFrame，包含股票代码、名称、上市日期等
+"""
+                                                                                                                                                                                    for attempt in range(max_attempts):
+                                                                                                                                                                                        try:
+logger.info(f"Fetching A股股票基本信息列表 from Tushare... (尝试{attempt + 1}/{max_attempts})")
+self._wait_rate_limit()
+
+                                                                                                                                                                                            # 调用Tushare pro接口获取股票基本信息
+)
+
+                                                                                                                                                                                            if df.empty:
+logger.warning("No stock basic data returned from Tushare")
+return pd.DataFrame()
+
+                                                                                                                                                                                                # 转换股票代码格式为标准格式（去掉交易所后缀）
+                                                                                                                                                                                                df["symbol"] = df["ts_code"].str.replace(r"\.[A-Z]+$", "", regex=True)
+
+                                                                                                                                                                                                # 重命名列名以符合标准格式
+"symbol": "symbol",
+"name": "name",
+"area": "area",
+"industry": "industry",
+"list_date": "list_date",
+"market": "market",
+"exchange": "exchange",
+}
+)
+
+                                                                                                                                                                                                # 只保留需要的列
+logger.info(f"Successfully fetched {len(df)} stocks basic info from Tushare")
+return df
+
+                                                                                                                                                                                                except Exception as e:
+                                                                                                                                                                                                    if not self._handle_rate_limit_error(attempt, max_attempts - 1, str(e)):
+logger.error(f"Failed to fetch stock basic data from Tushare: {e}")
+return None

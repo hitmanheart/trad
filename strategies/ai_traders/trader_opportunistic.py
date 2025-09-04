@@ -12,7 +12,7 @@ from stable_baselines3.common.evaluation import evaluate_policy
 
 from core.governance.version_control import get_git_commit_hash
 from core.logging.log_config import get_logger
-from strategies.ai_traders.base_trader import BaseEnvTrader
+from strategies.ai_traders.ai_base_trader import BaseEnvTrader
 from trad_data.loader.data_loader import DataLoader
 
 from .trader_stable import TradingEnv
@@ -45,8 +45,6 @@ class OpportunisticTrader(BaseEnvTrader):
         self.use_ensemble = kwargs.get("use_ensemble")
         self.models = {}  # 测试用例期望存在此属性
 
-        logger.info(f"机会型交易员 {self.trader_id} (版本: {self.version}) 已初始化。")
-
     @property
     def data_loader(self):
         if self._data_loader is None:
@@ -73,8 +71,7 @@ class OpportunisticTrader(BaseEnvTrader):
 
         logger.info(f"为股票 {stock_code} 准备数据，时间范围: {start_date} 到 {end_date}")
 
-        # 从数据加载器获取数据
-        df = self.data_loader.get_stock_data(stock_code, start_date, end_date, "qfq")
+        df = self.data_loader.load_stock_data(stock_code=stock_code, start_date=start_date, end_date=end_date)
 
         if df.empty:
             logger.error(f"无法获取股票 {stock_code} 的数据")
@@ -83,7 +80,6 @@ class OpportunisticTrader(BaseEnvTrader):
         # 重命名列以包含股票代码
         df = df.rename(
             columns={
-                "open": f"{stock_code}_open",
                 "high": f"{stock_code}_high",
                 "low": f"{stock_code}_low",
                 "close": f"{stock_code}_close",
@@ -107,27 +103,29 @@ class OpportunisticTrader(BaseEnvTrader):
             TradingEnv: 配置好的交易环境实例。
         """
         self.data = data
-        env_config = self.config.get("environment", {})
-        window_size = env_config.get("window_size", 60)
-
-        # 从配置中获取交易范围
-        scope_config = self.config.get("trading_scope", {})
-        series_codes = scope_config.get("series_codes", [])
-
+        series_codes = self.config.get("trading_scope", {}).get("series_codes")
         if not series_codes:
             raise ValueError("配置文件中未定义 'series_codes'。")
 
-        # 检查数据中是否存在所有需要的列
         required_cols = []
         for code in series_codes:
-            required_cols.extend([f"{code}_open", f"{code}_high", f"{code}_low", f"{code}_close", f"{code}_volume"])
+            required_cols.extend(
+                [
+                    f"{code}_open",
+                    f"{code}_high",
+                    f"{code}_low",
+                    f"{code}_close",
+                    f"{code}_volume",
+                ]
+            )
 
         missing_cols = [col for col in required_cols if col not in data.columns]
         if missing_cols:
             logger.error(f"数据中缺少以下必要的列: {missing_cols}")
             raise ValueError("无法创建环境，因为缺少必要的数据列。")
 
-        return TradingEnv(data=data, window_size=window_size, series_codes=series_codes, **env_config.get("params", {}))
+        env_params = self.config.get("environment", {}).get("params", {})
+        return TradingEnv(data=data, series_codes=series_codes, **env_params)
 
     def train_model(self, data: pd.DataFrame, **kwargs) -> Union[PPO, SAC, None]:
         """
@@ -157,10 +155,11 @@ class OpportunisticTrader(BaseEnvTrader):
             return
 
         logger.info(f"开始为交易员 {self.trader_id} 训练模型...")
-        self.env = self._create_environment(data)
+        self.env = self.create_environment(data)
 
         model_config = self.config.get("model", {})
-        algorithm = model_config.get("algorithm", "PPO").upper()
+        algorithm = model_config.get("algorithm", "PPO")
+        total_timesteps = model_config.get("total_timesteps", 25000)
         train_params = model_config.get("train_params", {})
 
         if algorithm == "PPO":
@@ -170,9 +169,7 @@ class OpportunisticTrader(BaseEnvTrader):
         else:
             raise ValueError(f"不支持的算法: {algorithm}")
 
-        total_timesteps = model_config.get("total_timesteps", 20000)
         self.model.learn(total_timesteps=total_timesteps)
-
         self.is_trained = True
         logger.info(f"交易员 {self.trader_id} 模型训练完成。")
         self.save_model()
@@ -190,9 +187,9 @@ class OpportunisticTrader(BaseEnvTrader):
         if not self.is_trained or self.model is None:
             raise RuntimeError("模型尚未训练或加载，无法进行预测。")
 
-        predict_env = self._create_environment(data)
-        obs, _ = predict_env.reset()
-
+        # Note: The environment for prediction should be consistent with training
+        pred_env = self.create_environment(data)
+        obs, _ = pred_env.reset()
         action, _ = self.model.predict(obs, deterministic=True)
         return action
 
@@ -219,7 +216,6 @@ class OpportunisticTrader(BaseEnvTrader):
 
         actions = self.predict(data)
         signals = self._actions_to_signals(actions)
-
         return signals
 
     def _actions_to_signals(self, actions: np.ndarray) -> dict:
@@ -227,15 +223,16 @@ class OpportunisticTrader(BaseEnvTrader):
         将模型输出的动作转换为标准化的交易信号。
         """
         signals = {}
-        series_codes = self.config["trading_scope"]["series_codes"]
+        series_codes = self.config.get("trading_scope", {}).get("series_codes", [])
 
-        for i, action in enumerate(actions):
-            stock_code = series_codes[i]
+        # This logic assumes a simplified action space.
+        # You might need to adjust this based on your TradingEnv's action space definition.
+        for i, stock_code in enumerate(series_codes):
+            action = actions[i] if isinstance(actions, np.ndarray) and actions.ndim > 0 else actions
             target_position = 0.0
-
-            if action == 1:
+            if action == 1:  # Buy signal
                 target_position = 1.0
-            elif action == 2:
+            elif action == 2:  # Sell signal
                 target_position = -1.0
 
             if target_position != 0.0:
@@ -246,7 +243,6 @@ class OpportunisticTrader(BaseEnvTrader):
     def _get_model_path(self) -> str:
         """获取模型的保存路径。"""
         model_dir = self.config.get("model", {}).get("model_dir", "models/opportunistic")
-        os.makedirs(model_dir, exist_ok=True)
         return os.path.join(model_dir, f"{self.trader_id}_{self.version}.zip")
 
     def save_model(self):
@@ -256,18 +252,20 @@ class OpportunisticTrader(BaseEnvTrader):
             return
 
         model_path = self._get_model_path()
+        meta_path = model_path.replace(".zip", "_meta.json")
+        os.makedirs(os.path.dirname(model_path), exist_ok=True)
+
         self.model.save(model_path)
 
-        metadata = {
+        meta_data = {
             "trader_id": self.trader_id,
             "version": self.version,
             "saved_at": datetime.now().isoformat(),
             "git_commit_hash": get_git_commit_hash(),
             "config": self.config,
         }
-        meta_path = model_path.replace(".zip", "_meta.json")
         with open(meta_path, "w") as f:
-            json.dump(metadata, f, indent=4)
+            json.dump(meta_data, f, indent=4)
 
         logger.info(f"模型已保存至: {model_path}")
         logger.info(f"模型元数据已保存至: {meta_path}")
@@ -281,9 +279,8 @@ class OpportunisticTrader(BaseEnvTrader):
             raise FileNotFoundError(f"模型文件不存在: {model_path}")
 
         logger.info(f"从 {model_path} 加载模型...")
-        algorithm = self.config.get("model", {}).get("algorithm", "PPO").upper()
-
-        temp_env = self._create_environment(data)
+        temp_env = self.create_environment(data)
+        algorithm = self.config.get("model", {}).get("algorithm", "PPO")
 
         if algorithm == "PPO":
             self.model = PPO.load(model_path, env=temp_env)
@@ -306,40 +303,35 @@ class OpportunisticTrader(BaseEnvTrader):
                 logger.error("没有可用的模型，无法执行评估。")
                 return
 
-        eval_env = self._create_environment(data)
+        eval_env = self.create_environment(data)
         mean_reward, std_reward = evaluate_policy(self.model, eval_env, n_eval_episodes=n_eval_episodes)
 
         logger.info(f"评估结果 ({n_eval_episodes} 回合):")
         logger.info(f"  - 平均奖励: {mean_reward:.2f} +/- {std_reward:.2f}")
 
-        self.analyze_performance(eval_env)
+        # self.analyze_performance(eval_env) # analyze_performance is not defined in BaseEnvTrader
 
 
 if __name__ == "__main__":
     # 为了简化演示，这里创建一些虚拟数据
     # 在实际应用中，您需要从您的数据源加载真实数据
-    num_days = 500
-    series_codes = ["stock1", "stock2"]
+    num_days = 252
+    series_codes = ["stock_A", "stock_B"]
     data = pd.DataFrame()
     for code in series_codes:
-        data[f"{code}_open"] = np.random.rand(num_days) * 100 + 10
+        opens = 100 + np.random.randn(num_days).cumsum()
+        data[f"{code}_open"] = opens
         data[f"{code}_high"] = data[f"{code}_open"] + np.random.rand(num_days) * 5
         data[f"{code}_low"] = data[f"{code}_open"] - np.random.rand(num_days) * 5
         data[f"{code}_close"] = data[f"{code}_open"] + (np.random.rand(num_days) - 0.5) * 10
         data[f"{code}_volume"] = np.random.randint(10000, 50000, size=num_days)
     data.index = pd.to_datetime(pd.date_range(start="2022-01-01", periods=num_days))
 
-    # 创建一个示例配置文件路径
-    config_dir = "configs/traders"
-    os.makedirs(config_dir, exist_ok=True)
-    config_path = os.path.join(config_dir, "opportunistic_trader_config.json")
-
     # 创建示例配置
-    config_data = {
+    config = {
         "trader_id": "opportunistic_001",
         "version": "1.0",
         "environment": {
-            "window_size": 30,
             "params": {"initial_balance": 100000, "commission": 0.001, "slippage": 0.001},
         },
         "trading_scope": {"series_codes": series_codes},
@@ -362,41 +354,33 @@ if __name__ == "__main__":
         "pnl_analysis": {"risk_free_rate": 0.02},
     }
 
-    with open(config_path, "w") as f:
-        json.dump(config_data, f, indent=4)
-
     # 1. 初始化交易员
-    trader = OpportunisticTrader(
-        trader_id=config_data["trader_id"], version=config_data["version"], config_path=config_path
-    )
+    trader = OpportunisticTrader(config=config)
 
     # 2. 准备训练数据（这里使用全部数据）
-    train_data = data
+    # In a real scenario, you might prepare data differently
+    train_data = data.copy()
 
     # 3. 训练模型
-    trader.train(train_data)
+    trader.train(data=train_data)
 
     # 4. 准备预测数据（例如，最后 60 天的数据）
-    predict_data = data.tail(60)
+    predict_data = data.tail(60).copy()
 
     # 5. 生成交易信号
-    trading_signals = trader.generate_trading_signals(predict_data)
-    logger.info(f"生成的交易信号: \n{json.dumps(trading_signals, indent=4)}")
+    trading_signals = trader.generate_trading_signals(data=predict_data)
+    logger.info(f"生成的交易信号: {trading_signals}")
 
     # 6. 评估模型性能
     # 在一个单独的数据集上进行评估会更稳健
-    eval_data = data.tail(200)  # 使用最后200天作为评估
-    trader.evaluate(eval_data, n_eval_episodes=5)
+    trader.evaluate(data=predict_data, n_eval_episodes=5)
 
     # 7. 演示加载模型
     logger.info("--- 演示加载已保存的模型 ---")
-    new_trader = OpportunisticTrader(
-        trader_id=config_data["trader_id"], version=config_data["version"], config_path=config_path
-    )
+    loaded_trader = OpportunisticTrader(config=config)
     # 加载模型，而不是重新训练
-    new_trader.load_model(predict_data)
-    loaded_signals = new_trader.generate_trading_signals(predict_data)
-    logger.info(f"加载模型后生成的交易信号: \n{json.dumps(loaded_signals, indent=4)}")
+    loaded_signals = loaded_trader.generate_trading_signals(data=predict_data)
+    logger.info(f"从加载的模型生成的交易信号: {loaded_signals}")
 
     # 比较两次信号是否一致
     if trading_signals == loaded_signals:

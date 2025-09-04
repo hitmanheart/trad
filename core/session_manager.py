@@ -1,4 +1,6 @@
-from typing import Dict, Optional
+from __future__ import annotations
+
+from typing import ClassVar
 
 from core.session import TradingSession
 
@@ -12,10 +14,10 @@ class SessionManager:
     auditing, and result tracking.
     """
 
-    _instance = None
-    _sessions: Dict[str, TradingSession] = {}
+    _instance: ClassVar[SessionManager | None] = None
+    _sessions: dict[str, TradingSession] = {}
 
-    def __new__(cls):
+    def __new__(cls) -> SessionManager:
         if cls._instance is None:
             cls._instance = super().__new__(cls)
             cls._sessions = {}
@@ -35,7 +37,7 @@ class SessionManager:
         self._sessions[session.session_id] = session
         return session
 
-    def get_session(self, session_id: str) -> Optional[TradingSession]:
+    def get_session(self, session_id: str) -> TradingSession | None:
         """
         Retrieves a trading session by its ID.
 
@@ -47,9 +49,6 @@ class SessionManager:
         """
         return self._sessions.get(session_id)
 
-    def get_all_sessions(self) -> Dict[str, TradingSession]:
+    def get_all_sessions(self) -> dict[str, TradingSession]:
         """Returns all active and completed sessions."""
         return self._sessions
-
-
-session_manager = SessionManager()

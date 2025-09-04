@@ -19,10 +19,9 @@ class ITrade(ABC):
         fees: Optional[float] = None,
         slippage: Optional[float] = None,
         tags: Optional[Dict[str, Any]] = None,
-    ):
+    ) -> None:
         """
         初始化成交
-
         Args:
             order: 原始订单
             executed_quantity: 成交数量
@@ -33,11 +32,14 @@ class ITrade(ABC):
             slippage: 滑点，可选
             tags: 额外标签，可选
         """
+        raise NotImplementedError
 
     @abstractmethod
     def to_dict(self) -> Dict[str, Any]:
         """将成交转换为字典"""
+        raise NotImplementedError
 
     @abstractmethod
     def get_fill_ratio(self) -> float:
         """获取成交率"""
+        raise NotImplementedError

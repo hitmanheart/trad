@@ -1,0 +1,2147 @@
+{
+  "base": "/app",
+  "syntax_errors": [
+    {
+      "file": "/app/analyze_filename_issue.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: unexpected indent (analyze_filename_issue.py, line 2) at /app/analyze_filename_issue.py"
+    },
+    {
+      "file": "/app/app.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: unexpected indent (app.py, line 2) at /app/app.py"
+    },
+    {
+      "file": "/app/dashboard.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 12 (dashboard.py, line 13) at /app/dashboard.py"
+    },
+    {
+      "file": "/app/delete_stock_data.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: unexpected indent (delete_stock_data.py, line 10) at /app/delete_stock_data.py"
+    },
+    {
+      "file": "/app/diagnose_download_issue.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 14 (diagnose_download_issue.py, line 15) at /app/diagnose_download_issue.py"
+    },
+    {
+      "file": "/app/download_monitor.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 17 (download_monitor.py, line 18) at /app/download_monitor.py"
+    },
+    {
+      "file": "/app/find_duplicate_directories.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'for' statement on line 10 (find_duplicate_directories.py, line 14) at /app/find_duplicate_directories.py"
+    },
+    {
+      "file": "/app/find_duplicate_files.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'for' statement on line 10 (find_duplicate_files.py, line 14) at /app/find_duplicate_files.py"
+    },
+    {
+      "file": "/app/find_large_files.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/find_large_files.py\", line 53\n    ]\n    ^\nSyntaxError: unmatched ']'\n at /app/find_large_files.py"
+    },
+    {
+      "file": "/app/find_working_sources.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/find_working_sources.py\", line 50\n    ]\n    ^\nSyntaxError: unmatched ']'\n at /app/find_working_sources.py"
+    },
+    {
+      "file": "/app/get-pip.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: unexpected indent (get-pip.py, line 45) at /app/get-pip.py"
+    },
+    {
+      "file": "/app/get_nda_policies.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/get_nda_policies.py\", line 40\n    ]\n    ^\nSyntaxError: unmatched ']'\n at /app/get_nda_policies.py"
+    },
+    {
+      "file": "/app/quant_cli.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: unexpected indent (quant_cli.py, line 27) at /app/quant_cli.py"
+    },
+    {
+      "file": "/app/research_a_specific_sources.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/research_a_specific_sources.py\", line 29\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/research_a_specific_sources.py"
+    },
+    {
+      "file": "/app/research_real_sources.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/research_real_sources.py\", line 35\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/research_real_sources.py"
+    },
+    {
+      "file": "/app/run_ai_framework.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/run_ai_framework.py\", line 31\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/run_ai_framework.py"
+    },
+    {
+      "file": "/app/run_autogen.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/run_autogen.py\", line 42\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/run_autogen.py"
+    },
+    {
+      "file": "/app/start_data_loading.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: unexpected indent (start_data_loading.py, line 20) at /app/start_data_loading.py"
+    },
+    {
+      "file": "/app/trigger_download_correct.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 12 (trigger_download_correct.py, line 13) at /app/trigger_download_correct.py"
+    },
+    {
+      "file": "/app/trigger_unified_download.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 16 (trigger_unified_download.py, line 17) at /app/trigger_unified_download.py"
+    },
+    {
+      "file": "/app/update_all_work_items.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 11 (update_all_work_items.py, line 12) at /app/update_all_work_items.py"
+    },
+    {
+      "file": "/app/api/endpoints.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 12 (endpoints.py, line 13) at /app/api/endpoints.py"
+    },
+    {
+      "file": "/app/api/main.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 9 (main.py, line 10) at /app/api/main.py"
+    },
+    {
+      "file": "/app/autogen/autogen_service.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/autogen/autogen_service.py\", line 3\n    self.generator.generate(strategy_id=f\"{trader_type.value}_cataclysm_new_{i + 1}\")                        for i in range(new_individuals_count)                    ]                    self.populations[trader_type] = survivors + new_individuals                    print()\n                                                                                                                                                                      ^\nSyntaxError: unmatched ']'\n at /app/autogen/autogen_service.py"
+    },
+    {
+      "file": "/app/autogen/data_partitioner.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/autogen/data_partitioner.py\", line 1\n    \"\"\"环境数据分区器 - 基于MarketEnvJudge的历史数据分区功能：1. 利用MarketEnvJudge对历史数据进行市场环境打标2. 按环境类型创建数据子集3. 支持增量数据更新\"\"\"import loggingfrom typing import Dict, Optionalimport pandas as pdfrom strategies.market_env_judge import MarketEnv, MarketEnvJudgelogger = logging.getLogger(__name__)class EnvironmentDataPartitioner:    \"\"\"基于市场环境的数据分区器\"\"\"    def __init__(self, market_env_judge: Optional[MarketEnvJudge] = None):        \"\"\"        初始化分区器        Args:            market_env_judge: 市场环境判断器实例，如为None则创建默认实例        \"\"\"        self.env_judge = market_env_judge or MarketEnvJudge()        self.partition_cache: Dict[str, pd.DataFrame] = {}    def partition_by_environment()\n                                                                                                       ^^^^^^\nSyntaxError: invalid syntax\n at /app/autogen/data_partitioner.py"
+    },
+    {
+      "file": "/app/autogen/evaluator.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/autogen/evaluator.py\", line 3\n    current_phenotype, population_phenotypes if population_phenotypes else []        )        general_performance[\"novelty_score\"] = novelty_score        # 6. 计算交易员匹配度（现在包含新颖性）        trader_fitness = self._calculate_trader_fitness(general_performance, contextual_performance)        return {}\n                                                                                     ^\nSyntaxError: unmatched ')'\n at /app/autogen/evaluator.py"
+    },
+    {
+      "file": "/app/autogen/evolution_zoned.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/autogen/evolution_zoned.py\", line 3\n    \"learning_rate\": {\"type\": \"float\", \"low\": 0.0001, \"high\": 0.01},            \"batch_size\": {\"type\": \"int\", \"low\": 16, \"high\": 128},            \"hidden_size\": {\"type\": \"int\", \"low\": 32, \"high\": 256},            \"dropout_rate\": {\"type\": \"float\", \"low\": 0.1, \"high\": 0.5},        }        self.evolution_optimizer = EvolutionaryOptimizer()\n                                                                                                                                                                                                                                                                                        ^\nSyntaxError: unmatched '}'\n at /app/autogen/evolution_zoned.py"
+    },
+    {
+      "file": "/app/autogen/generated_strategy.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/autogen/generated_strategy.py\", line 3\n    \"action\": \"buy\",                    \"symbol\": symbol,                    \"position\": 1.0,                    \"amount\": 100,                    \"price\": 0.0,                    \"confidence\": 0.8,                }                break            elif self._evaluate_logic(self.sell_logic, indicator_values, symbol):                decision = {}\n                                                                                                                                                                                                                      ^\nSyntaxError: unmatched '}'\n at /app/autogen/generated_strategy.py"
+    },
+    {
+      "file": "/app/autogen/generator.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/autogen/generator.py\", line 3\n    \"indicator_class\": ind_space.indicator_class,                \"params\": {p.name: p.range for p in ind_space.parameters},            }        # 预定义买卖条件        buy_conditions = []\n                                                                                                                                       ^\nSyntaxError: unmatched '}'\n at /app/autogen/generator.py"
+    },
+    {
+      "file": "/app/autogen/monitor.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/autogen/monitor.py\", line 3\n    \"diversity\"            ] < diversity_threshold:                diagnoses[trader_type].append(\"premature_convergence\")            # 2. 诊断停滞 (Stagnation)            stagnation_generations = self.config.get(\"stagnation_generations\", 10)            if len(self.history) >= stagnation_generations:                recent_max_fitnesses = []\n                           ^\nSyntaxError: unmatched ']'\n at /app/autogen/monitor.py"
+    },
+    {
+      "file": "/app/autogen/run_autogen.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/autogen/run_autogen.py\", line 3\n    generations=generations, population_size=population_size, start_date=\"2022-01-01\", end_date=\"2023-12-31\"    )    logging.info(\"流程结束。\")if __name__ == \"__main__\":    main()\n                                                                                                                ^\nSyntaxError: unmatched ')'\n at /app/autogen/run_autogen.py"
+    },
+    {
+      "file": "/app/autogen/search_space.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/autogen/search_space.py\", line 5\n    ParameterSpace(name=\"period\", param_type=\"int\", range=[14, 21, 28]),            ParameterSpace(name=\"oversold_threshold\", param_type=\"int\", range=[20, 30]),            ParameterSpace(name=\"overbought_threshold\", param_type=\"int\", range=[70, 80]),        ],    )    # 3. MACD    macd_indicator = IndicatorSpace()\n                                                                                                                                                                                                                                                                  ^\nSyntaxError: unmatched ']'\n at /app/autogen/search_space.py"
+    },
+    {
+      "file": "/app/autogen/analysis/analyze_results.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 7 (analyze_results.py, line 8) at /app/autogen/analysis/analyze_results.py"
+    },
+    {
+      "file": "/app/autogen/analysis/result_analyzer.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/autogen/analysis/result_analyzer.py\", line 4\n    \"performance_metrics.sharpe_ratio\": \"mean\",                    \"performance_metrics.total_return\": \"mean\",                    \"strategy_id\": \"count\",                                        .rename(columns={\"strategy_id\": \"策略数量\"})            .sort_values(by=\"performance_metrics.sharpe_ratio\", ascending=False)        )        report += env_perf.to_markdown()        report += \"\\n\\n\"        # 最佳策略        report += \"### 最佳环境策略\\n\"        if not successful_evolutions.empty:            best_strategy = successful_evolutions.loc[]\n                                                                                                                                                                                                                                                                                                                                 ^\nSyntaxError: unmatched ')'\n at /app/autogen/analysis/result_analyzer.py"
+    },
+    {
+      "file": "/app/autogen/persistence/mongo_adapter.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/autogen/persistence/mongo_adapter.py\", line 5\n    \"run_id\": \"$_id\",                    \"start_time\": \"$start_time\",                    \"generation_count\": \"$generation_count\",                    \"_id\": 0,                            },                runs = list(self.collection.aggregate(pipeline))        return runs    def get_generations_by_run_id(self, run_id):        \"\"\"        根据 run_id 获取所有代。        \"\"\"        return list(self.collection.find({\"run_id\": run_id}))    def get_best_strategy_by_generation_id(self, generation_id):        \"\"\"        根据 generation_id 获取最佳策略。        \"\"\"        try:            object_id = ObjectId(generation_id)        except Exception:            return None        generation = self.collection.find_one({\"_id\": object_id})        return generation.get(\"best_strategy\") if generation else None    def _prepare_for_mongo(self, data):        \"\"\"        递归清理数据，以便安全地存入 MongoDB。        - 将numpy类型转换为python原生类型。        - 将无法直接序列化的对象转换为字符串。        \"\"\"        if isinstance(data, dict):            return {key: self._prepare_for_mongo(value) for key, value in data.items()}        elif isinstance(data, list):            return [self._prepare_for_mongo(item) for item in data]        elif hasattr(data, \"to_dict\"):            # 如果对象有 to_dict 方法，使用它            return self._prepare_for_mongo(data.to_dict())        elif isinstance(data, (np.integer, np.floating, np.bool_)):            return data.item()        elif isinstance(data, (np.ndarray, pd.Series)):            return data.tolist()        elif isinstance(data, (datetime, ObjectId)):            return data        else:            # 对于其他无法处理的类型，转换为字符串            try:                json.dumps(data)                return data            except (TypeError, OverflowError):                return str(data)    def close(self):        \"\"\"        关闭 MongoDB 连接。        \"\"\"        self.client.close()\n                                                                                                                                                                                          ^\nSyntaxError: unmatched '}'\n at /app/autogen/persistence/mongo_adapter.py"
+    },
+    {
+      "file": "/app/autogen/persistence/result_persistence.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/autogen/persistence/result_persistence.py\", line 1\n    import dataclassesimport datetimeimport numpy as npimport pandas as pdfrom deap import toolsfrom .mongo_adapter import MongoPersistenceAdapterclass ResultPersistence:    \"\"\"    管理进化结果的持久化，支持多种后端（当前为MongoDB）。    \"\"\"    def __init__(self, db_name=\"autogen_results\", collection_name=\"generations\"):        \"\"\"        初始化持久化服务。        \"\"\"        self.adapter = MongoPersistenceAdapter(db_name, collection_name)    def save_generation_results(self, generation, best_strategies, population_by_trader):        \"\"\"        使用适配器保存一代的结果。        \"\"\"        generation_data = {}\n                             ^^^^^^^^^^^^^^\nSyntaxError: invalid syntax\n at /app/autogen/persistence/result_persistence.py"
+    },
+    {
+      "file": "/app/backtest/configs/backtest_config_loader.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 9 (backtest_config_loader.py, line 10) at /app/backtest/configs/backtest_config_loader.py"
+    },
+    {
+      "file": "/app/backtest/data_handling/data_manager.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 14 (data_manager.py, line 15) at /app/backtest/data_handling/data_manager.py"
+    },
+    {
+      "file": "/app/backtest/engine/backtest_engine.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 23 (backtest_engine.py, line 24) at /app/backtest/engine/backtest_engine.py"
+    },
+    {
+      "file": "/app/backtest/result/backtest_result.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/backtest/result/backtest_result.py\", line 1\n    [\"total_return\"] = (self.final_portfolio_value / self.initial_capital) - 1                            # 可以在这里添加更多指标                            def to_dict(self) -> Dict[str, Any]:                                \"\"\"将结果转换为字典格式\"\"\"                                return {}\n                                       ^^^^^^\nSyntaxError: invalid syntax\n at /app/backtest/result/backtest_result.py"
+    },
+    {
+      "file": "/app/backtest/results/result_analyzer.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'try' statement on line 9 (result_analyzer.py, line 10) at /app/backtest/results/result_analyzer.py"
+    },
+    {
+      "file": "/app/backtest/results/standard_report.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 5 (standard_report.py, line 6) at /app/backtest/results/standard_report.py"
+    },
+    {
+      "file": "/app/cache/memory_cache.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 14 (memory_cache.py, line 15) at /app/cache/memory_cache.py"
+    },
+    {
+      "file": "/app/cache/mongo_cache.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'try' statement on line 11 (mongo_cache.py, line 12) at /app/cache/mongo_cache.py"
+    },
+    {
+      "file": "/app/cache/redis_cache.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 15 (redis_cache.py, line 16) at /app/cache/redis_cache.py"
+    },
+    {
+      "file": "/app/config/cache_config.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/config/cache_config.py\", line 12\n    \"dev\": {\n    ^^^^^\nSyntaxError: illegal target for annotation\n at /app/config/cache_config.py"
+    },
+    {
+      "file": "/app/config/config_manager.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/config/config_manager.py\", line 5\n    \"backend\": base.get(\"cache_backend\", \"auto\"),                    \"ttl_seconds\": int(base.get(\"cache_ttl_seconds\", 3600)),                },            ),        }        # 合并到类级配置        self.__class__._config.clear()        self.__class__._config.update(cfg)    def _build_backtest_config(self, base: Dict[str, Any]) -> Dict[str, Any]:        bt = base.get(\"backtest\", {}) if isinstance(base.get(\"backtest\"), dict) else {}        return {}\n                                                                                                                                             ^\nSyntaxError: unmatched '}'\n at /app/config/config_manager.py"
+    },
+    {
+      "file": "/app/config/config_utils.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 8 (config_utils.py, line 9) at /app/config/config_utils.py"
+    },
+    {
+      "file": "/app/config/config_validator.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 15 (config_validator.py, line 16) at /app/config/config_validator.py"
+    },
+    {
+      "file": "/app/config/env_loader.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/config/env_loader.py\", line 1\n    merged)    # ------------------------------ 基础加载 ------------------------------    def _load_config_file(self) -> Dict[str, Any]:        \"\"\"加载 config.json（若缺失或格式错误则返回空字典）\"\"\"        if not os.path.exists(self.config_file_path):            return {}        try:            with open(self.config_file_path, \"r\", encoding=\"utf-8\") as f:                return json.load(f) or {}        except (json.JSONDecodeError, OSError) as e:            # 出错时走安全兜底，不抛异常以保证系统可运行            print(f\"警告: 读取配置文件失败: {e}，将使用默认配置与环境变量覆盖\")            return {}    def _get_default_config(self) -> Dict[str, Any]:        \"\"\"默认配置，尽量覆盖系统运行所需关键项\"\"\"        return {}\n                      ^^^^^^\nSyntaxError: invalid syntax\n at /app/config/env_loader.py"
+    },
+    {
+      "file": "/app/config/redis_sizing.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/config/redis_sizing.py\", line 38\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/config/redis_sizing.py"
+    },
+    {
+      "file": "/app/core/audit.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/audit.py\", line 2\n    \"timestamp\": datetime.now().isoformat(),            \"trace_id\": trace_id,            \"stage\": stage,            **({\"event\": event if event is not None else {}),            \"data\": data,        }        log_file = os.path.join(self.log_dir, f\"audit_{datetime.now().strftime('%Y%m%d')}.jsonl\")        try:            with open(log_file, \"a\", encoding=\"utf-8\") as f:                f.write(json.dumps(log_entry, ensure_ascii=False) + \"\\n\")        except Exception as e:            print(f\"写入审计日志失败: {e}\")        return trace_id# 创建全局审计日志实例audit_logger = AuditLogger()\n                                                                                                                                                                   ^\nSyntaxError: closing parenthesis ')' does not match opening parenthesis '{'\n at /app/core/audit.py"
+    },
+    {
+      "file": "/app/core/backtest_training_control_center.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/backtest_training_control_center.py\", line 215\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/core/backtest_training_control_center.py"
+    },
+    {
+      "file": "/app/core/exceptions.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/exceptions.py\", line 3\n    e: Exception,    error_code: int = 500,    additional_details: Optional[Dict[str, Any]] = None,) -> TradingSystemError:    \"\"\"将普通异常转换为交易系统异常，保持统一的异常结构。\"\"\"    if isinstance(e, TradingSystemError):        return e    details: Dict[str, Any] = dict(additional_details or {})    details[\"original_exception\"] = str(e)    return TradingSystemError(message=f\"{type(e).__name__}: {e!s}\", error_code=error_code, details=details)\n                                                                                                   ^\nSyntaxError: unmatched ')'\n at /app/core/exceptions.py"
+    },
+    {
+      "file": "/app/core/market_env_judge.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'try' statement on line 9 (market_env_judge.py, line 10) at /app/core/market_env_judge.py"
+    },
+    {
+      "file": "/app/core/performance_analyzer.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 7 (performance_analyzer.py, line 8) at /app/core/performance_analyzer.py"
+    },
+    {
+      "file": "/app/core/session.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 7 (session.py, line 8) at /app/core/session.py"
+    },
+    {
+      "file": "/app/core/session_manager.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 8 (session_manager.py, line 9) at /app/core/session_manager.py"
+    },
+    {
+      "file": "/app/core/settings.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'try' statement on line 3 (settings.py, line 5) at /app/core/settings.py"
+    },
+    {
+      "file": "/app/core/signal_to_order.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/signal_to_order.py\", line 3\n    self,        signal: Signal,        portfolio: IPortfolio,        latest_market_data: Dict[str, Dict[str, Any]],        decision_value: float,    ) -> Optional[OrderRequest]:        \"\"\"        为单个信号创建订单请求。        如果不需要交易，则返回 None。        \"\"\"        current_quantity = self._get_current_position(portfolio, signal.symbol)        latest_price = self._get_latest_price(signal.symbol, latest_market_data)        if not latest_price or latest_price <= 0:            return None        target_value = decision_value * float(signal.target_position)        target_quantity = int(target_value / latest_price)        position_difference = target_quantity - current_quantity        # 小于一手不交易        if abs(position_difference) < self.A_SHARE_LOT_SIZE:            return None        side = OrderSide.BUY if position_difference > 0 else OrderSide.SELL        quantity_to_trade = abs(position_difference)        if side == OrderSide.BUY:            available_cash = self._get_available_cash(portfolio)            max_value_to_buy = available_cash * 0.99  # 预留 1% 缓冲            max_quantity_from_cash = int(max_value_to_buy / latest_price)            quantity_to_trade = min(quantity_to_trade, max_quantity_from_cash)        adjusted_quantity = self._round_to_lot_size(quantity_to_trade, self.A_SHARE_LOT_SIZE)        if adjusted_quantity == 0:            return None        if (adjusted_quantity * latest_price) < self.min_trade_value:            return None        return OrderRequest(asset_id=signal.symbol, side=side, quantity=int(adjusted_quantity))    def _round_to_lot_size(self, quantity: float, lot_size: int) -> int:        \"\"\"将数量向下取整到最接近的手数。\"\"\"        return int(quantity // lot_size * lot_size)    def _get_latest_price(self, symbol: str, latest_market_data: Dict[str, Dict[str, Any]]) -> Optional[float]:        \"\"\"        从市场数据快照中获取标的最新价格。        如果配置的价格字段不存在，会尝试使用备用字段。        \"\"\"        market_data = (latest_market_data or {}).get(symbol)        if not market_data:            return None        price = market_data.get(self.price_field)        if isinstance(price, (int, float)) and price > 0:            return float(price)        fallback_fields = [\"close\", \"price\", \"last_price\", \"open\"]        for field in fallback_fields:            if field == self.price_field:                continue            price = market_data.get(field)            if isinstance(price, (int, float)) and price > 0:                return float(price)        return None\n                                                                                                                                                      ^\nSyntaxError: unmatched ')'\n at /app/core/signal_to_order.py"
+    },
+    {
+      "file": "/app/core/system_status.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 61 (system_status.py, line 62) at /app/core/system_status.py"
+    },
+    {
+      "file": "/app/core/data/data_gap_planner.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/data/data_gap_planner.py\", line 3\n    self,        window_start: str,        window_end: str,        coverage_map: Dict[str, Dict],        symbols: Optional[List[str]] = None,        trading_days: Optional[List[str]] = None,        trace_id: Optional[str] = None,    ) -> Dict[str, List[Dict[str, str]]]:        \"\"\"生成每个标的的缺口下载计划。        参数：        - window_start/window_end: 全局时间窗口（YYYY-MM-DD）        - coverage_map: {symbol: {\"segments\":[{\"start\":\"YYYY-MM-DD\",\"end\":\"YYYY-MM-DD\"}, ...]}}        - symbols: 可选，仅为这些标的生成计划；若为空则对 coverage_map 的键集合生成        - trading_days: 可选，直接传入交易日列表（YYYY-MM-DD）；优先级最高        - trace_id: 预留参数（此最小实现不做审计写入）        \"\"\"        # 入口 Guard 校验        if not window_start or not window_end:            logger.warning(\"DataGapPlanner.plan: 缺少时间窗口，返回空计划。\")            return {}        if window_start > window_end:            logger.warning(\"DataGapPlanner.plan: 时间窗口非法（start>end），返回空计划。\")            return {}        if not isinstance(coverage_map, dict):            logger.warning(\"DataGapPlanner.plan: coverage_map 类型非法，返回空计划。\")            return {}        # 目标标的集合        target_symbols = list(symbols) if symbols else sorted(coverage_map.keys())        if not target_symbols:            return {}        # 获取交易日        if trading_days is None:            trading_days = self._get_trading_days(window_start, window_end)        trading_days = self._normalize_dates(trading_days)        trading_days = [d for d in trading_days if window_start <= d <= window_end]        trading_days.sort()        if not trading_days:            logger.info(\"DataGapPlanner.plan: 窗口内无交易日，返回空计划。\")            return {}        # 计算缺口        plan: Dict[str, List[Dict[str, str]]] = {}        for sym in target_symbols:            cov = coverage_map.get(sym) or {}            segs = cov.get(\"segments\") or []            # 1) 计算被覆盖的交易日集合（与窗口相交部分）            covered_days: set[str] = set()            for seg in segs:                s = self._normalize_date(seg.get(\"start\"))                e = self._normalize_date(seg.get(\"end\"))                if not s or not e or s > e:                    continue                # 将覆盖区间与窗口相交后映射到交易日                seg_start = max(s, trading_days[0])                seg_end = min(e, trading_days[-1])                if seg_start > seg_end:                    continue                for d in trading_days:                    if seg_start <= d <= seg_end:                        covered_days.add(d)            # 2) 在交易日序列上寻找未覆盖连续区间            missing: List[Dict[str, str]] = []            in_gap = False            gap_start: Optional[str] = None            for i, d in enumerate(trading_days):                if d not in covered_days and not in_gap:                    in_gap = True                    gap_start = d                elif d in covered_days and in_gap:                    # 关闭段，结束日在前一交易日                    prev_d = trading_days[i - 1] if i > 0 else gap_start                    if gap_start and prev_d and gap_start <= prev_d:                        missing.append({\"start\": gap_start, \"end\": prev_d})                    in_gap = False                    gap_start = None            # 尾段闭合            if in_gap and gap_start:                missing.append({\"start\": gap_start, \"end\": trading_days[-1]})            if missing:                plan[sym] = missing        return plan    # -------------------- 内部工具方法 --------------------    def _get_trading_days(self, start_date: str, end_date: str) -> List[str]:        \"\"\"获取交易日列表（YYYY-MM-DD）。优先：        1) 注入 calendar_provider；2) 工作日近似（Mon-Fri）。        \"\"\"        # 外部注入        if self.calendar_provider:            try:                days = self.calendar_provider(start_date, end_date) or []                return self._normalize_dates(days)            except Exception as e:                logger.error(f\"calendar_provider 调用失败，降级到本地实现: {e}\")        # 工作日近似        try:            rng = pd.bdate_range(start=start_date, end=end_date, freq=\"C\", weekmask=\"Mon Tue Wed Thu Fri\")            return [d.strftime(\"%Y-%m-%d\") for d in rng]        except Exception:            return []    @staticmethod    def _normalize_date(d: Optional[str]) -> Optional[str]:        if not d:            return None        s = str(d).strip()        if len(s) == 10 and s[4] == \"-\" and s[7] == \"-\":            return s        if len(s) == 8 and s.isdigit():            # YYYYMMDD -> YYYY-MM-DD            return f\"{s[0:4]}-{s[4:6]}-{s[6:8]}\"        try:            return pd.to_datetime(s).strftime(\"%Y-%m-%d\")        except Exception:            return None    @classmethod    def _normalize_dates(cls, days: Optional[List[str]]) -> List[str]:        if not days:            return []        out: List[str] = []        for d in days:            nd = cls._normalize_date(d)            if nd:                out.append(nd)        # 去重排序        return sorted(set(out))\n                                                                                                                                                                                                                                         ^\nSyntaxError: unmatched ')'\n at /app/core/data/data_gap_planner.py"
+    },
+    {
+      "file": "/app/core/data/data_update_service.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/data/data_update_service.py\", line 5\n    status=\"running\",                progress=progress_pct,                message=f\"Execute plan: {start_date} - {end_date}\",                data_type=\"historical\",                start_date=start_date,                end_date=end_date,                total_stocks=len(symbols),                completed_stocks=0,                total_tasks=total_tasks,                completed_tasks=completed_tasks_at_start,                start_time=datetime.now().isoformat(),                symbols=symbols,            )        # 选择并行度（尽量兼容不同配置路径，不强依赖其中之一）        max_workers = ()\n                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             ^\nSyntaxError: unmatched ')'\n at /app/core/data/data_update_service.py"
+    },
+    {
+      "file": "/app/core/data/market_data_provider.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/data/market_data_provider.py\", line 1\n    from typing import Dict, Listimport pandas as pdfrom backtest.data_handling.data_manager import BacktestDataManagerfrom strategies.market_env_judge import MarketEnvJudgeclass MarketDataProvider:    \"\"\"    提供市场数据，包括K线和市场环境。    \"\"\"    def __init__(self, data_manager: BacktestDataManager):        self.data_manager = data_manager        self.market_env_judge = MarketEnvJudge()    def get_all_data()\n                                        ^^^^^^\nSyntaxError: invalid syntax\n at /app/core/data/market_data_provider.py"
+    },
+    {
+      "file": "/app/core/data/structures.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/data/structures.py\", line 1\n    。        \"\"\"        if date not in self.data.index:            return {}        snapshot: Dict[str, Dict[str, Any]] = {}        if isinstance(self.data.columns, pd.MultiIndex):            row = self.data.loc[date]            for sym in self.assets:                if sym in row.index.get_level_values(0):                    fields = row.loc[sym]                    price_val = ()\n                                           ^^^^^^^^^\nSyntaxError: invalid syntax\n at /app/core/data/structures.py"
+    },
+    {
+      "file": "/app/core/evaluation/dynamic_parameter_adjuster.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/evaluation/dynamic_parameter_adjuster.py\", line 173\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/core/evaluation/dynamic_parameter_adjuster.py"
+    },
+    {
+      "file": "/app/core/evaluation/feedback_analyzer.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/evaluation/feedback_analyzer.py\", line 193\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/core/evaluation/feedback_analyzer.py"
+    },
+    {
+      "file": "/app/core/evaluation/optimization_loop.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 11 (optimization_loop.py, line 12) at /app/core/evaluation/optimization_loop.py"
+    },
+    {
+      "file": "/app/core/evaluation/ssot_evaluator.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/evaluation/ssot_evaluator.py\", line 56\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/core/evaluation/ssot_evaluator.py"
+    },
+    {
+      "file": "/app/core/evaluation/trader_evaluator.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/evaluation/trader_evaluator.py\", line 50\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/core/evaluation/trader_evaluator.py"
+    },
+    {
+      "file": "/app/core/evaluation/trend_strategy.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 6 (trend_strategy.py, line 7) at /app/core/evaluation/trend_strategy.py"
+    },
+    {
+      "file": "/app/core/evaluation/volatility_strategy.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 6 (volatility_strategy.py, line 7) at /app/core/evaluation/volatility_strategy.py"
+    },
+    {
+      "file": "/app/core/events/events.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/events/events.py\", line 3\n    self,        strategy_tag: str,        symbol: str,        order_type: str,        quantity: int,        direction: str,        price: Optional[float] = None,        order_id: Optional[str] = None,        metadata: Optional[Dict[str, Any]] = None,        timestamp: Optional[datetime] = None,    ):        super().__init__(type=EventType.ORDER, timestamp=timestamp or datetime.now())        self.strategy_tag = strategy_tag        self.symbol = symbol        self.order_type = order_type        self.quantity = quantity        self.direction = direction        self.price = price        self.order_id = order_id        self.metadata = metadata or {}@dataclassclass FillEvent(Event):    \"\"\"    成交事件    包含订单执行结果，用于更新投资组合状态。    基于 backtest_engine.py 中的使用模式设计。    \"\"\"    strategy_tag: str    symbol: str    quantity: int    direction: str  # 'BUY', 'SELL'    fill_price: float    commission: float = 0.0    order_id: Optional[str] = None    fill_id: Optional[str] = None    metadata: Optional[Dict[str, Any]] = None    def __init__()\n                                                                                                                                                                                                                                                                                                            ^\nSyntaxError: unmatched ')'\n at /app/core/events/events.py"
+    },
+    {
+      "file": "/app/core/events/event_queue.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 15 (event_queue.py, line 16) at /app/core/events/event_queue.py"
+    },
+    {
+      "file": "/app/core/events/event_types.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 10 (event_types.py, line 11) at /app/core/events/event_types.py"
+    },
+    {
+      "file": "/app/core/execution/i_execution.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 8 (i_execution.py, line 9) at /app/core/execution/i_execution.py"
+    },
+    {
+      "file": "/app/core/execution/i_fee_model.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 7 (i_fee_model.py, line 8) at /app/core/execution/i_fee_model.py"
+    },
+    {
+      "file": "/app/core/execution/i_order.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/execution/i_order.py\", line 1\n    import uuidfrom abc import ABC, abstractmethodfrom dataclasses import dataclass, fieldfrom datetime import datetimefrom enum import Enumfrom typing import Any, Dict, Optionalclass OrderType(Enum):    MARKET = \"MARKET\"    LIMIT = \"LIMIT\"class TimeInForce(Enum):    GTC = \"GTC\"  # Good 'Til Canceled    IOC = \"IOC\"  # Immediate or Cancel    FOK = \"FOK\"  # Fill or Killclass OrderStatus(Enum):    PENDING = \"PENDING\"  # 订单已创建但尚未发送到交易所    OPEN = \"OPEN\"  # 订单已在交易所激活，等待撮合    PARTIALLY_FILLED = \"PARTIALLY_FILLED\"  # 订单部分成交    FILLED = \"FILLED\"  # 订单完全成交    CANCELED = \"CANCELED\"  # 订单已被用户或系统取消    REJECTED = \"REJECTED\"  # 订单被交易所拒绝class IOrder(ABC):    \"\"\"订单接口定义\"\"\"    @abstractmethod    def to_dict(self) -> Dict[str, Any]:        \"\"\"将订单转换为字典\"\"\"        raise NotImplementedError    @abstractmethod    def validate(self) -> bool:        \"\"\"验证订单有效性\"\"\"        raise NotImplementedError@dataclassclass Order(IOrder):    asset_id: str    quantity: float    order_type: OrderType    side: str  # 'BUY' or 'SELL'    limit_price: Optional[float] = None    time_in_force: TimeInForce = TimeInForce.GTC    order_id: str = field(default_factory=lambda: str(uuid.uuid4()))    created_at: datetime = field(default_factory=datetime.now)    status: OrderStatus = OrderStatus.PENDING    tags: Optional[Dict[str, Any]] = None    def __post_init__(self) -> None:        self.validate()    def to_dict(self) -> Dict[str, Any]:        return {}\n                    ^^^\nSyntaxError: invalid syntax\n at /app/core/execution/i_order.py"
+    },
+    {
+      "file": "/app/core/execution/i_portfolio.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 8 (i_portfolio.py, line 9) at /app/core/execution/i_portfolio.py"
+    },
+    {
+      "file": "/app/core/execution/i_reconciler.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/execution/i_reconciler.py\", line 1\n    from abc import ABC, abstractmethodfrom typing import Any, Dict, List, Optionalfrom .i_portfolio import IPortfoliofrom .i_trade import ITradeclass IReconciler(ABC):    \"\"\"对账接口定义\"\"\"    @abstractmethod    def __init__(self, config: Optional[Dict[str, Any]] = None):        \"\"\"        初始化对账器        Args:            config: 配置参数，可选        \"\"\"        raise NotImplementedError    @abstractmethod    def reconcile()\n                                            ^^^^^^\nSyntaxError: invalid syntax\n at /app/core/execution/i_reconciler.py"
+    },
+    {
+      "file": "/app/core/execution/i_slippage_model.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 7 (i_slippage_model.py, line 8) at /app/core/execution/i_slippage_model.py"
+    },
+    {
+      "file": "/app/core/execution/i_trade.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/execution/i_trade.py\", line 1\n    from abc import ABC, abstractmethodfrom datetime import datetimefrom typing import Any, Dict, Optionalfrom .i_order import IOrderclass ITrade(ABC):    \"\"\"成交接口定义\"\"\"    @abstractmethod    def __init__()\n                                            ^^^^^^^^\nSyntaxError: invalid syntax\n at /app/core/execution/i_trade.py"
+    },
+    {
+      "file": "/app/core/execution/paper_trading.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/execution/paper_trading.py\", line 3\n    \"order_id\": self.order_id,            \"asset_id\": self.asset_id,            \"quantity\": self.quantity,            \"limit_price\": self.limit_price,            \"order_type\": self.order_type,            \"side\": self.side,            \"timestamp\": self.timestamp.isoformat(),            \"status\": self.status,            \"tags\": self.tags,            \"fee\": self.fee,            \"executed_price\": self.executed_price,            \"executed_quantity\": self.executed_quantity,        }    def validate(self) -> bool:        if not self.asset_id or self.quantity <= 0:            return False        if self.order_type == \"limit\" and (self.limit_price is None or self.limit_price <= 0):            return False        if self.order_type not in [\"market\", \"limit\"]:            return False        return self.side in [\"buy\", \"sell\"]class PaperTradingTrade(ITrade):    \"\"\"模拟成交记录。\"\"\"    def __init__()\n                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ^\nSyntaxError: unmatched '}'\n at /app/core/execution/paper_trading.py"
+    },
+    {
+      "file": "/app/core/execution/realistic_fee_model.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/execution/realistic_fee_model.py\", line 1\n    :            transfer_fee = trade_value * self.transfer_fee_rate        total_fee = commission + stamp_duty + transfer_fee        # 返回四舍五入到分更贴近日常结算；测试使用近似比较，2位精度即可        return round(total_fee, 4)    def to_dict(self) -> Dict[str, Any]:        return {}\n                                               ^\nSyntaxError: invalid syntax\n at /app/core/execution/realistic_fee_model.py"
+    },
+    {
+      "file": "/app/core/execution/realistic_slippage_model.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/execution/realistic_slippage_model.py\", line 1\n    offset = self.price_impact_factor * math.sqrt(order_value)        side = str(getattr(trade.order, \"side\", \"\")).lower()        if side == \"sell\":            offset = -offset        return round(offset, 4)    def to_dict(self) -> Dict[str, Any]:        return {}\n             ^^^^^^\nSyntaxError: invalid syntax\n at /app/core/execution/realistic_slippage_model.py"
+    },
+    {
+      "file": "/app/core/execution/simple_reconciler.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/execution/simple_reconciler.py\", line 39\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/core/execution/simple_reconciler.py"
+    },
+    {
+      "file": "/app/core/governance/canary_policy.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/governance/canary_policy.py\", line 138\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/core/governance/canary_policy.py"
+    },
+    {
+      "file": "/app/core/governance/evolution_monitor.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/governance/evolution_monitor.py\", line 74\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/core/governance/evolution_monitor.py"
+    },
+    {
+      "file": "/app/core/governance/version_control.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/governance/version_control.py\", line 1\n    import datetimeimport subprocessdef get_git_commit_hash() -> str:    \"\"\"获取当前的 Git Commit Hash。    Returns:        str: 最新的 commit hash，如果获取失败则返回 'N/A'。    \"\"\"    try:        # 优先通过 git 命令获取短哈希        commit_hash = ()\n                          ^^^^^^^^^^^^^\nSyntaxError: invalid syntax\n at /app/core/governance/version_control.py"
+    },
+    {
+      "file": "/app/core/logging/log_config.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/logging/log_config.py\", line 1\n    import jsonimport loggingimport osfrom datetime import datetimefrom logging.handlers import RotatingFileHandlerclass JsonFormatter(logging.Formatter):    \"\"\"简化的 JSON 日志格式化器\"\"\"    def format(self, record: logging.LogRecord) -> str:        log_object = {}\n                      ^^^^^^^^^^^^^\nSyntaxError: invalid syntax\n at /app/core/logging/log_config.py"
+    },
+    {
+      "file": "/app/core/market_state/state_mapper.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/market_state/state_mapper.py\", line 3\n    UnifiedMarketState.TRENDING_UP: \"trending\",            UnifiedMarketState.TRENDING_DOWN: \"trending\",            UnifiedMarketState.CHOPPY: \"choppy\",            UnifiedMarketState.VOLATILE: \"volatile\",            UnifiedMarketState.STABLE: \"stable\",        }        # 反向映射：新闻模块4态 -> 统一状态        _NEWS_TO_UNIFIED: ClassVar[Dict[str, UnifiedMarketState]] = {}\n                                                                                                                                                                                                                                                                    ^\nSyntaxError: unmatched '}'\n at /app/core/market_state/state_mapper.py"
+    },
+    {
+      "file": "/app/core/market_state/state_provider.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 15 (state_provider.py, line 16) at /app/core/market_state/state_provider.py"
+    },
+    {
+      "file": "/app/core/market_state/unified_interface.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/market_state/unified_interface.py\", line 116\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/core/market_state/unified_interface.py"
+    },
+    {
+      "file": "/app/core/market_state/__init__.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/market_state/__init__.py\", line 1\n    \"\"\"市场状态标准化模块提供市场环境官与新闻模块之间的状态映射统一功能\"\"\"from .state_mapper import MarketStateMapper, UnifiedMarketStatefrom .state_provider import MarketStateProviderfrom .unified_interface import MarketEnvConfig, UnifiedMarketEnvInterface__all__ = []\n                                          ^^^^\nSyntaxError: invalid syntax\n at /app/core/market_state/__init__.py"
+    },
+    {
+      "file": "/app/core/performance/performance_utils.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 9 (performance_utils.py, line 10) at /app/core/performance/performance_utils.py"
+    },
+    {
+      "file": "/app/core/position_sizing/env_policy.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 1 (env_policy.py, line 2) at /app/core/position_sizing/env_policy.py"
+    },
+    {
+      "file": "/app/core/position_sizing/position_sizer.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 4 (position_sizer.py, line 5) at /app/core/position_sizing/position_sizer.py"
+    },
+    {
+      "file": "/app/core/position_sizing/sizer_engines.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 14 (sizer_engines.py, line 15) at /app/core/position_sizing/sizer_engines.py"
+    },
+    {
+      "file": "/app/core/strategies/base_strategy.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 6 (base_strategy.py, line 7) at /app/core/strategies/base_strategy.py"
+    },
+    {
+      "file": "/app/core/strategies/simple_ma_strategy.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/strategies/simple_ma_strategy.py\", line 1\n    import numpy as npimport pandas as pdfrom .base_strategy import BaseStrategyclass SimpleMAStrategy(BaseStrategy):    \"\"\"    一个简单的移动平均线交叉策略。    当短期均线上穿长期均线时，产生买入信号 (1)。    当短期均线下穿长期均线时，产生卖出信号 (-1)。    \"\"\"    def generate_signals(self, data: pd.DataFrame) -> pd.DataFrame:        \"\"\"        根据收盘价计算移动平均线并生成信号。        Args:            data (pd.DataFrame): 市场数据，必须包含 'close' 列。            Returns:                pd.DataFrame: 包含 'signal' 列的 DataFrame。                \"\"\"if \"close\" not in data.columns:                    raise ValueError(\"数据中必须包含 'close' 列\")                    # 计算移动平均线                    # 创建信号                    signals[\"signal\"][short_window:] = np.where()\n                             ^^^^^^\nSyntaxError: invalid syntax\n at /app/core/strategies/simple_ma_strategy.py"
+    },
+    {
+      "file": "/app/core/utils/ai_assistant.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/core/utils/ai_assistant.py\", line 82\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/core/utils/ai_assistant.py"
+    },
+    {
+      "file": "/app/core/utils/decorators.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 4 (decorators.py, line 5) at /app/core/utils/decorators.py"
+    },
+    {
+      "file": "/app/core/utils/file_utils.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (file_utils.py, line 6) at /app/core/utils/file_utils.py"
+    },
+    {
+      "file": "/app/core/utils/random_utils.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 13 (random_utils.py, line 14) at /app/core/utils/random_utils.py"
+    },
+    {
+      "file": "/app/core/utils/strategy_config_manager.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 6 (strategy_config_manager.py, line 7) at /app/core/utils/strategy_config_manager.py"
+    },
+    {
+      "file": "/app/core/utils/yaml_config_loader.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 6 (yaml_config_loader.py, line 7) at /app/core/utils/yaml_config_loader.py"
+    },
+    {
+      "file": "/app/execution/order_executor.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 14 (order_executor.py, line 15) at /app/execution/order_executor.py"
+    },
+    {
+      "file": "/app/indicators/atr.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 9 (atr.py, line 10) at /app/indicators/atr.py"
+    },
+    {
+      "file": "/app/indicators/base.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 6 (base.py, line 7) at /app/indicators/base.py"
+    },
+    {
+      "file": "/app/indicators/bb.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 7 (bb.py, line 8) at /app/indicators/bb.py"
+    },
+    {
+      "file": "/app/indicators/cci.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 10 (cci.py, line 11) at /app/indicators/cci.py"
+    },
+    {
+      "file": "/app/indicators/kdj.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 7 (kdj.py, line 8) at /app/indicators/kdj.py"
+    },
+    {
+      "file": "/app/indicators/macd.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/indicators/macd.py\", line 3\n    data[f\"dif_{self.fast_period}_{self.slow_period}\"]                            - data[f\"dea_{self.fast_period}_{self.slow_period}_{self.signal_period}\"]                            ) * 2                        return data\n                                                                                                                                                                                       ^\nSyntaxError: unmatched ')'\n at /app/indicators/macd.py"
+    },
+    {
+      "file": "/app/indicators/manager.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'if' statement on line 16 (manager.py, line 17) at /app/indicators/manager.py"
+    },
+    {
+      "file": "/app/indicators/momentum.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 7 (momentum.py, line 8) at /app/indicators/momentum.py"
+    },
+    {
+      "file": "/app/indicators/obv.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 7 (obv.py, line 8) at /app/indicators/obv.py"
+    },
+    {
+      "file": "/app/indicators/roc.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 7 (roc.py, line 8) at /app/indicators/roc.py"
+    },
+    {
+      "file": "/app/indicators/rsi.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 7 (rsi.py, line 8) at /app/indicators/rsi.py"
+    },
+    {
+      "file": "/app/indicators/sma.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 8 (sma.py, line 9) at /app/indicators/sma.py"
+    },
+    {
+      "file": "/app/indicators/sma_crossover.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 7 (sma_crossover.py, line 8) at /app/indicators/sma_crossover.py"
+    },
+    {
+      "file": "/app/indicators/volatility.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 8 (volatility.py, line 9) at /app/indicators/volatility.py"
+    },
+    {
+      "file": "/app/indicators/wr.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 6 (wr.py, line 7) at /app/indicators/wr.py"
+    },
+    {
+      "file": "/app/news/adaptive_news_weight_engine.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/adaptive_news_weight_engine.py\", line 96\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/news/adaptive_news_weight_engine.py"
+    },
+    {
+      "file": "/app/news/entity_relation_extractor.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/entity_relation_extractor.py\", line 193\n    }\n    ^\nSyntaxError: closing parenthesis '}' does not match opening parenthesis '(' on line 142\n at /app/news/entity_relation_extractor.py"
+    },
+    {
+      "file": "/app/news/event_chain_tracker.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/event_chain_tracker.py\", line 252\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/news/event_chain_tracker.py"
+    },
+    {
+      "file": "/app/news/feature_bus.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 8 (feature_bus.py, line 9) at /app/news/feature_bus.py"
+    },
+    {
+      "file": "/app/news/news_audit_trail.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (news_audit_trail.py, line 6) at /app/news/news_audit_trail.py"
+    },
+    {
+      "file": "/app/news/policy_impact_evaluator.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/policy_impact_evaluator.py\", line 136\n    ]\n    ^\nSyntaxError: unmatched ']'\n at /app/news/policy_impact_evaluator.py"
+    },
+    {
+      "file": "/app/news/signal_fuser.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/signal_fuser.py\", line 174\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/news/signal_fuser.py"
+    },
+    {
+      "file": "/app/news/structured_news_analyzer.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/structured_news_analyzer.py\", line 134\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/news/structured_news_analyzer.py"
+    },
+    {
+      "file": "/app/news/training_coordinator.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/training_coordinator.py\", line 133\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/news/training_coordinator.py"
+    },
+    {
+      "file": "/app/news/ab_testing/news_policy_ab_tester.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 13 (news_policy_ab_tester.py, line 14) at /app/news/ab_testing/news_policy_ab_tester.py"
+    },
+    {
+      "file": "/app/news/analyzers/news_policy_analyzer.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/analyzers/news_policy_analyzer.py\", line 231\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/news/analyzers/news_policy_analyzer.py"
+    },
+    {
+      "file": "/app/news/config/ml_config.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/config/ml_config.py\", line 74\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/news/config/ml_config.py"
+    },
+    {
+      "file": "/app/news/examples/market_state_integration_demo.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/examples/market_state_integration_demo.py\", line 35\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/news/examples/market_state_integration_demo.py"
+    },
+    {
+      "file": "/app/news/examples/structured_news_demo.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/examples/structured_news_demo.py\", line 51\n    ]\n    ^\nSyntaxError: unmatched ']'\n at /app/news/examples/structured_news_demo.py"
+    },
+    {
+      "file": "/app/news/loaders/akshare_news_loader.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/loaders/akshare_news_loader.py\", line 96\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/news/loaders/akshare_news_loader.py"
+    },
+    {
+      "file": "/app/news/loaders/baidu_economic_loader.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/loaders/baidu_economic_loader.py\", line 109\n    ]\n    ^\nSyntaxError: unmatched ']'\n at /app/news/loaders/baidu_economic_loader.py"
+    },
+    {
+      "file": "/app/news/loaders/cls_xinhua_loader.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/loaders/cls_xinhua_loader.py\", line 132\n    ]\n    ^\nSyntaxError: unmatched ']'\n at /app/news/loaders/cls_xinhua_loader.py"
+    },
+    {
+      "file": "/app/news/loaders/eastmoney_news_loader.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 15 (eastmoney_news_loader.py, line 16) at /app/news/loaders/eastmoney_news_loader.py"
+    },
+    {
+      "file": "/app/news/loaders/nbs_news_loader.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/loaders/nbs_news_loader.py\", line 103\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/news/loaders/nbs_news_loader.py"
+    },
+    {
+      "file": "/app/news/loaders/nda_policy_loader.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/loaders/nda_policy_loader.py\", line 91\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/news/loaders/nda_policy_loader.py"
+    },
+    {
+      "file": "/app/news/loaders/reliable_news_loader.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 18 (reliable_news_loader.py, line 19) at /app/news/loaders/reliable_news_loader.py"
+    },
+    {
+      "file": "/app/news/ml/anomaly_detector.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/ml/anomaly_detector.py\", line 215\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/news/ml/anomaly_detector.py"
+    },
+    {
+      "file": "/app/news/ml/policy_impact_predictor.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/ml/policy_impact_predictor.py\", line 226\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/news/ml/policy_impact_predictor.py"
+    },
+    {
+      "file": "/app/news/ml/sentiment_model.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 18 (sentiment_model.py, line 19) at /app/news/ml/sentiment_model.py"
+    },
+    {
+      "file": "/app/news/tests/test_akshare_news_loader.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 6 (test_akshare_news_loader.py, line 7) at /app/news/tests/test_akshare_news_loader.py"
+    },
+    {
+      "file": "/app/news/tests/test_authoritative_news.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/tests/test_authoritative_news.py\", line 77\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/news/tests/test_authoritative_news.py"
+    },
+    {
+      "file": "/app/news/tests/test_baidu_economic_loader.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 10 (test_baidu_economic_loader.py, line 11) at /app/news/tests/test_baidu_economic_loader.py"
+    },
+    {
+      "file": "/app/news/tests/test_data_sources.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 23 (test_data_sources.py, line 24) at /app/news/tests/test_data_sources.py"
+    },
+    {
+      "file": "/app/news/tests/test_eastmoney_loader.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 10 (test_eastmoney_loader.py, line 11) at /app/news/tests/test_eastmoney_loader.py"
+    },
+    {
+      "file": "/app/news/tests/test_feature_bus.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/tests/test_feature_bus.py\", line 34\n    ]\n    ^\nSyntaxError: unmatched ']'\n at /app/news/tests/test_feature_bus.py"
+    },
+    {
+      "file": "/app/news/tests/test_news_policy_analyzer.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 8 (test_news_policy_analyzer.py, line 9) at /app/news/tests/test_news_policy_analyzer.py"
+    },
+    {
+      "file": "/app/news/tests/test_news_system.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/tests/test_news_system.py\", line 63\n    ]\n    ^\nSyntaxError: unmatched ']'\n at /app/news/tests/test_news_system.py"
+    },
+    {
+      "file": "/app/news/tests/test_signal_fuser.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 6 (test_signal_fuser.py, line 7) at /app/news/tests/test_signal_fuser.py"
+    },
+    {
+      "file": "/app/news/tests/test_structured_news.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/news/tests/test_structured_news.py\", line 60\n    ]\n    ^\nSyntaxError: unmatched ']'\n at /app/news/tests/test_structured_news.py"
+    },
+    {
+      "file": "/app/pages/data_quality_dashboard.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 14 (data_quality_dashboard.py, line 15) at /app/pages/data_quality_dashboard.py"
+    },
+    {
+      "file": "/app/rules/stop_loss.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 11 (stop_loss.py, line 14) at /app/rules/stop_loss.py"
+    },
+    {
+      "file": "/app/scripts/check_dependencies.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: unexpected indent (check_dependencies.py, line 21) at /app/scripts/check_dependencies.py"
+    },
+    {
+      "file": "/app/scripts/debug_data_processor_import.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'for' statement on line 9 (debug_data_processor_import.py, line 10) at /app/scripts/debug_data_processor_import.py"
+    },
+    {
+      "file": "/app/scripts/debug_import.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: unexpected indent (debug_import.py, line 9) at /app/scripts/debug_import.py"
+    },
+    {
+      "file": "/app/scripts/debug_import_chain.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'for' statement on line 9 (debug_import_chain.py, line 10) at /app/scripts/debug_import_chain.py"
+    },
+    {
+      "file": "/app/scripts/debug_import_issue.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'try' statement on line 12 (debug_import_issue.py, line 13) at /app/scripts/debug_import_issue.py"
+    },
+    {
+      "file": "/app/scripts/debug_market_env_import.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: unexpected indent (debug_market_env_import.py, line 10) at /app/scripts/debug_market_env_import.py"
+    },
+    {
+      "file": "/app/scripts/debug_reverse_import.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'for' statement on line 9 (debug_reverse_import.py, line 10) at /app/scripts/debug_reverse_import.py"
+    },
+    {
+      "file": "/app/scripts/migrate_news_storage.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/scripts/migrate_news_storage.py\", line 40\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/scripts/migrate_news_storage.py"
+    },
+    {
+      "file": "/app/scripts/run_optimization.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/scripts/run_optimization.py\", line 93\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/scripts/run_optimization.py"
+    },
+    {
+      "file": "/app/scripts/scan_large_py.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: unexpected indent (scan_large_py.py, line 54) at /app/scripts/scan_large_py.py"
+    },
+    {
+      "file": "/app/scripts/update_readme2.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 12 (update_readme2.py, line 13) at /app/scripts/update_readme2.py"
+    },
+    {
+      "file": "/app/services/canary_analysis_service.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 17 (canary_analysis_service.py, line 18) at /app/services/canary_analysis_service.py"
+    },
+    {
+      "file": "/app/services/service_health.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'try' statement on line 4 (service_health.py, line 5) at /app/services/service_health.py"
+    },
+    {
+      "file": "/app/services/strategy_generation_service.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 12 (strategy_generation_service.py, line 13) at /app/services/strategy_generation_service.py"
+    },
+    {
+      "file": "/app/strategies/adaptive_threshold_system.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/adaptive_threshold_system.py\", line 226\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/strategies/adaptive_threshold_system.py"
+    },
+    {
+      "file": "/app/strategies/base_trader.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 18 (base_trader.py, line 19) at /app/strategies/base_trader.py"
+    },
+    {
+      "file": "/app/strategies/double_layer_arbitration.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: unexpected indent (double_layer_arbitration.py, line 21) at /app/strategies/double_layer_arbitration.py"
+    },
+    {
+      "file": "/app/strategies/env_threshold_mapper.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/env_threshold_mapper.py\", line 138\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/strategies/env_threshold_mapper.py"
+    },
+    {
+      "file": "/app/strategies/evolutionary_optimizer.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 18 (evolutionary_optimizer.py, line 19) at /app/strategies/evolutionary_optimizer.py"
+    },
+    {
+      "file": "/app/strategies/fundamental_analyzer.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/fundamental_analyzer.py\", line 79\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/strategies/fundamental_analyzer.py"
+    },
+    {
+      "file": "/app/strategies/fund_behavior_analyzer.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 16 (fund_behavior_analyzer.py, line 17) at /app/strategies/fund_behavior_analyzer.py"
+    },
+    {
+      "file": "/app/strategies/gating_network.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 9 (gating_network.py, line 10) at /app/strategies/gating_network.py"
+    },
+    {
+      "file": "/app/strategies/hook_trader.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 7 (hook_trader.py, line 8) at /app/strategies/hook_trader.py"
+    },
+    {
+      "file": "/app/strategies/hyperparameter_optimizer.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/hyperparameter_optimizer.py\", line 548\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/strategies/hyperparameter_optimizer.py"
+    },
+    {
+      "file": "/app/strategies/market_env_judge.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/market_env_judge.py\", line 156\n    ]\n    ^\nSyntaxError: closing parenthesis ']' does not match opening parenthesis '(' on line 57\n at /app/strategies/market_env_judge.py"
+    },
+    {
+      "file": "/app/strategies/mock_strategy.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/mock_strategy.py\", line 1\n    from typing import TYPE_CHECKING, Any, Dictimport pandas as pdfrom core.strategies.base_strategy import BaseStrategyif TYPE_CHECKING:    from datetime import datetime    class MockStrategy(BaseStrategy):        \"\"\"        一个用于测试的简单模拟策略。        它基于两个移动平均线的交叉来生成信号。        \"\"\"        def __init__(self, config: dict):            super().__init__(config)            # 从参数中获取移动平均线的周期            self.fast_ma = int(self.params.get(\"fast_ma\", 10))            def generate_signals()\n                                                      ^^^^^^\nSyntaxError: invalid syntax\n at /app/strategies/mock_strategy.py"
+    },
+    {
+      "file": "/app/strategies/model_tester.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 10 (model_tester.py, line 11) at /app/strategies/model_tester.py"
+    },
+    {
+      "file": "/app/strategies/moving_average_trader.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 12 (moving_average_trader.py, line 13) at /app/strategies/moving_average_trader.py"
+    },
+    {
+      "file": "/app/strategies/planner.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 13 (planner.py, line 14) at /app/strategies/planner.py"
+    },
+    {
+      "file": "/app/strategies/rebalance_policy.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/rebalance_policy.py\", line 115\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/strategies/rebalance_policy.py"
+    },
+    {
+      "file": "/app/strategies/rl_strategy_adapter.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 9 (rl_strategy_adapter.py, line 10) at /app/strategies/rl_strategy_adapter.py"
+    },
+    {
+      "file": "/app/strategies/sector_rotation_analyzer.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/sector_rotation_analyzer.py\", line 3\n    self,                                    returns: pd.DataFrame,                                    volatility: pd.Series,                                    relative_strength: pd.Series,                                ) -> List[str]:                                    \"\"\"生成板块轮动建议\"\"\"                                    # 实现建议生成逻辑                                    # 这里使用简单的规则：选择相对强度高且波动率低的板块\n                                                                                                                                                                                                                              ^\nSyntaxError: unmatched ')'\n at /app/strategies/sector_rotation_analyzer.py"
+    },
+    {
+      "file": "/app/strategies/stock_selector.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 19 (stock_selector.py, line 20) at /app/strategies/stock_selector.py"
+    },
+    {
+      "file": "/app/strategies/strategy_evaluator_selector.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/strategy_evaluator_selector.py\", line 93\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/strategies/strategy_evaluator_selector.py"
+    },
+    {
+      "file": "/app/strategies/strategy_manager.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/strategy_manager.py\", line 529\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/strategies/strategy_manager.py"
+    },
+    {
+      "file": "/app/strategies/strategy_registry.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/strategy_registry.py\", line 191\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/strategies/strategy_registry.py"
+    },
+    {
+      "file": "/app/strategies/training_evaluator_selector.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 18 (training_evaluator_selector.py, line 19) at /app/strategies/training_evaluator_selector.py"
+    },
+    {
+      "file": "/app/strategies/training_manager.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'if' statement on line 10 (training_manager.py, line 11) at /app/strategies/training_manager.py"
+    },
+    {
+      "file": "/app/strategies/__init__.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/__init__.py\", line 16\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/strategies/__init__.py"
+    },
+    {
+      "file": "/app/strategies/ai_traders/ai_base_trader.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 10 (ai_base_trader.py, line 11) at /app/strategies/ai_traders/ai_base_trader.py"
+    },
+    {
+      "file": "/app/strategies/ai_traders/ai_evolutionary_framework.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/ai_traders/ai_evolutionary_framework.py\", line 72\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/strategies/ai_traders/ai_evolutionary_framework.py"
+    },
+    {
+      "file": "/app/strategies/ai_traders/base_agent.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'try' statement on line 8 (base_agent.py, line 11) at /app/strategies/ai_traders/base_agent.py"
+    },
+    {
+      "file": "/app/strategies/ai_traders/genetic_trader.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/ai_traders/genetic_trader.py\", line 58\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/strategies/ai_traders/genetic_trader.py"
+    },
+    {
+      "file": "/app/strategies/ai_traders/reinforcement_learning.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/ai_traders/reinforcement_learning.py\", line 182\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/strategies/ai_traders/reinforcement_learning.py"
+    },
+    {
+      "file": "/app/strategies/ai_traders/trader_explorer.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/ai_traders/trader_explorer.py\", line 176\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/strategies/ai_traders/trader_explorer.py"
+    },
+    {
+      "file": "/app/strategies/ai_traders/trader_opportunistic.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/ai_traders/trader_opportunistic.py\", line 80\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/strategies/ai_traders/trader_opportunistic.py"
+    },
+    {
+      "file": "/app/strategies/ai_traders/trader_stable.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/ai_traders/trader_stable.py\", line 121\n    ]\n    ^\nSyntaxError: unmatched ']'\n at /app/strategies/ai_traders/trader_stable.py"
+    },
+    {
+      "file": "/app/strategies/ai_traders/trader_trend.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/ai_traders/trader_trend.py\", line 267\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/strategies/ai_traders/trader_trend.py"
+    },
+    {
+      "file": "/app/strategies/capital/canary_manager.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 8 (canary_manager.py, line 9) at /app/strategies/capital/canary_manager.py"
+    },
+    {
+      "file": "/app/strategies/capital/dynamic_position_strategy.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/capital/dynamic_position_strategy.py\", line 176\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/strategies/capital/dynamic_position_strategy.py"
+    },
+    {
+      "file": "/app/strategies/capital/event_response_templates.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/capital/event_response_templates.py\", line 43\n    }\n    ^\nSyntaxError: closing parenthesis '}' does not match opening parenthesis '(' on line 37\n at /app/strategies/capital/event_response_templates.py"
+    },
+    {
+      "file": "/app/strategies/capital/fund_event_integration.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/capital/fund_event_integration.py\", line 81\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/strategies/capital/fund_event_integration.py"
+    },
+    {
+      "file": "/app/strategies/capital/fund_event_listener.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/capital/fund_event_listener.py\", line 104\n    }\n    ^\nSyntaxError: closing parenthesis '}' does not match opening parenthesis '(' on line 85\n at /app/strategies/capital/fund_event_listener.py"
+    },
+    {
+      "file": "/app/strategies/market_env_components/analysis.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/strategies/market_env_components/analysis.py\", line 57\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/strategies/market_env_components/analysis.py"
+    },
+    {
+      "file": "/app/strategies/market_env_components/datasets.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 14 (datasets.py, line 15) at /app/strategies/market_env_components/datasets.py"
+    },
+    {
+      "file": "/app/strategies/market_env_components/kmeans_utils.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 7 (kmeans_utils.py, line 8) at /app/strategies/market_env_components/kmeans_utils.py"
+    },
+    {
+      "file": "/app/strategies/risk/optimizer.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 14 (optimizer.py, line 15) at /app/strategies/risk/optimizer.py"
+    },
+    {
+      "file": "/app/strategies/risk/risk_manager.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 16 (risk_manager.py, line 17) at /app/strategies/risk/risk_manager.py"
+    },
+    {
+      "file": "/app/strategies/risk/test_risk_manager.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: unexpected indent (test_risk_manager.py, line 15) at /app/strategies/risk/test_risk_manager.py"
+    },
+    {
+      "file": "/app/tests/conftest.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'if' statement on line 8 (conftest.py, line 9) at /app/tests/conftest.py"
+    },
+    {
+      "file": "/app/tests/connection_test.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 13 (connection_test.py, line 14) at /app/tests/connection_test.py"
+    },
+    {
+      "file": "/app/tests/data_loader_test.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 13 (data_loader_test.py, line 14) at /app/tests/data_loader_test.py"
+    },
+    {
+      "file": "/app/tests/data_source_integration_test.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 18 (data_source_integration_test.py, line 19) at /app/tests/data_source_integration_test.py"
+    },
+    {
+      "file": "/app/tests/final_data_test.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 12 (final_data_test.py, line 13) at /app/tests/final_data_test.py"
+    },
+    {
+      "file": "/app/tests/simple_data_test.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: unexpected indent (simple_data_test.py, line 17) at /app/tests/simple_data_test.py"
+    },
+    {
+      "file": "/app/tests/test_adaptive_threshold_system.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_adaptive_threshold_system.py, line 7) at /app/tests/test_adaptive_threshold_system.py"
+    },
+    {
+      "file": "/app/tests/test_akshare_news_loader.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_akshare_news_loader.py, line 7) at /app/tests/test_akshare_news_loader.py"
+    },
+    {
+      "file": "/app/tests/test_authoritative_news.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_authoritative_news.py, line 7) at /app/tests/test_authoritative_news.py"
+    },
+    {
+      "file": "/app/tests/test_autogen_service.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_autogen_service.py, line 7) at /app/tests/test_autogen_service.py"
+    },
+    {
+      "file": "/app/tests/test_autogen_service_integration.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_autogen_service_integration.py, line 7) at /app/tests/test_autogen_service_integration.py"
+    },
+    {
+      "file": "/app/tests/test_base_trader.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_base_trader.py, line 7) at /app/tests/test_base_trader.py"
+    },
+    {
+      "file": "/app/tests/test_cache_biz_integration_pytest.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_cache_biz_integration_pytest.py, line 7) at /app/tests/test_cache_biz_integration_pytest.py"
+    },
+    {
+      "file": "/app/tests/test_canary_policy.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_canary_policy.py, line 7) at /app/tests/test_canary_policy.py"
+    },
+    {
+      "file": "/app/tests/test_clean_transform.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_clean_transform.py, line 7) at /app/tests/test_clean_transform.py"
+    },
+    {
+      "file": "/app/tests/test_config_mapping_in_docker.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_config_mapping_in_docker.py, line 6) at /app/tests/test_config_mapping_in_docker.py"
+    },
+    {
+      "file": "/app/tests/test_data_loader.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/tests/test_data_loader.py\", line 3\n    )                assert_frame_equal(result_df, expected_df)                if __name__ == \"__main__\":                    unittest.main(verbosity=2)\n    ^\nSyntaxError: unmatched ')'\n at /app/tests/test_data_loader.py"
+    },
+    {
+      "file": "/app/tests/test_data_processor.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_data_processor.py, line 7) at /app/tests/test_data_processor.py"
+    },
+    {
+      "file": "/app/tests/test_data_processor_refactor.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_data_processor_refactor.py, line 7) at /app/tests/test_data_processor_refactor.py"
+    },
+    {
+      "file": "/app/tests/test_data_quality.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/tests/test_data_quality.py\", line 1\n    import tempfileimport unittestfrom unittest.mock import patchimport numpy as npimport pandas as pdclass TestDataQuality(unittest.TestCase):    def setUp(self):        \"\"\"Set up test data and instances.\"\"\"        self.test_data = pd.DataFrame()\n                          ^^^^^^^^^^^^\nSyntaxError: invalid syntax\n at /app/tests/test_data_quality.py"
+    },
+    {
+      "file": "/app/tests/test_data_sources.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_data_sources.py, line 7) at /app/tests/test_data_sources.py"
+    },
+    {
+      "file": "/app/tests/test_data_source_manager.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/tests/test_data_source_manager.py\", line 4\n    \"stock_daily\": [\"tushare\", \"baostock\"],                        ,                    },                }                def test_get_source_priority_fallback(self):                    # Test fallback to default priority when config is missing                    self.mock_cm.get_config.return_value = {}                    # The default priority is [\"tushare\", \"akshare\", \"baostock\"]                    self.assertEqual(priority, [\"tushare\", \"akshare\", \"baostock\"])                    if __name__ == \"__main__\":                        unittest.main(verbosity=2)\n                                                                                        ^\nSyntaxError: unmatched '}'\n at /app/tests/test_data_source_manager.py"
+    },
+    {
+      "file": "/app/tests/test_dla_rm_integration.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_dla_rm_integration.py, line 7) at /app/tests/test_dla_rm_integration.py"
+    },
+    {
+      "file": "/app/tests/test_double_layer_arbitration.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_double_layer_arbitration.py, line 7) at /app/tests/test_double_layer_arbitration.py"
+    },
+    {
+      "file": "/app/tests/test_end_time_datetime_fix.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_end_time_datetime_fix.py, line 7) at /app/tests/test_end_time_datetime_fix.py"
+    },
+    {
+      "file": "/app/tests/test_etm_risk_manager_integration.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_etm_risk_manager_integration.py, line 7) at /app/tests/test_etm_risk_manager_integration.py"
+    },
+    {
+      "file": "/app/tests/test_feature_bus.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_feature_bus.py, line 7) at /app/tests/test_feature_bus.py"
+    },
+    {
+      "file": "/app/tests/test_filename_format_fix.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_filename_format_fix.py, line 7) at /app/tests/test_filename_format_fix.py"
+    },
+    {
+      "file": "/app/tests/test_file_consistency.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_file_consistency.py, line 7) at /app/tests/test_file_consistency.py"
+    },
+    {
+      "file": "/app/tests/test_fund_behavior_large_order.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_fund_behavior_large_order.py, line 7) at /app/tests/test_fund_behavior_large_order.py"
+    },
+    {
+      "file": "/app/tests/test_fund_event_integration.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_fund_event_integration.py, line 7) at /app/tests/test_fund_event_integration.py"
+    },
+    {
+      "file": "/app/tests/test_hook_trader.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_hook_trader.py, line 7) at /app/tests/test_hook_trader.py"
+    },
+    {
+      "file": "/app/tests/test_import.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_import.py, line 7) at /app/tests/test_import.py"
+    },
+    {
+      "file": "/app/tests/test_import_paths.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 13 (test_import_paths.py, line 14) at /app/tests/test_import_paths.py"
+    },
+    {
+      "file": "/app/tests/test_index_aliases.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_index_aliases.py, line 7) at /app/tests/test_index_aliases.py"
+    },
+    {
+      "file": "/app/tests/test_index_and_merge.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_index_and_merge.py, line 7) at /app/tests/test_index_and_merge.py"
+    },
+    {
+      "file": "/app/tests/test_index_coverage.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_index_coverage.py, line 7) at /app/tests/test_index_coverage.py"
+    },
+    {
+      "file": "/app/tests/test_indicator_loading.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_indicator_loading.py, line 7) at /app/tests/test_indicator_loading.py"
+    },
+    {
+      "file": "/app/tests/test_market_env_judge.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_market_env_judge.py, line 7) at /app/tests/test_market_env_judge.py"
+    },
+    {
+      "file": "/app/tests/test_market_state_integration.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_market_state_integration.py, line 6) at /app/tests/test_market_state_integration.py"
+    },
+    {
+      "file": "/app/tests/test_monitor.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_monitor.py, line 6) at /app/tests/test_monitor.py"
+    },
+    {
+      "file": "/app/tests/test_news_adaptive_system.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_news_adaptive_system.py, line 6) at /app/tests/test_news_adaptive_system.py"
+    },
+    {
+      "file": "/app/tests/test_news_ml_integration.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_news_ml_integration.py, line 6) at /app/tests/test_news_ml_integration.py"
+    },
+    {
+      "file": "/app/tests/test_news_policy_ab_tester.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_news_policy_ab_tester.py, line 6) at /app/tests/test_news_policy_ab_tester.py"
+    },
+    {
+      "file": "/app/tests/test_news_policy_analyzer.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_news_policy_analyzer.py, line 6) at /app/tests/test_news_policy_analyzer.py"
+    },
+    {
+      "file": "/app/tests/test_optimization_loop.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_optimization_loop.py, line 6) at /app/tests/test_optimization_loop.py"
+    },
+    {
+      "file": "/app/tests/test_order_lifecycle.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_order_lifecycle.py, line 6) at /app/tests/test_order_lifecycle.py"
+    },
+    {
+      "file": "/app/tests/test_planner.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_planner.py, line 6) at /app/tests/test_planner.py"
+    },
+    {
+      "file": "/app/tests/test_quant_cli_load_service_config.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_quant_cli_load_service_config.py, line 6) at /app/tests/test_quant_cli_load_service_config.py"
+    },
+    {
+      "file": "/app/tests/test_quant_system_init.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_quant_system_init.py, line 6) at /app/tests/test_quant_system_init.py"
+    },
+    {
+      "file": "/app/tests/test_random_utils.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_random_utils.py, line 6) at /app/tests/test_random_utils.py"
+    },
+    {
+      "file": "/app/tests/test_rebalance_policy.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_rebalance_policy.py, line 6) at /app/tests/test_rebalance_policy.py"
+    },
+    {
+      "file": "/app/tests/test_sector_rotation_analyzer.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_sector_rotation_analyzer.py, line 6) at /app/tests/test_sector_rotation_analyzer.py"
+    },
+    {
+      "file": "/app/tests/test_session.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_session.py, line 6) at /app/tests/test_session.py"
+    },
+    {
+      "file": "/app/tests/test_session_manager.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_session_manager.py, line 6) at /app/tests/test_session_manager.py"
+    },
+    {
+      "file": "/app/tests/test_signal_fuser.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_signal_fuser.py, line 6) at /app/tests/test_signal_fuser.py"
+    },
+    {
+      "file": "/app/tests/test_single_file_strategy.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_single_file_strategy.py, line 6) at /app/tests/test_single_file_strategy.py"
+    },
+    {
+      "file": "/app/tests/test_standard_report.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_standard_report.py, line 6) at /app/tests/test_standard_report.py"
+    },
+    {
+      "file": "/app/tests/test_stock_profiler.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_stock_profiler.py, line 6) at /app/tests/test_stock_profiler.py"
+    },
+    {
+      "file": "/app/tests/test_strategy_manager.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_strategy_manager.py, line 6) at /app/tests/test_strategy_manager.py"
+    },
+    {
+      "file": "/app/tests/test_trader_opportunistic.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_trader_opportunistic.py, line 6) at /app/tests/test_trader_opportunistic.py"
+    },
+    {
+      "file": "/app/tests/test_unified_market_env_interface.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_unified_market_env_interface.py, line 6) at /app/tests/test_unified_market_env_interface.py"
+    },
+    {
+      "file": "/app/tests/test_v2_features.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_v2_features.py, line 6) at /app/tests/test_v2_features.py"
+    },
+    {
+      "file": "/app/tests/autogen/test_evaluator.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/tests/autogen/test_evaluator.py\", line 54\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/tests/autogen/test_evaluator.py"
+    },
+    {
+      "file": "/app/tests/autogen/test_generator.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/tests/autogen/test_generator.py\", line 7\n    ParameterSpace(name=\"period\", param_type=\"int\", range=[14, 21]),                    ],                ),                IndicatorSpace()\n                                                                                        ^\nSyntaxError: unmatched ']'\n at /app/tests/autogen/test_generator.py"
+    },
+    {
+      "file": "/app/tests/autogen/test_search_space.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/tests/autogen/test_search_space.py\", line 65\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/tests/autogen/test_search_space.py"
+    },
+    {
+      "file": "/app/tests/autogen/persistence/test_result_persistence.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/tests/autogen/persistence/test_result_persistence.py\", line 3\n    (self._create_mock_strategy(\"best_strat_1\"), {\"sharpe_ratio\": 1.5),                    }        population = {}\n                                                                     ^\nSyntaxError: closing parenthesis ')' does not match opening parenthesis '{'\n at /app/tests/autogen/persistence/test_result_persistence.py"
+    },
+    {
+      "file": "/app/tests/backtest/engine/test_backtest_engine.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/tests/backtest/engine/test_backtest_engine.py\", line 5\n    \"name\": \"challenger\",                    \"module\": \"strategies.mock_strategy\",                    \"class\": \"MockStrategy\",                    \"symbols\": [\"STOCK_A\", \"STOCK_B\"],                    \"params\": {\"fast_ma\": 3, \"slow_ma\": 5},                    \"enabled\": True,                },            ],            \"backtest\": {}\n                                                                                                                                                                                                                                                                                                   ^\nSyntaxError: unmatched '}'\n at /app/tests/backtest/engine/test_backtest_engine.py"
+    },
+    {
+      "file": "/app/tests/core/test_data_gap_planner.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/tests/core/test_data_gap_planner.py\", line 3\n    \"2024-01-02\", \"2024-01-05\", coverage, trading_days=trading_days, symbols=[\"000001.SZ\"], trace_id=\"T1\"    )    assert plan == {}def test_gap_planner_multiple_segments_and_edges():    planner = DataGapPlanner()    # 跨周末的交易日（不包含周末本身）    trading_days = []\n                                                                                                             ^\nSyntaxError: unmatched ')'\n at /app/tests/core/test_data_gap_planner.py"
+    },
+    {
+      "file": "/app/tests/core/test_data_update_service_execute_plan.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/tests/core/test_data_update_service_execute_plan.py\", line 4\n    \"status\": status,                \"progress\": progress,                \"message\": message,                \"data_type\": data_type,                \"start_date\": start_date,                \"end_date\": end_date,                \"total_stocks\": total_stocks,                \"completed_stocks\": completed_stocks,                \"total_tasks\": total_tasks,                \"completed_tasks\": completed_tasks,                \"start_time\": start_time,                \"symbols\": symbols,            }        )@pytest.fixture()def service(monkeypatch):    \"\"\"    构造可控的 DataUpdateService 实例：    - 禁用业务缓存 (enable_biz_cache=False)，避免访问外部缓存    - 提供最小依赖对象（仅满足 DataUpdateService 的属性访问需求）    - 使用 monkeypatch 捕获审计日志与并行执行的调用参数    \"\"\"    cfg = {}\n                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          ^\nSyntaxError: unmatched '}'\n at /app/tests/core/test_data_update_service_execute_plan.py"
+    },
+    {
+      "file": "/app/tests/core/test_runtime_services_ioc.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 9 (test_runtime_services_ioc.py, line 10) at /app/tests/core/test_runtime_services_ioc.py"
+    },
+    {
+      "file": "/app/tests/core/test_signal_to_order.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 5 (test_signal_to_order.py, line 6) at /app/tests/core/test_signal_to_order.py"
+    },
+    {
+      "file": "/app/tests/core/test_structures.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/tests/core/test_structures.py\", line 1\n    import queueimport unittestfrom datetime import datetimefrom unittest.mock import MagicMockfrom core.data.structures import Portfoliofrom core.events import OrderEventfrom core.exceptions import InsufficientFundsError, InsufficientPositionErrorclass TestPortfolio(unittest.TestCase):    def setUp(self):        self.initial_capital = 100000.0        self.start_date = datetime(2023, 1, 1)        self.event_queue = queue.Queue()        self.market_data = MagicMock()        self.portfolio = Portfolio()\n                       ^^^^^^^^^^^^\nSyntaxError: invalid syntax\n at /app/tests/core/test_structures.py"
+    },
+    {
+      "file": "/app/tests/core/evaluation/test_trader_evaluator.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 8 (test_trader_evaluator.py, line 9) at /app/tests/core/evaluation/test_trader_evaluator.py"
+    },
+    {
+      "file": "/app/tests/core/execution/test_paper_trading.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/tests/core/execution/test_paper_trading.py\", line 3\n    asset_id=\"SH600000\",            quantity=100,            limit_price=10.0,            order_type=\"limit\",            side=\"sell\",            timestamp=self.start_time,        )        sell_order_id = self.venue.send_order(sell_order)        rejected_sell_order = self.venue.get_order_status(sell_order_id)        self.assertIsNotNone(rejected_sell_order)        self.assertEqual(rejected_sell_order.status, OrderStatus.REJECTED)        self.assertIn(\"T+1\", rejected_sell_order.tags.get(\"rejection_reason\", \"\"))    def test_buy_quantity_rule(self):        \"\"\"测试买入数量必须为100的整数倍。\"\"\"        self.venue.set_time(self.start_time)        # 非法数量：150（应被拒绝）        buy_order_invalid = PaperTradingOrder()\n                                                                                                                                                                                   ^\nSyntaxError: unmatched ')'\n at /app/tests/core/execution/test_paper_trading.py"
+    },
+    {
+      "file": "/app/tests/core/position_sizing/test_position_sizer.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/tests/core/position_sizing/test_position_sizer.py\", line 1\n    import unittestfrom unittest.mock import MagicMockimport pandas as pdclass TestPositionSizer(unittest.TestCase):    def setUp(self):        # Mock RiskManager        self.risk_manager = MagicMock()        self.risk_manager.size_positions.return_value = pd.DataFrame()\n                        ^^^^^^^^\nSyntaxError: invalid syntax\n at /app/tests/core/position_sizing/test_position_sizer.py"
+    },
+    {
+      "file": "/app/tests/core/position_sizing/test_sizer_engines.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/tests/core/position_sizing/test_sizer_engines.py\", line 3\n    initial_capital=self.initial_capital,            start_date=self.start_date,            event_queue=self.event_queue,            market_data=self.market_data,        )    def test_fixed_position_sizer(self):        fixed_sizer = FixedPositionSizer(fixed_quantity=10)        self.portfolio.position_sizer = fixed_sizer        signal_event = SignalEvent(strategy_tag=\"test_strategy\", symbol=\"AAPL\", signal_type=\"LONG\", strength=1.0)        sized_order = self.portfolio.position_sizer.size_order(self.portfolio, signal_event, self.market_data)        self.assertIsNotNone(sized_order)        self.assertEqual(sized_order.quantity, 10)        self.assertEqual(sized_order.symbol, \"AAPL\")    def test_risk_parity_position_sizer_volatility(self):        risk_parity_sizer = RiskParityPositionSizer(lookback_days=10)        hist = self.market_data.get_history_for_symbol(\"AAPL\", self.market_data.end_date, 10)        volatility = risk_parity_sizer._calculate_volatility(hist)        self.assertIsInstance(volatility, float)        self.assertTrue(np.isfinite(volatility))        self.assertGreater(volatility, 0)    def test_risk_parity_position_sizer_weights(self):        risk_parity_sizer = RiskParityPositionSizer(lookback_days=10)        weights = risk_parity_sizer._risk_parity_weights(self.market_data, self.market_data.end_date)        self.assertIsInstance(weights, np.ndarray)        self.assertEqual(len(weights), 2)        self.assertAlmostEqual(np.sum(weights), 1.0, places=5)    def test_risk_parity_position_sizer_sizing(self):        risk_parity_sizer = RiskParityPositionSizer(lookback_days=10)        self.portfolio.position_sizer = risk_parity_sizer        signal_event = SignalEvent(strategy_tag=\"test_strategy\", symbol=\"AAPL\", signal_type=\"LONG\", strength=1.0)        self.portfolio.market_data = self.market_data        sized_order = self.portfolio.position_sizer.size_order(self.portfolio, signal_event, self.market_data)        self.assertIsNotNone(sized_order)        self.assertGreaterEqual(sized_order.quantity, 0)        self.assertEqual(sized_order.symbol, \"AAPL\")if __name__ == \"__main__\":    unittest.main()\n                                                                                                                                                                          ^\nSyntaxError: unmatched ')'\n at /app/tests/core/position_sizing/test_sizer_engines.py"
+    },
+    {
+      "file": "/app/tests/indicators/test_obv.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/tests/indicators/test_obv.py\", line 1\n    import pandas as pdimport pytest@pytest.fixturedef sample_data():    return pd.DataFrame(data)    def test_calculate_obv(sample_data):        \"\"\"Test the calculation of the OBV indicator.\"\"\"        # Initialize OBV indicator with a specific SMA period        # Calculate OBV        # Manually calculate expected OBV values        # 1. Price change sign        # [NaN, 1, -1, 1, 1, -1]        # 2. OBV        # [0, 1500, 300, 2100, 4100, 2600]        # Manually calculate expected OBV_SMA values        # SMA(3) of [0, 1500, 300, 2100, 4100, 2600]        # [NaN, NaN, (0+1500+300)/3, (1500+300+2100)/3, (300+2100+4100)/3, (2100+4100+2600)/3]        # [NaN, NaN, 600, 1300, 2166.666..., 2933.333...]        # Assert that the 'obv' column is calculated correctly        # Assert that the 'obv_sma' column is calculated correctly        pd.testing.assert_series_equal()\n                              ^^^^^^\nSyntaxError: invalid syntax\n at /app/tests/indicators/test_obv.py"
+    },
+    {
+      "file": "/app/tests/indicators/test_wr.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/tests/indicators/test_wr.py\", line 1\n    import numpy as npimport pandas as pdimport pytestfrom indicators.wr import WilliamsR@pytest.fixturedef sample_data():    \"\"\"构造用于测试的高低收数据。\"\"\"    data = {}\n                             ^^^^^^\nSyntaxError: invalid syntax\n at /app/tests/indicators/test_wr.py"
+    },
+    {
+      "file": "/app/tests/integration/test_canary_release_workflow.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 11 (test_canary_release_workflow.py, line 13) at /app/tests/integration/test_canary_release_workflow.py"
+    },
+    {
+      "file": "/app/tests/integration/test_optimization_integration.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 11 (test_optimization_integration.py, line 13) at /app/tests/integration/test_optimization_integration.py"
+    },
+    {
+      "file": "/app/tests/integration/test_risk_position_integration.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 11 (test_risk_position_integration.py, line 13) at /app/tests/integration/test_risk_position_integration.py"
+    },
+    {
+      "file": "/app/tests/integration/test_strategy_generation_integration.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/tests/integration/test_strategy_generation_integration.py\", line 3\n    os.path.join(os.path.dirname(__file__), \"..\", \"..\", \"config\", \"strategy_registry.json\"),        )        # Clean up previous test runs        if os.path.exists(self.registry_path):            os.remove(self.registry_path)            if os.path.exists(\"hpo_integration_test.db\"):                os.remove(\"hpo_integration_test.db\")                # Reset singletons for true test isolation                ConfigManager.reset_for_testing()                DataCache.reset_instance()                # Load test config directly into the singleton                ConfigManager._initialized = True  # Prevent re-initialization                # Mock AI Framework to return a predictable result                self.ai_framework_patch = patch()\n                                                                                                    ^\nSyntaxError: unmatched ')'\n at /app/tests/integration/test_strategy_generation_integration.py"
+    },
+    {
+      "file": "/app/tests/services/test_canary_analysis_service.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 11 (test_canary_analysis_service.py, line 13) at /app/tests/services/test_canary_analysis_service.py"
+    },
+    {
+      "file": "/app/tests/services/test_strategy_generation_service.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 11 (test_strategy_generation_service.py, line 13) at /app/tests/services/test_strategy_generation_service.py"
+    },
+    {
+      "file": "/app/tests/strategies/test_hyperparameter_optimizer.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_hyperparameter_optimizer.py, line 7) at /app/tests/strategies/test_hyperparameter_optimizer.py"
+    },
+    {
+      "file": "/app/tests/strategies/test_stock_selector_moe.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 6 (test_stock_selector_moe.py, line 7) at /app/tests/strategies/test_stock_selector_moe.py"
+    },
+    {
+      "file": "/app/tests/strategies/test_strategy_manager_legacy.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/tests/strategies/test_strategy_manager_legacy.py\", line 7\n    {\"id\": \"ChallengerStrategy1\", \"status\": \"active\"},                        {\"id\": \"ChallengerStrategy2\", \"status\": \"active\"},                    ],                },            },        }        @patch(\"builtins.open\", new_callable=mock_open)        def test_promote_challenger_to_champion_success(self, mock_file):            \"\"\"Test successfully promoting a challenger to a champion.\"\"\"            # Arrange            mock_file.return_value.read.return_value = json.dumps(self.mock_registry_data)            # Verify the file was written to            mock_file.assert_called_with(\"config/test_registry.json\", \"w\", encoding=\"utf-8\")            # Verify the content written            self.assertEqual(env_config[\"previous_champion_id\"], \"ChampionStrategy\")            self.assertIn(\"last_promotion_date\", env_config)            # 检查晋升的挑战者是否已从challenger_strategies列表中移除            @patch(\"builtins.open\", new_callable=mock_open)            def test_demote_champion_to_disabled_success(self, mock_file):                \"\"\"Test successfully demoting a champion and promoting a challenger.\"\"\"                # Arrange                mock_file.return_value.read.return_value = json.dumps(self.mock_registry_data)                # Act                with patch.object(manager, \"_write_registry\", return_value=True) as mock_write:                    # Assert                    self.assertTrue(success)                    mock_write.assert_called_once()                    if __name__ == \"__main__\":                        unittest.main()\n                                                                                                                                                    ^\nSyntaxError: unmatched ']'\n at /app/tests/strategies/test_strategy_manager_legacy.py"
+    },
+    {
+      "file": "/app/tests/ui/test_data_adapter.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/tests/ui/test_data_adapter.py\", line 3\n    \"today_return_pct\": 2.5,            \"today_return_delta_pct\": 1.2,            \"portfolio_value\": 125000,            \"portfolio_value_delta\": 3200,            \"todays_trades\": 15,            \"todays_trades_delta\": 5,            \"win_rate_pct\": 68.0,            \"win_rate_delta_pct\": 2.0,        }    metrics: DashboardMetrics = get_dashboard_metrics(provider)    disp = metrics.to_display()    assert disp[\"today_return\"][\"value\"] == \"2.5%\"    assert disp[\"today_return\"][\"delta\"] == \"+1.2%\"    assert disp[\"portfolio_value\"][\"value\"].startswith(\"¥\")    assert disp[\"todays_trades\"][\"value\"].endswith(\"笔\")    assert disp[\"win_rate\"][\"value\"] == \"68.0%\"def test_metrics_provider_type_conversion():    # 混合字符串与数字，验证安全转换    def provider():        return {}\n                                                                                                                                                                                                                                                                                                          ^\nSyntaxError: unmatched '}'\n at /app/tests/ui/test_data_adapter.py"
+    },
+    {
+      "file": "/app/tests/ui/test_page_factory_smoke.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: unexpected indent (test_page_factory_smoke.py, line 13) at /app/tests/ui/test_page_factory_smoke.py"
+    },
+    {
+      "file": "/app/tools/architecture_compliance_checker.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 17 (architecture_compliance_checker.py, line 18) at /app/tools/architecture_compliance_checker.py"
+    },
+    {
+      "file": "/app/tools/reproduce_decision.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/tools/reproduce_decision.py\", line 85\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/tools/reproduce_decision.py"
+    },
+    {
+      "file": "/app/trad_data/alerting_manager.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 12 (alerting_manager.py, line 13) at /app/trad_data/alerting_manager.py"
+    },
+    {
+      "file": "/app/trad_data/clean_transform.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/trad_data/clean_transform.py\", line 2\n    'default_strategy': 'mean'|'median'|'mode'|'ffill'|'bfill'|{'method':'constant','value':X|'drop',        'per_field_strategy': {col: same as default_strategy}        }        \"\"\"        if df is None or df.empty:            return df        df_clean = df.copy()        default_cfg = config.get(\"default_strategy\", \"mean\")        per_field = config.get(\"per_field_strategy\", {}) or {}        if default_cfg == \"drop\":            return df_clean.dropna()        for col in df_clean.columns:            if not df_clean[col].isna().any():                continue            strategy_cfg = per_field.get(col, default_cfg)            # 解析策略            if isinstance(strategy_cfg, dict):                method = strategy_cfg.get(\"method\")                const_val = strategy_cfg.get(\"value\")            else:                method = strategy_cfg                const_val = None            fill_value = None            if method == \"mean\" and pd.api.types.is_numeric_dtype(df_clean[col]):                fill_value = df_clean[col].mean()            elif method == \"median\" and pd.api.types.is_numeric_dtype(df_clean[col]):                fill_value = df_clean[col].median()            elif method == \"mode\":                m = df_clean[col].mode()                fill_value = m.iloc[0] if not m.empty else None            elif method == \"ffill\":                df_clean[col] = df_clean[col].ffill()            elif method == \"bfill\":                df_clean[col] = df_clean[col].bfill()            elif method == \"constant\":                fill_value = const_val            else:                logger.warning(f\"Unsupported missing strategy '{method}' for {col}, skip\")            if fill_value is not None:                df_clean[col] = df_clean[col].fillna(fill_value)        return df_clean    def handle_outliers(self, df: pd.DataFrame, method: str = \"clip\", threshold: float = 3.0) -> pd.DataFrame:        \"\"\"        IQR 方法检测异常值：        - method='clip': 截断到 [Q1 - k*IQR, Q3 + k*IQR]        - method='remove': 删除包含异常值的行（任一数值列越界即删除）        \"\"\"        if df is None or df.empty:            return df        numeric_cols = df.select_dtypes(include=[np.number]).columns        if len(numeric_cols) == 0:            return df        result = df.copy()        if method == \"clip\":            for col in numeric_cols:                s = result[col].dropna()                if len(s) < 2:                    continue                q1, q3 = s.quantile(0.25), s.quantile(0.75)                iqr = q3 - q1                if not pd.isna(iqr) and iqr > 0:                    low = q1 - threshold * iqr                    high = q3 + threshold * iqr                    result[col] = result[col].clip(lower=low, upper=high)            return result        if method == \"remove\":            mask = pd.Series(False, index=result.index)            for col in numeric_cols:                s = result[col].dropna()                if len(s) < 2:                    continue                q1, q3 = s.quantile(0.25), s.quantile(0.75)                iqr = q3 - q1                if not pd.isna(iqr) and iqr > 0:                    low = q1 - threshold * iqr                    high = q3 + threshold * iqr                    col_mask = (result[col] < low) | (result[col] > high)                    mask = mask | (col_mask & result[col].notna())            return result.loc[~mask]        logger.warning(f\"Unknown outlier method: {method}\")        return result    def normalize_data()\n                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          ^\nSyntaxError: invalid character '：' (U+FF1A)\n at /app/trad_data/clean_transform.py"
+    },
+    {
+      "file": "/app/trad_data/data_cache.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'try' statement on line 9 (data_cache.py, line 11) at /app/trad_data/data_cache.py"
+    },
+    {
+      "file": "/app/trad_data/data_cleaner.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'try' statement on line 10 (data_cleaner.py, line 13) at /app/trad_data/data_cleaner.py"
+    },
+    {
+      "file": "/app/trad_data/data_interface.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: unexpected indent (data_interface.py, line 2) at /app/trad_data/data_interface.py"
+    },
+    {
+      "file": "/app/trad_data/data_manager.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 22 (data_manager.py, line 23) at /app/trad_data/data_manager.py"
+    },
+    {
+      "file": "/app/trad_data/data_mapper.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/trad_data/data_mapper.py\", line 91\n    ]\n    ^\nSyntaxError: unmatched ']'\n at /app/trad_data/data_mapper.py"
+    },
+    {
+      "file": "/app/trad_data/data_processor.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'except' statement on line 30 (data_processor.py, line 31) at /app/trad_data/data_processor.py"
+    },
+    {
+      "file": "/app/trad_data/data_utils.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 9 (data_utils.py, line 10) at /app/trad_data/data_utils.py"
+    },
+    {
+      "file": "/app/trad_data/data_validation_utils.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 8 (data_validation_utils.py, line 9) at /app/trad_data/data_validation_utils.py"
+    },
+    {
+      "file": "/app/trad_data/data_validator.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 17 (data_validator.py, line 18) at /app/trad_data/data_validator.py"
+    },
+    {
+      "file": "/app/trad_data/data_validator_module.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/trad_data/data_validator_module.py\", line 3\n    \"high_null_columns\": [],            \"negative_values\": {},            \"extreme_values\": {},            \"time_series_issues\": [],        }        if df is None or df.empty:            return result        # 空值率        null_ratio = df.isna().sum() / max(1, len(df))        result[\"high_null_columns\"] = null_ratio[null_ratio > 0.5].index.astype(str).tolist()        # 数值列分布        numeric_cols = df.select_dtypes(include=[\"number\"]).columns        for col in numeric_cols:            series = df[col]            neg_cnt = int((series <= 0).sum())            if neg_cnt > 0:                result[\"negative_values\"][str(col)] = neg_cnt            if series.notna().any():                q99 = float(series.quantile(0.99))                extreme_cnt = int((series > 3 * q99).sum()) if q99 > 0 else 0                if extreme_cnt > 0:                    result[\"extreme_values\"][str(col)] = extreme_cnt        # 识别可能的日期/时间列并检查单调性        date_like_cols = [c for c in df.columns if isinstance(c, str) and (\"date\" in c.lower() or \"time\" in c.lower())]        for col in date_like_cols:            try:                if not df[col].is_monotonic_increasing:                    result[\"time_series_issues\"].append(str(col))            except Exception:                # 非可比较序列，跳过                continue            except Exception:                pass        return result\n                                                                                                                                            ^\nSyntaxError: closing parenthesis '}' does not match opening parenthesis '(' on line 2\n at /app/trad_data/data_validator_module.py"
+    },
+    {
+      "file": "/app/trad_data/feature_calculator.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/trad_data/feature_calculator.py\", line 1\n    df[\"close\"].rolling(window=window, min_periods=1).mean()        std = df[\"close\"].rolling(window=window, min_periods=1).std()        df[\"bb_upper\"] = ma + std_factor * std        df[\"bb_lower\"] = ma - std_factor * std        return df    def _calculate_atr(self, df: pd.DataFrame, window: int = 14) -> pd.DataFrame:        \"\"\"平均真实波幅 ATR。\"\"\"        high = df[\"high\"].astype(float)        low = df[\"low\"].astype(float)        close = df[\"close\"].astype(float)        prev_close = close.shift(1)        tr = pd.concat()\n                                             ^^^^^^\nSyntaxError: invalid syntax\n at /app/trad_data/feature_calculator.py"
+    },
+    {
+      "file": "/app/trad_data/index_manager.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/trad_data/index_manager.py\", line 60\n    ]\n    ^\nSyntaxError: unmatched ']'\n at /app/trad_data/index_manager.py"
+    },
+    {
+      "file": "/app/trad_data/missing_value_handler.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/trad_data/missing_value_handler.py\", line 1\n    from typing import Any, Dict, Tupleimport pandas as pdclass MissingValueHandler:    \"\"\"    基于配置处理 DataFrame 中的缺失值。    支持的策略：    - fill_forward: 前向填充，若首个仍为空则再后向填充    - mean: 数值列用均值填充    - median: 数值列用中位数填充    - mode: 用众数填充（若有多个众数，取第一个）    - constant: 固定值填充    配置示例：    {}\n                                              ^^^^^^\nSyntaxError: invalid syntax\n at /app/trad_data/missing_value_handler.py"
+    },
+    {
+      "file": "/app/trad_data/outlier_detector.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/trad_data/outlier_detector.py\", line 1\n    from typing import Any, Dict, List, Tupleimport numpy as npimport pandas as pdclass OutlierDetector:    \"\"\"    基于配置在 pandas DataFrame 中检测并（可选）处理异常值。    配置示例：    {}\n                                                    ^^^^^\nSyntaxError: invalid syntax\n at /app/trad_data/outlier_detector.py"
+    },
+    {
+      "file": "/app/trad_data/performance_retriever.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 9 (performance_retriever.py, line 10) at /app/trad_data/performance_retriever.py"
+    },
+    {
+      "file": "/app/trad_data/quality_report.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/trad_data/quality_report.py\", line 3\n    \"data_type\": data_type,                \"report_time\": datetime.now().isoformat(),                \"status\": \"processing\",            ,            \"summary\": {},            \"details\": {},        }        self.config = config or {}        self.enabled = self.config.get(\"enabled\", False)    def record_initial_state(self, df: pd.DataFrame):        if not self.enabled:            return        self.report[\"summary\"][\"initial_rows\"] = int(len(df))        self.report[\"summary\"][\"initial_cols\"] = int(len(df.columns))        self.report[\"details\"][\"initial_columns\"] = list(df.columns)    def record_duplicates(self, before_count: int, after_count: int):        if not self.enabled:            return        removed_count = int(before_count - after_count)        self.report[\"summary\"][\"duplicates_removed\"] = removed_count    def record_missing_values(self, missing_info: Dict[str, int]):        if not self.enabled:            return        self.report[\"details\"][\"missing_values\"] = {k: int(v) for k, v in (missing_info or {}).items()}        total_missing = int(sum(self.report[\"details\"][\"missing_values\"].values()))        self.report[\"summary\"][\"total_missing_values\"] = total_missing    def record_outliers(self, outlier_info: Dict[str, List[int]]):        if not self.enabled:            return        # 仅记录数量，避免体量过大        self.report[\"details\"][\"outliers_detected\"] = {k: len(v or []) for k, v in (outlier_info or {}).items()}        total_outliers = int(sum(self.report[\"details\"][\"outliers_detected\"].values()))        self.report[\"summary\"][\"total_outliers_detected\"] = total_outliers    def record_final_state(self, df: pd.DataFrame):        if not self.enabled:            return        self.report[\"summary\"][\"final_rows\"] = int(len(df))        self.report[\"summary\"][\"final_cols\"] = int(len(df.columns))        self.report[\"metadata\"][\"status\"] = \"completed\"    def get_summary(self) -> Dict[str, Any]:        if not self.enabled:            return {}        summary = self.report.get(\"summary\", {})        initial_rows = int(summary.get(\"initial_rows\", 0) or 0)        initial_cols = int(summary.get(\"initial_cols\", 0) or 0)        total_missing = int(summary.get(\"total_missing_values\", 0) or 0)        total_outliers = int(summary.get(\"total_outliers_detected\", 0) or 0)        initial_cells = initial_rows * initial_cols        if initial_cells > 0:            summary[\"total_missing_ratio\"] = total_missing / initial_cells            summary[\"total_outlier_ratio\"] = total_outliers / initial_cells        else:            summary[\"total_missing_ratio\"] = 0.0            summary[\"total_outlier_ratio\"] = 0.0        return summary    def save(self):        if not self.enabled:            return        report_path = self.config.get(\"path\", \"reports/data_quality\")        report_format = self.config.get(\"format\", \"json\")        os.makedirs(report_path, exist_ok=True)        filename = f\"{self.report['metadata']['data_type']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.{report_format}\"        filepath = os.path.join(report_path, filename)        try:            with open(filepath, \"w\", encoding=\"utf-8\") as f:                json.dump(self.report, f, indent=4, ensure_ascii=False)            print(f\"[DataQualityReport] Report saved to {filepath}\")        except OSError as e:            print(f\"[DataQualityReport] Error saving report to {filepath}: {e}\")        except Exception:            pass\n                                                                                                                                                                                                     ^\nSyntaxError: unmatched '}'\n at /app/trad_data/quality_report.py"
+    },
+    {
+      "file": "/app/trad_data/standard_data_format.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 8 (standard_data_format.py, line 9) at /app/trad_data/standard_data_format.py"
+    },
+    {
+      "file": "/app/trad_data/standard_fields.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/trad_data/standard_fields.py\", line 5\n    \"volume\", \"float\", \"volume\", \"critical\", [\"opportunity_trader\", \"market_env\"], \"成交量\"        ),        \"amount\": FieldUsageInfo(\"amount\", \"float\", \"volume\", \"important\", [\"opportunity_trader\"], \"成交额\"),        \"turnover_rate\": FieldUsageInfo()\n                                                                                                ^\nSyntaxError: unmatched ')'\n at /app/trad_data/standard_fields.py"
+    },
+    {
+      "file": "/app/trad_data/stock_pool_manager.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/trad_data/stock_pool_manager.py\", line 66\n    }\n    ^\nSyntaxError: unmatched '}'\n at /app/trad_data/stock_pool_manager.py"
+    },
+    {
+      "file": "/app/trad_data/stock_profiler.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 6 (stock_profiler.py, line 7) at /app/trad_data/stock_profiler.py"
+    },
+    {
+      "file": "/app/trad_data/tushare_explorer.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/trad_data/tushare_explorer.py\", line 137\n    }\n    ^\nSyntaxError: closing parenthesis '}' does not match opening parenthesis '(' on line 29\n at /app/trad_data/tushare_explorer.py"
+    },
+    {
+      "file": "/app/trad_data/examples/daily_index_check.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 17 (daily_index_check.py, line 19) at /app/trad_data/examples/daily_index_check.py"
+    },
+    {
+      "file": "/app/trad_data/examples/index_and_merge_example.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'try' statement on line 12 (index_and_merge_example.py, line 13) at /app/trad_data/examples/index_and_merge_example.py"
+    },
+    {
+      "file": "/app/trad_data/loader/data_loader.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'try' statement on line 3 (data_loader.py, line 5) at /app/trad_data/loader/data_loader.py"
+    },
+    {
+      "file": "/app/trad_data/loader/data_source_manager.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after 'if' statement on line 8 (data_source_manager.py, line 10) at /app/trad_data/loader/data_source_manager.py"
+    },
+    {
+      "file": "/app/trad_data/loader/loader_interface.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 6 (loader_interface.py, line 7) at /app/trad_data/loader/loader_interface.py"
+    },
+    {
+      "file": "/app/trad_data/scripts/analyze_and_merge_stock_files.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: unexpected indent (analyze_and_merge_stock_files.py, line 26) at /app/trad_data/scripts/analyze_and_merge_stock_files.py"
+    },
+    {
+      "file": "/app/trad_data/sources/akshare/akshare_loader.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/trad_data/sources/akshare/akshare_loader.py\", line 145\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/trad_data/sources/akshare/akshare_loader.py"
+    },
+    {
+      "file": "/app/trad_data/sources/baostock/baostock_loader.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/trad_data/sources/baostock/baostock_loader.py\", line 3\n    bs_symbol,                \"date,open,high,low,close,volume,amount\",                start_date=start_date,                end_date=end_date,                frequency=\"d\",                adjustflag=adjustflag,            )            if rs.error_code != \"0\":                logger.error(f\"Baostock query failed for {stock_code}: {rs.error_msg}\")                return None            df = rs.get_data()            if df.empty:                return None            stock_fields = {}\n                                                                                                                                                                                                                               ^\nSyntaxError: unmatched ')'\n at /app/trad_data/sources/baostock/baostock_loader.py"
+    },
+    {
+      "file": "/app/trad_data/sources/tushare/tushare_config.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/trad_data/sources/tushare/tushare_config.py\", line 1\n    from dataclasses import dataclassfrom typing import List, Optional@dataclassclass TushareConfig:    # 支持的频率列表，允许为 None 表示未限定    supported_frequencies: Optional[List[str]] = None    default_frequency: str = \"30min\"    def __post_init__(self):        if self.supported_frequencies is None:            self.supported_frequencies = [\"5min\", \"15min\", \"30min\", \"60min\"]            @staticmethod            def from_env_and_file(config: dict | None, minute_cfg: dict | None) -> \"TushareConfig\":                # 仅当配置中未提供 tushare_token 键时，才回退到环境变量；                # 若显式提供为空字符串，则视为禁用，不回退（符合单测期望）。                @staticmethod                def from_unified_config(config: dict) -> \"TushareConfig\":                    config.get(\"tushare\", {})                    # 优先从tushare配置节获取token，其次是环境变量                    return TushareConfig()\n                                          ^^^^^^\nSyntaxError: invalid syntax\n at /app/trad_data/sources/tushare/tushare_config.py"
+    },
+    {
+      "file": "/app/trad_data/sources/tushare/tushare_loader.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/trad_data/sources/tushare/tushare_loader.py\", line 201\n    )\n    ^\nSyntaxError: unmatched ')'\n at /app/trad_data/sources/tushare/tushare_loader.py"
+    },
+    {
+      "file": "/app/trad_data/sources/tushare/tushare_mapper.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/trad_data/sources/tushare/tushare_mapper.py\", line 1\n    from typing import ClassVar, Dictimport pandas as pdclass TushareMapper:    \"\"\"Tushare 字段到标准字段的映射器\"\"\"    # 行情/指数核心字段    price_mapping: ClassVar[Dict[str, str]] = {}\n                                            ^^^^^^\nSyntaxError: invalid syntax\n at /app/trad_data/sources/tushare/tushare_mapper.py"
+    },
+    {
+      "file": "/app/trad_data/unified/field_mapper.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 11 (field_mapper.py, line 12) at /app/trad_data/unified/field_mapper.py"
+    },
+    {
+      "file": "/app/ui/alert_center_page.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: unexpected indent (alert_center_page.py, line 2) at /app/ui/alert_center_page.py"
+    },
+    {
+      "file": "/app/ui/base_page.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 21 (base_page.py, line 22) at /app/ui/base_page.py"
+    },
+    {
+      "file": "/app/ui/data_management_page.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/ui/data_management_page.py\", line 3\n    \"股票代码\": symbol,                        \"最后更新\": info.get(\"last_update\", \"未知\",                        \"数据条数\": info.get(\"row_count\", 0),                        \"时间范围\": f\"{info.get('date_range', {).get('start', '未知')} - {info.get('date_range', {}).get('end', '未知')}\",                    }                )            if summary_data:                df = pd.DataFrame(summary_data)                st.dataframe(df, use_container_width=True)    with tab2:        st.subheader(\"数据下载\")        # 股票代码输入        symbol = st.text_input(\"请输入股票代码\", placeholder=\"例如: 000001\")        if symbol:            # 检查数据是否存在            stock_file = os.path.join(data_dir, \"stocks\", f\"{symbol}.csv\")            if os.path.exists(stock_file):                # 读取并显示数据                df = pd.read_csv(stock_file)                st.success(f\"找到 {symbol} 的数据\")                # 显示数据概览                st.write(f\"数据条数: {len(df)}\")                st.write(f\"时间范围: {df['date'].min()} 到 {df['date'].max()}\")                # 下载按钮                csv = df.to_csv(index=False)                st.download_button(label=\"📥 下载CSV文件\", data=csv, file_name=f\"{symbol}_data.csv\", mime=\"text/csv\")            else:                st.warning(f\"未找到 {symbol} 的数据\")    with tab3:        st.subheader(\"数据更新\")        # 更新选项        update_option = st.radio(\"更新选项\", [\"更新所有股票\", \"更新指定股票\"])        if update_option == \"更新指定股票\":            symbols = st.text_input(\"请输入股票代码（用逗号分隔）\", placeholder=\"000001,000002,000003\")            symbol_list = [s.strip() for s in symbols.split(\",\") if s.strip()]            st.info(f\"将更新以下股票: {', '.join(symbol_list)}\")        else:            symbol_list = None            st.info(\"将更新所有股票数据\")        # 更新按钮        if st.button(\"开始更新\", type=\"primary\"):            with st.spinner(\"正在更新数据...\"):                # 这里应该调用实际的数据更新逻辑                if symbol_list:                    st.success(f\"指定股票 {len(symbol_list)} 个更新完成！\")                else:                    st.success(\"所有股票数据更新完成！\")                # 重新加载页面以显示最新数据                st.rerun()if __name__ == \"__main__\":    render_data_management()\n                                                                                                                                                                                                                                                                                               ^\nSyntaxError: closing parenthesis '}' does not match opening parenthesis '('\n at /app/ui/data_management_page.py"
+    },
+    {
+      "file": "/app/ui/news_policy_training_dashboard.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/ui/news_policy_training_dashboard.py\", line 4\n    \"news_weight\": news_weight,                    \"tech_weight\": tech_weight,                    \"time_window\": time_window,                    \"risk_threshold\": risk_threshold,                }                st.success(\"配置已保存！\")                st.json(config)    with tab3:        st.subheader(\"结果分析\")        # 模拟策略结果        results_df = pd.DataFrame()\n                                                                                                                                                                                                  ^\nSyntaxError: unmatched '}'\n at /app/ui/news_policy_training_dashboard.py"
+    },
+    {
+      "file": "/app/ui/page_factory.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/ui/page_factory.py\", line 3\n    key=\"stock_pool_stats\",            module_path=\"ui.pages.stock_pool_stats_ui\",            func_name=\"show_stock_pool_stats\",            title=\"股票池统计\",            icon=\"📈\",        )        self._register_optional_page()\n                                                                                                                                                                                       ^\nSyntaxError: unmatched ')'\n at /app/ui/page_factory.py"
+    },
+    {
+      "file": "/app/ui/router.py",
+      "line": null,
+      "type": "syntax",
+      "raw": "CompileError: PyCompileError:   File \"/app/ui/router.py\", line 3\n    self,        key: str,        title: str,        icon: str,        render_func: Callable[[], Any],        dependencies: Optional[List[str]] = None,        cache_enabled: bool = False,    ) -> None:        \"\"\"注册页面\"\"\"        self._pages[key] = PageConfig()\n                                                                                                                                                                                               ^\nSyntaxError: unmatched ')'\n at /app/ui/router.py"
+    },
+    {
+      "file": "/app/ui/service_container.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 10 (service_container.py, line 11) at /app/ui/service_container.py"
+    },
+    {
+      "file": "/app/ui/stock_pool_stats_ui.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 12 (stock_pool_stats_ui.py, line 13) at /app/ui/stock_pool_stats_ui.py"
+    },
+    {
+      "file": "/app/ui/pages/dashboard_page.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 26 (dashboard_page.py, line 27) at /app/ui/pages/dashboard_page.py"
+    },
+    {
+      "file": "/app/ui/utils/data_adapter.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 24 (data_adapter.py, line 25) at /app/ui/utils/data_adapter.py"
+    },
+    {
+      "file": "/app/ui/utils/data_status_checker.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after class definition on line 15 (data_status_checker.py, line 16) at /app/ui/utils/data_status_checker.py"
+    },
+    {
+      "file": "/app/utils/error_handler.py",
+      "line": null,
+      "type": "missing_indented_block",
+      "raw": "CompileError: PyCompileError: Sorry: IndentationError: expected an indented block after function definition on line 20 (error_handler.py, line 21) at /app/utils/error_handler.py"
+    }
+  ],
+  "syntax_error_summary": {
+    "syntax": 159,
+    "missing_indented_block": 197
+  },
+  "ruff_top_rules": [],
+  "ruff_rule_counts": {}
+}

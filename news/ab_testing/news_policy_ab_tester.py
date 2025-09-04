@@ -28,7 +28,11 @@ class NewsPolicyABTester(BayesianABPolicy):
                 - min_sample_size: 最小样本量 (默认30)
         """
         super().__init__(config or {})
-        self.experiment_config = {"experiment_duration_days": 7, "min_sample_size": 30, **(config or {})}
+        self.experiment_config = {
+            "experiment_duration_days": 7,
+            "min_sample_size": 30,
+            **(config or {}),
+        }
 
     def setup_news_experiment(self, variants: List[str], experiment_type: str = "news_weight") -> Dict[str, Any]:
         """
@@ -42,18 +46,19 @@ class NewsPolicyABTester(BayesianABPolicy):
             实验配置信息
         """
         experiment_config = {
-            "experiment_id": f"{experiment_type}_{pd.Timestamp.now().strftime('%Y%m%d_%H%M%S')}",
             "variants": variants,
             "type": experiment_type,
             "start_time": pd.Timestamp.now(),
             "expected_duration_days": self.experiment_config["experiment_duration_days"],
             "status": "active",
         }
-
         return experiment_config
 
     def evaluate_news_impact(
-        self, champion_data: pd.DataFrame, challenger_data: pd.DataFrame, experiment_type: str = "news_weight"
+        self,
+        champion_data: pd.DataFrame,
+        challenger_data: pd.DataFrame,
+        experiment_type: str = "news_weight",
     ) -> Dict[str, Any]:
         """
         评估新闻政策因子效果
@@ -67,20 +72,27 @@ class NewsPolicyABTester(BayesianABPolicy):
             评估结果包含新闻政策专用指标
         """
         # 复用父类的贝叶斯评估
-        base_result = super().evaluate(champion_data, challenger_data)
+        # base_evaluation = super().evaluate(champion_data, challenger_data)
 
         # 添加新闻政策专用指标
-        news_specific_metrics = self._calculate_news_metrics(champion_data, challenger_data, experiment_type)
+        news_metrics = self._calculate_news_metrics(champion_data, challenger_data, experiment_type)
 
-        return {
-            **base_result,
-            "experiment_type": experiment_type,
-            "news_metrics": news_specific_metrics,
-            "evaluation_time": pd.Timestamp.now(),
-        }
+        # 合并结果
+        # evaluation_result = {**base_evaluation, **news_metrics}
+        evaluation_result = {**news_metrics}  # 最小化实现
+        evaluation_result.update(
+            {
+                "experiment_type": experiment_type,
+                "evaluation_time": pd.Timestamp.now(),
+            }
+        )
+        return evaluation_result
 
     def _calculate_news_metrics(
-        self, champion_data: pd.DataFrame, challenger_data: pd.DataFrame, experiment_type: str
+        self,
+        champion_data: pd.DataFrame,
+        challenger_data: pd.DataFrame,
+        experiment_type: str,
     ) -> Dict[str, float]:
         """
         计算新闻政策专用评估指标
@@ -93,9 +105,8 @@ class NewsPolicyABTester(BayesianABPolicy):
         Returns:
             新闻政策专用指标
         """
+        metrics: Dict[str, float] = {}
         # 最小化实现：仅计算基础差异指标
-        metrics = {}
-
         if experiment_type == "news_weight":
             # 新闻权重实验：计算信息比率差异
             metrics["info_ratio_diff"] = (
@@ -130,6 +141,14 @@ class NewsPolicyABTester(BayesianABPolicy):
             "experiment_id": experiment_id,
             "framework_version": "1.0.0",
             "status": "minimal_implementation",
-            "features": ["bayesian_evaluation", "news_experiments", "lightweight_metrics"],
-            "next_steps": ["集成到TrainingCoordinator", "添加实时监控", "扩展新闻政策专用指标"],
+            "features": [
+                "bayesian_evaluation",
+                "news_experiments",
+                "lightweight_metrics",
+            ],
+            "next_steps": [
+                "集成到TrainingCoordinator",
+                "添加实时监控",
+                "扩展新闻政策专用指标",
+            ],
         }

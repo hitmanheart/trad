@@ -72,9 +72,8 @@ class UnifiedMarketEnvInterface:
         self.market_state_mapper = MarketStateMapper()
 
         # 缓存存储
-        self._cache = {}
+        self._cache: Dict[str, Dict[str, Any]] = {}
         self._cache_stats = {"hits": 0, "misses": 0, "size": 0}
-
         print("UnifiedMarketEnvInterface initialized")
 
     def get_market_state(
@@ -108,11 +107,11 @@ class UnifiedMarketEnvInterface:
             )
 
             # 检查缓存
-            if use_cache and self.cache_enabled and cache_key in self._cache:
-                cached_result = self._cache[cache_key]
-                if time.time() - cached_result["timestamp"] < self.cache_ttl:
+            if use_cache and self.cache_enabled and cache_key and cache_key in self._cache:
+                cached_item = self._cache[cache_key]
+                if time.time() - cached_item.get("timestamp", 0) < self.cache_ttl:
                     self._cache_stats["hits"] += 1
-                    return cached_result["data"]
+                    return cached_item["data"]
 
             # 调用市场环境官
             market_state_result = self._call_market_env_judge(index_data, concept_data, macro_data, industry_data)
@@ -123,7 +122,7 @@ class UnifiedMarketEnvInterface:
             )
 
             # 缓存结果
-            if use_cache and self.cache_enabled:
+            if use_cache and self.cache_enabled and cache_key:
                 self._cache[cache_key] = {"timestamp": time.time(), "data": formatted_result}
                 self._cache_stats["size"] = len(self._cache)
                 self._cache_stats["misses"] += 1
@@ -155,7 +154,10 @@ class UnifiedMarketEnvInterface:
         try:
             # 调用市场环境官的judge_market_state方法
             result = self.market_env_judge.judge_market_state(
-                index_data=index_data, concept_data=concept_data, macro_data=macro_data, industry_data=industry_data
+                index_data=index_data,
+                concept_data=concept_data,
+                macro_data=macro_data,
+                industry_data=industry_data,
             )
 
             # 处理返回结果
@@ -163,7 +165,6 @@ class UnifiedMarketEnvInterface:
                 # 如果返回字符串，转换为标准格式
                 return {
                     "market_state": result,
-                    "confidence": 0.8,
                     "state_probabilities": {
                         "neutral": 0.2,
                         "trend_up": 0.2,
@@ -217,17 +218,13 @@ class UnifiedMarketEnvInterface:
         Returns:
             格式化后的结果
         """
-        original_state = market_state_result.get("market_state", "neutral")
-        confidence = market_state_result.get("confidence", 0.5)
-        state_probabilities = market_state_result.get("state_probabilities", {})
+        unified_state = self.market_state_mapper.to_unified_format(market_state_result)
+        news_state = self.market_state_mapper.to_news_format(market_state_result)
 
-        # 获取统一状态
-        unified_state = self.market_state_mapper.marketenv_to_unified(original_state)
+        main_state = unified_state.get("market_state", "neutral")
+        confidence = unified_state.get("confidence", 0.5)
+        state_probabilities = unified_state.get("state_probabilities", {"neutral": 1.0})
 
-        # 获取新闻状态
-        news_state = self.market_state_mapper.unified_to_news(unified_state)
-
-        # 数据源追踪
         data_sources = {
             "index_data_provided": index_data is not None and not index_data.empty,
             "concept_data_provided": concept_data is not None and not concept_data.empty,
@@ -238,21 +235,22 @@ class UnifiedMarketEnvInterface:
 
         if return_format == "unified":
             result = {
-                "market_state": {"original": original_state, "unified": unified_state.value, "news": news_state},
+                "market_state": main_state,
                 "confidence": confidence,
                 "state_probabilities": state_probabilities,
-                "timestamp": datetime.now().isoformat(),
                 "data_sources": data_sources,
+                "timestamp": datetime.now().isoformat(),
             }
         elif return_format == "news":
-            result = {"market_state": news_state, "confidence": confidence, "timestamp": datetime.now().isoformat()}
-        elif return_format == "original":
             result = {
-                "market_state": original_state,
+                "market_state": news_state.get("market_state", "stable"),
                 "confidence": confidence,
                 "state_probabilities": state_probabilities,
+                "data_sources": data_sources,
                 "timestamp": datetime.now().isoformat(),
             }
+        elif return_format == "original":
+            result = market_state_result
         else:
             return self._get_default_market_state("unified")
 
@@ -272,7 +270,7 @@ class UnifiedMarketEnvInterface:
             默认市场环境状态
         """
         default_state = {
-            "market_state": {"original": "neutral", "unified": "stable", "news": "stable"},
+            "market_state": "neutral",
             "confidence": 0.0,
             "state_probabilities": {"neutral": 1.0},
             "timestamp": datetime.now().isoformat(),
@@ -312,6 +310,7 @@ class UnifiedMarketEnvInterface:
             concept_data=context_data.get("concept_data"),
             macro_data=context_data.get("macro_data"),
             industry_data=context_data.get("industry_data"),
+            return_format=context_data.get("return_format", "unified"),
         )
 
     def invalidate_cache(self):
@@ -352,21 +351,18 @@ class UnifiedMarketEnvInterface:
         Returns:
             缓存键
         """
+        data_parts = [return_format]
         # 创建数据指纹
-        data_parts = []
-
         if index_data is not None and not index_data.empty:
-            data_parts.append(f"index_{hashlib.md5(index_data.to_json().encode()).hexdigest()[:8]}")
+            data_parts.append(f"index_{hashlib.sha256(index_data.to_json().encode()).hexdigest()[:8]}")
 
         if concept_data is not None and not concept_data.empty:
-            data_parts.append(f"concept_{hashlib.md5(concept_data.to_json().encode()).hexdigest()[:8]}")
+            data_parts.append(f"concept_{hashlib.sha256(concept_data.to_json().encode()).hexdigest()[:8]}")
 
         if macro_data is not None and not macro_data.empty:
-            data_parts.append(f"macro_{hashlib.md5(macro_data.to_json().encode()).hexdigest()[:8]}")
+            data_parts.append(f"macro_{hashlib.sha256(macro_data.to_json().encode()).hexdigest()[:8]}")
 
         if industry_data is not None and not industry_data.empty:
-            data_parts.append(f"industry_{hashlib.md5(industry_data.to_json().encode()).hexdigest()[:8]}")
+            data_parts.append(f"industry_{hashlib.sha256(industry_data.to_json().encode()).hexdigest()[:8]}")
 
-        data_fingerprint = "_".join(data_parts) if data_parts else "no_data"
-
-        return f"market_env_{data_fingerprint}_{return_format}"
+        return "_".join(data_parts)

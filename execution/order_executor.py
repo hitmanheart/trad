@@ -2,15 +2,10 @@ import logging
 import threading
 import time
 
-from datetime import datetime, timedelta
-
-import pandas as pd
-
-from trad_data.data_processor import DataProcessor
-from trad_data.loader.data_loader import DataLoader
+from collections import defaultdict
+from datetime import datetime
 
 # 配置日志
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
 
@@ -22,15 +17,13 @@ class OrderExecutor:
     def __init__(self, trader_id, config=None):
         self.trader_id = trader_id
         self.config = config or {}
-        self.data_loader = DataLoader(config=self.config)
-        self.data_processor = DataProcessor()
         self.order_queue = []  # 订单队列
         self.executed_orders = []  # 已执行订单
         self.is_running = False  # 执行器运行状态
         self.execution_thread = None  # 执行线程
         self.market_open_time = datetime.strptime("09:30", "%H:%M").time()
         self.market_close_time = datetime.strptime("15:00", "%H:%M").time()
-        self.batch_interval = 15  # 分批下单间隔（分钟）
+        self.batch_interval = self.config.get("batch_interval_minutes", 15)  # 分批下单间隔（分钟）
         self.last_execution_time = None
         self.min_order_size = self.config.get("min_order_size", 100)  # 最小下单数量
         self.max_order_size = self.config.get("max_order_size", 10000)  # 最大下单数量
@@ -39,7 +32,7 @@ class OrderExecutor:
     def start(self):
         """启动订单执行器"""
         if self.is_running:
-            logger.warning(f"订单执行器 {self.trader_id} 已在运行中")
+            logger.warning(f"订单执行器 {self.trader_id} 已经在运行中")
             return
 
         self.is_running = True
@@ -61,7 +54,6 @@ class OrderExecutor:
 
     def add_order(self, order):
         """添加订单到队列"""
-        # 验证订单
         if not self._validate_order(order):
             logger.warning(f"订单验证失败: {order}")
             return False
@@ -72,46 +64,47 @@ class OrderExecutor:
 
     def _validate_order(self, order):
         """验证订单合法性"""
-        required_fields = ["ticker", "action", "quantity", "price", "order_type"]
+        required_fields = ["ticker", "action", "quantity", "order_type"]
         for field in required_fields:
             if field not in order:
+                logger.error(f"订单缺少必要字段: {field}")
                 return False
 
-        # 验证数量
-        if order["quantity"] < self.min_order_size or order["quantity"] > self.max_order_size:
+        if not isinstance(order["quantity"], (int, float)) or not (
+            self.min_order_size <= order["quantity"] <= self.max_order_size
+        ):
+            logger.error(f"订单数量无效: {order['quantity']}")
             return False
 
-        # 验证操作类型
         if order["action"] not in ["buy", "sell"]:
+            logger.error(f"订单操作类型无效: {order['action']}")
             return False
 
-        # 验证订单类型
-        return order["order_type"] in ["market", "limit", "stop"]
+        if order["order_type"] not in ["market", "limit", "stop"]:
+            logger.error(f"订单类型无效: {order['order_type']}")
+            return False
+
+        return True
 
     def _execution_loop(self):
         """执行循环"""
         while self.is_running:
             now = datetime.now()
             current_time = now.time()
-            current_date = now.date()
 
-            # 检查是否在交易时间内
             if self.market_open_time <= current_time <= self.market_close_time:
-                # 检查是否到了执行时间
                 if (
                     self.last_execution_time is None
                     or (now - self.last_execution_time).total_seconds() >= self.batch_interval * 60
                 ):
-                    self._execute_batch_orders(current_date, current_time)
+                    self._execute_batch_orders(now.date(), current_time)
                     self.last_execution_time = now
             else:
-                # 非交易时间，清理队列
                 if self.order_queue:
                     logger.info(f"非交易时间，清空订单队列，共 {len(self.order_queue)} 个订单")
                     self.order_queue = []
 
-            # 等待10秒后再次检查
-            time.sleep(10)
+            time.sleep(10)  # 等待10秒后再次检查
 
     def _execute_batch_orders(self, current_date, current_time):
         """执行一批订单"""
@@ -121,84 +114,36 @@ class OrderExecutor:
 
         logger.info(f"开始执行一批订单，共 {len(self.order_queue)} 个订单")
 
-        # 获取最新15分钟数据用于成交率监控
-        tickers = list({order["ticker"] for order in self.order_queue})
-        latest_15min_data = {}
-
-        for ticker in tickers:
-            try:
-                # 获取今天的15分钟数据
-                end_date = current_date.strftime("%Y-%m-%d")
-                start_date = (current_date - timedelta(days=1)).strftime("%Y-%m-%d")
-                data = self.data_loader.load_stock_data(ticker, start_date, end_date, frequency="15min")
-                if data.empty:
-                    logger.warning(f"没有获取到 {ticker} 的15分钟数据")
-                    continue
-
-                # 过滤今天的数据
-                data["trade_date"] = pd.to_datetime(data.index).date
-                today_data = data[data["trade_date"] == current_date]
-                if today_data.empty:
-                    logger.warning(f"没有获取到 {ticker} 今天的15分钟数据")
-                    continue
-
-                # 获取最新一根K线
-                latest_bar = today_data.iloc[-1]
-                latest_15min_data[ticker] = latest_bar
-            except Exception as e:
-                logger.error(f"获取 {ticker} 的15分钟数据失败: {e}")
-                continue
-
-        # 按股票分组订单
-        orders_by_ticker = {}
+        # 按股票代码分组订单
+        orders_by_ticker = defaultdict(list)
         for order in self.order_queue:
-            ticker = order["ticker"]
-            if ticker not in orders_by_ticker:
-                orders_by_ticker[ticker] = []
-            orders_by_ticker[ticker].append(order)
+            orders_by_ticker[order["ticker"]].append(order)
 
-        # 执行订单
         executed_count = 0
         failed_count = 0
 
-        for ticker, orders in orders_by_ticker.items():
-            if ticker not in latest_15min_data:
-                logger.warning(f"没有 {ticker} 的15分钟数据，跳过该股票的所有订单")
-                failed_count += len(orders)
-                continue
+        # 模拟获取数据和执行
+        for _, orders in orders_by_ticker.items():
+            # 模拟获取流动性
+            liquidity_score = 0.8  # 假设流动性良好
+            # 模拟获取价格
+            price = orders[0].get("price", 10.0)  # 使用订单价格或模拟市价
 
-            # 计算成交率
-            latest_bar = latest_15min_data[ticker]
-            volume = latest_bar["volume"]
-            amount = latest_bar["amount"]
-            average_price = amount / volume if volume > 0 else 0
-
-            # 计算15分钟成交率 (假设我们有历史数据来计算平均成交量)
-            # 这里简化处理，实际应用中应该使用历史数据
-            liquidity_score = min(1.0, volume / 1000000)  # 假设100万是平均成交量
-
-            # 根据成交率调整下单数量
             for order in orders:
                 try:
-                    # 调整下单数量
-                    adjusted_quantity = int(order["quantity"] * liquidity_score)
-                    adjusted_quantity = max(self.min_order_size, adjusted_quantity)
-
-                    # 执行订单
-                    execution_result = self._execute_order(order, adjusted_quantity, average_price)
+                    # 模拟执行
+                    execution_result = self._execute_order(order, order["quantity"], price)
                     if execution_result["success"]:
                         executed_count += 1
-                        # 从队列中移除已执行的订单
-                        self.order_queue.remove(order)
-                        # 添加到已执行订单列表
                         self.executed_orders.append(
                             {
                                 **order,
-                                "executed_quantity": adjusted_quantity,
-                                "executed_price": execution_result["price"],
                                 "execution_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                "executed_price": execution_result["price"],
+                                "liquidity_score": liquidity_score,
                             }
                         )
+                        self.order_queue.remove(order)
                     else:
                         failed_count += 1
                 except Exception as e:
@@ -208,28 +153,26 @@ class OrderExecutor:
         logger.info(f"批次订单执行完成，成功: {executed_count}, 失败: {failed_count}")
 
     def _execute_order(self, order, quantity, price):
-        """执行单个订单"""
+        """模拟执行单个订单"""
         try:
             logger.info(f"执行订单: {order['ticker']}, 操作: {order['action']}, 数量: {quantity}, 价格: {price}")
+            # 实际应连接交易接口
+            success = True  # 模拟成功
+            executed_price = price  # 模拟成交价
 
-            # 这里是订单执行逻辑，实际应用中应该连接到交易接口
-            # 模拟订单执行
-            success = True
-            executed_price = price
-
-            # 更新订单簿
+            # 更新订单簿（简化模拟）
             if order["ticker"] not in self.order_book:
-                self.order_book[order["ticker"]] = {}
+                self.order_book[order["ticker"]] = []
 
-            # 记录订单
-            order_id = f"{self.trader_id}_{int(time.time())}"
-            self.order_book[order["ticker"]][order_id] = {
-                "order": order,
-                "executed_quantity": quantity,
-                "executed_price": executed_price,
-                "status": "filled" if success else "failed",
-                "timestamp": datetime.now(),
-            }
+            self.order_book[order["ticker"]].append(
+                {
+                    "order": order,
+                    "executed_quantity": quantity,
+                    "executed_price": executed_price,
+                    "status": "filled" if success else "failed",
+                    "timestamp": datetime.now(),
+                }
+            )
 
             return {"success": success, "price": executed_price}
         except Exception as e:
@@ -247,8 +190,9 @@ class OrderExecutor:
 
 # 示例用法
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
     # 创建订单执行器
-    executor = OrderExecutor(trader_id="B")
+    executor = OrderExecutor(trader_id="test_trader")
 
     # 启动执行器
     executor.start()
@@ -264,11 +208,16 @@ if __name__ == "__main__":
 
     # 运行一段时间后停止
     try:
+        logger.info("主线程等待60秒...")
         time.sleep(60)
     finally:
+        logger.info("停止执行器...")
         executor.stop()
 
     # 打印执行历史
-    print("执行历史:")
+    print("\n执行历史:")
     for order in executor.get_execution_history():
         print(order)
+
+    print("\n订单簿:")
+    print(executor.get_order_book())

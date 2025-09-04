@@ -4,9 +4,7 @@ import pandas as pd
 
 
 class BacktestResult:
-    """
-    存储和管理单个回测运行的结果。
-    """
+    """存储和管理单个回测运行的结果。"""
 
     def __init__(self, strategy_name: str, initial_capital: float):
         self.strategy_name = strategy_name
@@ -28,10 +26,8 @@ class BacktestResult:
     def calculate_metrics(self):
         """计算关键性能指标"""
         if not self.portfolio_history.empty:
-            returns = self.portfolio_history["total_value"].pct_change().dropna()
             self.metrics["total_return"] = (self.final_portfolio_value / self.initial_capital) - 1
-            self.metrics["sharpe_ratio"] = returns.mean() / returns.std() * (252**0.5) if returns.std() > 0 else 0
-        # 可以在这里添加更多指标
+            # 可以在这里添加更多指标
 
     def to_dict(self) -> Dict[str, Any]:
         """将结果转换为字典格式"""

@@ -16,10 +16,14 @@ class IReconciler(ABC):
         Args:
             config: 配置参数，可选
         """
+        raise NotImplementedError
 
     @abstractmethod
     def reconcile(
-        self, portfolio: IPortfolio, expected_positions: Dict[str, float], executed_trades: List[ITrade]
+        self,
+        portfolio: IPortfolio,
+        expected_positions: Dict[str, float],
+        executed_trades: List[ITrade],
     ) -> Dict[str, Any]:
         """
         执行对账
@@ -32,6 +36,7 @@ class IReconciler(ABC):
         Returns:
             对账结果字典，包含偏差信息等
         """
+        raise NotImplementedError
 
     @abstractmethod
     def generate_reconciliation_report(self) -> Dict[str, Any]:
@@ -41,3 +46,4 @@ class IReconciler(ABC):
         Returns:
             对账报告字典
         """
+        raise NotImplementedError

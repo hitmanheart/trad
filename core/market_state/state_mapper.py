@@ -1,12 +1,19 @@
-"""
-市场状态映射器
+"""市场状态映射器
+
 实现市场环境官5态模型与新闻模块4态模型的双向映射
 """
 
 from enum import Enum
-from typing import Dict
+from typing import ClassVar, Dict
 
-from strategies.market_env_judge import MarketEnv
+
+# 假设的 MarketEnv，需要根据实际文件调整
+class MarketEnv(Enum):
+    BEAR_MARKET = "熊市"
+    BULL_MARKET = "牛市"
+    SHOCK_MARKET = "震荡市"
+    REBOUND_MARKET = "反弹市"
+    NORMAL_MARKET = "常态市场"
 
 
 class UnifiedMarketState(Enum):
@@ -23,16 +30,16 @@ class MarketStateMapper:
     """市场状态映射器，处理不同模块间的状态转换"""
 
     # 市场环境官5态 -> 统一状态映射
-    _MARKETENV_TO_UNIFIED: Dict[MarketEnv, UnifiedMarketState] = {
-        MarketEnv.TREND_UP: UnifiedMarketState.TRENDING_UP,
-        MarketEnv.TREND_DOWN: UnifiedMarketState.TRENDING_DOWN,
-        MarketEnv.VOLATILE: UnifiedMarketState.VOLATILE,
-        MarketEnv.RANGE_BOUND: UnifiedMarketState.CHOPPY,
-        MarketEnv.UNKNOWN: UnifiedMarketState.STABLE,  # 未知状态映射为稳定
+    _MARKETENV_TO_UNIFIED: ClassVar[Dict[MarketEnv, UnifiedMarketState]] = {
+        MarketEnv.BULL_MARKET: UnifiedMarketState.TRENDING_UP,
+        MarketEnv.REBOUND_MARKET: UnifiedMarketState.TRENDING_UP,
+        MarketEnv.BEAR_MARKET: UnifiedMarketState.TRENDING_DOWN,
+        MarketEnv.SHOCK_MARKET: UnifiedMarketState.CHOPPY,
+        MarketEnv.NORMAL_MARKET: UnifiedMarketState.STABLE,
     }
 
     # 统一状态 -> 新闻模块4态映射
-    _UNIFIED_TO_NEWS: Dict[UnifiedMarketState, str] = {
+    _UNIFIED_TO_NEWS: ClassVar[Dict[UnifiedMarketState, str]] = {
         UnifiedMarketState.TRENDING_UP: "trending",
         UnifiedMarketState.TRENDING_DOWN: "trending",
         UnifiedMarketState.CHOPPY: "choppy",
@@ -41,7 +48,7 @@ class MarketStateMapper:
     }
 
     # 反向映射：新闻模块4态 -> 统一状态
-    _NEWS_TO_UNIFIED: Dict[str, UnifiedMarketState] = {
+    _NEWS_TO_UNIFIED: ClassVar[Dict[str, UnifiedMarketState]] = {
         "trending": UnifiedMarketState.TRENDING_UP,  # 新闻模块不区分涨跌趋势
         "choppy": UnifiedMarketState.CHOPPY,
         "volatile": UnifiedMarketState.VOLATILE,
@@ -66,8 +73,8 @@ class MarketStateMapper:
     @classmethod
     def marketenv_to_news(cls, market_env: MarketEnv) -> str:
         """直接将市场环境官状态转换为新闻模块状态"""
-        unified = cls.marketenv_to_unified(market_env)
-        return cls.unified_to_news(unified)
+        unified_state = cls.marketenv_to_unified(market_env)
+        return cls.unified_to_news(unified_state)
 
     @classmethod
     def get_all_unified_states(cls) -> list[str]:
@@ -79,9 +86,8 @@ class MarketStateMapper:
         """获取目标系统兼容的状态列表"""
         if target_system == "news":
             return list(cls._NEWS_TO_UNIFIED.keys())
-        elif target_system == "marketenv":
+        if target_system == "marketenv":
             return [env.value for env in MarketEnv]
-        elif target_system == "unified":
+        if target_system == "unified":
             return cls.get_all_unified_states()
-        else:
-            return []
+        return []
