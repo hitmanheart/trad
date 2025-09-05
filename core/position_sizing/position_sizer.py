@@ -39,4 +39,4 @@ class PositionSizer:
 
         # 4. TODO: 在此可以加入更多逻辑，例如组合优化
 
-        return final_positions
+        return final_positions[["symbol", "target_position"]]

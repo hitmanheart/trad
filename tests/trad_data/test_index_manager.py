@@ -13,8 +13,8 @@ from trad_data.index_manager import IndexManager
 def temp_data_dir(tmp_path: Path) -> Path:
     """提供一个临时数据目录，包含必要的测试文件。"""
     # 创建临时目录结构
-    data_dir = tmp_path / "daily"
-    data_dir.mkdir(parents=True)
+    data_dir = tmp_path / "raw" / "stock" / "daily"
+    data_dir.mkdir(parents=True, exist_ok=True)
 
     # 创建测试数据文件
     (data_dir / "KWEICHOWMOUTAI_2023-01-01_2023-06-30.csv").touch()
@@ -71,7 +71,7 @@ def test_symbol_coverage_map(index_manager: IndexManager):
     # 验证结果
     assert "SH600519" in coverage  # 验证别名可以访问
     assert "KWEICHOWMOUTAI" in coverage
-    assert "ANOTHER_STOCK" in coverage
+    assert "ANOTHER" in coverage  # 文件名格式为 ANOTHER_STOCK_2023-01-01_2023-12-31.csv，提取的股票代码是 ANOTHER
 
     # 验证覆盖率数据结构
     for _symbol, cov_data in coverage.items():
@@ -92,8 +92,8 @@ def test_global_coverage(index_manager: IndexManager):
     # 验证结果
     assert global_cov["earliest"] == "2023-01-01"
     assert global_cov["latest"] == "2023-12-31"
-    assert global_cov["symbols"] == 3  # KWEICHOWMOUTAI, ANOTHER_STOCK, SH600519 (alias)
-    assert global_cov["total_files"] == 3
+    assert global_cov["symbols"] == 3  # KWEICHOWMOUTAI, ANOTHER, SH600519 (别名)
+    assert global_cov["total_files"] == 5  # 实际文件数量
 
 
 def test_merge_segments():

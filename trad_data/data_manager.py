@@ -23,7 +23,31 @@ logger = logging.getLogger(__name__)
 class UnifiedDataManager:
     """统一数据管理器 - 管理所有数据存储和检索"""
 
-    def __init__(self, base_path: str = "/app/trad_data/unified"):
+    BASE_DATA_PATH = "/app/trad_data/unified"
+
+    @staticmethod
+    def get_symbol_from_path(file_path: Path) -> str:
+        """从文件路径中提取股票代码
+
+        Args:
+            file_path: 文件路径
+
+        Returns:
+            str: 股票代码
+        """
+        try:
+            # 尝试从文件名中提取股票代码
+            filename = file_path.name
+            # 假设文件名格式为 SYMBOL_DATE1_DATE2.csv 或 SYMBOL_其他信息.csv
+            symbol = filename.split("_")[0]
+            return symbol
+        except Exception as e:
+            logger.error(f"无法从文件路径 {file_path} 提取股票代码: {e}")
+            return ""
+
+    def __init__(self, base_path: Optional[str] = None):
+        if base_path is None:
+            base_path = UnifiedDataManager.BASE_DATA_PATH
         self.base_path = Path(base_path)
         self._ensure_directories()
 
@@ -55,7 +79,8 @@ class UnifiedDataManager:
         for dir_path in dir_paths:
             (self.base_path / dir_path).mkdir(parents=True, exist_ok=True)
 
-    def get_data_path(self, data_type: str, category: str, subcategory: Optional[str] = None) -> Path:
+    @staticmethod
+    def get_data_path(data_type: str, category: str, subcategory: Optional[str] = None) -> Path:
         """获取数据存储路径
 
         Args:
@@ -66,9 +91,10 @@ class UnifiedDataManager:
         Returns:
             Path: 完整的数据路径
         """
+        base_path = Path(UnifiedDataManager.BASE_DATA_PATH)
         if subcategory:
-            return self.base_path / data_type / category / subcategory
-        return self.base_path / data_type / category
+            return base_path / data_type / category / subcategory
+        return base_path / data_type / category
 
     def save_stock_data(
         self, symbol: str, data: pd.DataFrame, data_type: str = "daily", filename: Optional[str] = None

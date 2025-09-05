@@ -11,6 +11,7 @@ AI 进化框架主运行脚本
 
 from optim.evolutionary_optimizer import EvolutionaryOptimizer
 
+from backtest.engine.backtest_engine import BacktestEngine
 from config.config_manager import ConfigManager
 from core.evaluation.ssot_evaluator import SSOTEvaluator
 from core.logging.log_config import get_logger
@@ -18,6 +19,7 @@ from data.data_loader import DataLoader
 from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
 from strategies.ai_traders.genetic_trader import GeneticTrader
 from strategies.ai_traders.trader_stable import TradingEnv
+from strategies.hyperparameter_optimizer import HyperparameterOptimizer
 
 # 初始化日志
 logger = get_logger("AIRunner")
@@ -73,7 +75,15 @@ def main():
         )
 
         # 5. 实例化AI进化框架
-        ai_framework = AIEvolutionaryFramework(config_manager=config_manager, optimizer=optimizer, data=market_data)
+        logger.info("🤖 实例化 AI 核心组件...")
+        backtest_engine = BacktestEngine(config_manager)
+        hyperparameter_optimizer = HyperparameterOptimizer(backtest_engine, ssot_evaluator)
+        ai_framework = AIEvolutionaryFramework(
+            backtest_engine=backtest_engine,
+            evaluator=ssot_evaluator,
+            hyperparameter_optimizer=hyperparameter_optimizer,
+            evolutionary_optimizer=optimizer,
+        )
 
         # 6. 运行进化周期
         logger.info("🏃‍♂️ 开始进化周期...")

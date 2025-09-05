@@ -2,9 +2,12 @@ import logging
 
 from unittest.mock import MagicMock, patch
 
+import gymnasium as gym
 import numpy as np
 import pandas as pd
 import pytest
+
+from gymnasium import spaces
 
 # The class we are testing
 from strategies.ai_traders.trader_trend import TrendTrader
@@ -14,27 +17,32 @@ logger = logging.getLogger(__name__)
 
 
 # --- Mock Implementations for Standalone Testing ---
-class MockTradingEnv:
+class MockTradingEnv(gym.Env):
     """Mock of the TradingEnv for testing purposes."""
 
     def __init__(self, df, **kwargs):
+        super().__init__()
         window_size = kwargs.get("window_size", 60)
-        self.observation_space = MagicMock()
-        self.observation_space.shape = (1, window_size, df.shape[1])
-        self.action_space = MagicMock()
-        self.action_space.sample = lambda: np.random.randint(0, 3)
+        self.observation_space = spaces.Box(
+            low=-np.inf, high=np.inf, shape=(1, window_size, df.shape[1]), dtype=np.float32
+        )
+        self.action_space = spaces.Discrete(3)
         self.df = df
         self.current_step = 0
 
-    def reset(self):
+    def reset(self, *, seed=None, options=None):
+        super().reset(seed=seed)
         self.current_step = 0
-        return np.random.rand(1, self.observation_space.shape[1], self.observation_space.shape[2])
+        return np.random.rand(1, self.observation_space.shape[1], self.observation_space.shape[2]).astype(
+            np.float32
+        ), {}
 
     def step(self, action):
         self.current_step += 1
         done = self.current_step >= len(self.df) - 1
         reward = np.random.rand()
-        return self.reset(), reward, done, {}
+        obs = np.random.rand(1, self.observation_space.shape[1], self.observation_space.shape[2]).astype(np.float32)
+        return obs, reward, done, {}
 
     def __call__(self, *args, **kwargs):
         return self
@@ -87,16 +95,20 @@ def patched_trader():
     This is a long-running fixture that handles all mocking.
     """
     dummy_data = generate_dummy_data()
+    mock_data_loader_instance = MagicMock()
+    mock_data_loader_instance.load_stock_data.return_value = dummy_data
+    mock_data_loader_class = MagicMock()
+    mock_data_loader_class.get_instance.return_value = mock_data_loader_instance
 
     # We patch all external dependencies here.
     # Note: The patch paths must correspond to where the objects are *looked up*,
-    # which is within the \'trader_trend\' module.
+    # which is within the 'trader_trend' module.
     with patch("strategies.ai_traders.trader_trend.BaseEnvTrader"), patch(
         "strategies.ai_traders.trader_trend.TradingEnv", MockTradingEnv
     ), patch("strategies.ai_traders.trader_trend.get_git_commit_hash", return_value="test_hash"), patch(
         "builtins.open", MagicMock()
     ), patch("json.dump", MagicMock()), patch("json.load", MagicMock(return_value=TEST_CONFIG)), patch(
-        "data.loader.load_data", return_value=dummy_data
+        "strategies.ai_traders.trader_trend.DataLoader", mock_data_loader_class
     ), patch("talib.SMA", lambda *args, **kwargs: pd.Series(np.random.rand(len(dummy_data)))), patch(
         "talib.MACD", lambda *args, **kwargs: (pd.Series(0), pd.Series(0), pd.Series(0))
     ), patch("talib.RSI", lambda *args, **kwargs: pd.Series(np.random.rand(len(dummy_data)))):

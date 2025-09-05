@@ -5,7 +5,7 @@
 import pandas as pd
 import streamlit as st
 
-from ui.base_page import error_handler
+from utils.error_handler import error_handler
 
 
 @error_handler

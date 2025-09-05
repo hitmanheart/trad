@@ -59,6 +59,7 @@ class StrategyManager:
         self.champion_strategy: Optional[BaseTrader] = None
         self.challenger_strategy: Optional[BaseTrader] = None
         self.canary_manager: Optional[CanaryManager] = None
+        self.challenger_configs: List[Dict[str, Any]] = []
         logger.info("StrategyManager属性初始化完成。")
 
         if not isinstance(self.full_config, dict):
@@ -248,6 +249,57 @@ class StrategyManager:
     def get_strategy(self, name: str) -> Optional["BaseTrader"]:
         """根据名称获取策略实例。"""
         return self.strategies.get(name)
+
+    def get_challenger_configs(self) -> List[str]:
+        """返回当前加载的所有挑战者策略的名称列表。"""
+        return [config["id"] for config in self.challenger_configs]
+
+    def add_challenger_strategy(
+        self,
+        name: str,
+        strategy_class: str,
+        parameters: Dict[str, Any],
+        parent_strategy: str,
+        generation_report: Dict[str, Any],
+    ) -> None:
+        """添加一个新的挑战者策略。"""
+        challenger_id = generation_report.get("best_individual", {}).get("id", name)
+
+        # 创建挑战者配置
+        base_config = self.strategies_config_dict.get(parent_strategy, {})
+        challenger_config = {
+            "id": challenger_id,
+            "name": name,
+            "class": strategy_class,
+            "type": "standard",
+            "enabled": True,
+            "parameters": parameters,
+            "parent": parent_strategy,
+            "symbols": base_config.get("symbols", []),
+        }
+
+        # 加载并注册策略实例
+        instance = self._load_single_strategy(name, challenger_config)
+        if instance:
+            self.strategies[name] = instance
+            self.challenger_configs.append(challenger_config)
+            logger.info(f"成功加载并注册新的挑战者策略: {name} (ID: {challenger_id})")
+            self._update_registry()
+        else:
+            logger.error(f"加载挑战者策略 {name} 失败。")
+
+    def _update_registry(self):
+        """更新策略注册表文件。"""
+        try:
+            registry_data = {
+                "champion": self.champion_strategy.name if self.champion_strategy else None,
+                "challengers": self.challenger_configs,
+            }
+            with open(self.registry_path, "w", encoding="utf-8") as f:
+                json.dump(registry_data, f, indent=4)
+            logger.info(f"策略注册表已更新: {self.registry_path}")
+        except Exception as e:
+            logger.error(f"更新策略注册表失败: {e}", exc_info=True)
 
     def remove_strategy(self, strategy_id: str) -> bool:
         """移除一个策略。"""

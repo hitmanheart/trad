@@ -33,15 +33,21 @@ class TestNewsSystem(unittest.TestCase):
     def test_news_policy_analyzer(self):
         """测试 NewsPolicyAnalyzer 的核心功能"""
         from news.analyzers.news_policy_analyzer import NewsPolicyAnalyzer
+        from news.analyzers.news_policy_baseloader import BaseNewsLoader
+        from news.entity_relation_extractor import EntityRelationExtractor
 
         print("=== Testing NewsPolicyAnalyzer ===")
 
-        # 1. 创建一个模拟的 data_cache
+        # 1. 创建模拟的依赖
         mock_data_cache = MagicMock()
         mock_data_cache.get_cached_data.return_value = None
+        mock_news_loader = MagicMock(spec=BaseNewsLoader)
+        mock_entity_extractor = MagicMock(spec=EntityRelationExtractor)
 
-        # 2. 实例化分析器，并注入模拟的缓存
-        analyzer = NewsPolicyAnalyzer(data_cache=mock_data_cache)
+        # 2. 实例化分析器，并注入模拟的依赖
+        analyzer = NewsPolicyAnalyzer(
+            news_loader=mock_news_loader, entity_extractor=mock_entity_extractor, data_cache=mock_data_cache
+        )
 
         # 3. 准备一条模拟新闻
         sample_news = {

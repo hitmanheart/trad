@@ -48,7 +48,7 @@ class TestPositionSizer(unittest.TestCase):
         # Check that the risk manager was called with adjusted signals
         self.risk_manager.size_positions.assert_called_once()
         call_args = self.risk_manager.size_positions.call_args[0][0]
-        self.assertEqual(call_args["adjusted_signal"].iloc[0], 1.0)
+        self.assertEqual(call_args["adjusted_strength"].iloc[0], 1.0)
 
         # Check the returned DataFrame
         self.assertListEqual(list(final_positions.columns), ["symbol", "target_position"])
@@ -74,7 +74,7 @@ class TestPositionSizer(unittest.TestCase):
         # Check that the risk manager was called with the correct adjusted signal
         self.risk_manager.size_positions.assert_called_once()
         call_args = self.risk_manager.size_positions.call_args[0][0]
-        self.assertEqual(call_args["adjusted_signal"].iloc[0], 0.5)
+        self.assertEqual(call_args["adjusted_strength"].iloc[0], 0.5)
 
 
 if __name__ == "__main__":

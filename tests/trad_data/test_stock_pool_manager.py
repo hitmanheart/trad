@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 import pandas as pd
 import pytest
 
+from config.config_manager import ConfigManager
 from trad_data.stock_pool_manager import StockPoolManager
 
 
@@ -12,21 +13,19 @@ class TestStockPoolManager(unittest.TestCase):
     @pytest.fixture(autouse=True)
     def _setup_mocks(self):
         """自动为所有测试用例注入Mocks。"""
-        self.mock_cm = MagicMock()
+        self.mock_cm = MagicMock(spec=ConfigManager)
         self.mock_data_loader = MagicMock()
         self.mock_cache = MagicMock()
 
         # 配置ConfigManager的模拟返回值
         self.mock_cm.get_config.return_value = {
-            "stock_pool": {
-                "st_threshold": True,
-                "loss_threshold": 2,
-                "float_cap_threshold": 10,
-                "avg_volume_threshold": 5000,
-                "price_threshold": 1,
-                "delisting_risk": True,
-                "update_frequency": 30,
-            }
+            "st_threshold": True,
+            "loss_threshold": 2,
+            "float_cap_threshold": 10,
+            "avg_volume_threshold": 5000,
+            "price_threshold": 1,
+            "delisting_risk": True,
+            "update_frequency": 30,
         }
 
         # 模拟数据加载器的返回
@@ -51,10 +50,13 @@ class TestStockPoolManager(unittest.TestCase):
             }
         )
         self.mock_data_loader.get_daily_data.return_value = pd.DataFrame({"amount": [6000, 7000, 8000]})
-        self.mock_data_loader.get_financial_reports.return_value = [
-            {"net_profit": -100},
-            {"net_profit": -200},
-        ]  # 模拟连续亏损
+
+        def mock_get_financial_reports(ts_code, years):
+            if ts_code == "600000.SH":
+                return [{"net_profit": -100}, {"net_profit": -200}]
+            return [{"net_profit": 100}, {"net_profit": 200}]
+
+        self.mock_data_loader.get_financial_reports.side_effect = mock_get_financial_reports
 
     def test_build_stock_pool_integration(self):
         """

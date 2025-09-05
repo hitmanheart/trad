@@ -119,10 +119,13 @@ class TestBacktestEngine(unittest.TestCase):
 
         self.champion_strategy = MagicMock()
         self.challenger_strategy = MagicMock()
-        self.strategy_manager.get_all_strategies.return_value = {
+        self.strategy_manager.list_strategies.return_value = ["champion", "challenger"]
+        self.strategy_manager.get_strategy.side_effect = lambda name: {
             "champion": self.champion_strategy,
             "challenger": self.challenger_strategy,
-        }
+        }.get(name)
+        self.strategy_manager.strategies = {"champion": self.champion_strategy, "challenger": self.challenger_strategy}
+        self.strategy_manager.strategies = {"champion": self.champion_strategy, "challenger": self.challenger_strategy}
 
         # 实例化 BacktestEngine
         try:
@@ -147,7 +150,12 @@ class TestBacktestEngine(unittest.TestCase):
         # 运行回测（若方法存在）
         if hasattr(self.engine, "run_backtest_event_driven"):
             results = self.engine.run_backtest_event_driven(
-                strategy_manager=self.strategy_manager, market_data=self.market_data
+                strategy_manager=self.strategy_manager,
+                market_data=self.market_data,
+                initial_cash=100000,
+                commission=0.001,
+                slippage=0.001,
+                start_date=pd.to_datetime("2023-01-01"),
             )
 
             # 断言结果是字典
@@ -157,9 +165,12 @@ class TestBacktestEngine(unittest.TestCase):
             self.assertIn("champion", results)
             self.assertIn("challenger", results)
 
-            # 验证每个策略的结果结构合理（宽松断言）
+            # 验证每个策略的结果结构合理
             for _, portfolio in results.items():
                 self.assertIsNotNone(portfolio)
+                # 验证 portfolio 包含现金，并使用正确的 `current_cash` 属性
+                self.assertTrue(hasattr(portfolio, "current_cash"))
+                self.assertGreater(portfolio.current_cash, 0)
         else:
             self.skipTest("BacktestEngine.run_backtest_event_driven 不存在，跳过。")
 

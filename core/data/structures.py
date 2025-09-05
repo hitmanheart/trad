@@ -15,7 +15,7 @@ from core.exceptions import InsufficientFundsError, InsufficientPositionError
 # 原先此处直接导入会造成循环依赖：from core.position_sizing.sizer_engines import AbstractPositionSizer
 # 调整为仅在类型检查时导入，运行时不引入依赖，避免循环导入
 if TYPE_CHECKING:
-    from core.position_sizing.sizer_engines import AbstractPositionSizer
+    pass
 
 
 @dataclass
@@ -115,28 +115,43 @@ class MarketData:
 
 class Portfolio:
     """
-    管理投资组合的状态，包括现金、持仓和历史价值（最小实现）。
+    投资组合类，负责管理资产、持仓、交易、资金和风险。
     """
 
     def __init__(
         self,
-        initial_capital: float = 0.0,
-        start_date: datetime | None = None,
-        event_queue: queue.Queue | None = None,
-        market_data: MarketData | None = None,
-        position_sizer: AbstractPositionSizer | None = None,
+        market_data: "MarketData",
+        event_queue: queue.Queue,
+        initial_capital: float,
+        commission: float,
+        slippage: float,
+        strategy_tag: str,
     ):
-        self.initial_capital = float(initial_capital or 0.0)
-        self.start_date = start_date or datetime.now()
-        self.cash: float = float(initial_capital or 0.0)
-        self.positions: dict[str, float] = {}
-        self.holdings_value: float = 0.0
-        self.total_value: float = float(initial_capital or 0.0)
-        self.decision_value: float = float(initial_capital or 0.0)
-        self.history: list = []
-        self.position_sizer = position_sizer
-        self.event_queue = event_queue or queue.Queue()
+        """
+        初始化投资组合。
+
+        Args:
+            market_data (MarketData): 市场数据接口。
+            event_queue (Queue): 事件队列。
+            initial_capital (float): 初始资金。
+            commission (float): 交易佣金率。
+            slippage (float): 交易滑点率。
+            strategy_tag (str): 策略标签。
+        """
         self.market_data = market_data
+        self.event_queue = event_queue
+        self.initial_capital = initial_capital
+        self.commission = commission
+        self.slippage = slippage
+        self.strategy_tag = strategy_tag
+
+        self.positions = {}  # 持仓, key 为 symbol, value 为 Position 对象
+        self.trades = []  # 交易记录
+        self.daily_equity = []  # 每日权益
+        self.history = []  # 历史记录
+        self.current_positions_value = 0.0  # 当前持仓市值
+        self.current_cash = initial_capital  # 当前现金
+        self.current_total_value = initial_capital  # 当前总价值
 
     # ---------- 交易与事件 ----------
     def process_signal(self, signal_event) -> None:
@@ -177,9 +192,9 @@ class Portfolio:
         side = str(order.direction).upper()
         if side == "BUY":
             cost = float(price) * qty
-            if self.cash + 1e-12 < cost:
-                raise InsufficientFundsError(f"资金不足：需要 {cost:.2f}，可用 {self.cash:.2f}")
-            self.cash -= cost
+            if self.current_cash + 1e-12 < cost:
+                raise InsufficientFundsError(f"资金不足：需要 {cost:.2f}，可用 {self.current_cash:.2f}")
+            self.current_cash -= cost
             self.positions[symbol] = self.positions.get(symbol, 0.0) + qty
         elif side == "SELL":
             pos = float(self.positions.get(symbol, 0.0))
@@ -189,10 +204,10 @@ class Portfolio:
             if self.positions[symbol] <= 0:
                 self.positions.pop(symbol, None)
             proceeds = float(price) * qty
-            self.cash += proceeds
+            self.current_cash += proceeds
         else:
             return
-        self.total_value = self.cash + self.holdings_value
+        self.total_value = self.current_cash + self.holdings_value
 
     # ---------- 估值 ----------
     def update_market_value(
@@ -218,7 +233,7 @@ class Portfolio:
             if price is None or price <= 0:
                 continue
             self.holdings_value += float(quantity) * float(price)
-        self.total_value = self.cash + self.holdings_value
+        self.total_value = self.current_cash + self.holdings_value
 
     def update_decision_value(
         self, market_data: dict[str, Any], price_field: str = "close", from_snapshot: bool = True
@@ -239,7 +254,7 @@ class Portfolio:
         record = {
             "date": date,
             "total_value": self.total_value,
-            "cash": self.cash,
+            "cash": self.current_cash,
             "holdings_value": self.holdings_value,
             "positions": dict(self.positions),
         }

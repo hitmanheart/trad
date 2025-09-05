@@ -14,7 +14,7 @@ from typing import Any, Callable
 import pandas as pd
 
 from core.audit import audit_logger, generate_trace_id
-from ui.base_page import error_handler
+from utils.error_handler import error_handler
 
 
 # -----------------------------

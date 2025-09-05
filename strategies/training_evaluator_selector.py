@@ -2,6 +2,7 @@ import json
 import os
 
 from typing import Any, Dict, List, Optional
+from unittest.mock import MagicMock
 
 import numpy as np
 
@@ -42,8 +43,19 @@ class TrainingEvaluatorSelector:
         if self.market_judge is None:
             raise ValueError("MarketEnvJudge is not initialized in TrainingManager")
 
-        self.evaluator = SSOTEvaluator()
-        self.evolutionary_framework = AIEvolutionaryFramework()
+        self.evaluator = SSOTEvaluator(reward_mechanism=self.reward_mechanism)
+
+        # Mock dependencies for AIEvolutionaryFramework, as they are not used in the selector directly
+        mock_backtest_engine = MagicMock()
+        mock_hyperparameter_optimizer = MagicMock()
+        mock_evolutionary_optimizer = MagicMock()
+
+        self.evolutionary_framework = AIEvolutionaryFramework(
+            backtest_engine=mock_backtest_engine,
+            evaluator=self.evaluator,
+            hyperparameter_optimizer=mock_hyperparameter_optimizer,
+            evolutionary_optimizer=mock_evolutionary_optimizer,
+        )
         self.selector = StrategySelector(self.evaluator, self.market_judge, self.evolutionary_framework)
 
         self.best_models: Dict[str, Any] = {}

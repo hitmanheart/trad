@@ -35,7 +35,7 @@ class TestPortfolio(unittest.TestCase):
         with self.assertRaises(InsufficientFundsError):
             self.portfolio.execute_market_order(order, price)
         # 验证现金和持仓没有变化
-        self.assertEqual(self.portfolio.cash, self.initial_capital)
+        self.assertEqual(self.portfolio.current_cash, self.initial_capital)
         self.assertNotIn("AAPL", self.portfolio.positions)
 
     def test_execute_market_order_sell_insufficient_position(self):
@@ -51,14 +51,14 @@ class TestPortfolio(unittest.TestCase):
         with self.assertRaises(InsufficientPositionError):
             self.portfolio.execute_market_order(order, price)
         # 验证现金和持仓没有变化
-        self.assertEqual(self.portfolio.cash, self.initial_capital)
+        self.assertEqual(self.portfolio.current_cash, self.initial_capital)
         self.assertNotIn("AAPL", self.portfolio.positions)
 
     def test_execute_market_order_sell_partial_insufficient_position(self):
         """测试部分持仓不足时出售引发 InsufficientPositionError"""
         # 先建立部分持仓
         self.portfolio.positions["AAPL"] = 20
-        self.portfolio.cash = 80_000  # 假设之前有交易
+        self.portfolio.current_cash = 80_000  # 假设之前有交易
 
         order = OrderEvent(
             strategy_tag="test_strategy",
@@ -71,7 +71,7 @@ class TestPortfolio(unittest.TestCase):
         with self.assertRaises(InsufficientPositionError):
             self.portfolio.execute_market_order(order, price)
         # 验证现金和持仓没有变化
-        self.assertEqual(self.portfolio.cash, 80_000)
+        self.assertEqual(self.portfolio.current_cash, 80_000)
         self.assertEqual(self.portfolio.positions.get("AAPL"), 20)
 
 

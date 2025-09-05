@@ -40,10 +40,12 @@ class TestPositionSizers(unittest.TestCase):
         self.market_data = MarketData(self.market_data_df)
 
         self.portfolio = Portfolio(
-            initial_capital=self.initial_capital,
-            start_date=self.start_date,
-            event_queue=self.event_queue,
             market_data=self.market_data,
+            event_queue=self.event_queue,
+            initial_capital=self.initial_capital,
+            commission=0.0,
+            slippage=0.0,
+            strategy_tag="test_strategy",
         )
 
     def test_fixed_position_sizer(self):

@@ -144,6 +144,39 @@ class RewardMechanism:
                 logger.error(f"Error calculating reward for {func.__name__}: {e}", exc_info=True)
         return total_reward
 
+    def calculate_total_reward(self, metrics: Dict) -> float:
+        """计算基于指标字典的总奖励值
+
+        :param metrics: 包含各种性能指标的字典
+        :return: 总奖励值
+        """
+        total_reward = 0.0
+
+        # 提取指标并应用奖励函数
+        for i, func in enumerate(self.reward_functions):
+            try:
+                func_name = func.__name__
+
+                if "risk_adjusted_return" in func_name and "returns" in metrics:
+                    reward = func(metrics["returns"])
+                elif "sharpe_ratio" in func_name and "returns" in metrics:
+                    reward = func(metrics["returns"])
+                elif "max_drawdown" in func_name and "max_drawdown" in metrics:
+                    reward = func(metrics["max_drawdown"])
+                elif "win_rate" in func_name and "win_trades" in metrics and "total_trades" in metrics:
+                    reward = func(metrics["win_trades"], metrics["total_trades"])
+                elif "profit_loss_ratio" in func_name and "total_profit" in metrics and "total_loss" in metrics:
+                    reward = func(metrics["total_profit"], metrics["total_loss"])
+                else:
+                    # 如果找不到匹配的指标，跳过此奖励函数
+                    continue
+
+                total_reward += self.weights[i] * reward
+            except Exception as e:
+                logger.error(f"Error calculating total reward for {func.__name__}: {e}", exc_info=True)
+
+        return total_reward
+
 
 class ParameterOptimizer:
     """

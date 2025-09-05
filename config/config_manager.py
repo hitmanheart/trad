@@ -41,8 +41,8 @@ class ConfigManager:
     _lock: ClassVar[threading.RLock] = threading.RLock()
     _config_dir: ClassVar[str] = os.path.dirname(__file__)
 
-    def __new__(cls):
-        # 线程安全的单例创建
+    def __new__(cls, *args, **kwargs):
+        # 移除 config_path 处理，简化单例创建
         if cls._instance is None:
             with cls._lock:
                 if cls._instance is None:
@@ -225,6 +225,25 @@ class ConfigManager:
 
     def get_system_config(self) -> Dict[str, Any]:
         return dict(self._config.get("system", {}))
+
+    def get_strategy_config(self, strategy_name: str) -> Optional[Dict[str, Any]]:
+        """
+        获取指定策略的配置。
+
+        Args:
+            strategy_name (str): 策略的名称。
+
+        Returns:
+            Optional[Dict[str, Any]]: 策略的配置字典，如果找不到则返回 None。
+        """
+        with self.__class__._lock:
+            strategies_section = self._config.get("strategies", {})
+            strategy_config = strategies_section.get(strategy_name)
+            if strategy_config:
+                return dict(strategy_config)  # 返回副本以确保隔离
+
+            logger.warning("在 'strategies' 配置块中未找到名为 '%s' 的策略", strategy_name)
+            return None
 
 
 # ===================== 模块级便捷函数（保持历史契约） =====================

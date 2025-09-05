@@ -18,12 +18,10 @@ def test_imports():
     try:
         from core.audit import audit_logger
         from indicators.atr import ATR
-        from trad_data.loader.email_loader import EmailLoader
         from ui.utils.router import Router
 
         assert audit_logger is not None
         assert ATR is not None
-        assert EmailLoader is not None
         assert Router is not None
 
         print("✅ 所有导入测试通过")

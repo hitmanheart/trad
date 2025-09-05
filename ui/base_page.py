@@ -10,9 +10,6 @@ from typing import Any, ClassVar, List
 
 import streamlit as st
 
-# 新增：统一从 utils.error_handler 暴露 error_handler，便于各页面导入
-# 这样既兼容现有 from ui.base_page import error_handler 的写法，也不影响其它引用
-
 # 设置日志
 logger = logging.getLogger(__name__)
 

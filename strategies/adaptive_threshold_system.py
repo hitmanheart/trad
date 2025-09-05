@@ -22,9 +22,12 @@ class AdaptiveThresholdSystem:
     结合市场环境判断和机器学习模型，动态调整风险阈值
     """
 
-    def __init__(self, config: Optional[Dict] = None, backtest_engine=None, evaluator=None):
+    def __init__(
+        self, market_judge: MarketEnvJudge, config: Optional[Dict] = None, backtest_engine=None, evaluator=None
+    ):
         """
         初始化自适应阈值系统
+        :param market_judge: 市场环境判断器
         :param config: 配置字典
         :param backtest_engine: 回测引擎实例，用于HPO
         :param evaluator: 评估器实例，用于HPO
@@ -36,7 +39,7 @@ class AdaptiveThresholdSystem:
             "update_frequency": 20,  # 每20个交易日更新一次模型
         }
 
-        self.market_judge = MarketEnvJudge()
+        self.market_judge = market_judge
         self.model = self._initialize_model()
         self.optimizer = None
         self.trained_market_states = set()

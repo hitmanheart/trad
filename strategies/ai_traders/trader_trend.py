@@ -27,10 +27,12 @@ try:
     from core.governance.version_control import get_git_commit_hash
     from strategies.ai_traders.ai_base_trader import BaseEnvTrader
     from strategies.ai_traders.trader_stable import TradingEnv
+    from trad_data.loader.data_loader import DataLoader
 except ImportError:
     # Mock classes for standalone execution and testing
     TradingEnv = object
     BaseEnvTrader = object
+    DataLoader = object
 
     def get_git_commit_hash():
         return "mock_git_hash"
@@ -125,10 +127,8 @@ class TrendTrader(BaseEnvTrader):
         # This part should be adapted to use a proper data loader from the project
         # For this example, we assume a function `load_data` exists.
         try:
-            from data.loader import load_data  # Assuming a data loader exists
-
-            df = load_data(stock_code, start_date, end_date)
-        except (ImportError, Exception) as e:
+            df = DataLoader.get_instance().load_stock_data(stock_code, start_date, end_date)
+        except Exception as e:
             logger.error(f"Could not load data for {stock_code}: {e}")
             raise ValueError(f"Failed to acquire data for {stock_code}") from e
 

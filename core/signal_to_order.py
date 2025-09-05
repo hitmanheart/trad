@@ -97,7 +97,8 @@ class SignalConverter:
         return 0
 
     def _get_available_cash(self, portfolio: Any) -> float:
-        """获取可用现金，优先 get_available_cash，其次 get_cash，兜底 0。"""
+        """获取可用现金，适配多种 portfolio 实现。"""
+        # 优先使用方法
         if hasattr(portfolio, "get_available_cash"):
             try:
                 return float(portfolio.get_available_cash() or 0.0)
@@ -108,12 +109,17 @@ class SignalConverter:
                 return float(portfolio.get_cash() or 0.0)
             except Exception as e:
                 logging.debug(f"Probing portfolio.get_cash failed: {e}")
-        # 兜底属性 cash
-        try:
-            return float(getattr(portfolio, "cash", 0.0))
-        except Exception as e:
-            logging.warning(f"Could not get cash from portfolio.cash attribute: {e}")
-            return 0.0
+
+        # 其次尝试属性，优先 current_cash
+        for attr in ["current_cash", "cash"]:
+            if hasattr(portfolio, attr):
+                try:
+                    value = getattr(portfolio, attr)
+                    return float(value or 0.0)
+                except Exception as e:
+                    logging.warning(f"Could not get cash from portfolio.{attr} attribute: {e}")
+
+        return 0.0
 
     def _get_decision_value(self, portfolio: Any, latest_market_data: Dict[str, Dict[str, Any]]) -> float:
         """

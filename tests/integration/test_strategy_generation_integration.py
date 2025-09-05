@@ -2,10 +2,23 @@ import json
 import os
 import unittest
 
+from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 from config.config_manager import ConfigManager
+from core.strategies.base_strategy import BaseStrategy
 from trad_data.data_cache import DataCache
+
+
+class MockStrategy(BaseStrategy):
+    """用于测试的具体策略实现"""
+
+    def __init__(self, strategy_id: str, config: dict):
+        super().__init__(config)
+        self.strategy_id = strategy_id
+
+    def generate_signals(self, timestamp: datetime, market_snapshot: dict, market_data: any) -> dict:
+        return {"AAPL": 0.5}  # 返回一个简单的固定信号
 
 
 class TestStrategyGenerationIntegration(unittest.TestCase):
@@ -68,6 +81,7 @@ class TestStrategyGenerationIntegration(unittest.TestCase):
         return {
             "best_individual": {
                 "id": "base_strategy_variant_1",
+                "class": "MovingAverageTrader",
                 "params": {"window": 20, "ma_type": "SMA"},
                 "performance": {"sharpe": 1.8, "return": 0.12},
             },
@@ -76,17 +90,18 @@ class TestStrategyGenerationIntegration(unittest.TestCase):
     def test_run_generation_cycle_and_promote_challenger(self):
         """Full integration test for the strategy generation and promotion process."""
         # 1. Initialize services
-        from autogen.services.generation_service import StrategyGenerationService
-        from core.strategies.base_strategy import BaseStrategy
+        from services.strategy_generation_service import StrategyGenerationService
         from strategies.strategy_manager import StrategyManager
 
-        config = self._load_test_config()
-        strategy_manager = StrategyManager(config)
-        generation_service = StrategyGenerationService(config, strategy_manager)
+        config_data = self._load_test_config()
+        cm = ConfigManager()
+        cm.update_from_dict(config_data)  # 正确更新配置
+        strategy_manager = StrategyManager(cm.get_config(), DataCache())
+        generation_service = StrategyGenerationService(cm, strategy_manager)
 
         # We use a real StrategyManager but mock the loading to avoid filesystem dependencies
         # This mock ensures that when a challenger is added, we don't need the actual strategy file
-        mock_strategy = BaseStrategy(strategy_id="mock_id", **config["strategies"]["base_config"])
+        mock_strategy = MockStrategy(strategy_id="mock_id", config=config_data["strategies"]["base_strategy"])
 
         # We mock _load_single_strategy which is called by add_challenger
         def mock_load_strategy(strategy_id, config):
@@ -100,7 +115,7 @@ class TestStrategyGenerationIntegration(unittest.TestCase):
 
         # 2. Run the generation cycle with required arguments
         generation_service.run_generation_cycle(
-            strategy_config_name="base_config", evo_generations=5, hpo_trials_per_individual=10
+            strategy_config_name="base_strategy", evo_generations=5, hpo_trials_per_individual=10
         )
 
         # 3. Verify the results
@@ -111,7 +126,7 @@ class TestStrategyGenerationIntegration(unittest.TestCase):
             self.assertEqual(len(registry["challengers"]), 1)
             challenger_config = registry["challengers"][0]
             self.assertEqual(challenger_config["id"], "base_strategy_variant_1")
-            self.assertEqual(challenger_config["class"], "BaseStrategy")
+            self.assertEqual(challenger_config["class"], "MovingAverageTrader")
             self.assertEqual(challenger_config["parameters"]["window"], 20)
 
         # Verify that the StrategyManager now has the challenger loaded

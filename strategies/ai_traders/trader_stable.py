@@ -15,6 +15,8 @@ from stable_baselines3.common.evaluation import evaluate_policy
 from config.config_manager import get_config
 from core.logging.log_config import get_logger
 from news.analyzers.news_policy_analyzer import NewsPolicyAnalyzer
+from news.analyzers.news_policy_baseloader import BaseNewsLoader
+from news.entity_relation_extractor import EntityRelationExtractor
 from strategies.ai_traders.ai_base_trader import BaseEnvTrader
 from strategies.risk.risk_manager import RiskManager
 from trad_data.data_cache import DataCache
@@ -250,7 +252,7 @@ class StableTrader(BaseEnvTrader):
     - 采用保守的止损策略，严格控制回撤。
     """
 
-    def __init__(self, config: Dict):
+    def __init__(self, config: Dict, news_loader: BaseNewsLoader, entity_extractor: EntityRelationExtractor):
         """
         初始化保守型交易员。
         """
@@ -258,7 +260,7 @@ class StableTrader(BaseEnvTrader):
         self.logger = get_logger(__name__)
         self.data_cache = DataCache()
         self.risk_manager = RiskManager()
-        self.news_analyzer = NewsPolicyAnalyzer()
+        self.news_analyzer = NewsPolicyAnalyzer(news_loader=news_loader, entity_extractor=entity_extractor)
 
         app_config = get_config()
         self.cache_dir = app_config.get("cache", {}).get("dir", "cache")

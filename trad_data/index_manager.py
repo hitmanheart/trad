@@ -210,7 +210,7 @@ class IndexManager:
         from trad_data.data_manager import UnifiedDataManager  # Local import to avoid circular dependency
 
         with self.update_lock:
-            data_path = UnifiedDataManager.get_data_path(data_type)
+            data_path = UnifiedDataManager.get_data_path("raw", "stock", data_type)
             if not data_path.exists():
                 logger.warning(f"Data directory does not exist: {data_path}")
                 return
@@ -230,9 +230,17 @@ class IndexManager:
                     key = f"{symbol}_{data_type}"
                     filename = file.name
 
+                    # 处理文件路径，避免在测试环境中使用相对路径导致错误
+                    try:
+                        relative_path = str(file.relative_to(Path("/app/trad_data")))
+                    except ValueError:
+                        # 在测试环境中，文件可能不在 /app/trad_data 下
+                        # 使用文件名作为相对路径
+                        relative_path = filename
+
                     file_info = {
                         "filename": filename,
-                        "path": str(file.relative_to(Path("/app/trad_data"))),
+                        "path": relative_path,
                         "full_path": str(file),
                         "size": file.stat().st_size,
                         "last_modified": datetime.fromtimestamp(file.stat().st_mtime).isoformat(),

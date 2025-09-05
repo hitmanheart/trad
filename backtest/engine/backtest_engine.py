@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from backtest.data_handling.data_manager import BacktestDataManager
-from backtest.reports.standard_report import StandardReport
+from backtest.results.standard_report import StandardReport
 from core.data.structures import MarketData, Portfolio
 from core.events import EventType, MarketEvent
 from core.position_sizing.sizer_engines import FixedPositionSizer
@@ -248,7 +248,7 @@ class BacktestEngine:
 
         # 为每个策略创建一个独立的投资组合
         for tag in strategy_manager.strategies.keys():
-            portfolios[tag] = Portfolio(market_data, events, initial_cash, commission, slippage, strategy_tag=tag)
+            portfolios[tag] = Portfolio(market_data, events, initial_cash, commission, slippage, tag)
 
         # 初始时，为每个代码生成一个 MarketEvent
         for symbol in market_data.assets:

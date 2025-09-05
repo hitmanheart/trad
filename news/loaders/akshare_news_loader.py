@@ -5,7 +5,7 @@ import akshare as ak
 import pandas as pd
 
 from core.logging.log_config import get_logger
-from news.analyzers.news_policy_analyzer import BaseNewsLoader
+from news.analyzers.news_policy_baseloader import BaseNewsLoader
 
 logger = get_logger(__name__)
 

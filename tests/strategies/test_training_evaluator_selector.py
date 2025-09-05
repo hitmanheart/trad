@@ -2,8 +2,8 @@ import unittest
 
 from unittest.mock import MagicMock, patch
 
-from news.loaders.base_news_loader import BaseNewsLoader
-from news.ml.entity_relation_extractor import EntityRelationExtractor
+from news.analyzers.news_policy_baseloader import BaseNewsLoader
+from news.entity_relation_extractor import EntityRelationExtractor
 from strategies.training_evaluator_selector import TrainingEvaluatorSelector
 from strategies.training_manager import TrainingManager
 

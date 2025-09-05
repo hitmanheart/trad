@@ -175,12 +175,12 @@ class SystemStatus:
 
 
 class TaskManager:
-    def __init__(self, system_status, incremental_update_service=None):
+    def __init__(self, system_status, incremental_update_service=None, worker_count=4):
         self.task_queue = Queue()
         self.worker_threads = []
         self.system_status = system_status
         self.incremental_update_service = incremental_update_service
-        self.max_workers = 4  # 默认工作线程数
+        self.max_workers = worker_count  # 默认工作线程数
         self._stop_event = threading.Event()
         self._started = False
         self._lock = threading.Lock()
@@ -246,30 +246,68 @@ class TaskManager:
 # 服务初始化函数
 
 
-def initialize_services(config_path=None, service_container=None):
-    from core.config_manager import ConfigManager
-    from core.data_cache import DataCache
-    from core.data_source.data_source_manager import DataSourceManager
+def initialize_services(service_container=None, skip_services=None):
+    from config.config_manager import ConfigManager
     from services.incremental_update_service import IncrementalUpdateService
+    from trad_data.data_cache import DataCache
+    from trad_data.loader.data_source_manager import DataSourceManager
+
+    if skip_services is None:
+        skip_services = []
 
     try:
-        cm = ConfigManager(config_path)
+        # 使用单例模式获取 ConfigManager 实例
+        cm = ConfigManager()
         config = cm.get_config()
-        system_status = SystemStatus()
-        data_source_manager = DataSourceManager(config)
-        data_cache = DataCache(config.get("data_cache_config", {}))
-        incremental_update_service = IncrementalUpdateService(config, system_status, data_source_manager, data_cache)
-        task_manager = TaskManager(system_status, incremental_update_service)
+
+        # 优先从服务容器获取已存在的服务实例，避免重复创建
+        if service_container and service_container.has("system_status"):
+            system_status = service_container._services["system_status"]
+        else:
+            system_status = SystemStatus()
+
+        if service_container and service_container.has("data_source_manager"):
+            data_source_manager = service_container._services["data_source_manager"]
+        else:
+            data_source_manager = DataSourceManager(config)
+
+        if service_container and service_container.has("data_cache"):
+            data_cache = service_container._services["data_cache"]
+        else:
+            # 正确初始化 DataCache，传入 config 而不是 data_cache_config
+            data_cache = DataCache(config=config)
+
+        incremental_update_service = None
+        if "incremental_update_service" not in skip_services:
+            if service_container and service_container.has("incremental_update_service"):
+                incremental_update_service = service_container._services["incremental_update_service"]
+            else:
+                incremental_update_service = IncrementalUpdateService(
+                    config, system_status, data_source_manager, data_cache
+                )
+
+        if service_container and service_container.has("task_manager"):
+            task_manager = service_container._services["task_manager"]
+        else:
+            task_manager = TaskManager(system_status, incremental_update_service)
 
         if service_container:
-            service_container.register("config_manager", cm, overwrite=False)
-            service_container.register("config", config, overwrite=False)
-            service_container.register("system_status", system_status, overwrite=False)
-            service_container.register("data_source_manager", data_source_manager, overwrite=False)
-            service_container.register("data_cache", data_cache, overwrite=False)
-            service_container.register("incremental_update_service", incremental_update_service, overwrite=False)
+            # 注册服务到容器，移除 overwrite 参数
+            if not service_container.has("config_manager"):
+                service_container.register("config_manager", cm)
+            if not service_container.has("config"):
+                service_container.register("config", config)
+            if not service_container.has("system_status"):
+                service_container.register("system_status", system_status)
+            if not service_container.has("data_source_manager"):
+                service_container.register("data_source_manager", data_source_manager)
+            if not service_container.has("data_cache"):
+                service_container.register("data_cache", data_cache)
+            if "incremental_update_service" not in skip_services and incremental_update_service is not None:
+                if not service_container.has("incremental_update_service"):
+                    service_container.register("incremental_update_service", incremental_update_service)
             if not service_container.has("task_manager"):
-                service_container.register("task_manager", task_manager, overwrite=False)
+                service_container.register("task_manager", task_manager)
 
         task_manager.start()
 

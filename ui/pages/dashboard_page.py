@@ -13,8 +13,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-# 沿用统一错误处理装饰器
-from ui.base_page import BasePage, GlobalServiceMixin, error_handler
+from ui.base_page import BasePage, GlobalServiceMixin
 
 # 允许在服务缺失时回退到既有适配层（用户允许打破严格“仅注入服务”的约束，选择更稳健方案）
 from ui.utils.data_adapter import (
@@ -23,6 +22,9 @@ from ui.utils.data_adapter import (
     get_recent_trades,
     get_stock_pool_overview,
 )
+
+# 沿用统一错误处理装饰器
+from utils.error_handler import error_handler
 
 
 class DashboardPage(BasePage):

@@ -121,7 +121,8 @@ if __name__ == "__main__":
     # 这是一个示例，展示如何加载配置并运行服务
     # 在实际应用中，这将由一个主服务加载器来管理
     try:
-        config_manager = ConfigManager(config_path="config/config.json")
+        # 使用单例模式获取 ConfigManager 实例
+        config_manager = ConfigManager()
         service = CanaryAnalysisService(config_manager)
         service.start()
 

@@ -11,15 +11,13 @@ from news.ml import NewsMLManager
 
 """
 
-from .anomaly_detector import AnomalyAlertSystem, RealTimeAnomalyMonitor
+from .anomaly_detector import RealTimeAnomalyMonitor
 from .policy_impact_predictor import PolicyImpactPredictor as LSTMPolicyPredictor
-from .sentiment_model import NewsAnomalyDetector, NewsMLManager, NewsSentimentAnalyzer, PolicyImpactPredictor
+from .sentiment_model import NewsAnomalyDetector, NewsSentimentAnalyzer, PolicyImpactPredictor
 
 __all__ = [
-    "AnomalyAlertSystem",
     "LSTMPolicyPredictor",
     "NewsAnomalyDetector",
-    "NewsMLManager",
     "NewsSentimentAnalyzer",
     "PolicyImpactPredictor",
     "RealTimeAnomalyMonitor",

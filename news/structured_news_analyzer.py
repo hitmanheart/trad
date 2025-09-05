@@ -23,8 +23,8 @@ logger = logging.getLogger(__name__)
 class StructuredNewsAnalyzer:
     """结构化新闻分析器"""
 
-    def __init__(self, news_loader: BaseNewsLoader = None):
-        self.entity_extractor = EntityRelationExtractor()
+    def __init__(self, entity_relation_extractor: EntityRelationExtractor, news_loader: BaseNewsLoader = None):
+        self.entity_extractor = entity_relation_extractor
         self.event_tracker = EventChainTracker(self.entity_extractor)
 
         if news_loader is None:
@@ -323,7 +323,8 @@ if __name__ == "__main__":
     ]
 
     # 初始化分析器
-    analyzer = StructuredNewsAnalyzer()
+    entity_extractor = EntityRelationExtractor()
+    analyzer = StructuredNewsAnalyzer(entity_relation_extractor=entity_extractor)
 
     # 分析新闻
     analysis_results = analyzer.analyze_structured_news(sample_news)

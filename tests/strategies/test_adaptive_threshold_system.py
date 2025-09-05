@@ -1,7 +1,10 @@
+from unittest.mock import MagicMock
+
 import numpy as np
 import pandas as pd
 
 from strategies.adaptive_threshold_system import AdaptiveThresholdSystem
+from strategies.market_env_judge import MarketEnvJudge
 
 
 def test_adaptive_threshold_system_example_run():
@@ -32,8 +35,14 @@ def test_adaptive_threshold_system_example_run():
         {"trade_date": dates, "optimal_threshold": np.random.rand(n_days) * 0.1 + 0.01}
     ).set_index("trade_date")
 
+    # 创建模拟对象
+    mock_market_judge = MagicMock(spec=MarketEnvJudge)
+    mock_market_judge.judge_market_state.return_value = ("trend_up", 0.9, {"trend_up": 0.9, "trend_down": 0.1})
+
     # 初始化系统
-    system = AdaptiveThresholdSystem(config={"update_frequency": 10})
+    system = AdaptiveThresholdSystem(
+        market_judge=mock_market_judge, config={"update_frequency": 10, "model_type": "ridge"}
+    )
 
     # 设置优化器 (在实际应用中，需要提供回测引擎和评估器)
     # param_space = {

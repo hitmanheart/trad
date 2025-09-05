@@ -123,26 +123,22 @@ class StrategyGenerationService:
         # 提取数据
         best_params = best_individual["params"]
 
-        # 获取基础策略配置
-        base_strategy_config = self.config_manager.get_strategy_config(base_strategy_config_name)
-        if not base_strategy_config:
-            logger.error(f"Base strategy config not found: {base_strategy_config_name}")
-            return
-
         # 获取策略类名
-        strategy_class_name = base_strategy_config.get("class")
+        strategy_class_name = best_individual.get("class")
         if not strategy_class_name:
-            logger.error(f"No class found in base strategy config: {base_strategy_config}")
+            logger.error(f"No class found in best_individual report: {best_individual}")
             return
 
         # 处理策略名称（移除.json后缀）
         strategy_name = base_strategy_config_name.replace(".json", "")
 
         # 获取现有策略列表，计算新的挑战者版本号
-        existing_strategies = (
-            self.strategy_manager.get_strategies_by_name(strategy_name) if self.strategy_manager else {}
-        )
-        next_version = len(existing_strategies) + 1
+        if self.strategy_manager:
+            challenger_configs = self.strategy_manager.challenger_configs
+            parent_challengers = [c for c in challenger_configs if c.get("parent") == strategy_name]
+            next_version = len(parent_challengers) + 1
+        else:
+            next_version = 1
         challenger_name = f"{strategy_name}_challenger_v{next_version}"
 
         # 添加挑战者策略

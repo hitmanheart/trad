@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any, Dict
 
 from core.audit import audit_logger
-from ui.base_page import error_handler
+from utils.error_handler import error_handler
 
 
 class DataStatusChecker:

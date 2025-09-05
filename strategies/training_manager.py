@@ -14,8 +14,9 @@ from torch import distributed as dist
 
 from config.config_manager import ConfigManager, get_config
 from core.logging.log_config import get_logger
-from news.loaders.base_news_loader import BaseNewsLoader
-from news.ml.entity_relation_extractor import EntityRelationExtractor
+from news.analyzers.news_policy_baseloader import BaseNewsLoader
+from news.entity_relation_extractor import EntityRelationExtractor
+from news.loaders.akshare_news_loader import AkShareNewsLoader
 from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 from strategies.ai_traders.trader_stable import StableTrader
 from strategies.ai_traders.trader_trend import TrendTrader
@@ -104,7 +105,7 @@ class TrainingManager:
             self.stock_pool_manager.set_data_loader(self.data_loader)
 
         # Ensure news_loader and entity_extractor are initialized
-        _news_loader = news_loader if news_loader else BaseNewsLoader()
+        _news_loader = news_loader if news_loader else AkShareNewsLoader()
         _entity_extractor = entity_extractor if entity_extractor else EntityRelationExtractor()
 
         self.market_judge = MarketEnvJudge(
@@ -114,7 +115,7 @@ class TrainingManager:
         self.risk_manager = RiskManager()
         unified_config = get_config()
         self.traders = {
-            "stable": StableTrader(unified_config),
+            "stable": StableTrader(unified_config, news_loader=_news_loader, entity_extractor=_entity_extractor),
             "trend": TrendTrader(unified_config),
             "opportunistic": OpportunisticTrader(unified_config),
         }

@@ -15,8 +15,8 @@ from transformers import TimeSeriesTransformerConfig, TimeSeriesTransformerForPr
 
 from core.logging.log_config import get_logger
 from news.analyzers.news_policy_analyzer import NewsPolicyAnalyzer
-from news.loaders.base_news_loader import BaseNewsLoader
-from news.ml.entity_relation_extractor import EntityRelationExtractor
+from news.analyzers.news_policy_baseloader import BaseNewsLoader
+from news.entity_relation_extractor import EntityRelationExtractor
 from trad_data.data_processor import DataProcessor
 
 from .market_env_components import (

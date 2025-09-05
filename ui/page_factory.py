@@ -7,8 +7,8 @@ from typing import Any, Callable, Dict, Optional
 
 import streamlit as st
 
-from ui.base_page import error_handler
 from ui.pages.dashboard_page import render_dashboard
+from utils.error_handler import error_handler
 
 logger = logging.getLogger(__name__)
 

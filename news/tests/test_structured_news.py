@@ -19,13 +19,14 @@ from news.structured_news_analyzer import StructuredNewsAnalyzer
 @pytest.fixture
 def analyzer():
     """创建分析器实例"""
+    entity_extractor = EntityRelationExtractor()
 
     # 使用模拟的加载器进行测试
     class MockNewsLoader(BaseNewsLoader):
         def fetch_latest_news(self, **kwargs):
             return []
 
-    return StructuredNewsAnalyzer(news_loader=MockNewsLoader())
+    return StructuredNewsAnalyzer(entity_relation_extractor=entity_extractor, news_loader=MockNewsLoader())
 
 
 @pytest.fixture
