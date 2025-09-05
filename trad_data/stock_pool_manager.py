@@ -47,7 +47,8 @@ class StockPoolManager:
         self.data_loader: Optional[DataLoader] = None
 
         # 从stock_pool配置节加载配置，如果不存在则使用默认值
-        self.config = self.cm.get_config("stock_pool") or {
+        config = self.cm.get_config()
+        self.config = config.get("stock_pool") or {
             # 垃圾股筛选参数
             "st_threshold": True,  # 排除ST/*ST股票
             "loss_threshold": 2,  # 排除连续亏损年数

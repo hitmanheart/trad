@@ -23,8 +23,9 @@ class CanaryAnalysisService:
     def __init__(self, config_manager: ConfigManager):
         self.config_manager = config_manager
         self.strategy_manager = StrategyManager(config_manager)
-        self.canary_config = self.config_manager.get_config("canary_config", {})
-        self.performance_retriever = PerformanceRetriever(self.config_manager.get_config("performance_db_config"))
+        config = self.config_manager.get_config()
+        self.canary_config = config.get("canary_config", {})
+        self.performance_retriever = PerformanceRetriever(config.get("performance_db_config", {}))
         self.canary_manager = self._initialize_canary_manager()
         self.is_running = False
         self.thread = None

@@ -8,6 +8,7 @@ class TushareConfig:
     Tushare API的配置类。
     """
 
+    token: str = ""
     supported_frequencies: Optional[List[str]] = field(default=None)
     default_frequency: str = "30min"
 
@@ -29,9 +30,13 @@ class TushareConfig:
         """
         从统一配置字典中创建TushareConfig实例。
         """
+        import os
+
         tushare_section = config.get("tushare", {})
-        # 优先从tushare配置节获取token，其次是环境变量 (此逻辑未完整实现)
+        # 优先从tushare配置节获取token，其次是环境变量
+        token = tushare_section.get("token") or os.getenv("TUSHARE_TOKEN", "")
         return TushareConfig(
+            token=token,
             supported_frequencies=tushare_section.get("supported_frequencies"),
             default_frequency=tushare_section.get("default_frequency", "30min"),
         )

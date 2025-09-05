@@ -96,10 +96,26 @@ class DataSourceManager:
         try:
             module = importlib.import_module(module_name)
             cls = getattr(module, class_name)
-            try:
-                instance = cls(config_manager=self.cm)
-            except TypeError:
-                instance = cls()
+
+            # 根据不同数据源创建相应的配置对象
+            if source_name == "tushare":
+                from trad_data.sources.tushare.tushare_config import TushareConfig
+
+                cfg = TushareConfig.from_unified_config(self.config)
+                instance = cls(cfg)
+            elif source_name == "akshare":
+                # AkshareLoader可能不需要特殊配置
+                try:
+                    instance = cls(config_manager=self.cm)
+                except TypeError:
+                    instance = cls()
+            else:
+                # 其他数据源的默认处理
+                try:
+                    instance = cls(config_manager=self.cm)
+                except TypeError:
+                    instance = cls()
+
             self._loader_cache[source_name] = instance
             return instance
         except Exception as e:

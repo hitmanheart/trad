@@ -58,8 +58,8 @@ def check_file_naming_pattern():
         print(f"找到 {len(csv_files)} 个CSV文件")
         # 统计命名模式
         pattern_count = {}
-        for file in csv_files[:50]:  # 检查前50个文件
-            pattern = file.name.split("_")[0] if "_" in file.name else "other"
+        for _file in csv_files[:50]:  # 检查前50个文件
+            pattern = _file.name.split("_")[0] if "_" in _file.name else "other"
             pattern_count[pattern] = pattern_count.get(pattern, 0) + 1
         print("文件命名模式统计:")
         for pattern, count in sorted(pattern_count.items(), key=lambda x: x[1], reverse=True):

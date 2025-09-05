@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 from typing import Any
 
@@ -15,12 +16,19 @@ import streamlit as st
 
 from ui.base_page import BasePage, GlobalServiceMixin
 
-# 允许在服务缺失时回退到既有适配层（用户允许打破严格“仅注入服务”的约束，选择更稳健方案）
+# 允许在服务缺失时回退到既有适配层（用户允许打破严格"仅注入服务"的约束，选择更稳健方案）
 from ui.utils.data_adapter import (
     DashboardMetrics,
     get_dashboard_metrics,
     get_recent_trades,
     get_stock_pool_overview,
+)
+
+# 性能优化工具
+from ui.utils.performance_optimizer import (
+    cache_dataframe,
+    measure_execution_time,
+    optimize_dataframe_display,
 )
 
 # 沿用统一错误处理装饰器
@@ -42,7 +50,10 @@ class DashboardPage(BasePage):
     # 渲染主流程
     # -----------------------------
     @error_handler
+    @measure_execution_time
     def render(self) -> None:
+        start_time = time.time()
+
         st.title(self.title)
         # 顶部指标区
         self._render_metrics_section()
@@ -50,6 +61,11 @@ class DashboardPage(BasePage):
         self._render_stock_pool_section()
         # 最近交易
         self._render_recent_trades_section()
+
+        # 记录总渲染时间
+        end_time = time.time()
+        render_time = end_time - start_time
+        self.record_performance_metric("total_render_time", render_time)
 
     # -----------------------------
     # 子渲染区域（单一职责）
@@ -116,15 +132,27 @@ class DashboardPage(BasePage):
     # -----------------------------
     # 数据Facade（优先服务，其次适配层；空态安全）
     # -----------------------------
+    @measure_execution_time
     def _get_dashboard_metrics(self) -> DashboardMetrics:
         """获取仪表盘指标（优先从服务读取，缺失时回退到适配层）"""
-        # 尝试从服务容器读取
+        # 记录开始时间
+        start_time = time.time()
+
+        # 检查页面缓存
+        cached_metrics = self.get_cached_data("dashboard_metrics")
+        if cached_metrics is not None and isinstance(cached_metrics, DashboardMetrics):
+            # 记录性能指标（缓存命中）
+            end_time = time.time()
+            self.record_performance_metric("metrics_fetch_time_cached", end_time - start_time)
+            return cached_metrics
+
+        # 缓存未命中，尝试从服务容器读取
         svc = self._get_service("dashboard_metrics_provider")
         if callable(svc):
             try:
                 data: dict[str, Any] = svc() or {}
                 # 由适配层对象化，确保数据格式一致
-                return DashboardMetrics(
+                metrics = DashboardMetrics(
                     today_return_pct=data.get("today_return_pct"),
                     today_return_delta_pct=data.get("today_return_delta_pct"),
                     portfolio_value=data.get("portfolio_value"),
@@ -134,35 +162,92 @@ class DashboardPage(BasePage):
                     win_rate_pct=data.get("win_rate_pct"),
                     win_rate_delta_pct=data.get("win_rate_delta_pct"),
                 )
+
+                # 更新页面缓存
+                self.cache_data("dashboard_metrics", metrics)
+
+                # 记录性能指标
+                end_time = time.time()
+                self.record_performance_metric("metrics_fetch_time", end_time - start_time)
+
+                return metrics
             except Exception as e:
                 # 服务不可用或异常时，退回适配层
                 logging.warning(f"Dashboard metrics service failed: {e}, falling back to adapter.")
-        # 回退到既有适配层（内部已做空态保护与格式化）
-        return get_dashboard_metrics()
 
+        # 回退到既有适配层（内部已做空态保护与格式化）
+        metrics = get_dashboard_metrics()
+
+        # 更新页面缓存
+        self.cache_data("dashboard_metrics", metrics)
+
+        # 记录性能指标
+        end_time = time.time()
+        self.record_performance_metric("metrics_fetch_time", end_time - start_time)
+
+        return metrics
+
+    @measure_execution_time
     def _get_stock_pool_overview(self) -> pd.DataFrame:
         """获取股票池概览（优先服务，其次适配层）"""
+        # 检查页面缓存
+        cached_df = self.get_cached_data("stock_pool_overview")
+        if cached_df is not None and isinstance(cached_df, pd.DataFrame) and not cached_df.empty:
+            return cached_df
+
+        # 缓存未命中，从服务获取
         svc = self._get_service("stock_pool_fetcher")
         if callable(svc):
             try:
                 df = svc()
                 if df is not None and isinstance(df, pd.DataFrame):
+                    # 应用缓存和优化
+                    df = cache_dataframe(df)
+                    df = optimize_dataframe_display(df)
+                    # 更新页面缓存
+                    self.cache_data("stock_pool_overview", df)
                     return df
             except Exception as e:
                 logging.warning(f"Stock pool service failed: {e}, falling back to adapter.")
-        return get_stock_pool_overview()
 
+        # 从适配层获取并应用缓存
+        df = get_stock_pool_overview()
+        df = cache_dataframe(df)
+        df = optimize_dataframe_display(df)
+        # 更新页面缓存
+        self.cache_data("stock_pool_overview", df)
+        return df
+
+    @measure_execution_time
     def _get_recent_trades(self) -> pd.DataFrame:
         """获取最近交易（优先服务，其次适配层）"""
+        # 检查页面缓存
+        cached_df = self.get_cached_data("recent_trades")
+        if cached_df is not None and isinstance(cached_df, pd.DataFrame) and not cached_df.empty:
+            return cached_df
+
+        # 缓存未命中，从服务获取
         svc = self._get_service("recent_trades_fetcher")
         if callable(svc):
             try:
                 df = svc()
                 if df is not None and isinstance(df, pd.DataFrame):
+                    # 应用缓存和优化
+                    df = cache_dataframe(df)
+                    df = optimize_dataframe_display(df)
+                    # 更新页面缓存
+                    self.cache_data("recent_trades", df)
                     return df
             except Exception as e:
                 self._ui_warning(f"服务异常: {e}")
-        return get_recent_trades()
+
+        # 从适配层获取并应用缓存
+        df = get_recent_trades()
+        df = cache_dataframe(df)
+        df = optimize_dataframe_display(df)
+        # 更新页面缓存
+        self.cache_data("recent_trades", df)
+        return df
 
     def _get_trading_signals(self) -> pd.DataFrame | None:
         """获取交易信号（预留扩展位）"""

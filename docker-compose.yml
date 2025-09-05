@@ -4,6 +4,7 @@ services:
     container_name: trad-app
     ports:
       - "8501:8501"
+      - "8502:8502"
     volumes:
       - .:/app
       # 使用相对路径或环境变量而不是硬编码的绝对路径

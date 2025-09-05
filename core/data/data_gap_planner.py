@@ -115,6 +115,104 @@ class DataGapPlanner:
                 plan[sym] = missing
         return plan
 
+    def analyze_gaps(self, symbols: List[str], window_start: str = None, window_end: str = None) -> List[Dict]:
+        """分析指定股票的数据缺口
+
+        Args:
+            symbols: 股票代码列表
+            window_start: 分析窗口开始日期，默认为3年前
+            window_end: 分析窗口结束日期，默认为今天
+
+        Returns:
+            List[Dict]: 缺口列表，每个包含symbol、start_date、end_date
+        """
+        if not symbols:
+            return []
+
+        # 设置默认时间窗口（3年）
+        if not window_end:
+            window_end = pd.Timestamp.now().strftime("%Y-%m-%d")
+        if not window_start:
+            start_date = pd.Timestamp.now() - pd.DateOffset(years=3)
+            window_start = start_date.strftime("%Y-%m-%d")
+
+        # 获取数据覆盖状态
+        coverage_map = self._get_data_coverage(symbols, window_start, window_end)
+
+        # 生成缺口计划
+        gap_plan = self.plan(
+            window_start=window_start, window_end=window_end, coverage_map=coverage_map, symbols=symbols
+        )
+
+        # 转换为列表格式
+        gaps = []
+        for symbol, gap_segments in gap_plan.items():
+            for segment in gap_segments:
+                gaps.append({"symbol": symbol, "start_date": segment["start"], "end_date": segment["end"]})
+
+        return gaps
+
+    def _get_data_coverage(self, symbols: List[str], start_date: str, end_date: str) -> Dict[str, Dict]:
+        """获取股票数据覆盖状态
+
+        Args:
+            symbols: 股票代码列表
+            start_date: 开始日期
+            end_date: 结束日期
+
+        Returns:
+            Dict: 覆盖状态映射 {symbol: {"segments": [{"start": date, "end": date}]}}
+        """
+        coverage_map = {}
+
+        try:
+            # 从配置获取数据目录
+            data_dir = self.config.get("data_dir", "/app/data")
+
+            for symbol in symbols:
+                # 检查股票数据文件是否存在
+                import os
+
+                file_path = os.path.join(data_dir, "stocks", f"{symbol}.csv")
+
+                if os.path.exists(file_path):
+                    try:
+                        # 读取数据文件，获取日期范围
+                        import pandas as pd
+
+                        df = pd.read_csv(file_path)
+
+                        if not df.empty and "date" in df.columns:
+                            # 获取数据的实际日期范围
+                            df["date"] = pd.to_datetime(df["date"])
+                            min_date = df["date"].min().strftime("%Y-%m-%d")
+                            max_date = df["date"].max().strftime("%Y-%m-%d")
+
+                            # 只包含与查询窗口相交的部分
+                            actual_start = max(min_date, start_date)
+                            actual_end = min(max_date, end_date)
+
+                            if actual_start <= actual_end:
+                                coverage_map[symbol] = {"segments": [{"start": actual_start, "end": actual_end}]}
+                            else:
+                                coverage_map[symbol] = {"segments": []}
+                        else:
+                            coverage_map[symbol] = {"segments": []}
+                    except Exception as e:
+                        logger.warning(f"读取股票 {symbol} 数据文件失败: {e}")
+                        coverage_map[symbol] = {"segments": []}
+                else:
+                    # 文件不存在，无覆盖
+                    coverage_map[symbol] = {"segments": []}
+
+        except Exception as e:
+            logger.error(f"获取数据覆盖状态失败: {e}")
+            # 返回空覆盖状态，表示所有数据都需要下载
+            for symbol in symbols:
+                coverage_map[symbol] = {"segments": []}
+
+        return coverage_map
+
     # -------------------- 内部工具方法 --------------------
     def _get_trading_days(self, start_date: str, end_date: str) -> List[str]:
         """获取交易日列表（YYYY-MM-DD）。优先：

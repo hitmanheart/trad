@@ -67,6 +67,11 @@ def get_logger(name: str) -> logging.Logger:
     return logging.getLogger(name)
 
 
+def get_decision_logger() -> logging.Logger:
+    """获取决策日志记录器，用于记录策略决策过程"""
+    return get_logger("decision")
+
+
 def log_exception(e: Exception, msg: str = ""):
     """Logs an exception with a custom message and traceback."""
     logger = logging.getLogger(__name__)

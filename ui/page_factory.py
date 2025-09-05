@@ -7,7 +7,6 @@ from typing import Any, Callable, Dict, Optional
 
 import streamlit as st
 
-from ui.pages.dashboard_page import render_dashboard
 from utils.error_handler import error_handler
 
 logger = logging.getLogger(__name__)
@@ -24,31 +23,25 @@ class PageFactory:
 
     def _initialize_pages(self) -> None:
         """初始化所有页面"""
-        # 必备：Dashboard（存在且稳定）
-        self.register_page("dashboard", render_dashboard)
+        # 直接从ui.pages包导入所有页面渲染函数
+        from ui.pages import (
+            render_alert_center_page,
+            render_backtest_training,
+            render_dashboard,
+            render_data_management,
+            render_news_policy_training,
+            render_system_overview,
+            show_stock_pool_stats,
+        )
 
-        # 可选：其他页面采用安全注册（缺失则占位）
-        self._register_optional_page(
-            key="data_management",
-            module_path="ui.pages.data_management_page",
-            func_name="render_data_management",
-            title="数据管理",
-            icon="🗃️",
-        )
-        self._register_optional_page(
-            key="stock_pool_stats",
-            module_path="ui.pages.stock_pool_stats_ui",
-            func_name="show_stock_pool_stats",
-            title="股票池统计",
-            icon="📈",
-        )
-        self._register_optional_page(
-            key="news_policy_training",
-            module_path="ui.pages.news_policy_training_page",
-            func_name="render_news_policy_training",
-            title="新闻策略训练",
-            icon="📰",
-        )
+        # 注册所有页面
+        self.register_page("dashboard", render_dashboard)
+        self.register_page("data_management", render_data_management)
+        self.register_page("stock_pool_stats", show_stock_pool_stats)
+        self.register_page("news_policy_training", render_news_policy_training)
+        self.register_page("backtest_training", render_backtest_training)
+        self.register_page("system_overview", render_system_overview)
+        self.register_page("alert_center", render_alert_center_page)
 
     def _register_optional_page(self, key: str, module_path: str, func_name: str, title: str, icon: str) -> None:
         """带降级的可选页面注册
@@ -86,6 +79,9 @@ class PageFactory:
             "data_management": {"title": "数据管理", "icon": "🗃️"},
             "stock_pool_stats": {"title": "股票池统计", "icon": "📈"},
             "news_policy_training": {"title": "新闻策略训练", "icon": "📰"},
+            "backtest_training": {"title": "回测训练中心", "icon": "🎯"},
+            "system_overview": {"title": "系统概览", "icon": "⚙️"},
+            "alert_center": {"title": "告警中心", "icon": "📢"},
         }
 
     def render_navigation(self) -> None:

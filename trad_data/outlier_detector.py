@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -116,7 +116,7 @@ class OutlierDetector:
         lower, upper = self._iqr_bounds(series, multiplier)
         return (series < lower) | (series > upper)
 
-    def _zscore_bounds(self, series: pd.Series, threshold: float) -> Tuple[float, float] | None:
+    def _zscore_bounds(self, series: pd.Series, threshold: float) -> Optional[Tuple[float, float]]:
         mean = float(series.mean())
         std = float(series.std(ddof=0))
         if std == 0 or np.isnan(std):

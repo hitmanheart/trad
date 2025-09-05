@@ -135,6 +135,36 @@ class SystemStatus:
         self.update()
         logger.info("已清除数据加载断点")
 
+    def get_status(self, status_key: str):
+        """通用状态获取方法
+
+        Args:
+            status_key: 状态键名，支持:
+                - 'data_loading_progress' 或 'data_loading': 数据加载状态
+                - 'backtest_progress' 或 'backtest': 回测状态
+                - 'trading_progress' 或 'trading': 交易状态
+                - 'model_training_progress' 或 'model_training': 模型训练状态
+                - 'news_loading_progress': 新闻加载状态（兼容）
+
+        Returns:
+            对应的状态字典副本，如果键名不存在返回None
+        """
+        status_map = {
+            "data_loading_progress": self.data_loading_status,
+            "data_loading": self.data_loading_status,
+            "backtest_progress": self.backtest_status,
+            "backtest": self.backtest_status,
+            "trading_progress": self.trading_status,
+            "trading": self.trading_status,
+            "model_training_progress": self.model_training_status,
+            "model_training": self.model_training_status,
+            # 兼容新闻下载状态查询（返回数据加载状态）
+            "news_loading_progress": self.data_loading_status,
+        }
+
+        status = status_map.get(status_key)
+        return status.copy() if status else None
+
     def get_data_loading_status(self):
         return self.data_loading_status.copy()
 
@@ -236,11 +266,90 @@ class TaskManager:
                 logger.error(f"任务执行失败: {e}")
 
     def execute_task(self, task_type, **kwargs):
-        # 在这里添加具体的任务执行逻辑
+        """执行具体的任务逻辑"""
         logger.info(f"Executing task: {task_type} with args: {kwargs}")
-        # 例如:
-        # if task_type == 'data_loading':
-        #     run_data_loading_task(**kwargs)
+
+        try:
+            if task_type == "batch_data_loading":
+                # 批量数据加载任务
+                self._execute_batch_data_loading(**kwargs)
+            elif task_type == "incremental_update":
+                # 增量更新任务
+                self._execute_incremental_update(**kwargs)
+            else:
+                logger.warning(f"未识别的任务类型: {task_type}")
+        except Exception as e:
+            logger.error(f"任务执行失败 [{task_type}]: {e}")
+            raise
+
+    def _execute_batch_data_loading(self, **kwargs):
+        """执行批量数据加载任务"""
+        from trad_data.loader.data_loader import DataLoader
+
+        # 提取任务参数
+        symbols = kwargs.get("symbols", [])
+        start_date = kwargs.get("start_date")
+        end_date = kwargs.get("end_date")
+        batch_size = kwargs.get("batch_size", 50)
+        max_workers = kwargs.get("max_workers", 4)
+
+        if not symbols:
+            logger.warning("批量数据加载任务: 股票代码列表为空")
+            return
+
+        # 更新系统状态
+        self.system_status.set_data_loading_status(
+            "running",
+            progress=0,
+            message=f"开始批量加载 {len(symbols)} 只股票数据",
+            total_stocks=len(symbols),
+            completed_stocks=0,
+        )
+
+        # 定义进度回调函数
+        def progress_callback(completed_count, total_count, current_symbol):
+            """进度回调函数，更新系统状态"""
+            progress = (completed_count / total_count) * 100 if total_count > 0 else 0
+            self.system_status.update_data_loading_progress(
+                completed_stocks=completed_count, current_stock=current_symbol
+            )
+            self.system_status.set_data_loading_status(
+                "running", progress=progress, message=f"正在加载股票数据 ({completed_count}/{total_count})"
+            )
+
+        try:
+            # 初始化数据加载器
+            data_loader = DataLoader.get_instance()
+
+            # 执行批量加载，传递进度回调
+            results = data_loader.batch_load_stock_data(
+                symbols=symbols,
+                start_date=start_date,
+                end_date=end_date,
+                batch_size=batch_size,
+                max_workers=max_workers,
+                progress_callback=progress_callback,
+            )
+
+            # 更新完成状态
+            success_rate = (results["success_count"] / results["total_symbols"]) * 100
+            self.system_status.set_data_loading_status(
+                "completed",
+                progress=100,
+                message=f"批量加载完成: {results['success_count']}/{results['total_symbols']} 只股票 (成功率: {success_rate:.1f}%)",
+            )
+
+            logger.info(f"批量数据加载任务完成: {results}")
+
+        except Exception as e:
+            self.system_status.set_data_loading_status("error", progress=0, message=f"批量加载失败: {str(e)}")
+            raise
+
+    def _execute_incremental_update(self, **kwargs):
+        """执行增量更新任务"""
+        logger.info("执行增量更新任务")
+        # 这里可以添加增量更新的具体逻辑
+        pass
 
 
 # 服务初始化函数

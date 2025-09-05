@@ -15,10 +15,11 @@ from utils.error_handler import error_handler
 class DataStatusChecker:
     """数据状态检查器"""
 
-    def __init__(self, data_dir: str = "data"):
+    def __init__(self, data_dir: str = "data", config_manager=None):
         """初始化数据状态检查器"""
         self.data_dir = data_dir
         self.metadata_path = os.path.join(data_dir, "metadata.json")
+        self.config_manager = config_manager
 
     @error_handler
     def check_data_status(self, symbol: str) -> Dict[str, Any]:
@@ -69,6 +70,75 @@ class DataStatusChecker:
 
         except Exception:
             return f"❓ 股票 {symbol} 数据状态未知"
+
+    @error_handler
+    def check(self) -> Dict[str, Any]:
+        """检查整体数据状态
+
+        Returns:
+            Dict[str, Any]: 包含数据状态信息的字典
+                - has_data: 是否有数据
+                - latest_date: 最新数据日期
+                - message: 状态消息
+        """
+        status = {"has_data": False, "latest_date": None, "message": "未找到数据"}
+
+        try:
+            # 检查数据目录
+            stocks_dir = os.path.join(self.data_dir, "stocks")
+            if not os.path.exists(stocks_dir):
+                return status
+
+            # 检查股票文件
+            stock_files = [f for f in os.listdir(stocks_dir) if f.endswith(".csv")]
+            if not stock_files:
+                return status
+
+            status["has_data"] = True
+
+            # 检查元数据
+            if os.path.exists(self.metadata_path):
+                with open(self.metadata_path, encoding="utf-8") as f:
+                    metadata = json.load(f)
+
+                # 找出最新日期
+                latest_date = None
+                for _symbol, info in metadata.items():
+                    if "date_range" in info and "end" in info["date_range"]:
+                        end_date = info["date_range"]["end"]
+                        if latest_date is None or end_date > latest_date:
+                            latest_date = end_date
+
+                if latest_date:
+                    status["latest_date"] = latest_date
+
+                    # 检查数据是否滞后
+                    try:
+                        latest_date_obj = datetime.strptime(latest_date, "%Y-%m-%d")
+                        days_diff = (datetime.now() - latest_date_obj).days
+
+                        if days_diff > 7:
+                            status["message"] = f"数据滞后{days_diff}天，需要更新"
+                        elif days_diff > 1:
+                            status["message"] = f"数据略有滞后{days_diff}天，建议更新"
+                        else:
+                            status["message"] = "数据是最新的"
+                    except Exception:
+                        status["message"] = "无法解析最新日期"
+                else:
+                    status["message"] = "数据不完整，缺少日期信息"
+            else:
+                status["message"] = "数据不完整，缺少元数据"
+
+            # 检查数据完整性
+            if len(stock_files) < 10:  # 假设至少应该有10只股票
+                status["message"] = f"数据不完整，仅有{len(stock_files)}只股票"
+
+            return status
+        except Exception as e:
+            audit_logger.log("check_data_status", {"error": str(e), "status": "failed"})
+            status["message"] = f"检查数据状态失败: {e}"
+            return status
 
 
 # 创建全局实例
