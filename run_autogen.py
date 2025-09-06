@@ -22,7 +22,7 @@ from traders.trader_manager import TraderManager
 
 from autogen.autogen_service import AutoGenService
 from autogen.evolution_zoned import ZonedEvolutionRunner
-from config.config_manager import ConfigManager
+from config import get_config
 from core.logging.log_config import get_logger
 from data.data_loader import DataLoader
 from strategies.strategy_manager import StrategyManager
@@ -54,10 +54,10 @@ async def main():
     try:
         # 1. 初始化配置和管理器
         logger.info("🔧 初始化配置和管理器...")
-        config_manager = ConfigManager()
-        trader_manager = TraderManager(config_manager)
-        strategy_manager = StrategyManager(config_manager, trader_manager)
-        data_loader = DataLoader(config_manager)
+        config = get_config()
+        trader_manager = TraderManager(config)
+        strategy_manager = StrategyManager(config, trader_manager)
+        data_loader = DataLoader(config)
 
         # 2. 加载历史数据
         logger.info("📊 加载历史数据...")
@@ -78,7 +78,7 @@ async def main():
 
         # 3. 创建自动进化服务
         autogen_service = AutoGenService(strategy_manager, trader_manager, market_data)
-        zoned_evolution_runner = ZonedEvolutionRunner(autogen_service.backtest_engine, config_manager)
+        zoned_evolution_runner = ZonedEvolutionRunner(autogen_service.backtest_engine, config)
 
         # 4. 运行分区进化
         logger.info("🔄 开始分区进化...")
@@ -92,7 +92,7 @@ async def main():
 
         # 保存分区进化结果
         results_path = os.path.join(
-            config_manager.get("evolution_results_path"), f"zoned_evolution_{datetime.now():%Y%m%d_%H%M%S}.json"
+            config.get("evolution_results_path"), f"zoned_evolution_{datetime.now():%Y%m%d_%H%M%S}.json"
         )
         serializable_results = serialize_results(zoned_results)
         with open(results_path, "w", encoding="utf-8") as f:
@@ -100,7 +100,7 @@ async def main():
         logger.info(f"💾 分区进化结果已保存至: {results_path}")
 
         # 5. 注册最佳策略
-        target_trader_name = config_manager.get("autogen.target_trader_for_registration", "default_trader")
+        target_trader_name = config.get("autogen.target_trader_for_registration", "default_trader")
         target_trader = trader_manager.get_trader(target_trader_name)
 
         if target_trader:

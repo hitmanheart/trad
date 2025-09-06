@@ -2,7 +2,7 @@ from typing import Dict, List
 
 import pandas as pd
 
-from backtest.data_handling.data_manager import BacktestDataManager
+from core.unified_data_manager import get_enhanced_data_manager
 from strategies.market_env_judge import MarketEnvJudge
 
 
@@ -11,8 +11,12 @@ class MarketDataProvider:
     提供市场数据，包括K线和市场环境。
     """
 
-    def __init__(self, data_manager: BacktestDataManager):
-        self.data_manager = data_manager
+    def __init__(self, data_manager=None):
+        # 如果没有提供data_manager，使用统一数据管理器
+        if data_manager is None:
+            self.data_manager = get_enhanced_data_manager()
+        else:
+            self.data_manager = data_manager
         self.market_env_judge = MarketEnvJudge()
 
     def get_all_data(
@@ -27,7 +31,11 @@ class MarketDataProvider:
     def get_market_env_history(self, start_date: str, end_date: str) -> pd.DataFrame:
         """
         获取指定时间范围内的市场环境历史数据。
-        Args:            start_date: 开始日期            end_date: 结束日期        Returns:            一个包含市场环境数据的DataFrame。
+        Args:
+            start_date: 开始日期
+            end_date: 结束日期
+        Returns:
+            一个包含市场环境数据的DataFrame。
         """
         # 目前返回一个空的DataFrame作为占位符
         return pd.DataFrame()

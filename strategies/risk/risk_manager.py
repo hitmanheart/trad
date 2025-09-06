@@ -6,7 +6,7 @@ import os
 from datetime import datetime
 from typing import Any, Dict, Optional, Tuple
 
-from config.config_manager import ConfigManager
+from config import get_risk_config
 from core.exceptions import RiskError as RiskException, handle_exception
 from strategies.risk.optimizer import RiskParameterOptimizer
 
@@ -25,7 +25,7 @@ class RiskManager:
         if config:
             self.config = config
         else:
-            self.config = ConfigManager().get_risk_config()
+            self.config = get_risk_config()
 
         self.logger = logging.getLogger("risk_manager")
 

@@ -213,7 +213,8 @@ class BacktestTrainingControlCenter:
         for task_id, task_info in tasks.items():
             task_type = "回测" if task_id.startswith("backtest") else "训练"
             print(
-                f"| {task_id} | {task_type} | {task_info.get('status', '未知')} | {task_info.get('create_time', '未知')} | {task_info.get('update_time', '未知')} |"
+                f"| {task_id} | {task_type} | {task_info.get('status', '未知')} | "
+                f"{task_info.get('create_time', '未知')} | {task_info.get('update_time', '未知')} |"
             )
 
         task_id_to_view = input("\n输入任务ID查看详细信息 (或按Enter跳过): ")
@@ -284,7 +285,8 @@ class BacktestTrainingControlCenter:
         for task_id, task_info in sorted_tasks:
             details = task_info.get("details", {})
             print(
-                f"| {task_id} | {details.get('model_type', '未知')} | {task_info['update_time']} | {details.get('accuracy', '未知')} |"
+                f"| {task_id} | {details.get('model_type', '未知')} | {task_info['update_time']} | "
+                f"{details.get('accuracy', '未知')} |"
             )
 
         task_id_to_view = input("\n输入任务ID查看详细结果 (或按Enter跳过): ")

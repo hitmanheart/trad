@@ -322,7 +322,8 @@ class DynamicPositionManager:
         )
 
         logger.info(
-            f"[{self.current_phase.upper()}/{environment}] 建议仓位: {suggested_position:.2f}, 风控后仓位: {final_position:.2f}"
+            f"[{self.current_phase.upper()}/{environment}] 建议仓位: {suggested_position:.2f}, "
+            f"风控后仓位: {final_position:.2f}"
         )
         return final_position
 

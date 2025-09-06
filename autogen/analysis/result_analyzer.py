@@ -98,7 +98,8 @@ class ResultAnalyzer:
             best_strategy = successful_evolutions.loc[
                 successful_evolutions["performance_metrics.sharpe_ratio"].idxmax()
             ]
-            report += f"表现最佳的策略来自 **{best_strategy['environment']}** 环境，策略ID: **{best_strategy['strategy_id']}**。\n"
+            report += f"表现最佳的策略来自 **{best_strategy['environment']}** 环境，"
+            report += f"策略ID: **{best_strategy['strategy_id']}**。\n"
             report += f"- **夏普比率**: {best_strategy['performance_metrics.sharpe_ratio']:.3f}\n"
             report += f"- **总回报率**: {best_strategy['performance_metrics.total_return']:.2%}\n"
             report += f"- **最大回撤**: {best_strategy['performance_metrics.max_drawdown']:.2%}\n\n"

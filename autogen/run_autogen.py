@@ -8,7 +8,7 @@ import logging
 from autogen.autogen_service import AutogenService
 from autogen.evaluator import StrategyEvaluator
 from backtest.engine.backtest_engine import BacktestEngine
-from config.config_manager import ConfigManager
+from config import get_config
 from core.data.market_data_provider import MarketDataProvider
 from trad_data.loader.data_loader import DataLoader
 from trad_data.stock_pool_manager import StockPoolManager
@@ -27,10 +27,10 @@ def main():
     """自动策略生成和评估的主流程。"""
     logging.info("开始自动策略生成和评估流程...")
     # 0. 初始化配置和核心组件
-    config_manager = ConfigManager()
+    config = get_config()
     # 解决循环依赖：先创建实例，再互相注入
-    data_loader = DataLoader(config_manager=config_manager)
-    stock_pool_manager = StockPoolManager(config_manager=config_manager)
+    data_loader = DataLoader(config_manager=config)
+    stock_pool_manager = StockPoolManager(config_manager=config)
     data_loader.set_stock_pool_manager(stock_pool_manager)
     stock_pool_manager.set_data_loader(data_loader)
     market_data_provider = MarketDataProvider(data_loader)

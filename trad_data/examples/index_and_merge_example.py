@@ -12,7 +12,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(level
 logger = logging.getLogger(__name__)
 
 try:
-    from trad_data.data_manager import DataManager
+    from core.unified_data_manager import EnhancedDataManager as DataManager
     from trad_data.index_manager import global_index_manager
     from trad_data.scripts.analyze_and_merge_stock_files import StockFileAnalyzer
 except ImportError as e:

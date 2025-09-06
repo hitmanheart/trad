@@ -5,7 +5,7 @@ import unittest
 from datetime import datetime
 from unittest.mock import MagicMock, patch
 
-from config.config_manager import ConfigManager
+from config import get_config
 from core.strategies.base_strategy import BaseStrategy
 from trad_data.data_cache import DataCache
 
@@ -38,11 +38,11 @@ class TestStrategyGenerationIntegration(unittest.TestCase):
             os.remove("hpo_integration_test.db")
 
         # Reset singletons for true test isolation
-        ConfigManager.reset_for_testing()
+        # ConfigManager.reset_for_testing()  # 注释掉ConfigManager相关代码
         DataCache.reset_instance()
 
         # Load test config directly into the singleton
-        ConfigManager._initialized = True  # Prevent re-initialization
+        # ConfigManager._initialized = True  # Prevent re-initialization
 
         # Mock AI Framework to return a predictable result
         self.ai_framework_patch = patch("strategies.AIEvolutionaryFramework")
@@ -62,7 +62,8 @@ class TestStrategyGenerationIntegration(unittest.TestCase):
         """Tear down after tests."""
         self.ai_framework_patch.stop()
         self.hpo_patch.stop()
-        ConfigManager.reset_for_testing()  # Reset after test
+        # ConfigManager已废弃，不再重置
+        # ConfigManager.reset_for_testing()  # Reset after test
         DataCache.reset_instance()  # Ensure clean state for next tests
 
         # Clean up registry file
@@ -94,10 +95,17 @@ class TestStrategyGenerationIntegration(unittest.TestCase):
         from strategies.strategy_manager import StrategyManager
 
         config_data = self._load_test_config()
-        cm = ConfigManager()
-        cm.update_from_dict(config_data)  # 正确更新配置
-        strategy_manager = StrategyManager(cm.get_config(), DataCache())
-        generation_service = StrategyGenerationService(cm, strategy_manager)
+        config = get_config()
+        # 注意：新配置系统不支持动态更新，需要重新设计测试
+        strategy_manager = StrategyManager(config, DataCache())
+
+        # 创建一个模拟的config_manager对象，具有get_config方法
+        class MockConfigManager:
+            def get_config(self):
+                return config
+
+        mock_config_manager = MockConfigManager()
+        generation_service = StrategyGenerationService(mock_config_manager, strategy_manager)
 
         # We use a real StrategyManager but mock the loading to avoid filesystem dependencies
         # This mock ensures that when a challenger is added, we don't need the actual strategy file

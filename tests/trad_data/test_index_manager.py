@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from trad_data.data_manager import UnifiedDataManager
+from core.unified_data_manager import EnhancedDataManager as UnifiedDataManager
 from trad_data.index_manager import IndexManager
 
 

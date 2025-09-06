@@ -1,5 +1,3 @@
-import os
-
 from typing import ClassVar, Dict, List, Optional, Union
 
 import gymnasium as gym
@@ -12,7 +10,7 @@ from sklearn.preprocessing import StandardScaler
 from stable_baselines3 import PPO
 from stable_baselines3.common.evaluation import evaluate_policy
 
-from config.config_manager import get_config
+from config import get_config
 from core.logging.log_config import get_logger
 from news.analyzers.news_policy_analyzer import NewsPolicyAnalyzer
 from news.analyzers.news_policy_baseloader import BaseNewsLoader
@@ -153,7 +151,8 @@ class TradingEnv(gym.Env):
                 self.shares_held += shares_to_buy
                 self.purchase_dates.append((current_date, shares_to_buy))
                 logger.info(
-                    f"买入: {shares_to_buy:.2f}股, 价格: {current_price:.2f}, 余额: {self.balance:.2f}, 日期: {current_date}, 板块加成: {sector_boost:.2f}"
+                    f"买入: {shares_to_buy:.2f}股, 价格: {current_price:.2f}, 余额: {self.balance:.2f}, "
+                    f"日期: {current_date}, 板块加成: {sector_boost:.2f}"
                 )
             else:
                 logger.info("风险控制: 超过最大仓位限制，无法买入")
@@ -172,7 +171,8 @@ class TradingEnv(gym.Env):
                 ) or current_price > avg_purchase_price * (1 + self.risk_params.get("take_profit_threshold", 0.1)):
                     self.balance += self.shares_held * current_price
                     logger.info(
-                        f"卖出: {self.shares_held:.2f}股, 价格: {current_price:.2f}, 余额: {self.balance:.2f}, 日期: {current_date}"
+                        f"卖出: {self.shares_held:.2f}股, 价格: {current_price:.2f}, "
+                        f"余额: {self.balance:.2f}, 日期: {current_date}"
                     )
                     self.shares_held = 0
                     self.purchase_dates = []
@@ -210,7 +210,8 @@ class TradingEnv(gym.Env):
             self.balance += self.shares_held * current_price
             self.shares_held = 0
             logger.info(
-                f"交易结束, 最终余额: {self.balance:.2f}, 收益率: {(self.balance / self.initial_balance - 1) * 100:.2f}%"
+                f"交易结束, 最终余额: {self.balance:.2f}, "
+                f"收益率: {(self.balance / self.initial_balance - 1) * 100:.2f}%"
             )
 
         return self._get_state(), reward, done, False, {}
@@ -378,9 +379,11 @@ class StableTrader(BaseEnvTrader):
 
         if ppo_mean_reward >= ppo2_mean_reward:
             self.best_model = self.models["ppo"]
+            self.model = self.best_model  # 同步到BaseEnvTrader的model属性
             self.logger.info("选择 PPO 作为最佳模型。")
         else:
             self.best_model = self.models["ppo2"]
+            self.model = self.best_model  # 同步到BaseEnvTrader的model属性
             self.logger.info("选择 PPO2 作为最佳模型。")
 
         self.is_trained = True
@@ -388,11 +391,11 @@ class StableTrader(BaseEnvTrader):
 
     def predict(self, observation: np.ndarray) -> np.ndarray:
         """使用训练好的模型进行决策。"""
-        if not self.is_trained or self.best_model is None:
+        if not self.is_trained or self.model is None:
             self.logger.warning("模型尚未训练，无法进行决策。返回默认动作（持有）。")
             return np.array([0])
 
-        action, _ = self.best_model.predict(observation, deterministic=True)
+        action, _ = self.model.predict(observation, deterministic=True)
 
         # This part needs a proper way to get the current date for news analysis
         # For now, we assume it's handled outside or mocked
@@ -407,31 +410,5 @@ class StableTrader(BaseEnvTrader):
 
         return action
 
-    def save_model(self, file_path: str) -> None:
-        """保存模型和相关参数到指定路径。"""
-        if self.best_model is None:
-            self.logger.error("没有可供保存的最佳模型。")
-            raise ValueError("没有可供保存的最佳模型。")
-
-        model_dir = os.path.dirname(file_path)
-        os.makedirs(model_dir, exist_ok=True)
-
-        # In SB3, save saves the model file. Config needs to be saved separately.
-        self.best_model.save(file_path)
-
-        # Example of saving config, though not directly supported by SB3 save
-        # config_file = os.path.join(model_dir, "config.json")
-        # with open(config_file, 'w') as f:
-        #     json.dump(self.config, f)
-
-        self.logger.info(f"模型已保存到 {file_path}")
-
-    def load_model(self, file_path: str) -> None:
-        """从指定路径加载模型和相关参数。"""
-        if not os.path.exists(file_path):
-            self.logger.error(f"模型文件不存在: {file_path}")
-            raise FileNotFoundError(f"模型文件不存在: {file_path}")
-
-        self.best_model = PPO.load(file_path)
-        self.is_trained = True
-        self.logger.info(f"模型已从 {file_path} 加载。")
+    # 注意：save_model 和 load_model 方法已迁移到 BaseEnvTrader
+    # 使用统一的持久化接口，支持多种存储后端（文件系统、MongoDB等）

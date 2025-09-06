@@ -7,7 +7,7 @@ import pandas as pd
 from sklearn.cluster import DBSCAN
 from sklearn.preprocessing import StandardScaler
 
-from config.config_manager import ConfigManager
+from config import get_config
 
 # 配置日志
 logger = logging.getLogger(__name__)
@@ -26,8 +26,8 @@ class FundBehaviorAnalyzer:
         :param data_processor: 数据处理器实例
         """
         # 获取配置管理器实例
-        config_manager = ConfigManager()
-        full_config = config_manager.get_config()
+        config = get_config()
+        full_config = config
         trading_config = full_config.get("trading", {})
 
         base_cfg = {

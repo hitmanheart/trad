@@ -24,10 +24,10 @@ from datetime import datetime
 
 # 兼容直接脚本运行：当作为独立脚本执行时，动态添加项目根目录到 Python 路径后再导入
 try:
-    from trad_data.data_manager import UnifiedDataManager
+    from core.unified_data_manager import EnhancedDataManager as UnifiedDataManager
 except (ImportError, ModuleNotFoundError):
     sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-    from trad_data.data_manager import UnifiedDataManager
+    from core.unified_data_manager import EnhancedDataManager as UnifiedDataManager
 
 # 配置日志
 logging.basicConfig(

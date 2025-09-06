@@ -12,13 +12,14 @@ from ui.pages.data_management_page import DataManagementPage
 # 测试数据管理页面初始化
 def test_data_management_page_init():
     """测试数据管理页面初始化"""
-    page = DataManagementPage()
-    assert page.page_id == "data_management"
-    assert page.title == "🗃️ 数据管理"
-    assert page.data_dir == "trad_data/unified"
-    assert hasattr(page, "config_manager")
-    assert hasattr(page, "system_status")
-    assert hasattr(page, "data_status_checker")
+    with patch("config.unified_config.UnifiedConfigManager.get_config", return_value={"data_dir": "/app/data"}):
+        page = DataManagementPage()
+        assert page.page_id == "data_management"
+        assert page.title == "🗃️ 数据管理"
+        assert page.data_dir == "/app/data"
+        assert hasattr(page, "config_manager")
+        assert hasattr(page, "system_status")
+        assert hasattr(page, "data_status_checker")
 
 
 # 测试数据管理页面渲染
@@ -187,15 +188,13 @@ def test_trigger_full_load_async():
     mock_config_manager.get_config.return_value = {"data_dir": "/app/data"}
 
     # 模拟其他依赖
-    mock_system_status = MagicMock()
+    _ = MagicMock()  # mock_system_status创建但未使用
     mock_data_status_checker = MagicMock()
 
     # 模拟导入和实例化
     with patch("ui.pages.data_management_page.StockDataDownloader", return_value=mock_stock_downloader), patch(
-        "ui.pages.data_management_page.ConfigManager", return_value=mock_config_manager
-    ), patch("ui.pages.data_management_page.SystemStatus", return_value=mock_system_status), patch(
-        "ui.pages.data_management_page.DataStatusChecker", return_value=mock_data_status_checker
-    ):
+        "config.unified_config.UnifiedConfigManager", return_value=mock_config_manager
+    ), patch("ui.pages.data_management_page.DataStatusChecker", return_value=mock_data_status_checker):
         page = DataManagementPage()
         result = page._trigger_full_load_async()
 

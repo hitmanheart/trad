@@ -19,14 +19,15 @@ import sys
 import time
 
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 
 # 确保项目根目录在 sys.path 中
 sys.path.insert(0, "/app")
 
-from config.config_manager import ConfigManager
+from config import get_config
 from core.audit import audit_logger
 from core.system_status import SystemStatus
+from core.unified_data_manager import EnhancedDataManager as UnifiedDataManager
 from news.loaders import (
     AkShareNewsLoader,
     BaiduEconomicLoader,
@@ -35,20 +36,24 @@ from news.loaders import (
     NBSNewsLoader,
     ReliableNewsLoader,
 )
-from trad_data.data_manager import UnifiedDataManager
 from utils.error_handler import error_handler
 
 
 class NewsDataDownloader:
     """新闻数据下载服务类"""
 
-    def __init__(self, config_manager: Optional[ConfigManager] = None):
+    def __init__(self, config_manager: Optional[Any] = None):  # 保持向后兼容
         """初始化新闻数据下载服务
 
         Args:
             config_manager: 配置管理器，如果为None则创建新实例
         """
-        self.config_manager = config_manager or ConfigManager()
+        if config_manager:
+            self.config_manager = config_manager
+            self.config = getattr(config_manager, "get_config", lambda: {})()
+        else:
+            self.config = get_config()
+            self.config_manager = None
         self.system_status = SystemStatus()
         self.data_manager = UnifiedDataManager()
 
@@ -660,7 +665,7 @@ class NewsDataDownloader:
 
 # 向后兼容的函数接口
 @error_handler
-def trigger_news_download_legacy(config_manager: ConfigManager, sources: List[str] = None) -> bool:
+def trigger_news_download_legacy(config_manager: Any, sources: List[str] = None) -> bool:  # 保持向后兼容
     """向后兼容的新闻下载触发函数
 
     Args:

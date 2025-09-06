@@ -1,33 +1,60 @@
 import contextlib
 import json
-import logging
 import threading
 
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
-# Configure logging
-logger = logging.getLogger(__name__)
+from core.base.base_manager import BaseManager
+
+if TYPE_CHECKING:
+    pass
 
 
-class IndexManager:
-    """Manages the stock data index."""
+class IndexManager(BaseManager):
+    """管理股票数据索引
 
-    def __init__(
+    继承BaseManager以统一配置管理和初始化模式
+    """
+
+    def _initialize(
         self,
         index_file_path: str = "/app/trad_data/unified/index.json",
         alias_file_path: str = "/app/trad_data/unified/symbol_aliases.json",
-    ):
-        """Initializes the IndexManager."""
-        self.index_file_path = Path(index_file_path)
-        self.alias_file_path = Path(alias_file_path)
+        **kwargs,
+    ) -> None:
+        """索引管理器特定的初始化逻辑
+
+        Args:
+            index_file_path: 索引文件路径
+            alias_file_path: 别名文件路径
+            **kwargs: 其他初始化参数
+        """
+        # 从配置中获取文件路径，如果配置中没有则使用默认值
+        index_config = self.get_config_value("index_manager", {})
+
+        self.index_file_path = Path(index_config.get("index_file_path", index_file_path))
+        self.alias_file_path = Path(index_config.get("alias_file_path", alias_file_path))
         self.index_cache: Dict[str, Dict] = {}
         self.last_update_time: Optional[datetime] = None
         self.update_lock = threading.RLock()
-        self.cache_ttl_seconds = 3600  # 1 hour
-        self.index_version = "1.0"
+        self.cache_ttl_seconds = index_config.get("cache_ttl_seconds", 3600)  # 1 hour
+        self.index_version = index_config.get("index_version", "1.0")
         self._alias_to_canonical: Dict[str, str] = {}
+
+        # 更新配置以包含索引管理器配置
+        self.update_config(
+            {
+                "index_manager": {
+                    "index_file_path": str(self.index_file_path),
+                    "alias_file_path": str(self.alias_file_path),
+                    "cache_ttl_seconds": self.cache_ttl_seconds,
+                    "index_version": self.index_version,
+                }
+            }
+        )
+
         self._load_symbol_aliases_safe()
         self.load_index()
 
@@ -37,9 +64,9 @@ class IndexManager:
             if self.alias_file_path.exists():
                 with self.alias_file_path.open("r", encoding="utf-8") as f:
                     self._alias_to_canonical = json.load(f)
-                logger.info(f"Loaded {len(self._alias_to_canonical)} symbol aliases from {self.alias_file_path}")
+                self.logger.info(f"Loaded {len(self._alias_to_canonical)} symbol aliases from {self.alias_file_path}")
         except Exception as e:
-            logger.warning(f"Could not load symbol aliases from {self.alias_file_path}: {e}")
+            self.logger.warning(f"Could not load symbol aliases from {self.alias_file_path}: {e}")
 
     def load_index(self):
         """Loads the index from the file into the memory cache."""
@@ -50,12 +77,14 @@ class IndexManager:
                         data = json.load(f)
                         self.index_cache = data.get("index", {})
                         self.last_update_time = datetime.now()
-                        logger.info(f"Successfully loaded index with {len(self.index_cache)} entries.")
+                        self.logger.info(f"Successfully loaded index with {len(self.index_cache)} entries.")
                 else:
-                    logger.warning(f"Index file not found at {self.index_file_path}. Starting with an empty index.")
+                    self.logger.warning(
+                        f"Index file not found at {self.index_file_path}. Starting with an empty index."
+                    )
                     self.index_cache = {}
             except (OSError, json.JSONDecodeError) as e:
-                logger.error(f"Failed to load index file: {e}", exc_info=True)
+                self.logger.error(f"Failed to load index file: {e}", exc_info=True)
                 self.index_cache = {}
 
     def save_index(self):
@@ -70,9 +99,9 @@ class IndexManager:
                         "index": self.index_cache,
                     }
                     json.dump(payload, f, indent=4)
-                logger.info(f"Successfully saved index with {len(self.index_cache)} entries.")
+                self.logger.info(f"Successfully saved index with {len(self.index_cache)} entries.")
             except OSError as e:
-                logger.error(f"Failed to save index file: {e}", exc_info=True)
+                self.logger.error(f"Failed to save index file: {e}", exc_info=True)
 
     def _check_cache_expiry(self) -> bool:
         """Checks if the cache is expired and reloads if necessary."""
@@ -80,7 +109,7 @@ class IndexManager:
             return True  # Was never loaded
         is_expired = (datetime.now() - self.last_update_time).total_seconds() > self.cache_ttl_seconds
         if is_expired:
-            logger.info("Index cache expired. Reloading...")
+            self.logger.info("Index cache expired. Reloading...")
             self.load_index()
         return is_expired
 
@@ -207,16 +236,18 @@ class IndexManager:
 
     def batch_update_index(self, data_type: str = "daily"):
         """Batch updates the index by scanning the data directory."""
-        from trad_data.data_manager import UnifiedDataManager  # Local import to avoid circular dependency
+        from core.unified_data_manager import (
+            EnhancedDataManager as UnifiedDataManager,  # Local import to avoid circular dependency
+        )
 
         with self.update_lock:
             data_path = UnifiedDataManager.get_data_path("raw", "stock", data_type)
             if not data_path.exists():
-                logger.warning(f"Data directory does not exist: {data_path}")
+                self.logger.warning(f"Data directory does not exist: {data_path}")
                 return
 
             csv_files = list(data_path.rglob("*.csv"))
-            logger.info(f"Found {len(csv_files)} CSV files in {data_path} for update.")
+            self.logger.info(f"Found {len(csv_files)} CSV files in {data_path} for update.")
 
             aggregations: Dict[str, Dict[str, Any]] = {}
             processed_count = 0
@@ -257,14 +288,14 @@ class IndexManager:
                     self._merge_file_into_entry(aggregations[key], file_info)
                     processed_count += 1
                 except Exception as e:
-                    logger.error(f"Error processing file {file}: {e}", exc_info=True)
+                    self.logger.error(f"Error processing file {file}: {e}", exc_info=True)
 
             # Write back to the main index cache
             for key, agg_entry in aggregations.items():
                 self.index_cache[key] = agg_entry
 
             self.save_index()
-            logger.info(
+            self.logger.info(
                 f"Batch update complete. Processed {processed_count} files into {len(aggregations)} index entries."
             )
 

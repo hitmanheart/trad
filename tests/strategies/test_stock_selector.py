@@ -10,13 +10,12 @@ from strategies.stock_selector import StockSelector
 # Mock dependencies
 @pytest.fixture
 def mock_dependencies():
-    with patch("strategies.stock_selector.ConfigManager") as mock_config_manager, patch(
-        "strategies.stock_selector.MarketEnvJudge"
-    ) as mock_market_judge, patch("strategies.stock_selector.DataLoader") as mock_data_loader, patch(
-        "strategies.stock_selector.DataProcessor"
-    ) as mock_data_processor, patch("strategies.stock_selector.StockPoolManager") as mock_stock_pool_manager:
+    with patch("strategies.stock_selector.MarketEnvJudge") as mock_market_judge, patch(
+        "strategies.stock_selector.DataLoader"
+    ) as mock_data_loader, patch("strategies.stock_selector.DataProcessor") as mock_data_processor, patch(
+        "strategies.stock_selector.StockPoolManager"
+    ) as mock_stock_pool_manager:
         # Mock instances
-        mock_config_manager.return_value = MagicMock()
         mock_market_judge.return_value = MagicMock()
         mock_data_loader.get_instance.return_value = MagicMock()
         mock_data_processor.return_value = MagicMock()
@@ -54,7 +53,9 @@ def test_stock_selector_traditional(mock_dependencies):
         "explorer_stocks_sample_size": 20,
     }
 
-    stock_selector = StockSelector(config)
+    # 创建mock配置管理器
+    mock_config_manager = MagicMock()
+    stock_selector = StockSelector(config, config_manager=mock_config_manager)
     stock_selector.update_stock_pool()
 
     dummy_market_data = pd.DataFrame(np.random.rand(100, 4), columns=["open", "high", "low", "close"])
@@ -87,7 +88,9 @@ def test_stock_selector_moe(mock_dependencies):
     Test MoE based stock selection.
     """
     config_moe = {"use_moe": True}
-    stock_selector_moe = StockSelector(config_moe)
+    # 创建mock配置管理器
+    mock_config_manager = MagicMock()
+    stock_selector_moe = StockSelector(config_moe, config_manager=mock_config_manager)
     stock_selector_moe.update_stock_pool()
 
     # Mock the internal MoE selection method to avoid dealing with torch and feature extraction
@@ -134,7 +137,9 @@ def test_stock_selector_integration_with_new_data_flow(mock_dependencies):
         "explorer_stocks_sample_size": 30,
     }
 
-    stock_selector = StockSelector(config)
+    # 创建mock配置管理器
+    mock_config_manager = MagicMock()
+    stock_selector = StockSelector(config, config_manager=mock_config_manager)
     # 直接设置股票池，模拟新数据流程的结果
     stock_selector.stock_pool = filtered_stock_pool
 
@@ -173,7 +178,8 @@ def test_stock_selector_integration_with_new_data_flow(mock_dependencies):
         assert stock in stock_pool_symbols, f"Stock {stock} not found in stock pool"
 
     print(
-        f"Integration Test - Stable: {len(stable_stocks)}, Trend: {len(trend_stocks)}, Opportunistic: {len(opportunistic_stocks)}, Explorer: {len(explorer_stocks)}"
+        f"Integration Test - Stable: {len(stable_stocks)}, Trend: {len(trend_stocks)}, "
+        f"Opportunistic: {len(opportunistic_stocks)}, Explorer: {len(explorer_stocks)}"
     )
 
 
@@ -187,7 +193,9 @@ def test_stock_selector_empty_pool_handling():
         mock_pool_manager.return_value.get_stock_pool.return_value = pd.DataFrame()
 
         config = {"use_moe": False}
-        stock_selector = StockSelector(config)
+        # 创建mock配置管理器
+        mock_config_manager = MagicMock()
+        stock_selector = StockSelector(config, config_manager=mock_config_manager)
 
         dummy_market_data = pd.DataFrame(np.random.rand(10, 4), columns=["open", "high", "low", "close"])
 
@@ -217,7 +225,9 @@ def test_stock_selector_field_consistency():
 
         mock_pool_manager.return_value.get_stock_pool.return_value = test_pool
 
-        stock_selector = StockSelector()
+        # 创建mock配置管理器
+        mock_config_manager = MagicMock()
+        stock_selector = StockSelector(config_manager=mock_config_manager)
         stock_selector.update_stock_pool()
 
         # 验证字段访问

@@ -1,10 +1,13 @@
 import logging
 
-from typing import Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional
 
 import pandas as pd
 
-from config.config_manager import ConfigManager
+from config import get_config
+
+if TYPE_CHECKING:
+    from config.config_manager import ConfigManager
 
 logger = logging.getLogger(__name__)
 
@@ -20,11 +23,15 @@ class DataGapPlanner:
 
     def __init__(
         self,
-        config_manager: Optional[ConfigManager] = None,
+        config_manager: Optional["ConfigManager"] = None,
         calendar_provider: Optional[Callable[[str, str], List[str]]] = None,
     ) -> None:
-        self.cm = config_manager or ConfigManager()
-        self.config = getattr(self.cm, "get_config", lambda: {})()
+        if config_manager:
+            self.cm = config_manager
+            self.config = getattr(self.cm, "get_config", lambda: {})()
+        else:
+            self.config = get_config()
+            self.cm = None
         self.calendar_provider = calendar_provider
 
     def plan(
@@ -144,11 +151,11 @@ class DataGapPlanner:
             window_start=window_start, window_end=window_end, coverage_map=coverage_map, symbols=symbols
         )
 
-        # 转换为列表格式
+        # 转换为列表格式，使用trigger_gap_based_download期望的格式
         gaps = []
         for symbol, gap_segments in gap_plan.items():
             for segment in gap_segments:
-                gaps.append({"symbol": symbol, "start_date": segment["start"], "end_date": segment["end"]})
+                gaps.append({"symbol": symbol, "date_range": {"start": segment["start"], "end": segment["end"]}})
 
         return gaps
 
@@ -164,45 +171,93 @@ class DataGapPlanner:
             Dict: 覆盖状态映射 {symbol: {"segments": [{"start": date, "end": date}]}}
         """
         coverage_map = {}
+        import os
+
+        import pandas as pd
 
         try:
             # 从配置获取数据目录
-            data_dir = self.config.get("data_dir", "/app/data")
+            data_dir = self.config.get("data_dir", "/app/trad_data/unified")
+            logger.info(f"数据目录: {data_dir}")
 
             for symbol in symbols:
-                # 检查股票数据文件是否存在
-                import os
+                # 构建正确的文件路径：raw/stock/daily/目录下查找匹配的文件
+                stock_dir = os.path.join(data_dir, "raw", "stock", "daily")
 
-                file_path = os.path.join(data_dir, "stocks", f"{symbol}.csv")
+                # 查找匹配的数据文件（可能有多个时间段的文件）
+                matching_files = []
+                if os.path.exists(stock_dir):
+                    for filename in os.listdir(stock_dir):
+                        if filename.startswith(f"{symbol}.") and filename.endswith("_daily.csv"):
+                            matching_files.append(os.path.join(stock_dir, filename))
 
-                if os.path.exists(file_path):
+                if matching_files:
                     try:
-                        # 读取数据文件，获取日期范围
-                        import pandas as pd
+                        all_segments = []
 
-                        df = pd.read_csv(file_path)
+                        # 处理所有匹配的文件
+                        for file_path in matching_files:
+                            try:
+                                # 检查文件大小
+                                file_size = os.path.getsize(file_path)
+                                if file_size == 0:
+                                    logger.warning(f"股票 {symbol} 数据文件为空: {file_path}")
+                                    continue
 
-                        if not df.empty and "date" in df.columns:
-                            # 获取数据的实际日期范围
-                            df["date"] = pd.to_datetime(df["date"])
-                            min_date = df["date"].min().strftime("%Y-%m-%d")
-                            max_date = df["date"].max().strftime("%Y-%m-%d")
+                                # 读取数据文件，获取日期范围
+                                df = pd.read_csv(file_path)
+                                logger.debug(f"股票 {symbol} 数据文件读取成功，文件: {file_path}，行数: {len(df)}")
 
-                            # 只包含与查询窗口相交的部分
-                            actual_start = max(min_date, start_date)
-                            actual_end = min(max_date, end_date)
+                                if df.empty:
+                                    logger.warning(f"股票 {symbol} 数据文件无数据: {file_path}")
+                                    continue
 
-                            if actual_start <= actual_end:
-                                coverage_map[symbol] = {"segments": [{"start": actual_start, "end": actual_end}]}
-                            else:
-                                coverage_map[symbol] = {"segments": []}
-                        else:
-                            coverage_map[symbol] = {"segments": []}
+                                if "date" not in df.columns:
+                                    logger.warning(
+                                        f"股票 {symbol} 数据文件缺少date列: {file_path}, 列名: {list(df.columns)}"
+                                    )
+                                    continue
+
+                                # 获取数据的实际日期范围
+                                try:
+                                    df["date"] = pd.to_datetime(df["date"])
+                                    min_date = df["date"].min().strftime("%Y-%m-%d")
+                                    max_date = df["date"].max().strftime("%Y-%m-%d")
+
+                                    logger.debug(
+                                        f"股票 {symbol} 文件 {file_path} 数据日期范围: {min_date} 到 {max_date}"
+                                    )
+
+                                    # 只包含与查询窗口相交的部分
+                                    actual_start = max(min_date, start_date)
+                                    actual_end = min(max_date, end_date)
+
+                                    if actual_start <= actual_end:
+                                        all_segments.append({"start": actual_start, "end": actual_end})
+                                        logger.debug(
+                                            f"股票 {symbol} 文件 {file_path} 有效覆盖范围: {actual_start} "
+                                            f"到 {actual_end}"
+                                        )
+                                    else:
+                                        logger.debug(f"股票 {symbol} 文件 {file_path} 数据与查询窗口无交集")
+                                except Exception as date_error:
+                                    logger.warning(f"股票 {symbol} 文件 {file_path} 日期解析失败: {date_error}")
+                                    continue
+
+                            except Exception as file_error:
+                                logger.warning(f"读取股票 {symbol} 数据文件失败: {file_path}, 错误: {file_error}")
+                                continue
+
+                        # 设置覆盖状态
+                        coverage_map[symbol] = {"segments": all_segments}
+                        logger.debug(f"股票 {symbol} 总共找到 {len(all_segments)} 个数据段")
+
                     except Exception as e:
-                        logger.warning(f"读取股票 {symbol} 数据文件失败: {e}")
+                        logger.warning(f"处理股票 {symbol} 数据文件失败: {e}")
                         coverage_map[symbol] = {"segments": []}
                 else:
                     # 文件不存在，无覆盖
+                    logger.debug(f"股票 {symbol} 数据文件不存在，目录: {stock_dir}")
                     coverage_map[symbol] = {"segments": []}
 
         except Exception as e:

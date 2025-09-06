@@ -4,9 +4,11 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from config.config_manager import ConfigManager
+from config import get_config
 from trad_data.loader.data_loader import DataLoader
-from trad_data.loader.data_source_manager import DataSourceManager
+
+# DataSourceManager已废弃，使用统一数据管理器
+# from trad_data.loader.data_source_manager import DataSourceManager
 
 
 class TestDataLoaderIntegration(unittest.TestCase):
@@ -14,13 +16,18 @@ class TestDataLoaderIntegration(unittest.TestCase):
 
     def setUp(self):
         """测试前的准备工作"""
-        self.config_manager = ConfigManager()
-        self.data_source_manager = DataSourceManager.get_instance(self.config_manager)
-        self.data_loader = DataLoader(self.data_source_manager)
+        self.config = get_config()
+        # self.data_source_manager = DataSourceManager.get_instance(self.config_manager)
+        # 使用统一数据管理器替代
+        from core.unified_data_manager import get_enhanced_data_manager
+
+        self.data_manager = get_enhanced_data_manager()
+        self.data_loader = DataLoader(config_manager=self.config)
 
     def tearDown(self):
         """清理测试环境"""
-        DataSourceManager.reset_instance()
+        # DataSourceManager.reset_instance()
+        pass  # 统一数据管理器无需重置
 
     @patch("trad_data.sources.tushare.tushare_loader.TushareLoader.load_stock_daily")
     @patch("trad_data.sources.akshare.akshare_loader.AkshareLoader.load_stock_daily")

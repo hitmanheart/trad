@@ -3,7 +3,6 @@ import logging
 from typing import Any, Dict, Optional
 
 from backtest.engine.backtest_engine import BacktestEngine
-from config.config_manager import ConfigManager
 from core.evaluation.ssot_evaluator import SSOTEvaluator
 from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
 from strategies.evolutionary_optimizer import ParameterOptimizer, RewardMechanism
@@ -23,7 +22,7 @@ class StrategyGenerationService:
     使用AI进化框架进行策略优化和参数调整。
     """
 
-    def __init__(self, config_manager: ConfigManager, strategy_manager: Optional[StrategyManager] = None):
+    def __init__(self, config_manager, strategy_manager: Optional[StrategyManager] = None):
         """
         初始化策略生成服务
 
@@ -40,6 +39,7 @@ class StrategyGenerationService:
         """延迟初始化AI进化框架及其依赖组件"""
         try:
             # 初始化BacktestEngine（如果尚未初始化）
+            # config_manager现在直接是配置对象，不需要调用get_config
             backtest_engine = BacktestEngine(self.config_manager)
 
             # 初始化RewardMechanism并配置奖励函数

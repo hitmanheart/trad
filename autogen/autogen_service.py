@@ -70,7 +70,8 @@ class AutogenService:
                     ]
                     self.populations[trader_type] = survivors + new_individuals
                     print(
-                        f"  - 大灾变已触发！保留了 {survivor_count} 个幸存者，并新增了 {new_individuals_count} 个新个体。"
+                        f"  - 大灾变已触发！保留了 {survivor_count} 个幸存者，"
+                        f"并新增了 {new_individuals_count} 个新个体。"
                     )
 
     def run_evolution(

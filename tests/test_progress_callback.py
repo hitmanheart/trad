@@ -11,10 +11,12 @@ import unittest
 
 from unittest.mock import Mock, call, patch
 
-from config.config_manager import ConfigManager
 from core.system_status import SystemStatus, TaskManager
+
+# DataSourceManager已废弃，使用统一数据管理器
+# from trad_data.loader.data_source_manager import DataSourceManager
+from core.unified_data_manager import EnhancedDataManager
 from trad_data.loader.data_loader import DataLoader
-from trad_data.loader.data_source_manager import DataSourceManager
 
 
 class TestProgressCallback(unittest.TestCase):
@@ -23,15 +25,17 @@ class TestProgressCallback(unittest.TestCase):
     def setUp(self):
         """测试前的准备工作"""
         # 重置单例以确保测试隔离
-        ConfigManager.reset_instance()
-        DataSourceManager.reset_instance()
+        # 注意：新配置系统不支持重置
+        # ConfigManager.reset_instance()
+        # DataSourceManager.reset_instance()
+        pass  # 统一数据管理器无需重置
         DataLoader.reset_instance()
 
-        # Mock ConfigManager
-        self.mock_config_manager = Mock(spec=ConfigManager)
+        # Mock配置系统
+        self.mock_config = Mock()
 
-        # Mock DataSourceManager
-        self.mock_data_source_manager = Mock(spec=DataSourceManager)
+        # Mock统一数据管理器
+        self.mock_data_source_manager = Mock(spec=EnhancedDataManager)
         self.mock_data_source_manager.get_source_priority.return_value = ["test_source"]
 
         # Mock source loader
@@ -39,9 +43,9 @@ class TestProgressCallback(unittest.TestCase):
         self.mock_source_loader.load_stock_daily.return_value = Mock()  # 模拟成功加载
         self.mock_data_source_manager.get_loader.return_value = self.mock_source_loader
 
-        # Patch DataSourceManager.get_instance
+        # Patch统一数据管理器获取方法
         self.dsm_patcher = patch(
-            "trad_data.loader.data_source_manager.DataSourceManager.get_instance",
+            "core.unified_data_manager.get_enhanced_data_manager",
             return_value=self.mock_data_source_manager,
         )
         self.dsm_patcher.start()

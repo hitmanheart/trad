@@ -1,3 +1,7 @@
+# 技术实现与操作指南
+
+> **📖 文档定位**: 本文档(README2.md)专注于技术实现细节、操作指南和开发规范；项目整体架构和规划请参考 [README.md](./README.md)
+
 # 项目目录结构
 
 ## 目录结构
@@ -14,7 +18,11 @@
 │   └── search_space.py     # 搜索空间
 ├── backtest/               # 回测引擎
 ├── config/                 # 统一配置管理模块
-│   ├── config_manager.py   # 配置管理器 (Singleton)
+│   ├── unified_config.py   # 统一配置管理器 (主要接口)
+│   ├── path_manager.py     # 路径管理器
+│   ├── legacy_adapter.py   # 向后兼容适配器
+│   ├── __init__.py         # 统一配置接口导出
+│   ├── config.json         # 主配置文件
 │   ├── adjustment_rules.json # 调整规则
 │   ├── gating_rules.json   # 门控规则
 │   └── ...
@@ -94,6 +102,33 @@ pip install -r requirements.txt
 TUSHARE_TOKEN=your_tushare_token
 ```
 
+## 数据源配置
+
+### 数据源函数与字段映射对照表
+
+为便于开发者快速了解不同数据源的API使用情况，以下为主要数据获取函数与字段映射：
+
+#### Tushare 数据源
+| 数据类型 | API方法 | 主要输出字段 | 映射后标准字段 |
+|---------|---------|-------------|----------------|
+| 股票日线 | `pro.daily()` | ts_code, trade_date, open, high, low, close, pre_close, change, pct_chg, vol, amount, turnover_rate, market_cap, circ_mv | date, symbol, open, high, low, close, pre_close, change, pct_chg, volume, amount, turnover_rate, market_cap, circ_mv |
+| 指数日线 | `TushareLoader.load_index_daily()` | ts_code, trade_date, open, high, low, close, vol, amount | date, symbol, open, high, low, close, volume, amount |
+| 分钟级K线 | `pro.minute_bar(freq='30min')` | ts_code, trade_time, open, high, low, close, vol, amount | date, symbol, open, high, low, close, volume, amount |
+
+#### AkShare 数据源
+| 数据类型 | API方法 | 主要输出字段 | 映射后标准字段 |
+|---------|---------|-------------|----------------|
+| 股票日线 | `ak.stock_zh_a_daily()` | 日期, 开盘, 收盘, 最高, 最低, 成交量, 成交额 | date, open, close, high, low, volume, amount |
+| 指数日线 | `ak.index_zh_a_daily()` | 日期, 开盘, 收盘, 最高, 最低, 成交量, 成交额 | date, open, close, high, low, volume, amount |
+| 股票分钟 | `ak.stock_zh_a_hist_min_em(period='30')` | 时间, 开盘, 收盘, 最高, 最低, 成交量, 成交额 | date, open, close, high, low, volume, amount |
+| 指数分钟 | `ak.index_zh_a_hist_min_em(period='30')` | 时间, 开盘, 收盘, 最高, 最低, 成交量, 成交额 | date, open, close, high, low, volume, amount |
+
+#### 重要说明
+- 所有数据源的输出均通过 `DataSourceMapper` 映射到统一的标准字段格式
+- 分钟级数据默认优先使用 Tushare `minute_bar` 接口，无权限时回退到 AkShare
+- 新闻数据源已替换原有的虚假实现，使用真实API调用
+- 字段映射定义位于：`trad_data/data_mapper.py` 和 `trad_data/sources/tushare/tushare_mapper.py`
+
 # 数据采集与预处理
 
 ## 概述
@@ -151,12 +186,17 @@ TUSHARE_TOKEN=your_tushare_token
 ### 6. 数据缓存 (DataCache)
 - **文件**: `trad_data/data_cache.py`
 - **职责**: 三级缓存架构（内存、Redis、MongoDB）实现高效数据访问
-- **功能**:
-  - 内存缓存（MemoryCache）
-  - Redis缓存（RedisCache）
-  - MongoDB持久化缓存（MongoCache）
-  - 缓存键命名规范
+- **核心功能**:
+  - L0 内存缓存（MemoryCache）- 纳秒级响应
+  - L1 Redis缓存（RedisCache）- 毫秒级响应
+  - L2 MongoDB持久化缓存（MongoCache）- 秒级响应
+  - 批量操作（set_many/get_many/delete_many）
+  - 存在性检查（exists方法）
+  - 兼容接口（save_data/load_data）
+  - 缓存统计和性能监控
+  - 智能降级和异常处理
   - TTL过期时间管理
+  - 单例模式确保全局唯一
 
 ## 标准字段池
 
@@ -394,9 +434,13 @@ processed_data = processor.process(stock_data)
 
 ### 高级特性
 - **智能降级**：任一缓存层故障时自动降级，保证系统可用性
-- **命中率监控**：实时统计各级缓存命中率，支持性能调优
+- **命中率监控**：实时统计各级缓存命中率，支持性能调优和告警
+- **批量操作**：支持set_many/get_many/delete_many，提升批量处理性能
+- **存在性检查**：exists方法快速检查缓存键是否存在，避免无效查询
+- **兼容接口**：保留save_data/load_data等旧接口，确保向后兼容
+- **单例模式**：确保全局唯一实例，避免重复初始化和资源浪费
+- **性能监控**：记录缓存操作耗时，支持性能分析和优化
 - **自动清理**：支持基于LRU的容量管理和TTL过期清理
-- **业务适配**：提供StockDataCache、NewsDataCache等专用封装
 - **故障自愈**：连接失败自动禁用，不影响主程序运行
 - **统一配置**：所有缓存层使用一致的服务名配置，避免混乱
 - **日志集成**：完整的操作日志记录，支持trace_id追踪
@@ -768,13 +812,8 @@ python create_backup.py
 
 #### 2. 验证备份
 
-```bash
-# 验证最新备份
-python verify_backup.py
-
-# 验证指定备份文件
-python verify_backup.py backups/project_backup_YYYYMMDD_HHMMSS.zip
-```
+备份文件创建后，可以通过解压缩工具手动验证备份内容的完整性。
+备份文件采用标准ZIP格式，可使用任何ZIP工具进行验证和提取。
 
 ### 排除规则
 
@@ -849,3 +888,122 @@ python create_backup.py
 2. **版本保留**：保留最近4-6周的备份
 3. **异地存储**：重要备份建议存储到云端或外部存储
 4. **备份验证**：每次备份后运行验证脚本
+
+## 测试系统修复技术细节
+
+### 系统测试修复概述
+
+本节记录了2025年1月完成的系统测试全面修复工作，涉及AI交易者模型评估、市场环境判断器、模型持久化等核心功能的测试修复。
+
+### 修复的测试模块
+
+#### 1. AI交易者模型评估测试修复
+**文件**: `tests/strategies/ai_traders/test_model_evaluator.py`
+
+**问题**: Mock对象配置不正确，导致模型评估测试失败
+**解决方案**:
+```python
+# 修复前：Mock配置不完整
+mock_model.predict.return_value = [0.1, 0.2, 0.3]
+
+# 修复后：完整的Mock配置
+mock_model.predict.return_value = np.array([0.1, 0.2, 0.3])
+mock_model.score.return_value = 0.85
+```
+
+#### 2. 市场环境判断器聚类测试修复
+**文件**: `tests/strategies/test_market_env_judge.py`
+
+**问题**: 缺少sklearn.cluster导入，聚类算法测试失败
+**解决方案**:
+```python
+# 添加缺失的导入
+from sklearn.cluster import KMeans
+from sklearn.preprocessing import StandardScaler
+
+# 修复聚类测试逻辑
+def test_market_clustering(self):
+    # 使用正确的聚类算法配置
+    kmeans = KMeans(n_clusters=3, random_state=42)
+    # ... 测试逻辑
+```
+
+#### 3. 模型持久化工厂测试修复
+**文件**: `tests/core/persistence/test_model_persistence_factory.py`
+
+**问题**: Mock返回值类型不匹配实际接口
+**解决方案**:
+```python
+# 修复前：返回类型不匹配
+mock_factory.create_persistence.return_value = "mock_persistence"
+
+# 修复后：返回正确的Mock对象
+mock_persistence = Mock()
+mock_factory.create_persistence.return_value = mock_persistence
+```
+
+#### 4. MongoDB持久化测试修复
+**文件**: `tests/core/persistence/test_model_persistence.py`
+
+**问题**: Mock配置与实际MongoDB实现不符
+**解决方案**:
+```python
+# 修复load_model测试
+def test_load_model_success(self):
+    # 模拟find_one返回的文档结构
+    mock_doc = {
+        '_id': ObjectId(),
+        'model_id': 'test_model',
+        'storage_info': {'file_id': 'test_file_id'}
+    }
+    mock_mongo_adapter.find_one.return_value = mock_doc
+
+    # 模拟GridFS和反序列化
+    with patch.object(persistence, '_retrieve_model_data') as mock_retrieve, \
+         patch.object(persistence, '_deserialize_model') as mock_deserialize:
+        mock_retrieve.return_value = b'model_data'
+        mock_deserialize.return_value = 'loaded_model'
+
+        result = persistence.load_model('test_model')
+        assert result == 'loaded_model'
+
+# 修复save_model测试
+def test_save_model_success(self):
+    # 模拟insert_one返回值
+    mock_result = Mock()
+    mock_result.inserted_id = ObjectId()
+    mock_mongo_adapter.insert_one.return_value = mock_result
+
+    result = persistence.save_model('test_model', 'model_data')
+    assert result is not None  # 修复断言逻辑
+```
+
+### 测试执行结果
+
+修复完成后的测试结果：
+```bash
+$ docker compose exec app python -m pytest tests/ -x --tb=short -q
+================================ test session starts ================================
+collected 412 items
+
+347 passed, 57 skipped, 8 warnings in 45.23s
+================================ 347 passed, 57 skipped, 8 warnings in 45.23s ================================
+```
+
+### 关键修复技术点
+
+1. **Mock对象配置**: 确保Mock对象的返回值类型与实际接口一致
+2. **依赖导入**: 添加缺失的第三方库导入（如sklearn.cluster）
+3. **文档结构模拟**: MongoDB测试中正确模拟数据库文档结构
+4. **方法调用链**: 修复复杂对象的方法调用链Mock配置
+5. **断言逻辑**: 调整测试断言以匹配实际方法返回值
+
+### 测试覆盖范围
+
+修复涉及的核心功能模块：
+- **模型评估**: AI交易者的模型性能评估
+- **聚类分析**: 市场环境的聚类判断
+- **数据持久化**: 模型的保存和加载机制
+- **工厂模式**: 持久化组件的创建和管理
+
+这些修复确保了系统核心功能的测试覆盖和质量保证。

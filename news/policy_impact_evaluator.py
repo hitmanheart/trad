@@ -292,7 +292,10 @@ def main():
 
     # 模拟政策新闻
     policy_title = "央行宣布降准0.5个百分点"
-    policy_content = "为支持实体经济发展，促进综合融资成本稳中有降，中国人民银行决定于2023年12月15日下调金融机构存款准备金率0.5个百分点。"
+    policy_content = (
+        "为支持实体经济发展，促进综合融资成本稳中有降，"
+        "中国人民银行决定于2023年12月15日下调金融机构存款准备金率0.5个百分点。"
+    )
     publish_time = datetime.now() - timedelta(days=1)
     source = "新华社"
 
@@ -315,7 +318,8 @@ def main():
     print("\n股票影响评估:")
     for impact in impacts:
         print(
-            f"  {impact.stock_name}({impact.stock_code}): {impact.time_decay_impact:.3f} (置信度: {impact.confidence:.2f})"
+            f"  {impact.stock_name}({impact.stock_code}): {impact.time_decay_impact:.3f} "
+            f"(置信度: {impact.confidence:.2f})"
         )
 
 

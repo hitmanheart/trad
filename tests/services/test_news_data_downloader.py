@@ -19,7 +19,6 @@ from unittest.mock import Mock, patch
 # 确保项目根目录在 sys.path 中
 sys.path.insert(0, "/app")
 
-from config.config_manager import ConfigManager
 from services.news_data_downloader import NewsDataDownloader
 
 
@@ -28,7 +27,7 @@ class TestNewsDataDownloader(unittest.TestCase):
 
     def setUp(self):
         """测试前准备"""
-        self.config_manager = Mock(spec=ConfigManager)
+        self.config_manager = Mock()  # 移除spec=ConfigManager，直接使用Mock
         self.downloader = NewsDataDownloader(self.config_manager)
 
     def test_initialization(self):

@@ -2,10 +2,11 @@ import logging
 
 from typing import Any, Iterable, List, Optional
 
-try:
-    from .data_source_manager import DataSourceManager
-except ImportError:
-    DataSourceManager = None
+# DataSourceManager功能已整合到EnhancedDataManager中
+# 保持向后兼容性
+from core.unified_data_manager import EnhancedDataManager
+
+DataSourceManager = EnhancedDataManager
 
 
 class DataLoader:
@@ -43,27 +44,11 @@ class DataLoader:
                 logging.warning(f"Failed to set data loader in source manager: {e}")
 
     def _get_loader(self, source: Optional[str]) -> Any:
-        sm = self._source_manager
-        if sm is None:
-            if DataSourceManager is None:
-                raise RuntimeError("DataSourceManager not available")
-            sm = DataSourceManager.get_instance()
+        """获取数据加载器，现在通过统一数据管理器实现"""
+        from core.unified_data_manager import get_enhanced_data_manager
 
-        # If no source is provided, get the highest priority one from the manager
-        if source is None:
-            if hasattr(sm, "get_source_priority"):
-                try:
-                    # 尝试传递data_type参数，如果失败则使用默认调用
-                    priority_list = sm.get_source_priority("stock")
-                except TypeError:
-                    # 兼容旧版本API，不传递data_type参数
-                    priority_list = sm.get_source_priority()
-                if priority_list:
-                    source = priority_list[0]
-
-        if not hasattr(sm, "get_loader"):
-            raise RuntimeError("DataSourceManager.get_loader() not available")
-        return sm.get_loader(source)
+        # 返回统一数据管理器实例
+        return get_enhanced_data_manager()
 
     @staticmethod
     def _is_minute_freq(freq: Optional[str]) -> bool:
@@ -115,14 +100,11 @@ class DataLoader:
         **kwargs: Any,
     ) -> Any:
         loader = self._get_loader(source or self._default_source)
-        if not hasattr(loader, "load_stock_daily"):
-            raise NotImplementedError("Active loader does not implement load_stock_daily")
-        return loader.load_stock_daily(
+        return loader.load_stock_data(
             symbol=symbol,
             start_date=start_date,
             end_date=end_date,
-            fields=fields,
-            limit=limit,
+            with_indicators=False,
             **kwargs,
         )
 
@@ -138,15 +120,12 @@ class DataLoader:
         **kwargs: Any,
     ) -> Any:
         loader = self._get_loader(source or self._default_source)
-        if not hasattr(loader, "load_stock_minute"):
-            raise NotImplementedError("Active loader does not implement load_stock_minute")
-        return loader.load_stock_minute(
+        return loader.load_stock_data(
             symbol=symbol,
             start_date=start_date,
             end_date=end_date,
             frequency=frequency,
-            fields=fields,
-            limit=limit,
+            with_indicators=False,
             **kwargs,
         )
 
@@ -161,28 +140,12 @@ class DataLoader:
         limit: Optional[int] = None,
         **kwargs: Any,
     ) -> Any:
-        if self._is_minute_freq(frequency):
-            loader = self._get_loader(source or self._default_source)
-            if hasattr(loader, "load_index_minute"):
-                return loader.load_index_minute(
-                    index=index,
-                    start_date=start_date,
-                    end_date=end_date,
-                    frequency=frequency,
-                    fields=fields,
-                    limit=limit,
-                    **kwargs,
-                )
-            raise NotImplementedError("Minute-level index data is not supported by active loader")
         loader = self._get_loader(source or self._default_source)
-        if not hasattr(loader, "load_index_daily"):
-            raise NotImplementedError("Active loader does not implement load_index_daily")
-        return loader.load_index_daily(
-            index=index,
+        return loader.load_index_data(
+            index_code=index,
             start_date=start_date,
             end_date=end_date,
-            fields=fields,
-            limit=limit,
+            frequency=frequency,
             **kwargs,
         )
 
@@ -204,9 +167,7 @@ class DataLoader:
             股票基本信息DataFrame
         """
         loader = self._get_loader(source or self._default_source)
-        if not hasattr(loader, "load_stock_basic"):
-            raise NotImplementedError("Active loader does not implement load_stock_basic")
-        return loader.load_stock_basic(**kwargs)
+        return loader.get_stock_basic(**kwargs)
 
     def get_financial_reports(self, symbol: str, years: int = 3, source: Optional[str] = None, **kwargs: Any) -> Any:
         """
@@ -342,7 +303,7 @@ class DataLoader:
         Returns:
             日线数据DataFrame
         """
-        return self.load_stock_daily(symbol=symbol, start_date=start_date, end_date=end_date, source=source, **kwargs)
+        return self.load_stock_daily(symbol, start_date=start_date, end_date=end_date, source=source, **kwargs)
 
     def get_latest_prices(self, symbols: list, source: Optional[str] = None, **kwargs: Any) -> Any:
         """

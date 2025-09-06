@@ -35,7 +35,8 @@ def create_snapshot():
         # Compare content to see if a new snapshot is needed
         if filecmp.cmp(SOURCE_FILE, latest_snapshot, shallow=False):
             print(
-                f"Skipping snapshot: Content of README.md has not changed since the last snapshot '{latest_snapshot.name}'."
+                f"Skipping snapshot: Content of README.md has not changed "
+                f"since the last snapshot '{latest_snapshot.name}'."
             )
             return
 

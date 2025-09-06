@@ -135,8 +135,8 @@ def test_analyze_gaps_method():
 
             gap = result[0]
             assert gap["symbol"] == "000002"
-            assert gap["start_date"] == "2024-01-06"
-            assert gap["end_date"] == "2024-01-15"
+            assert gap["date_range"]["start"] == "2024-01-06"
+            assert gap["date_range"]["end"] == "2024-01-15"
 
             # 验证调用 - _get_data_coverage需要start_date和end_date参数
             mock_coverage.assert_called_once()
@@ -167,9 +167,17 @@ def test_get_data_coverage_method():
     planner = DataGapPlanner()
 
     # 模拟文件系统和数据读取
-    with patch("os.path.exists") as mock_exists, patch("pandas.read_csv") as mock_read_csv:
-        # 模拟文件存在
+    with patch("os.path.exists") as mock_exists, patch("os.listdir") as mock_listdir, patch(
+        "os.path.getsize"
+    ) as mock_getsize, patch("pandas.read_csv") as mock_read_csv:
+        # 模拟目录存在
         mock_exists.return_value = True
+
+        # 模拟目录中有匹配的文件
+        mock_listdir.return_value = ["000001.20240101_20240103_daily.csv"]
+
+        # 模拟文件大小
+        mock_getsize.return_value = 1000
 
         # 模拟CSV数据
         mock_df = pd.DataFrame({"date": ["2024-01-01", "2024-01-02", "2024-01-03"], "close": [100, 101, 102]})

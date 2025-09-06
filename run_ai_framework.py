@@ -6,13 +6,14 @@ AI 进化框架主运行脚本
 1.  加载配置和市场数据。
 2.  创建用于回测和训练的交易环境 (TradingEnv)。
 3.  定义遗传算法的参数空间和策略创建逻辑。
-4.  实例化并运行 AI 进化框架 (AIEvolutionaryFramework)，该框架使用进化优化器 (EvolutionaryOptimizer) 来寻找最优的交易策略。
+4.  实例化并运行 AI 进化框架 (AIEvolutionaryFramework)，该框架使用进化优化器
+    (EvolutionaryOptimizer) 来寻找最优的交易策略。
 """
 
 from optim.evolutionary_optimizer import EvolutionaryOptimizer
 
 from backtest.engine.backtest_engine import BacktestEngine
-from config.config_manager import ConfigManager
+from config import get_config
 from core.evaluation.ssot_evaluator import SSOTEvaluator
 from core.logging.log_config import get_logger
 from data.data_loader import DataLoader
@@ -32,11 +33,11 @@ def main():
     try:
         # 1. 初始化配置管理器
         logger.info("🔧 加载配置...")
-        config_manager = ConfigManager()
+        config = get_config()
 
         # 2. 加载数据
         logger.info("📊 加载数据...")
-        data_loader = DataLoader(config_manager)
+        data_loader = DataLoader(config)
         market_data = data_loader.load_all_historical_data()
         if market_data.empty:
             logger.error("❌ 未加载任何市场数据，无法继续。请检查数据源配置。")
@@ -45,7 +46,7 @@ def main():
 
         # 3. 实例化核心组件
         logger.info("🛠️ 实例化核心组件...")
-        ssot_evaluator = SSOTEvaluator(config_manager)
+        ssot_evaluator = SSOTEvaluator(config)
 
         # 定义环境创建函数
         def env_creator(data_slice):
@@ -70,13 +71,13 @@ def main():
             strategy_creator=strategy_creator,
             env_creator=env_creator,
             evaluator=ssot_evaluator,
-            population_size=config_manager.get("ai_framework.population_size", 50),
-            generations=config_manager.get("ai_framework.generations", 20),
+            population_size=config.get("ai_framework.population_size", 50),
+            generations=config.get("ai_framework.generations", 20),
         )
 
         # 5. 实例化AI进化框架
         logger.info("🤖 实例化 AI 核心组件...")
-        backtest_engine = BacktestEngine(config_manager)
+        backtest_engine = BacktestEngine(config)
         hyperparameter_optimizer = HyperparameterOptimizer(backtest_engine, ssot_evaluator)
         ai_framework = AIEvolutionaryFramework(
             backtest_engine=backtest_engine,

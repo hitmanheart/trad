@@ -18,42 +18,53 @@
 import sys
 
 from datetime import datetime
-from typing import Dict, List, Optional, Union
+from typing import TYPE_CHECKING, Dict, List, Union
+
+if TYPE_CHECKING:
+    from services.task_manager import TaskManager
 
 # 确保项目根目录在 sys.path 中
 sys.path.insert(0, "/app")
 
-from config.config_manager import ConfigManager
 from core.audit import audit_logger
+from core.base.base_manager import BaseManager
 from core.data.data_gap_planner import DataGapPlanner
 from core.system_status import SystemStatus, TaskManager
+
+# DataSourceManager已废弃，使用统一数据管理器
+# from trad_data.loader.data_source_manager import DataSourceManager
+from core.unified_data_manager import get_enhanced_data_manager
 from trad_data.loader.data_loader import DataLoader
-from trad_data.loader.data_source_manager import DataSourceManager
 from trad_data.stock_pool_manager import StockPoolManager
 from ui.utils.data_status_checker import DataStatusChecker
 from utils.error_handler import error_handler
 
+if TYPE_CHECKING:
+    # 已在上方导入
+    pass
 
-class StockDataDownloader:
-    """股票数据下载服务类"""
 
-    def __init__(self, config_manager: Optional[ConfigManager] = None):
-        """初始化股票数据下载服务
+class StockDataDownloader(BaseManager):
+    """股票数据下载服务类
+
+    继承BaseManager以统一配置管理和初始化模式
+    """
+
+    def _initialize(self, **kwargs) -> None:
+        """股票数据下载服务特定的初始化逻辑
 
         Args:
-            config_manager: 配置管理器，如果为None则创建新实例
+            **kwargs: 其他初始化参数
         """
-        self.config_manager = config_manager or ConfigManager()
         self.system_status = SystemStatus()
 
-        # 获取配置并初始化DataStatusChecker
-        config = self.config_manager.get_config()
-        data_dir = config.get("data_dir", "/app/data")
+        # 从配置中获取数据目录
+        data_dir = self.get_config_value("data_dir", "/app/data")
         self.data_status_checker = DataStatusChecker(data_dir, self.config_manager)
         self.data_gap_planner = DataGapPlanner()
 
         # 初始化核心组件
-        self.dsm = DataSourceManager()
+        self.dsm = get_enhanced_data_manager()
         self.spm = StockPoolManager(self.config_manager)
         self.data_loader = DataLoader(self.dsm)
 
@@ -65,7 +76,7 @@ class StockDataDownloader:
         self.task_manager = None
 
         # 错误处理配置
-        self.fail_fast = True  # 部分股票失败时是否立即停止
+        self.fail_fast = self.get_config_value("downloader.fail_fast", True)  # 部分股票失败时是否立即停止
 
     def get_data_status(self) -> Dict:
         """获取当前数据状态
@@ -232,15 +243,36 @@ class StockDataDownloader:
         error_msg = f"股票 {symbol} 下载失败: {error}"
         print(f"❌ {error_msg}")
 
+        # 提供详细的错误分析和调试建议
+        error_str = str(error)
+        if "缺口数据不完整" in error_str:
+            print("   📋 错误分析: 缺口数据格式问题")
+            print("   🔍 调试建议: 检查数据文件是否存在且格式正确")
+            print(f"   📁 数据路径: {self.cm.get_config().get('data_dir', '/app/data')}/stocks/{symbol}.csv")
+            if "date_range={}" in error_str:
+                print("   ⚠️  具体问题: 日期范围为空，可能是数据文件缺少date列或文件为空")
+        elif "date_range" in error_str:
+            print("   📋 错误分析: 日期范围参数问题")
+            print("   🔍 调试建议: 检查缺口分析逻辑和数据覆盖状态")
+        else:
+            print(f"   📋 错误类型: {type(error).__name__}")
+            print("   🔍 调试建议: 检查网络连接、数据源配置或文件权限")
+
         # 记录审计日志
         audit_logger.log(
             stage="stock_data_download",
             event="download_error",
-            data={"symbol": symbol, "error": str(error), "fail_fast_mode": self.fail_fast},
+            data={
+                "symbol": symbol,
+                "error": str(error),
+                "error_type": type(error).__name__,
+                "fail_fast_mode": self.fail_fast,
+            },
         )
 
         if self.fail_fast:
             print("⚠️ 快速失败模式：停止处理其他股票，请先解决此问题")
+            print("   💡 提示: 可在配置中设置fail_fast=false以启用容错模式")
             return False
         else:
             print("⚠️ 容错模式：继续处理其他股票")
@@ -470,7 +502,7 @@ class StockDataDownloader:
 
 # 向后兼容的函数接口
 @error_handler
-def trigger_unified_download_legacy(config_manager: ConfigManager, task_manager: TaskManager) -> bool:
+def trigger_unified_download_legacy(config_manager, task_manager: "TaskManager") -> bool:
     """向后兼容的统一触发函数
 
     Args:
@@ -487,7 +519,7 @@ def trigger_unified_download_legacy(config_manager: ConfigManager, task_manager:
     return result if isinstance(result, bool) else False
 
 
-def trigger_full_load_legacy(config_manager: ConfigManager, task_manager: TaskManager, years: int = 3) -> bool:
+def trigger_full_load_legacy(config_manager, task_manager: "TaskManager", years: int = 3) -> bool:
     """向后兼容的全量加载函数（已废弃，重定向到统一下载）
 
     Args:
@@ -503,7 +535,7 @@ def trigger_full_load_legacy(config_manager: ConfigManager, task_manager: TaskMa
 
 
 def trigger_incremental_update_legacy(
-    config_manager: ConfigManager, task_manager: TaskManager, start_date: str = None, end_date: str = None
+    config_manager, task_manager: "TaskManager", start_date: str = None, end_date: str = None
 ) -> bool:
     """向后兼容的增量更新函数（已废弃，重定向到统一下载）
 

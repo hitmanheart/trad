@@ -192,7 +192,8 @@ class DynamicParameterAdjuster:
                             adjustments[key] = new_value
                             rules_updated = True
                             logger.info(
-                                f"Adjusted rebalance rule '{rule_name}', parameter '{key}': {original_value} -> {new_value}"
+                                f"Adjusted rebalance rule '{rule_name}', parameter '{key}': "
+                                f"{original_value} -> {new_value}"
                             )
         return rules_updated
 
@@ -213,7 +214,8 @@ class DynamicParameterAdjuster:
                 rule["parameters"]["max_exposure"] = new_value
                 rules_updated = True
                 logger.info(
-                    f"Adjusted gating rule '{rule['id']}': {original_value} -> {new_value} due to high WARN frequency ({warn_frequency:.2f})."
+                    f"Adjusted gating rule '{rule['id']}': {original_value} -> {new_value} "
+                    f"due to high WARN frequency ({warn_frequency:.2f})."
                 )
 
         return rules_updated

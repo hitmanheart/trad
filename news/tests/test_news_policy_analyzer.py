@@ -119,7 +119,10 @@ class TestNewsPolicyAnalyzer(unittest.TestCase):
         result = self.analyzer.evaluate_news_impact(
             news_date=date.today(),
             title="Great news! Company receives major government project subsidy.",
-            content="The company announced today that it has been selected for a key national R&D program and will receive hundreds of millions in funding.",
+            content=(
+                "The company announced today that it has been selected "
+                "for a key national R&D program and will receive hundreds of millions in funding."
+            ),
             source="证监会官网",
         )
         self.assertGreater(result["sentiment_score"], 0.1)

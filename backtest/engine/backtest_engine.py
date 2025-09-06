@@ -10,7 +10,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from backtest.data_handling.data_manager import BacktestDataManager
 from backtest.results.standard_report import StandardReport
 from core.data.structures import MarketData, Portfolio
 from core.events import EventType, MarketEvent
@@ -18,6 +17,7 @@ from core.position_sizing.sizer_engines import FixedPositionSizer
 from core.settings import settings
 from core.signal_to_order import SignalConverter
 from core.strategies.base_strategy import BaseStrategy
+from core.unified_data_manager import get_enhanced_data_manager
 from strategies.risk.risk_manager import RiskManager
 from strategies.strategy_manager import StrategyManager
 
@@ -50,7 +50,7 @@ class BacktestEngine:
 
         # 初始化数据管理器
         if data_manager is None:
-            self.data_manager = BacktestDataManager(data_loader=data_loader, data_cache_dir="trad_data/cache")
+            self.data_manager = get_enhanced_data_manager()
         else:
             self.data_manager = data_manager
 

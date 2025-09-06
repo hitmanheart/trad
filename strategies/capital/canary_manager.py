@@ -71,7 +71,8 @@ class CanaryManager:
         self.history: List[Dict[str, Any]] = []
         logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
         logging.info(
-            f"CanaryManager initialized for champion '{champion_strategy_id}' and challenger '{challenger_strategy_id}'."
+            f"CanaryManager initialized for champion '{champion_strategy_id}' "
+            f"and challenger '{challenger_strategy_id}'."
         )
 
     def get_current_market_context(self) -> str:

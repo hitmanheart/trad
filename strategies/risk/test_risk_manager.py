@@ -24,10 +24,9 @@ class TestRiskManagerNewFeatures(unittest.TestCase):
             "risk_budget": {"default": 0.1},
         }
 
-        # Mock ConfigManager
-        self.mock_config_manager = patch("strategies.risk.risk_manager.ConfigManager").start()
-        self.mock_config_instance = self.mock_config_manager.return_value
-        self.mock_config_instance.get_config.return_value = self.config
+        # Mock get_risk_config函数
+        self.mock_get_risk_config = patch("strategies.risk.risk_manager.get_risk_config").start()
+        self.mock_get_risk_config.return_value = self.config
 
         # Mock audit log path
         self.test_audit_log = "logs/test_governance_audit.log"

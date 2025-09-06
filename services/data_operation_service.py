@@ -19,57 +19,63 @@
 import logging
 
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
-from config.config_manager import ConfigManager
+from core.base.base_manager import BaseManager
 from core.system_status import SystemStatus, TaskManager
+
+# DataSourceManager已废弃，使用统一数据管理器
+# from trad_data.loader.data_source_manager import DataSourceManager
+from core.unified_data_manager import EnhancedDataManager, get_enhanced_data_manager
 from trad_data.loader.data_loader import DataLoader
-from trad_data.loader.data_source_manager import DataSourceManager
 from trad_data.stock_pool_manager import StockPoolManager
 from ui.utils.data_status_checker import DataStatusChecker
+
+if TYPE_CHECKING:
+    pass
 
 logger = logging.getLogger(__name__)
 
 
-class DataOperationService:
+class DataOperationService(BaseManager):
     """
     统一数据操作服务类
 
     提供数据获取、更新、状态检查等核心功能，
     支持Web界面和命令行两种调用方式。
+    继承BaseManager以统一配置管理和初始化模式。
     """
 
-    def __init__(self, config_manager: Optional[ConfigManager] = None):
+    def _initialize(self, **kwargs) -> None:
         """
-        初始化数据操作服务
+        数据操作服务特定的初始化逻辑
 
         Args:
-            config_manager: 配置管理器实例，如果为None则自动创建
+            **kwargs: 其他初始化参数
         """
-        self.config_manager = config_manager or ConfigManager()
         self.system_status = SystemStatus()
-        # DataStatusChecker需要data_dir路径作为第一个参数
-        config = self.config_manager.get_config()
-        data_dir = config.get("data_dir", "data")
+
+        # 从配置中获取数据目录
+        data_dir = self.get_config_value("data_dir", "data")
         self.data_status_checker = DataStatusChecker(data_dir, self.config_manager)
         self.task_manager: Optional[TaskManager] = None
 
         # 组件实例缓存
-        self._dsm: Optional[DataSourceManager] = None
+        self._dsm: Optional[EnhancedDataManager] = None
         self._spm: Optional[StockPoolManager] = None
         self._data_loader: Optional[DataLoader] = None
 
-        logger.info("数据操作服务初始化完成")
+        self.logger.info("数据操作服务初始化完成")
 
-    def _initialize_components(self) -> Tuple[DataSourceManager, StockPoolManager, DataLoader]:
+    def _initialize_components(self) -> Tuple[EnhancedDataManager, StockPoolManager, DataLoader]:
         """
         初始化核心组件（延迟初始化模式）
 
         Returns:
-            Tuple[DataSourceManager, StockPoolManager, DataLoader]: 初始化的组件实例
+            Tuple[EnhancedDataManager, StockPoolManager, DataLoader]: 初始化的组件实例
         """
         if not self._dsm:
-            self._dsm = DataSourceManager()
+            self._dsm = get_enhanced_data_manager()
             self._spm = StockPoolManager(self.config_manager)
             self._data_loader = DataLoader(self._dsm)
 

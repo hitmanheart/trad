@@ -5,14 +5,14 @@ from unittest.mock import patch
 
 import pytest
 
-from trad_data.data_manager import UnifiedDataManager, get_data_manager
+from core.unified_data_manager import EnhancedDataManager as UnifiedDataManager, get_enhanced_data_manager
 
 
 @pytest.fixture
 def data_manager(tmp_path: Path) -> UnifiedDataManager:
     """提供一个使用临时目录的 UnifiedDataManager 实例。"""
-    # 使用 patch 确保 get_data_manager 返回的是我们测试专用的实例
-    with patch("trad_data.data_manager._data_manager", new=None):
+    # 使用 patch 确保 get_enhanced_data_manager 返回的是我们测试专用的实例
+    with patch("core.unified_data_manager._enhanced_data_manager", new=None):
         dm = UnifiedDataManager(base_path=str(tmp_path))
         yield dm
 
@@ -22,11 +22,14 @@ def test_get_data_summary(data_manager: UnifiedDataManager):
     测试 get_data_summary 是否能正确返回数据摘要。
     """
     # 准备：创建一些虚拟目录和文件
-    (data_manager.base_path / "raw" / "stock" / "daily").mkdir(parents=True, exist_ok=True)
-    (data_manager.base_path / "processed" / "features").mkdir(parents=True, exist_ok=True)
+    from pathlib import Path
+
+    base_path = Path(data_manager.base_path)
+    (base_path / "raw" / "stock" / "daily").mkdir(parents=True, exist_ok=True)
+    (base_path / "processed" / "features").mkdir(parents=True, exist_ok=True)
 
     # 创建一个虚拟文件
-    dummy_file = data_manager.base_path / "raw" / "stock" / "daily" / "dummy.csv"
+    dummy_file = base_path / "raw" / "stock" / "daily" / "dummy.csv"
     dummy_file.write_text("col1,col2\n1,2")
 
     # 执行
@@ -51,12 +54,12 @@ def test_get_data_summary(data_manager: UnifiedDataManager):
     assert summary["processed"]["features"] == {}
 
 
-def test_get_data_manager_singleton():
+def test_get_enhanced_data_manager_singleton():
     """
-    测试 get_data_manager 是否返回单例。
+    测试 get_enhanced_data_manager 是否返回单例。
     """
     # 重置全局实例以确保测试隔离
-    with patch("trad_data.data_manager._data_manager", new=None):
-        dm1 = get_data_manager()
-        dm2 = get_data_manager()
+    with patch("core.unified_data_manager._enhanced_data_manager", new=None):
+        dm1 = get_enhanced_data_manager()
+        dm2 = get_enhanced_data_manager()
         assert dm1 is dm2

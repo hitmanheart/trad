@@ -1,0 +1,253 @@
+{
+  "data_sources": {
+    "source_priority": {
+      "stock_basic": [
+        "tushare",
+        "akshare",
+        "baostock"
+      ],
+      "stock_daily": [
+        "tushare",
+        "akshare",
+        "baostock"
+      ],
+      "index_daily": [
+        "tushare",
+        "akshare",
+        "baostock"
+      ],
+      "stock_minute": [
+        "tushare",
+        "akshare"
+      ],
+      "index_minute": [
+        "tushare",
+        "akshare"
+      ]
+    },
+    "akshare": {},
+    "tushare": {
+      "token": "5f870e6f169ba3ba43fec95ef3c4fc55f6ddc1249eb93d51553244a5",
+      "rate_limit": 1000,
+      "max_workers": 8,
+      "batch_size": 100,
+      "retry_times": 3,
+      "timeout": 30
+    },
+    "baostock": {}
+  },
+  "news_sources": {
+    "tushare": {
+      "enabled": true,
+      "request_limit": 60,
+      "timeout": 30,
+      "cache_ttl": 3600
+    },
+    "rss_feeds": {
+      "enabled": false,
+      "china_gov": "http://www.gov.cn/rss/govnews.xml",
+      "finance_sina": "https://finance.sina.com.cn/rss/hy.xml"
+    }
+  },
+  "strategies": {
+    "available": [
+      "MACD",
+      "RSI",
+      "Bollinger Bands",
+      "均线策略",
+      "trader_stable",
+      "trader_opportunistic",
+      "trader_trend",
+      "trader_explorer"
+    ],
+    "default": "trader_opportunistic"
+  },
+  "model_save_path": "models",
+  "data_cache_path": "cache",
+  "redis": {
+    "host": "redis",
+    "port": 6379,
+    "enabled": true,
+    "db": 0
+  },
+  "mongodb": {
+    "host": "mongo",
+    "port": 27017,
+    "database": "trading_system",
+    "enabled": true
+  },
+  "mongodb_uri": "mongodb://mongo:27017/trading_system",
+  "log_level": "INFO",
+  "training": {
+    "epochs": 100,
+    "batch_size": 32,
+    "learning_rate": 0.001
+  },
+  "backtest": {
+    "default_duration": "3y",
+    "max_workers": 4
+  },
+  "stock_pool": {
+    "st_threshold": true,
+    "loss_threshold": 2,
+    "float_cap_threshold": 12,
+    "avg_volume_threshold": 5000,
+    "price_threshold": 1,
+    "delisting_risk": true,
+    "update_frequency": 30
+  },
+  "stock_pool_config_path": "config/stock_pool_config.json",
+  "risk_management": {
+    "base_max_drawdown": 0.1,
+    "base_max_position_size": 0.3,
+    "base_daily_loss_limit": 0.05
+  },
+  "fund_behavior": {
+    "large_order_threshold": 0.005
+  },
+  "system": {
+    "python_unbuffered": 1,
+    "timezone": "Asia/Shanghai",
+    "random_seed": 42
+  },
+  "data_download": {
+    "lightweight_cache": {
+      "enable_biz_cache": true,
+      "disable_redis": false,
+      "disable_mongo": false,
+      "memory_capacity": 500,
+      "progress_save_interval": 30,
+      "max_workers": 8
+    }
+  },
+  "data_quality": {
+    "enabled": true,
+    "default_policy": "strict",
+    "policies": {
+      "strict": {
+        "missing_value": {
+          "strategy": "fill_forward",
+          "max_gap": 3
+        },
+        "outlier": {
+          "method": "z_score",
+          "threshold": 3.0
+        },
+        "type_check": "strict"
+      },
+      "relaxed": {
+        "missing_value": {
+          "strategy": "mean"
+        },
+        "outlier": {
+          "method": "iqr",
+          "threshold": 1.5
+        },
+        "type_check": "warning"
+      }
+    },
+    "report": {
+      "enabled": true,
+      "path": "reports/data_quality",
+      "format": "json"
+    },
+    "alerting": {
+      "enabled": true,
+      "threshold": {
+        "missing_ratio": 0.1,
+        "outlier_ratio": 0.05
+      }
+    },
+    "duplicate_check": {
+      "enabled": true,
+      "default_unique_keys": [
+        "trade_date",
+        "ts_code"
+      ],
+      "by_data_type": {
+        "daily": [
+          "trade_date",
+          "ts_code"
+        ],
+        "15min": [
+          "trade_time",
+          "ts_code"
+        ],
+        "fina_indicator": [
+          "ann_date",
+          "ts_code"
+        ]
+      }
+    }
+  },
+  "performance_db_config": {
+    "host": "mongo",
+    "port": 27017,
+    "database": "performance_db",
+    "collection": "daily_metrics"
+  },
+  "canary_config": {
+    "analysis_interval_hours": 24,
+    "policy": "ContextualCanaryPolicy",
+    "policy_config": {
+      "default_rules": {
+        "promotion_threshold": 0.1,
+        "rollback_threshold": -0.1
+      },
+      "contextual_rules": {
+        "trend_up": {
+          "promotion_threshold": 0.15,
+          "rollback_threshold": -0.05
+        },
+        "trend_down": {
+          "promotion_threshold": 0.05,
+          "rollback_threshold": -0.15
+        },
+        "shock": {
+          "promotion_threshold": 0.08,
+          "rollback_threshold": -0.08
+        }
+      },
+      "min_evaluation_period_days": 30
+    }
+  },
+  "technical_indicators": {
+    "enabled": true,
+    "indicators_dir": "./indicators",
+    "frequencies": {
+      "daily": [
+        "atr",
+        "kdj",
+        "roc",
+        "cci"
+      ],
+      "weekly": [
+        "atr",
+        "kdj",
+        "roc",
+        "cci"
+      ]
+    }
+  },
+  "autogen_fitness_weights": {
+    "conservative": {
+      "sharpe_ratio": 0.5,
+      "max_drawdown": -0.3,
+      "sortino_ratio": 0.2
+    },
+    "trend": {
+      "total_return": 0.4,
+      "win_rate": 0.3,
+      "calmar_ratio": 0.3
+    },
+    "opportunistic": {
+      "profit_factor": 0.5,
+      "total_trades": 0.2,
+      "contextual_volatile_return": 0.3
+    },
+    "explorer": {
+      "novelty_score": 0.6,
+      "total_return": 0.4
+    }
+  }
+}

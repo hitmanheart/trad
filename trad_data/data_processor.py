@@ -4,7 +4,7 @@ from typing import Any
 
 import pandas as pd
 
-from config.config_manager import ConfigManager
+from config import get_config
 from core.logging.log_config import get_logger
 from trad_data.data_cache import DataCache
 from trad_data.data_cleaner import DataCleaner
@@ -18,17 +18,21 @@ class DataProcessor:
     def __init__(
         self,
         data_cache: DataCache | None = None,
-        config_manager: ConfigManager | None = None,
+        config_manager: Any | None = None,  # 保持向后兼容
         indicator_config: dict[str, Any] | None = None,
     ) -> None:
         # 统一配置与组件初始化（保持对外契约但最小稳定实现）
-        self.cm = config_manager or ConfigManager()
-        self.config: dict[str, Any] = {}
+        if config_manager:
+            self.cm = config_manager
+            self.config = getattr(config_manager, "get_config", lambda: {})()
+        else:
+            self.config = get_config()
+            self.cm = None
         try:
             if hasattr(self.cm, "get_config"):
                 self.config = self.cm.get_config() or {}
         except Exception:
-            logger.warning("ConfigManager.get_config 失败，使用空配置")
+            logger.warning("配置管理器.get_config 失败，使用空配置")
             pass
         self.cache = data_cache or DataCache.get_instance(config=self.config)
         dq_cfg = self.config.get("data_quality", {})

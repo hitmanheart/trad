@@ -336,7 +336,10 @@ class TaskManager:
             self.system_status.set_data_loading_status(
                 "completed",
                 progress=100,
-                message=f"批量加载完成: {results['success_count']}/{results['total_symbols']} 只股票 (成功率: {success_rate:.1f}%)",
+                message=(
+                    f"批量加载完成: {results['success_count']}/{results['total_symbols']} 只股票 "
+                    f"(成功率: {success_rate:.1f}%)"
+                ),
             )
 
             logger.info(f"批量数据加载任务完成: {results}")
@@ -356,18 +359,20 @@ class TaskManager:
 
 
 def initialize_services(service_container=None, skip_services=None):
-    from config.config_manager import ConfigManager
+    from config import get_config
+
+    # DataSourceManager已废弃，使用统一数据管理器
+    # from trad_data.loader.data_source_manager import DataSourceManager
+    from core.unified_data_manager import get_enhanced_data_manager
     from services.incremental_update_service import IncrementalUpdateService
     from trad_data.data_cache import DataCache
-    from trad_data.loader.data_source_manager import DataSourceManager
 
     if skip_services is None:
         skip_services = []
 
     try:
         # 使用单例模式获取 ConfigManager 实例
-        cm = ConfigManager()
-        config = cm.get_config()
+        config = get_config()
 
         # 优先从服务容器获取已存在的服务实例，避免重复创建
         if service_container and service_container.has("system_status"):
@@ -378,7 +383,7 @@ def initialize_services(service_container=None, skip_services=None):
         if service_container and service_container.has("data_source_manager"):
             data_source_manager = service_container._services["data_source_manager"]
         else:
-            data_source_manager = DataSourceManager(config)
+            data_source_manager = get_enhanced_data_manager()
 
         if service_container and service_container.has("data_cache"):
             data_cache = service_container._services["data_cache"]
@@ -402,8 +407,9 @@ def initialize_services(service_container=None, skip_services=None):
 
         if service_container:
             # 注册服务到容器，移除 overwrite 参数
-            if not service_container.has("config_manager"):
-                service_container.register("config_manager", cm)
+            # ConfigManager已废弃，不再注册
+            # if not service_container.has("config_manager"):
+            #     service_container.register("config_manager", cm)
             if not service_container.has("config"):
                 service_container.register("config", config)
             if not service_container.has("system_status"):
@@ -421,7 +427,8 @@ def initialize_services(service_container=None, skip_services=None):
         task_manager.start()
 
         return {
-            "config_manager": cm,
+            # ConfigManager已废弃，不再返回
+            # "config_manager": cm,
             "config": config,
             "system_status": system_status,
             "data_source_manager": data_source_manager,

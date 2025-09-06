@@ -52,8 +52,20 @@ class MarketEnvJudge:
         if self.kmeans:
             # Simplified feature: use price change and volatility
             features = np.array([[price_change, volatility]])
-            cluster = self.kmeans.fit_predict(features)[0]
-            state = self.state_map.get(cluster, "sideways")
+            # 检查样本数量是否足够进行聚类
+            if len(features) >= self.kmeans.n_clusters:
+                cluster = self.kmeans.fit_predict(features)[0]
+                state = self.state_map.get(cluster, "sideways")
+            else:
+                # 样本数量不足，使用fallback逻辑
+                if price_change > 0.05:
+                    state = "bull"
+                elif price_change < -0.05:
+                    state = "bear"
+                elif volatility > 0.03:
+                    state = "volatile"
+                else:
+                    state = "sideways"
         else:
             # Fallback logic without KMeans
             if price_change > 0.05:

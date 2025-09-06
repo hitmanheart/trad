@@ -137,7 +137,10 @@ class BaiduEconomicLoader:
             topic = topics[i]
             news_item = {
                 "title": f"{topic} - {current_date}",
-                "content": f"【{topic}】最新经济数据发布，建议关注对市场的影响。该指标反映经济运行状况，可能对A股相关板块产生影响。",
+                "content": (
+                    f"【{topic}】最新经济数据发布，建议关注对市场的影响。"
+                    f"该指标反映经济运行状况，可能对A股相关板块产生影响。"
+                ),
                 "date": current_date,
                 "source": self.source_name,
                 "source_weight": self.source_weight,

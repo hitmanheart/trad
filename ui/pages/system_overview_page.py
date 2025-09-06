@@ -11,7 +11,7 @@ from typing import Any, Dict
 import pandas as pd
 import streamlit as st
 
-from config.config_manager import ConfigManager
+from config import get_config
 from core.system_status import SystemStatus
 from ui.base_page import BasePage
 from utils.error_handler import error_handler
@@ -26,7 +26,7 @@ class SystemOverviewPage(BasePage):
     def __init__(self) -> None:
         """初始化系统概览页面"""
         super().__init__(page_id="system_overview", title="⚙️ 系统概览")
-        self.config_manager = ConfigManager()
+        self.config = get_config()
         self.system_status = SystemStatus()
 
     @error_handler

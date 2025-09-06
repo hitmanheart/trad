@@ -8,9 +8,9 @@ import pandas as pd
 import tushare as ts
 
 from core.logging.log_config import get_logger
+from trad_data.data_interface import StandardDataFormat
 from trad_data.data_mapper import DataSourceMapper
 from trad_data.loader.loader_interface import DataInterface
-from trad_data.standard_data_format import StandardDataFormat
 
 from .tushare_config import TushareConfig
 
@@ -157,7 +157,7 @@ class TushareLoader(DataInterface):
                         logger.warning(f"No recent data available for {ts_code} either.")
                     return None  # 返回None因为指定日期范围没有数据
 
-                df = self.mapper.map_stock_data(df, "tushare")
+                df = self.mapper.map_general_fields(df, "tushare")
                 if not StandardDataFormat.validate_standard_schema(df, "stock"):
                     logger.warning(f"TushareLoader: schema validation failed for {ts_code}")
                     return pd.DataFrame()
@@ -191,7 +191,7 @@ class TushareLoader(DataInterface):
                     logger.warning(f"No {freq} stock data returned from Tushare for {ts_code}")
                     return None
 
-                df = self.mapper.map_stock_data(df, "tushare")
+                df = self.mapper.map_general_fields(df, "tushare")
                 if not StandardDataFormat.validate_standard_schema(df, "stock"):
                     logger.warning(f"TushareLoader: schema validation failed for {ts_code} minute data")
                     return pd.DataFrame()

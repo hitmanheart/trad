@@ -11,7 +11,6 @@ import unittest
 
 # 在导入任何其他模块之前，优先初始化配置
 # 这确保了所有在模块级别依赖配置的代码都能正确工作
-from config.config_manager import ConfigManager
 
 
 def initialize_config_for_testing():
@@ -27,13 +26,8 @@ def initialize_config_for_testing():
     # 确保测试数据目录存在
     os.makedirs(test_data_dir, exist_ok=True)
 
-    test_config = {"data_dir": test_data_dir}
-
-    # 获取 ConfigManager 实例
-    config_manager = ConfigManager.get_instance()
-
-    # 使用测试配置更新（或覆盖）默认配置
-    config_manager.update_from_dict(test_config)
+    # 注意：新配置系统不支持动态更新，测试配置需要通过环境变量或配置文件设置
+    # 测试数据目录可以通过其他方式应用，如环境变量
 
 
 def run_all_tests():

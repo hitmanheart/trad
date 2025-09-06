@@ -3,7 +3,7 @@ from typing import Dict, List, Optional
 import pandas as pd
 import torch
 
-from config.config_manager import ConfigManager
+from config import get_config
 from core.logging.log_config import get_logger
 from news.entity_relation_extractor import EntityRelationExtractor
 from news.loaders.reliable_news_loader import ReliableNewsLoader
@@ -21,14 +21,16 @@ class StockSelector:
     选股官模块：根据不同交易员风格选择适合的股票
     """
 
-    def __init__(self, config: Optional[Dict] = None):
+    def __init__(self, config: Optional[Dict] = None, config_manager=None):
         """
         初始化选股官
         :param config: 配置字典
+        :param config_manager: 配置管理器实例
         """
-        self.config = config or {}
-        self.use_moe = self.config.get("use_moe", True)  # 默认启用MoE
-        self.config_manager = ConfigManager()
+        self.selector_config = config or {}
+        self.use_moe = self.selector_config.get("use_moe", True)  # 默认启用MoE
+        self.config = get_config()
+        self.config_manager = config_manager
 
         # 初始化新闻和实体提取器（MarketEnvJudge需要）
         self.news_loader = ReliableNewsLoader()
@@ -235,7 +237,7 @@ class StockSelector:
         fundamental_data = self.data_loader.get_all_fundamental_data(self.stock_pool["symbol"].tolist())
         if fundamental_data.empty:
             logger.warning("Cannot get fundamental data, using default selection.")
-            limit = self.config.get("stable_stocks_limit", 20)
+            limit = self.selector_config.get("stable_stocks_limit", 20)
             return self.stock_pool["symbol"].head(limit).tolist()
 
         fundamental_data["score"] = 0
@@ -247,7 +249,7 @@ class StockSelector:
                 )
                 fundamental_data["score"] += norm_col * weight
 
-        limit = self.config.get("stable_stocks_limit", 20)
+        limit = self.selector_config.get("stable_stocks_limit", 20)
         selected_stocks = fundamental_data.sort_values(by="score", ascending=False).head(limit)["symbol"].tolist()
         return selected_stocks
 
@@ -262,7 +264,7 @@ class StockSelector:
         logger.warning(
             "Trend stock selection based on technical data for all stocks is complex. Using default selection."
         )
-        limit = self.config.get("trend_stocks_limit", 20)
+        limit = self.selector_config.get("trend_stocks_limit", 20)
         return self.stock_pool["symbol"].head(limit).tolist()
 
     def _select_opportunistic_stocks(self, market_env: Dict) -> List[str]:
@@ -275,7 +277,7 @@ class StockSelector:
         logger.warning(
             "Opportunistic stock selection based on event data is not fully implemented. Using default selection."
         )
-        limit = self.config.get("opportunistic_stocks_limit", 10)
+        limit = self.selector_config.get("opportunistic_stocks_limit", 10)
         return self.stock_pool["symbol"].sample(n=limit).tolist()
 
     def _select_explorer_stocks(self, market_env: Dict) -> List[str]:
@@ -285,5 +287,5 @@ class StockSelector:
         if self.stock_pool is None:
             return []
         logger.info("Explorer selection is based on random sampling to ensure diversity.")
-        limit = self.config.get("explorer_stocks_sample_size", 50)
+        limit = self.selector_config.get("explorer_stocks_sample_size", 50)
         return self.stock_pool["symbol"].sample(n=limit).tolist()

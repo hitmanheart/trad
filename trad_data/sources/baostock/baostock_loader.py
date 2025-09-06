@@ -2,9 +2,9 @@ import baostock as bs
 import pandas as pd
 
 from core.logging.log_config import get_logger
+from trad_data.data_interface import StandardDataFormat
 from trad_data.data_mapper import DataSourceMapper
 from trad_data.loader.loader_interface import DataInterface
-from trad_data.standard_data_format import StandardDataFormat
 
 logger = get_logger(__name__)
 

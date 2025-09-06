@@ -166,7 +166,8 @@ def stats_syntax(files: Iterable[Path]) -> Dict[str, List[dict]]:
             oks.append(str(p))
         except py_compile.PyCompileError as e:
             # e.msg 包含人类可读信息，如：
-            # "Sorry: IndentationError: expected an indented block after function definition on line 9 (main.py, line 10)"
+            # "Sorry: IndentationError: expected an indented block after function definition on line 9 "
+            # "(main.py, line 10)"
             msg = getattr(e, "msg", "") or ""
             msg_lower = msg.lower()
             # 提取优先的 header 行号（on line N）

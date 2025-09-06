@@ -8,7 +8,7 @@ except ImportError as e:
         "pydantic 未安装或版本不兼容，请先在项目虚拟环境中安装依赖：pip install 'pydantic>=1.10,<2.0'"
     ) from e
 
-from config.config_manager import ConfigManager
+from config.unified_config import UnifiedConfigManager
 from core.logging.log_config import get_logger
 
 
@@ -49,7 +49,8 @@ def _load_settings() -> UnifiedSettings:
     - 保持当前单一事实来源（SSOT）为 ConfigManager
     - 如果校验失败，记录错误并回退到透传字典（尽量避免中断运行）
     """
-    cfg_dict = ConfigManager().get_config()
+    config_manager = UnifiedConfigManager()
+    cfg_dict = config_manager.get_config()
     try:
         return UnifiedSettings(**cfg_dict)
     except ValidationError as e:

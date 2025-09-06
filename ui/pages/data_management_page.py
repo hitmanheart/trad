@@ -12,7 +12,7 @@ import os
 import pandas as pd
 import streamlit as st
 
-from config.config_manager import ConfigManager
+from config import get_config
 from services.stock_data_downloader import StockDataDownloader
 from ui.base_page import BasePage
 from ui.utils.data_status_checker import DataStatusChecker
@@ -28,9 +28,14 @@ class DataManagementPage(BasePage):
     def __init__(self) -> None:
         """初始化数据管理页面"""
         super().__init__(page_id="data_management", title="🗃️ 数据管理")
-        self.config_manager = ConfigManager()
-        config = self.config_manager.get_config()
+        self.config = get_config()
+        config = self.config
         self.data_dir = config.get("data_dir", "/app/data")
+
+        # 创建统一配置管理器实例
+        from config.unified_config import UnifiedConfigManager
+
+        self.config_manager = UnifiedConfigManager()
 
         # 使用新的统一股票数据下载服务
         self.stock_downloader = StockDataDownloader(self.config_manager)

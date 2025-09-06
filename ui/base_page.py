@@ -5,11 +5,10 @@
 import logging
 
 from abc import ABC, abstractmethod
-from typing import Any, ClassVar, Dict, List, Optional
+from typing import Any, ClassVar, List
 
 import streamlit as st
 
-from ui.utils.page_cache_manager import page_cache_manager
 from ui.utils.performance_optimizer import measure_execution_time
 
 # 设置日志
@@ -88,49 +87,8 @@ class BasePage(ABC):
         else:
             # 禁用Streamlit缓存
             st.cache_data.clear()
-            # 清除页面缓存
-            page_cache_manager.clear_page_cache(self.page_id)
 
-    def cache_data(self, data_key: str, data: Any) -> Any:
-        """缓存页面数据
-
-        Args:
-            data_key: 数据键名
-            data: 要缓存的数据
-
-        Returns:
-            缓存后的数据
-        """
-        return page_cache_manager.cache_page_data(self.page_id, data_key, data)
-
-    def get_cached_data(self, data_key: str, default: Any = None) -> Any:
-        """获取页面缓存数据
-
-        Args:
-            data_key: 数据键名
-            default: 默认值，缓存不存在时返回
-
-        Returns:
-            缓存数据或默认值
-        """
-        return page_cache_manager.get_page_data(self.page_id, data_key, default)
-
-    def clear_cache(self, data_key: Optional[str] = None) -> None:
-        """清除页面缓存
-
-        Args:
-            data_key: 数据键名，为None时清除页面所有缓存
-        """
-        page_cache_manager.clear_page_cache(self.page_id, data_key)
-
-    def get_cache_stats(self) -> Dict[str, Any]:
-        """获取页面缓存统计信息
-
-        Returns:
-            缓存统计信息
-        """
-        stats = page_cache_manager.get_cache_stats()
-        return stats.get(self.page_id, {})
+    # UI缓存相关方法已移除，简化页面架构
 
 
 class PageStateMixin:

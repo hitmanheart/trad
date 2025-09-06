@@ -6,32 +6,21 @@
 
 ## 可用的备份脚本
 
-### 1. `backup_project.py`（推荐使用）
+### `create_backup.py`
 
-这是新创建的备份脚本，提供了更完善的功能和更好的用户体验。
+项目的主要备份脚本，提供完善的备份功能。
 
 **主要功能：**
 - 排除所有不需要备份的文件和目录
 - 显示备份进度和文件统计
 - 自动生成带时间戳的备份文件名
-- 更友好的错误处理
+- 完善的错误处理和日志记录
 
 **使用方法：**
 
 ```bash
 # 在项目根目录下运行
-python backup_project.py
-```
-
-### 2. `create_project_backup.py`（原有脚本）
-
-这是项目中原有的备份脚本。
-
-**使用方法：**
-
-```bash
-# 在项目根目录下运行
-python create_project_backup.py
+python create_backup.py
 ```
 
 ## 备份文件位置

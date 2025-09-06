@@ -1,7 +1,5 @@
-import json
 import os
 
-from datetime import datetime
 from typing import Any, Dict, Union
 
 import numpy as np
@@ -10,7 +8,6 @@ import pandas as pd
 from stable_baselines3 import PPO, SAC
 from stable_baselines3.common.evaluation import evaluate_policy
 
-from core.governance.version_control import get_git_commit_hash
 from core.logging.log_config import get_logger
 from strategies.ai_traders.ai_base_trader import BaseEnvTrader
 from trad_data.loader.data_loader import DataLoader
@@ -172,7 +169,8 @@ class OpportunisticTrader(BaseEnvTrader):
         self.model.learn(total_timesteps=total_timesteps)
         self.is_trained = True
         logger.info(f"交易员 {self.trader_id} 模型训练完成。")
-        self.save_model()
+        # 使用BaseEnvTrader的统一持久化接口自动保存
+        self.auto_save_after_training({"algorithm": algorithm, "total_timesteps": total_timesteps})
 
     def predict(self, data: pd.DataFrame) -> np.ndarray:
         """
@@ -245,61 +243,20 @@ class OpportunisticTrader(BaseEnvTrader):
         model_dir = self.config.get("model", {}).get("model_dir", "models/opportunistic")
         return os.path.join(model_dir, f"{self.trader_id}_{self.version}.zip")
 
-    def save_model(self):
-        """保存训练好的模型。"""
-        if self.model is None:
-            logger.error("没有模型可供保存。")
-            return
+    # 注意：save_model 方法已迁移到 BaseEnvTrader
+    # 使用统一的持久化接口：self.save_model(model_id, metadata)
 
-        model_path = self._get_model_path()
-        meta_path = model_path.replace(".zip", "_meta.json")
-        os.makedirs(os.path.dirname(model_path), exist_ok=True)
-
-        self.model.save(model_path)
-
-        meta_data = {
-            "trader_id": self.trader_id,
-            "version": self.version,
-            "saved_at": datetime.now().isoformat(),
-            "git_commit_hash": get_git_commit_hash(),
-            "config": self.config,
-        }
-        with open(meta_path, "w") as f:
-            json.dump(meta_data, f, indent=4)
-
-        logger.info(f"模型已保存至: {model_path}")
-        logger.info(f"模型元数据已保存至: {meta_path}")
-
-    def load_model(self, data: pd.DataFrame):
-        """
-        加载预训练模型。
-        """
-        model_path = self._get_model_path()
-        if not os.path.exists(model_path):
-            raise FileNotFoundError(f"模型文件不存在: {model_path}")
-
-        logger.info(f"从 {model_path} 加载模型...")
-        temp_env = self.create_environment(data)
-        algorithm = self.config.get("model", {}).get("algorithm", "PPO")
-
-        if algorithm == "PPO":
-            self.model = PPO.load(model_path, env=temp_env)
-        elif algorithm == "SAC":
-            self.model = SAC.load(model_path, env=temp_env)
-        else:
-            raise ValueError(f"不支持的算法: {algorithm}")
-
-        self.is_trained = True
-        logger.info("模型加载成功。")
+    # 注意：load_model 方法已迁移到 BaseEnvTrader
+    # 使用统一的持久化接口：self.load_model(model_id, model_cls)
+    # 如需特定算法的模型类，可通过model_cls参数传入
 
     def evaluate(self, data: pd.DataFrame, n_eval_episodes: int = 10):
         """
         评估模型的性能。
         """
         if not self.is_trained:
-            try:
-                self.load_model(data)
-            except FileNotFoundError:
+            # 尝试加载默认模型ID的模型
+            if not self.load_model():
                 logger.error("没有可用的模型，无法执行评估。")
                 return
 

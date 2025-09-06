@@ -21,13 +21,8 @@ python create_backup.py
 
 ### 2. 验证备份
 
-```bash
-# 验证最新备份
-python verify_backup.py
-
-# 验证指定备份文件
-python verify_backup.py backups/project_backup_YYYYMMDD_HHMMSS.zip
-```
+备份文件创建后，可以通过解压缩工具手动验证备份内容的完整性。
+备份文件采用标准ZIP格式，可使用任何ZIP工具进行验证和提取。
 
 ## 排除规则
 

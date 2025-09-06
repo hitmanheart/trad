@@ -8,7 +8,7 @@ import pandas as pd
 # 将项目根目录添加到Python路径中
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from config.config_manager import config_manager
+from config import get_system_config
 from core.logging.log_config import get_logger
 from core.signal_to_order import SignalConverter
 from strategies.double_layer_arbitration import DoubleLayerArbitrator
@@ -23,7 +23,8 @@ def find_decision_log_by_trace_id(trace_id: str) -> dict | None:
     """
     根据 trace_id 从决策日志文件中查找对应的日志记录。
     """
-    log_dir = config_manager.get_log_dir()
+    system_config = get_system_config()
+    log_dir = system_config.log_dir
     decision_log_path = os.path.join(log_dir, "decision_process.log")
 
     if not os.path.exists(decision_log_path):
@@ -85,9 +86,10 @@ def reproduce_decision(trace_id: str) -> dict:
         # 初始化依赖
         market_env_judge = MarketEnvJudge()
         strategy_selector = StrategySelector(market_env_judge)
+        system_config = get_system_config()
         signal_converter = SignalConverter(
-            fee_rate=config_manager.get("trading.fee_rate", 0.001),
-            min_commission=config_manager.get("trading.min_commission", 5),
+            fee_rate=system_config.get("trading", {}).get("fee_rate", 0.001),
+            min_commission=system_config.get("trading", {}).get("min_commission", 5),
         )
 
         # 初始化仲裁器

@@ -141,9 +141,9 @@ class SignalFuser:
 
         try:
             cache_key = f"fused_signal_{target_date.strftime('%Y%m%d')}"
-            self.data_cache.save_data_to_cache(
-                "fused_signal", cache_key, str(target_date), str(target_date), None, result, "calculated"
-            )
+            # 使用标准接口替代兼容接口
+            full_cache_key = f"fused_signal:{cache_key}"
+            self.data_cache.set(full_cache_key, result)
             logger.info(f"已将 {target_date} 的融合信号保存到缓存")
         except Exception as e:
             logger.error(f"保存融合信号到缓存失败: {e}")

@@ -19,7 +19,6 @@ import pytest
 # 添加项目根目录到路径
 sys.path.insert(0, "/app")
 
-from config.config_manager import ConfigManager
 from core.data.data_gap_planner import DataGapPlanner
 from core.system_status import SystemStatus, TaskManager
 from services.stock_data_downloader import StockDataDownloader
@@ -31,7 +30,7 @@ class TestStockDataDownloader:
     @pytest.fixture
     def mock_config_manager(self):
         """模拟配置管理器"""
-        config_manager = Mock(spec=ConfigManager)
+        config_manager = Mock()  # 移除spec=ConfigManager，直接使用Mock
         config_manager.get_config.return_value = {
             "data_dir": "/app/data",
             "stock_pool": ["000001", "000002", "600000"],
@@ -329,7 +328,7 @@ class TestLegacyFunctions:
         """测试向后兼容的统一触发函数"""
         from services.stock_data_downloader import trigger_unified_download_legacy
 
-        mock_config = Mock(spec=ConfigManager)
+        mock_config = Mock()  # 移除spec=ConfigManager，直接使用Mock
         mock_task_manager = Mock(spec=TaskManager)
 
         with patch("services.stock_data_downloader.StockDataDownloader") as mock_downloader_class:

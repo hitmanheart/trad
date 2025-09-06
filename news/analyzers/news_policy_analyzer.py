@@ -129,7 +129,9 @@ class NewsPolicyAnalyzer:
     def _load_cached_news(self) -> pd.DataFrame:
         """加载缓存的新闻数据。"""
         try:
-            news_df = self.data_cache.load_data_from_cache("news_impact", "all_news")
+            # 使用标准接口替代兼容接口
+            cache_key = "news_impact:all_news"
+            news_df = self.data_cache.get(cache_key)
             if news_df is not None and not news_df.empty:
                 logger.info(f"Loaded {len(news_df)} cached news items.")
                 return news_df
@@ -141,7 +143,9 @@ class NewsPolicyAnalyzer:
         """将新闻数据保存到缓存。"""
         try:
             if not self.news_cache.empty:
-                self.data_cache.save_data_to_cache("news_impact", "all_news", data=self.news_cache)
+                # 使用标准接口替代兼容接口
+                cache_key = "news_impact:all_news"
+                self.data_cache.set(cache_key, self.news_cache)
                 logger.info(f"Saved {len(self.news_cache)} news items to cache.")
         except Exception as e:
             logger.error(f"Failed to save news to cache: {e}")
@@ -149,7 +153,9 @@ class NewsPolicyAnalyzer:
     def _load_cached_policies(self) -> pd.DataFrame:
         """加载缓存的政策数据。"""
         try:
-            policy_df = self.data_cache.load_data_from_cache("policy_impact", "all_policies")
+            # 使用标准接口替代兼容接口
+            cache_key = "policy_impact:all_policies"
+            policy_df = self.data_cache.get(cache_key)
             if policy_df is not None and not policy_df.empty:
                 logger.info(f"Loaded {len(policy_df)} cached policy items.")
                 return policy_df
@@ -161,7 +167,9 @@ class NewsPolicyAnalyzer:
         """将政策数据保存到缓存。"""
         try:
             if not self.policy_cache.empty:
-                self.data_cache.save_data_to_cache("policy_impact", "all_policies", data=self.policy_cache)
+                # 使用标准接口替代兼容接口
+                cache_key = "policy_impact:all_policies"
+                self.data_cache.set(cache_key, self.policy_cache)
                 logger.info(f"Saved {len(self.policy_cache)} policy items to cache.")
         except Exception as e:
             logger.error(f"Failed to save policies to cache: {e}")

@@ -1,19 +1,20 @@
 {
-    "overall": "model1",
+    "overall": "model2",
     "performance": {
-        "score": 0.38254143466934853,
+        "score": 0.6227644003865078,
         "returns": [
-            0.1,
-            0.2,
-            -0.1
+            0.15,
+            0.25,
+            -0.05
         ],
-        "max_drawdown": 0.15,
-        "win_trades": 7,
+        "max_drawdown": 0.1,
+        "win_trades": 8,
         "total_trades": 10,
-        "total_profit": 1000,
-        "total_loss": 500
+        "total_profit": 1200,
+        "total_loss": 400
     },
     "ranking": {
+        "model2": 0.6227644003865078,
         "model1": 0.38254143466934853
     }
 }

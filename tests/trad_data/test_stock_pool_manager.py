@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 import pandas as pd
 import pytest
 
-from config.config_manager import ConfigManager
+from config.unified_config import UnifiedConfigManager
 from trad_data.stock_pool_manager import StockPoolManager
 
 
@@ -13,7 +13,7 @@ class TestStockPoolManager(unittest.TestCase):
     @pytest.fixture(autouse=True)
     def _setup_mocks(self):
         """自动为所有测试用例注入Mocks。"""
-        self.mock_cm = MagicMock(spec=ConfigManager)
+        self.mock_cm = MagicMock(spec=UnifiedConfigManager)
         self.mock_data_loader = MagicMock()
         self.mock_cache = MagicMock()
 
@@ -82,14 +82,16 @@ class TestStockPoolManager(unittest.TestCase):
 
             # 验证调用
             self.mock_data_loader.get_stock_basic.assert_called_once()
-            self.mock_cache.save_data.assert_called_with("stock_pool", stock_pool)
+            # 使用标准接口替代兼容接口
+            self.mock_cache.set.assert_called_with("stock_pool", stock_pool)
 
     def test_get_stock_pool_from_cache(self):
         """
         测试：当缓存中存在有效的股票池时，应从缓存加载。
         """
         cached_pool = pd.DataFrame({"symbol": ["688001.SH"], "name": ["缓存股票"]})
-        self.mock_cache.load_data.return_value = cached_pool
+        # 使用标准接口替代兼容接口
+        self.mock_cache.get.return_value = cached_pool
 
         with patch("trad_data.data_cache.DataCache.get_instance") as mock_get_cache:
             mock_get_cache.return_value = self.mock_cache
@@ -100,7 +102,8 @@ class TestStockPoolManager(unittest.TestCase):
             stock_pool = manager.get_stock_pool()
 
             # 验证
-            self.mock_cache.load_data.assert_called_with("stock_pool")
+            # 使用标准接口替代兼容接口
+            self.mock_cache.get.assert_called_with("stock_pool")
             # 验证触发了更新流程
             self.mock_data_loader.get_stock_basic.assert_called_once()
             self.assertFalse(stock_pool.empty)

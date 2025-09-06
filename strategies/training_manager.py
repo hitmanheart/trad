@@ -12,7 +12,7 @@ import torch
 
 from torch import distributed as dist
 
-from config.config_manager import ConfigManager, get_config
+from config import get_config
 from core.logging.log_config import get_logger
 from news.analyzers.news_policy_baseloader import BaseNewsLoader
 from news.entity_relation_extractor import EntityRelationExtractor
@@ -98,9 +98,7 @@ class TrainingManager:
         entity_extractor: EntityRelationExtractor | None = None,
     ) -> TrainingManager:
         self.data_loader = data_loader if data_loader else DataLoader()
-        self.stock_pool_manager = (
-            stock_pool_manager if stock_pool_manager else StockPoolManager(ConfigManager.get_instance())
-        )
+        self.stock_pool_manager = stock_pool_manager if stock_pool_manager else StockPoolManager(get_config())
         if self.stock_pool_manager:
             self.stock_pool_manager.set_data_loader(self.data_loader)
 

@@ -3,11 +3,9 @@ This module defines the TrendTrader, an AI-based trading agent that uses trend-f
 strategies powered by reinforcement learning models (PPO or SAC).
 """
 
-import json
 import logging
 import os
 
-from datetime import datetime
 from typing import Any, Dict, Optional, Tuple, Type
 
 import numpy as np
@@ -54,12 +52,31 @@ class ConvLSTMFeatureExtractor(BaseFeaturesExtractor):
 
     def __init__(self, observation_space, features_dim: int = 128):
         super().__init__(observation_space, features_dim)
-        _window_size, feature_size = observation_space.shape[1], observation_space.shape[2]
+        self.observation_space = observation_space  # 保存引用以便在forward中使用
 
-        self.conv1 = nn.Conv1d(in_channels=feature_size, out_channels=32, kernel_size=3, padding=1)
-        self.relu = nn.ReLU()
-        self.lstm = nn.LSTM(input_size=32, hidden_size=64, num_layers=2, batch_first=True)
-        self.fc = nn.Linear(64, features_dim)
+        # 处理不同维度的observation_space
+        if len(observation_space.shape) == 1:
+            # 1维observation_space: (feature_dim,) - 直接使用全连接层
+            feature_size = observation_space.shape[0]
+            _window_size = 1  # 设置默认窗口大小
+            # 对于1维输入，只需要全连接层
+            self.fc = nn.Linear(feature_size, features_dim)
+        elif len(observation_space.shape) == 2:
+            # 2维observation_space: (window_size, feature_dim)
+            _window_size, feature_size = observation_space.shape[0], observation_space.shape[1]
+            # 设置Conv1d和LSTM层
+            self.conv1 = nn.Conv1d(in_channels=feature_size, out_channels=32, kernel_size=3, padding=1)
+            self.relu = nn.ReLU()
+            self.lstm = nn.LSTM(input_size=32, hidden_size=64, num_layers=2, batch_first=True)
+            self.fc = nn.Linear(64, features_dim)
+        else:
+            # 3维observation_space: (batch_size, window_size, feature_dim)
+            _window_size, feature_size = observation_space.shape[1], observation_space.shape[2]
+            # 设置Conv1d和LSTM层
+            self.conv1 = nn.Conv1d(in_channels=feature_size, out_channels=32, kernel_size=3, padding=1)
+            self.relu = nn.ReLU()
+            self.lstm = nn.LSTM(input_size=32, hidden_size=64, num_layers=2, batch_first=True)
+            self.fc = nn.Linear(64, features_dim)
 
     def forward(self, observations: torch.Tensor) -> torch.Tensor:
         """
@@ -67,11 +84,23 @@ class ConvLSTMFeatureExtractor(BaseFeaturesExtractor):
 
         Args:
             observations (torch.Tensor): The input observations from the environment.
-                                         Shape: (batch_size, window_size, feature_dim)
+                                         Shape: (batch_size, window_size, feature_dim) or (window_size, feature_dim)
 
         Returns:
             torch.Tensor: The extracted features. Shape: (batch_size, features_dim)
         """
+        # 处理不同维度的输入
+        if len(self.observation_space.shape) == 1:
+            # 1维observation_space: 直接使用全连接层
+            if observations.dim() == 1:
+                observations = observations.unsqueeze(0)  # 添加batch维度
+            return self.fc(observations)
+
+        # 对于2维或3维observation_space，使用Conv1d + LSTM
+        # 确保输入是3维的 (batch_size, window_size, feature_dim)
+        if observations.dim() == 2:
+            observations = observations.unsqueeze(0)  # 添加batch维度
+
         # Permute to (batch_size, feature_dim, window_size) for Conv1d
         x = observations.permute(0, 2, 1)
         x = self.relu(self.conv1(x))
@@ -241,55 +270,11 @@ class TrendTrader(BaseEnvTrader):
         os.makedirs(save_dir, exist_ok=True)
         return os.path.join(save_dir, f"{self.trader_id}_{self.version}.zip")
 
-    def save_model(self):
-        """Saves the trained model and its metadata to disk."""
-        if not self.is_trained or not self.model:
-            logger.warning("Model is not trained. Nothing to save.")
-            return
+    # 注意：save_model 方法已迁移到 BaseEnvTrader
+    # 使用统一的持久化接口：self.save_model(model_id, metadata)
 
-        model_path = self._get_model_path()
-        self.model.save(model_path)
-
-        metadata = {
-            "trader_id": self.trader_id,
-            "version": self.version,
-            "model_type": self.model.__class__.__name__,
-            "train_end_time": datetime.now().isoformat(),
-            "git_commit_hash": get_git_commit_hash(),
-            "config": self.config,
-        }
-        with open(f"{model_path}.meta", "w", encoding="utf-8") as f:
-            json.dump(metadata, f, indent=4)
-
-        logger.info(f"Model and metadata saved to {model_path}")
-
-    def load_model(self):
-        """Loads a pre-trained model and its metadata from disk."""
-        model_path = self._get_model_path()
-        if not os.path.exists(model_path):
-            raise FileNotFoundError(f"Model file not found at {model_path}")
-
-        meta_path = f"{model_path}.meta"
-        if not os.path.exists(meta_path):
-            raise FileNotFoundError(f"Metadata file not found at {meta_path}")
-
-        with open(meta_path, "r", encoding="utf-8") as f:
-            metadata = json.load(f)
-
-        if metadata["version"] != self.version:
-            logger.warning(
-                f"Loading model with version {metadata['version']} which differs "
-                f"from trader version {self.version}."
-            )
-
-        model_type = metadata.get("model_type", "PPO")
-        model_class = self.SUPPORTED_MODELS.get(model_type)
-        if not model_class:
-            raise ValueError(f"Unsupported model type in metadata: {model_type}")
-
-        self.model = model_class.load(model_path)
-        self.is_trained = True
-        logger.info(f"Model loaded from {model_path}")
+    # 注意：load_model 方法已迁移到 BaseEnvTrader
+    # 使用统一的持久化接口：self.load_model(model_id, model_cls)
 
     def evaluate_model(self, test_env: TradingEnv, n_eval_episodes: int = 10) -> Tuple[float, float]:
         """

@@ -11,7 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from trad_data.stock_pool_manager import StockPoolManager
-from ui.base_page import BasePage
+from ui.base import BasePage
 from utils.error_handler import error_handler
 
 
@@ -23,8 +23,23 @@ class StockPoolStatsPage(BasePage):
 
     def __init__(self) -> None:
         """初始化股票池统计页面"""
-        super().__init__(page_id="stock_pool_stats", title="📈 股票池统计")
+        super().__init__(title="📈 股票池统计")
+        self.page_id = "stock_pool_stats"
         self.stock_pool_manager = self._get_stock_pool_manager()
+
+    def _get_stock_pool_manager(self) -> StockPoolManager:
+        """获取股票池管理器
+
+        Returns:
+            股票池管理器实例
+        """
+        # 尝试从服务注册表获取
+        manager = self._get_service("stock_pool_manager")
+        if manager is None:
+            # 如果没有注册，创建新实例并注册
+            manager = StockPoolManager()
+            self._register_service("stock_pool_manager", manager)
+        return manager
 
     @error_handler
     def render(self) -> None:
@@ -133,10 +148,10 @@ class StockPoolStatsPage(BasePage):
 
         # 如果服务容器中没有，尝试创建新实例
         try:
-            from config.config_manager import ConfigManager
+            from config import get_config
 
-            config_manager = ConfigManager()
-            return StockPoolManager(config_manager)
+            config = get_config()
+            return StockPoolManager(config)
         except Exception as e:
             st.error(f"创建股票池管理器失败: {e}")
             return None
