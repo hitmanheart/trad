@@ -118,13 +118,13 @@ class TrainingEvaluatorSelector:
         test_stocks = np.random.choice(stock_pool, size=min(len(stock_pool), 20), replace=False).tolist()
 
         test_data = {}
-        for ts_code in test_stocks:
+        for symbol in test_stocks:
             try:
-                data = self.data_loader.load_stock_data(ts_code, test_start_date, test_end_date)
+                data = self.data_loader.load_stock_data(symbol, test_start_date, test_end_date)
                 if not data.empty:
-                    test_data[ts_code] = data
+                    test_data[symbol] = data
             except Exception as e:
-                logger.error(f"加载股票 {ts_code} 数据失败: {e}")
+                logger.error(f"加载股票 {symbol} 数据失败: {e}")
 
         if not test_data:
             logger.error("无法加载测试数据，评估失败")

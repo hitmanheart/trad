@@ -31,7 +31,7 @@ class TestStockPoolManager(unittest.TestCase):
         # 模拟数据加载器的返回
         self.mock_data_loader.get_stock_basic.return_value = pd.DataFrame(
             {
-                "ts_code": ["000001.SZ", "600000.SH", "300001.SZ", "000002.SZ"],
+                "symbol": ["000001.SZ", "600000.SH", "300001.SZ", "000002.SZ"],
                 "name": ["平安银行", "浦发银行", "特锐德", "万科A"],
                 "is_st": [0, 0, 0, 1],  # 模拟ST股
                 "delist_date": [None, None, None, "2025-01-01"],  # 模拟退市风险
@@ -39,20 +39,20 @@ class TestStockPoolManager(unittest.TestCase):
         )
         self.mock_data_loader.get_market_cap.return_value = pd.DataFrame(
             {
-                "ts_code": ["000001.SZ", "600000.SH", "300001.SZ"],
+                "symbol": ["000001.SZ", "600000.SH", "300001.SZ"],
                 "circ_mv": [2000000, 3000000, 80000],  # 市值，单位万元
             }
         )
         self.mock_data_loader.get_latest_prices.return_value = pd.DataFrame(
             {
-                "ts_code": ["000001.SZ", "600000.SH", "300001.SZ"],
+                "symbol": ["000001.SZ", "600000.SH", "300001.SZ"],
                 "close": [15.0, 10.0, 0.5],  # 模拟低价股
             }
         )
         self.mock_data_loader.get_daily_data.return_value = pd.DataFrame({"amount": [6000, 7000, 8000]})
 
-        def mock_get_financial_reports(ts_code, years):
-            if ts_code == "600000.SH":
+        def mock_get_financial_reports(symbol, years):
+            if symbol == "600000.SH":
                 return [{"net_profit": -100}, {"net_profit": -200}]
             return [{"net_profit": 100}, {"net_profit": 200}]
 
@@ -78,7 +78,7 @@ class TestStockPoolManager(unittest.TestCase):
             # - 假设 600000.SH 连续亏损被过滤
             # - 最终应只剩下 000001.SZ
             self.assertEqual(len(stock_pool), 1)
-            self.assertEqual(stock_pool.iloc[0]["ts_code"], "000001.SZ")
+            self.assertEqual(stock_pool.iloc[0]["symbol"], "000001.SZ")
 
             # 验证调用
             self.mock_data_loader.get_stock_basic.assert_called_once()
@@ -88,7 +88,7 @@ class TestStockPoolManager(unittest.TestCase):
         """
         测试：当缓存中存在有效的股票池时，应从缓存加载。
         """
-        cached_pool = pd.DataFrame({"ts_code": ["688001.SH"], "name": ["缓存股票"]})
+        cached_pool = pd.DataFrame({"symbol": ["688001.SH"], "name": ["缓存股票"]})
         self.mock_cache.load_data.return_value = cached_pool
 
         with patch("trad_data.data_cache.DataCache.get_instance") as mock_get_cache:

@@ -169,3 +169,25 @@ class DataCache:
             except Exception as e:
                 logger.warning(f"Mongo cache clear failed: {e}")
         self._kv_dict.clear()
+
+    def save_data(self, key: str, data: Any, ttl: Optional[int] = None) -> None:
+        """保存数据到缓存（兼容方法）
+
+        Args:
+            key: 缓存键
+            data: 要保存的数据
+            ttl: 过期时间（秒），可选
+        """
+        self.set(key, data, ttl)
+
+    def load_data(self, key: str, default: Any = None) -> Any:
+        """从缓存加载数据（兼容方法）
+
+        Args:
+            key: 缓存键
+            default: 默认值
+
+        Returns:
+            缓存的数据或默认值
+        """
+        return self.get(key, default)

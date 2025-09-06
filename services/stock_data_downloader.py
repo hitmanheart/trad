@@ -75,11 +75,12 @@ class StockDataDownloader:
         """
         return self.data_status_checker.check()
 
-    def analyze_data_gaps(self, symbols: List[str] = None) -> Dict:
+    def analyze_data_gaps(self, symbols: List[str] = None, use_full_market: bool = False) -> Dict:
         """分析数据缺口，返回需要下载的股票和日期范围
 
         Args:
-            symbols: 股票代码列表，如果为None则使用默认股票池
+            symbols: 股票代码列表，如果为None则根据use_full_market参数决定使用范围
+            use_full_market: 是否使用全量市场数据，True时获取所有A股，False时使用过滤后的股票池
 
         Returns:
             Dict: {
@@ -93,8 +94,14 @@ class StockDataDownloader:
         try:
             # 获取股票池
             if symbols is None:
-                all_stocks = self.spm.get_stock_pool()
-                symbols = all_stocks["code"].tolist() if not all_stocks.empty else []
+                if use_full_market:
+                    # 使用全量市场数据
+                    all_stocks = self.spm.get_all_stocks_full()
+                    symbols = all_stocks["symbol"].tolist() if not all_stocks.empty else []
+                else:
+                    # 使用过滤后的股票池
+                    all_stocks = self.spm.get_stock_pool()
+                    symbols = all_stocks["symbol"].tolist() if not all_stocks.empty else []
 
             if not symbols:
                 return {"gaps": [], "total_symbols": 0, "total_gaps": 0, "estimated_time": 0, "estimated_volume": 0}
@@ -334,15 +341,31 @@ class StockDataDownloader:
             audit_logger.log(stage="stock_data_download", event="download_failed", data={"error": str(e)})
             return False
 
+    def trigger_full_market_download(self, dry_run: bool = False) -> Union[bool, Dict]:
+        """触发全量市场数据下载
+
+        下载所有A股数据，不进行垃圾股过滤
+
+        Args:
+            dry_run: 是否为dry-run模式，只分析不执行
+
+        Returns:
+            dry_run模式返回分析结果字典，否则返回是否成功的布尔值
+        """
+        return self.trigger_unified_download(symbols=None, dry_run=dry_run, use_full_market=True)
+
     @error_handler
-    def trigger_unified_download(self, symbols: List[str] = None, dry_run: bool = False) -> Union[bool, Dict]:
+    def trigger_unified_download(
+        self, symbols: List[str] = None, dry_run: bool = False, use_full_market: bool = False
+    ) -> Union[bool, Dict]:
         """统一触发数据下载（新版本，基于缺口分析）
 
         根据数据缺口智能决策需要下载的股票和日期范围
 
         Args:
-            symbols: 指定股票代码列表，如果为None则使用默认股票池
+            symbols: 指定股票代码列表，如果为None则根据use_full_market参数决定范围
             dry_run: 是否为dry-run模式，只分析不执行
+            use_full_market: 是否使用全量市场数据，True时下载所有A股，False时使用过滤后的股票池
 
         Returns:
             dry_run模式返回分析结果字典，否则返回是否成功的布尔值
@@ -352,13 +375,15 @@ class StockDataDownloader:
 
         try:
             # 分析数据缺口
-            gap_analysis = self.analyze_data_gaps(symbols)
+            gap_analysis = self.analyze_data_gaps(symbols, use_full_market=use_full_market)
 
             if gap_analysis["total_gaps"] == 0:
-                print("✅ 数据完整，无需更新")
+                market_type = "全量市场" if use_full_market else "股票池"
+                print(f"✅ {market_type}数据完整，无需更新")
                 return True
 
-            print(f"📊 发现 {gap_analysis['total_gaps']} 个数据缺口")
+            market_type = "全量市场" if use_full_market else "股票池"
+            print(f"📊 {market_type}发现 {gap_analysis['total_gaps']} 个数据缺口")
             print(f"⏱️ 预计下载时间: {gap_analysis['estimated_time']:.1f} 分钟")
             print(f"💾 预计数据量: {gap_analysis['estimated_volume']} MB")
 

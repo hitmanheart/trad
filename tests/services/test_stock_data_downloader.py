@@ -119,7 +119,7 @@ class TestStockDataDownloader:
         # 模拟股票池管理器返回DataFrame格式
         import pandas as pd
 
-        mock_df = pd.DataFrame({"code": ["000001", "000002", "600000"]})
+        mock_df = pd.DataFrame({"symbol": ["000001", "000002", "600000"]})
         downloader.spm.get_stock_pool.return_value = mock_df
 
         # 添加估算方法的mock
@@ -162,7 +162,7 @@ class TestStockDataDownloader:
 
             # 验证无缺口时返回True
             assert result is True
-            mock_analyze.assert_called_once_with(None)
+            mock_analyze.assert_called_once_with(None, use_full_market=False)
 
     def test_trigger_unified_download_with_gaps(self, downloader, mock_data_gap_planner):
         """测试统一下载 - 有缺口情况"""
@@ -177,7 +177,7 @@ class TestStockDataDownloader:
             result = downloader.trigger_unified_download()
 
             # 验证调用链
-            mock_analyze.assert_called_once_with(None)
+            mock_analyze.assert_called_once_with(None, use_full_market=False)
             mock_trigger.assert_called_once_with(gaps)
             assert result is True
 
@@ -191,6 +191,41 @@ class TestStockDataDownloader:
             # 验证dry run调用
             mock_dry_run.assert_called_once()
             assert result == {"analysis": "result"}
+
+    def test_trigger_full_market_download(self, downloader):
+        """测试全量市场下载"""
+        with patch.object(downloader, "trigger_unified_download") as mock_unified:
+            mock_unified.return_value = True
+
+            result = downloader.trigger_full_market_download()
+
+            # 验证调用参数
+            mock_unified.assert_called_once_with(symbols=None, dry_run=False, use_full_market=True)
+            assert result is True
+
+    def test_analyze_data_gaps_full_market(self, downloader, mock_data_gap_planner):
+        """测试全量市场缺口分析"""
+        # 设置模拟对象
+        downloader.data_gap_planner = mock_data_gap_planner
+
+        # 模拟全量股票数据
+        import pandas as pd
+
+        mock_df = pd.DataFrame({"symbol": ["000001", "000002", "600000", "300001"]})
+        downloader.spm.get_all_stocks_full.return_value = mock_df
+
+        # 添加估算方法的mock
+        downloader._estimate_download_time_from_gaps = Mock(return_value=10.0)
+        downloader._estimate_data_volume_from_gaps = Mock(return_value=50)
+
+        result = downloader.analyze_data_gaps(use_full_market=True)
+
+        # 验证使用全量市场数据
+        downloader.spm.get_all_stocks_full.assert_called_once()
+        mock_data_gap_planner.analyze_gaps.assert_called_once()
+
+        # 验证结果
+        assert result["total_gaps"] == 2
 
     def test_download_specific_stocks_with_dates(self, downloader):
         """测试下载指定股票 - 指定日期范围"""
@@ -234,7 +269,7 @@ class TestStockDataDownloader:
     def test_get_task_status(self, downloader):
         """测试获取任务状态"""
         # 模拟系统状态返回
-        downloader.system_status.get_status.return_value = {
+        downloader.system_status.get_data_loading_status.return_value = {
             "status": "running",
             "progress": 50,
             "total_stocks": 10,
@@ -254,7 +289,7 @@ class TestStockDataDownloader:
 
     def test_get_task_status_no_task(self, downloader):
         """测试获取任务状态 - 无任务运行"""
-        downloader.system_status.get_status.return_value = None
+        downloader.system_status.get_data_loading_status.return_value = None
 
         result = downloader.get_task_status()
 

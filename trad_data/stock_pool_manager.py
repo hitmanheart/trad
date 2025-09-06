@@ -125,10 +125,10 @@ class StockPoolManager:
         if loss_threshold > 0 and self.data_loader:
             logger.info(f"排除连续{loss_threshold}年亏损的股票")
             losing_stocks = []
-            for ts_code in filtered_stocks["ts_code"]:
+            for symbol in filtered_stocks["symbol"]:
                 try:
                     # 获取最近几年的财务数据
-                    financial_data = self.data_loader.get_financial_reports(ts_code, years=loss_threshold)
+                    financial_data = self.data_loader.get_financial_reports(symbol, years=loss_threshold)
                     if len(financial_data) >= loss_threshold:
                         consecutive_losses = 0
                         for report in financial_data:
@@ -137,10 +137,10 @@ class StockPoolManager:
                             else:
                                 break
                         if consecutive_losses >= loss_threshold:
-                            losing_stocks.append(ts_code)
+                            losing_stocks.append(symbol)
                 except Exception as e:
-                    logger.error(f"检查股票{ts_code}连续亏损情况失败: {e}")
-            filtered_stocks = filtered_stocks[~filtered_stocks["ts_code"].isin(losing_stocks)]
+                    logger.error(f"检查股票{symbol}连续亏损情况失败: {e}")
+            filtered_stocks = filtered_stocks[~filtered_stocks["symbol"].isin(losing_stocks)]
             logger.info(f"排除连续亏损股票后: {len(filtered_stocks)}")
 
         # 3. 排除市值过小的股票
@@ -148,13 +148,11 @@ class StockPoolManager:
         if float_cap_threshold > 0 and self.data_loader:
             logger.info(f"排除流通市值低于{float_cap_threshold}亿的股票")
             try:
-                market_cap_data = self.data_loader.get_market_cap(list(filtered_stocks["ts_code"]))
+                market_cap_data = self.data_loader.get_market_cap(list(filtered_stocks["symbol"]))
                 if not market_cap_data.empty:
                     market_cap_data["circ_mv"] = market_cap_data["circ_mv"] / 10000  # 转换市值为亿元
-                    valid_stocks = market_cap_data[market_cap_data["circ_mv"] >= float_cap_threshold][
-                        "ts_code"
-                    ].tolist()
-                    filtered_stocks = filtered_stocks[filtered_stocks["ts_code"].isin(valid_stocks)]
+                    valid_stocks = market_cap_data[market_cap_data["circ_mv"] >= float_cap_threshold]["symbol"].tolist()
+                    filtered_stocks = filtered_stocks[filtered_stocks["symbol"].isin(valid_stocks)]
                     logger.info(f"排除小市值股票后: {len(filtered_stocks)}")
             except Exception as e:
                 logger.error(f"获取市值数据失败: {e}")
@@ -166,14 +164,14 @@ class StockPoolManager:
             low_volume_stocks = []
             end_date = datetime.now().strftime("%Y%m%d")
             start_date = (datetime.now() - timedelta(days=60)).strftime("%Y%m%d")
-            for ts_code in filtered_stocks["ts_code"]:
+            for symbol in filtered_stocks["symbol"]:
                 try:
-                    daily_data = self.data_loader.get_daily_data(ts_code, start_date, end_date)
+                    daily_data = self.data_loader.get_daily_data(symbol, start_date, end_date)
                     if not daily_data.empty and daily_data["amount"].mean() < avg_volume_threshold:
-                        low_volume_stocks.append(ts_code)
+                        low_volume_stocks.append(symbol)
                 except Exception as e:
-                    logger.error(f"计算股票{ts_code}日均成交额失败: {e}")
-            filtered_stocks = filtered_stocks[~filtered_stocks["ts_code"].isin(low_volume_stocks)]
+                    logger.error(f"计算股票{symbol}日均成交额失败: {e}")
+            filtered_stocks = filtered_stocks[~filtered_stocks["symbol"].isin(low_volume_stocks)]
             logger.info(f"排除低成交额股票后: {len(filtered_stocks)}")
 
         # 5. 排除股价过低的股票
@@ -182,10 +180,10 @@ class StockPoolManager:
             logger.info(f"排除股价低于{price_threshold}元的股票")
             low_price_stocks = []
             try:
-                latest_prices = self.data_loader.get_latest_prices(list(filtered_stocks["ts_code"]))
+                latest_prices = self.data_loader.get_latest_prices(list(filtered_stocks["symbol"]))
                 if not latest_prices.empty:
-                    low_price_stocks = latest_prices[latest_prices["close"] < price_threshold]["ts_code"].tolist()
-                    filtered_stocks = filtered_stocks[~filtered_stocks["ts_code"].isin(low_price_stocks)]
+                    low_price_stocks = latest_prices[latest_prices["close"] < price_threshold]["symbol"].tolist()
+                    filtered_stocks = filtered_stocks[~filtered_stocks["symbol"].isin(low_price_stocks)]
                     logger.info(f"排除低价股后: {len(filtered_stocks)}")
             except Exception as e:
                 logger.error(f"获取最新股价失败: {e}")
@@ -200,9 +198,39 @@ class StockPoolManager:
         logger.info(f"筛选完成，最终股票池数量: {len(filtered_stocks)}")
         return filtered_stocks
 
+    def get_all_stocks_full(self) -> pd.DataFrame:
+        """
+        获取全量A股股票数据（不进行垃圾股过滤）
+        用于新的下载逻辑，支持全量数据下载
+        :return: 全量股票DataFrame
+        """
+        logger.info("获取全量A股股票数据")
+        all_stocks = self.get_all_stocks()
+        if all_stocks.empty:
+            logger.error("无法获取股票基本信息")
+            return pd.DataFrame()
+
+        logger.info(f"获取到{len(all_stocks)}只A股股票")
+        return all_stocks
+
+    def apply_junk_filter(self, stocks: pd.DataFrame) -> pd.DataFrame:
+        """
+        对股票列表应用垃圾股过滤
+        这是一个独立的过滤方法，可以在任何阶段调用
+        :param stocks: 待过滤的股票DataFrame
+        :return: 过滤后的股票DataFrame
+        """
+        if stocks.empty:
+            return stocks
+
+        logger.info(f"开始对{len(stocks)}只股票应用垃圾股过滤")
+        filtered_stocks = self.filter_junk_stocks(stocks)
+        logger.info(f"垃圾股过滤完成，剩余{len(filtered_stocks)}只股票")
+        return filtered_stocks
+
     def build_stock_pool(self) -> pd.DataFrame:
         """
-        构建股票池
+        构建股票池（保持向后兼容）
         :return: 股票池DataFrame
         """
         logger.info("开始构建股票池")
@@ -260,16 +288,26 @@ class StockPoolManager:
             # 检查是否需要更新
             return self.update_stock_pool()
 
-    def load_stock_pool_data(self, start_date: str, end_date: str) -> Dict[str, pd.DataFrame]:
+    def load_all_stocks_data(
+        self, start_date: str, end_date: str, apply_filter: bool = False
+    ) -> Dict[str, pd.DataFrame]:
         """
-        加载股票池中的所有股票数据
+        加载全量或过滤后的股票数据
         :param start_date: 开始日期
         :param end_date: 结束日期
+        :param apply_filter: 是否应用垃圾股过滤
         :return: 股票数据字典 {股票代码: 数据DataFrame}
         """
-        stock_pool = self.get_stock_pool()
-        if stock_pool.empty:
-            logger.warning("股票池为空，无法加载数据")
+        # 获取股票列表
+        if apply_filter:
+            stocks = self.get_stock_pool()  # 使用过滤后的股票池
+            logger.info(f"加载过滤后的股票池数据，共{len(stocks)}只股票")
+        else:
+            stocks = self.get_all_stocks_full()  # 使用全量股票
+            logger.info(f"加载全量股票数据，共{len(stocks)}只股票")
+
+        if stocks.empty:
+            logger.warning("股票列表为空，无法加载数据")
             return {}
 
         if not self.data_loader:
@@ -277,15 +315,24 @@ class StockPoolManager:
             return {}
 
         stock_data = {}
-        for _, row in stock_pool.iterrows():
-            ts_code = row["ts_code"]
+        for _, row in stocks.iterrows():
+            symbol = row["symbol"]
             try:
-                logger.info(f"加载股票数据: {ts_code} ({row.get('name', '')})")
-                df = self.data_loader.get_daily_data(ts_code, start_date, end_date)
+                logger.info(f"加载股票数据: {symbol} ({row.get('name', '')})")
+                df = self.data_loader.get_daily_data(symbol, start_date, end_date)
                 if not df.empty:
-                    stock_data[ts_code] = df
+                    stock_data[symbol] = df
             except Exception as e:
-                logger.error(f"加载股票{ts_code}数据失败: {e}")
+                logger.error(f"加载股票{symbol}数据失败: {e}")
 
-        logger.info(f"成功加载{len(stock_data)}/{len(stock_pool)}只股票的数据")
+        logger.info(f"成功加载{len(stock_data)}/{len(stocks)}只股票的数据")
         return stock_data
+
+    def load_stock_pool_data(self, start_date: str, end_date: str) -> Dict[str, pd.DataFrame]:
+        """
+        加载股票池中的所有股票数据（保持向后兼容）
+        :param start_date: 开始日期
+        :param end_date: 结束日期
+        :return: 股票数据字典 {股票代码: 数据DataFrame}
+        """
+        return self.load_all_stocks_data(start_date, end_date, apply_filter=True)

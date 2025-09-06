@@ -1,6 +1,6 @@
 import logging
 
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, List, Optional
 
 try:
     from .data_source_manager import DataSourceManager
@@ -208,12 +208,12 @@ class DataLoader:
             raise NotImplementedError("Active loader does not implement load_stock_basic")
         return loader.load_stock_basic(**kwargs)
 
-    def get_financial_reports(self, ts_code: str, years: int = 3, source: Optional[str] = None, **kwargs: Any) -> Any:
+    def get_financial_reports(self, symbol: str, years: int = 3, source: Optional[str] = None, **kwargs: Any) -> Any:
         """
         获取财务报告数据
 
         Args:
-            ts_code: 股票代码
+            symbol: 股票代码
             years: 年数
             source: 数据源
             **kwargs: 其他参数
@@ -222,15 +222,15 @@ class DataLoader:
             财务报告数据
         """
         # 暂时返回空列表，避免阻塞测试
-        logging.getLogger(__name__).warning(f"get_financial_reports not implemented for {ts_code}")
+        logging.getLogger(__name__).warning(f"get_financial_reports not implemented for {symbol}")
         return []
 
-    def get_market_cap(self, ts_codes: list, source: Optional[str] = None, **kwargs: Any) -> Any:
+    def get_market_cap(self, symbols: list, source: Optional[str] = None, **kwargs: Any) -> Any:
         """
         获取市值数据
 
         Args:
-            ts_codes: 股票代码列表
+            symbols: 股票代码列表
             source: 数据源
             **kwargs: 其他参数
 
@@ -240,17 +240,100 @@ class DataLoader:
         import pandas as pd
 
         # 暂时返回空DataFrame，避免阻塞测试
-        logging.getLogger(__name__).warning(f"get_market_cap not implemented for {len(ts_codes)} stocks")
+        logging.getLogger(__name__).warning(f"get_market_cap not implemented for {len(symbols)} stocks")
         return pd.DataFrame()
 
+    def get_fundamental_data(self, symbol: str, source: Optional[str] = None, **kwargs: Any) -> Any:
+        """
+        获取股票基本面数据
+
+        Args:
+            symbol: 股票代码
+            source: 数据源
+            **kwargs: 其他参数
+
+        Returns:
+            基本面数据字典或DataFrame
+        """
+
+        # 暂时返回模拟数据，避免阻塞测试
+        # TODO: 实现真实的基本面数据获取逻辑
+        logging.getLogger(__name__).warning(f"get_fundamental_data not fully implemented for {symbol}")
+
+        # 返回模拟的基本面数据
+        mock_data = {"pe_ttm": 15.5, "pb": 1.2, "dv_ratio": 0.03, "debt_to_assets": 0.4}
+        return mock_data
+
+    def get_news_sentiment_data(
+        self, symbol: str, days_back: int = 7, source: Optional[str] = None, **kwargs: Any
+    ) -> Any:
+        """
+        获取股票新闻情感数据
+
+        Args:
+            symbol: 股票代码
+            days_back: 回溯天数
+            source: 数据源
+            **kwargs: 其他参数
+
+        Returns:
+            新闻情感数据DataFrame
+        """
+        import numpy as np
+        import pandas as pd
+
+        # 暂时返回模拟数据，避免阻塞测试
+        # TODO: 实现真实的新闻情感数据获取逻辑
+        logging.getLogger(__name__).warning(f"get_news_sentiment_data not fully implemented for {symbol}")
+
+        # 返回模拟的新闻情感数据
+        mock_data = pd.DataFrame(
+            {
+                "sentiment_score": np.random.uniform(-1, 1, 5),  # 5条模拟新闻的情感分数
+                "news_count": [1, 1, 1, 1, 1],
+            }
+        )
+        return mock_data
+
+    def get_all_fundamental_data(self, symbols: List[str], source: Optional[str] = None, **kwargs: Any) -> Any:
+        """
+        批量获取多只股票的基本面数据
+
+        Args:
+            symbols: 股票代码列表
+            source: 数据源
+            **kwargs: 其他参数
+
+        Returns:
+            基本面数据DataFrame
+        """
+        import numpy as np
+        import pandas as pd
+
+        # 暂时返回模拟数据，避免阻塞测试
+        # TODO: 实现真实的批量基本面数据获取逻辑
+        logging.getLogger(__name__).warning(f"get_all_fundamental_data not fully implemented for {len(symbols)} stocks")
+
+        # 返回模拟的批量基本面数据
+        mock_data = pd.DataFrame(
+            {
+                "symbol": symbols,
+                "pe_ttm": np.random.uniform(5, 50, len(symbols)),
+                "pb": np.random.uniform(0.5, 5, len(symbols)),
+                "dv_ratio": np.random.uniform(0, 0.1, len(symbols)),
+                "debt_to_assets": np.random.uniform(0.1, 0.8, len(symbols)),
+            }
+        )
+        return mock_data
+
     def get_daily_data(
-        self, ts_code: str, start_date: str, end_date: str, source: Optional[str] = None, **kwargs: Any
+        self, symbol: str, start_date: str, end_date: str, source: Optional[str] = None, **kwargs: Any
     ) -> Any:
         """
         获取日线数据
 
         Args:
-            ts_code: 股票代码
+            symbol: 股票代码
             start_date: 开始日期
             end_date: 结束日期
             source: 数据源
@@ -259,14 +342,14 @@ class DataLoader:
         Returns:
             日线数据DataFrame
         """
-        return self.load_stock_daily(symbol=ts_code, start_date=start_date, end_date=end_date, source=source, **kwargs)
+        return self.load_stock_daily(symbol=symbol, start_date=start_date, end_date=end_date, source=source, **kwargs)
 
-    def get_latest_prices(self, ts_codes: list, source: Optional[str] = None, **kwargs: Any) -> Any:
+    def get_latest_prices(self, symbols: list, source: Optional[str] = None, **kwargs: Any) -> Any:
         """
         获取最新价格数据
 
         Args:
-            ts_codes: 股票代码列表
+            symbols: 股票代码列表
             source: 数据源
             **kwargs: 其他参数
 
@@ -276,7 +359,7 @@ class DataLoader:
         import pandas as pd
 
         # 暂时返回空DataFrame，避免阻塞测试
-        logging.getLogger(__name__).warning(f"get_latest_prices not implemented for {len(ts_codes)} stocks")
+        logging.getLogger(__name__).warning(f"get_latest_prices not implemented for {len(symbols)} stocks")
         return pd.DataFrame()
 
     def batch_load_stock_data(

@@ -71,13 +71,15 @@ class DataCleaner:
                     if col in df.columns:
                         df[f"adj_{col}"] = df[col] * df["adj_factor"]
         elif data_type == "15min":
-            if "ts_code" not in df.columns:
-                df["ts_code"] = "000001.SZ"
+            if "symbol" not in df.columns and "ts_code" in df.columns:
+                df["symbol"] = df["ts_code"]
+            elif "symbol" not in df.columns:
+                df["symbol"] = "000001.SZ"
             if "amount" not in df.columns and {"volume", "close"}.issubset(df.columns):
                 df["amount"] = df["volume"] * df["close"]
             if "close" in df.columns:
-                if "ts_code" in df.columns:
-                    df["pct_chg"] = df.groupby("ts_code")["close"].pct_change().fillna(0) * 100
+                if "symbol" in df.columns:
+                    df["pct_chg"] = df.groupby("symbol")["close"].pct_change().fillna(0) * 100
                 else:
                     df["pct_chg"] = df["close"].pct_change().fillna(0) * 100
         elif data_type == "fina_indicator":

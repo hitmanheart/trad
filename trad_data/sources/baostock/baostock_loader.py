@@ -165,7 +165,7 @@ class BaostockLoader(DataInterface):
             # 标准化列名和格式
             df = df.rename(
                 columns={
-                    "code": "code",
+                    "code": "symbol",  # 统一使用symbol字段
                     "code_name": "name",
                     "ipoDate": "list_date",
                     "outDate": "delist_date",
@@ -180,15 +180,15 @@ class BaostockLoader(DataInterface):
                 df = df[df["status"] == "0"]
             # 过滤交易所
             if exchange and exchange.upper() == "SSE":
-                df = df[df["code"].str.startswith("sh")]
+                df = df[df["symbol"].str.startswith("sh")]
             elif exchange and exchange.upper() == "SZSE":
-                df = df[df["code"].str.startswith("sz")]
-            df["code"] = df["code"].str.replace("sh.", "", regex=False).str.replace("sz.", "", regex=False)
+                df = df[df["symbol"].str.startswith("sz")]
+            df["symbol"] = df["symbol"].str.replace("sh.", "", regex=False).str.replace("sz.", "", regex=False)
             # 添加默认值
             df["industry"] = "未知"
             df["area"] = "未知"
             df["market"] = "主板"
-            df["exchange"] = df["code"].apply(lambda x: "SSE" if x.startswith("6") else "SZSE")
+            df["exchange"] = df["symbol"].apply(lambda x: "SSE" if x.startswith("6") else "SZSE")
             logger.info(f"Successfully fetched {len(df)} stocks basic info from Baostock")
             return df
         except Exception as e:

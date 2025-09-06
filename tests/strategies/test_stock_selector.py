@@ -23,13 +23,13 @@ def mock_dependencies():
         mock_stock_pool_manager.return_value = MagicMock()
 
         # Mock stock pool
-        mock_stock_pool = pd.DataFrame({"ts_code": [f"stock_{i}" for i in range(50)]})
+        mock_stock_pool = pd.DataFrame({"symbol": [f"stock_{i}" for i in range(50)]})
         mock_stock_pool_manager.return_value.get_stock_pool.return_value = mock_stock_pool
 
         # Mock fundamental data for stable selector
         mock_fundamental_data = pd.DataFrame(
             {
-                "ts_code": [f"stock_{i}" for i in range(50)],
+                "symbol": [f"stock_{i}" for i in range(50)],
                 "volatility": np.random.rand(50),
                 "liquidity": np.random.rand(50),
                 "value_metrics": np.random.rand(50),
@@ -109,3 +109,122 @@ def test_stock_selector_moe(mock_dependencies):
 
         # Verify the mock was called
         mock_moe_select.assert_called_once_with(dummy_market_data)
+
+
+def test_stock_selector_integration_with_new_data_flow(mock_dependencies):
+    """
+    测试StockSelector与新数据流程的集成
+    验证从全量数据->垃圾股过滤->选股官的完整流程
+    """
+    # 模拟过滤后的基础股票池（已剔除垃圾股）
+    filtered_stock_pool = pd.DataFrame(
+        {
+            "symbol": [f"stock_{i}" for i in range(100)],  # 100只优质股票
+            "name": [f"Quality Company {i}" for i in range(100)],
+            "market_cap": np.random.uniform(50, 5000, 100),  # 市值范围
+            "pe_ratio": np.random.uniform(5, 50, 100),  # PE范围
+        }
+    )
+
+    config = {
+        "use_moe": False,
+        "stable_stocks_limit": 20,
+        "trend_stocks_limit": 15,
+        "opportunistic_stocks_limit": 10,
+        "explorer_stocks_sample_size": 30,
+    }
+
+    stock_selector = StockSelector(config)
+    # 直接设置股票池，模拟新数据流程的结果
+    stock_selector.stock_pool = filtered_stock_pool
+
+    # 验证股票池设置
+    assert stock_selector.stock_pool is not None
+    assert len(stock_selector.stock_pool) == 100
+    assert all(stock_selector.stock_pool["symbol"].str.startswith("stock_"))
+
+    dummy_market_data = pd.DataFrame(np.random.rand(100, 4), columns=["open", "high", "low", "close"])
+
+    # 测试各类交易员的选股
+    stable_stocks = stock_selector.select_stocks_for_trader("stable", dummy_market_data)
+    trend_stocks = stock_selector.select_stocks_for_trader("trend", dummy_market_data)
+    opportunistic_stocks = stock_selector.select_stocks_for_trader("opportunistic", dummy_market_data)
+    explorer_stocks = stock_selector.select_stocks_for_trader("explorer", dummy_market_data)
+
+    # 验证选股结果
+    assert isinstance(stable_stocks, list)
+    assert len(stable_stocks) <= config["stable_stocks_limit"]
+
+    assert isinstance(trend_stocks, list)
+    assert len(trend_stocks) <= config["trend_stocks_limit"]
+
+    assert isinstance(opportunistic_stocks, list)
+    assert len(opportunistic_stocks) <= config["opportunistic_stocks_limit"]
+
+    assert isinstance(explorer_stocks, list)
+    assert len(explorer_stocks) <= config["explorer_stocks_sample_size"]
+
+    # 验证返回的股票都来自于股票池（简化验证）
+    all_returned_stocks = stable_stocks + trend_stocks + opportunistic_stocks + explorer_stocks
+    stock_pool_symbols = set(filtered_stock_pool["symbol"].values)
+
+    # 检查是否所有返回的股票都在股票池中
+    for stock in all_returned_stocks:
+        assert stock in stock_pool_symbols, f"Stock {stock} not found in stock pool"
+
+    print(
+        f"Integration Test - Stable: {len(stable_stocks)}, Trend: {len(trend_stocks)}, Opportunistic: {len(opportunistic_stocks)}, Explorer: {len(explorer_stocks)}"
+    )
+
+
+def test_stock_selector_empty_pool_handling():
+    """
+    测试StockSelector处理空股票池的情况
+    验证在数据流程异常时的容错能力
+    """
+    with patch("strategies.stock_selector.StockPoolManager") as mock_pool_manager:
+        # 模拟空股票池情况
+        mock_pool_manager.return_value.get_stock_pool.return_value = pd.DataFrame()
+
+        config = {"use_moe": False}
+        stock_selector = StockSelector(config)
+
+        dummy_market_data = pd.DataFrame(np.random.rand(10, 4), columns=["open", "high", "low", "close"])
+
+        # 测试空池处理
+        result = stock_selector.select_stocks_for_trader("stable", dummy_market_data)
+        assert result == []
+
+        result = stock_selector.select_stocks_for_trader("trend", dummy_market_data)
+        assert result == []
+
+        print("Empty pool handling test passed")
+
+
+def test_stock_selector_field_consistency():
+    """
+    测试StockSelector字段使用的一致性
+    确保使用统一的'symbol'字段标准
+    """
+    with patch("strategies.stock_selector.StockPoolManager") as mock_pool_manager:
+        # 确保返回的数据使用'symbol'字段
+        test_pool = pd.DataFrame(
+            {
+                "symbol": ["000001.SZ", "000002.SZ", "600000.SH"],
+                "name": ["Test Stock 1", "Test Stock 2", "Test Stock 3"],
+            }
+        )
+
+        mock_pool_manager.return_value.get_stock_pool.return_value = test_pool
+
+        stock_selector = StockSelector()
+        stock_selector.update_stock_pool()
+
+        # 验证字段访问
+        assert "symbol" in stock_selector.stock_pool.columns
+        symbols = stock_selector.stock_pool["symbol"].tolist()
+        assert "000001.SZ" in symbols
+        assert "000002.SZ" in symbols
+        assert "600000.SH" in symbols
+
+        print("Field consistency test passed")

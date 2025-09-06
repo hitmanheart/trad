@@ -5,6 +5,8 @@ import torch
 
 from config.config_manager import ConfigManager
 from core.logging.log_config import get_logger
+from news.entity_relation_extractor import EntityRelationExtractor
+from news.loaders.reliable_news_loader import ReliableNewsLoader
 from strategies.gating_network import GatingNetwork
 from strategies.market_env_judge import MarketEnvJudge
 from trad_data.data_processor import DataProcessor
@@ -27,7 +29,12 @@ class StockSelector:
         self.config = config or {}
         self.use_moe = self.config.get("use_moe", True)  # 默认启用MoE
         self.config_manager = ConfigManager()
-        self.market_judge = MarketEnvJudge()
+
+        # 初始化新闻和实体提取器（MarketEnvJudge需要）
+        self.news_loader = ReliableNewsLoader()
+        self.entity_extractor = EntityRelationExtractor()
+
+        self.market_judge = MarketEnvJudge(news_loader=self.news_loader, entity_extractor=self.entity_extractor)
         self.data_loader = DataLoader.get_instance()
         self.data_processor = DataProcessor()
         self.stock_pool_manager = StockPoolManager(self.config_manager)
@@ -137,7 +144,7 @@ class StockSelector:
             return {}
 
         market_env_probs = self.market_judge.get_market_regime_probs(market_data)
-        all_stocks = self.stock_pool["ts_code"].tolist()
+        all_stocks = self.stock_pool["symbol"].tolist()
         final_selection: Dict[str, List[str]] = {name: [] for name in self.expert_map.values()}
 
         for stock_code in all_stocks:
@@ -225,11 +232,11 @@ class StockSelector:
         """
         if self.stock_pool is None:
             return []
-        fundamental_data = self.data_loader.get_all_fundamental_data(self.stock_pool["ts_code"].tolist())
+        fundamental_data = self.data_loader.get_all_fundamental_data(self.stock_pool["symbol"].tolist())
         if fundamental_data.empty:
             logger.warning("Cannot get fundamental data, using default selection.")
             limit = self.config.get("stable_stocks_limit", 20)
-            return self.stock_pool["ts_code"].head(limit).tolist()
+            return self.stock_pool["symbol"].head(limit).tolist()
 
         fundamental_data["score"] = 0
         for feature, weight in self.feature_importance["stable"].items():
@@ -241,7 +248,7 @@ class StockSelector:
                 fundamental_data["score"] += norm_col * weight
 
         limit = self.config.get("stable_stocks_limit", 20)
-        selected_stocks = fundamental_data.sort_values(by="score", ascending=False).head(limit)["ts_code"].tolist()
+        selected_stocks = fundamental_data.sort_values(by="score", ascending=False).head(limit)["symbol"].tolist()
         return selected_stocks
 
     def _select_trend_stocks(self, market_env: Dict) -> List[str]:
@@ -256,7 +263,7 @@ class StockSelector:
             "Trend stock selection based on technical data for all stocks is complex. Using default selection."
         )
         limit = self.config.get("trend_stocks_limit", 20)
-        return self.stock_pool["ts_code"].head(limit).tolist()
+        return self.stock_pool["symbol"].head(limit).tolist()
 
     def _select_opportunistic_stocks(self, market_env: Dict) -> List[str]:
         """
@@ -269,7 +276,7 @@ class StockSelector:
             "Opportunistic stock selection based on event data is not fully implemented. Using default selection."
         )
         limit = self.config.get("opportunistic_stocks_limit", 10)
-        return self.stock_pool["ts_code"].sample(n=limit).tolist()
+        return self.stock_pool["symbol"].sample(n=limit).tolist()
 
     def _select_explorer_stocks(self, market_env: Dict) -> List[str]:
         """
@@ -279,4 +286,4 @@ class StockSelector:
             return []
         logger.info("Explorer selection is based on random sampling to ensure diversity.")
         limit = self.config.get("explorer_stocks_sample_size", 50)
-        return self.stock_pool["ts_code"].sample(n=limit).tolist()
+        return self.stock_pool["symbol"].sample(n=limit).tolist()
