@@ -222,12 +222,12 @@ class TestDataTypeConfigurationLoading:
 
         # 验证配置完整性
         validation_result = manager.validate_configuration()
-        assert validation_result["valid"] == True, "配置应该有效"
+        assert validation_result["valid"], "配置应该有效"
         assert len(validation_result["errors"]) == 0, "不应该有验证错误"
 
         # 验证特定类型配置
         type_validation = manager.validate_type_configuration("stock_daily")
-        assert type_validation["valid"] == True, "stock_daily配置应该有效"
+        assert type_validation["valid"], "stock_daily配置应该有效"
 
         # 验证不存在的类型
         with pytest.raises(DataTypeException):
@@ -707,7 +707,7 @@ class TestPerformanceOptimization:
 
         for _ in range(1000):
             for i in range(10):
-                mapping = self.manager.get_source_mapping(f"test_type_{i}", "source1")
+                self.manager.get_source_mapping(f"test_type_{i}", "source1")
 
         cached_duration = time.time() - start_time
 
@@ -719,7 +719,7 @@ class TestPerformanceOptimization:
 
         for _ in range(100):  # 减少次数，因为无缓存会更慢
             for i in range(10):
-                mapping = self.manager.get_source_mapping(f"test_type_{i}", "source1")
+                self.manager.get_source_mapping(f"test_type_{i}", "source1")
 
         uncached_duration = time.time() - start_time
 

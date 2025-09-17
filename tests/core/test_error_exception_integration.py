@@ -577,7 +577,7 @@ class TestErrorExceptionBasic:
             name="basic_error_rule", condition="always", action=ErrorHandlingAction.LOG, priority=1
         )
 
-        assert handler.add_error_rule(basic_rule) == True
+        assert handler.add_error_rule(basic_rule)
 
         # 测试不同类型的异常
         test_exceptions = [
@@ -593,7 +593,7 @@ class TestErrorExceptionBasic:
             handled_records.append(record)
 
             # 验证异常被正确处理
-            assert record.handled == True
+            assert record.handled
             assert record.exception == exception
             assert record.context.exception_type == type(exception).__name__
             assert record.context.message == str(exception)
@@ -678,7 +678,7 @@ class TestErrorExceptionBasic:
             record = handler.handle_exception(exception, context)
             logger.log_error(context, exception)
 
-            assert record.handled == True
+            assert record.handled
             assert record.context.level == context.level
             assert record.context.category == context.category
 
@@ -753,7 +753,7 @@ class TestErrorExceptionBasic:
 
             # 验证重试被执行
             assert record.retry_count > 0
-            assert record.handled == True
+            assert record.handled
 
         # 验证重试统计
         stats = handler.get_error_statistics()
@@ -836,8 +836,8 @@ class TestErrorExceptionBasic:
             recovery_results.append(record)
 
             # 验证恢复尝试
-            assert record.recovery_attempted == True
-            assert record.handled == True
+            assert record.recovery_attempted
+            assert record.handled
 
             # 验证恢复动作被记录
             assert "recovery_action" in record.context.additional_data
@@ -919,7 +919,7 @@ class TestErrorExceptionBasic:
             assert circuit_breaker.get_state() == "open"
 
         # 重置断路器
-        assert circuit_breaker.reset() == True
+        assert circuit_breaker.reset()
         assert circuit_breaker.get_state() == "closed"
 
         # 测试成功调用
@@ -956,7 +956,7 @@ class TestErrorExceptionBasic:
             record = handler.handle_exception(e)
 
             # 验证异常链信息
-            assert record.handled == True
+            assert record.handled
             assert isinstance(record.exception, BusinessLogicException)
             assert record.exception.__cause__ is not None
             assert isinstance(record.exception.__cause__, ValidationException)
@@ -1023,7 +1023,7 @@ class TestErrorExceptionBasic:
 
         # 验证所有错误都被正确处理
         for error_record in all_errors:
-            assert error_record.handled == True
+            assert error_record.handled
             assert error_record.context.error_id is not None
 
         # 验证日志记录的完整性
@@ -1246,16 +1246,16 @@ class TestErrorExceptionIntegration:
         validation_record = next(
             r for r in error_records if isinstance(r.exception, ValidationException)
         )
-        assert validation_record.recovery_attempted == True
+        assert validation_record.recovery_attempted
 
         # 验证系统错误的升级
         system_record = next(r for r in error_records if r.context.category == ErrorCategory.SYSTEM)
-        assert system_record.escalated == True
+        assert system_record.escalated
         assert system_record.context.level == ErrorLevel.CRITICAL
 
         # 验证超时错误的处理
         timeout_record = next(r for r in error_records if isinstance(r.exception, TimeoutException))
-        assert timeout_record.handled == True
+        assert timeout_record.handled
 
         # 验证日志记录完整性
         log_stats = logger.get_log_statistics()
@@ -1319,7 +1319,7 @@ class TestErrorExceptionIntegration:
         error_records = generate_high_frequency_errors()
 
         # 分析错误模式
-        stats = handler.get_error_statistics()
+        handler.get_error_statistics()
 
         # 检查是否应该触发告警
         critical_errors = sum(1 for r in error_records if r.context.level == ErrorLevel.CRITICAL)
@@ -1329,8 +1329,8 @@ class TestErrorExceptionIntegration:
         should_alert_critical = critical_errors >= alert_thresholds["critical_error_count"]
         should_alert_rate = total_errors >= alert_thresholds["error_rate_per_minute"]
 
-        assert should_alert_critical == True
-        assert should_alert_rate == True
+        assert should_alert_critical
+        assert should_alert_rate
 
         # 模拟告警触发
         if should_alert_critical:
@@ -1416,7 +1416,7 @@ class TestErrorExceptionIntegration:
             record = handler.handle_exception(exception, context)
 
             # 验证每个错误都被处理
-            assert record.handled == True
+            assert record.handled
 
         end_time = time.time()
         processing_time = end_time - start_time

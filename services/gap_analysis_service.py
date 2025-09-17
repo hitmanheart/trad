@@ -41,6 +41,7 @@ from core.config.unified_data_type_manager import unified_data_type_manager
 from core.data.cache_strategy_manager import cache_strategy_manager
 from core.data.data_consistency_manager import get_data_consistency_manager
 from core.exceptions import ValidationError
+from core.interfaces.data_catalog_service import IDataCatalogService
 from services.data_baseline_service import (
     DataBaseline,
     DataType as BaselineDataType,
@@ -123,8 +124,13 @@ class GapAnalysisService(UnifiedBaseManager):
     4. 集成Gate策略保护机制
     """
 
-    def _initialize(self, **kwargs) -> None:
-        """初始化GapAnalysisService"""
+    def _initialize(self, catalog_service: IDataCatalogService = None, **kwargs) -> None:
+        """初始化GapAnalysisService
+
+        Args:
+            catalog_service: 数据目录服务实例（可选，支持依赖注入）
+            **kwargs: 其他初始化参数
+        """
         # 初始化数据根目录 - 使用PathManager确保路径一致性
         from config.path_manager import get_path_manager
 
@@ -159,12 +165,53 @@ class GapAnalysisService(UnifiedBaseManager):
         # Gate策略配置
         self._load_gate_strategy_config()
 
-        # 集成CatalogService作为统一数据源（方案B：彻底重构）
-        from config.path_manager import get_path_manager
-        from core.data.catalog_service import CatalogService
+        # 初始化Catalog服务 - 支持依赖注入
+        if catalog_service is not None:
+            self.catalog_service = catalog_service
+            self.logger.info("使用注入的数据目录服务")
+        else:
+            # 向后兼容：使用适配器包装传统服务
+            self._initialize_default_catalog_service()
 
-        path_manager = get_path_manager()
-        self.catalog_service = CatalogService(path_manager)
+    def _initialize_default_catalog_service(self) -> None:
+        """初始化默认的目录服务（向后兼容）
+
+        使用适配器模式包装传统CatalogService或统一数据访问服务。
+        """
+        try:
+            # 优先尝试使用统一数据访问服务
+            migration_mode = self.get_config_value("migration.use_unified_service", False)
+
+            if migration_mode:
+                # 使用统一数据访问服务的适配器
+                from core.data.catalog_service_adapter import CatalogServiceAdapter
+                from core.data.unified_data_access_service import UnifiedDataAccessService
+
+                unified_service = UnifiedDataAccessService()
+                self.catalog_service = CatalogServiceAdapter(unified_service)
+                self.logger.info("使用统一数据访问服务适配器")
+            else:
+                # 向后兼容：使用传统CatalogService
+                from config.path_manager import get_path_manager
+                from core.data.catalog_service import CatalogService
+
+                path_manager = get_path_manager()
+                self.catalog_service = CatalogService(path_manager)
+                self.logger.info("使用传统CatalogService")
+
+        except Exception as e:
+            self.logger.error(f"初始化默认目录服务失败: {e}")
+            # 创建一个空的适配器作为fallback
+            from core.data.catalog_service_adapter import CatalogServiceAdapter
+            from core.data.unified_data_access_service import UnifiedDataAccessService
+
+            try:
+                unified_service = UnifiedDataAccessService()
+                self.catalog_service = CatalogServiceAdapter(unified_service)
+                self.logger.warning("使用fallback目录服务适配器")
+            except Exception as fallback_error:
+                self.logger.error(f"Fallback目录服务初始化也失败: {fallback_error}")
+                self.catalog_service = None
 
     def _load_standardized_contract(self) -> None:
         """加载统计口径标准化契约"""
@@ -2048,6 +2095,162 @@ class GapAnalysisService(UnifiedBaseManager):
             force_refresh=force_refresh,
             trace_id=trace_id,
         )
+
+    # === CatalogService兼容接口 ===
+    # 以下方法提供与CatalogService兼容的标准化接口
+
+    @compatible_data_access
+    def get_data_type_coverage(
+        self,
+        data_type: str,
+        symbols: list[str] | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> dict[str, Any]:
+        """获取数据类型的整体覆盖状态（兼容CatalogService接口）
+
+        Args:
+            data_type: 数据类型字符串
+            symbols: 指定标的列表，None表示所有标的
+            start_date: 开始日期 (YYYY-MM-DD)
+            end_date: 结束日期 (YYYY-MM-DD)
+
+        Returns:
+            Dict[str, Any]: 覆盖状态信息
+        """
+        try:
+            # 转换数据类型
+            gap_data_type = self._convert_string_to_gap_data_type(data_type)
+
+            # 执行缺口分析
+            result = self.analyze_gaps(
+                symbols=symbols,
+                data_type=gap_data_type,
+                use_full_market=(symbols is None),
+                start_date=start_date,
+                end_date=end_date,
+            )
+
+            # 转换为CatalogService兼容格式
+            return {
+                "data_type": data_type,
+                "total_symbols": result.total_symbols,
+                "symbols_with_gaps": len([g for g in result.gaps]),
+                "coverage_rate": max(
+                    0.0, 1.0 - (result.total_gaps / max(1, result.total_symbols * 30))
+                ),
+                "total_gaps": result.total_gaps,
+                "estimated_volume_mb": result.estimated_volume_mb,
+                "gate_decision": result.gate_decision.value,
+                "analysis_timestamp": result.analysis_timestamp,
+                "trace_id": result.trace_id,
+            }
+        except Exception as e:
+            self.logger.error(f"获取数据类型覆盖状态失败: {e}")
+            return {
+                "data_type": data_type,
+                "total_symbols": 0,
+                "symbols_with_gaps": 0,
+                "coverage_rate": 0.0,
+                "total_gaps": 0,
+                "estimated_volume_mb": 0,
+                "gate_decision": "error",
+                "error": str(e),
+            }
+
+    @compatible_data_access
+    def get_symbol_coverage(
+        self,
+        symbol: str,
+        data_type: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> dict[str, Any]:
+        """获取单个标的的覆盖状态（兼容CatalogService接口）
+
+        Args:
+            symbol: 标的代码
+            data_type: 数据类型字符串
+            start_date: 开始日期 (YYYY-MM-DD)
+            end_date: 结束日期 (YYYY-MM-DD)
+
+        Returns:
+            Dict[str, Any]: 标的覆盖状态信息
+        """
+        try:
+            # 转换数据类型
+            gap_data_type = self._convert_string_to_gap_data_type(data_type)
+
+            # 执行单标的缺口分析
+            result = self.analyze_gaps(
+                symbols=[symbol],
+                data_type=gap_data_type,
+                use_full_market=False,
+                start_date=start_date,
+                end_date=end_date,
+            )
+
+            # 查找该标的的缺口信息
+            symbol_gaps = [g for g in result.gaps if g.symbol == symbol]
+
+            # 转换为CatalogService兼容格式
+            covered_ranges = []
+            for gap in symbol_gaps:
+                covered_ranges.append(
+                    {
+                        "start": gap.start_date,
+                        "end": gap.end_date,
+                        "gap_days": gap.gap_days,
+                        "priority": gap.priority,
+                    }
+                )
+
+            return {
+                "symbol": symbol,
+                "data_type": data_type,
+                "covered_ranges": covered_ranges,
+                "total_gaps": len(symbol_gaps),
+                "coverage_rate": 1.0 - (len(symbol_gaps) / max(1, 30)),  # 简化计算
+                "analysis_timestamp": result.analysis_timestamp,
+                "trace_id": result.trace_id,
+            }
+        except Exception as e:
+            self.logger.error(f"获取标的覆盖状态失败: {e}")
+            return {
+                "symbol": symbol,
+                "data_type": data_type,
+                "covered_ranges": [],
+                "total_gaps": 0,
+                "coverage_rate": 0.0,
+                "error": str(e),
+            }
+
+    def _convert_string_to_gap_data_type(self, data_type_str: str) -> GapDataType:
+        """将字符串数据类型转换为GapDataType枚举
+
+        Args:
+            data_type_str: 数据类型字符串
+
+        Returns:
+            GapDataType: 对应的枚举值
+        """
+        # 标准化映射
+        type_mapping = {
+            "stock_daily": GapDataType.STOCK,
+            "stock": GapDataType.STOCK,
+            "fund_data": GapDataType.FUND_DATA,
+            "fund": GapDataType.FUND_DATA,
+            "index_daily": GapDataType.INDEX_DAILY,
+            "index": GapDataType.INDEX_DAILY,
+        }
+
+        normalized_type = data_type_str.lower()
+        if normalized_type in type_mapping:
+            return type_mapping[normalized_type]
+
+        # 默认返回股票类型
+        self.logger.warning(f"未识别的数据类型: {data_type_str}，使用默认股票类型")
+        return GapDataType.STOCK
 
 
 # 单例模式

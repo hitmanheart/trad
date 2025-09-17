@@ -669,7 +669,7 @@ class TestServiceRegistryIntegration(unittest.TestCase):
         # 验证最终状态
         all_services = manager.list_services()
         if isinstance(all_services, dict):
-            total_services = sum(len(services) for services in all_services.values())
+            sum(len(services) for services in all_services.values())
             # 应该没有残留的测试服务
             remaining_test_services = 0
             for service_type, services in all_services.items():

@@ -154,7 +154,7 @@ class TestStrategyManagerEnhanced(unittest.TestCase):
             mock_module.MockStrategy = mock_strategy_class
             mock_import.return_value = mock_module
 
-            strategy = manager._load_single_strategy("test_strategy", strategy_config)
+            manager._load_single_strategy("test_strategy", strategy_config)
 
             # 由于实际实现可能返回None，我们检查调用是否正确
             # 这里不强制要求返回值，因为实际实现可能有不同的逻辑

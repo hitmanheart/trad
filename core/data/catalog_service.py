@@ -611,24 +611,32 @@ class CatalogService:
 
             # 扫描当前快照中存在的数据类型
             current_data_types = {entry.data_type for entry in self._current_snapshot.entries}
+            self.logger.info(f"增量刷新：扫描数据类型 {current_data_types}")
             for data_type in current_data_types:
                 try:
                     config = get_data_type_config(data_type)
                     data_dir = Path(config["data_directory"])
+                    self.logger.info(f"扫描数据类型 {data_type}，目录: {data_dir}")
 
                     if not data_dir.exists():
+                        self.logger.info(f"数据目录不存在: {data_dir}")
                         continue
 
-                    # 扫描目录中的文件
-                    for file_path in data_dir.glob("*.csv"):
+                    # 扫描目录中的文件（递归扫描子目录）
+                    csv_files = list(data_dir.rglob("*.csv"))
+                    self.logger.info(f"在目录 {data_dir} 中找到 {len(csv_files)} 个CSV文件")
+                    for file_path in csv_files:
                         file_path_str = str(file_path)
                         current_entry = current_entries.get(file_path_str)
+                        self.logger.info(f"处理文件: {file_path_str}, 在快照中: {current_entry is not None}")
 
                         # 检查文件是否存在于当前快照中
                         if current_entry:
                             # 检查文件是否有变更（通过mtime，允许小的浮点误差）
                             stat = file_path.stat()
-                            if abs(stat.st_mtime - current_entry.mtime) > 0.001:
+                            mtime_diff = abs(stat.st_mtime - current_entry.mtime)
+                            self.logger.info(f"文件 {file_path_str}: 当前mtime={stat.st_mtime}, 快照mtime={current_entry.mtime}, 差值={mtime_diff}")
+                            if mtime_diff > 0.001:
                                 # 文件有变更，重新处理
                                 new_entry = self._process_file(file_path, data_type)
                                 if new_entry:
@@ -638,6 +646,7 @@ class CatalogService:
                                     self.logger.info(f"检测到文件变更: {file_path_str}")
                             else:
                                 # 文件无变更，保留原条目
+                                self.logger.info(f"文件无变更，保留原条目: {file_path_str}")
                                 updated_entries.append(current_entry)
                                 total_size += current_entry.file_size
                         else:

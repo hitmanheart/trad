@@ -120,8 +120,6 @@ class TestSMACrossover:
             result = sma_cross.calculate(data)
 
             # 调试输出
-            fast_col = "sma_3"
-            slow_col = "sma_5"
             signal_col = "SMACrossover_3_5_signal"
 
             # 检查信号列存在
@@ -177,8 +175,6 @@ class TestSMACrossover:
             result = sma_cross.calculate(data)
 
             # 调试输出
-            fast_col = "sma_3"
-            slow_col = "sma_5"
             signal_col = "SMACrossover_3_5_signal"
 
             # 检查信号列存在

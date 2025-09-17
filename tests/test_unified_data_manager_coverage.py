@@ -90,7 +90,7 @@ class TestEnhancedDataManagerCoverage:
                 call_args = mock_indicators.calculate_indicators.call_args
                 assert call_args[0][1] == indicator_configs  # indicator_configs
                 assert call_args[0][2] == "000001"  # symbol
-                assert call_args[0][3] == True  # use_cache
+                assert call_args[0][3]  # use_cache
 
     def test_load_stock_data_exception_handling(self, data_manager):
         """测试加载股票数据异常处理"""

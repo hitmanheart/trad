@@ -64,7 +64,7 @@ class TestCatalogService:
 
         # 验证指纹格式
         assert fingerprint is not None
-        assert len(fingerprint) == 40  # SHA1长度
+        assert len(fingerprint) == 64  # SHA256长度
         assert all(c in "0123456789abcdef" for c in fingerprint)
 
         # 相同文件应该产生相同指纹

@@ -1132,7 +1132,7 @@ class TestDatabaseConnectionTransactionIntegration:
 
         # 记录初始指标
         initial_stats = pool.get_statistics()
-        initial_health = pool.health_check()
+        pool.health_check()
 
         # 执行一系列操作
         operations_count = 20

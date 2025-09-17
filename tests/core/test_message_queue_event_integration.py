@@ -312,7 +312,7 @@ class MockMessageQueue:
     def _consume_messages(self, consumer_id: str):
         """消费消息的内部方法"""
         consumer = self.consumers[consumer_id]
-        config = consumer["config"]
+        consumer["config"]
         callback = consumer["callback"]
 
         while self.is_running and consumer["state"] == ConsumerState.CONSUMING:

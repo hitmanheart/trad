@@ -204,7 +204,7 @@ class TestATR:
         )
 
         atr = ATR(period=2)
-        result = atr.calculate(data)
+        atr.calculate(data)
 
         # 验证日志调用
         assert mock_logging.info.call_count == 2

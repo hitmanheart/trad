@@ -20,7 +20,8 @@ from unittest.mock import Mock
 import pytest
 
 from core.audit import AuditLogger, generate_trace_id
-from core.data.cache_strategy_manager import CacheStrategy
+from core.cache import MultiLevelCacheManager
+from core.data.cache_strategy_manager import CacheStrategy, UnifiedCacheManager
 from core.unified_data_manager import UnifiedDataManager as EnhancedDataManager
 
 
@@ -34,7 +35,7 @@ class TestMultiLevelCache:
         self.trace_id = generate_trace_id()
 
         # 创建多级缓存
-        self.cache = MultiLevelCache(
+        self.cache = MultiLevelCacheManager(
             audit_logger=self.audit_logger,
             trace_id=self.trace_id,
             levels={
@@ -449,7 +450,7 @@ class TestCacheStrategy:
         assert symbol_partition == symbol_partition_2
 
         # 不同股票代码可能分到不同分区
-        different_symbol_partition = self.strategy.get_partition("symbol_hash", symbol="000002.SZ")
+        self.strategy.get_partition("symbol_hash", symbol="000002.SZ")
         # 注意：由于哈希冲突，不同股票可能分到相同分区，所以这里不强制要求不同
 
         # 测试时间范围分区
@@ -751,7 +752,7 @@ class TestCacheIntegration:
         self.trace_id = generate_trace_id()
 
         # 创建完整的缓存管理系统
-        self.cache_manager = CacheManager(
+        self.cache_manager = UnifiedCacheManager(
             audit_logger=self.audit_logger,
             trace_id=self.trace_id,
             config={

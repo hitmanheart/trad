@@ -73,7 +73,7 @@ class TestGPTAssistant(unittest.TestCase):
         mock_load_config.return_value = self.mock_config
         custom_path = "/custom/config.json"
 
-        assistant = GPTAssistant(custom_path)
+        GPTAssistant(custom_path)
 
         mock_load_config.assert_called_once_with(custom_path)
 

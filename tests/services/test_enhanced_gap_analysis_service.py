@@ -814,9 +814,7 @@ class TestIntegrationScenarios:
             mock_manager.get_data_gaps.return_value = []
 
             # 执行测试
-            result = self.service.analyze_gaps_enhanced(
-                symbols=["000001.SZ"], data_type=DataType.STOCK
-            )
+            self.service.analyze_gaps_enhanced(symbols=["000001.SZ"], data_type=DataType.STOCK)
 
             # 验证审计日志调用
             assert mock_audit_logger.log.call_count >= 2  # 至少开始和成功日志

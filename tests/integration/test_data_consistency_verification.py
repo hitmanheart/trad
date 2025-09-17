@@ -225,7 +225,7 @@ class TestDataConsistencyVerification:
 
         # 执行数据编排，验证使用了统一的数据类型定义
         data_operation_service = DataOperationService()
-        result = data_operation_service.orchestrate_unified_data_analysis_and_download(
+        data_operation_service.orchestrate_unified_data_analysis_and_download(
             stock_symbols=self.test_symbols,
             index_symbols=self.test_index_symbols,
             enable_integrity_check=True,

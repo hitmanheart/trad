@@ -215,7 +215,26 @@ class Container(IDependencyContainer):
         for _key, reg in self._registrations.items():
             if interface is None or reg.interface == interface:
                 # 处理interface和implementation可能是UnionType的情况
-                registrations.append(reg)
+                interface_name = (
+                    reg.interface.__name__
+                    if hasattr(reg.interface, "__name__")
+                    else str(reg.interface)
+                )
+                implementation_name = (
+                    reg.implementation.__name__
+                    if hasattr(reg.implementation, "__name__")
+                    else str(reg.implementation)
+                )
+
+                registration_dict = {
+                    "interface": interface_name,
+                    "implementation": implementation_name,
+                    "scope": reg.scope.value if hasattr(reg.scope, "value") else str(reg.scope),
+                    "name": reg.name,
+                    "is_instance": reg.is_instance,
+                    "has_factory": reg.factory is not None,
+                }
+                registrations.append(registration_dict)
 
         return registrations
 

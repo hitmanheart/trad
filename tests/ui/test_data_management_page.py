@@ -97,9 +97,9 @@ def test_unified_stock_data_download_button():
     """测试统一的'获取股票数据'按钮功能"""
     with (
         patch("streamlit.subheader"),
-        patch("streamlit.button", return_value=False) as mock_button,
-        patch("streamlit.success") as mock_success,
-        patch("streamlit.rerun") as mock_rerun,
+        patch("streamlit.button", return_value=False),
+        patch("streamlit.success"),
+        patch("streamlit.rerun"),
         patch("streamlit.columns", return_value=[MagicMock(), MagicMock()]),
         patch("streamlit.write"),
         patch("streamlit.spinner"),
@@ -206,8 +206,8 @@ def test_start_incremental_update():
     """测试启动增量更新的逻辑"""
     with (
         patch("streamlit.spinner"),
-        patch("streamlit.success") as mock_success,
-        patch("streamlit.error") as mock_error,
+        patch("streamlit.success"),
+        patch("streamlit.error"),
         patch("streamlit.info"),
         patch("streamlit.columns", return_value=[MagicMock(), MagicMock()]),
         patch("streamlit.write"),
@@ -295,8 +295,8 @@ def test_run_incremental_update_task():
     """测试增量更新任务的执行逻辑"""
     with (
         patch("streamlit.spinner"),
-        patch("streamlit.success") as mock_success,
-        patch("streamlit.error") as mock_error,
+        patch("streamlit.success"),
+        patch("streamlit.error"),
         patch("streamlit.info"),
         patch("streamlit.columns", return_value=[MagicMock(), MagicMock(), MagicMock()]),
         patch("streamlit.write"),

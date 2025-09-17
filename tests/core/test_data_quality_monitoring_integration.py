@@ -839,7 +839,7 @@ class TestDataQualityIntegration:
     @pytest.mark.asyncio
     async def test_end_to_end_quality_workflow(self, quality_system):
         """测试端到端质量监控工作流"""
-        rule_engine = quality_system["rule_engine"]
+        quality_system["rule_engine"]
         quality_monitor = quality_system["quality_monitor"]
         data_cleaner = quality_system["data_cleaner"]
 

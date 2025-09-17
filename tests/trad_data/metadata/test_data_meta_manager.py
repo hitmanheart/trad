@@ -211,9 +211,7 @@ class TestCacheRefreshMechanism(unittest.TestCase):
 
         # 初始化缓存
         manager.refresh_cache()
-        initial_cache = (
-            manager._metadata_cache.copy() if hasattr(manager, "_metadata_cache") else {}
-        )
+        (manager._metadata_cache.copy() if hasattr(manager, "_metadata_cache") else {})
 
         # 模拟文件修改时间变化
         mock_getmtime.return_value = 2000

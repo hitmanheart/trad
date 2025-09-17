@@ -7,7 +7,6 @@
 
 import logging
 import sys
-from typing import Optional
 
 
 def get_logger(name: str, level: str | None = None) -> logging.Logger:

@@ -59,7 +59,7 @@ class TestStrategyRegistry(unittest.TestCase):
 
     def test_init_creates_registry_file(self):
         """测试初始化时创建注册表文件"""
-        registry = StrategyRegistry(self.registry_path)
+        StrategyRegistry(self.registry_path)
 
         self.assertTrue(os.path.exists(self.registry_path))
 

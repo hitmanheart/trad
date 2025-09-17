@@ -69,7 +69,7 @@ class TestUnifiedDataTypeManager(unittest.TestCase):
         """测试审计追踪ID的自动生成"""
         # 测试不传入trace_id时的自动生成
         with patch.object(audit_logger, "log") as mock_audit:
-            result = unified_data_type_manager.normalize_type(DataType.FUND_DATA)
+            unified_data_type_manager.normalize_type(DataType.FUND_DATA)
 
             # 验证审计日志调用
             mock_audit.assert_called_once()

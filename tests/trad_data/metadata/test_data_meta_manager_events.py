@@ -124,7 +124,7 @@ class TestDataMetaManagerEvents(unittest.TestCase):
             mock_get_instance.return_value = mock_processor
 
             # 执行完整的元数据计算和缓存更新
-            metadata = self.manager.get_metadata()
+            self.manager.get_metadata()
 
             # 验证事件被触发
             self.assertTrue(mock_processor.submit_event.called)

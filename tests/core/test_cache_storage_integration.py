@@ -602,7 +602,7 @@ class MockMultiLevelCache:
             deleted = False
 
             # 从所有级别删除
-            for level, cache in self.cache_levels:
+            for _level, cache in self.cache_levels:
                 if cache.delete(key):
                     deleted = True
 
@@ -617,7 +617,7 @@ class MockMultiLevelCache:
         invalidated = 0
 
         with self._lock:
-            for level, cache in self.cache_levels:
+            for _level, cache in self.cache_levels:
                 if hasattr(cache, "cache"):
                     keys_to_remove = []
                     for key in cache.cache.keys():
@@ -1096,9 +1096,9 @@ class TestCacheStorageIntegration:
         hit_rate = (hit_count / (hit_count + miss_count)) * 100
 
         assert hit_rate > 95, f"Cache warming hit rate too low: {hit_rate}%"
-        assert preloaded_count == len(data_source), (
-            f"Not all data preloaded: {preloaded_count}/{len(data_source)}"
-        )
+        assert preloaded_count == len(
+            data_source
+        ), f"Not all data preloaded: {preloaded_count}/{len(data_source)}"
 
         # 测试选择性预热（基于访问模式）
         popular_keys = [f"product:{i}" for i in range(1, 21)]  # 前20个产品
@@ -1209,7 +1209,7 @@ class TestCacheStorageIntegration:
         expected_per_shard = len(test_keys) / shard_config.shard_count
         distribution_variance = 0
 
-        for shard_id, count in shard_distribution.items():
+        for _shard_id, count in shard_distribution.items():
             variance = abs(count - expected_per_shard) / expected_per_shard
             distribution_variance += variance
 
@@ -1263,7 +1263,6 @@ class TestCacheStorageIntegration:
         # 性能测试配置
         test_duration = 5  # 秒
         thread_count = 10
-        operations_per_thread = 100
 
         # 预填充一些数据
         for i in range(50):

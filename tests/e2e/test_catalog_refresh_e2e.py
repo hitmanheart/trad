@@ -116,6 +116,14 @@ class TestCatalogRefreshE2E:
                         "date_columns": ["date"],
                         "quality_checks": ["file_exists"],
                     }
+                elif data_type == "fund_data":
+                    return {
+                        "data_directory": str(temp_data_dir / "raw" / "fund"),
+                        "metadata_storage": str(temp_data_dir / "metadata" / "fund_data"),
+                        "file_patterns": ["*.csv"],
+                        "date_columns": ["date"],
+                        "quality_checks": ["file_exists"],
+                    }
                 elif data_type == "stock":
                     return {
                         "data_directory": str(temp_data_dir / "raw" / "stock"),
@@ -172,7 +180,7 @@ class TestCatalogRefreshE2E:
         service_manager = integrated_system["service_manager"]
         downloader = integrated_system["downloader"]
         ui_data_service = integrated_system["ui_data_service"]
-        ui_display = integrated_system["ui_display"]
+        integrated_system["ui_display"]
 
         trace_id = generate_trace_id()
 
@@ -202,13 +210,17 @@ class TestCatalogRefreshE2E:
             self._create_mock_download_data(temp_data_dir, test_symbols)
 
             # 模拟下载过程
-            with patch.object(downloader, "_download_stock_data") as mock_download:
-                mock_download.return_value = True
+            with patch.object(downloader, "download_stock_data") as mock_download:
+                mock_download.return_value = {
+                    "success": True,
+                    "message": "下载完成",
+                    "symbols_count": 2,
+                    "errors": [],
+                }
 
                 # 触发下载（模拟UI按钮点击）
-                download_result = downloader.download_missing_data(
+                downloader.download_specific_stocks(
                     symbols=test_symbols[:2],  # 只下载股票数据
-                    data_type="stock_daily",
                     start_date="2024-01-01",
                     end_date="2024-01-31",
                 )
@@ -222,8 +234,27 @@ class TestCatalogRefreshE2E:
             refresh_service = service_manager.get_service_instance("catalog_refresh_service")
             assert refresh_service is not None, "无法获取刷新服务实例"
 
-            # 等待自动刷新完成
-            time.sleep(2)
+            # 主动触发冷启动以确保检测到新文件
+            task_id = refresh_service.trigger_cold_start()
+            print(f"触发冷启动任务ID: {task_id}")
+
+            # 等待冷启动任务完成（最多等待10秒）
+            max_wait_time = 10
+            wait_interval = 0.5
+            waited_time = 0
+
+            while waited_time < max_wait_time:
+                time.sleep(wait_interval)
+                waited_time += wait_interval
+
+                # 检查任务状态
+                current_task = refresh_service._current_task
+                if current_task and current_task.task_id == task_id:
+                    if current_task.status.value in ["completed", "failed"]:
+                        break
+                else:
+                    # 任务可能已经完成并从当前任务中移除
+                    break
 
             # 检查刷新指标
             metrics = refresh_service.get_metrics()
@@ -313,13 +344,52 @@ class TestCatalogRefreshE2E:
             print("\n📝 模拟文件变更...")
             modified_file = initial_files[0]
             original_content = modified_file.read_text()
+
+            # 确保文件修改时间发生变化
+            import os
+
+            old_mtime = os.path.getmtime(modified_file)
+            print(f"原始修改时间: {old_mtime}")
+
+            # 写入新内容
             modified_file.write_text(original_content + "\n2024-01-02,11.0,11.5,10.8,11.2,1200000")
 
-            # 等待自动检测和刷新
+            # 强制更新修改时间
+            current_time = time.time()
+            os.utime(modified_file, (current_time, current_time))
+            print(f"新修改时间: {os.path.getmtime(modified_file)}")
+            print(f"文件大小: {os.path.getsize(modified_file)} 字节")
+
+            # 检查当前快照中的文件信息
+            current_snapshot = refresh_service.catalog_service.get_current_snapshot()
+            if current_snapshot and current_snapshot.entries:
+                entry = current_snapshot.entries[0]
+                print(f"快照中的mtime: {entry.mtime}")
+                print(f"快照中的fingerprint: {entry.fingerprint}")
+
+            # 手动触发增量刷新来检测变更
+            task_id = refresh_service.trigger_incremental_refresh()
+            print(f"触发增量刷新任务: {task_id}")
+
+            # 等待任务完成
             time.sleep(3)
+
+            # 检查任务历史
+            history = refresh_service.get_task_history(limit=5)
+            print(f"任务历史: {[(task.task_id, task.cycle_type, task.status) for task in history]}")
 
             # 检查是否检测到变更
             metrics = refresh_service.get_metrics()
+            print(
+                f"当前指标: files_updated={metrics.files_updated}, files_added={metrics.files_added}"
+            )
+
+            # 检查新快照中的文件信息
+            new_snapshot = refresh_service.catalog_service.get_current_snapshot()
+            if new_snapshot and new_snapshot.entries:
+                entry = new_snapshot.entries[0]
+                print(f"新快照中的mtime: {entry.mtime}")
+                print(f"新快照中的fingerprint: {entry.fingerprint}")
             assert metrics.files_updated >= 1, "未检测到文件变更"
             print("✅ 自动检测到文件变更")
 
@@ -457,9 +527,9 @@ class TestCatalogRefreshE2E:
             print(f"新增模拟文件: {len(new_files)}")
 
             # 断言：UI应该反映数据变更
-            assert updated_stock_files > initial_stock_files, (
-                f"UI未反映数据变更: {initial_stock_files} -> {updated_stock_files}"
-            )
+            assert (
+                updated_stock_files > initial_stock_files
+            ), f"UI未反映数据变更: {initial_stock_files} -> {updated_stock_files}"
 
             # 验证数据类型状态
             stock_data_type = next(

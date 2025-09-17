@@ -738,7 +738,7 @@ class TestConfigurationIntegration:
         }
 
         # 保存更新的配置
-        config_file = self.config_dir / "trading_app.yaml"
+        self.config_dir / "trading_app.yaml"
         self.config_manager.save_encrypted_configuration("trading_app", updated_config)
 
         # 等待热更新检测
@@ -753,7 +753,7 @@ class TestConfigurationIntegration:
         assert len(config_changes) > 0
 
         # 创建第二个版本快照
-        version_2 = self.config_manager.create_version_snapshot(
+        self.config_manager.create_version_snapshot(
             "trading_app", "Enabled monitoring and caching features", "developer"
         )
 

@@ -60,7 +60,12 @@ class ConfigMigrator:
             self.logger.info("开始迁移所有配置...")
 
             # 创建基础配置结构
-            migrated_config = create_default_service_governance_config()
+            base_config = create_default_service_governance_config()
+            migrated_config = {"service_governance": {**base_config, "services": {}}}
+            self.logger.debug(f"初始配置结构: {list(migrated_config.keys())}")
+            self.logger.debug(
+                f"service_governance 内容: {list(migrated_config['service_governance'].keys())}"
+            )
 
             # 迁移后台服务配置
             background_services = self._migrate_background_services()
@@ -83,16 +88,21 @@ class ConfigMigrator:
                 migrated_config["service_governance"]["health_monitoring"].update(monitoring_config)
 
             # 验证迁移后的配置
-            is_valid, errors = validate_service_governance_config(migrated_config)
+            self.logger.debug(f"验证前的配置结构: {list(migrated_config.keys())}")
+            is_valid, errors = validate_service_governance_config(
+                migrated_config["service_governance"]
+            )
             if not is_valid:
                 self.logger.warning(f"迁移后的配置验证失败: {errors}")
                 # 使用默认配置补充缺失项
                 migrated_config = self._fix_config_errors(migrated_config, errors)
+                self.logger.debug(f"修复后的配置结构: {list(migrated_config.keys())}")
 
             # 记录迁移审计
-            self.audit_logger.log_event(
-                event_type="config_migration_completed",
-                details={
+            self.audit_logger.log(
+                stage="config_migration",
+                event="migration_completed",
+                data={
                     "total_services": len(migrated_config["service_governance"]["services"]),
                     "migration_time": datetime.now().isoformat(),
                     "validation_passed": is_valid,
@@ -107,7 +117,9 @@ class ConfigMigrator:
 
         except Exception as e:
             self.logger.error(f"配置迁移失败: {e}")
-            return create_default_service_governance_config()
+            # 返回包含 service_governance 键的默认配置结构
+            base_config = create_default_service_governance_config()
+            return {"service_governance": {**base_config, "services": {}}}
 
     def _migrate_background_services(self) -> dict[str, dict[str, Any]]:
         """迁移后台服务配置
@@ -343,8 +355,19 @@ class ConfigMigrator:
 
             # 重启策略转换
             restart_policy = legacy_config.get("restart_policy")
-            if restart_policy in self.restart_policy_mapping:
-                converted["restart_policy"] = self.restart_policy_mapping[restart_policy]
+            if isinstance(restart_policy, RestartPolicy):
+                # 处理枚举类型
+                converted["restart_policy"] = self.restart_policy_mapping.get(
+                    restart_policy, "on_failure"
+                )
+            elif isinstance(restart_policy, str) and restart_policy in [
+                "never",
+                "always",
+                "on_failure",
+                "unless_stopped",
+            ]:
+                # 处理字符串类型
+                converted["restart_policy"] = restart_policy
             else:
                 converted["restart_policy"] = "on_failure"
 
@@ -386,7 +409,8 @@ class ConfigMigrator:
         """
         try:
             # 创建默认配置作为基础
-            default_config = create_default_service_governance_config()
+            base_config = create_default_service_governance_config()
+            default_config = {"service_governance": {**base_config, "services": {}}}
 
             # 深度合并配置，优先使用迁移的配置，缺失项用默认值补充
             fixed_config = self._deep_merge_configs(default_config, config)
@@ -396,7 +420,8 @@ class ConfigMigrator:
 
         except Exception as e:
             self.logger.error(f"修复配置错误失败: {e}")
-            return create_default_service_governance_config()
+            base_config = create_default_service_governance_config()
+            return {"service_governance": {**base_config, "services": {}}}
 
     def _deep_merge_configs(self, base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
         """深度合并配置
@@ -473,7 +498,7 @@ class ConfigMigrator:
 
             # 按服务类型统计
             service_types = {}
-            for service_id, service_config in services.items():
+            for _service_id, service_config in services.items():
                 service_type = service_config.get("service_type", "unknown")
                 service_types[service_type] = service_types.get(service_type, 0) + 1
 

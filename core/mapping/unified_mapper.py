@@ -11,6 +11,11 @@ from typing import Any
 
 import pandas as pd
 
+from .config_manager import MappingConfigManager
+from .data_field_mapper import DataFieldMapper
+from .market_state_mapper import MarketStateMapper
+from .threshold_mapper import ThresholdMapper
+
 
 class MarketEnv(Enum):
     """市场环境枚举"""
@@ -38,11 +43,6 @@ class UnifiedMarketState(Enum):
     VOLATILE = "volatile"
     STABLE = "stable"
 
-
-from .config_manager import MappingConfigManager
-from .data_field_mapper import DataFieldMapper
-from .market_state_mapper import MarketStateMapper
-from .threshold_mapper import ThresholdMapper
 
 logger = logging.getLogger(__name__)
 

@@ -12,7 +12,6 @@ from ui.base_page import BasePage
 from ui.components.catalog_data_status_display import CatalogDataStatusDisplay
 
 # 导入基于Catalog的新架构组件
-from ui.services.catalog_ui_data_service import CatalogUIDataService
 from ui.services.optimized_status_service import OptimizedStatusService
 from ui.services.unified_status_query_service import unified_status_service
 from ui.utils.smart_refresh_manager import RefreshTrigger, get_smart_refresh_manager
@@ -60,24 +59,46 @@ class DataManagementPage(BasePage):
         except Exception:
             self.data_status_checker = None
 
-        # 初始化基于Catalog的新架构服务
+        # 初始化基于Catalog的新架构服务（使用依赖注入）
         try:
-            from core.data.catalog_service import CatalogService
-            from services.gap_analysis_service import GapAnalysisService
+            from core.app_config import get_app_config
+            from ui.services.catalog_ui_data_service import CatalogUIDataService
 
-            # 初始化依赖服务
-            catalog_service = CatalogService()
-            gap_analysis_service = GapAnalysisService()
+            # 获取应用配置和依赖注入容器
+            app_config = get_app_config()
+            if not app_config.is_initialized():
+                app_config.initialize()
+            container = app_config.get_container()
 
-            # 初始化UI服务
-            self.catalog_ui_service = CatalogUIDataService(catalog_service, gap_analysis_service)
+            # 通过依赖注入获取CatalogUIDataService（支持渐进式迁移）
+            self.catalog_ui_service = container.resolve(CatalogUIDataService)
             self.catalog_display = CatalogDataStatusDisplay()
             self.use_catalog_architecture = True  # 启用新架构
+
+            # 记录迁移模式
+            migration_mode = getattr(self.catalog_ui_service, "_migration_mode", "unknown")
+            st.info(f"✅ Catalog架构初始化成功，迁移模式: {migration_mode}")
+
         except Exception as e:
             st.warning(f"Catalog架构初始化失败，回退到原有架构: {e}")
-            self.catalog_ui_service = None
-            self.catalog_display = None
-            self.use_catalog_architecture = False  # 回退到原有架构
+            # 回退到手动初始化
+            try:
+                from core.data.catalog_service import CatalogService
+                from services.gap_analysis_service import GapAnalysisService
+
+                catalog_service = CatalogService()
+                gap_analysis_service = GapAnalysisService()
+                self.catalog_ui_service = CatalogUIDataService(
+                    catalog_service, gap_analysis_service
+                )
+                self.catalog_display = CatalogDataStatusDisplay()
+                self.use_catalog_architecture = True
+                st.warning("⚠️ 使用手动初始化模式")
+            except Exception as fallback_error:
+                st.error(f"完全初始化失败: {fallback_error}")
+                self.catalog_ui_service = None
+                self.catalog_display = None
+                self.use_catalog_architecture = False
 
         # 初始化优化的状态服务和刷新管理器（在data_adapter初始化后）
         self._init_optimized_services()

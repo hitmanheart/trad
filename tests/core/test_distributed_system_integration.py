@@ -995,7 +995,7 @@ class TestShardManager:
 
         # 创建分片
         shard1 = shard_manager.create_shard("shard1", "a", "m")
-        shard2 = shard_manager.create_shard("shard2", "n", "z")
+        shard_manager.create_shard("shard2", "n", "z")
 
         # 记录原始主节点
         original_primary = shard1.primary_node
@@ -1145,8 +1145,8 @@ class TestDistributedSystemIntegration:
     @pytest.mark.asyncio
     async def test_distributed_data_operation(self, distributed_system):
         """测试分布式数据操作"""
-        node_registry = distributed_system["node_registry"]
-        load_balancer = distributed_system["load_balancer"]
+        distributed_system["node_registry"]
+        distributed_system["load_balancer"]
         lock_manager = distributed_system["lock_manager"]
         shard_manager = distributed_system["shard_manager"]
         transaction_manager = distributed_system["transaction_manager"]
@@ -1211,17 +1211,15 @@ class TestDistributedSystemIntegration:
         lock_manager = distributed_system["lock_manager"]
 
         # 创建分片和锁
-        shard = shard_manager.create_shard("test_shard", "a", "z")
+        shard_manager.create_shard("test_shard", "a", "z")
         lock = await lock_manager.acquire_lock("test_resource", "node2")
-
-        original_primary = shard.primary_node
 
         # 模拟节点故障
         failed_node = "node2"
         node_registry.unregister_node(failed_node)
 
         # 处理分片故障转移
-        failure_result = shard_manager.handle_node_failure(failed_node)
+        shard_manager.handle_node_failure(failed_node)
 
         # 验证系统仍然可用
         healthy_nodes = node_registry.get_healthy_nodes()
@@ -1334,7 +1332,7 @@ class TestDistributedSystemIntegration:
     async def test_performance_under_load(self, distributed_system):
         """测试高负载下的性能"""
         load_balancer = distributed_system["load_balancer"]
-        lock_manager = distributed_system["lock_manager"]
+        distributed_system["lock_manager"]
 
         # 模拟高并发负载均衡
         start_time = time.time()

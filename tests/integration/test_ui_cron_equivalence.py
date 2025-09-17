@@ -68,12 +68,6 @@ class TestUIButtonCronEquivalence:
     def test_ui_button_trigger_flow(self, data_operation_service, mock_audit_logger):
         """测试UI按钮触发的统一下载流程"""
         # 模拟UI按钮触发的参数
-        ui_trigger_params = {
-            "dry_run": False,
-            "trigger_source": "ui_button",
-            "user_id": "test_user",
-            "session_id": "ui_session_123",
-        }
 
         # 模拟UnifiedDataDownloader的行为
         with patch(
@@ -136,12 +130,6 @@ class TestUIButtonCronEquivalence:
     def test_cron_trigger_flow(self, data_operation_service, mock_audit_logger):
         """测试Cron定时任务触发的统一下载流程"""
         # 模拟Cron触发的参数
-        cron_trigger_params = {
-            "dry_run": False,
-            "trigger_source": "cron_job",
-            "job_name": "daily_data_update",
-            "schedule_time": "02:00:00",
-        }
 
         # 模拟UnifiedDataDownloader的行为
         with patch(

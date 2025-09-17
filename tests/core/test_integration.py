@@ -223,7 +223,7 @@ class TestArchitectureIntegration:
 
         # 启动应用程序
         start_application()
-        container = get_container()
+        get_container()
 
         # 测试缓存操作（通过Mock验证）
         test_key = "integration_test_key"
@@ -276,8 +276,8 @@ class TestArchitectureIntegration:
         container = get_container()
 
         # 获取服务
-        data_manager = container.resolve(IDataManager)
-        calculator = container.resolve(IIndicatorCalculator)
+        container.resolve(IDataManager)
+        container.resolve(IIndicatorCalculator)
 
         # 获取股票数据（通过Mock验证）
         mock_data_instance = mock_data_manager.return_value
@@ -375,7 +375,7 @@ class TestArchitectureIntegration:
 
         # 获取服务
         container = get_container()
-        data_manager = container.resolve(IDataManager)
+        container.resolve(IDataManager)
 
         # 通过mock实例模拟服务故障
         mock_data_instance = mock_data_manager.return_value

@@ -50,7 +50,7 @@ class TestConfigMigrator:
         assert "health_monitoring" in config["service_governance"]
 
         # 验证配置有效性
-        is_valid, errors = validate_service_governance_config(config)
+        is_valid, errors = validate_service_governance_config(config["service_governance"])
         assert is_valid, f"迁移后的配置无效: {errors}"
 
         # 验证默认服务存在
@@ -95,7 +95,7 @@ class TestConfigMigrator:
                 "name": "自定义服务",
                 "auto_start": False,
                 "dependencies": ["data_update_scheduler"],
-                "restart_policy": RestartPolicy.ON_FAILURE,
+                "restart_policy": "on_failure",
                 "max_restarts": 5,
                 "health_check": {"enabled": True, "interval": 45},
             }

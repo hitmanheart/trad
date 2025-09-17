@@ -93,7 +93,7 @@ class TestUnifiedDataDownloaderDiagnosis(unittest.TestCase):
         # 模拟空的股票数据
         self.mock_spm.get_all_stocks_full.return_value = pd.DataFrame()
 
-        with patch("os.path.exists") as mock_exists, patch("os.listdir") as mock_listdir:
+        with patch("os.path.exists") as mock_exists, patch("os.listdir"):
             # 模拟本地文件不存在
             mock_exists.return_value = False
 

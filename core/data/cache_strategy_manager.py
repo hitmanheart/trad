@@ -7,12 +7,11 @@
 import hashlib
 import json
 import threading
-
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any
 
 from core.interfaces.i_cache_manager import CacheStats, ICacheManager
 from core.logging.log_config import get_logger
@@ -44,11 +43,11 @@ class CacheStrategy:
     ttl_seconds: int
     level: CacheLevel
     priority: CachePriority
-    max_size: Optional[int] = None
+    max_size: int | None = None
     eviction_policy: str = "lru"  # lru, lfu, fifo
     compression: bool = False
     serialization: str = "pickle"  # pickle, json, msgpack
-    tags: List[str] = field(default_factory=list)
+    tags: list[str] = field(default_factory=list)
     description: str = ""
 
     def __post_init__(self):
@@ -69,7 +68,7 @@ class CacheMetrics:
     evictions: int = 0
     memory_usage: int = 0
     disk_usage: int = 0
-    last_access: Optional[datetime] = None
+    last_access: datetime | None = None
     created_at: datetime = field(default_factory=datetime.now)
 
     @property
@@ -96,7 +95,7 @@ class UnifiedCacheManager(ICacheManager):
         self._lock = threading.RLock()
 
         # 内存缓存
-        self.memory_cache: Dict[str, Dict[str, Any]] = {}
+        self.memory_cache: dict[str, dict[str, Any]] = {}
 
         # 磁盘缓存目录
         self.disk_cache_dir = Path(f"cache/{strategy.name}")
@@ -108,7 +107,7 @@ class UnifiedCacheManager(ICacheManager):
         # 确保磁盘缓存目录存在
         self._ensure_disk_cache_dir()
 
-    def get(self, key: str) -> Optional[Any]:
+    def get(self, key: str) -> Any | None:
         """获取缓存数据"""
         with self._lock:
             # 检查内存缓存
@@ -134,10 +133,14 @@ class UnifiedCacheManager(ICacheManager):
             self.miss_count += 1
             return None
 
-    def set(self, key: str, value: Any, ttl: Optional[int] = None) -> bool:
+    def set(self, key: str, value: Any, ttl: int | None = None) -> bool:
         """设置缓存数据"""
         try:
-            entry = {"data": value, "timestamp": datetime.now(), "ttl": ttl or self.strategy.ttl_seconds}
+            entry = {
+                "data": value,
+                "timestamp": datetime.now(),
+                "ttl": ttl or self.strategy.ttl_seconds
+            }
 
             with self._lock:
                 # 内存缓存
@@ -170,7 +173,7 @@ class UnifiedCacheManager(ICacheManager):
             self.logger.error(f"删除缓存失败 {key}: {e}")
             return False
 
-    def clear(self, pattern: Optional[str] = None) -> bool:
+    def clear(self, pattern: str | None = None) -> bool:
         """清理缓存"""
         try:
             with self._lock:
@@ -214,7 +217,7 @@ class UnifiedCacheManager(ICacheManager):
 
             return False
 
-    def get_many(self, keys: List[str]) -> Dict[str, Any]:
+    def get_many(self, keys: list[str]) -> dict[str, Any]:
         """批量获取缓存"""
         result = {}
         for key in keys:
@@ -223,7 +226,7 @@ class UnifiedCacheManager(ICacheManager):
                 result[key] = value
         return result
 
-    def set_many(self, mapping: Dict[str, Any], ttl: Optional[int] = None) -> bool:
+    def set_many(self, mapping: dict[str, Any], ttl: int | None = None) -> bool:
         """批量设置缓存"""
         try:
             for key, value in mapping.items():
@@ -234,7 +237,7 @@ class UnifiedCacheManager(ICacheManager):
             self.logger.error(f"批量设置缓存失败: {e}")
             return False
 
-    def delete_many(self, keys: List[str]) -> int:
+    def delete_many(self, keys: list[str]) -> int:
         """批量删除缓存"""
         deleted_count = 0
         for key in keys:
@@ -242,7 +245,7 @@ class UnifiedCacheManager(ICacheManager):
                 deleted_count += 1
         return deleted_count
 
-    def get_ttl(self, key: str) -> Optional[int]:
+    def get_ttl(self, key: str) -> int | None:
         """获取缓存剩余过期时间"""
         with self._lock:
             entry = None
@@ -261,7 +264,7 @@ class UnifiedCacheManager(ICacheManager):
 
             return None
 
-    def set_ttl(self, key: str, ttl: Union[int, timedelta]) -> bool:
+    def set_ttl(self, key: str, ttl: int | timedelta) -> bool:
         """设置缓存过期时间"""
         if isinstance(ttl, timedelta):
             ttl = int(ttl.total_seconds())
@@ -325,7 +328,7 @@ class UnifiedCacheManager(ICacheManager):
                 disk_entries = len(disk_files)
             return len(self.memory_cache) + disk_entries
 
-    def health_check(self) -> Dict[str, Any]:
+    def health_check(self) -> dict[str, Any]:
         """健康检查"""
         try:
             # 测试基本操作
@@ -390,7 +393,7 @@ class UnifiedCacheManager(ICacheManager):
 
         return fnmatch.fnmatch(key, pattern)
 
-    def _is_expired(self, entry: Dict[str, Any]) -> bool:
+    def _is_expired(self, entry: dict[str, Any]) -> bool:
         """检查缓存是否过期"""
         if "timestamp" not in entry or "ttl" not in entry:
             return True
@@ -398,7 +401,7 @@ class UnifiedCacheManager(ICacheManager):
         age = (datetime.now() - entry["timestamp"]).total_seconds()
         return age > entry["ttl"]
 
-    def _load_from_disk(self, key: str) -> Optional[Dict[str, Any]]:
+    def _load_from_disk(self, key: str) -> dict[str, Any] | None:
         """从磁盘加载缓存"""
         if self.strategy.level not in [CacheLevel.DISK_ONLY, CacheLevel.HYBRID]:
             return None
@@ -416,7 +419,7 @@ class UnifiedCacheManager(ICacheManager):
             self.logger.warning(f"加载磁盘缓存失败 {key}: {e}")
         return None
 
-    def _save_to_disk(self, key: str, entry: Dict[str, Any]) -> None:
+    def _save_to_disk(self, key: str, entry: dict[str, Any]) -> None:
         """保存到磁盘缓存"""
         if self.strategy.level not in [CacheLevel.DISK_ONLY, CacheLevel.HYBRID]:
             return
@@ -469,14 +472,14 @@ class CacheStrategyManager:
     5. 支持缓存预热和批量操作
     """
 
-    def __init__(self, config_path: Optional[str] = None):
+    def __init__(self, config_path: str | None = None):
         self.logger = get_logger(__name__)
         self._lock = threading.RLock()
 
         # 策略配置存储
-        self._strategies: Dict[str, CacheStrategy] = {}
-        self._metrics: Dict[str, CacheMetrics] = {}
-        self._cache_instances: Dict[str, UnifiedCacheManager] = {}
+        self._strategies: dict[str, CacheStrategy] = {}
+        self._metrics: dict[str, CacheMetrics] = {}
+        self._cache_instances: dict[str, UnifiedCacheManager] = {}
 
         # 配置文件路径
         self._config_path = config_path or "config/cache_strategies.json"
@@ -646,7 +649,7 @@ class CacheStrategyManager:
         except Exception as e:
             self.logger.error(f"保存配置文件失败: {e}")
 
-    def get_strategy(self, name: str) -> Optional[CacheStrategy]:
+    def get_strategy(self, name: str) -> CacheStrategy | None:
         """获取缓存策略"""
         with self._lock:
             return self._strategies.get(name)
@@ -735,12 +738,12 @@ class CacheStrategyManager:
         strategy = self.get_strategy(strategy_name)
         return strategy.ttl_seconds if strategy else default
 
-    def get_cache_level_for_strategy(self, strategy_name: str) -> Optional[CacheLevel]:
+    def get_cache_level_for_strategy(self, strategy_name: str) -> CacheLevel | None:
         """获取策略的缓存级别"""
         strategy = self.get_strategy(strategy_name)
         return strategy.level if strategy else None
 
-    def list_strategies(self, tags: Optional[List[str]] = None) -> List[CacheStrategy]:
+    def list_strategies(self, tags: list[str] | None = None) -> list[CacheStrategy]:
         """列出所有策略，可按标签过滤"""
         with self._lock:
             strategies = list(self._strategies.values())
@@ -790,7 +793,7 @@ class CacheStrategyManager:
             self.logger.error(f"保存配置失败: {e}")
             raise
 
-    def get_metrics(self, strategy_name: str) -> Optional[CacheMetrics]:
+    def get_metrics(self, strategy_name: str) -> CacheMetrics | None:
         """获取策略的性能指标"""
         with self._lock:
             return self._metrics.get(strategy_name)
@@ -807,7 +810,9 @@ class CacheStrategyManager:
         """更新策略的性能指标"""
         with self._lock:
             # 如果没有传入具体参数，从缓存实例获取统计数据
-            if hits == 0 and misses == 0 and evictions == 0 and memory_usage == 0 and disk_usage == 0:
+            # 检查是否需要从缓存实例获取统计数据
+            if (hits == 0 and misses == 0 and evictions == 0 and
+                memory_usage == 0 and disk_usage == 0):
                 cache_instance = self._cache_instances.get(strategy_name)
                 if cache_instance:
                     stats = cache_instance.get_stats()
@@ -836,7 +841,7 @@ class CacheStrategyManager:
             metrics.disk_usage = disk_usage
             metrics.last_access = datetime.now()
 
-    def get_all_metrics(self) -> Dict[str, CacheMetrics]:
+    def get_all_metrics(self) -> dict[str, CacheMetrics]:
         """获取所有策略的性能指标"""
         with self._lock:
             return self._metrics.copy()
@@ -847,17 +852,21 @@ class CacheStrategyManager:
             self._cache_instances[strategy_name] = cache_instance
             self.logger.debug(f"注册缓存实例: {strategy_name}")
 
-    def get_cache_instance(self, strategy_name: str) -> Optional[UnifiedCacheManager]:
+    def get_cache_instance(self, strategy_name: str) -> UnifiedCacheManager | None:
         """获取缓存实例"""
         with self._lock:
             if strategy_name not in self._cache_instances:
                 strategy = self.get_strategy(strategy_name)
                 if strategy:
-                    self._cache_instances[strategy_name] = UnifiedCacheManager(strategy)
-                    self.logger.info(f"为策略 {strategy_name} 创建缓存实例")
+                    # 导入事件感知缓存管理器
+                    from core.data.event_aware_unified_cache_manager import (
+                        EventAwareUnifiedCacheManager,
+                    )
+                    self._cache_instances[strategy_name] = EventAwareUnifiedCacheManager(strategy)
+                    self.logger.info(f"为策略 {strategy_name} 创建事件感知缓存实例")
             return self._cache_instances.get(strategy_name)
 
-    def get_cache_manager(self, strategy_name: str) -> Optional[UnifiedCacheManager]:
+    def get_cache_manager(self, strategy_name: str) -> UnifiedCacheManager | None:
         """获取缓存管理器（别名方法，与get_cache_instance相同）"""
         return self.get_cache_instance(strategy_name)
 
@@ -869,7 +878,9 @@ class CacheStrategyManager:
         with self._lock:
             expired_strategies = []
             for name, metrics in self._metrics.items():
-                if metrics.last_access and (current_time - metrics.last_access).total_seconds() > 86400:  # 24小时未访问
+                # 检查是否超过24小时未访问
+                if (metrics.last_access and
+                    (current_time - metrics.last_access).total_seconds() > 86400):
                     expired_strategies.append(name)
 
             for name in expired_strategies:
@@ -882,7 +893,7 @@ class CacheStrategyManager:
 
         return cleaned_count
 
-    def get_strategy_summary(self) -> Dict[str, Any]:
+    def get_strategy_summary(self) -> dict[str, Any]:
         """获取策略摘要信息"""
         with self._lock:
             summary = {
@@ -896,14 +907,18 @@ class CacheStrategyManager:
             # 按级别统计
             for strategy in self._strategies.values():
                 level = strategy.level.value
-                summary["strategies_by_level"][level] = summary["strategies_by_level"].get(level, 0) + 1
+                summary["strategies_by_level"][level] = (
+                    summary["strategies_by_level"].get(level, 0) + 1
+                )
 
                 priority = strategy.priority.name
-                summary["strategies_by_priority"][priority] = summary["strategies_by_priority"].get(priority, 0) + 1
+                summary["strategies_by_priority"][priority] = (
+                    summary["strategies_by_priority"].get(priority, 0) + 1
+                )
 
             return summary
 
-    def validate_all_strategies(self) -> Dict[str, List[str]]:
+    def validate_all_strategies(self) -> dict[str, list[str]]:
         """验证所有策略配置"""
         validation_results = {"valid": [], "invalid": [], "warnings": []}
 
@@ -935,7 +950,7 @@ class CacheStrategyManager:
 
 
 # 全局缓存策略管理器实例
-_cache_strategy_manager: Optional[CacheStrategyManager] = None
+_cache_strategy_manager: CacheStrategyManager | None = None
 _manager_lock = threading.Lock()
 
 

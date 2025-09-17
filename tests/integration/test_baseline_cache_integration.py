@@ -206,7 +206,6 @@ class TestBaselineCacheIntegration(unittest.TestCase):
     def test_cache_cleanup_functionality(self):
         """测试缓存清理功能"""
         # 创建一些缓存条目
-        cache = self.service._baseline_cache
 
         # 手动创建一些缓存文件
         test_keys = ["test1", "test2", "test3"]
@@ -251,12 +250,12 @@ class TestBaselineCacheIntegration(unittest.TestCase):
         mock_get_stocks.return_value = mock_stocks
 
         # 第一次调用（缓存未命中）
-        baseline1 = self.service.calculate_baseline(
+        self.service.calculate_baseline(
             data_type=DataType.STOCK_DAILY, start_date="2023-01-01", end_date="2023-01-03"
         )
 
         # 第二次调用（缓存命中）
-        baseline2 = self.service.calculate_baseline(
+        self.service.calculate_baseline(
             data_type=DataType.STOCK_DAILY, start_date="2023-01-01", end_date="2023-01-03"
         )
 

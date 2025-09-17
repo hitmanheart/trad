@@ -176,19 +176,19 @@ class TestCatalogRefreshServiceIntegration:
 
             try:
                 # 1. 冷启动
-                cold_start_id = refresh_service.trigger_cold_start()
+                refresh_service.trigger_cold_start()
                 time.sleep(1)
 
                 # 2. 增量刷新
-                incremental_id = refresh_service.trigger_incremental_refresh()
+                refresh_service.trigger_incremental_refresh()
                 time.sleep(1)
 
                 # 3. 验证
-                validation_id = refresh_service.trigger_validation()
+                refresh_service.trigger_validation()
                 time.sleep(1)
 
                 # 4. 全量扫描
-                full_scan_id = refresh_service.trigger_full_scan()
+                refresh_service.trigger_full_scan()
                 time.sleep(1)
 
                 # 检查任务历史
@@ -223,8 +223,7 @@ class TestCatalogRefreshServiceIntegration:
                 refresh_service.trigger_cold_start()
                 time.sleep(1)
 
-                initial_metrics = refresh_service.get_metrics()
-                initial_scanned = initial_metrics.total_files_scanned
+                refresh_service.get_metrics()
 
                 # 添加新文件
                 new_file = temp_data_dir / "stock_daily" / "000002.SZ.csv"
@@ -321,9 +320,9 @@ class TestCatalogRefreshServiceIntegration:
 
                 # 验证同时运行的任务数量不超过限制
                 running_tasks = [task for task in history if task.status.value == "running"]
-                assert len(running_tasks) <= max_concurrent, (
-                    f"并发任务数量超过限制: {len(running_tasks)} > {max_concurrent}"
-                )
+                assert (
+                    len(running_tasks) <= max_concurrent
+                ), f"并发任务数量超过限制: {len(running_tasks)} > {max_concurrent}"
 
             finally:
                 refresh_service.stop()

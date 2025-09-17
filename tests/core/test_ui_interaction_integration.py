@@ -386,16 +386,16 @@ class TestUIInteractionBasic:
         )
 
         # 创建组件
-        assert renderer.create_component(button) == True
-        assert renderer.create_component(input_field) == True
+        assert renderer.create_component(button)
+        assert renderer.create_component(input_field)
 
         # 验证组件存在
         assert renderer.get_component("test_button") is not None
         assert renderer.get_component("test_input") is not None
 
         # 渲染组件
-        assert renderer.render_component("test_button") == True
-        assert renderer.render_component("test_input") == True
+        assert renderer.render_component("test_button")
+        assert renderer.render_component("test_input")
 
         # 检查渲染计数
         assert renderer.render_count == 2
@@ -440,8 +440,8 @@ class TestUIInteractionBasic:
         )
 
         # 处理交互
-        assert interaction_handler.handle_interaction(click_interaction) == True
-        assert interaction_handler.handle_interaction(hover_interaction) == True
+        assert interaction_handler.handle_interaction(click_interaction)
+        assert interaction_handler.handle_interaction(hover_interaction)
 
         # 验证事件处理
         assert len(click_events) == 1
@@ -486,7 +486,7 @@ class TestUIInteractionBasic:
             session_id=session1.id,
         )
 
-        assert session_manager.add_interaction(session1.id, interaction) == True
+        assert session_manager.add_interaction(session1.id, interaction)
 
         # 检查会话统计
         stats = session_manager.get_session_stats(session1.id)
@@ -495,7 +495,7 @@ class TestUIInteractionBasic:
         assert stats["interaction_count"] == 1
 
         # 结束会话
-        assert session_manager.end_session(session1.id) == True
+        assert session_manager.end_session(session1.id)
 
         # 检查会话已结束
         ended_session = session_manager.get_session(session1.id)
@@ -519,7 +519,7 @@ class TestUIInteractionBasic:
             properties={"text": "初始状态"},
         )
 
-        assert renderer.create_component(component) == True
+        assert renderer.create_component(component)
 
         # 测试状态变更
         states_to_test = [UIState.LOADING, UIState.DISABLED, UIState.FOCUSED, UIState.READY]
@@ -528,7 +528,7 @@ class TestUIInteractionBasic:
             success = renderer.update_component(
                 "state_test_component", {"state": state, "text": f"状态: {state.value}"}
             )
-            assert success == True
+            assert success
 
             updated_component = renderer.get_component("state_test_component")
             assert updated_component.properties["state"] == state
@@ -635,10 +635,10 @@ class TestUIInteractionBasic:
                 )
 
                 # 处理交互
-                assert interaction_handler.handle_interaction(interaction) == True
+                assert interaction_handler.handle_interaction(interaction)
 
                 # 添加到会话
-                assert session_manager.add_interaction(session.id, interaction) == True
+                assert session_manager.add_interaction(session.id, interaction)
 
         # 验证每个设备的交互记录
         for session in sessions:
@@ -710,8 +710,8 @@ class TestUIInteractionIntegration:
 
         # 创建和渲染所有组件
         for component in ui_components:
-            assert renderer.create_component(component) == True
-            assert renderer.render_component(component.id) == True
+            assert renderer.create_component(component)
+            assert renderer.render_component(component.id)
 
         # 3. 模拟用户登录流程
         login_interactions = [
@@ -778,11 +778,11 @@ class TestUIInteractionIntegration:
 
         # 处理登录交互
         for interaction in login_interactions:
-            assert interaction_handler.handle_interaction(interaction) == True
-            assert session_manager.add_interaction(session.id, interaction) == True
+            assert interaction_handler.handle_interaction(interaction)
+            assert session_manager.add_interaction(session.id, interaction)
 
         # 验证登录成功
-        assert login_success == True
+        assert login_success
 
         # 4. 模拟仪表板操作
         dashboard_interactions = [
@@ -817,8 +817,8 @@ class TestUIInteractionIntegration:
 
         # 处理仪表板交互
         for interaction in dashboard_interactions:
-            assert interaction_handler.handle_interaction(interaction) == True
-            assert session_manager.add_interaction(session.id, interaction) == True
+            assert interaction_handler.handle_interaction(interaction)
+            assert session_manager.add_interaction(session.id, interaction)
 
         # 5. 验证完整工作流结果
         session_stats = session_manager.get_session_stats(session.id)
@@ -1003,7 +1003,7 @@ class TestUIInteractionIntegration:
         assert successful_interactions >= 2  # 至少后2个成功
 
         # 检查会话错误记录
-        session_stats = session_manager.get_session_stats(session.id)
+        session_manager.get_session_stats(session.id)
         assert len(session.errors) >= 0  # 可能有错误记录
 
         # 测试组件状态恢复
@@ -1022,7 +1022,7 @@ class TestUIInteractionIntegration:
     def test_responsive_ui_adaptation(self, integrated_ui_system):
         """测试响应式UI适配"""
         renderer = integrated_ui_system["renderer"]
-        session_manager = integrated_ui_system["session_manager"]
+        integrated_ui_system["session_manager"]
 
         # 创建响应式组件
         responsive_components = [

@@ -495,7 +495,7 @@ class TestBootstrapIntegration:
 
         # 获取启动时间
         status_before = get_application_status()
-        start_time = status_before["start_time"]
+        status_before["start_time"]
 
         # 等待一小段时间
         time.sleep(0.1)
@@ -564,7 +564,6 @@ class TestBootstrapErrorHandling:
         bootstrap = ApplicationBootstrap._instance
         if bootstrap:
             # 模拟异常情况
-            original_cleanup = bootstrap._cleanup_resources
             bootstrap._cleanup_resources = Mock(side_effect=Exception("清理失败"))
 
         # 关闭应用程序（应该处理异常）

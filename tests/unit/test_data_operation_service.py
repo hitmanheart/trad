@@ -66,9 +66,7 @@ class TestDataOperationService(unittest.TestCase):
 
     def test_orchestrate_with_invalid_data_types(self):
         """测试无效数据类型处理"""
-        with patch(
-            "services.unified_data_status_service.unified_data_status_service"
-        ) as mock_status_service:
+        with patch("services.unified_data_status_service.unified_data_status_service"):
             # 调用时传入空数据类型列表
             result = self.service.orchestrate_unified_data_analysis_and_download([], ["000001.SH"])
 

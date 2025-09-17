@@ -468,7 +468,7 @@ class MockQuery:
     def count(self) -> int:
         """获取结果数量"""
         sql = f"SELECT COUNT(*) FROM {self.model_class.__name__.lower()}"
-        result = self.session.database.execute_query(self.session.connection_id, sql)
+        self.session.database.execute_query(self.session.connection_id, sql)
         return random.randint(0, 1000)  # 模拟计数结果
 
     def _build_sql(self) -> str:
@@ -1021,9 +1021,9 @@ class TestDatabaseOrmIntegration:
             # 验证SQL构建
             sql = query._build_sql()
             for expected_part in test["expected_sql_contains"]:
-                assert expected_part.lower() in sql.lower(), (
-                    f"Expected '{expected_part}' in SQL: {sql}"
-                )
+                assert (
+                    expected_part.lower() in sql.lower()
+                ), f"Expected '{expected_part}' in SQL: {sql}"
 
             query_results[test["name"]] = {
                 "sql": sql,
@@ -1102,7 +1102,7 @@ class TestDatabaseOrmIntegration:
                     # 执行查询并统计性能
                     start_time = time.time()
                     try:
-                        result = database.execute_query(connection_id, sql)
+                        database.execute_query(connection_id, sql)
                         execution_time = time.time() - start_time
 
                         with stats_lock:
@@ -1361,7 +1361,7 @@ class TestDatabaseOrmIntegration:
             }
 
         # 验证数据一致性
-        for test_name, result in test_results.items():
+        for _test_name, result in test_results.items():
             assert result["successful_operations"] >= 0
 
             # 验证余额不为负（业务规则）

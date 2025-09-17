@@ -1012,7 +1012,7 @@ class TestCachePerformance:
         monitor = MockCachePerformanceMonitor()
 
         # 模拟缓存操作并记录指标
-        start_time = time.time()
+        time.time()
 
         for i in range(100):
             key = f"perf_key_{i}"
@@ -1021,7 +1021,7 @@ class TestCachePerformance:
             # 记录操作时间
             op_start = time.time()
             memory_cache.set(key, value)
-            retrieved = memory_cache.get(key)
+            memory_cache.get(key)
             op_time = time.time() - op_start
 
             monitor.record_metric("response_time", op_time)
@@ -1114,7 +1114,7 @@ class TestCachePerformance:
         successful_operations = 0
 
         for worker_results in results:
-            for key, success in worker_results:
+            for _key, success in worker_results:
                 total_operations += 1
                 if success:
                     successful_operations += 1
@@ -1145,7 +1145,7 @@ class TestCachePerformance:
         assert 0 <= memory_usage["memory_efficiency"] <= 1
 
         # 清理过期条目
-        expired_count = memory_cache.cleanup_expired()
+        memory_cache.cleanup_expired()
 
         # 清空缓存
         memory_cache.clear()
@@ -1328,7 +1328,6 @@ class TestCacheIntegration:
             return worker_stats
 
         # 启动压力测试
-        stress_threads = []
         stress_results = []
 
         with ThreadPoolExecutor(max_workers=5) as executor:

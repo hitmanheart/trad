@@ -508,9 +508,9 @@ class MockMessageBroker:
                     try:
                         # 调用回调函数处理消息
                         if asyncio.iscoroutinefunction(consumer_config.callback):
-                            result = await consumer_config.callback(message)
+                            await consumer_config.callback(message)
                         else:
-                            result = consumer_config.callback(message)
+                            consumer_config.callback(message)
 
                         # 自动确认或等待手动确认
                         if consumer_config.auto_ack:
@@ -1149,7 +1149,7 @@ class TestMessageQueueIntegration:
         # 验证吞吐量
         total_messages = queue_count * messages_per_queue
         send_throughput = total_messages / send_time
-        process_throughput = len(consumed_messages) / processing_time
+        len(consumed_messages) / processing_time
 
         assert send_throughput > 1000  # 至少1000 msg/s发送速度
         assert len(consumed_messages) >= total_messages * 0.9  # 至少90%的消息被处理
@@ -1206,7 +1206,7 @@ class TestMessageQueueIntegration:
 
         # 验证失败消息进入死信队列
         dlq_stats = broker.get_queue_stats("reliability_dlq")
-        reliability_stats = broker.get_queue_stats("reliability_queue")
+        broker.get_queue_stats("reliability_queue")
 
         # 应该有一些消息因为重试失败进入死信队列
         assert dlq_stats is not None

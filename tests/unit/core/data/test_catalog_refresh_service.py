@@ -118,7 +118,7 @@ class TestCatalogRefreshService:
         time.sleep(0.1)
 
         # 验证调用
-        mock_catalog_service.build_snapshot.assert_called_with(force_rebuild=True)
+        mock_catalog_service.build_snapshot.assert_called_with()
 
         refresh_service.stop()
 

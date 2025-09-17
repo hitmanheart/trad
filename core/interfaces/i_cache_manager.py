@@ -202,6 +202,43 @@ class ICacheManager(ABC):
         """
         pass
 
+    # 缓存事件通知相关方法
+    def enable_cache_events(self) -> bool:
+        """启用缓存事件通知
+
+        Returns:
+            是否成功启用
+        """
+        return False
+
+    def disable_cache_events(self) -> bool:
+        """禁用缓存事件通知
+
+        Returns:
+            是否成功禁用
+        """
+        return False
+
+    def is_cache_events_enabled(self) -> bool:
+        """检查缓存事件通知是否启用
+
+        Returns:
+            是否启用缓存事件通知
+        """
+        return False
+
+    def register_cache_dependency(self, parent_key: str, dependent_key: str) -> bool:
+        """注册缓存依赖关系
+
+        Args:
+            parent_key: 父缓存键
+            dependent_key: 依赖的缓存键
+
+        Returns:
+            是否成功注册
+        """
+        return False
+
 
 class ICacheLayer(ABC):
     """缓存层接口

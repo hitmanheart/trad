@@ -183,7 +183,7 @@ class MockConfigLoader:
         self.loaded_configs[source] = new_config
 
         # 通知所有监听器
-        for watch_id, watcher in self.watchers.items():
+        for _watch_id, watcher in self.watchers.items():
             if watcher["source"] == source:
                 try:
                     watcher["callback"](source, new_config)
@@ -332,7 +332,7 @@ class MockConfigValidator:
                 # 范围检查
                 if (
                     "min" in field_config
-                    and isinstance(value, (int, float))
+                    and isinstance(value, int | float)
                     and value < field_config["min"]
                 ):
                     errors.append(
@@ -341,7 +341,7 @@ class MockConfigValidator:
 
                 if (
                     "max" in field_config
-                    and isinstance(value, (int, float))
+                    and isinstance(value, int | float)
                     and value > field_config["max"]
                 ):
                     errors.append(
@@ -776,9 +776,9 @@ class TestConfigEnvironmentIntegration:
 
     def test_multi_environment_config_management(self, integrated_config_system):
         """测试多环境配置管理"""
-        loader = integrated_config_system["loader"]
+        integrated_config_system["loader"]
         env_manager = integrated_config_system["environment_manager"]
-        validator = integrated_config_system["validator"]
+        integrated_config_system["validator"]
 
         # 定义基础配置
         base_config = {
@@ -895,7 +895,7 @@ class TestConfigEnvironmentIntegration:
 
             # 模拟从缓存获取配置
             if cache_key in loader.cache:
-                cached_data = loader.cache[cache_key]["data"]
+                loader.cache[cache_key]["data"]
                 loader.cache[cache_key]["hit_count"] += 1
 
             access_time = time.time() - start_time
@@ -903,8 +903,8 @@ class TestConfigEnvironmentIntegration:
 
         # 计算性能统计
         avg_cache_access_time = sum(cache_access_times) / len(cache_access_times)
-        max_cache_access_time = max(cache_access_times)
-        min_cache_access_time = min(cache_access_times)
+        max(cache_access_times)
+        min(cache_access_times)
 
         # 验证缓存效果
         assert loader.cache[cache_key]["hit_count"] == 100
@@ -940,7 +940,7 @@ class TestConfigEnvironmentIntegration:
 
             for _ in range(50):
                 if cache_key in loader.cache:
-                    cached_data = loader.cache[cache_key]["data"]
+                    loader.cache[cache_key]["data"]
                     loader.cache[cache_key]["hit_count"] += 1
 
             access_time = time.time() - start_time
@@ -1145,7 +1145,7 @@ class TestConfigEnvironmentIntegration:
     def test_config_hot_reload_and_monitoring(self, integrated_config_system):
         """测试配置热重载和监控"""
         loader = integrated_config_system["loader"]
-        env_manager = integrated_config_system["environment_manager"]
+        integrated_config_system["environment_manager"]
 
         # 初始配置
         initial_config = {
@@ -1196,7 +1196,7 @@ class TestConfigEnvironmentIntegration:
             reload_history.append(reload_entry)
 
         # 注册监控器
-        watch_id = loader.watch_config(source, config_monitor)
+        loader.watch_config(source, config_monitor)
 
         # 模拟配置热更新场景
         hot_reload_scenarios = [
@@ -1288,7 +1288,7 @@ class TestConfigEnvironmentIntegration:
     def test_config_performance_under_load(self, integrated_config_system):
         """测试高负载下的配置性能"""
         loader = integrated_config_system["loader"]
-        env_manager = integrated_config_system["environment_manager"]
+        integrated_config_system["environment_manager"]
         validator = integrated_config_system["validator"]
 
         # 创建大规模配置数据
@@ -1393,15 +1393,15 @@ class TestConfigEnvironmentIntegration:
 
         if all_access_times:
             avg_access_time = sum(all_access_times) / len(all_access_times)
-            max_access_time = max(all_access_times)
-            min_access_time = min(all_access_times)
+            max(all_access_times)
+            min(all_access_times)
 
             # 计算百分位数
             sorted_times = sorted(all_access_times)
             p95_time = sorted_times[int(len(sorted_times) * 0.95)]
             p99_time = sorted_times[int(len(sorted_times) * 0.99)]
         else:
-            avg_access_time = max_access_time = min_access_time = p95_time = p99_time = 0
+            avg_access_time = p95_time = p99_time = 0
 
         # 计算吞吐量
         throughput = total_accesses / concurrent_total_time if concurrent_total_time > 0 else 0

@@ -355,7 +355,7 @@ class TestUnifiedDownloaderCatalogIntegration:
             )
 
         # 记录初始状态
-        initial_entries = catalog_service.get_current_snapshot().entries.copy()
+        catalog_service.get_current_snapshot().entries.copy()
 
         # 模拟部分成功的批量下载
         stock_dir = temp_data_dir / "unified" / "stock_daily"

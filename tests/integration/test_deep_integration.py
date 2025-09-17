@@ -408,7 +408,7 @@ class TestDeepIntegration:
 
     def test_audit_logging_integration(self, unified_service):
         """测试审计日志集成"""
-        audit_logger = AuditLogger()
+        AuditLogger()
 
         # 执行各种操作以触发审计日志
         catalog_adapter = CatalogServiceAdapter(unified_service)
@@ -622,10 +622,10 @@ class TestDeepIntegrationPerformance:
         try:
             for _ in range(100):
                 catalog_adapter.get_symbols_by_data_type("stock_data")
-                coverage = performance_unified_service.get_data_coverage("stock_data")
+                performance_unified_service.get_data_coverage("stock_data")
 
                 stock_manager = meta_factory.get_manager("stock_data")
-                metadata = stock_manager.get_metadata()
+                stock_manager.get_metadata()
 
             final_memory = process.memory_info().rss / 1024 / 1024  # MB
             memory_increase = final_memory - initial_memory

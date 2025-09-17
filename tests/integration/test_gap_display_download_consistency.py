@@ -287,7 +287,7 @@ class TestGapDisplayDownloadConsistency(unittest.TestCase):
             mock_analyze.return_value = mock_result
 
             # 执行展示和下载流程
-            display_result = self.adapter._analyze_download_requirements(
+            self.adapter._analyze_download_requirements(
                 data_type="stock",
                 symbols=self.test_symbols,
                 start_date=self.test_start_date,
@@ -295,7 +295,7 @@ class TestGapDisplayDownloadConsistency(unittest.TestCase):
                 trace_id=self.test_trace_id,
             )
 
-            download_result = self.adapter.trigger_unified_download(
+            self.adapter.trigger_unified_download(
                 dry_run=True,
                 symbols=self.test_symbols,
                 data_type="stock",
@@ -371,8 +371,6 @@ class TestGapDisplayDownloadConsistency(unittest.TestCase):
             )
 
             # 验证预估计算的正确性（2个缺口）
-            expected_time = "0.2 分钟"  # 2 * 0.12分钟，格式化为字符串
-            expected_volume = "5.0"  # 2 * 2.5MB，格式化为字符串
 
             # 由于Mock可能导致实际计算结果为0，我们先验证一致性，然后检查实际值
             self.assertEqual(display_result["estimated_time"], download_result["estimated_time"])

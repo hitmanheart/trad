@@ -229,10 +229,74 @@ class AppConfig:
             # 注册新闻数据服务
             self._container.register(INewsDataService, NewsDataDownloader)
 
+            # 注册UI服务层
+            self._register_ui_services(config.get("ui", {}))
+
             logger.debug("已注册业务服务")
 
         except Exception as e:
             logger.error(f"注册业务服务失败: {e}")
+            raise
+
+    def _register_ui_services(self, config: dict) -> None:
+        """注册UI服务层
+
+        Args:
+            config: UI服务配置字典
+        """
+        try:
+            # 延迟导入避免循环依赖
+            from core.data.catalog_service import CatalogService
+            from core.data.unified_data_access_service import UnifiedDataAccessService
+            from services.gap_analysis_service import GapAnalysisService
+            from ui.services.catalog_ui_data_service import CatalogUIDataService
+
+            # 注册CatalogService（如果尚未注册）
+            if not self._container.is_registered(CatalogService):
+                self._container.register(CatalogService, CatalogService)
+
+            # 注册UnifiedDataAccessService（如果尚未注册）
+            if not self._container.is_registered(UnifiedDataAccessService):
+                self._container.register(UnifiedDataAccessService, UnifiedDataAccessService)
+
+            # 注册GapAnalysisService（如果尚未注册）
+            if not self._container.is_registered(GapAnalysisService):
+                self._container.register(GapAnalysisService, GapAnalysisService)
+
+            # 注册CatalogUIDataService，支持渐进式迁移
+            def create_catalog_ui_data_service(container) -> CatalogUIDataService:
+                """CatalogUIDataService工厂函数，支持渐进式迁移"""
+                # 优先使用统一数据访问服务
+                unified_service = None
+                catalog_service = None
+
+                try:
+                    unified_service = container.resolve(UnifiedDataAccessService)
+                except Exception:
+                    # 回退到传统CatalogService
+                    try:
+                        catalog_service = container.resolve(CatalogService)
+                    except Exception:
+                        catalog_service = CatalogService()
+
+                # 获取Gap分析服务
+                try:
+                    gap_service = container.resolve(GapAnalysisService)
+                except Exception:
+                    gap_service = GapAnalysisService()
+
+                return CatalogUIDataService(
+                    catalog_service=catalog_service,
+                    gap_analysis_service=gap_service,
+                    unified_data_service=unified_service,
+                )
+
+            self._container.register_factory(CatalogUIDataService, create_catalog_ui_data_service)
+
+            logger.debug("已注册UI服务层")
+
+        except Exception as e:
+            logger.error(f"注册UI服务失败: {e}")
             raise
 
     def _register_command_bus_and_facade(self, config: dict) -> None:

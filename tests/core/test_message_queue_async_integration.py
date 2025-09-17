@@ -942,7 +942,7 @@ class TestMessageQueueAsyncIntegration:
         assert published_count == 3  # orders, notifications, analytics
 
         # 2. 提交相关的异步任务
-        task_ids = [
+        [
             processor.submit_task("process_order", order_data, MessagePriority.HIGH),
             processor.submit_task(
                 "send_notification",
@@ -1252,7 +1252,7 @@ class TestMessageQueueAsyncIntegration:
 
     def test_system_fault_tolerance(self, integrated_system):
         """测试系统容错能力"""
-        broker = integrated_system["broker"]
+        integrated_system["broker"]
         processor = integrated_system["processor"]
 
         # 故障注入计数器

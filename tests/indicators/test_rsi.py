@@ -262,7 +262,7 @@ class TestRSI:
         result = rsi.calculate(data.copy())
 
         # 对于恒定价格，RSI应该是NaN（因为没有价格变化）
-        valid_rsi = result["rsi_5"].dropna()
+        result["rsi_5"].dropna()
         # 由于价格没有变化，gain和loss都为0，导致除零，结果应该是NaN
         # 或者如果实现处理了除零情况，RSI可能是50（中性值）
         assert len(result) == 20

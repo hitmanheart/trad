@@ -30,7 +30,7 @@ class TestDataValidator:
         validator = DataValidator("daily", default_config)
         assert validator.config is not None
         assert validator.data_type == "daily"
-        assert validator.is_enabled == True
+        assert validator.is_enabled
 
     def test_init_custom_config(self):
         """测试自定义配置初始化"""
@@ -219,7 +219,7 @@ class TestDataValidator:
         }
         validator = DataValidator("daily", config)
 
-        with patch("trad_data.data_validator.logger") as mock_logger:
+        with patch("trad_data.data_validator.logger"):
             validator.validate(data, "TEST001")
             # 验证处理完成
             assert True
@@ -239,7 +239,7 @@ class TestDataValidator:
         }
         validator = DataValidator("daily", config)
 
-        with patch("trad_data.data_validator.logger") as mock_logger:
+        with patch("trad_data.data_validator.logger"):
             validator.validate(data, "TEST001")
             # 验证处理完成
             assert True
@@ -258,7 +258,7 @@ class TestDataValidator:
         }
         validator = DataValidator("daily", config)
 
-        with patch("trad_data.data_validator.logger") as mock_logger:
+        with patch("trad_data.data_validator.logger"):
             result, report = validator.validate(data, "TEST001")
             # 验证正常处理
             assert isinstance(result, pd.DataFrame)

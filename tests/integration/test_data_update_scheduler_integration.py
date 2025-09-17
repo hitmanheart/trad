@@ -73,7 +73,7 @@ class TestDataUpdateSchedulerIntegration:
         self.scheduler.start_scheduler()
 
         # 添加任务
-        task_id = self.scheduler.trigger_manual_update(DataUpdateTaskType.SHARE_CAPITAL)
+        self.scheduler.trigger_manual_update(DataUpdateTaskType.SHARE_CAPITAL)
 
         # 验证系统状态更新
         status = self.scheduler.get_status()
@@ -228,7 +228,7 @@ class TestDataUpdateSchedulerIntegration:
         self.scheduler.start_scheduler()
 
         # 触发任务
-        task_id = self.scheduler.trigger_manual_update(DataUpdateTaskType.SHARE_CAPITAL)
+        self.scheduler.trigger_manual_update(DataUpdateTaskType.SHARE_CAPITAL)
 
         # 验证日志调用
         mock_logger.info.assert_called()

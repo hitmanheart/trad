@@ -13,6 +13,7 @@ import pytest
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
+# 导入必须在sys.path.insert之后立即进行
 from core.error_response import (
     ErrorCategory,
     ErrorCode,
@@ -287,7 +288,7 @@ class TestEndToEndScenarios:
         def data_operation():
             """模拟数据操作"""
             # 获取当前trace_id
-            current_trace = TraceContext.get_trace_id()
+            TraceContext.get_trace_id()
 
             # 模拟异常
             raise DataError("数据库连接失败")

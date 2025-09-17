@@ -1350,7 +1350,7 @@ class TestMonitoringLoggingBasic:
 
         # 测试告警确认
         assert alert_manager.acknowledge_alert(cpu_alert.id, "admin")
-        active_alerts = alert_manager.get_active_alerts()
+        alert_manager.get_active_alerts()
         acknowledged_alerts = [
             a for a in alert_manager.alerts.values() if a.status == AlertStatus.ACKNOWLEDGED
         ]
@@ -1878,7 +1878,7 @@ class TestMonitoringLoggingIntegration:
     def test_alert_escalation_and_notification(self, monitoring_system):
         """测试告警升级和通知机制"""
         alert_manager = monitoring_system["alert_manager"]
-        metrics_collector = monitoring_system["metrics_collector"]
+        monitoring_system["metrics_collector"]
 
         # 设置告警升级规则
         alert_manager.add_alert_rule(

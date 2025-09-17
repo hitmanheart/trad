@@ -827,7 +827,7 @@ class TestPerformanceCachingIntegration:
                     cache.put(key, value)
                     operation_type = "write"
                 else:
-                    result = cache.get(key)
+                    cache.get(key)
                     operation_type = "read"
 
                 operation_time = (time.time() - operation_start) * 1000
@@ -1232,7 +1232,7 @@ class TestPerformanceCachingIntegration:
     def test_cache_warming_and_preloading_strategies(self, integrated_system):
         """测试缓存预热和预加载策略"""
         cache = integrated_system["cache"]
-        monitor = integrated_system["monitor"]
+        integrated_system["monitor"]
 
         # 定义预加载数据集
         preload_data = {f"popular_key_{i}": f"popular_value_{i}" * 20 for i in range(50)}

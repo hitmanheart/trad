@@ -23,3 +23,8 @@ class EventType(Enum):
     DATA_SAVE = "DATA_SAVE"  # 数据保存事件
     BATCH_OPERATION = "BATCH_OPERATION"  # 批量操作事件
     METADATA_UPDATE = "METADATA_UPDATE"  # 元数据更新事件
+
+    # 缓存事件类型
+    CACHE_INVALIDATE = "CACHE_INVALIDATE"  # 缓存失效事件
+    CACHE_UPDATE = "CACHE_UPDATE"  # 缓存更新事件
+    CACHE_CLEAR = "CACHE_CLEAR"  # 缓存清理事件

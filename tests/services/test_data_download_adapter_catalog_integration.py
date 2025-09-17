@@ -246,7 +246,7 @@ class TestDataDownloadAdapterCatalogIntegration(unittest.TestCase):
                 self.mock_gap_service.analyze_gaps.return_value = mock_gap_result
 
                 # 执行测试
-                result = self.adapter._analyze_download_requirements(
+                self.adapter._analyze_download_requirements(
                     data_type=input_type,
                     symbols=self.test_symbols,
                     start_date=self.test_start_date,

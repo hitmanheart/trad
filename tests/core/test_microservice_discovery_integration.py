@@ -1156,7 +1156,7 @@ class TestMicroserviceDiscoveryIntegration:
     def test_end_to_end_service_workflow(self, microservice_system):
         """测试端到端服务工作流"""
         service_registry = microservice_system["service_registry"]
-        load_balancer = microservice_system["load_balancer"]
+        microservice_system["load_balancer"]
         gateway = microservice_system["gateway"]
 
         # 注册多个微服务
@@ -1230,7 +1230,7 @@ class TestMicroserviceDiscoveryIntegration:
     def test_service_failure_and_recovery(self, microservice_system):
         """测试服务故障和恢复"""
         service_registry = microservice_system["service_registry"]
-        load_balancer = microservice_system["load_balancer"]
+        microservice_system["load_balancer"]
         gateway = microservice_system["gateway"]
 
         # 注册服务实例

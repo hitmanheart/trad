@@ -1169,7 +1169,7 @@ class TestDistributedMicroserviceGovernanceBasic:
 
         # 不同key可能路由到不同实例
         client_info2 = {"key": "user456"}
-        selected3 = lb_consistent.select_instance("test-service", instances, client_info2)
+        lb_consistent.select_instance("test-service", instances, client_info2)
         # 注意：由于哈希的随机性，这里不强制要求不同，但通常会不同
 
     def test_circuit_breaker_functionality(self):
@@ -1472,7 +1472,7 @@ class TestDistributedMicroserviceGovernanceIntegration:
         # 验证分布式追踪
         # 获取最近的追踪记录
         all_traces = []
-        for trace_id, spans in service_mesh.tracer.traces.items():
+        for _trace_id, spans in service_mesh.tracer.traces.items():
             all_traces.extend(spans)
 
         assert len(all_traces) >= len(successful_calls)  # 每次成功调用都应该有追踪
@@ -1783,7 +1783,7 @@ class TestDistributedMicroserviceGovernanceIntegration:
 
         # 验证分布式追踪数据
         all_trace_spans = []
-        for trace_id, spans in service_mesh.tracer.traces.items():
+        for _trace_id, spans in service_mesh.tracer.traces.items():
             all_trace_spans.extend(spans)
 
         # 应该有足够的追踪数据

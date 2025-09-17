@@ -174,7 +174,7 @@ class TestContainerBasicFunctionality:
         assert isinstance(data_source.logger, MockLogger), "依赖应该被正确注入"
 
         # 验证依赖功能
-        data = data_source.get_data()
+        data_source.get_data()
         assert len(data_source.logger.logs) > 0, "依赖的日志器应该被调用"
 
     def test_complex_dependency_chain(self):
@@ -494,8 +494,8 @@ class TestConcurrencyAndPerformance:
         start_time = time.time()
 
         for _ in range(1000):
-            logger = self.container.resolve(ILogger)
-            data_source = self.container.resolve(IDataSource)
+            self.container.resolve(ILogger)
+            self.container.resolve(IDataSource)
 
         end_time = time.time()
         duration = end_time - start_time

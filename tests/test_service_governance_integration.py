@@ -497,7 +497,7 @@ class TestEndToEndIntegration:
 
         try:
             # 启动所有服务
-            task_ids = orchestrator.start_all_services()
+            orchestrator.start_all_services()
 
             # 等待任务完成
             time.sleep(2)
@@ -507,7 +507,7 @@ class TestEndToEndIntegration:
             assert orchestrator.get_service_state("service_b") == ServiceState.RUNNING
 
             # 停止所有服务
-            stop_task_ids = orchestrator.stop_all_services()
+            orchestrator.stop_all_services()
 
             # 等待停止完成
             time.sleep(2)
@@ -606,7 +606,7 @@ class TestEndToEndIntegration:
 
         try:
             # 启动服务
-            task_ids = orchestrator.start_all_services()
+            orchestrator.start_all_services()
 
             # 等待启动完成
             time.sleep(2)

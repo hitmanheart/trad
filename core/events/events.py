@@ -168,3 +168,65 @@ class MetadataUpdateEvent(Event):
 
     def __post_init__(self):
         self.type = EventType.METADATA_UPDATE
+
+
+@dataclass
+class CacheInvalidateEvent(Event):
+    """
+    缓存失效事件
+    当数据更新需要使相关缓存失效时触发。
+    """
+
+    # 必须提供的字段
+    cache_key: str  # 缓存键
+    cache_type: str  # 缓存类型：data_type, symbol, query等
+    # 可选字段
+    affected_keys: list[str] = field(default_factory=list)  # 受影响的相关缓存键
+    invalidation_reason: str = "data_update"  # 失效原因
+    cascade: bool = True  # 是否级联失效
+    metadata: dict[str, Any] = field(default_factory=dict)
+    timestamp: datetime = field(default_factory=datetime.now)
+
+    def __post_init__(self):
+        self.type = EventType.CACHE_INVALIDATE
+
+
+@dataclass
+class CacheUpdateEvent(Event):
+    """
+    缓存更新事件
+    当缓存内容需要主动更新时触发。
+    """
+
+    # 必须提供的字段
+    cache_key: str  # 缓存键
+    cache_type: str  # 缓存类型
+    # 可选字段
+    new_value: Any = None  # 新的缓存值
+    ttl: int | None = None  # 生存时间（秒）
+    priority: str = "normal"  # 更新优先级：high, normal, low
+    metadata: dict[str, Any] = field(default_factory=dict)
+    timestamp: datetime = field(default_factory=datetime.now)
+
+    def __post_init__(self):
+        self.type = EventType.CACHE_UPDATE
+
+
+@dataclass
+class CacheClearEvent(Event):
+    """
+    缓存清理事件
+    当需要清理特定范围的缓存时触发。
+    """
+
+    # 必须提供的字段
+    clear_scope: str  # 清理范围：all, pattern, type等
+    # 可选字段
+    pattern: str | None = None  # 清理模式（如果scope为pattern）
+    cache_type: str | None = None  # 缓存类型（如果scope为type）
+    force: bool = False  # 是否强制清理
+    metadata: dict[str, Any] = field(default_factory=dict)
+    timestamp: datetime = field(default_factory=datetime.now)
+
+    def __post_init__(self):
+        self.type = EventType.CACHE_CLEAR

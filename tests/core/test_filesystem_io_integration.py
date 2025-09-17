@@ -435,7 +435,7 @@ class MockFileSystem:
                     return False
 
                 # 删除文件
-                file_info = self.files.pop(normalized_path)
+                self.files.pop(normalized_path)
                 self.file_contents.pop(normalized_path, None)
 
                 # 记录操作
@@ -994,11 +994,11 @@ class TestFileSystemIOBasic:
         fs = filesystem["fs"]
 
         # 创建目录
-        assert fs.create_directory("/test_dir") == True
+        assert fs.create_directory("/test_dir")
 
         # 创建文件
         test_content = b"Hello, World!"
-        assert fs.create_file("/test_dir/test.txt", test_content) == True
+        assert fs.create_file("/test_dir/test.txt", test_content)
 
         # 读取文件
         read_content = fs.read_file("/test_dir/test.txt")
@@ -1006,25 +1006,25 @@ class TestFileSystemIOBasic:
 
         # 写入文件
         new_content = b"Updated content"
-        assert fs.write_file("/test_dir/test.txt", new_content) == True
+        assert fs.write_file("/test_dir/test.txt", new_content)
 
         # 验证更新
         updated_content = fs.read_file("/test_dir/test.txt")
         assert updated_content == new_content
 
         # 复制文件
-        assert fs.copy_file("/test_dir/test.txt", "/test_dir/test_copy.txt") == True
+        assert fs.copy_file("/test_dir/test.txt", "/test_dir/test_copy.txt")
         copy_content = fs.read_file("/test_dir/test_copy.txt")
         assert copy_content == new_content
 
         # 移动文件
-        assert fs.move_file("/test_dir/test_copy.txt", "/test_dir/moved.txt") == True
+        assert fs.move_file("/test_dir/test_copy.txt", "/test_dir/moved.txt")
         moved_content = fs.read_file("/test_dir/moved.txt")
         assert moved_content == new_content
         assert fs.read_file("/test_dir/test_copy.txt") is None
 
         # 删除文件
-        assert fs.delete_file("/test_dir/test.txt") == True
+        assert fs.delete_file("/test_dir/test.txt")
         assert fs.read_file("/test_dir/test.txt") is None
 
         # 检查统计信息
@@ -1040,10 +1040,10 @@ class TestFileSystemIOBasic:
         fs = filesystem["fs"]
 
         # 创建目录结构
-        assert fs.create_directory("/project") == True
-        assert fs.create_directory("/project/src") == True
-        assert fs.create_directory("/project/tests") == True
-        assert fs.create_directory("/project/docs") == True
+        assert fs.create_directory("/project")
+        assert fs.create_directory("/project/src")
+        assert fs.create_directory("/project/tests")
+        assert fs.create_directory("/project/docs")
 
         # 创建不同类型的文件
         files_data = [
@@ -1055,7 +1055,7 @@ class TestFileSystemIOBasic:
         ]
 
         for file_path, content in files_data:
-            assert fs.create_file(file_path, content) == True
+            assert fs.create_file(file_path, content)
 
         # 列出目录内容
         project_contents = fs.list_directory("/project")
@@ -1087,7 +1087,7 @@ class TestFileSystemIOBasic:
 
         # 设置目录监控
         fs.create_directory("/watched_dir")
-        watcher_id = fs.watch_directory("/watched_dir", event_handler)
+        fs.watch_directory("/watched_dir", event_handler)
 
         # 执行文件操作
         fs.create_file("/watched_dir/test1.txt", b"content1")
@@ -1120,9 +1120,7 @@ class TestFileSystemIOBasic:
         try:
             # 压缩文件
             compressed_file = source_file + ".gz"
-            assert (
-                compressor.compress_file(source_file, compressed_file, CompressionType.GZIP) == True
-            )
+            assert compressor.compress_file(source_file, compressed_file, CompressionType.GZIP)
             assert os.path.exists(compressed_file)
 
             # 验证压缩效果
@@ -1132,9 +1130,8 @@ class TestFileSystemIOBasic:
 
             # 解压文件
             decompressed_file = source_file + ".decompressed"
-            assert (
-                compressor.decompress_file(compressed_file, decompressed_file, CompressionType.GZIP)
-                == True
+            assert compressor.decompress_file(
+                compressed_file, decompressed_file, CompressionType.GZIP
             )
             assert os.path.exists(decompressed_file)
 
@@ -1190,7 +1187,7 @@ class TestFileSystemIOBasic:
             )
 
             # 执行同步
-            assert synchronizer.sync_directories(sync_config) == True
+            assert synchronizer.sync_directories(sync_config)
 
             # 验证同步结果
             for file_path, expected_content in test_files:
@@ -1225,15 +1222,12 @@ class TestFileSystemIOBasic:
 
             for comp_type in compression_types:
                 compressed_file = source_file + f".{comp_type.value}"
-                assert compressor.compress_file(source_file, compressed_file, comp_type) == True
+                assert compressor.compress_file(source_file, compressed_file, comp_type)
                 assert os.path.exists(compressed_file)
 
                 # 解压并验证
                 decompressed_file = source_file + f".decompressed_{comp_type.value}"
-                assert (
-                    compressor.decompress_file(compressed_file, decompressed_file, comp_type)
-                    == True
-                )
+                assert compressor.decompress_file(compressed_file, decompressed_file, comp_type)
 
                 # 验证内容一致性
                 with open(source_file) as f1, open(decompressed_file) as f2:
@@ -1398,7 +1392,7 @@ class TestFileSystemIOBasic:
                 )
 
                 # 执行同步
-                assert synchronizer.sync_directories(sync_config) == True
+                assert synchronizer.sync_directories(sync_config)
 
                 # 验证同步结果
                 for file_path, expected_content in test_structure:
@@ -1428,7 +1422,7 @@ class TestFileSystemIOIntegration:
         """测试完整的文件处理工作流"""
         fs = integrated_system["filesystem"]
         compressor = integrated_system["compressor"]
-        synchronizer = integrated_system["synchronizer"]
+        integrated_system["synchronizer"]
 
         # 1. 创建工作流目录结构
         workflow_dirs = [
@@ -1494,12 +1488,12 @@ class TestFileSystemIOIntegration:
         fs.create_file("/workflow/output/summary.json", summary_content)
 
         # 6. 同步到备份目录
-        with tempfile.TemporaryDirectory() as backup_temp:
+        with tempfile.TemporaryDirectory():
             # 导出工作流文件到临时目录
-            workflow_files = fs.list_directory("/workflow")
+            fs.list_directory("/workflow")
 
             # 创建同步配置
-            sync_config = SyncConfig(
+            SyncConfig(
                 source_path="/workflow",
                 target_path="/workflow/backup",
                 strategy=SyncStrategy.FULL_SYNC,
@@ -1555,7 +1549,7 @@ class TestFileSystemIOIntegration:
         fs.create_directory("/error_recovery_test")
 
         # 测试正常操作
-        assert fs.create_file("/error_recovery_test/normal.txt", b"normal content") == True
+        assert fs.create_file("/error_recovery_test/normal.txt", b"normal content")
         assert fs.read_file("/error_recovery_test/normal.txt") == b"normal content"
 
         # 模拟错误情况：尝试读取不存在的文件
@@ -1563,15 +1557,12 @@ class TestFileSystemIOIntegration:
 
         # 模拟错误情况：尝试在不存在的目录中创建文件
         # 系统应该自动创建父目录
-        assert (
-            fs.create_file("/error_recovery_test/subdir/auto_created.txt", b"auto content") == True
-        )
+        assert fs.create_file("/error_recovery_test/subdir/auto_created.txt", b"auto content")
         assert fs.read_file("/error_recovery_test/subdir/auto_created.txt") == b"auto content"
 
         # 模拟错误情况：尝试移动不存在的文件
-        assert (
+        assert not (
             fs.move_file("/error_recovery_test/nonexistent.txt", "/error_recovery_test/moved.txt")
-            == False
         )
 
         # 验证错误操作不影响正常文件
@@ -1591,7 +1582,7 @@ class TestFileSystemIOIntegration:
         node2 = MockFileSystem("/node2")
         node3 = MockFileSystem("/node3")
 
-        synchronizer = integrated_system["synchronizer"]
+        integrated_system["synchronizer"]
 
         # 在各节点创建初始目录
         for node in [node1, node2, node3]:
@@ -1629,7 +1620,7 @@ class TestFileSystemIOIntegration:
 
         # 检查所有共享文件的一致性
         for file_path, _ in shared_files:
-            assert check_consistency([node1, node2, node3], file_path) == True
+            assert check_consistency([node1, node2, node3], file_path)
 
         # 模拟节点故障和恢复
         # 在节点1更新文件
@@ -1641,7 +1632,7 @@ class TestFileSystemIOIntegration:
         node3.write_file("/shared/config.json", updated_content)
 
         # 验证更新后的一致性
-        assert check_consistency([node1, node2, node3], "/shared/config.json") == True
+        assert check_consistency([node1, node2, node3], "/shared/config.json")
 
         # 检查各节点的统计信息
         for i, node in enumerate([node1, node2, node3], 1):

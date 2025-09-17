@@ -235,7 +235,7 @@ class TestGapDetectionSimulation:
         # 模拟000001.SZ在2024-01-03缺失数据
         gap_scenarios = {"000001.SZ": ["2024-01-03"]}
 
-        mock_data = self.create_mock_data_with_gaps(symbols, trading_days, gap_scenarios)
+        self.create_mock_data_with_gaps(symbols, trading_days, gap_scenarios)
 
         gaps = gap_service.analyze_gaps(symbols=symbols, data_type=DataType.STOCK)
 

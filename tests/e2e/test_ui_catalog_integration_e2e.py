@@ -131,7 +131,7 @@ class TestUICatalogIntegrationE2E:
         try:
             # 模拟页面初始化
             with (
-                patch("streamlit.title") as mock_title,
+                patch("streamlit.title"),
                 patch("streamlit.tabs") as mock_tabs,
                 patch("streamlit.columns") as mock_columns,
             ):
@@ -156,9 +156,9 @@ class TestUICatalogIntegrationE2E:
                     assert isinstance(data_type_stat, DataTypeStatistics), "数据类型信息格式错误"
                     assert hasattr(data_type_stat, "data_type"), "数据类型缺少数据类型字段"
                     assert hasattr(data_type_stat, "overall_status"), "数据类型缺少状态级别"
-                    assert isinstance(data_type_stat.overall_status, DataStatusLevel), (
-                        "状态级别类型错误"
-                    )
+                    assert isinstance(
+                        data_type_stat.overall_status, DataStatusLevel
+                    ), "状态级别类型错误"
                     print(
                         f"  - {data_type_stat.data_type.value}: {data_type_stat.overall_status.value}"
                     )
@@ -186,8 +186,8 @@ class TestUICatalogIntegrationE2E:
             # 模拟Streamlit组件
             with (
                 patch("streamlit.metric") as mock_metric,
-                patch("streamlit.progress") as mock_progress,
-                patch("streamlit.status") as mock_status,
+                patch("streamlit.progress"),
+                patch("streamlit.status"),
             ):
                 # 测试系统概览渲染
                 ui_display.render_system_overview(data_model)
@@ -292,7 +292,7 @@ class TestUICatalogIntegrationE2E:
                     print(f"⚠️ Gap分析服务错误: {e}")
 
             # 测试UI组件错误处理
-            with patch("streamlit.error") as mock_error:
+            with patch("streamlit.error"):
                 # 模拟渲染错误
                 try:
                     # 创建异常数据模型

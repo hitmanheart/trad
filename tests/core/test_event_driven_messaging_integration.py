@@ -188,6 +188,9 @@ class EventStore:
             # 检查是否需要创建快照
             if len(self.events) % self.snapshot_frequency == 0:
                 self._create_snapshot(event.aggregate_id)
+            # 总是更新快照以反映最新状态
+            else:
+                self._create_snapshot(event.aggregate_id)
 
             return True
         return False
@@ -459,6 +462,11 @@ class MockSagaOrchestrator:
         self.completed_sagas: list[dict[str, Any]] = []
         self.failed_sagas: list[dict[str, Any]] = []
 
+        # 订阅关键事件以处理Saga状态变化
+        self.event_bus.subscribe(EventType.INVENTORY_UPDATED, self._handle_saga_event)
+        self.event_bus.subscribe(EventType.PAYMENT_COMPLETED, self._handle_saga_event)
+        self.event_bus.subscribe(EventType.PAYMENT_FAILED, self._handle_saga_event)
+
     def start_saga(self, saga_id: str, saga_type: str, initial_event: Event) -> bool:
         """启动Saga"""
         try:
@@ -525,6 +533,9 @@ class MockSagaOrchestrator:
                 event_data={"amount": event.event_data.get("amount", 100)},
                 correlation_id=saga["correlation_id"],
             )
+            print(
+                f"Saga publishing PAYMENT_INITIATED event with correlation_id: {next_event.correlation_id}"
+            )
             self.event_bus.publish(next_event)
 
         elif event.event_type == EventType.PAYMENT_COMPLETED:
@@ -584,6 +595,18 @@ class MockSagaOrchestrator:
 
             self.failed_sagas.append(saga)
             del self.active_sagas[saga_id]
+
+    def _handle_saga_event(self, event: Event):
+        """处理Saga相关事件"""
+        # 只处理有correlation_id的事件
+        if not event.correlation_id:
+            return
+
+        # 根据correlation_id找到对应的Saga
+        for saga_id, saga in list(self.active_sagas.items()):
+            if saga["correlation_id"] == event.correlation_id:
+                self._process_saga_step(saga, event)
+                break
 
 
 class MockEventSourcingRepository:
@@ -852,6 +875,7 @@ class TestEventDrivenMessagingBasic:
             aggregate_id="user-789",
             aggregate_type="user",
             event_data={"name": "王五五", "phone": "13800138000"},
+            version=2,
         )
 
         # 保存事件
@@ -1097,6 +1121,23 @@ class TestEventDrivenMessagingIntegration:
         repository = MockEventSourcingRepository(event_store)
         deduplicator = MockMessageDeduplicator()
 
+        # 连接event_bus和event_store，让发布的事件也存储到event_store中
+        # 但要避免重复存储来自repository的事件
+        original_publish = event_bus.publish
+
+        def enhanced_publish(event: Event) -> bool:
+            result = original_publish(event)
+            if result:
+                # 只有当事件不是来自repository保存时才存储到event_store
+                # repository保存的事件已经通过save_events存储了
+                existing_events = event_store.get_events(event.aggregate_type, event.aggregate_id)
+                event_exists = any(e.event_id == event.event_id for e in existing_events)
+                if not event_exists:
+                    event_store.append_event(event)
+            return result
+
+        event_bus.publish = enhanced_publish
+
         return {
             "event_bus": event_bus,
             "message_broker": message_broker,
@@ -1228,7 +1269,7 @@ class TestEventDrivenMessagingIntegration:
 
     def test_distributed_event_processing_with_partitioning(self, integrated_system):
         """测试分布式事件处理和分区"""
-        event_bus = integrated_system["event_bus"]
+        integrated_system["event_bus"]
         message_broker = integrated_system["message_broker"]
 
         # 模拟多个分区的消息处理
@@ -1355,6 +1396,7 @@ class TestEventDrivenMessagingIntegration:
         order_id = "order-fail-001"
         saga_id = f"saga-{order_id}"
 
+        correlation_id = str(uuid.uuid4())
         initial_event = Event(
             event_id=str(uuid.uuid4()),
             event_type=EventType.ORDER_PLACED,
@@ -1365,23 +1407,25 @@ class TestEventDrivenMessagingIntegration:
                 "items": [{"product_id": "prod-002", "quantity": 1}],
                 "total_amount": 100.00,
             },
+            correlation_id=correlation_id,
         )
 
         # 订阅事件并模拟支付失败
-        def failing_event_handler(event: Event):
-            if event.event_type == EventType.INVENTORY_UPDATED:
-                # 库存预留成功
-                inventory_response = Event(
-                    event_id=str(uuid.uuid4()),
-                    event_type=EventType.INVENTORY_UPDATED,
-                    aggregate_id=event.aggregate_id,
-                    aggregate_type="inventory",
-                    event_data={"status": "reserved", "quantity": 1},
-                    correlation_id=event.correlation_id,
-                )
-                event_bus.publish(inventory_response)
+        processed_events = set()
 
-            elif event.event_type == EventType.PAYMENT_INITIATED:
+        def failing_event_handler(event: Event):
+            print(
+                f"Failing event handler called with event: {event.event_type}, correlation_id: {event.correlation_id}"
+            )
+
+            # 避免重复处理同一个事件
+            event_key = f"{event.event_type.value}_{event.correlation_id}"
+            if event_key in processed_events:
+                print(f"Event {event_key} already processed, skipping")
+                return
+            processed_events.add(event_key)
+
+            if event.event_type == EventType.PAYMENT_INITIATED:
                 # 支付失败
                 payment_failure = Event(
                     event_id=str(uuid.uuid4()),
@@ -1391,10 +1435,21 @@ class TestEventDrivenMessagingIntegration:
                     event_data={"error": "insufficient_funds", "amount": 100.00},
                     correlation_id=event.correlation_id,
                 )
+                print(
+                    f"Publishing PAYMENT_FAILED event with correlation_id: {payment_failure.correlation_id}"
+                )
                 event_bus.publish(payment_failure)
 
+        # 添加库存处理器
+        def inventory_handler(event: Event):
+            print(
+                f"Inventory handler called with event: {event.event_type}, correlation_id: {event.correlation_id}"
+            )
+            # 库存处理成功，不需要额外操作，Saga会自动处理
+            pass
+
         # 订阅相关事件
-        event_bus.subscribe(EventType.INVENTORY_UPDATED, failing_event_handler)
+        event_bus.subscribe(EventType.INVENTORY_UPDATED, inventory_handler)
         event_bus.subscribe(EventType.PAYMENT_INITIATED, failing_event_handler)
 
         # 启动Saga
@@ -1514,7 +1569,7 @@ class TestEventDrivenMessagingIntegration:
     def test_cross_service_event_choreography(self, integrated_system):
         """测试跨服务事件编排"""
         event_bus = integrated_system["event_bus"]
-        message_broker = integrated_system["message_broker"]
+        integrated_system["message_broker"]
 
         # 模拟多个微服务
         service_events = {

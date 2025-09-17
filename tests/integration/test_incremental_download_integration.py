@@ -279,7 +279,7 @@ class TestIncrementalDownloadIntegration:
             patch(
                 "services.unified_data_status_service.unified_data_status_service"
             ) as mock_status_service,
-            patch("streamlit.session_state", {}) as mock_session_state,
+            patch("streamlit.session_state", {}),
             patch("streamlit.success"),
             patch("streamlit.rerun"),
             patch("time.sleep"),
@@ -325,9 +325,9 @@ class TestIncrementalDownloadIntegration:
 
             # 验证调用参数
             calls = mock_adapter.trigger_unified_download.call_args_list
-            assert calls[0][1]["use_full_market"] == True
+            assert calls[0][1]["use_full_market"]
             assert calls[0][1]["data_type"] == "stock"
-            assert calls[1][1]["use_full_market"] == True
+            assert calls[1][1]["use_full_market"]
             assert calls[1][1]["data_type"] == "fund"
 
     def test_ui_integration_no_gaps(self, mock_config_manager):

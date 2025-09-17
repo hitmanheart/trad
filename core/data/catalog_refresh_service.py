@@ -668,7 +668,7 @@ class CatalogRefreshService:
                 return
 
             # 执行全量刷新
-            new_snapshot = self.catalog_service.refresh_snapshot(force_full=True)
+            new_snapshot = self.catalog_service.refresh_snapshot(force=True)
 
             # 计算变更统计
             changes = self._calculate_changes(current_snapshot, new_snapshot)
@@ -713,7 +713,7 @@ class CatalogRefreshService:
                 return
 
             # 执行增量刷新
-            new_snapshot = self.catalog_service.refresh_snapshot(force_full=False)
+            new_snapshot = self.catalog_service.refresh_snapshot(force=False)
 
             # 如果快照没有变化，直接返回
             if new_snapshot.snapshot_digest == current_snapshot.snapshot_digest:
@@ -1004,8 +1004,12 @@ class CatalogRefreshService:
         Returns:
             Dict[str, int]: 变更统计
         """
-        old_keys = set(old_snapshot.entries.keys())
-        new_keys = set(new_snapshot.entries.keys())
+        # 将entries列表转换为以file_path为key的字典
+        old_entries = {entry.file_path: entry for entry in old_snapshot.entries}
+        new_entries = {entry.file_path: entry for entry in new_snapshot.entries}
+
+        old_keys = set(old_entries.keys())
+        new_keys = set(new_entries.keys())
 
         added = len(new_keys - old_keys)
         removed = len(old_keys - new_keys)
@@ -1014,8 +1018,8 @@ class CatalogRefreshService:
         updated = 0
         common_keys = old_keys & new_keys
         for key in common_keys:
-            old_entry = old_snapshot.entries[key]
-            new_entry = new_snapshot.entries[key]
+            old_entry = old_entries[key]
+            new_entry = new_entries[key]
             if old_entry.fingerprint != new_entry.fingerprint:
                 updated += 1
 
