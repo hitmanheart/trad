@@ -14,14 +14,15 @@ import sys
 import time
 from pathlib import Path
 
+from config.app_config import AppConfig
+
+from cache.stock.stock_pool_cache import StockPoolFileCache
+from services.data_baseline_service import DataBaselineService, DataType
+from trad_data.stock_pool_factory import StockPoolManagerFactory
+
 # 添加项目根目录到Python路径
 project_root = Path(__file__).parent
 sys.path.insert(0, str(project_root))
-
-from cache.stock.stock_pool_cache import StockPoolFileCache
-from config.app_config import AppConfig
-from services.data_baseline_service import DataBaselineService, DataType
-from trad_data.stock_pool_factory import StockPoolManagerFactory
 
 # 配置日志
 logging.basicConfig(
@@ -107,7 +108,8 @@ def test_data_baseline_service_with_cache():
             for symbol in sample_symbols:
                 lifecycle = stocks_lifecycle[symbol]
                 print(
-                    f"  {symbol}: {lifecycle.name}, 状态={lifecycle.status.value}, 上市={lifecycle.list_date}"
+                    f"  {symbol}: {lifecycle.name}, 状态={lifecycle.status.value}, "
+                    f"上市={lifecycle.list_date}"
                 )
 
         # 第二次调用（应该从缓存获取）

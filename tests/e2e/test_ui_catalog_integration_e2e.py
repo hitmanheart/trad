@@ -156,9 +156,9 @@ class TestUICatalogIntegrationE2E:
                     assert isinstance(data_type_stat, DataTypeStatistics), "数据类型信息格式错误"
                     assert hasattr(data_type_stat, "data_type"), "数据类型缺少数据类型字段"
                     assert hasattr(data_type_stat, "overall_status"), "数据类型缺少状态级别"
-                    assert isinstance(
-                        data_type_stat.overall_status, DataStatusLevel
-                    ), "状态级别类型错误"
+                    assert isinstance(data_type_stat.overall_status, DataStatusLevel), (
+                        "状态级别类型错误"
+                    )
                     print(
                         f"  - {data_type_stat.data_type.value}: {data_type_stat.overall_status.value}"
                     )

@@ -1303,9 +1303,9 @@ class TestApiGatewayRoutingIntegration:
                 assert "user_id" in auth_result
                 assert "auth_type" in auth_result
             else:
-                assert (
-                    auth_result is None
-                ), f"Authentication should have failed for {test_case['name']}"
+                assert auth_result is None, (
+                    f"Authentication should have failed for {test_case['name']}"
+                )
 
     def test_performance_under_high_concurrency(self, integrated_gateway):
         """测试高并发下的性能表现"""

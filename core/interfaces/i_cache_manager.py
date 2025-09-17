@@ -6,7 +6,7 @@
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 
@@ -17,9 +17,15 @@ class CacheStats:
     hits: int = 0
     misses: int = 0
     hit_rate: float = 0.0
+    miss_rate: float = 0.0
     total_keys: int = 0
     memory_usage: int = 0
+    memory_entries: int = 0
+    disk_entries: int = 0
+    total_memory_size: int = 0
+    total_disk_size: int = 0
     evictions: int = 0
+    last_cleanup: datetime | None = None
 
 
 class ICacheManager(ABC):

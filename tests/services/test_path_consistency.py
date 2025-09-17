@@ -26,9 +26,9 @@ class TestPathConsistency:
 
         # 验证缺口分析服务使用预期的数据根路径
         expected_path = "/app/data/trad_data/unified/raw"
-        assert (
-            gap_data_root == expected_path
-        ), f"缺口分析服务数据根路径不符合预期: 实际={gap_data_root}, 预期={expected_path}"
+        assert gap_data_root == expected_path, (
+            f"缺口分析服务数据根路径不符合预期: 实际={gap_data_root}, 预期={expected_path}"
+        )
 
     def test_path_manager_integration(self):
         """测试PathManager集成一致性"""
@@ -50,9 +50,9 @@ class TestPathConsistency:
         # 验证关键属性存在
         assert hasattr(gap_service, "data_root"), "缺口分析服务缺少data_root属性"
         assert hasattr(gap_service, "meta_factory"), "缺口分析服务缺少meta_factory属性"
-        assert hasattr(
-            gap_service, "data_baseline_service"
-        ), "缺口分析服务缺少data_baseline_service属性"
+        assert hasattr(gap_service, "data_baseline_service"), (
+            "缺口分析服务缺少data_baseline_service属性"
+        )
 
         # 验证data_root不为空
         assert gap_service.data_root, "缺口分析服务data_root为空"
@@ -63,9 +63,9 @@ class TestPathConsistency:
         status_service = UnifiedDataStatusService()
 
         # 验证关键属性存在
-        assert hasattr(
-            status_service, "gap_analysis_service"
-        ), "状态服务缺少gap_analysis_service属性"
+        assert hasattr(status_service, "gap_analysis_service"), (
+            "状态服务缺少gap_analysis_service属性"
+        )
         assert hasattr(status_service, "logger"), "状态服务缺少logger属性"
 
         # 验证gap_analysis_service不为空
@@ -86,9 +86,9 @@ class TestPathConsistency:
         ]
 
         # 所有缺口分析服务路径应该相同
-        assert (
-            len(set(gap_paths)) == 1
-        ), f"缺口分析服务路径不一致，发现多个不同路径: {set(gap_paths)}"
+        assert len(set(gap_paths)) == 1, (
+            f"缺口分析服务路径不一致，发现多个不同路径: {set(gap_paths)}"
+        )
 
         # 验证状态服务都能正确获取缺口分析服务
         assert status_service1.gap_analysis_service is not None
@@ -101,9 +101,9 @@ class TestPathConsistency:
         # 验证缺口分析服务使用预期路径
         gap_service = GapAnalysisService()
         gap_path = str(gap_service.data_root)  # 转换为字符串
-        assert (
-            gap_path == expected_path
-        ), f"缺口分析服务数据根路径不符合预期: 实际={gap_path}, 预期={expected_path}"
+        assert gap_path == expected_path, (
+            f"缺口分析服务数据根路径不符合预期: 实际={gap_path}, 预期={expected_path}"
+        )
 
     def test_path_manager_import_consistency(self):
         """测试PathManager导入一致性"""

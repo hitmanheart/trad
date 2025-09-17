@@ -1060,9 +1060,9 @@ class TestApiNetworkIntegration:
             servers_used.add(server_id)
 
         # 粘性会话应该确保所有请求都路由到同一个服务器
-        assert (
-            len(servers_used) == 1
-        ), f"Sticky sessions failed: used {len(servers_used)} servers instead of 1"
+        assert len(servers_used) == 1, (
+            f"Sticky sessions failed: used {len(servers_used)} servers instead of 1"
+        )
 
         # 验证会话存储
         assert session_id in load_balancer.session_store
@@ -1108,9 +1108,9 @@ class TestApiNetworkIntegration:
 
             if response.status_code == HttpStatus.OK.value:
                 server_used = response.json_data["server"]
-                assert (
-                    server_used in healthy_servers
-                ), f"Request routed to unhealthy server: {server_used}"
+                assert server_used in healthy_servers, (
+                    f"Request routed to unhealthy server: {server_used}"
+                )
                 print(f"  - Request correctly routed to healthy server: {server_used}")
             else:
                 print("  - No healthy servers available for routing")

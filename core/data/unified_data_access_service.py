@@ -341,6 +341,23 @@ class UnifiedDataAccessService:
         # 使用统一缓存策略管理器
         self.cache_manager = cache_strategy_manager.get_cache_manager("data_access")
 
+        # 如果data_access策略不存在，使用默认的数据缓存策略
+        if self.cache_manager is None:
+            self.cache_manager = cache_strategy_manager.get_cache_manager("data")
+
+        # 如果仍然为None，创建一个简单的内存缓存管理器
+        if self.cache_manager is None:
+            from core.data.cache_strategy_manager import CacheStrategy, CacheLevel, CachePriority, UnifiedCacheManager
+            default_strategy = CacheStrategy(
+                name="data_access_fallback",
+                ttl_seconds=1800,  # 30分钟
+                level=CacheLevel.MEMORY_ONLY,
+                priority=CachePriority.MEDIUM,
+                max_size=100,
+                description="数据访问服务默认缓存策略"
+            )
+            self.cache_manager = UnifiedCacheManager(default_strategy)
+
         # 兼容性组件（渐进式迁移）
         self.catalog_service = CatalogService()
         self.meta_manager_factory = MetaManagerFactory()
@@ -495,7 +512,7 @@ class UnifiedDataAccessService:
             DataCoverageInfo: 数据覆盖信息
         """
         cache_key = f"coverage_{data_type}_{hash(tuple(symbols or []))}"
-        cached_result = self.cache_manager.get_cached_data(cache_key)
+        cached_result = self.cache_manager.get(cache_key)
         if cached_result:
             return cached_result
 
@@ -510,7 +527,7 @@ class UnifiedDataAccessService:
         coverage_info = self._build_coverage_info(data_type, entries)
 
         # 缓存结果
-        self.cache_manager.set_cached_data(cache_key, coverage_info)
+        self.cache_manager.set(cache_key, coverage_info)
 
         # 审计日志
         self.audit_logger.log(
@@ -537,7 +554,7 @@ class UnifiedDataAccessService:
             SymbolDataStatus: 标的数据状态
         """
         cache_key = f"symbol_status_{symbol}_{data_type}"
-        cached_result = self.cache_manager.get_cached_data(cache_key)
+        cached_result = self.cache_manager.get(cache_key)
         if cached_result:
             return cached_result
 
@@ -591,7 +608,7 @@ class UnifiedDataAccessService:
             )
 
         # 缓存结果
-        self.cache_manager.set_cached_data(cache_key, status)
+        self.cache_manager.set(cache_key, status)
 
         return status
 
@@ -670,11 +687,11 @@ class UnifiedDataAccessService:
                         self.logger.error(error_msg)
                         errors.append(error_msg)
 
-                # 清理相关缓存
+                # 清理缓存
                 if data_type:
-                    self.cache_manager.clear_cache(data_type)
+                    self.cache_manager.clear(data_type)
                 else:
-                    self.cache_manager.clear_cache()
+                    self.cache_manager.clear()
 
                 duration = (datetime.now() - start_time).total_seconds()
 
@@ -869,7 +886,7 @@ class UnifiedDataAccessService:
         Args:
             data_type: 可选的数据类型，如果不提供则清理所有缓存
         """
-        self.cache_manager.clear_cache(data_type)
+        self.cache_manager.clear(data_type)
 
         self.audit_logger.log(stage="unified_data_access", event="clear_cache", data={"data_type": data_type or "all"})
 

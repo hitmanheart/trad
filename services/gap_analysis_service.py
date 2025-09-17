@@ -262,14 +262,14 @@ class GapAnalysisService(UnifiedBaseManager):
                     if start_date_obj > end_date_obj:
                         raise ValidationError("开始日期不能晚于结束日期")
                 except ValueError as e:
-                    raise ValidationError(f"日期格式无效: {str(e)}")
+                    raise ValidationError(f"日期格式无效: {str(e)}") from e
 
             # 入口Guard校验
             self._validate_input_parameters(symbols, data_type, use_full_market)
 
             # 特殊处理：空symbols列表返回空结果
             if symbols is not None and len(symbols) == 0:
-                return GapAnalysisResult(
+                result = GapAnalysisResult(
                     data_type=data_type.value,
                     total_symbols=0,
                     total_gaps=0,
@@ -287,6 +287,11 @@ class GapAnalysisService(UnifiedBaseManager):
                     analysis_timestamp=analysis_start_time.isoformat(),
                     cache_hit=False,
                 )
+
+                # 记录审计日志
+                self._log_gap_analysis_audit(result, trace_id)
+
+                return result
 
             # 获取基准数据用于缓存键生成
             baseline = None
@@ -592,7 +597,8 @@ class GapAnalysisService(UnifiedBaseManager):
 
                     if baseline and baseline.stock_details:
                         self.logger.info(
-                            f"资金数据复用DataBaselineService股票池: {len(baseline.stock_details)} 只股票"
+                            f"资金数据复用DataBaselineService股票池: "
+                            f"{len(baseline.stock_details)} 只股票"
                         )
                         return list(baseline.stock_details.keys())
                     else:
@@ -743,7 +749,7 @@ class GapAnalysisService(UnifiedBaseManager):
                 ],
             }
 
-            return GapAnalysisResult(
+            result = GapAnalysisResult(
                 data_type=data_type.value,
                 total_symbols=len(symbols),
                 total_gaps=len(gaps),
@@ -757,6 +763,11 @@ class GapAnalysisService(UnifiedBaseManager):
                 analysis_timestamp=datetime.now().isoformat(),
                 cache_hit=False,
             )
+
+            # 记录审计日志
+            self._log_gap_analysis_audit(result, trace_id)
+
+            return result
 
         # 使用统一的基准数据进行缺口分析
         return self._analyze_gaps_with_unified_baseline(
@@ -1090,7 +1101,7 @@ class GapAnalysisService(UnifiedBaseManager):
             trace_id=trace_id,
         )
 
-        return GapAnalysisResult(
+        result = GapAnalysisResult(
             data_type=data_type.value,
             total_symbols=len(symbols),
             total_gaps=len(gaps),
@@ -1104,6 +1115,11 @@ class GapAnalysisService(UnifiedBaseManager):
             analysis_timestamp=datetime.now().isoformat(),
             cache_hit=False,
         )
+
+        # 记录审计日志
+        self._log_gap_analysis_audit(result, trace_id)
+
+        return result
 
     def _calculate_unified_gaps(
         self,

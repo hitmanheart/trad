@@ -128,9 +128,12 @@ class Container(IDependencyContainer):
 
     def resolve(self, interface: type[T], name: str | None = None) -> T:
         """解析组件"""
+        # 处理Optional类型，提取实际类型
+        actual_interface = self._extract_actual_type_from_optional(interface)
+
         # 处理字符串前向引用
-        resolved_interface = interface
-        if isinstance(interface, str):
+        resolved_interface = actual_interface
+        if isinstance(actual_interface, str):
             # 尝试在调用栈中找到合适的模块来解析字符串引用
             import sys
 
@@ -138,16 +141,16 @@ class Container(IDependencyContainer):
             while frame:
                 if "self" in frame.f_locals and hasattr(frame.f_locals["self"], "__class__"):
                     module = inspect.getmodule(frame.f_locals["self"].__class__)
-                    if module and hasattr(module, interface):
-                        resolved_interface = getattr(module, interface)
+                    if module and hasattr(module, actual_interface):
+                        resolved_interface = getattr(module, actual_interface)
                         break
                 frame = frame.f_back
 
                 # 如果还没找到，尝试在所有已加载的模块中查找
-                if resolved_interface == interface:
+                if resolved_interface == actual_interface:
                     for _, module_obj in sys.modules.items():
-                        if module_obj and hasattr(module_obj, interface):
-                            resolved_interface = getattr(module_obj, interface)
+                        if module_obj and hasattr(module_obj, actual_interface):
+                            resolved_interface = getattr(module_obj, actual_interface)
                             break
 
         key = self._get_key(resolved_interface, name)
@@ -162,7 +165,9 @@ class Container(IDependencyContainer):
                 # 处理不同类型的interface
                 if isinstance(interface, str):
                     interface_name = interface
-                elif hasattr(resolved_interface, '__name__'):
+                elif isinstance(resolved_interface, str):
+                    interface_name = resolved_interface
+                elif hasattr(resolved_interface, "__name__"):
                     interface_name = resolved_interface.__name__
                 else:
                     interface_name = str(resolved_interface)
@@ -207,30 +212,10 @@ class Container(IDependencyContainer):
         """获取注册信息"""
         registrations = []
 
-        for key, reg in self._registrations.items():
+        for _key, reg in self._registrations.items():
             if interface is None or reg.interface == interface:
                 # 处理interface和implementation可能是UnionType的情况
-                interface_name = (
-                    reg.interface.__name__
-                    if hasattr(reg.interface, "__name__")
-                    else str(reg.interface)
-                )
-                implementation_name = (
-                    reg.implementation.__name__
-                    if reg.implementation and hasattr(reg.implementation, "__name__")
-                    else "Factory"
-                    if not reg.implementation
-                    else str(reg.implementation)
-                )
-                registrations.append(
-                    {
-                        "interface": interface_name,
-                        "implementation": implementation_name,
-                        "scope": reg.scope.value,
-                        "name": reg.name,
-                        "is_instance": reg.is_instance,
-                    }
-                )
+                registrations.append(reg)
 
         return registrations
 
@@ -242,7 +227,7 @@ class Container(IDependencyContainer):
         """验证依赖关系"""
         errors = []
 
-        for key, registration in self._registrations.items():
+        for _key, registration in self._registrations.items():
             if registration.is_instance or registration.factory:
                 continue
 
@@ -318,6 +303,79 @@ class Container(IDependencyContainer):
             self._singletons.clear()
             self._resolution_stack.clear()
 
+    def _is_optional_type(self, annotation: Any) -> bool:
+        """检查类型是否为Optional类型"""
+        import typing
+
+        # 处理Python 3.10+的Union语法
+        if hasattr(typing, "get_origin") and hasattr(typing, "get_args"):
+            origin = typing.get_origin(annotation)
+            if origin is Union or origin is typing.Union:
+                args = typing.get_args(annotation)
+                # Optional[T] 等价于 Union[T, None]
+                return len(args) == 2 and type(None) in args
+
+        # 处理字符串形式的类型注解
+        if isinstance(annotation, str):
+            return annotation.startswith("Optional[") or "None" in annotation
+
+        # 处理旧版本Python的Union类型
+        if hasattr(annotation, "__origin__"):
+            if annotation.__origin__ is Union:
+                return type(None) in annotation.__args__
+
+        return False
+
+    def _extract_actual_type_from_optional(self, annotation: Any) -> Any:
+        """从Optional类型中提取实际类型"""
+        import typing
+
+        # 处理Python 3.10+的Union语法
+        if hasattr(typing, "get_origin") and hasattr(typing, "get_args"):
+            origin = typing.get_origin(annotation)
+            if origin is Union or origin is typing.Union:
+                args = typing.get_args(annotation)
+                # Optional[T] 等价于 Union[T, None]
+                if len(args) == 2 and type(None) in args:
+                    return args[0] if args[1] is type(None) else args[1]
+                # 对于复杂的Union类型，如Union[dict, str, None]，返回第一个非None类型
+                elif len(args) > 2 and type(None) in args:
+                    non_none_args = [arg for arg in args if arg is not type(None)]
+                    if non_none_args:
+                        return non_none_args[0]  # 返回第一个非None类型
+
+        # 处理字符串形式的类型注解
+        if isinstance(annotation, str):
+            if annotation.startswith("Optional[") and annotation.endswith("]"):
+                return annotation[9:-1]  # 提取Optional[T]中的T
+            # 处理复杂的Union字符串，如"dict[str, typing.Any] | str | None"
+            if "|" in annotation and "None" in annotation:
+                parts = [part.strip() for part in annotation.split("|")]
+                non_none_parts = [part for part in parts if part != "None"]
+                if non_none_parts:
+                    # 对于复杂的Union类型，尝试解析为具体类型
+                    first_type = non_none_parts[0]
+                    # 如果是dict类型，尝试解析为dict
+                    if first_type.startswith("dict["):
+                        return dict
+                    # 如果是str类型，返回str
+                    elif first_type == "str":
+                        return str
+                    # 否则返回字符串形式
+                    return first_type
+
+        # 处理旧版本Python的Union类型
+        if hasattr(annotation, "__origin__"):
+            if annotation.__origin__ is Union and type(None) in annotation.__args__:
+                non_none_args = [arg for arg in annotation.__args__ if arg is not type(None)]
+                if len(non_none_args) == 1:
+                    return non_none_args[0]
+                elif len(non_none_args) > 1:
+                    return non_none_args[0]  # 返回第一个非None类型
+
+        # 如果不是Optional类型，直接返回原类型
+        return annotation
+
     def _create_instance(self, registration: ComponentRegistration) -> Any:
         """创建组件实例"""
         if registration.factory:
@@ -347,7 +405,7 @@ class Container(IDependencyContainer):
                         # 如果在当前模块找不到，尝试在全局命名空间中查找
                         import sys
 
-                        for module_name, module_obj in sys.modules.items():
+                        for _module_name, module_obj in sys.modules.items():
                             if module_obj and hasattr(module_obj, annotation):
                                 annotation = getattr(module_obj, annotation)
                                 break
@@ -359,8 +417,11 @@ class Container(IDependencyContainer):
                 except CircularDependencyError:
                     # 循环依赖错误应该直接向上传播
                     raise
-                except DependencyResolutionError:
-                    if param.default == inspect.Parameter.empty:
+                except (DependencyResolutionError, ServiceNotFoundException) as err:
+                    # 检查是否为Optional类型
+                    is_optional = self._is_optional_type(param.annotation)
+
+                    if param.default == inspect.Parameter.empty and not is_optional:
                         # 处理不同类型的annotation
                         if isinstance(param.annotation, str):
                             param_name = param.annotation
@@ -377,7 +438,13 @@ class Container(IDependencyContainer):
                         )
                         raise DependencyResolutionError(
                             f"无法解析组件 {interface_name} 的依赖 {param_name}"
-                        )
+                        ) from err
+                    elif is_optional:
+                        # 对于Optional类型，传入None
+                        kwargs[param_name] = None
+                    elif param.default != inspect.Parameter.empty:
+                        # 如果有默认值，使用默认值
+                        kwargs[param_name] = param.default
 
         return registration.implementation(**kwargs)
 

@@ -1021,9 +1021,9 @@ class TestDatabaseOrmIntegration:
             # 验证SQL构建
             sql = query._build_sql()
             for expected_part in test["expected_sql_contains"]:
-                assert (
-                    expected_part.lower() in sql.lower()
-                ), f"Expected '{expected_part}' in SQL: {sql}"
+                assert expected_part.lower() in sql.lower(), (
+                    f"Expected '{expected_part}' in SQL: {sql}"
+                )
 
             query_results[test["name"]] = {
                 "sql": sql,

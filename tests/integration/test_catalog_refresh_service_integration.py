@@ -321,9 +321,9 @@ class TestCatalogRefreshServiceIntegration:
 
                 # 验证同时运行的任务数量不超过限制
                 running_tasks = [task for task in history if task.status.value == "running"]
-                assert (
-                    len(running_tasks) <= max_concurrent
-                ), f"并发任务数量超过限制: {len(running_tasks)} > {max_concurrent}"
+                assert len(running_tasks) <= max_concurrent, (
+                    f"并发任务数量超过限制: {len(running_tasks)} > {max_concurrent}"
+                )
 
             finally:
                 refresh_service.stop()

@@ -305,9 +305,15 @@ class UnifiedCacheManager(ICacheManager):
                 hits=self.hit_count,
                 misses=self.miss_count,
                 hit_rate=hit_rate,
+                miss_rate=1.0 - hit_rate,
                 total_keys=len(self.memory_cache) + disk_entries,
                 memory_usage=memory_size,
+                memory_entries=len(self.memory_cache),
+                disk_entries=disk_entries,
+                total_memory_size=memory_size,
+                total_disk_size=0,  # 暂时设为0，后续可以添加磁盘大小统计
                 evictions=0,  # 暂时设为0，后续可以添加驱逐统计
+                last_cleanup=None,  # 暂时设为None，后续可以添加清理时间统计
             )
 
     def get_size(self) -> int:

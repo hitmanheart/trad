@@ -136,9 +136,9 @@ class TestGapDetectionIntegration:
             execution_time = (end_time - start_time).total_seconds()
 
             # 性能断言：100只股票5天数据应在30秒内完成
-            assert (
-                execution_time < 30
-            ), f"性能测试失败：执行时间 {execution_time:.2f}秒 超过30秒限制"
+            assert execution_time < 30, (
+                f"性能测试失败：执行时间 {execution_time:.2f}秒 超过30秒限制"
+            )
 
             print(
                 f"大数据集性能测试完成：{len(large_symbol_list)}只股票，执行时间 {execution_time:.2f}秒"

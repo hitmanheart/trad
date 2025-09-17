@@ -457,9 +457,9 @@ class TestCatalogRefreshE2E:
             print(f"新增模拟文件: {len(new_files)}")
 
             # 断言：UI应该反映数据变更
-            assert (
-                updated_stock_files > initial_stock_files
-            ), f"UI未反映数据变更: {initial_stock_files} -> {updated_stock_files}"
+            assert updated_stock_files > initial_stock_files, (
+                f"UI未反映数据变更: {initial_stock_files} -> {updated_stock_files}"
+            )
 
             # 验证数据类型状态
             stock_data_type = next(

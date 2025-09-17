@@ -156,6 +156,17 @@ class AppConfig:
             # 使用EnhancedDataManager实现（默认）
             self._container.register(IDataManager, EnhancedDataManagerImpl)
 
+            # 注册UnifiedDataManager类型（EnhancedDataManager的实际类型）
+            from core.unified_data_manager import UnifiedDataManager
+
+            self._container.register(UnifiedDataManager, UnifiedDataManager)
+
+            # 注册Union类型以支持容器解析
+            # 这些类型在EnhancedDataManager的_initialize方法中使用
+
+            self._container.register_instance(str | None, None)
+            self._container.register_instance(dict | str | None, None)
+
         logger.debug(f"已注册数据管理器: {data_source}")
 
     def _register_indicator_calculators(self, config: dict) -> None:
@@ -167,7 +178,7 @@ class AppConfig:
             self._container.register_factory(
                 IIndicatorCalculator,
                 lambda container: CachedIndicatorCalculator(
-                    TechnicalIndicatorCalculator(), container.resolve(ICacheManager)
+                    TechnicalIndicatorCalculator(), container.try_resolve(ICacheManager)
                 ),
             )
         else:

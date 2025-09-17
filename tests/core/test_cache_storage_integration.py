@@ -1096,9 +1096,9 @@ class TestCacheStorageIntegration:
         hit_rate = (hit_count / (hit_count + miss_count)) * 100
 
         assert hit_rate > 95, f"Cache warming hit rate too low: {hit_rate}%"
-        assert preloaded_count == len(
-            data_source
-        ), f"Not all data preloaded: {preloaded_count}/{len(data_source)}"
+        assert preloaded_count == len(data_source), (
+            f"Not all data preloaded: {preloaded_count}/{len(data_source)}"
+        )
 
         # 测试选择性预热（基于访问模式）
         popular_keys = [f"product:{i}" for i in range(1, 21)]  # 前20个产品

@@ -162,3 +162,14 @@ vader_lexicon.zip
 # ---------------------------
 .dockerignore
 *.dockerfile
+
+# 数据目录
+/data/
+/backups/
+/docker_data/
+# 临时文件
+/temp/
+# 开发环境
+/.venv/
+/venv/
+/env/

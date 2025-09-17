@@ -64,24 +64,28 @@ class ResultPersistence:
                 (k.name if hasattr(k, "name") else k): self._prepare_data(v)
                 for k, v in data.items()
             }
-        if isinstance(data, (list, tuple)):
+        if isinstance(data, list | tuple):
             return [self._prepare_data(item) for item in data]
-        if isinstance(data, (np.integer, np.int64)):
+        if isinstance(data, np.integer | np.int64):
             return int(data)
-        if isinstance(data, (np.floating, np.float64)):
+        if isinstance(data, np.floating | np.float64):
             return float(data)
         if isinstance(data, np.ndarray):
             return data.tolist()
+        if pd.isna(data):
+            return None
+        if isinstance(data, str | int | float | bool | type(None)):
+            return data
         if isinstance(data, datetime.datetime):
             return data
         if isinstance(data, pd.Timestamp):
             return data.to_pydatetime()
-        if pd.isna(data):
-            return None
-        if isinstance(data, (str, int, float, bool, type(None))):
-            return data
+        # 删除重复的pd.isna和isinstance检查
         # Fallback for any other type
         data_preview = str(data)[:200]
-        debug_msg = f"[DEBUG] _prepare_data: Fallback to str() for type {type(data)} with value: {data_preview}"
+        debug_msg = (
+            f"[DEBUG] _prepare_data: Fallback to str() for type {type(data)} with "
+            f"value: {data_preview}"
+        )
         print(debug_msg)
         return str(data)

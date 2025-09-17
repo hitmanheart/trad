@@ -377,13 +377,13 @@ class TestUnifiedDataStatusService:
         )
 
         # 验证错误处理 - 使用更简单的断言方式
-        assert isinstance(
-            result, GapAnalysisResult
-        ), f"Expected GapAnalysisResult, got {type(result)}"
+        assert isinstance(result, GapAnalysisResult), (
+            f"Expected GapAnalysisResult, got {type(result)}"
+        )
         assert hasattr(result, "status_info"), "Result should have status_info attribute"
-        assert isinstance(
-            result.status_info, DataStatusInfo
-        ), f"Expected DataStatusInfo, got {type(result.status_info)}"
+        assert isinstance(result.status_info, DataStatusInfo), (
+            f"Expected DataStatusInfo, got {type(result.status_info)}"
+        )
 
         # 验证状态级别
         status_level = result.status_info.status_level
