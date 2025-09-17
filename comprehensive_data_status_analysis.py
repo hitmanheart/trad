@@ -148,9 +148,8 @@ class ComprehensiveDataStatusAnalyzer:
                             type_files += file_count
                             type_records += record_count
 
-                            logger.info(
-                                f"{symbol} {data_type}数据: 文件数={file_count}, 记录数={record_count}"
-                            )
+                            data_info = f"{symbol} {data_type}数据: 文件数={file_count}, 记录数={record_count}"
+                            logger.info(data_info)
                     except Exception as e:
                         logger.warning(f"获取 {symbol} {data_type} 覆盖信息失败: {e}")
 
@@ -216,10 +215,10 @@ class ComprehensiveDataStatusAnalyzer:
                     else [],  # 前5个缺口
                 }
 
-                logger.info(
-                    f"{data_type.value} 缺口分析: 总标的={getattr(gap_result, 'total_symbols', 0)}, "
-                    f"缺口数={gap_count}, Gate决策={getattr(gap_result, 'gate_decision', 'unknown')}"
-                )
+                total_symbols = getattr(gap_result, 'total_symbols', 0)
+                gate_decision = getattr(gap_result, 'gate_decision', 'unknown')
+                gap_analysis = f"{data_type.value} 缺口分析: 总标的={total_symbols}, 缺口数={gap_count}, Gate决策={gate_decision}"
+                logger.info(gap_analysis)
 
             # 汇总统计
             results["summary"] = {

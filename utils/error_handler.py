@@ -1,8 +1,8 @@
 """
 统一错误处理装饰器
-- 捕获并记录异常到审计系统（core.audit.audit_logger）
-- 在Streamlit环境中友好提示错误信息，带trace_id
-- 非Streamlit环境下降级为标准日志输出
+捕获并记录异常到审计系统（core.audit.audit_logger）
+在Streamlit环境中友好提示错误信息，带trace_id
+非Streamlit环境下降级为标准日志输出
 """
 
 from __future__ import annotations

@@ -27,9 +27,8 @@ class StrategyEvaluator:
         self.fitness_weights = fitness_weights
 
         # 调试信息：打印构造函数中的fitness_weights
-        print(
-            f"DEBUG: StrategyEvaluator.__init__ fitness_weights keys: {list(fitness_weights.keys())}"
-        )
+        weights_keys = list(fitness_weights.keys())
+        print(f"DEBUG: StrategyEvaluator.__init__ fitness_weights keys: {weights_keys}")
 
     def evaluate(
         self,

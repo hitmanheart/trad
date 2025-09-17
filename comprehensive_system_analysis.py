@@ -217,26 +217,26 @@ class SystemAnalyzer:
                 # 通过 PathManager 统一解析元数据根路径，避免硬编码
                 pm = get_path_manager()
                 metadata_base_dir = pm.get_metadata_dir()
-                 if metadata_base_dir.exists():
-                     analysis["metadata_files_status"]["base_dir_exists"] = True
-                 
-                     # 检查各数据类型的元数据目录
-                     for data_type in ["stock", "fund", "news", "policy"]:
-                         type_dir = metadata_base_dir / "storage" / data_type
-                         if type_dir.exists():
-                             files = list(type_dir.glob("*.json"))
-                             analysis["metadata_files_status"][data_type] = {
-                                 "dir_exists": True,
-                                 "file_count": len(files),
-                                 "files": [f.name for f in files[:5]],  # 只显示前5个文件
-                             }
-                             print(f"  {data_type}: {len(files)} 个元数据文件")
-                         else:
-                             analysis["metadata_files_status"][data_type] = {"dir_exists": False}
-                             print(f"  {data_type}: 目录不存在")
-                 else:
-                     analysis["metadata_files_status"]["base_dir_exists"] = False
-                     print("  元数据基础目录不存在")
+                if metadata_base_dir.exists():
+                    analysis["metadata_files_status"]["base_dir_exists"] = True
+
+                    # 检查各数据类型的元数据目录
+                    for data_type in ["stock", "fund", "news", "policy"]:
+                        type_dir = metadata_base_dir / "storage" / data_type
+                        if type_dir.exists():
+                            files = list(type_dir.glob("*.json"))
+                            analysis["metadata_files_status"][data_type] = {
+                                "dir_exists": True,
+                                "file_count": len(files),
+                                "files": [f.name for f in files[:5]],  # 只显示前5个文件
+                            }
+                            print(f"  {data_type}: {len(files)} 个元数据文件")
+                        else:
+                            analysis["metadata_files_status"][data_type] = {"dir_exists": False}
+                            print(f"  {data_type}: 目录不存在")
+                else:
+                    analysis["metadata_files_status"]["base_dir_exists"] = False
+                    print("  元数据基础目录不存在")
 
             except Exception as e:
                 analysis["metadata_files_status"]["error"] = str(e)
@@ -368,10 +368,7 @@ class SystemAnalyzer:
                             },
                         }
 
-                        print(
-                            f"  {data_type}: Catalog={catalog_files}文件, "
-                            f"Meta={meta_files}文件"
-                        )
+                        print(f"  {data_type}: Catalog={catalog_files}文件, Meta={meta_files}文件")
 
                     except Exception as e:
                         analysis["data_consistency"][data_type] = {"error": str(e)}

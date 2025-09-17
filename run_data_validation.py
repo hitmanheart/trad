@@ -57,11 +57,11 @@ def main():
 {validation_result["timestamp"]}
 
 ## 数据概览
-- 总文件数: {validation_result["total_files"]}
-- 有效文件数: {validation_result["valid_files"]}
-- 无效文件数: {validation_result["invalid_files"]}
-- 数据完整性: {validation_result["data_completeness"]:.1%}
-- 质量评分: {validation_result["quality_score"]:.1%}
+总文件数: {validation_result["total_files"]}
+        有效文件数: {validation_result["valid_files"]}
+        无效文件数: {validation_result["invalid_files"]}
+        数据完整性: {validation_result["data_completeness"]:.1%}
+        质量评分: {validation_result["quality_score"]:.1%}
 
 ## 数据问题
 """

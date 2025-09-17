@@ -124,9 +124,8 @@ def main():
                 missing_days = gap.get("missing_days", 0)
                 start_date = gap.get("start_date", "N/A")
                 end_date = gap.get("end_date", "N/A")
-                print(
-                    f"  {i + 1}. {symbol} - 股票日线 - 缺失{missing_days}天 ({start_date} ~ {end_date})"
-                )
+                gap_info = f"缺失{missing_days}天 ({start_date} ~ {end_date})"
+                print(f"  {i + 1}. {symbol} - 股票日线 - {gap_info}")
 
         # 显示前5个资金数据缺口详情
         if fund_result.gaps:
@@ -136,9 +135,8 @@ def main():
                 missing_days = gap.get("missing_days", 0)
                 start_date = gap.get("start_date", "N/A")
                 end_date = gap.get("end_date", "N/A")
-                print(
-                    f"  {i + 1}. {symbol} - 资金流向 - 缺失{missing_days}天 ({start_date} ~ {end_date})"
-                )
+                gap_info = f"缺失{missing_days}天 ({start_date} ~ {end_date})"
+                print(f"  {i + 1}. {symbol} - 资金流向 - {gap_info}")
 
         # 显示前5个指数数据缺口详情
         if index_result.gaps:
@@ -148,9 +146,11 @@ def main():
                 missing_days = gap.get("missing_days", 0)
                 start_date = gap.get("start_date", "N/A")
                 end_date = gap.get("end_date", "N/A")
-                print(
-                    f"  {i + 1}. {symbol} - 指数数据 - 缺失{missing_days}天 ({start_date} ~ {end_date})"
+                gap_info = (
+                    f"  {i + 1}. {symbol} - 指数数据 - 缺失{missing_days}天 "
+                    f"({start_date} ~ {end_date})"
                 )
+                print(gap_info)
 
         # 计算总体数据缺口统计
         print("\n=== 总体数据缺口统计 ===")

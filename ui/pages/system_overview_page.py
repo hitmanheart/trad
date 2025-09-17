@@ -1,8 +1,8 @@
 """系统概览页面（类化实现）
 
-- 继承BasePage基类
-- 提供系统状态监控、资源使用情况、任务状态等功能
-- 支持自定义更新时间设置
+继承BasePage基类
+提供系统状态监控、资源使用情况、任务状态等功能
+支持自定义更新时间设置
 """
 
 from datetime import datetime, timedelta

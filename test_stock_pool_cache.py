@@ -18,9 +18,8 @@ from pathlib import Path
 project_root = Path(__file__).parent
 sys.path.insert(0, str(project_root))
 
-from config.app_config import AppConfig
-
 from cache.stock.stock_pool_cache import StockPoolFileCache
+from config.app_config import AppConfig
 from services.data_baseline_service import DataBaselineService, DataType
 from trad_data.stock_pool_factory import StockPoolManagerFactory
 

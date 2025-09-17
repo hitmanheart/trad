@@ -25,9 +25,14 @@ def check_data_directories():
             files = list(path.glob("*"))
             csv_files = list(path.glob("*.csv"))
             subdirs = [f for f in files if f.is_dir()]
-            print(
-                f"{dir_path}: 存在 | 文件数: {len(files)} | CSV文件: {len(csv_files)} | 子目录: {len(subdirs)}"
+            file_count = len(files)
+            csv_count = len(csv_files)
+            subdir_count = len(subdirs)
+            status_info = (
+                f"{dir_path}: 存在 | 文件数: {file_count} | "
+                f"CSV文件: {csv_count} | 子目录: {subdir_count}"
             )
+            print(status_info)
 
             # 显示前5个文件
             if files:

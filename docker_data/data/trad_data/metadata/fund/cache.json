@@ -1,21 +1,21 @@
 {
   "metadata": {
     "data_type": "fund",
-    "last_updated": "2025-09-17T14:04:19.536217",
+    "last_updated": "2025-09-17T14:30:25.875118",
     "file_count": 1,
     "total_size_mb": 0.0,
     "date_range": {
-      "start_date": "2023-01-01T00:00:00",
-      "end_date": "2023-01-02T00:00:00"
+      "start_date": "2024-01-05T00:00:00",
+      "end_date": "2024-01-05T00:00:00"
     },
     "files": [
       {
-        "path": "test_fund_data.csv",
+        "path": "fund_20240105.csv",
         "size_mb": 0.0,
-        "modified_time": "2025-09-17T14:04:19.527296",
+        "modified_time": "2025-09-17T14:30:25.832502",
         "date_range": {
-          "start": "2023-01-01T00:00:00",
-          "end": "2023-01-02T00:00:00"
+          "start": "2024-01-05T00:00:00",
+          "end": "2024-01-05T00:00:00"
         }
       }
     ],
@@ -25,8 +25,8 @@
       "file_count": 1,
       "total_size_mb": 0.0,
       "quality_issues_count": 0,
-      "date_range_days": 2
+      "date_range_days": 1
     }
   },
-  "last_update_time": "2025-09-17T14:04:19.630318"
+  "last_update_time": "2025-09-17T14:30:25.876328"
 }

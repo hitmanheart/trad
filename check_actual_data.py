@@ -49,9 +49,9 @@ def check_actual_data():
             print(f"资金数据大小: {fund_meta.get('total_size_mb', 0)} MB")
             fund_date_range = fund_meta.get("date_range", {})
             if fund_date_range:
-                print(
-                    f"资金日期范围: {fund_date_range.get('start_date')} 到 {fund_date_range.get('end_date')}"
-                )
+                start_date = fund_date_range.get("start_date")
+                end_date = fund_date_range.get("end_date")
+                print(f"资金日期范围: {start_date} 到 {end_date}")
             else:
                 print("资金无日期范围信息")
         else:

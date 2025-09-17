@@ -143,7 +143,8 @@ class ResultAnalyzer:
         report += "### 综合最佳策略\n"
         if not df.empty:
             overall_best = df.loc[df["sharpe_ratio"].idxmax()]
-            report += f"在所有部落中，综合表现最佳的策略来自 **{overall_best['trader_type'].upper()}** 部落。\n"
+            best_trader_type = overall_best["trader_type"].upper()
+            report += f"在所有部落中，综合表现最佳的策略来自 **{best_trader_type}** 部落。\n"
             report += f"- **策略ID**: {overall_best['strategy_id']}\n"
             report += f"- **夏普比率**: {overall_best['sharpe_ratio']:.3f}\n"
             report += f"- **总回报率**: {overall_best['total_return']:.2%}\n"

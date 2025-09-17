@@ -156,7 +156,8 @@ class StrategyGenerator:
 
         # 如果尝试了最大次数仍未成功，生成一个简单的策略
         logger.warning(
-            f"Failed to generate valid strategy after {max_attempts} attempts, returning a simple one"
+            f"Failed to generate valid strategy after {max_attempts} attempts, "
+            "returning a simple one"
         )
         return GeneratedStrategy(
             parameters={

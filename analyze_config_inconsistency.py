@@ -197,9 +197,8 @@ def main():
 
         # 输出总结
         print("\n=== 分析总结 ===")
-        print(
-            f"DataTypeConfigManager支持的catalog_string数量: {len(analysis_result['dtcm_catalog_strings'])}"
-        )
+        dtcm_count = len(analysis_result["dtcm_catalog_strings"])
+        print(f"DataTypeConfigManager支持的catalog_string数量: {dtcm_count}")
         print(f"MetadataConfig支持的数据类型数量: {len(analysis_result['metadata_types'])}")
         print(f"需要添加到DataTypeConfigManager的类型: {len(unification_plan['add_to_dtcm'])}")
         print(f"需要添加到MetadataConfig的类型: {len(unification_plan['add_to_metadata'])}")

@@ -81,7 +81,7 @@ class ResultPersistence:
         if isinstance(data, (str, int, float, bool, type(None))):
             return data
         # Fallback for any other type
-        print(
-            f"[DEBUG] _prepare_data: Fallback to str() for type {type(data)} with value: {str(data)[:200]}"
-        )
+        data_preview = str(data)[:200]
+        debug_msg = f"[DEBUG] _prepare_data: Fallback to str() for type {type(data)} with value: {data_preview}"
+        print(debug_msg)
         return str(data)

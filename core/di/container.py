@@ -64,7 +64,11 @@ class Container(IDependencyContainer):
         if isinstance(interface, str):
             base_key = interface
         else:
-            base_key = f"{interface.__module__}.{interface.__name__}"
+            # 处理UnionType等没有__name__属性的类型
+            if hasattr(interface, "__name__"):
+                base_key = f"{interface.__module__}.{interface.__name__}"
+            else:
+                base_key = str(interface)
         return f"{base_key}#{name}" if name else base_key
 
     def register(
@@ -155,9 +159,13 @@ class Container(IDependencyContainer):
 
         with self._lock:
             if key not in self._registrations:
-                interface_name = (
-                    interface if isinstance(interface, str) else resolved_interface.__name__
-                )
+                # 处理不同类型的interface
+                if isinstance(interface, str):
+                    interface_name = interface
+                elif hasattr(resolved_interface, '__name__'):
+                    interface_name = resolved_interface.__name__
+                else:
+                    interface_name = str(resolved_interface)
                 raise ServiceNotFoundException(f"Service not registered: {interface_name}")
 
             registration = self._registrations[key]
@@ -201,12 +209,23 @@ class Container(IDependencyContainer):
 
         for key, reg in self._registrations.items():
             if interface is None or reg.interface == interface:
+                # 处理interface和implementation可能是UnionType的情况
+                interface_name = (
+                    reg.interface.__name__
+                    if hasattr(reg.interface, "__name__")
+                    else str(reg.interface)
+                )
+                implementation_name = (
+                    reg.implementation.__name__
+                    if reg.implementation and hasattr(reg.implementation, "__name__")
+                    else "Factory"
+                    if not reg.implementation
+                    else str(reg.implementation)
+                )
                 registrations.append(
                     {
-                        "interface": reg.interface.__name__,
-                        "implementation": reg.implementation.__name__
-                        if reg.implementation
-                        else "Factory",
+                        "interface": interface_name,
+                        "implementation": implementation_name,
                         "scope": reg.scope.value,
                         "name": reg.name,
                         "is_instance": reg.is_instance,
@@ -250,8 +269,14 @@ class Container(IDependencyContainer):
                                         param_key not in self._registrations
                                         and param.default == inspect.Parameter.empty
                                     ):
+                                        # 处理interface可能是UnionType的情况
+                                        interface_name = (
+                                            registration.interface.__name__
+                                            if hasattr(registration.interface, "__name__")
+                                            else str(registration.interface)
+                                        )
                                         errors.append(
-                                            f"组件 {registration.interface.__name__} 的依赖 {annotation} 未注册"
+                                            f"组件 {interface_name} 的依赖 {annotation} 未注册"
                                         )
                                     continue
 
@@ -260,16 +285,29 @@ class Container(IDependencyContainer):
                                 param_key not in self._registrations
                                 and param.default == inspect.Parameter.empty
                             ):
-                                param_name = (
-                                    annotation
-                                    if isinstance(param.annotation, str)
-                                    else annotation.__name__
+                                # 处理不同类型的annotation
+                                if isinstance(param.annotation, str):
+                                    param_name = annotation
+                                elif hasattr(annotation, "__name__"):
+                                    param_name = annotation.__name__
+                                else:
+                                    # 处理UnionType等没有__name__属性的类型
+                                    param_name = str(annotation)
+                                # 处理interface可能是UnionType的情况
+                                interface_name = (
+                                    registration.interface.__name__
+                                    if hasattr(registration.interface, "__name__")
+                                    else str(registration.interface)
                                 )
-                                errors.append(
-                                    f"组件 {registration.interface.__name__} 的依赖 {param_name} 未注册"
-                                )
+                                errors.append(f"组件 {interface_name} 的依赖 {param_name} 未注册")
             except Exception as e:
-                errors.append(f"验证组件 {registration.interface.__name__} 时出错: {str(e)}")
+                # 处理interface可能是UnionType的情况
+                interface_name = (
+                    registration.interface.__name__
+                    if hasattr(registration.interface, "__name__")
+                    else str(registration.interface)
+                )
+                errors.append(f"验证组件 {interface_name} 时出错: {str(e)}")
 
         return errors
 
@@ -323,13 +361,22 @@ class Container(IDependencyContainer):
                     raise
                 except DependencyResolutionError:
                     if param.default == inspect.Parameter.empty:
-                        param_name = (
-                            param.annotation
-                            if isinstance(param.annotation, str)
-                            else param.annotation.__name__
+                        # 处理不同类型的annotation
+                        if isinstance(param.annotation, str):
+                            param_name = param.annotation
+                        elif hasattr(param.annotation, "__name__"):
+                            param_name = param.annotation.__name__
+                        else:
+                            param_name = str(param.annotation)
+
+                        # 处理interface可能是UnionType的情况
+                        interface_name = (
+                            registration.interface.__name__
+                            if hasattr(registration.interface, "__name__")
+                            else str(registration.interface)
                         )
                         raise DependencyResolutionError(
-                            f"无法解析组件 {registration.interface.__name__} 的依赖 {param_name}"
+                            f"无法解析组件 {interface_name} 的依赖 {param_name}"
                         )
 
         return registration.implementation(**kwargs)
