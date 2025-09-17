@@ -86,17 +86,18 @@ repos:
 
   # ---------------------------
   # 4.1) 安全扫描（本地 Bandit 冗余，避免网络失败导致功能缺失）
-  #      等价“报告模式”，不阻断；如不想双跑，可注释掉此块
+  #      等价"报告模式"，不阻断；如不想双跑，可注释掉此块
   # ---------------------------
-  - repo: local
-    hooks:
-      - id: bandit-local
-        name: Bandit (local, report only)
-        entry: bandit
-        language: system
-        args: ['-c', 'pyproject.toml', '--exit-zero', '--format', 'json']
-        types: [python]
-        stages: [pre-commit]
+  # 注释掉本地Bandit钩子，因为在Docker容器内无法使用language: system
+  # - repo: local
+  #   hooks:
+  #     - id: bandit-local
+  #       name: Bandit (local, report only)
+  #       entry: bandit
+  #       language: system
+  #       args: ['-c', 'pyproject.toml', '--exit-zero', '--format', 'json']
+  #       types: [python]
+  #       stages: [pre-commit]
 
   # ---------------------------
   # 5) Commit 信息规范（可选；先提醒，不阻断）
@@ -106,4 +107,4 @@ repos:
     hooks:
       - id: gitlint
         stages: [commit-msg]
-        args: ['--msg-filename', '{commit_msg}']
+        args: ['--msg-filename']
