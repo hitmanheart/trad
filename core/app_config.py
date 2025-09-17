@@ -21,7 +21,7 @@ from core.data import (
 )
 
 # 业务服务实现
-from core.di import Container
+from core.di import ServiceContainer
 
 # 技术指标实现
 from core.indicators import CachedIndicatorCalculator, TechnicalIndicatorCalculator
@@ -51,8 +51,8 @@ class AppConfig:
     负责初始化和配置依赖注入容器，注册所有核心组件。
     """
 
-    def __init__(self, container: Container | None = None):
-        self._container = container or Container()
+    def __init__(self, container: ServiceContainer | None = None):
+        self._container = container or ServiceContainer()
         self._initialized = False
 
     def initialize(self, config: dict | None = None) -> None:
@@ -160,12 +160,6 @@ class AppConfig:
             from core.unified_data_manager import UnifiedDataManager
 
             self._container.register(UnifiedDataManager, UnifiedDataManager)
-
-            # 注册Union类型以支持容器解析
-            # 这些类型在EnhancedDataManager的_initialize方法中使用
-
-            self._container.register_instance(str | None, None)
-            self._container.register_instance(dict | str | None, None)
 
         logger.debug(f"已注册数据管理器: {data_source}")
 
@@ -351,7 +345,7 @@ class AppConfig:
 
         logger.debug("依赖关系验证通过")
 
-    def get_container(self) -> Container:
+    def get_container(self) -> ServiceContainer:
         """获取依赖注入容器"""
         return self._container
 

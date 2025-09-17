@@ -154,7 +154,7 @@ docker compose logs -f app
 16. **资金数据统一管理架构**：✅ **已完成** - 建立了完整的资金数据管理体系，包括统一的元数据管理、数据获取、缺口分析和测试验证。实现了 `FundDataMetaManager` 资金数据元信息管理器，支持融资融券、大宗交易、资金流向、北向资金四类数据的统一管理。集成到 `UnifiedDataManager` 提供统一的数据加载和缓存功能，并通过 `DataGapPlanner` 支持资金数据的缺口分析和增量更新。同时保留了 `FundBehaviorAnalyzer` 模块用于资金行为分析，提供统一的 `analyze` 接口识别异常资金行为。通过完整的单元测试和集成测试验证，确保架构稳定可靠。
 24. **深度集成架构**：✅ **已完成** - 实现了Catalog与MetaManager的深度融合，建立了统一的数据访问层架构。通过 `CatalogServiceAdapter` 和 `MetaManagerFactoryAdapter` 提供向后兼容的接口适配，确保现有代码无缝迁移。核心组件包括：统一数据访问服务（`UnifiedDataAccessService`）作为底层数据引擎，兼容性适配器提供平滑过渡，完整的错误处理和回退机制。架构支持多种数据类型的统一管理，提供高性能的数据查询和覆盖分析功能。通过15个深度集成测试验证，包括基础功能、兼容性、性能和错误处理等场景，确保系统稳定可靠。
 25. **Catalog接口迁移**：✅ **已完成** - 完成了系统中所有catalog相关接口的统一迁移和标准化。修复了 `GapAnalysisService` 中 `get_current_snapshot()` 方法的参数传递问题，确保与 `CatalogService` 接口规范一致。通过完整的E2E测试验证，包括正常交易场景、审计日志完整性、数据缺口分析等8个测试用例全部通过。系统警告已降至预期水平，catalog接口调用规范化，为后续UI层统一接口调用奠定了基础。
-17. **数据变更事件系统**：✅ **已完成** - 建立了完整的数据变更事件驱动架构，实现数据保存、批量操作和元数据更新的统一事件处理机制。包括统一队列处理器、版本指纹去重、WAL崩溃恢复等核心功能，确保数据变更的可靠性和一致性。
+17. **数据变更事件系统**：✅ **已完成** - 建立了完整的数据变更事件驱动架构，实现数据保存、批量操作和元数据更新的统一事件处理机制。包括统一队列处理器、版本指纹去重、WAL崩溃恢复等核心功能，确保数据变更的可靠性和一致性。集成了 `DataUpdateNotifier` 数据更新通知器，提供统一的事件发布和订阅机制，支持数据变更的实时通知和异步处理。通过事件总线架构实现了模块间的松耦合通信，显著提升了系统的可扩展性和维护性。
 18. **数据服务协调器架构**：✅ **已完成** - 实现了统一的数据服务协调器（`DataServiceCoordinator`），整合数据验证、缺口分析、完整性检查等功能，提供统一的数据服务接口。支持股票和资金数据的统一管理，集成了 `DataGapPlanner`、`DataIntegrityService` 和 `DataValidationFramework`，实现了数据处理的标准化和模块化。通过适配器模式保持向后兼容性，并提供完整的单元测试和集成测试覆盖。
 19. **Command Bus架构**：✅ **已完成** - 引入Command Bus模式实现业务逻辑的进一步解耦和标准化。包括 `ICommandBus` 命令总线接口、`SyncInMemoryCommandBus` 同步内存实现、统一的命令和处理器基类，以及 `IDataAccessFacade` 数据访问门面。通过命令模式将请求与处理分离，提供标准化的业务操作接口，支持统一数据下载和基金缺口数据下载等核心功能。架构已完全集成到依赖注入容器中，所有相关测试通过，显著提升了系统的可测试性、扩展性和维护性。
 20. **统一路径管理系统**：✅ **已完成** - 实现了环境感知的路径配置架构，包括 `PathConfig` 环境检测、`PathService` 统一路径服务和 `EnvironmentConfig` 环境配置管理。支持Docker容器内外路径自动映射、多环境配置切换和向后兼容性保证。通过单例模式提供全局统一的路径获取接口，集成缓存机制提升性能，并提供完整的测试覆盖确保系统稳定性。
@@ -197,6 +197,14 @@ core/events/
    - **智能缓存策略**：内存缓存+持久化存储，支持TTL和LRU清理机制
    - **去重检测**：多级去重策略，包括相同指纹检测和版本比较
    - **性能优化**：大文件跳过哈希计算，分块读取避免内存问题
+
+4. **数据更新通知器** (`DataUpdateNotifier`)
+   - **事件总线架构**：基于观察者模式的事件发布订阅机制，实现模块间松耦合通信
+   - **统一事件接口**：提供 `publish_event()` 和 `subscribe()` 标准接口，支持多种事件类型
+   - **异步处理支持**：事件处理采用异步模式，避免阻塞主业务流程
+   - **依赖注入集成**：完全集成到DI容器中，支持单例模式和自动依赖解析
+   - **向后兼容性**：替代原有缺失的模块导入，保持现有代码无缝运行
+   - **错误隔离机制**：单个事件处理失败不影响其他事件处理器的正常运行
 
 ### 功能特点
 
@@ -303,6 +311,50 @@ if fingerprint:
 # 获取统计信息
 stats = fp_manager.get_stats()
 print(f"指纹管理统计: {stats}")
+```
+
+#### 数据更新通知器
+
+```python
+from core.events.data_update_notifier import DataUpdateNotifier
+from core.di.service_container import get_container
+
+# 通过依赖注入获取通知器实例
+container = get_container()
+notifier = container.get(DataUpdateNotifier, "DataUpdateNotifier")
+
+# 订阅数据更新事件
+def handle_data_update(event_type, data):
+    """处理数据更新事件"""
+    print(f"收到数据更新事件: {event_type}")
+    print(f"事件数据: {data}")
+    # 执行相应的业务逻辑
+
+notifier.subscribe("data_save", handle_data_update)
+notifier.subscribe("metadata_update", handle_data_update)
+
+# 发布数据更新事件
+event_data = {
+    "file_path": "/path/to/data.csv",
+    "data_type": "stock",
+    "operation": "save",
+    "timestamp": "2025-01-15T10:30:00"
+}
+
+# 异步发布事件
+notifier.publish_event("data_save", event_data)
+print("数据更新事件已发布")
+
+# 批量事件处理
+batch_events = [
+    {"type": "data_save", "data": {"symbol": "000001"}},
+    {"type": "metadata_update", "data": {"cache_key": "stock_meta"}}
+]
+
+for event in batch_events:
+    notifier.publish_event(event["type"], event["data"])
+
+print("批量事件处理完成")
 ```
 
 ### 配置参数

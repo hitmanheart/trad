@@ -84,6 +84,11 @@ def get_service_factory() -> ServiceFactory:
     return _factory
 
 
+def get_factory() -> ServiceFactory:
+    """获取全局服务工厂（向后兼容别名）"""
+    return get_service_factory()
+
+
 def create_unified_data_downloader(catalog_service: IDataCatalogService = None):
     """便捷方法：创建UnifiedDataDownloader实例"""
     return get_service_factory().create_unified_data_downloader(catalog_service)

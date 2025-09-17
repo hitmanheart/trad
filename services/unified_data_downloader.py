@@ -25,11 +25,12 @@ sys.path.insert(0, "/app")
 
 from core.audit import audit_logger
 from core.base.unified_base_manager import UnifiedBaseManager
-
-# 新增导入
-from core.data.data_update_notifier import get_data_update_notifier
 from core.data.data_validation_framework import DataValidationFramework
 from core.data_manager_factory import get_loader
+
+# 新增导入
+# 使用events包中的数据更新通知器
+from core.events.data_update_notifier import DataUpdateNotifier
 from core.interfaces import DataTypeEnum, DownloadMode, IDataDownloadService
 from core.interfaces.data_catalog_service import IDataCatalogService
 from core.system_status import SystemStatus
@@ -154,8 +155,11 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         self.fund_data_dir = Path(data_dir) / "trad_data" / "unified" / "raw" / "fund"
         self.fund_data_dir.mkdir(parents=True, exist_ok=True)
 
-        # 初始化数据更新通知器
-        self.data_update_notifier = get_data_update_notifier()
+        # 初始化数据更新通知器（使用DI容器）
+        from core.di.service_container import get_container
+
+        container = get_container()
+        self.data_update_notifier = container.get(DataUpdateNotifier, "DataUpdateNotifier")
 
     def _get_dsm(self):
         """延迟初始化数据管理器以避免循环依赖"""

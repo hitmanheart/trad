@@ -403,7 +403,27 @@ manager.register_legacy_service(
   - 数据类型强制转换
   - 技术指标计算
 
-### 6. 数据清洗器 (DataCleaner)
+### 6. 数据更新通知器 (DataUpdateNotifier)
+- **文件**: `core/events/data_update_notifier.py`
+- **职责**: 事件驱动架构的核心组件，实现模块间松耦合通信
+- **架构特点**:
+  - **观察者模式**: 基于发布-订阅模式的事件总线架构
+  - **异步处理**: 事件处理采用异步模式，避免阻塞主业务流程
+  - **依赖注入集成**: 完全集成到DI容器中，支持单例模式和自动依赖解析
+  - **错误隔离**: 单个事件处理失败不影响其他事件处理器的正常运行
+- **核心功能**:
+  - 统一事件发布接口 (`publish_event()`)
+  - 灵活事件订阅机制 (`subscribe()`)
+  - 多事件类型支持 (data_save, metadata_update等)
+  - 批量事件处理能力
+  - 向后兼容性保证
+- **技术实现**:
+  - 线程安全的事件处理机制
+  - 内存高效的事件队列管理
+  - 可扩展的事件类型定义
+  - 完整的错误处理和日志记录
+
+### 7. 数据清洗器 (DataCleaner)
 - **文件**: `trad_data/clean_transform.py`
 - **职责**: 专门负责数据清洗和转换操作
 - **功能**:
@@ -412,7 +432,7 @@ manager.register_legacy_service(
   - 异常值处理（裁剪、移除）
   - 数据标准化
 
-### 7. 数据缓存 (DataCache)
+### 8. 数据缓存 (DataCache)
 - **文件**: `trad_data/data_cache.py`
 - **职责**: 三级缓存架构（内存、Redis、MongoDB）实现高效数据访问
 - **核心功能**:
@@ -427,7 +447,7 @@ manager.register_legacy_service(
   - TTL过期时间管理
   - 单例模式确保全局唯一
 
-### 8. 基准结果缓存管理器 (BaselineResultCacheManager)
+### 9. 基准结果缓存管理器 (BaselineResultCacheManager)
 - **文件**: `trad_data/baseline_result_cache_manager.py`
 - **职责**: 专门为DataBaselineService提供结果级缓存，优化基准计算性能
 - **核心功能**:
