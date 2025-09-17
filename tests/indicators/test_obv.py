@@ -22,4 +22,6 @@ def test_calculate_obv(sample_data):
     expected_obv = [0, 1500, 300, 2100, 4100, 2600]
 
     # Assert that the 'obv' column is calculated correctly
-    pd.testing.assert_series_equal(df["obv"], pd.Series(expected_obv, name="obv"), check_dtype=False)
+    pd.testing.assert_series_equal(
+        df["obv"], pd.Series(expected_obv, name="obv"), check_dtype=False
+    )

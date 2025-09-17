@@ -21,7 +21,9 @@ def calculate_returns(data: pd.DataFrame, price_column: str = "close") -> pd.Dat
     return data
 
 
-def calculate_cumulative_returns(data: pd.DataFrame, returns_column: str = "returns") -> pd.DataFrame:
+def calculate_cumulative_returns(
+    data: pd.DataFrame, returns_column: str = "returns"
+) -> pd.DataFrame:
     """计算累计收益率
 
     Args:
@@ -36,7 +38,9 @@ def calculate_cumulative_returns(data: pd.DataFrame, returns_column: str = "retu
 
 
 def plot_equity_curve(
-    data: pd.DataFrame, cumulative_returns_column: str = "cumulative_returns", title: str = "净值曲线"
+    data: pd.DataFrame,
+    cumulative_returns_column: str = "cumulative_returns",
+    title: str = "净值曲线",
 ) -> plt.Figure:
     """绘制净值曲线
 
@@ -57,7 +61,9 @@ def plot_equity_curve(
     return fig
 
 
-def calculate_max_drawdown(data: pd.DataFrame, cumulative_returns_column: str = "cumulative_returns") -> float:
+def calculate_max_drawdown(
+    data: pd.DataFrame, cumulative_returns_column: str = "cumulative_returns"
+) -> float:
     """计算最大回撤
 
     Args:
@@ -78,7 +84,9 @@ def calculate_max_drawdown(data: pd.DataFrame, cumulative_returns_column: str = 
     return max_drawdown
 
 
-def calculate_sharpe_ratio(data: pd.DataFrame, returns_column: str = "returns", risk_free_rate: float = 0.03) -> float:
+def calculate_sharpe_ratio(
+    data: pd.DataFrame, returns_column: str = "returns", risk_free_rate: float = 0.03
+) -> float:
     """计算夏普比率
 
     Args:
@@ -98,7 +106,9 @@ def calculate_sharpe_ratio(data: pd.DataFrame, returns_column: str = "returns", 
     return sharpe_ratio
 
 
-def calculate_sortino_ratio(data: pd.DataFrame, returns_column: str = "returns", risk_free_rate: float = 0.03) -> float:
+def calculate_sortino_ratio(
+    data: pd.DataFrame, returns_column: str = "returns", risk_free_rate: float = 0.03
+) -> float:
     """计算索提诺比率
 
     Args:

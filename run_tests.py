@@ -64,13 +64,13 @@ def run_all_tests():
         elapsed_time = end_time - start_time
 
         # 打印测试结果摘要
-        print(f"\n{'='*50}")
+        print(f"\n{'=' * 50}")
         print("测试结果摘要:")
         print(f"运行测试数: {result.testsRun}")
         print(f"失败数: {len(result.failures)}")
         print(f"错误数: {len(result.errors)}")
         print(f"运行时间: {elapsed_time:.2f}秒")
-        print(f"{'='*50}")
+        print(f"{'=' * 50}")
 
         # 根据测试结果返回退出码，以便CI/CD集成
         if not result.wasSuccessful():

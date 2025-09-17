@@ -24,7 +24,6 @@ except ImportError:
 # 可选导入pymongo
 try:
     import pymongo
-
     from pymongo.errors import ConnectionFailure
 except ImportError:
     pymongo = None
@@ -176,7 +175,7 @@ def load_training_status(model_save_path):
     }
     try:
         if os.path.exists(training_status_file):
-            with open(training_status_file, "r") as f:
+            with open(training_status_file) as f:
                 return json.load(f)
         else:
             return default_status

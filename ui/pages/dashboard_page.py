@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 import time
-
 from typing import Any
 
 import pandas as pd
@@ -90,7 +89,9 @@ class DashboardPage(BasePage):
             self._ui_status_card(
                 "今日交易", display["todays_trades"]["value"], display["todays_trades"]["delta"]
             )  # 笔数
-            self._ui_status_card("胜率", display["win_rate"]["value"], display["win_rate"]["delta"])  # 百分比
+            self._ui_status_card(
+                "胜率", display["win_rate"]["value"], display["win_rate"]["delta"]
+            )  # 百分比
 
     def _render_stock_pool_section(self) -> None:
         """渲染股票池概览区"""

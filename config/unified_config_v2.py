@@ -10,10 +10,9 @@
 
 import json
 import os
-
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Optional
 
 from dotenv import load_dotenv
 
@@ -22,10 +21,10 @@ from dotenv import load_dotenv
 class DataSourceConfig:
     """数据源配置"""
 
-    source_priority: Dict[str, List[str]] = field(default_factory=dict)
-    tushare: Dict[str, Any] = field(default_factory=dict)
-    akshare: Dict[str, Any] = field(default_factory=dict)
-    baostock: Dict[str, Any] = field(default_factory=dict)
+    source_priority: dict[str, list[str]] = field(default_factory=dict)
+    tushare: dict[str, Any] = field(default_factory=dict)
+    akshare: dict[str, Any] = field(default_factory=dict)
+    baostock: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -36,8 +35,8 @@ class DatabaseConfig:
     port: int = 27017
     database: str = "trading_system"
     enabled: bool = True
-    username: Optional[str] = None
-    password: Optional[str] = None
+    username: str | None = None
+    password: str | None = None
 
 
 @dataclass
@@ -48,14 +47,14 @@ class RedisConfig:
     port: int = 6379
     db: int = 0
     enabled: bool = True
-    password: Optional[str] = None
+    password: str | None = None
 
 
 @dataclass
 class StrategyConfig:
     """策略配置"""
 
-    available: List[str] = field(default_factory=list)
+    available: list[str] = field(default_factory=list)
     default: str = "trader_opportunistic"
     config_dir: str = "config/strategies"
 
@@ -115,16 +114,17 @@ class UnifiedConfig:
     data_cache_path: str = "cache"
 
     # 其他配置
-    news_sources: Dict[str, Any] = field(default_factory=dict)
-    technical_indicators: Dict[str, Any] = field(default_factory=dict)
-    data_quality: Dict[str, Any] = field(default_factory=dict)
-    minute_data: Dict[str, Any] = field(default_factory=dict)
-    canary_config: Dict[str, Any] = field(default_factory=dict)
-    autogen_fitness_weights: Dict[str, Any] = field(default_factory=dict)
-    performance_db_config: Dict[str, Any] = field(default_factory=dict)
-    stock_pool: Dict[str, Any] = field(default_factory=dict)
-    fund_behavior: Dict[str, Any] = field(default_factory=dict)
-    data_download: Dict[str, Any] = field(default_factory=dict)
+    news_sources: dict[str, Any] = field(default_factory=dict)
+    technical_indicators: dict[str, Any] = field(default_factory=dict)
+    data_quality: dict[str, Any] = field(default_factory=dict)
+    minute_data: dict[str, Any] = field(default_factory=dict)
+    canary_config: dict[str, Any] = field(default_factory=dict)
+    autogen_fitness_weights: dict[str, Any] = field(default_factory=dict)
+    performance_db_config: dict[str, Any] = field(default_factory=dict)
+    stock_pool: dict[str, Any] = field(default_factory=dict)
+    fund_behavior: dict[str, Any] = field(default_factory=dict)
+    data_download: dict[str, Any] = field(default_factory=dict)
+    news_data_sources: dict[str, Any] = field(default_factory=dict)
 
 
 class UnifiedConfigManagerV2:
@@ -139,7 +139,7 @@ class UnifiedConfigManagerV2:
     """
 
     _instance: Optional["UnifiedConfigManagerV2"] = None
-    _config: Optional[UnifiedConfig] = None
+    _config: UnifiedConfig | None = None
 
     def __new__(cls) -> "UnifiedConfigManagerV2":
         if cls._instance is None:
@@ -171,20 +171,20 @@ class UnifiedConfigManagerV2:
         # 6. 创建配置对象
         self._config = self._create_config_object(config_data)
 
-    def _load_json_config(self, config_path: Path) -> Dict[str, Any]:
+    def _load_json_config(self, config_path: Path) -> dict[str, Any]:
         """加载JSON配置文件"""
         if not config_path.exists():
             print(f"警告: 配置文件 {config_path} 不存在，使用默认配置")
             return self._get_default_config()
 
         try:
-            with open(config_path, "r", encoding="utf-8") as f:
+            with open(config_path, encoding="utf-8") as f:
                 return json.load(f)
         except (json.JSONDecodeError, OSError) as e:
             print(f"警告: 读取配置文件 {config_path} 失败: {e}，使用默认配置")
             return self._get_default_config()
 
-    def _merge_additional_configs(self, config_data: Dict[str, Any], config_dir: Path) -> None:
+    def _merge_additional_configs(self, config_data: dict[str, Any], config_dir: Path) -> None:
         """合并其他配置文件"""
         # 合并策略配置
         strategies_yml = config_dir / "strategies.yml"
@@ -192,7 +192,7 @@ class UnifiedConfigManagerV2:
             try:
                 import yaml
 
-                with open(strategies_yml, "r", encoding="utf-8") as f:
+                with open(strategies_yml, encoding="utf-8") as f:
                     strategies_data = yaml.safe_load(f)
                 if strategies_data:
                     config_data.setdefault("strategies", {})["definitions"] = strategies_data
@@ -218,7 +218,7 @@ class UnifiedConfigManagerV2:
             if strategy_configs:
                 config_data.setdefault("strategies", {})["configs"] = strategy_configs
 
-    def _apply_env_overrides(self, config_data: Dict[str, Any]) -> None:
+    def _apply_env_overrides(self, config_data: dict[str, Any]) -> None:
         """应用环境变量覆盖"""
         env_mappings = {
             # 数据源配置
@@ -253,7 +253,7 @@ class UnifiedConfigManagerV2:
             if env_value is not None:
                 self._set_nested_value(config_data, config_path, self._convert_env_value(env_value))
 
-    def _set_nested_value(self, data: Dict[str, Any], path: str, value: Any) -> None:
+    def _set_nested_value(self, data: dict[str, Any], path: str, value: Any) -> None:
         """设置嵌套字典值"""
         keys = path.split(".")
         current = data
@@ -263,7 +263,7 @@ class UnifiedConfigManagerV2:
             current = current[key]
         current[keys[-1]] = value
 
-    def _convert_env_value(self, value: str) -> Union[str, int, float, bool]:
+    def _convert_env_value(self, value: str) -> str | int | float | bool:
         """转换环境变量值类型"""
         # 尝试转换为数字
         try:
@@ -281,7 +281,7 @@ class UnifiedConfigManagerV2:
         # 返回字符串
         return value
 
-    def _create_config_object(self, config_data: Dict[str, Any]) -> UnifiedConfig:
+    def _create_config_object(self, config_data: dict[str, Any]) -> UnifiedConfig:
         """创建配置对象"""
         # 创建各个子配置对象
         data_sources = DataSourceConfig(
@@ -335,8 +335,12 @@ class UnifiedConfigManagerV2:
 
         risk_management = RiskManagementConfig(
             base_max_drawdown=config_data.get("risk_management", {}).get("base_max_drawdown", 0.1),
-            base_max_position_size=config_data.get("risk_management", {}).get("base_max_position_size", 0.3),
-            base_daily_loss_limit=config_data.get("risk_management", {}).get("base_daily_loss_limit", 0.05),
+            base_max_position_size=config_data.get("risk_management", {}).get(
+                "base_max_position_size", 0.3
+            ),
+            base_daily_loss_limit=config_data.get("risk_management", {}).get(
+                "base_daily_loss_limit", 0.05
+            ),
         )
 
         return UnifiedConfig(
@@ -360,9 +364,10 @@ class UnifiedConfigManagerV2:
             stock_pool=config_data.get("stock_pool", {}),
             fund_behavior=config_data.get("fund_behavior", {}),
             data_download=config_data.get("data_download", {}),
+            news_data_sources=config_data.get("news_data_sources", {}),
         )
 
-    def _get_default_config(self) -> Dict[str, Any]:
+    def _get_default_config(self) -> dict[str, Any]:
         """获取默认配置"""
         return {
             "data_sources": {
@@ -397,12 +402,26 @@ class UnifiedConfigManagerV2:
                 ],
                 "default": "trader_opportunistic",
             },
-            "mongodb": {"host": "mongo", "port": 27017, "database": "trading_system", "enabled": True},
+            "mongodb": {
+                "host": "mongo",
+                "port": 27017,
+                "database": "trading_system",
+                "enabled": True,
+            },
             "redis": {"host": "redis", "port": 6379, "db": 0, "enabled": True},
-            "system": {"log_level": "INFO", "timezone": "Asia/Shanghai", "python_unbuffered": 1, "random_seed": 42},
+            "system": {
+                "log_level": "INFO",
+                "timezone": "Asia/Shanghai",
+                "python_unbuffered": 1,
+                "random_seed": 42,
+            },
             "training": {"epochs": 100, "batch_size": 32, "learning_rate": 0.001},
             "backtest": {"default_duration": "3y", "max_workers": 4, "initial_capital": 100000.0},
-            "risk_management": {"base_max_drawdown": 0.1, "base_max_position_size": 0.3, "base_daily_loss_limit": 0.05},
+            "risk_management": {
+                "base_max_drawdown": 0.1,
+                "base_max_position_size": 0.3,
+                "base_daily_loss_limit": 0.05,
+            },
             "model_save_path": "models",
             "data_cache_path": "cache",
         }
@@ -459,7 +478,7 @@ class UnifiedConfigManagerV2:
         except (KeyError, TypeError):
             return default
 
-    def _config_to_dict(self) -> Dict[str, Any]:
+    def _config_to_dict(self) -> dict[str, Any]:
         """将配置对象转换为字典"""
         if self._config is None:
             return {}
@@ -526,6 +545,7 @@ class UnifiedConfigManagerV2:
             "stock_pool": self._config.stock_pool,
             "fund_behavior": self._config.fund_behavior,
             "data_download": self._config.data_download,
+            "news_data_sources": getattr(self._config, "news_data_sources", {}),
         }
 
     def reload_config(self) -> None:
@@ -596,15 +616,15 @@ class LegacyConfigAdapter:
     def __init__(self):
         self.unified_manager = _unified_config_manager
 
-    def get_data_source_priority(self) -> Dict[str, List[str]]:
+    def get_data_source_priority(self) -> dict[str, list[str]]:
         """获取数据源优先级配置"""
         return self.unified_manager.get_data_source_config().source_priority
 
-    def get_tushare_config(self) -> Dict[str, Any]:
+    def get_tushare_config(self) -> dict[str, Any]:
         """获取Tushare配置"""
         return self.unified_manager.get_data_source_config().tushare
 
-    def get_cache_config(self) -> Dict[str, Any]:
+    def get_cache_config(self) -> dict[str, Any]:
         """获取缓存配置"""
         config = self.unified_manager.get_config()
         return {
@@ -618,7 +638,7 @@ class LegacyConfigAdapter:
             "data_cache_path": config.data_cache_path,
         }
 
-    def get_mongodb_config(self) -> Dict[str, Any]:
+    def get_mongodb_config(self) -> dict[str, Any]:
         """获取MongoDB配置"""
         db_config = self.unified_manager.get_database_config()
         return {
@@ -630,7 +650,7 @@ class LegacyConfigAdapter:
             "password": db_config.password,
         }
 
-    def get_strategy_list(self) -> List[str]:
+    def get_strategy_list(self) -> list[str]:
         """获取可用策略列表"""
         return self.unified_manager.get_strategy_config().available
 
@@ -642,7 +662,7 @@ class LegacyConfigAdapter:
         """获取日志级别"""
         return self.unified_manager.get_system_config().log_level
 
-    def get_training_params(self) -> Dict[str, Any]:
+    def get_training_params(self) -> dict[str, Any]:
         """获取训练参数"""
         training_config = self.unified_manager.get_training_config()
         return {
@@ -651,7 +671,7 @@ class LegacyConfigAdapter:
             "learning_rate": training_config.learning_rate,
         }
 
-    def get_backtest_params(self) -> Dict[str, Any]:
+    def get_backtest_params(self) -> dict[str, Any]:
         """获取回测参数"""
         backtest_config = self.unified_manager.get_backtest_config()
         return {
@@ -670,22 +690,22 @@ legacy_adapter = LegacyConfigAdapter()
 
 
 # 向后兼容的便捷函数
-def get_data_source_priority() -> Dict[str, List[str]]:
+def get_data_source_priority() -> dict[str, list[str]]:
     """获取数据源优先级配置（向后兼容）"""
     return legacy_adapter.get_data_source_priority()
 
 
-def get_tushare_config() -> Dict[str, Any]:
+def get_tushare_config() -> dict[str, Any]:
     """获取Tushare配置（向后兼容）"""
     return legacy_adapter.get_tushare_config()
 
 
-def get_cache_config() -> Dict[str, Any]:
+def get_cache_config() -> dict[str, Any]:
     """获取缓存配置（向后兼容）"""
     return legacy_adapter.get_cache_config()
 
 
-def get_mongodb_config() -> Dict[str, Any]:
+def get_mongodb_config() -> dict[str, Any]:
     """获取MongoDB配置（向后兼容）"""
     return legacy_adapter.get_mongodb_config()
 

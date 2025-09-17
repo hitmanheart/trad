@@ -2,7 +2,7 @@
 服务容器模块
 """
 
-from typing import Any, Dict, Type, TypeVar
+from typing import Any, TypeVar
 
 T = TypeVar("T")
 
@@ -12,14 +12,14 @@ class ServiceContainer:
 
     def __init__(self):
         """初始化服务容器"""
-        self._services: Dict[str, Any] = {}
+        self._services: dict[str, Any] = {}
         self._initializing: set = set()
 
     def register(self, name: str, service: Any) -> None:
         """注册服务实例"""
         self._services[name] = service
 
-    def get(self, name: str, service_type: Type[T]) -> T:
+    def get(self, name: str, service_type: type[T]) -> T:
         """获取服务实例"""
         if name not in self._services:
             raise KeyError(f"服务 '{name}' 未注册")

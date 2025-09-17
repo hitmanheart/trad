@@ -2,7 +2,7 @@ from collections import defaultdict
 
 import pandas as pd
 
-from autogen.autogen_service import TraderType
+from core.enums import TraderType
 
 
 class EvolutionMonitor:
@@ -116,7 +116,8 @@ class EvolutionMonitor:
         # 找到该部落历史上适应度最高的策略
         tribe_archive = self.performance_archive[champion_tribe_value]
         best_record = max(
-            [record for gen_records in tribe_archive.values() for record in gen_records], key=lambda r: r["fitness"]
+            [record for gen_records in tribe_archive.values() for record in gen_records],
+            key=lambda r: r["fitness"],
         )
 
         recommendation = {

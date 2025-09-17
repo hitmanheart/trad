@@ -4,9 +4,8 @@
 """
 
 import os
-
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from core.logging.log_config import get_logger
 
@@ -35,7 +34,7 @@ class ModelPersistenceFactory:
     - 连接池和缓存管理
     """
 
-    _instances: Dict[str, IModelPersistence] = {}
+    _instances: dict[str, IModelPersistence] = {}
     _default_config = {
         "type": PersistenceType.AUTO,
         "filesystem": {
@@ -55,8 +54,8 @@ class ModelPersistenceFactory:
     @classmethod
     def create_persistence(
         cls,
-        config: Optional[Dict[str, Any]] = None,
-        persistence_type: Optional[PersistenceType] = None,
+        config: dict[str, Any] | None = None,
+        persistence_type: PersistenceType | None = None,
         instance_name: str = "default",
     ) -> IModelPersistence:
         """创建持久化实例
@@ -103,7 +102,7 @@ class ModelPersistenceFactory:
             raise ModelPersistenceError(f"创建持久化实例失败: {e}") from e
 
     @classmethod
-    def _merge_config(cls, user_config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    def _merge_config(cls, user_config: dict[str, Any] | None) -> dict[str, Any]:
         """合并用户配置和默认配置"""
         config = cls._default_config.copy()
 
@@ -121,7 +120,7 @@ class ModelPersistenceFactory:
         return config
 
     @classmethod
-    def _load_env_config(cls, config: Dict[str, Any]) -> None:
+    def _load_env_config(cls, config: dict[str, Any]) -> None:
         """从环境变量加载配置"""
         # 持久化类型
         env_type = os.getenv("MODEL_PERSISTENCE_TYPE")
@@ -147,10 +146,14 @@ class ModelPersistenceFactory:
 
         compress_models = os.getenv("MODEL_COMPRESS")
         if compress_models:
-            config["filesystem"]["compress_models"] = compress_models.lower() in ("true", "1", "yes")
+            config["filesystem"]["compress_models"] = compress_models.lower() in (
+                "true",
+                "1",
+                "yes",
+            )
 
     @classmethod
-    def _determine_persistence_type(cls, config: Dict[str, Any]) -> PersistenceType:
+    def _determine_persistence_type(cls, config: dict[str, Any]) -> PersistenceType:
         """自动确定最佳持久化类型"""
         config_type = config.get("type", PersistenceType.AUTO)
 
@@ -179,7 +182,7 @@ class ModelPersistenceFactory:
         return PersistenceType.FILESYSTEM
 
     @classmethod
-    def _is_mongodb_available(cls, mongo_config: Dict[str, Any]) -> bool:
+    def _is_mongodb_available(cls, mongo_config: dict[str, Any]) -> bool:
         """检测MongoDB是否可用"""
         try:
             from pymongo import MongoClient
@@ -199,7 +202,7 @@ class ModelPersistenceFactory:
             return False
 
     @classmethod
-    def _create_filesystem_persistence(cls, config: Dict[str, Any]) -> FileSystemModelPersistence:
+    def _create_filesystem_persistence(cls, config: dict[str, Any]) -> FileSystemModelPersistence:
         """创建文件系统持久化实例"""
         return FileSystemModelPersistence(
             base_dir=config.get("base_dir"),
@@ -208,7 +211,7 @@ class ModelPersistenceFactory:
         )
 
     @classmethod
-    def _create_mongodb_persistence(cls, config: Dict[str, Any]) -> MongoDBModelPersistence:
+    def _create_mongodb_persistence(cls, config: dict[str, Any]) -> MongoDBModelPersistence:
         """创建MongoDB持久化实例"""
         return MongoDBModelPersistence(
             connection_string=config.get("connection_string", "mongodb://mongo:27017"),
@@ -219,12 +222,12 @@ class ModelPersistenceFactory:
         )
 
     @classmethod
-    def create(cls, config: Optional[Dict[str, Any]] = None) -> IModelPersistence:
+    def create(cls, config: dict[str, Any] | None = None) -> IModelPersistence:
         """创建持久化实例的简化接口（兼容测试）"""
         return cls.create_persistence(config=config)
 
     @classmethod
-    def _detect_type(cls, config: Dict[str, Any]) -> PersistenceType:
+    def _detect_type(cls, config: dict[str, Any]) -> PersistenceType:
         """从配置检测持久化类型（兼容测试）"""
         # 检测MongoDB配置
         if "connection_string" in config or "mongodb" in config:
@@ -254,7 +257,9 @@ class ModelPersistenceFactory:
     def get_mongodb_persistence(cls, **kwargs) -> MongoDBModelPersistence:
         """获取MongoDB持久化实例"""
         config = {"mongodb": kwargs} if kwargs else None
-        return cls.create_persistence(config=config, persistence_type=PersistenceType.MONGODB, instance_name="mongodb")
+        return cls.create_persistence(
+            config=config, persistence_type=PersistenceType.MONGODB, instance_name="mongodb"
+        )
 
     @classmethod
     def clear_cache(cls) -> None:
@@ -271,7 +276,7 @@ class ModelPersistenceFactory:
         logger.info("持久化实例缓存已清理")
 
     @classmethod
-    def get_available_types(cls) -> List[PersistenceType]:
+    def get_available_types(cls) -> list[PersistenceType]:
         """获取可用的持久化类型"""
         available = [PersistenceType.FILESYSTEM]  # 文件系统总是可用
 
@@ -285,14 +290,14 @@ class ModelPersistenceFactory:
         return available
 
     @classmethod
-    def get_config_template(cls) -> Dict[str, Any]:
+    def get_config_template(cls) -> dict[str, Any]:
         """获取配置模板"""
         return cls._default_config.copy()
 
 
 # 便捷函数
 def get_model_persistence(
-    config: Optional[Dict[str, Any]] = None, persistence_type: Optional[str] = None
+    config: dict[str, Any] | None = None, persistence_type: str | None = None
 ) -> IModelPersistence:
     """获取模型持久化实例的便捷函数
 

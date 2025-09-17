@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 动态仓位管理策略，根据市场环境和风险收益目标，在不同复杂度的策略间切换。
 
@@ -13,10 +12,8 @@
 
 import json
 import logging
-
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -75,7 +72,9 @@ class RiskHardFence:
     """
 
     @staticmethod
-    def validate_position(position: float, market_data: Dict, max_pos: float, min_pos: float) -> float:
+    def validate_position(
+        position: float, market_data: dict, max_pos: float, min_pos: float
+    ) -> float:
         """
         根据市场极端情况调整仓位。
 
@@ -114,12 +113,12 @@ class BasePositionStrategy(ABC):
         self.config = config
 
     @abstractmethod
-    def get_position(self, market_data: Dict) -> float:
+    def get_position(self, market_data: dict) -> float:
         """根据市场数据计算建议仓位"""
         pass
 
     @abstractmethod
-    def update(self, reward: float, market_data: Dict) -> None:
+    def update(self, reward: float, market_data: dict) -> None:
         """根据奖励信号更新策略"""
         pass
 
@@ -138,12 +137,14 @@ class MABPositionStrategy(BasePositionStrategy):
     def __init__(self, config: MABConfig):
         super().__init__(config)
         self.config: MABConfig
-        self.actions = np.linspace(self.config.min_position, self.config.max_position, self.config.n_actions)
+        self.actions = np.linspace(
+            self.config.min_position, self.config.max_position, self.config.n_actions
+        )
         self.counts = [0] * self.config.n_actions
         self.values = [0.0] * self.config.n_actions
-        self.last_action_index: Optional[int] = None
+        self.last_action_index: int | None = None
 
-    def get_position(self, market_data: Dict) -> float:
+    def get_position(self, market_data: dict) -> float:
         """探索或利用以选择最佳仓位"""
         if np.random.rand() < self.config.epsilon:
             # 探索
@@ -153,7 +154,7 @@ class MABPositionStrategy(BasePositionStrategy):
             self.last_action_index = np.argmax(self.values)
         return self.actions[self.last_action_index]
 
-    def update(self, reward: float, market_data: Dict) -> None:
+    def update(self, reward: float, market_data: dict) -> None:
         """更新被选中臂的价值估计"""
         if self.last_action_index is None:
             return
@@ -181,14 +182,14 @@ class ConstrainedPositionStrategy(BasePositionStrategy):
         super().__init__(config)
         self.config: ConstrainedConfig
         self.current_position = (self.config.min_position + self.config.max_position) / 2
-        self.position_history: List[float] = []
-        self.reward_history: List[float] = []
+        self.position_history: list[float] = []
+        self.reward_history: list[float] = []
 
-    def get_position(self, market_data: Dict) -> float:
+    def get_position(self, market_data: dict) -> float:
         """返回当前仓位"""
         return self.current_position
 
-    def update(self, reward: float, market_data: Dict) -> None:
+    def update(self, reward: float, market_data: dict) -> None:
         """根据夏普比率与目标的差距，调整仓位"""
         self.position_history.append(self.current_position)
         self.reward_history.append(reward)
@@ -206,7 +207,9 @@ class ConstrainedPositionStrategy(BasePositionStrategy):
         error = self.config.target_sharpe_ratio - current_sharpe
         gradient = error * self.config.learning_rate
         self.current_position += gradient
-        self.current_position = np.clip(self.current_position, self.config.min_position, self.config.max_position)
+        self.current_position = np.clip(
+            self.current_position, self.config.min_position, self.config.max_position
+        )
 
 
 # ==============================================================================
@@ -226,10 +229,10 @@ class ActorCriticPositionStrategy(BasePositionStrategy):
         self.config: ActorCriticConfig
         self.actor_weights = np.random.rand(self.config.state_dims)
         self.critic_weights = np.random.rand(self.config.state_dims)
-        self.last_state: Optional[np.ndarray] = None
-        self.last_action: Optional[float] = None
+        self.last_state: np.ndarray | None = None
+        self.last_action: float | None = None
 
-    def _get_state(self, market_data: Dict) -> np.ndarray:
+    def _get_state(self, market_data: dict) -> np.ndarray:
         """从市场数据中提取状态特征"""
         # 标准化或归一化这些特征是很重要的
         features = [
@@ -242,7 +245,7 @@ class ActorCriticPositionStrategy(BasePositionStrategy):
         ]
         return np.array(features)
 
-    def get_position(self, market_data: Dict) -> float:
+    def get_position(self, market_data: dict) -> float:
         """Actor根据当前状态决定仓位"""
         state = self._get_state(market_data)
         # 线性策略，输出为仓位
@@ -255,7 +258,7 @@ class ActorCriticPositionStrategy(BasePositionStrategy):
         self.last_action = position
         return position
 
-    def update(self, reward: float, market_data: Dict) -> None:
+    def update(self, reward: float, market_data: dict) -> None:
         """使用TD误差更新Actor和Critic的权重"""
         if self.last_state is None or self.last_action is None:
             return
@@ -287,7 +290,7 @@ class DynamicPositionManager:
 
     def __init__(self, phase: str = "phase1"):
         self.current_phase = phase
-        self.config: Dict[str, PositionConfig] = {
+        self.config: dict[str, PositionConfig] = {
             "phase1": MABConfig(),
             "phase2": ConstrainedConfig(),
             "phase3": ActorCriticConfig(),
@@ -305,7 +308,7 @@ class DynamicPositionManager:
         else:
             raise ValueError(f"无效的策略阶段: {self.current_phase}")
 
-    def get_position(self, market_data: Dict, environment: str) -> float:
+    def get_position(self, market_data: dict, environment: str) -> float:
         """
         获取最终仓位建议。
         1. 调用当前策略获取建议仓位。
@@ -327,7 +330,7 @@ class DynamicPositionManager:
         )
         return final_position
 
-    def update_strategy(self, reward: float, market_data: Dict) -> None:
+    def update_strategy(self, reward: float, market_data: dict) -> None:
         """更新当前策略"""
         self.strategy.update(reward, market_data)
         logger.info(f"策略已根据奖励 {reward:.4f} 更新。")
@@ -352,7 +355,7 @@ class DynamicPositionManager:
             json.dump(state, f, indent=2)
         logger.info(f"策略状态已保存至 {filepath}")
 
-    def _get_strategy_state(self) -> Dict:
+    def _get_strategy_state(self) -> dict:
         """获取当前策略的内部状态"""
         if isinstance(self.strategy, MABPositionStrategy):
             return {"counts": self.strategy.counts, "values": self.strategy.values}
@@ -371,7 +374,7 @@ class DynamicPositionManager:
 
     def load_state(self, filepath: str) -> None:
         """从文件加载状态"""
-        with open(filepath, "r") as f:
+        with open(filepath) as f:
             state = json.load(f)
 
         self.current_phase = state["current_phase"]
@@ -380,16 +383,22 @@ class DynamicPositionManager:
         self._set_strategy_state(state.get("strategy_state", {}))
         logger.info(f"策略状态已从 {filepath} 加载。")
 
-    def _set_strategy_state(self, strategy_state: Dict) -> None:
+    def _set_strategy_state(self, strategy_state: dict) -> None:
         """设置当前策略的内部状态"""
         if isinstance(self.strategy, MABPositionStrategy) and "counts" in strategy_state:
             self.strategy.counts = strategy_state["counts"]
             self.strategy.values = strategy_state["values"]
-        elif isinstance(self.strategy, ConstrainedPositionStrategy) and "current_position" in strategy_state:
+        elif (
+            isinstance(self.strategy, ConstrainedPositionStrategy)
+            and "current_position" in strategy_state
+        ):
             self.strategy.current_position = strategy_state["current_position"]
             self.strategy.position_history = strategy_state.get("position_history", [])
             self.strategy.reward_history = strategy_state.get("reward_history", [])
-        elif isinstance(self.strategy, ActorCriticPositionStrategy) and "actor_weights" in strategy_state:
+        elif (
+            isinstance(self.strategy, ActorCriticPositionStrategy)
+            and "actor_weights" in strategy_state
+        ):
             self.strategy.actor_weights = np.array(strategy_state["actor_weights"])
             self.strategy.critic_weights = np.array(strategy_state["critic_weights"])
 
@@ -398,7 +407,7 @@ class DynamicPositionManager:
 # 全局实例与API (简化使用)
 # ==============================================================================
 
-_position_manager: Optional[DynamicPositionManager] = None
+_position_manager: DynamicPositionManager | None = None
 
 
 def get_position_manager() -> DynamicPositionManager:
@@ -409,13 +418,13 @@ def get_position_manager() -> DynamicPositionManager:
     return _position_manager
 
 
-def get_dynamic_position(market_data: Dict, environment: str = "live") -> float:
+def get_dynamic_position(market_data: dict, environment: str = "live") -> float:
     """对外简化接口：获取动态仓位建议"""
     manager = get_position_manager()
     return manager.get_position(market_data, environment)
 
 
-def update_position_strategy(reward: float, market_data: Dict) -> None:
+def update_position_strategy(reward: float, market_data: dict) -> None:
     """对外简化接口：更新仓位策略"""
     manager = get_position_manager()
     manager.update_strategy(reward, market_data)
@@ -466,7 +475,9 @@ if __name__ == "__main__":
     manager.switch_phase("phase3")
     for i in range(50):
         pos = manager.get_position(mock_market_data, environment="test")
-        reward = (mock_market_data["expected_return"] * pos) - (mock_market_data["volatility"] * pos**2)
+        reward = (mock_market_data["expected_return"] * pos) - (
+            mock_market_data["volatility"] * pos**2
+        )
         manager.update_strategy(reward, mock_market_data)
         if i % 10 == 0:
             print(f"Step {i}: Position={pos:.2f}, Reward={reward:.2f}")

@@ -1,5 +1,4 @@
 import unittest
-
 from unittest.mock import MagicMock, patch
 
 from news.analyzers.news_policy_baseloader import BaseNewsLoader
@@ -22,7 +21,11 @@ class TestTrainingEvaluatorSelector(unittest.TestCase):
 
         # 模拟股票池管理器
         self.mock_stock_pool_manager = MagicMock()
-        self.mock_stock_pool_manager.get_stock_pool.return_value = ["000001.SZ", "000002.SZ", "000003.SZ"]
+        self.mock_stock_pool_manager.get_stock_pool.return_value = [
+            "000001.SZ",
+            "000002.SZ",
+            "000003.SZ",
+        ]
 
         # 模拟新闻加载器和实体提取器
         self.mock_news_loader = MagicMock(spec=BaseNewsLoader)
@@ -108,7 +111,11 @@ class TestTrainingEvaluatorSelector(unittest.TestCase):
         }
 
         # 模拟评估方法
-        with patch.object(self.evaluator_selector, "evaluate_training_results", return_value=mock_evaluation_results):
+        with patch.object(
+            self.evaluator_selector,
+            "evaluate_training_results",
+            return_value=mock_evaluation_results,
+        ):
             # 执行自动化评估和选择
             test_start = "2023-01-01"
             test_end = "2023-03-31"

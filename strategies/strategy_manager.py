@@ -11,10 +11,10 @@ import inspect
 import json
 import os
 import re
-
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from core.audit import audit_logger, generate_trace_id
+from core.base.unified_base_manager import UnifiedBaseManager
 from core.logging.log_config import get_logger
 
 if TYPE_CHECKING:
@@ -25,77 +25,94 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
-class StrategyManager:
+class StrategyManager(UnifiedBaseManager):
     """
     策略管理器，负责发现、加载、管理和融合项目中的所有交易策略。
     支持冠军/挑战者模式下的灰度发布。
     """
 
-    def __init__(
+    def _get_default_config(self) -> dict[str, Any]:
+        """获取默认配置"""
+        return {
+            "strategy_registry_path": "config/strategy_registry.json",
+            "strategies": [],
+            "enable_canary": False,
+            "canary_config": {},
+        }
+
+    def _initialize(
         self,
-        config: Dict[str, Any],
         data_cache: Any,
-        strategy_dir: Optional[str] = None,
+        strategy_dir: str | None = None,
         load_strategies: bool = True,
-    ):
+        **kwargs,
+    ) -> None:
         """
         初始化策略管理器。
 
         Args:
-            config (Dict[str, Any]): 策略管理器的配置。
             data_cache (Any): 数据缓存实例。
             strategy_dir (Optional[str]): 包含策略实现的目录路径。
             load_strategies (bool): 是否在初始化时加载所有策略实例。
+            **kwargs: 其他初始化参数
         """
-        logger.info(f"传入的config: {config}")
+        logger.info(f"传入的config: {self.config}")
         logger.info(f"传入的data_cache: {data_cache}")
         logger.info(f"传入的strategy_dir: {strategy_dir}")
         logger.info(f"传入的load_strategies: {load_strategies}")
 
         self.strategy_dir = strategy_dir or "strategies"
-        self.full_config = config
         self.data_cache = data_cache
-        self.strategies: Dict[str, BaseTrader] = {}
-        self.champion_strategy: Optional[BaseTrader] = None
-        self.challenger_strategy: Optional[BaseTrader] = None
-        self.canary_manager: Optional[CanaryManager] = None
-        self.challenger_configs: List[Dict[str, Any]] = []
+        self.strategies: dict[str, BaseTrader] = {}
+        self.champion_strategy: BaseTrader | None = None
+        self.challenger_strategy: BaseTrader | None = None
+        self.canary_manager: CanaryManager | None = None
+        self.challenger_configs: list[dict[str, Any]] = []
         logger.info("StrategyManager属性初始化完成。")
 
-        if not isinstance(self.full_config, dict):
-            logger.error(f"传入的配置不是字典类型: {type(self.full_config)}")
-            raise TypeError(f"传入的配置不是字典类型: {type(self.full_config)}")
-
-        self.registry_path = self.full_config.get("strategy_registry_path", "config/strategy_registry.json")
+        self.registry_path = self.get_config_value("strategy_registry_path")
         logger.info(f"registry_path: {self.registry_path}")
 
         self.strategies_config_list = []
         self.strategies_config_dict = {}
         logger.info("策略配置列表和字典初始化完成。")
 
-        strategies_config = self.full_config.get("strategies", [])
+        strategies_config = self.get_config_value("strategies")
         logger.info(f"传入的策略配置: {strategies_config}")
 
-        for item in strategies_config:
-            logger.info(f"处理策略配置项: {item}, 类型: {type(item)}")
-            if isinstance(item, str):
-                try:
-                    full_path = item
-                    if not os.path.isabs(item):
-                        full_path = os.path.join(os.getcwd(), item)
+        # 处理不同格式的strategies配置
+        if isinstance(strategies_config, dict):
+            # 如果是字典格式，转换为列表格式
+            for strategy_name, strategy_data in strategies_config.items():
+                if isinstance(strategy_data, dict):
+                    strategy_data["name"] = strategy_name
+                    self.strategies_config_list.append(strategy_data)
+                    self.strategies_config_dict[strategy_name] = strategy_data
+                    logger.info(f"添加策略配置字典: {strategy_name}")
+        elif isinstance(strategies_config, list):
+            # 如果是列表格式，按原逻辑处理
+            for item in strategies_config:
+                logger.info(f"处理策略配置项: {item}, 类型: {type(item)}")
+                if isinstance(item, str):
+                    try:
+                        full_path = item
+                        if not os.path.isabs(item):
+                            full_path = os.path.join(os.getcwd(), item)
 
-                    with open(full_path, encoding="utf-8") as f:
-                        strategy_config = json.load(f)
-                        self.strategies_config_list.append(strategy_config)
-                        self.strategies_config_dict[strategy_config["name"]] = strategy_config
-                except Exception as e:
-                    logger.error(f"加载策略配置文件失败 {item}: {e}")
-            elif isinstance(item, dict) and "name" in item:
-                self.strategies_config_list.append(item)
-                self.strategies_config_dict[item["name"]] = item
-                logger.info(f"添加策略配置字典: {item['name']}")
-            else:
-                logger.warning(f"无效的策略配置项: {item}")
+                        with open(full_path, encoding="utf-8") as f:
+                            strategy_config = json.load(f)
+                            self.strategies_config_list.append(strategy_config)
+                            self.strategies_config_dict[strategy_config["name"]] = strategy_config
+                    except Exception as e:
+                        logger.error(f"加载策略配置文件失败 {item}: {e}")
+                elif isinstance(item, dict) and "name" in item:
+                    self.strategies_config_list.append(item)
+                    self.strategies_config_dict[item["name"]] = item
+                    logger.info(f"添加策略配置字典: {item['name']}")
+                else:
+                    logger.warning(f"无效的策略配置项: {item}")
+        else:
+            logger.warning(f"无效的strategies配置格式: {type(strategies_config)}，期望dict或list")
 
         logger.info(f"处理后的策略配置列表: {self.strategies_config_list}")
         logger.info(f"处理后的策略配置字典: {self.strategies_config_dict}")
@@ -115,7 +132,19 @@ class StrategyManager:
         logger.info(f"最终加载的策略数量: {len(self.strategies)}")
         logger.info(f"最终加载的策略列表: {list(self.strategies.keys())}")
 
-    def list_strategies(self) -> List[str]:
+    def _get_default_config(self) -> dict[str, Any]:
+        """获取StrategyManager的默认配置
+
+        Returns:
+            默认配置字典
+        """
+        return {
+            "strategy_registry_path": "config/strategy_registry.json",
+            "strategies": [],  # 默认为空列表
+            "canary": {"enabled": False},
+        }
+
+    def list_strategies(self) -> list[str]:
         """返回当前加载的所有策略的名称列表。"""
         return list(self.strategies.keys())
 
@@ -153,7 +182,9 @@ class StrategyManager:
         # 此处添加从注册表加载灰度配置的逻辑
         pass
 
-    def _load_single_strategy(self, strategy_name: str, strategy_config: Dict[str, Any]) -> Optional["BaseTrader"]:
+    def _load_single_strategy(
+        self, strategy_name: str, strategy_config: dict[str, Any]
+    ) -> Optional["BaseTrader"]:
         """
         加载单个策略实例。
         """
@@ -181,11 +212,15 @@ class StrategyManager:
             elif strategy_type == "standard":
                 logger.info(f"开始加载标准策略: {strategy_name}")
                 if not class_path or "." not in class_path:
-                    logger.error(f"策略 '{strategy_name}' 的 'class' 配置 '{class_path}' 格式无效。")
+                    logger.error(
+                        f"策略 '{strategy_name}' 的 'class' 配置 '{class_path}' 格式无效。"
+                    )
                     return None
 
                 module_name, class_name = class_path.rsplit(".", 1)
-                logger.info(f"解析 class_path 得到 module_name: {module_name}, class_name: {class_name}")
+                logger.info(
+                    f"解析 class_path 得到 module_name: {module_name}, class_name: {class_name}"
+                )
 
                 try:
                     module = importlib.import_module(module_name)
@@ -250,7 +285,7 @@ class StrategyManager:
         """根据名称获取策略实例。"""
         return self.strategies.get(name)
 
-    def get_challenger_configs(self) -> List[str]:
+    def get_challenger_configs(self) -> list[str]:
         """返回当前加载的所有挑战者策略的名称列表。"""
         return [config["id"] for config in self.challenger_configs]
 
@@ -258,9 +293,9 @@ class StrategyManager:
         self,
         name: str,
         strategy_class: str,
-        parameters: Dict[str, Any],
+        parameters: dict[str, Any],
         parent_strategy: str,
-        generation_report: Dict[str, Any],
+        generation_report: dict[str, Any],
     ) -> None:
         """添加一个新的挑战者策略。"""
         challenger_id = generation_report.get("best_individual", {}).get("id", name)
@@ -307,20 +342,24 @@ class StrategyManager:
             del self.strategies[strategy_id]
             if strategy_id in self.strategies_config_dict:
                 del self.strategies_config_dict[strategy_id]
-            self.strategies_config_list = [s for s in self.strategies_config_list if s.get("name") != strategy_id]
+            self.strategies_config_list = [
+                s for s in self.strategies_config_list if s.get("name") != strategy_id
+            ]
             logger.info(f"策略 {strategy_id} 已被移除。")
             return True
         logger.warning(f"尝试移除一个不存在的策略: {strategy_id}")
         return False
 
-    def generate_signals(self, event: "MarketEvent") -> List["SignalEvent"]:
+    def generate_signals(self, event: "MarketEvent") -> list["SignalEvent"]:
         """为所有激活的策略生成交易信号。"""
         all_signals = []
-        trace_id = generate_trace_id("signals")
+        trace_id = generate_trace_id()
 
         if self.canary_manager and self.champion_strategy and self.challenger_strategy:
             # 灰度模式
-            signals = self.canary_manager.generate_signals(event, self.champion_strategy, self.challenger_strategy)
+            signals = self.canary_manager.generate_signals(
+                event, self.champion_strategy, self.challenger_strategy
+            )
             all_signals.extend(signals)
         else:
             # 标准模式
@@ -332,7 +371,11 @@ class StrategyManager:
                             all_signals.extend(signals)
                             audit_logger.info(
                                 f"策略 {strategy_name} 生成了 {len(signals)} 个信号",
-                                extra={"trace_id": trace_id, "strategy": strategy_name, "event_time": event.timestamp},
+                                extra={
+                                    "trace_id": trace_id,
+                                    "strategy": strategy_name,
+                                    "event_time": event.timestamp,
+                                },
                             )
                     except Exception as e:
                         logger.error(f"策略 {strategy_name} 生成信号时出错: {e}", exc_info=True)

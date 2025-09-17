@@ -1,4 +1,4 @@
-from typing import Any, Dict, Tuple
+from typing import Any
 
 import pandas as pd
 
@@ -25,16 +25,18 @@ class MissingValueHandler:
     }
     """
 
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: dict[str, Any]):
         self.config = config or {}
 
-    def _get_strategy_for_col(self, col: str) -> Tuple[str, Any]:
+    def _get_strategy_for_col(self, col: str) -> tuple[str, Any]:
         """获取列的策略与可能需要的固定值。"""
         per_field = self.config.get("per_field_strategy", {}) or {}
         if col in per_field:
             v = per_field[col]
             if isinstance(v, dict):
-                return v.get("method", "fill_forward"), v.get("value", self.config.get("default_value", 0))
+                return v.get("method", "fill_forward"), v.get(
+                    "value", self.config.get("default_value", 0)
+                )
             if isinstance(v, str):
                 if v == "constant":
                     return v, self.config.get("default_value", 0)
@@ -45,7 +47,7 @@ class MissingValueHandler:
         default_value = self.config.get("default_value", 0)
         return default_strategy, (default_value if default_strategy == "constant" else None)
 
-    def handle(self, df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, int]]:
+    def handle(self, df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
         """
         依据配置处理缺失值。
         :param df: 输入 DataFrame
@@ -56,7 +58,7 @@ class MissingValueHandler:
             return df, {}
 
         df_clean = df.copy()
-        missing_info: Dict[str, int] = {}
+        missing_info: dict[str, int] = {}
 
         for col in df_clean.columns:
             if not df_clean[col].isnull().any():
@@ -71,9 +73,9 @@ class MissingValueHandler:
 
             if strategy == "fill_forward":
                 # 先前向，再后向，尽量补齐
-                df_clean[col] = df_clean[col].fillna(method="ffill")
+                df_clean[col] = df_clean[col].ffill()
                 if df_clean[col].isnull().any():
-                    df_clean[col] = df_clean[col].fillna(method="bfill")
+                    df_clean[col] = df_clean[col].bfill()
             elif strategy == "mean" and is_numeric:
                 fill_value = df_clean[col].mean()
                 df_clean[col] = df_clean[col].fillna(fill_value)
@@ -88,8 +90,8 @@ class MissingValueHandler:
                 df_clean[col] = df_clean[col].fillna(const_value)
             else:
                 # 兜底：仍用前向/后向
-                df_clean[col] = df_clean[col].fillna(method="ffill")
+                df_clean[col] = df_clean[col].ffill()
                 if df_clean[col].isnull().any():
-                    df_clean[col] = df_clean[col].fillna(method="bfill")
+                    df_clean[col] = df_clean[col].bfill()
 
         return df_clean, missing_info

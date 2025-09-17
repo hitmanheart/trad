@@ -1,246 +1,265 @@
-"""
-资金行为事件监听器
-负责监听资金异常行为并触发相应策略调整
-"""
-
+import asyncio
 import logging
-
-from datetime import datetime, timedelta
-from typing import Callable, Dict, List, Optional
-
-import pandas as pd
-
-from core.audit import AuditLogger
-from strategies.fund_behavior_analyzer import FundBehaviorAnalyzer
-
-logger = logging.getLogger(__name__)
+from collections import deque
+from collections.abc import Callable
+from datetime import datetime
+from typing import Any
 
 
 class FundEventListener:
-    """
-    资金行为事件监听器
+    """资金行为事件监听器，负责监控和检测市场中的异常资金行为。"""
 
-    职责：
-    1. 实时监控资金异常行为
-    2. 触发事件驱动的策略调整
-    3. 维护资金行为事件队列
-    """
-
-    def __init__(
-        self,
-        fund_analyzer: Optional[FundBehaviorAnalyzer] = None,
-        event_handlers: Optional[Dict[str, Callable]] = None,
-    ):
+    def __init__(self, fund_behavior_analyzer=None):
         """
-        初始化资金事件监听器
+        初始化资金行为事件监听器。
 
         Args:
-            fund_analyzer: 资金行为分析器实例
-            event_handlers: 事件处理函数字典
+            fund_behavior_analyzer: 资金行为分析器实例（可选）
         """
-        self.fund_analyzer = fund_analyzer or FundBehaviorAnalyzer()
-        self.event_handlers = event_handlers or {}
-        self.audit_logger = AuditLogger("fund_events")
+        self.logger = logging.getLogger(__name__)
+        self.fund_behavior_analyzer = fund_behavior_analyzer
+        self.event_handlers: list[Callable[[dict[str, Any]], None]] = []
+        self.event_queue: deque = deque(maxlen=1000)  # 限制队列大小，防止内存溢出
+        self.events = self.event_queue  # 向后兼容性：events属性作为event_queue的别名
+        self.last_event_time: datetime | None = None
+        self.event_count: int = 0
 
-        # 事件阈值配置
+        # 配置事件检测阈值
         self.thresholds = {
-            "large_order_ratio": 0.05,  # 大单占比阈值
-            "margin_expansion": 2.0,  # 融资扩张倍数
-            "block_trade_discount": -0.1,  # 大宗折价阈值 (负数表示折价)
-            "foreign_flow_threshold": 1e8,  # 外资流入阈值(元)
+            "large_order": 1_000_000,  # 大单金额阈值 (元)
+            "margin_change": 0.2,  # 融资融券变化率阈值
+            "block_trade_discount": 0.05,  # 大宗交易折价率阈值
+            "foreign_flow": 100_000_000,  # 外资单日净流入阈值 (元)
         }
 
-        # 事件队列
-        self.event_queue: List[Dict] = []
-        self.event_count = 0
-        self.last_event_time: Optional[datetime] = None
-
-    def monitor_capital_events(
-        self,
-        transaction_data: pd.DataFrame,
-        margin_data: Optional[pd.DataFrame] = None,
-        block_trade_data: Optional[pd.DataFrame] = None,
-        hsgt_data: Optional[pd.DataFrame] = None,
-    ) -> List[Dict]:
+    def monitor_capital_events(self, market_data: dict[str, Any]) -> list[dict[str, Any]]:
         """
-        监控资金行为事件
+        监控资金事件。
 
         Args:
-            transaction_data: 交易数据
-            margin_data: 融资融券数据
-            block_trade_data: 大宗交易数据
-            hsgt_data: 沪深港通数据
+            market_data (Dict[str, Any]): 市场数据，包含交易、融资融券、大宗交易等信息。
 
         Returns:
-            触发的事件列表
+            List[Dict[str, Any]]: 检测到的事件列表。
         """
-        events: List[Dict] = []
-        try:
-            # 分析资金流向
-            fund_analysis = self.fund_analyzer.analyze(transaction_data, margin_data, block_trade_data, hsgt_data)
+        detected_events = []
 
-            # 检测异常事件
-            events.extend(self._detect_large_order_events(fund_analysis))
-            events.extend(self._detect_margin_events(fund_analysis))
-            events.extend(self._detect_block_trade_events(fund_analysis))
-            events.extend(self._detect_foreign_flow_events(fund_analysis))
+        # 1. 检测大单异常
+        large_order_events = self._detect_large_order_anomalies(market_data.get("transactions", []))
+        detected_events.extend(large_order_events)
 
-            if events:
-                # 记录审计日志
-                self.audit_logger.log_event(
-                    "capital_events_detected",
-                    {"event_count": len(events), "triggered_events": [e["event_type"] for e in events]},
+        # 2. 检测融资融券异常
+        margin_events = self._detect_margin_anomalies(market_data.get("margin_data", {}))
+        detected_events.extend(margin_events)
+
+        # 3. 检测大宗交易异常
+        block_trade_events = self._detect_block_trade_anomalies(market_data.get("block_trades", []))
+        detected_events.extend(block_trade_events)
+
+        # 4. 检测外资流向异常
+        foreign_flow_events = self._detect_foreign_flow_anomalies(
+            market_data.get("north_south_flow", {})
+        )
+        detected_events.extend(foreign_flow_events)
+
+        # 5. 处理所有检测到的事件（同步处理）
+        for event in detected_events:
+            self._process_event_sync(event)
+
+        return detected_events
+
+    def _detect_large_order_anomalies(
+        self, transactions: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """检测大单交易异常。"""
+        events = []
+        for tx in transactions:
+            if abs(tx.get("amount", 0)) > self.thresholds["large_order"]:
+                events.append(
+                    {
+                        "event_type": "large_order_anomaly",
+                        "severity": "high"
+                        if abs(tx["amount"]) > self.thresholds["large_order"] * 2
+                        else "medium",
+                        "details": tx,
+                        "timestamp": datetime.now(),
+                        "event_id": f"LO_{int(datetime.now().timestamp())}_{len(events)}",
+                    }
                 )
-                # 触发事件处理
-                self._process_events(events)
+        return events
+
+    def _detect_margin_anomalies(self, margin_data: dict[str, Any]) -> list[dict[str, Any]]:
+        """检测融资融券余额异常变化。"""
+        events = []
+        prev_balance = margin_data.get("previous_balance", 0)
+        current_balance = margin_data.get("current_balance", 0)
+        if prev_balance > 0:
+            change_rate = (current_balance - prev_balance) / prev_balance
+            if abs(change_rate) > self.thresholds["margin_change"]:
+                events.append(
+                    {
+                        "event_type": "margin_alert",
+                        "severity": "high"
+                        if abs(change_rate) > self.thresholds["margin_change"] * 1.5
+                        else "medium",
+                        "details": margin_data,
+                        "timestamp": datetime.now(),
+                        "event_id": f"MG_{int(datetime.now().timestamp())}_{len(events)}",
+                    }
+                )
+        return events
+
+    def _detect_block_trade_anomalies(
+        self, block_trades: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """检测大宗交易折价/溢价异常。"""
+        events = []
+        for trade in block_trades:
+            discount_rate = trade.get("discount_rate", 0)
+            if abs(discount_rate) > self.thresholds["block_trade_discount"]:
+                events.append(
+                    {
+                        "event_type": "block_trade_impact",
+                        "severity": "high"
+                        if abs(discount_rate) > self.thresholds["block_trade_discount"] * 2
+                        else "medium",
+                        "details": trade,
+                        "timestamp": datetime.now(),
+                        "event_id": f"BT_{int(datetime.now().timestamp())}_{len(events)}",
+                    }
+                )
+        return events
+
+    def _detect_foreign_flow_anomalies(self, flow_data: dict[str, Any]) -> list[dict[str, Any]]:
+        """检测沪深港通资金流向异常。"""
+        events = []
+        net_flow = flow_data.get("northbound_net", 0) + flow_data.get("southbound_net", 0)
+        if abs(net_flow) > self.thresholds["foreign_flow"]:
+            events.append(
+                {
+                    "event_type": "foreign_flow_alert",
+                    "severity": "high"
+                    if abs(net_flow) > self.thresholds["foreign_flow"] * 1.5
+                    else "medium",
+                    "details": flow_data,
+                    "timestamp": datetime.now(),
+                    "event_id": f"FF_{int(datetime.now().timestamp())}_{len(events)}",
+                }
+            )
+        return events
+
+    def _process_event_sync(self, event: dict[str, Any]):
+        """
+        同步处理单个事件：记录、入队、通知处理器。
+
+        Args:
+            event (Dict[str, Any]): 事件数据。
+        """
+        try:
+            # 更新统计信息
+            self.event_count += 1
+            self.last_event_time = event["timestamp"]
+            self.event_queue.append(event)
+
+            # 通知所有注册的处理器（仅同步处理器）
+            for handler in self.event_handlers:
+                try:
+                    if not asyncio.iscoroutinefunction(handler):
+                        handler(event)
+                    else:
+                        self.logger.warning(f"跳过异步处理器在同步处理中: {event['event_type']}")
+                except Exception as e:
+                    self.logger.error(f"事件处理器执行失败: {e}", exc_info=True)
+
+            self.logger.info(f"资金事件已处理: {event['event_type']} (ID: {event['event_id']})")
 
         except Exception as e:
-            logger.error(f"监控资金事件时发生错误: {e}", exc_info=True)
+            self.logger.error(f"处理事件时发生错误: {e}", exc_info=True)
 
-        return events
+    async def _process_event(self, event: dict[str, Any]):
+        """
+        异步处理单个事件：记录、入队、通知处理器。
 
-    def _detect_large_order_events(self, fund_analysis: Dict) -> List[Dict]:
-        """检测大单异常事件"""
-        events = []
-        large_orders = fund_analysis.get("large_orders", [])
-        for order in large_orders:
-            if order.get("amount_ratio", 0) > self.thresholds["large_order_ratio"]:
-                event = {
-                    "event_type": "large_order",
-                    "severity": "medium",
-                    "details": {
-                        "capital_type": self.fund_analyzer.capital_types.get(order.get("capital_type", 0), "未知"),
-                        "amount_ratio": order.get("amount_ratio"),
-                        "net_flow": order.get("net_flow"),
-                        "timestamp": order.get("timestamp", ""),
-                    },
-                    "trigger_action": self._determine_action_for_large_order(order),
-                }
-                events.append(event)
-        return events
+        Args:
+            event (Dict[str, Any]): 事件数据。
+        """
+        try:
+            # 更新统计信息
+            self.event_count += 1
+            self.last_event_time = event["timestamp"]
+            self.event_queue.append(event)
 
-    def _detect_margin_events(self, fund_analysis: Dict) -> List[Dict]:
-        """检测融资融券异常事件"""
-        events = []
-        margin_analysis = fund_analysis.get("margin_analysis", {})
-        balance_change = margin_analysis.get("balance_change_ratio", 0)
-        if abs(balance_change) > self.thresholds["margin_expansion"]:
-            event = {
-                "event_type": "margin_anomaly",
-                "severity": "high" if abs(balance_change) > 5 else "medium",
-                "details": {"balance_change_ratio": balance_change, "trend": margin_analysis.get("trend", "未知")},
-                "trigger_action": "reduce_leverage" if balance_change > 0 else "increase_caution",
-            }
-            events.append(event)
-        return events
-
-    def _detect_block_trade_events(self, fund_analysis: Dict) -> List[Dict]:
-        """检测大宗交易异常事件"""
-        events = []
-        block_analysis = fund_analysis.get("block_trade_analysis", {})
-        avg_discount = block_analysis.get("avg_discount_rate", 0)
-        if avg_discount < self.thresholds["block_trade_discount"]:
-            event = {
-                "event_type": "block_trade_discount",
-                "severity": "high" if avg_discount < -0.15 else "medium",
-                "details": {
-                    "avg_discount_rate": avg_discount,
-                    "discount_trades": block_analysis.get("discount_trade_count", 0),
-                    "total_trades": block_analysis.get("total_trades", 0),
-                },
-                "trigger_action": "reduce_position",
-            }
-            events.append(event)
-        return events
-
-    def _detect_foreign_flow_events(self, fund_analysis: Dict) -> List[Dict]:
-        """检测外资流向异常事件"""
-        events = []
-        hsgt_analysis = fund_analysis.get("hsgt_analysis", {})
-        total_flow = hsgt_analysis.get("total_net_flow", 0)
-        if abs(total_flow) > self.thresholds["foreign_flow_threshold"]:
-            event = {
-                "event_type": "foreign_flow_surge",
-                "severity": "high" if abs(total_flow) > 5e8 else "medium",
-                "details": {
-                    "total_net_flow": total_flow,
-                    "flow_trend": "大幅流入" if total_flow > 0 else "大幅流出",
-                },
-                "trigger_action": "adjust_sector_weights",
-            }
-            events.append(event)
-        return events
-
-    def _determine_action_for_large_order(self, order: Dict) -> str:
-        """根据大单特征确定触发动作"""
-        capital_type = order.get("capital_type")
-        net_flow = order.get("net_flow", 0)
-        # 机构资金大单
-        if capital_type == 0:
-            return "follow_institutional" if net_flow > 0 else "reduce_exposure"
-        # 游资资金大单
-        elif capital_type == 1:
-            return "monitor_speculation" if net_flow > 0 else "avoid_chasing"
-        # 外资大单
-        elif capital_type == 3:
-            return "follow_foreign_trend" if net_flow > 0 else "defensive_mode"
-        else:
-            return "monitor_closely"
-
-    def _process_events(self, events: List[Dict]):
-        """处理触发的事件"""
-        self.event_count += len(events)
-        self.last_event_time = datetime.now()
-
-        for event in events:
-            event_type = event["event_type"]
-            if event_type in self.event_handlers:
+            # 通知所有注册的处理器
+            for handler in self.event_handlers:
                 try:
-                    self.event_handlers[event_type](event)
+                    if asyncio.iscoroutinefunction(handler):
+                        await handler(event)
+                    else:
+                        handler(event)
                 except Exception as e:
-                    logger.error(f"处理事件 {event_type} 时发生错误: {e}", exc_info=True)
+                    self.logger.error(f"事件处理器执行失败: {e}", exc_info=True)
 
-            # 加入事件队列
-            self.event_queue.append({"timestamp": datetime.now(), "event": event})
+            self.logger.info(f"资金事件已处理: {event['event_type']} (ID: {event['event_id']})")
 
-        # 保持队列大小限制
-        if len(self.event_queue) > 1000:
-            self.event_queue = self.event_queue[-500:]
+        except Exception as e:
+            self.logger.error(f"处理事件时发生错误: {e}", exc_info=True)
 
-    def register_event_handler(self, event_type: str, handler: Callable):
-        """注册事件处理器"""
-        self.event_handlers[event_type] = handler
-        logger.info(f"已注册事件处理器: {event_type}")
+    def register_event_handler(self, handler: Callable[[dict[str, Any]], None]):
+        """
+        注册一个事件处理器。
 
-    def get_recent_events(self, hours: int = 24) -> List[Dict]:
-        """获取最近的事件"""
-        cutoff_time = datetime.now() - timedelta(hours=hours)
-        return [item for item in self.event_queue if item["timestamp"] > cutoff_time]
+        Args:
+            handler (Callable): 处理函数，接收一个事件字典作为参数。
+        """
+        self.event_handlers.append(handler)
 
-    def get_event_summary(self) -> Dict:
-        """获取事件统计摘要"""
-        summary = {
-            "total_events": self.event_count,
-            "event_types": {},
-            "severity_distribution": {"high": 0, "medium": 0, "low": 0},
-            "latest_timestamp": self.last_event_time,
+    def get_recent_events(self, limit: int = 10) -> list[dict[str, Any]]:
+        """
+        获取最近的事件列表。
+
+        Args:
+            limit (int): 返回事件的最大数量。
+
+        Returns:
+            List[Dict[str, Any]]: 最近的事件列表。
+        """
+        return list(self.event_queue)[-limit:]
+
+    def get_event_summary(self) -> dict[str, Any]:
+        """
+        获取事件统计摘要。
+
+        Returns:
+            Dict[str, Any]: 包含事件总数、最后事件时间、事件类型分布和严重程度分布的摘要。
+        """
+        if not self.event_queue:
+            return {
+                "total_events": 0,
+                "last_event_time": None,
+                "event_type_distribution": {},
+                "severity_distribution": {},
+            }
+
+        event_types = {}
+        severities = {}
+        for event in self.event_queue:
+            et = event["event_type"]
+            sev = event["severity"]
+            event_types[et] = event_types.get(et, 0) + 1
+            severities[sev] = severities.get(sev, 0) + 1
+
+        return {
+            "total_events": len(self.event_queue),
+            "last_event_time": self.last_event_time.isoformat() if self.last_event_time else None,
+            "event_type_distribution": event_types,
+            "severity_distribution": severities,
         }
-        recent_events = self.get_recent_events(hours=24 * 7)  # 统计最近7天的
 
-        for item in recent_events:
-            event = item["event"]
-            event_type = event.get("event_type", "unknown")
-            severity = event.get("severity", "low")
-            summary["event_types"][event_type] = summary["event_types"].get(event_type, 0) + 1
-            if severity in summary["severity_distribution"]:
-                summary["severity_distribution"][severity] += 1
-
-        return summary
-
+    # 为兼容异步框架提供的启动/停止接口
     async def start_monitoring(self):
-        """启动资金事件监控（兼容接口）"""
-        logger.info("资金事件监控已启动（兼容模式）")
+        """启动监控（占位方法，实际监控由外部调用 `monitor_capital_events` 触发）。"""
+        self.logger.info("资金事件监听器已启动。")
 
     async def stop_monitoring(self):
-        """停止资金事件监控"""
-        logger.info("资金事件监控已停止")
+        """停止监控（占位方法）。"""
+        self.logger.info("资金事件监听器已停止。")

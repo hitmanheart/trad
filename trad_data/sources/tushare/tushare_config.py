@@ -1,5 +1,4 @@
 from dataclasses import dataclass, field
-from typing import List, Optional
 
 
 @dataclass
@@ -9,7 +8,7 @@ class TushareConfig:
     """
 
     token: str = ""
-    supported_frequencies: Optional[List[str]] = field(default=None)
+    supported_frequencies: list[str] | None = field(default=None)
     default_frequency: str = "30min"
 
     def __post_init__(self):

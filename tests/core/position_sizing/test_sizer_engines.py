@@ -1,6 +1,5 @@
 import queue
 import unittest
-
 from datetime import datetime, timedelta
 
 import numpy as np
@@ -51,8 +50,12 @@ class TestPositionSizers(unittest.TestCase):
     def test_fixed_position_sizer(self):
         fixed_sizer = FixedPositionSizer(fixed_quantity=10)
         self.portfolio.position_sizer = fixed_sizer
-        signal_event = SignalEvent(strategy_tag="test_strategy", symbol="AAPL", signal_type="LONG", strength=1.0)
-        sized_order = self.portfolio.position_sizer.size_order(self.portfolio, signal_event, self.market_data)
+        signal_event = SignalEvent(
+            strategy_tag="test_strategy", symbol="AAPL", signal_type="LONG", strength=1.0
+        )
+        sized_order = self.portfolio.position_sizer.size_order(
+            self.portfolio, signal_event, self.market_data
+        )
 
         self.assertIsNotNone(sized_order)
         self.assertEqual(sized_order.quantity, 10)
@@ -69,7 +72,9 @@ class TestPositionSizers(unittest.TestCase):
 
     def test_risk_parity_position_sizer_weights(self):
         risk_parity_sizer = RiskParityPositionSizer(lookback_days=10)
-        weights = risk_parity_sizer._risk_parity_weights(self.market_data, self.market_data.end_date)
+        weights = risk_parity_sizer._risk_parity_weights(
+            self.market_data, self.market_data.end_date
+        )
 
         self.assertIsInstance(weights, np.ndarray)
         self.assertEqual(len(weights), 2)
@@ -78,9 +83,13 @@ class TestPositionSizers(unittest.TestCase):
     def test_risk_parity_position_sizer_sizing(self):
         risk_parity_sizer = RiskParityPositionSizer(lookback_days=10)
         self.portfolio.position_sizer = risk_parity_sizer
-        signal_event = SignalEvent(strategy_tag="test_strategy", symbol="AAPL", signal_type="LONG", strength=1.0)
+        signal_event = SignalEvent(
+            strategy_tag="test_strategy", symbol="AAPL", signal_type="LONG", strength=1.0
+        )
         self.portfolio.market_data = self.market_data
-        sized_order = self.portfolio.position_sizer.size_order(self.portfolio, signal_event, self.market_data)
+        sized_order = self.portfolio.position_sizer.size_order(
+            self.portfolio, signal_event, self.market_data
+        )
 
         self.assertIsNotNone(sized_order)
         self.assertGreaterEqual(sized_order.quantity, 0)

@@ -5,7 +5,6 @@
 """
 
 import json
-
 from unittest.mock import mock_open, patch
 
 import pytest
@@ -33,13 +32,23 @@ class TestUnifiedConfigManager:
                 "source_priority": {"stock_daily": ["tushare", "akshare", "baostock"]},
                 "tushare": {"token": "test_token", "rate_limit": 1000},
             },
-            "strategies": {"available": ["trader_opportunistic", "trader_stable"], "default": "trader_opportunistic"},
+            "strategies": {
+                "available": ["trader_opportunistic", "trader_stable"],
+                "default": "trader_opportunistic",
+            },
             "redis": {"host": "redis", "port": 6379, "enabled": True, "db": 0},
-            "mongodb": {"host": "mongo", "port": 27017, "database": "trading_system", "enabled": True},
+            "mongodb": {
+                "host": "mongo",
+                "port": 27017,
+                "database": "trading_system",
+                "enabled": True,
+            },
             "backtest": {"default_duration": "3y", "max_workers": 4},
             "training": {"epochs": 100, "batch_size": 32, "learning_rate": 0.001},
             "strategy_configs": {"simple_trader_config": {"backtest": {"initial_capital": 100000}}},
-            "hpo_configs": {"mock_hpo_config": {"study_name": "mock_study", "direction": "maximize"}},
+            "hpo_configs": {
+                "mock_hpo_config": {"study_name": "mock_study", "direction": "maximize"}
+            },
             "minute_data": {"minute_data_settings": {"enabled": True, "permission_level": "trial"}},
             "redis_sizing": {"configs": {"production": {"memory_limit": "2GB"}}},
             "log_level": "INFO",
@@ -50,17 +59,18 @@ class TestUnifiedConfigManager:
         """配置管理器实例"""
         # 重置单例和缓存
         UnifiedConfigManager._instance = None
-        UnifiedConfigManager._config_cache = None
+        if hasattr(UnifiedConfigManager, "_config_cache"):
+            UnifiedConfigManager._config_cache = None
 
         manager = UnifiedConfigManager()
-        # 清除lru_cache
-        manager._load_config.cache_clear()
+        # 清除实例级别的缓存
+        manager._config_cache = None
 
         with patch.object(manager, "_load_config", return_value=sample_config):
             yield manager
 
         # 测试后清理
-        manager._load_config.cache_clear()
+        manager._config_cache = None
 
     def test_singleton_pattern(self):
         """测试单例模式"""
@@ -207,7 +217,12 @@ class TestConvenienceFunctions:
     def sample_config(self):
         return {
             "redis": {"host": "redis", "port": 6379, "enabled": True, "db": 0},
-            "mongodb": {"host": "mongo", "port": 27017, "database": "trading_system", "enabled": True},
+            "mongodb": {
+                "host": "mongo",
+                "port": 27017,
+                "database": "trading_system",
+                "enabled": True,
+            },
             "strategies": {"default": "trader_opportunistic"},
             "backtest": {"default_duration": "3y", "max_workers": 4},
             "log_level": "INFO",
@@ -250,7 +265,11 @@ class TestLegacyCompatibility:
 
     def test_legacy_functions(self, sample_config):
         """测试遗留兼容性函数"""
-        from config.unified_config import get_cache_config, get_data_source_priority, get_tushare_config
+        from config.unified_config import (
+            get_cache_config,
+            get_data_source_priority,
+            get_tushare_config,
+        )
 
         with patch("builtins.open", mock_open(read_data=json.dumps(sample_config))):
             reload_config()

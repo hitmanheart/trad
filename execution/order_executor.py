@@ -1,7 +1,6 @@
 import logging
 import threading
 import time
-
 from collections import defaultdict
 from datetime import datetime
 
@@ -155,7 +154,9 @@ class OrderExecutor:
     def _execute_order(self, order, quantity, price):
         """模拟执行单个订单"""
         try:
-            logger.info(f"执行订单: {order['ticker']}, 操作: {order['action']}, 数量: {quantity}, 价格: {price}")
+            logger.info(
+                f"执行订单: {order['ticker']}, 操作: {order['action']}, 数量: {quantity}, 价格: {price}"
+            )
             # 实际应连接交易接口
             success = True  # 模拟成功
             executed_price = price  # 模拟成交价
@@ -190,7 +191,9 @@ class OrderExecutor:
 
 # 示例用法
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+    )
     # 创建订单执行器
     executor = OrderExecutor(trader_id="test_trader")
 
@@ -199,8 +202,20 @@ if __name__ == "__main__":
 
     # 添加一些测试订单
     test_orders = [
-        {"ticker": "000001.SZ", "action": "buy", "quantity": 1000, "price": 10.0, "order_type": "market"},
-        {"ticker": "000002.SZ", "action": "sell", "quantity": 500, "price": 20.0, "order_type": "limit"},
+        {
+            "ticker": "000001.SZ",
+            "action": "buy",
+            "quantity": 1000,
+            "price": 10.0,
+            "order_type": "market",
+        },
+        {
+            "ticker": "000002.SZ",
+            "action": "sell",
+            "quantity": 500,
+            "price": 20.0,
+            "order_type": "limit",
+        },
     ]
 
     for order in test_orders:

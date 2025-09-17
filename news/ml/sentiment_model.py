@@ -5,9 +5,8 @@
 
 import json
 import logging
-
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any
 
 import numpy as np
 
@@ -23,7 +22,7 @@ class MockBertModel:
     def __init__(self):
         self.model_name = "mock-bert-chinese"
 
-    def predict(self, texts: List[str]) -> List[Dict[str, Any]]:
+    def predict(self, texts: list[str]) -> list[dict[str, Any]]:
         """模拟情感预测"""
         results = []
         for text in texts:
@@ -45,7 +44,9 @@ class MockBertModel:
                 {
                     "sentiment_score": np.clip(score, -1.0, 1.0),
                     "confidence": confidence,
-                    "probabilities": [1 - confidence, confidence] if score > 0 else [confidence, 1 - confidence],
+                    "probabilities": [1 - confidence, confidence]
+                    if score > 0
+                    else [confidence, 1 - confidence],
                 }
             )
         return results
@@ -70,7 +71,7 @@ class NewsSentimentAnalyzer:
         self.model = MockBertModel()
         self.tokenizer = MockTokenizer()
 
-    def predict_sentiment(self, texts: List[str]) -> List[Dict[str, Any]]:
+    def predict_sentiment(self, texts: list[str]) -> list[dict[str, Any]]:
         """预测文本情感"""
         if not texts:
             return []
@@ -90,13 +91,19 @@ class NewsSentimentAnalyzer:
             logger.error(f"情感分析错误: {e}")
             return self._get_fallback_results(texts)
 
-    def _get_fallback_results(self, texts: List[str]) -> List[Dict[str, Any]]:
+    def _get_fallback_results(self, texts: list[str]) -> list[dict[str, Any]]:
         """获取回退结果"""
         return [
-            {"sentiment_score": 0.0, "confidence": 0.5, "probabilities": [0.5, 0.5], "model": "fallback"} for _ in texts
+            {
+                "sentiment_score": 0.0,
+                "confidence": 0.5,
+                "probabilities": [0.5, 0.5],
+                "model": "fallback",
+            }
+            for _ in texts
         ]
 
-    def analyze_news_batch(self, news_items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def analyze_news_batch(self, news_items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """批量分析新闻"""
         if not news_items:
             return []
@@ -137,7 +144,7 @@ class PolicyFeatureEngineer:
             "historical_response",
         ]
 
-    def transform(self, data: Dict[str, Any]) -> List[float]:
+    def transform(self, data: dict[str, Any]) -> list[float]:
         """转换数据为特征向量"""
         return [float(data.get(f, 0.0)) for f in self.features]
 
@@ -150,7 +157,7 @@ class PolicyImpactPredictor:
         self.feature_engineer = PolicyFeatureEngineer()
         logger.info("政策影响预测器初始化完成")
 
-    def predict_impact(self, policy_sequence: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def predict_impact(self, policy_sequence: list[dict[str, Any]]) -> dict[str, Any]:
         """预测政策影响"""
         if not policy_sequence:
             return self._get_fallback_prediction()
@@ -169,7 +176,7 @@ class PolicyImpactPredictor:
             logger.error(f"政策影响预测错误: {e}")
             return self._get_fallback_prediction()
 
-    def _extract_features(self, sequence: List[Dict[str, float]]) -> List[float]:
+    def _extract_features(self, sequence: list[dict[str, float]]) -> list[float]:
         """提取特征序列"""
         if not sequence:
             return [0.0] * 10
@@ -189,13 +196,13 @@ class PolicyImpactPredictor:
 
         return features
 
-    def _lstm_predict(self, features: List[float]) -> float:
+    def _lstm_predict(self, features: list[float]) -> float:
         """模拟LSTM预测"""
         # 简单的加权平均模拟
         weights = np.linspace(0.5, 1.5, len(features))
         return float(np.clip(np.sum(np.array(features) * weights) / (len(features) or 1), 0, 1))
 
-    def _get_fallback_prediction(self) -> Dict[str, Any]:
+    def _get_fallback_prediction(self) -> dict[str, Any]:
         """获取回退预测"""
         return {
             "predicted_impact": 0.5,
@@ -220,7 +227,7 @@ class NewsAnomalyDetector:
         }
         logger.info("新闻异常检测器初始化完成")
 
-    def detect_anomalies(self, news_stream: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def detect_anomalies(self, news_stream: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """检测新闻流中的异常"""
         anomalies = []
         if not news_stream:
@@ -264,7 +271,9 @@ def run_ml_pipeline_test():
 
     print("=== 情感分析结果 ===")
     for item in analyzed_news:
-        print(f"ID: {item['id']}, Sentiment: {item['bert_sentiment']:.2f}, Conf: {item['sentiment_confidence']:.2f}")
+        print(
+            f"ID: {item['id']}, Sentiment: {item['bert_sentiment']:.2f}, Conf: {item['sentiment_confidence']:.2f}"
+        )
 
     # 2. 政策影响预测测试
     impact_predictor = PolicyImpactPredictor()

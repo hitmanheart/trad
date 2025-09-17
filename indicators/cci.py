@@ -39,13 +39,17 @@ class CCI(BaseIndicator):
         logger.info(f"CCI: Calculating with period {self.period}. In columns: {list(data.columns)}")
 
         typical_price = (data["high"] + data["low"] + data["close"]) / 3
-        mean_deviation = typical_price.rolling(window=self.period).apply(lambda x: np.mean(np.abs(x - x.mean())))
+        mean_deviation = typical_price.rolling(window=self.period).apply(
+            lambda x: np.mean(np.abs(x - x.mean()))
+        )
 
         # Handle division by zero
         # Replace 0 with a small number to avoid division by zero errors
         mean_deviation = mean_deviation.replace(0, 1e-9)
 
-        cci = (typical_price - typical_price.rolling(window=self.period).mean()) / (0.015 * mean_deviation)
+        cci = (typical_price - typical_price.rolling(window=self.period).mean()) / (
+            0.015 * mean_deviation
+        )
 
         df = data.copy()
         df[f"cci_{self.period}"] = cci

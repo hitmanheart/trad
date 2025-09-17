@@ -1,5 +1,3 @@
-from typing import Dict, List
-
 import pandas as pd
 
 from core.logging.log_config import get_logger
@@ -18,7 +16,7 @@ class DataValidator:
         self.logger = get_logger(__name__)
 
     # -------------------- 对外主方法：按数据类型的综合校验 --------------------
-    def validate_data(self, df: pd.DataFrame, data_type: str) -> Dict:
+    def validate_data(self, df: pd.DataFrame, data_type: str) -> dict:
         """
         针对特定 data_type 的综合校验（空值、数值范围、极值、时序完整性）。
         Args:
@@ -34,7 +32,7 @@ class DataValidator:
                 - issues: List[str]
                 - is_valid: bool
         """
-        report: Dict = {
+        report: dict = {
             "data_type": data_type,
             "total_rows": int(len(df)) if df is not None else 0,
             "total_columns": int(len(df.columns)) if df is not None else 0,
@@ -55,7 +53,9 @@ class DataValidator:
             if int(cnt) > 0:
                 report["missing_values"][str(col)] = int(cnt)
 
-        high_null_cols: List[str] = (null_counts / max(1, len(df))).loc[lambda s: s > 0.5].index.tolist()
+        high_null_cols: list[str] = (
+            (null_counts / max(1, len(df))).loc[lambda s: s > 0.5].index.tolist()
+        )
         if high_null_cols:
             self.logger.warning(f"DataValidator[{data_type}]: 高空值率列 {high_null_cols}")
             report["issues"].append(f"高空值率列: {high_null_cols}")
@@ -67,7 +67,9 @@ class DataValidator:
                 series = df[col]
                 non_positive = int((series <= 0).sum())
                 if non_positive > 0:
-                    self.logger.warning(f"DataValidator[{data_type}]: {col} 存在 {non_positive} 个非正值")
+                    self.logger.warning(
+                        f"DataValidator[{data_type}]: {col} 存在 {non_positive} 个非正值"
+                    )
                     report["issues"].append(f"{col} 列存在 {non_positive} 个非正值")
 
                 # 极值粗检：> 99分位的3倍
@@ -75,7 +77,9 @@ class DataValidator:
                     q99 = float(series.quantile(0.99))
                     extreme_count = int((series > 3 * q99).sum()) if q99 > 0 else 0
                     if extreme_count > 0:
-                        self.logger.warning(f"DataValidator[{data_type}]: {col} 存在 {extreme_count} 个极值")
+                        self.logger.warning(
+                            f"DataValidator[{data_type}]: {col} 存在 {extreme_count} 个极值"
+                        )
                         report["issues"].append(f"{col} 列存在 {extreme_count} 个极值")
 
         # 3) 时间序列单调性（若存在 trade_date 列）
@@ -89,7 +93,7 @@ class DataValidator:
         return report
 
     # -------------------- 对外方法：通用质量指标 --------------------
-    def validate_data_quality(self, df: pd.DataFrame) -> Dict:
+    def validate_data_quality(self, df: pd.DataFrame) -> dict:
         """
         通用质量验证：
             - high_null_columns: 空值率 > 0.5 的列名列表
@@ -97,7 +101,7 @@ class DataValidator:
             - extreme_values: 数值列中 > 99分位3倍 的计数
             - time_series_issues: 日期/时间列非单调递增的列清单
         """
-        result: Dict = {
+        result: dict = {
             "high_null_columns": [],
             "negative_values": {},
             "extreme_values": {},
@@ -126,7 +130,11 @@ class DataValidator:
                     result["extreme_values"][str(col)] = extreme_cnt
 
         # 识别可能的日期/时间列并检查单调性
-        date_like_cols = [c for c in df.columns if isinstance(c, str) and ("date" in c.lower() or "time" in c.lower())]
+        date_like_cols = [
+            c
+            for c in df.columns
+            if isinstance(c, str) and ("date" in c.lower() or "time" in c.lower())
+        ]
         for col in date_like_cols:
             try:
                 if not df[col].is_monotonic_increasing:

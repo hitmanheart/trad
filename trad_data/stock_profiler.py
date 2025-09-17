@@ -1,5 +1,4 @@
 import pandas as pd
-
 from loguru import logger
 
 
@@ -81,7 +80,10 @@ class StockProfiler:
         rule = self.profiling_rules["trend_strength"]
         k_col, d_col, j_col = rule["k_indicator"], rule["d_indicator"], rule["j_indicator"]
 
-        if not all(c in stock_data.columns for c in [k_col, d_col, j_col]) or stock_data[k_col].dropna().empty:
+        if (
+            not all(c in stock_data.columns for c in [k_col, d_col, j_col])
+            or stock_data[k_col].dropna().empty
+        ):
             logger.warning("缺少或全为NaN的KDJ指标，无法进行趋势强度画像分析。")
             return profile
 

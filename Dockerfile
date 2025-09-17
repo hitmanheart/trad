@@ -29,18 +29,18 @@ COPY requirements.txt requirements-dev.txt ./
 
 # Install Python dependencies
 # First, install numpy as a base dependency
-RUN pip install --user --no-cache-dir numpy>=1.21.0 -i https://pypi.tuna.tsinghua.edu.cn/simple
+RUN pip install --no-cache-dir numpy>=1.21.0 -i https://pypi.tuna.tsinghua.edu.cn/simple
 
 # Then, install other dependencies from requirements.txt
-RUN pip install --user --no-cache-dir -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple || \
-    (echo "Failed to install from mirror, trying without..." && pip install --user --no-cache-dir -r requirements.txt)
+RUN pip install --no-cache-dir -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple || \
+    (echo "Failed to install from mirror, trying without..." && pip install --no-cache-dir -r requirements.txt)
 
 # Install dev dependencies
-RUN pip install --user --no-cache-dir -r requirements-dev.txt -i https://pypi.tuna.tsinghua.edu.cn/simple || \
-    (echo "Failed to install dev deps from mirror, trying without..." && pip install --user --no-cache-dir -r requirements-dev.txt)
+RUN pip install --no-cache-dir -r requirements-dev.txt -i https://pypi.tuna.tsinghua.edu.cn/simple || \
+    (echo "Failed to install dev deps from mirror, trying without..." && pip install --no-cache-dir -r requirements-dev.txt)
 
 # Install TA-Lib python wrapper
-RUN pip install --user --no-cache-dir TA-Lib -i https://pypi.tuna.tsinghua.edu.cn/simple
+RUN pip install --no-cache-dir TA-Lib -i https://pypi.tuna.tsinghua.edu.cn/simple
 
 
 # Stage 2: Final image
@@ -59,7 +59,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy installed python packages from builder stage
-COPY --from=builder /root/.local /root/.local
+COPY --from=builder /usr/local /usr/local
 # Copy TA-Lib library and headers from builder stage
 COPY --from=builder /usr/lib/libta_lib* /usr/lib/
 RUN mkdir -p /usr/include/ta-lib/
@@ -73,7 +73,7 @@ COPY vader_lexicon.zip /usr/local/share/nltk_data/sentiment/
 COPY . .
 
 # Set environment variables
-ENV PATH=/root/.local/bin:$PATH \
+ENV PATH=/usr/local/bin:/usr/local/sbin:$PATH \
     PYTHONPATH=/app:$PYTHONPATH \
     PYTHONUNBUFFERED=1 \
     TZ=Asia/Shanghai \

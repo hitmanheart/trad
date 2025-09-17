@@ -1,4 +1,4 @@
-from typing import Any, Dict, Optional
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -20,7 +20,7 @@ class RebalancePolicy:
         self,
         rebalance_frequency: str = "weekly",  # 'daily', 'weekly', 'monthly', 'quarterly'
         risk_tolerance: float = 0.5,  # 风险容忍度 (0-1)
-        target_allocation: Optional[Dict[str, float]] = None,
+        target_allocation: dict[str, float] | None = None,
         max_deviation: float = 0.05,
     ):  # 最大偏离目标配置的比例
         """
@@ -42,7 +42,7 @@ class RebalancePolicy:
         self.max_deviation = max_deviation
         self.last_rebalance_date = None
 
-    def should_rebalance(self, current_date: pd.Timestamp, portfolio: Dict[str, float]) -> bool:
+    def should_rebalance(self, current_date: pd.Timestamp, portfolio: dict[str, float]) -> bool:
         """
         检查是否需要进行再平衡
 
@@ -85,7 +85,10 @@ class RebalancePolicy:
         return False
 
     def check_rebalance_needed(
-        self, portfolio: Dict[str, float], signals: Dict[str, Dict[str, Any]], market_data: pd.DataFrame
+        self,
+        portfolio: dict[str, float],
+        signals: dict[str, dict[str, Any]],
+        market_data: pd.DataFrame,
     ) -> bool:
         """
         兼容包装：检查是否需要再平衡。
@@ -107,7 +110,9 @@ class RebalancePolicy:
                         asset_type = "stock"  # 简化处理，后续可扩展
                         agg_portfolio[asset_type] += float(pos.get("market_value", 0.0))
                     except Exception as e:
-                        logger.warning(f"Error processing position for {_sym} in check_rebalance_needed: {e}")
+                        logger.warning(
+                            f"Error processing position for {_sym} in check_rebalance_needed: {e}"
+                        )
                         continue
                 # 已是聚合视图或简单视图，直接复用
                 return self.should_rebalance(current_date, agg_portfolio)
@@ -118,8 +123,11 @@ class RebalancePolicy:
             return False
 
     def adjust_for_rebalance(
-        self, portfolio: Dict[str, float], signals: Dict[str, Dict[str, Any]], market_data: pd.DataFrame
-    ) -> Dict[str, Dict[str, Any]]:
+        self,
+        portfolio: dict[str, float],
+        signals: dict[str, dict[str, Any]],
+        market_data: pd.DataFrame,
+    ) -> dict[str, dict[str, Any]]:
         """
         兼容包装：基于 calculate_rebalance 的结果对 signals 进行最小化调整。
         规则：
@@ -152,7 +160,9 @@ class RebalancePolicy:
                         # 假设都是股票
                         stock_value += market_value
                     except Exception as e:
-                        logger.warning(f"Error processing position for {_sym} in adjust_for_rebalance: {e}")
+                        logger.warning(
+                            f"Error processing position for {_sym} in adjust_for_rebalance: {e}"
+                        )
                         continue
 
             target_stock_weight = self.target_allocation.get("stock", 0.6)
@@ -166,14 +176,18 @@ class RebalancePolicy:
             if planned_stock_value > 0:
                 scale_factor = target_stock_value / planned_stock_value
                 # 仅缩放 target_position，保持其它字段不变且不增删标的
-                adjusted_signals: Dict[str, Dict[str, Any]] = {}
+                adjusted_signals: dict[str, dict[str, Any]] = {}
                 for sym, sig in signals.items():
                     new_sig = sig.copy()
-                    new_sig["target_position"] = float(sig.get("target_position", 0.0)) * scale_factor
+                    new_sig["target_position"] = (
+                        float(sig.get("target_position", 0.0)) * scale_factor
+                    )
                     adjusted_signals[sym] = new_sig
 
                 # 审计：记录再平衡后的状态
-                audit_logger.log("rebalance_policy.adjust.after", {"adjusted_signals": adjusted_signals})
+                audit_logger.log(
+                    "rebalance_policy.adjust.after", {"adjusted_signals": adjusted_signals}
+                )
                 return adjusted_signals
             else:
                 return signals
@@ -185,7 +199,9 @@ class RebalancePolicy:
             logger.error(f"Error during adjust_for_rebalance: {e}", exc_info=True)
             return signals
 
-    def calculate_rebalance(self, portfolio: Dict[str, float], market_env: str = "normal") -> Dict[str, float]:
+    def calculate_rebalance(
+        self, portfolio: dict[str, float], market_env: str = "normal"
+    ) -> dict[str, float]:
         """
         计算再平衡调整
 
@@ -212,7 +228,7 @@ class RebalancePolicy:
         logger.info(f"计算再平衡调整完成: {adjustments}")
         return adjustments
 
-    def _adjust_target_for_market_env(self, market_env: str) -> Dict[str, float]:
+    def _adjust_target_for_market_env(self, market_env: str) -> dict[str, float]:
         """
         根据市场环境调整目标配置
 
@@ -246,8 +262,8 @@ class RebalancePolicy:
         return adjusted_target
 
     def execute_rebalance(
-        self, portfolio: Dict[str, float], adjustments: Dict[str, float], current_date: pd.Timestamp
-    ) -> Dict[str, float]:
+        self, portfolio: dict[str, float], adjustments: dict[str, float], current_date: pd.Timestamp
+    ) -> dict[str, float]:
         """
         执行再平衡
 
@@ -289,7 +305,7 @@ class RebalancePolicy:
         else:
             logger.error(f"无效的风险容忍度: {new_risk_tolerance}，必须在0-1之间")
 
-    def update_target_allocation(self, new_target: Dict[str, float]) -> None:
+    def update_target_allocation(self, new_target: dict[str, float]) -> None:
         """
         更新目标资产配置
 

@@ -1,5 +1,4 @@
 import unittest
-
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -23,7 +22,7 @@ class DummyRewardMechanism:
 
 @unittest.skipIf(
     not TRADEREVALUATOR_AVAILABLE,
-    "跳过：无法导入 TraderEvaluator. " f"原因: {TRADEREVALUATOR_IMPORT_ERROR if not TRADEREVALUATOR_AVAILABLE else ''}",
+    f"跳过：无法导入 TraderEvaluator. 原因: {TRADEREVALUATOR_IMPORT_ERROR if not TRADEREVALUATOR_AVAILABLE else ''}",
 )
 class TestTraderEvaluator(unittest.TestCase):
     def setUp(self):
@@ -80,7 +79,9 @@ class TestTraderEvaluator(unittest.TestCase):
 
         # 聚合指标
         self.assertAlmostEqual(
-            evaluation.get("aggregated_performance", {}).get("win_rate"), float(np.mean([0.6, 0.7, 0.65])), places=4
+            evaluation.get("aggregated_performance", {}).get("win_rate"),
+            float(np.mean([0.6, 0.7, 0.65])),
+            places=4,
         )
         self.assertAlmostEqual(
             evaluation.get("aggregated_performance", {}).get("max_drawdown"),

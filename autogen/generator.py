@@ -2,9 +2,8 @@ import copy
 import logging
 import random
 import secrets
-
 from datetime import datetime
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 from autogen.generated_strategy import GeneratedStrategy
 
@@ -61,8 +60,8 @@ class StrategyGenerator:
         }
 
     def _resolve_conditions(
-        self, conditions_sample: List[Tuple[str, str, Any]], indicator_map: Dict[str, List[str]]
-    ) -> List[Tuple[str, str, Any]]:
+        self, conditions_sample: list[tuple[str, str, Any]], indicator_map: dict[str, list[str]]
+    ) -> list[tuple[str, str, Any]]:
         """解析条件中的指标引用"""
         resolved = []
         for cond in conditions_sample:
@@ -91,7 +90,9 @@ class StrategyGenerator:
         for _ in range(max_attempts):
             # 1. 生成指标实例配置
             num_indicators = secrets.randbelow(min(len(self.search_space["indicators"]), 5)) + 1
-            indicator_names_to_use = random.sample(list(self.search_space["indicators"].keys()), num_indicators)
+            indicator_names_to_use = random.sample(
+                list(self.search_space["indicators"].keys()), num_indicators
+            )
 
             indicators_config = []
             indicator_map = {}
@@ -116,10 +117,18 @@ class StrategyGenerator:
                 indicator_map[name].append(instance_id)
 
             # 2. 生成买卖条件
-            num_buy_conditions = secrets.randbelow(len(self.search_space.get("buy_conditions", []))) + 1
-            num_sell_conditions = secrets.randbelow(len(self.search_space.get("sell_conditions", []))) + 1
-            buy_conditions_sample = random.sample(self.search_space.get("buy_conditions", []), num_buy_conditions)
-            sell_conditions_sample = random.sample(self.search_space.get("sell_conditions", []), num_sell_conditions)
+            num_buy_conditions = (
+                secrets.randbelow(len(self.search_space.get("buy_conditions", []))) + 1
+            )
+            num_sell_conditions = (
+                secrets.randbelow(len(self.search_space.get("sell_conditions", []))) + 1
+            )
+            buy_conditions_sample = random.sample(
+                self.search_space.get("buy_conditions", []), num_buy_conditions
+            )
+            sell_conditions_sample = random.sample(
+                self.search_space.get("sell_conditions", []), num_sell_conditions
+            )
 
             buy_conditions = self._resolve_conditions(buy_conditions_sample, indicator_map)
             sell_conditions = self._resolve_conditions(sell_conditions_sample, indicator_map)
@@ -146,7 +155,9 @@ class StrategyGenerator:
                 )
 
         # 如果尝试了最大次数仍未成功，生成一个简单的策略
-        logger.warning(f"Failed to generate valid strategy after {max_attempts} attempts, returning a simple one")
+        logger.warning(
+            f"Failed to generate valid strategy after {max_attempts} attempts, returning a simple one"
+        )
         return GeneratedStrategy(
             parameters={
                 "indicators": [],
@@ -200,7 +211,9 @@ class StrategyGenerator:
                     )
 
                 # 确保逻辑不为空
-                if params.get("buy_logic", {}).get("conditions") and params.get("sell_logic", {}).get("conditions"):
+                if params.get("buy_logic", {}).get("conditions") and params.get(
+                    "sell_logic", {}
+                ).get("conditions"):
                     # 更新内容
                     strategy_content = {
                         "class": "autogen.generated_strategy.GeneratedStrategy",
@@ -307,7 +320,7 @@ class StrategyGenerator:
 
     def _mutate_env_affinity(self, strategy: GeneratedStrategy) -> bool:
         """变异环境亲和度"""
-        env_labels = ["conservative", "trend", "opportunistic", "explorer"]
+        env_labels = ["stable", "trend", "opportunistic", "explorer"]
         # 随机调整一个环境的亲和度
         if strategy.env_affinity:
             env_to_mutate = random.choice(list(strategy.env_affinity.keys()))
@@ -368,8 +381,8 @@ class StrategyGenerator:
         return True
 
     def _validate_and_repair_conditions(
-        self, conditions: List[Tuple[str, str, Any]], available_ids: List[str]
-    ) -> List[Tuple[str, str, Any]]:
+        self, conditions: list[tuple[str, str, Any]], available_ids: list[str]
+    ) -> list[tuple[str, str, Any]]:
         """验证和修复条件中的指标引用"""
         if not conditions:
             return []

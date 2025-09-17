@@ -1,6 +1,6 @@
 {
   "autogen_fitness_weights": {
-    "conservative": {
+    "stable": {
       "total_return": 0.1,
       "sharpe_ratio": 0.4,
       "sortino_ratio": 0.4,

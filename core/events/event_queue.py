@@ -7,8 +7,6 @@
 
 import queue
 
-from typing import Optional
-
 from .events import Event
 
 
@@ -29,7 +27,7 @@ class EventQueue:
         """
         self._queue = queue.Queue(maxsize=maxsize)
 
-    def put(self, event: Event, block: bool = True, timeout: Optional[float] = None) -> None:
+    def put(self, event: Event, block: bool = True, timeout: float | None = None) -> None:
         """
         向队列中添加事件
 
@@ -40,7 +38,7 @@ class EventQueue:
         """
         self._queue.put(event, block=block, timeout=timeout)
 
-    def get(self, block: bool = True, timeout: Optional[float] = None) -> Event:
+    def get(self, block: bool = True, timeout: float | None = None) -> Event:
         """
         从队列中获取事件
 

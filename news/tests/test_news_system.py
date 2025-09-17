@@ -12,7 +12,6 @@
 import os
 import sys
 import unittest
-
 from datetime import date, datetime
 from unittest.mock import MagicMock
 
@@ -46,7 +45,9 @@ class TestNewsSystem(unittest.TestCase):
 
         # 2. 实例化分析器，并注入模拟的依赖
         analyzer = NewsPolicyAnalyzer(
-            news_loader=mock_news_loader, entity_extractor=mock_entity_extractor, data_cache=mock_data_cache
+            news_loader=mock_news_loader,
+            entity_extractor=mock_entity_extractor,
+            data_cache=mock_data_cache,
         )
 
         # 3. 准备一条模拟新闻
@@ -96,7 +97,10 @@ class TestNewsSystem(unittest.TestCase):
         self.assertIsInstance(aligned_features, list)
         self.assertEqual(len(aligned_features), 3)
         # 验证日期是否唯一且有序
-        self.assertEqual([f["date"] for f in aligned_features], [date(2023, 1, 1), date(2023, 1, 2), date(2023, 1, 3)])
+        self.assertEqual(
+            [f["date"] for f in aligned_features],
+            [date(2023, 1, 1), date(2023, 1, 2), date(2023, 1, 3)],
+        )
         # 验证数据是否正确合并
         self.assertAlmostEqual(aligned_features[0]["sentiment_signal"], 0.8)
         self.assertAlmostEqual(aligned_features[0]["importance_signal"], 0.9)
@@ -125,7 +129,9 @@ class TestNewsSystem(unittest.TestCase):
 
         # 4. 验证融合结果
         self.assertIn("final_signal", result)
-        self.assertAlmostEqual(result["final_signal"], 0.5 + 0.25 * fuser.regime_weights.get(market_regime, 1.0))
+        self.assertAlmostEqual(
+            result["final_signal"], 0.5 + 0.25 * fuser.regime_weights.get(market_regime, 1.0)
+        )
         print(f"Fused signal result: {result}")
 
         # 5. 验证审计日志

@@ -1,6 +1,6 @@
 import json
-
-from typing import Any, Callable, Dict, Optional
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -33,7 +33,7 @@ class StrategySelector:
         self.evaluator = evaluator
         self.market_judge = market_judge
         self.evolutionary_framework = evolutionary_framework
-        self.strategy_environment_fitness: Dict[str, Dict[str, list]] = {}
+        self.strategy_environment_fitness: dict[str, dict[str, list]] = {}
         self.best_strategy_history: list = []
         self.default_reward_function = self._default_reward_function
 
@@ -52,10 +52,10 @@ class StrategySelector:
 
     def evaluate_training_results(
         self,
-        training_results: Dict[str, Any],
+        training_results: dict[str, Any],
         market_data: pd.DataFrame,
-        reward_function: Optional[Callable] = None,
-    ) -> Dict[str, float]:
+        reward_function: Callable | None = None,
+    ) -> dict[str, float]:
         """
         评估训练结果，计算各策略的得分。
 
@@ -78,13 +78,15 @@ class StrategySelector:
             score = reward_function(results, dominant_env)
             scores[strategy_name] = score
             self.update_strategy_fitness(strategy_name, dominant_env, score)
-            logger.info(f"Strategy '{strategy_name}' scored {score:.4f} in '{dominant_env}' environment.")
+            logger.info(
+                f"Strategy '{strategy_name}' scored {score:.4f} in '{dominant_env}' environment."
+            )
 
         return scores
 
     def select_best_model(
-        self, strategy_candidates: Dict[str, Callable], data: pd.DataFrame, n_splits: int = 5
-    ) -> Dict[str, Any]:
+        self, strategy_candidates: dict[str, Callable], data: pd.DataFrame, n_splits: int = 5
+    ) -> dict[str, Any]:
         """
         从候选策略中选择最佳模型。
 
@@ -96,7 +98,9 @@ class StrategySelector:
         返回:
             包含最佳策略名称和其详细评估结果的字典。
         """
-        logger.info(f"Starting automated model selection from {len(strategy_candidates)} candidates.")
+        logger.info(
+            f"Starting automated model selection from {len(strategy_candidates)} candidates."
+        )
         try:
             best_name, best_result = self.evaluator.automated_model_selection(
                 strategy_candidates, data, n_splits=n_splits
@@ -127,11 +131,11 @@ class StrategySelector:
 
     def run_automated_evaluation_and_selection(
         self,
-        training_results: Dict[str, Any],
+        training_results: dict[str, Any],
         market_data: pd.DataFrame,
-        strategy_candidates: Dict[str, Callable],
-        reward_function: Optional[Callable] = None,
-    ) -> Dict[str, Any]:
+        strategy_candidates: dict[str, Callable],
+        reward_function: Callable | None = None,
+    ) -> dict[str, Any]:
         """
         运行自动化的评估和选择流程。
 
@@ -147,7 +151,9 @@ class StrategySelector:
         logger.info("Starting automated evaluation and selection process.")
 
         # 1. 评估训练结果
-        evaluated_scores = self.evaluate_training_results(training_results, market_data, reward_function)
+        evaluated_scores = self.evaluate_training_results(
+            training_results, market_data, reward_function
+        )
 
         # 2. 从候选者中选择最佳模型
         validation_result = self.select_best_model(strategy_candidates, market_data)
@@ -171,10 +177,12 @@ class StrategySelector:
             "final_score": best_score,
         }
 
-        logger.info(f"Process complete. Selected strategy: {best_strategy} with score {best_score:.4f}")
+        logger.info(
+            f"Process complete. Selected strategy: {best_strategy} with score {best_score:.4f}"
+        )
         return final_result
 
-    def _default_reward_function(self, results: Dict[str, Any], market_env: str) -> float:
+    def _default_reward_function(self, results: dict[str, Any], market_env: str) -> float:
         """
         一个默认的奖励函数，可以根据需要进行扩展。
         简单地将夏普比率作为主要评估指标。

@@ -1,6 +1,5 @@
 import logging
-
-from typing import Any, Dict
+from typing import Any
 
 from backtest.engine.backtest_engine import BacktestEngine
 from core.evaluation.ssot_evaluator import SSOTEvaluator
@@ -47,7 +46,7 @@ class AIEvolutionaryFramework:
         hpo_config_name: str,
         evo_generations: int = 10,
         hpo_trials_per_individual: int = 20,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Runs the full evolutionary cycle.
 
@@ -104,7 +103,7 @@ class AIEvolutionaryFramework:
 
         return report
 
-    def _evaluate_individual_with_hpo(self, params: Dict) -> float:
+    def _evaluate_individual_with_hpo(self, params: dict) -> float:
         """
         Evaluation function for an individual in the evolutionary algorithm.
         This function runs a full HPO cycle for the given set of parameters.

@@ -1,5 +1,4 @@
 from abc import ABC, abstractmethod
-from typing import Optional
 
 from .i_order import IOrder
 from .i_portfolio import IPortfolio
@@ -32,7 +31,7 @@ class IExecution(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def get_order_status(self, order_id: str) -> Optional[IOrder]:
+    def get_order_status(self, order_id: str) -> IOrder | None:
         """
         查询特定订单的当前状态。
 

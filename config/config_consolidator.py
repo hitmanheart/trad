@@ -7,9 +7,8 @@
 import json
 import logging
 import time
-
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -22,16 +21,16 @@ class ConfigConsolidator:
         self.main_config_path = self.config_dir / "config.json"
         self.backup_dir = self.config_dir / "backup"
 
-    def load_main_config(self) -> Dict[str, Any]:
+    def load_main_config(self) -> dict[str, Any]:
         """加载主配置文件"""
         try:
-            with open(self.main_config_path, "r", encoding="utf-8") as f:
+            with open(self.main_config_path, encoding="utf-8") as f:
                 return json.load(f)
         except Exception as e:
             logger.error(f"加载主配置文件失败: {e}")
             return {}
 
-    def backup_config(self, config: Dict[str, Any]) -> None:
+    def backup_config(self, config: dict[str, Any]) -> None:
         """备份当前配置"""
         self.backup_dir.mkdir(exist_ok=True)
         backup_path = self.backup_dir / f"config_backup_{int(time.time())}.json"
@@ -43,7 +42,7 @@ class ConfigConsolidator:
         except Exception as e:
             logger.error(f"备份配置失败: {e}")
 
-    def integrate_redis_config(self, main_config: Dict[str, Any]) -> Dict[str, Any]:
+    def integrate_redis_config(self, main_config: dict[str, Any]) -> dict[str, Any]:
         """整合Redis配置"""
         try:
             import importlib.util
@@ -71,13 +70,13 @@ class ConfigConsolidator:
 
         return main_config
 
-    def integrate_minute_data_config(self, main_config: Dict[str, Any]) -> Dict[str, Any]:
+    def integrate_minute_data_config(self, main_config: dict[str, Any]) -> dict[str, Any]:
         """整合分钟数据配置"""
         minute_config_path = self.config_dir / "minute_data_config.json"
 
         if minute_config_path.exists():
             try:
-                with open(minute_config_path, "r", encoding="utf-8") as f:
+                with open(minute_config_path, encoding="utf-8") as f:
                     minute_config = json.load(f)
 
                 # 整合到主配置的minute_data节点
@@ -89,7 +88,7 @@ class ConfigConsolidator:
 
         return main_config
 
-    def integrate_hpo_configs(self, main_config: Dict[str, Any]) -> Dict[str, Any]:
+    def integrate_hpo_configs(self, main_config: dict[str, Any]) -> dict[str, Any]:
         """整合HPO配置"""
         hpo_dir = self.config_dir / "hpo"
 
@@ -98,7 +97,7 @@ class ConfigConsolidator:
 
             for hpo_file in hpo_dir.glob("*.json"):
                 try:
-                    with open(hpo_file, "r", encoding="utf-8") as f:
+                    with open(hpo_file, encoding="utf-8") as f:
                         config_name = hpo_file.stem
                         hpo_configs[config_name] = json.load(f)
 
@@ -111,7 +110,7 @@ class ConfigConsolidator:
 
         return main_config
 
-    def integrate_strategy_configs(self, main_config: Dict[str, Any]) -> Dict[str, Any]:
+    def integrate_strategy_configs(self, main_config: dict[str, Any]) -> dict[str, Any]:
         """整合策略配置"""
         strategies_dir = self.config_dir / "strategies"
 
@@ -120,7 +119,7 @@ class ConfigConsolidator:
 
             for strategy_file in strategies_dir.glob("*.json"):
                 try:
-                    with open(strategy_file, "r", encoding="utf-8") as f:
+                    with open(strategy_file, encoding="utf-8") as f:
                         config_name = strategy_file.stem
                         strategy_configs[config_name] = json.load(f)
 
@@ -135,7 +134,7 @@ class ConfigConsolidator:
 
         return main_config
 
-    def consolidate_all(self) -> Dict[str, Any]:
+    def consolidate_all(self) -> dict[str, Any]:
         """整合所有配置"""
         logger.info("开始配置整合...")
 
@@ -161,7 +160,7 @@ class ConfigConsolidator:
         logger.info("配置整合完成")
         return main_config
 
-    def save_consolidated_config(self, config: Dict[str, Any]) -> None:
+    def save_consolidated_config(self, config: dict[str, Any]) -> None:
         """保存整合后的配置"""
         try:
             with open(self.main_config_path, "w", encoding="utf-8") as f:

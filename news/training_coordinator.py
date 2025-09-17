@@ -5,7 +5,6 @@ import os
 import threading
 import time
 import uuid
-
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
@@ -57,28 +56,78 @@ class TrainingCoordinator:
             with open(self._get_task_history_file(task_id), "w", encoding="utf-8") as f:
                 json.dump(result, f, ensure_ascii=False, indent=4)
             logger.info(f"Task {task_id} result saved.")
-        except IOError as e:
+        except OSError as e:
             logger.error(f"Failed to save result for task {task_id}: {e}")
 
     def _run_training_task(self, task_id, task_type, params):
-        """Simulates a training task execution."""
+        """Executes a real training task using ModelTrainer."""
+        import torch
+        import torch.nn as nn
+        import torch.optim as optim
+        from torch.utils.data import DataLoader, TensorDataset
+
+        from .ml.model_trainer import ModelTrainer
+
         start_time = datetime.datetime.now()
         logger.info(f"Starting task {task_id} ({task_type}) with params: {params}")
 
-        # Simulate work
-        time.sleep(10 + hash(task_id) % 10)
+        try:
+            # 创建一个简单的示例模型和数据集用于演示
+            # 在实际应用中，这些应从 params 中加载或配置
+            model = nn.Linear(10, 1)  # 示例模型
+            criterion = nn.MSELoss()
+            optimizer = optim.Adam(model.parameters())
 
-        end_time = datetime.datetime.now()
-        result = {
-            "task_id": task_id,
-            "task_type": task_type,
-            "params": params,
-            "start_time": start_time.isoformat(),
-            "end_time": end_time.isoformat(),
-            "duration_seconds": (end_time - start_time).total_seconds(),
-            "status": "completed",
-            "result_summary": f"Mock training for {task_type} completed successfully.",
-        }
+            # 创建示例数据
+            # X: 100 个样本，每个样本 10 个特征
+            # y: 100 个目标值
+            X = torch.randn(100, 10)
+            y = torch.randn(100, 1)
+            dataset = TensorDataset(X, y)
+            train_loader = DataLoader(dataset, batch_size=10, shuffle=True)
+            val_loader = DataLoader(dataset, batch_size=10, shuffle=False)
+
+            # 初始化训练器
+            trainer = ModelTrainer(model, device="cpu")
+
+            # 执行训练
+            history = trainer.train(
+                train_loader=train_loader,
+                val_loader=val_loader,
+                optimizer=optimizer,
+                criterion=criterion,
+                epochs=params.get("epochs", 5),
+                save_best=True,
+                save_path=f"data_cache/training_history/{task_id}_best_model.pth",
+            )
+
+            end_time = datetime.datetime.now()
+            result = {
+                "task_id": task_id,
+                "task_type": task_type,
+                "params": params,
+                "start_time": start_time.isoformat(),
+                "end_time": end_time.isoformat(),
+                "duration_seconds": (end_time - start_time).total_seconds(),
+                "status": "completed",
+                "result_summary": f"Training for {task_type} completed successfully.",
+                "training_history": history,
+            }
+
+        except Exception as e:
+            end_time = datetime.datetime.now()
+            result = {
+                "task_id": task_id,
+                "task_type": task_type,
+                "params": params,
+                "start_time": start_time.isoformat(),
+                "end_time": end_time.isoformat(),
+                "duration_seconds": (end_time - start_time).total_seconds(),
+                "status": "failed",
+                "error": str(e),
+                "result_summary": f"Training for {task_type} failed: {str(e)}",
+            }
+
         return result
 
     def _process_queues(self):
@@ -96,8 +145,12 @@ class TrainingCoordinator:
                 return  # No tasks to run
 
             task_id, task_type, params = task
-            self.running_tasks[task_id] = self.executor.submit(self._run_training_task, task_id, task_type, params)
-            self.running_tasks[task_id].add_done_callback(lambda future: self._task_completed(task_id, future))
+            self.running_tasks[task_id] = self.executor.submit(
+                self._run_training_task, task_id, task_type, params
+            )
+            self.running_tasks[task_id].add_done_callback(
+                lambda future: self._task_completed(task_id, future)
+            )
             logger.info(f"Submitted task {task_id} ({task_type}) for execution.")
 
     def _task_completed(self, task_id, future):
@@ -154,7 +207,9 @@ class TrainingCoordinator:
             id="incremental_training_job",
             replace_existing=True,
         )
-        self.scheduler.add_job(self._process_queues, "interval", seconds=10, id="queue_processor_job")
+        self.scheduler.add_job(
+            self._process_queues, "interval", seconds=10, id="queue_processor_job"
+        )
         self.scheduler.start()
         logger.info("Training scheduler started.")
 
@@ -183,7 +238,7 @@ class TrainingCoordinator:
         history = []
         for file in history_files[:limit]:
             try:
-                with open(file, "r", encoding="utf-8") as f:
+                with open(file, encoding="utf-8") as f:
                     history.append(json.load(f))
             except Exception as e:
                 logger.warning(f"Failed to read history file: {file}, {e}")
@@ -204,7 +259,9 @@ def demo_training_coordinator():
 
     # Simulate an emergency event
     time.sleep(2)
-    coordinator.trigger_emergency_training({"source": "Central Bank", "event": "Interest Rate Cut", "urgency": "high"})
+    coordinator.trigger_emergency_training(
+        {"source": "Central Bank", "event": "Interest Rate Cut", "urgency": "high"}
+    )
 
     # Let it run for a bit
     logger.info("Coordinator is running. Monitoring status for 30 seconds...")

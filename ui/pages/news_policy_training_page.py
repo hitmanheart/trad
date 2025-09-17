@@ -63,13 +63,19 @@ class NewsPolicyTrainingPage(BasePage):
         with st.form("strategy_config"):
             st.write("配置新闻策略参数")
             # 新闻权重
-            news_weight = st.slider("新闻情感权重", min_value=0.0, max_value=1.0, value=0.7, step=0.1)
+            news_weight = st.slider(
+                "新闻情感权重", min_value=0.0, max_value=1.0, value=0.7, step=0.1
+            )
             # 技术指标权重
-            tech_weight = st.slider("技术指标权重", min_value=0.0, max_value=1.0, value=0.3, step=0.1)
+            tech_weight = st.slider(
+                "技术指标权重", min_value=0.0, max_value=1.0, value=0.3, step=0.1
+            )
             # 时间窗口
             time_window = st.select_slider("时间窗口", options=[1, 3, 5, 7, 14, 30], value=7)
             # 风险阈值
-            risk_threshold = st.number_input("风险阈值", min_value=0.0, max_value=1.0, value=0.05, step=0.01)
+            risk_threshold = st.number_input(
+                "风险阈值", min_value=0.0, max_value=1.0, value=0.05, step=0.01
+            )
 
             submitted = st.form_submit_button("保存配置")
             if submitted:
@@ -105,9 +111,17 @@ class NewsPolicyTrainingPage(BasePage):
             from news.analyzers.news_policy_analyzer import NewsPolicyAnalyzer
 
             _analyzer = NewsPolicyAnalyzer()
-            # 获取最近30天的训练结果
-            _end_date = datetime.now()
-            _start_date = _end_date - timedelta(days=30)
+            # 使用配置化时间窗口获取训练结果
+            try:
+                from config.time_window_config import calculate_date_range
+
+                _start_date_str, _end_date_str = calculate_date_range("news_training_data")
+                _start_date = datetime.strptime(_start_date_str, "%Y-%m-%d")
+                _end_date = datetime.strptime(_end_date_str, "%Y-%m-%d")
+            except Exception:
+                # 向后兼容：配置加载失败时使用默认值（最近30天）
+                _end_date = datetime.now()
+                _start_date = _end_date - timedelta(days=30)
 
             # 这里应该调用实际的训练数据获取方法
             # training_results = _analyzer.get_training_history(_start_date, _end_date)
@@ -130,9 +144,17 @@ class NewsPolicyTrainingPage(BasePage):
             from news.signal_fuser import SignalFuser
 
             _fuser = SignalFuser()
-            # 获取最近20天的策略结果
-            _end_date = datetime.now()
-            _start_date = _end_date - timedelta(days=20)
+            # 使用配置化时间窗口获取策略结果
+            try:
+                from config.time_window_config import calculate_date_range
+
+                _start_date_str, _end_date_str = calculate_date_range("news_strategy_results")
+                _start_date = datetime.strptime(_start_date_str, "%Y-%m-%d")
+                _end_date = datetime.strptime(_end_date_str, "%Y-%m-%d")
+            except Exception:
+                # 向后兼容：配置加载失败时使用默认值（最近20天）
+                _end_date = datetime.now()
+                _start_date = _end_date - timedelta(days=20)
 
             # 这里应该调用实际的策略结果获取方法
             # strategy_results = _fuser.get_prediction_history(_start_date, _end_date)
@@ -144,7 +166,9 @@ class NewsPolicyTrainingPage(BasePage):
             # 如果获取失败，返回空DataFrame
             return pd.DataFrame({"日期": [], "预测涨跌": [], "实际涨跌": [], "置信度": []})
 
-    def _save_config(self, news_weight: float, tech_weight: float, time_window: int, risk_threshold: float) -> dict:
+    def _save_config(
+        self, news_weight: float, tech_weight: float, time_window: int, risk_threshold: float
+    ) -> dict:
         """保存配置
 
         Args:

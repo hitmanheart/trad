@@ -7,7 +7,6 @@
 import json
 import os
 import sys
-
 from datetime import datetime
 from pathlib import Path
 
@@ -42,11 +41,16 @@ class NewsStorageMigrator:
             key = f"config:news:{file_rel_path.replace('/', ':').replace('.json', '')}"
             try:
                 if file_path.exists():
-                    with open(file_path, "r", encoding="utf-8") as f:
+                    with open(file_path, encoding="utf-8") as f:
                         data = json.load(f)
                     self.data_cache.set_dict(key, data)
                     self.migration_log.append(
-                        {"type": "config", "file": str(file_path), "status": "success", "timestamp": datetime.now()}
+                        {
+                            "type": "config",
+                            "file": str(file_path),
+                            "status": "success",
+                            "timestamp": datetime.now(),
+                        }
                     )
                     logger.info(f"已迁移配置文件: {file_path}")
                 else:
@@ -76,7 +80,7 @@ class NewsStorageMigrator:
             file_path = self.project_root / file_rel_path
             try:
                 if file_path.exists():
-                    with open(file_path, "r", encoding="utf-8") as f:
+                    with open(file_path, encoding="utf-8") as f:
                         data = json.load(f)
 
                     db = self.data_cache._mongodb_database
@@ -84,7 +88,9 @@ class NewsStorageMigrator:
                     collection.delete_many({})  # 清空旧数据
 
                     if isinstance(data, list):
-                        collection.insert_many([{**item, "migrated_at": datetime.now()} for item in data])
+                        collection.insert_many(
+                            [{**item, "migrated_at": datetime.now()} for item in data]
+                        )
                     else:
                         collection.replace_one(
                             {"_id": "singleton"},
@@ -93,7 +99,12 @@ class NewsStorageMigrator:
                         )
 
                     self.migration_log.append(
-                        {"type": "analysis", "file": str(file_path), "status": "success", "timestamp": datetime.now()}
+                        {
+                            "type": "analysis",
+                            "file": str(file_path),
+                            "status": "success",
+                            "timestamp": datetime.now(),
+                        }
                     )
                     logger.info(f"已迁移分析数据: {file_path} 到集合 {collection_name}")
                 else:

@@ -4,8 +4,7 @@ data quality checks, orchestrating various validation and cleaning tools.
 """
 
 import logging
-
-from typing import Any, Dict, Tuple
+from typing import Any
 
 import pandas as pd
 
@@ -23,7 +22,7 @@ class DataValidator:
     to provide a complete and configurable data validation workflow.
     """
 
-    def __init__(self, data_type: str, config: Dict[str, Any]):
+    def __init__(self, data_type: str, config: dict[str, Any]):
         """
         Initializes the DataValidator.
 
@@ -52,7 +51,7 @@ class DataValidator:
         else:
             self.outlier_detector = None
 
-    def validate(self, df: pd.DataFrame, symbol: str) -> Tuple[pd.DataFrame, DataQualityReport]:
+    def validate(self, df: pd.DataFrame, symbol: str) -> tuple[pd.DataFrame, DataQualityReport]:
         """
         Executes the full data validation workflow on the given DataFrame.
 
@@ -66,11 +65,15 @@ class DataValidator:
             - DataQualityReport: The quality report containing details of the validation.
         """
         if not self.is_enabled:
-            logger.debug(f"[DataValidator] Validation skipped for '{self.data_type}' as it is disabled.")
+            logger.debug(
+                f"[DataValidator] Validation skipped for '{self.data_type}' as it is disabled."
+            )
             return df, self.report
 
         if df.empty:
-            logger.warning(f"[DataValidator] Input DataFrame for '{self.data_type}' is empty. Skipping validation.")
+            logger.warning(
+                f"[DataValidator] Input DataFrame for '{self.data_type}' is empty. Skipping validation."
+            )
             self.report.record_initial_state(df)
             self.report.record_final_state(df)
             return df, self.report
@@ -86,10 +89,13 @@ class DataValidator:
                 df_clean, missing_info = self.missing_value_handler.handle(df_clean)
                 if missing_info:
                     self.report.record_missing_values(missing_info)
-                    logger.warning(f"[DataValidator] Missing values found and handled for '{self.data_type}'.")
+                    logger.warning(
+                        f"[DataValidator] Missing values found and handled for '{self.data_type}'."
+                    )
             except Exception as e:
                 logger.error(
-                    f"[DataValidator] Error during missing value handling for '{self.data_type}': {e}", exc_info=True
+                    f"[DataValidator] Error during missing value handling for '{self.data_type}': {e}",
+                    exc_info=True,
                 )
 
         # Step 2: Detect and handle outliers
@@ -98,10 +104,13 @@ class DataValidator:
                 df_clean, outlier_info = self.outlier_detector.handle(df_clean)
                 if outlier_info:
                     self.report.record_outliers(outlier_info)
-                    logger.warning(f"[DataValidator] Outliers found and handled for '{self.data_type}'.")
+                    logger.warning(
+                        f"[DataValidator] Outliers found and handled for '{self.data_type}'."
+                    )
             except Exception as e:
                 logger.error(
-                    f"[DataValidator] Error during outlier detection for '{self.data_type}': {e}", exc_info=True
+                    f"[DataValidator] Error during outlier detection for '{self.data_type}': {e}",
+                    exc_info=True,
                 )
 
         # Record the final state and save the report

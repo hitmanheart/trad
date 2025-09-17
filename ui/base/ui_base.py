@@ -4,7 +4,7 @@
 """
 
 from abc import ABC, abstractmethod
-from typing import Any, Dict, Optional, TypeVar
+from typing import Any, TypeVar
 
 import streamlit as st
 
@@ -23,7 +23,7 @@ class ServiceRegistry:
     """
 
     def __init__(self):
-        self._services: Dict[str, Any] = {}
+        self._services: dict[str, Any] = {}
         self._config = get_config()
 
     def register_service(self, name: str, service: Any) -> None:
@@ -36,7 +36,7 @@ class ServiceRegistry:
         self._services[name] = service
         logger.debug(f"服务已注册: {name}")
 
-    def get_service(self, name: str) -> Optional[Any]:
+    def get_service(self, name: str) -> Any | None:
         """获取服务
 
         Args:
@@ -117,7 +117,7 @@ class BasePage(ABC):
             st.session_state.page_initialized = True
             logger.debug(f"页面状态已初始化: {self.__class__.__name__}")
 
-    def _get_service(self, service_name: str) -> Optional[Any]:
+    def _get_service(self, service_name: str) -> Any | None:
         """获取注入的服务
 
         Args:
@@ -148,7 +148,7 @@ class BasePage(ABC):
         """
         return self._service_registry.has_service(service_name)
 
-    def get_config(self) -> Dict[str, Any]:
+    def get_config(self) -> dict[str, Any]:
         """获取配置
 
         Returns:
@@ -156,7 +156,7 @@ class BasePage(ABC):
         """
         return self._config_manager.get_config()
 
-    def show_error(self, message: str, exception: Optional[Exception] = None) -> None:
+    def show_error(self, message: str, exception: Exception | None = None) -> None:
         """显示错误信息
 
         Args:
@@ -230,7 +230,7 @@ class BaseComponent(ABC):
         self.component_id = component_id or self.__class__.__name__.lower()
         self._service_registry = get_service_registry()
 
-    def _get_service(self, service_name: str) -> Optional[Any]:
+    def _get_service(self, service_name: str) -> Any | None:
         """获取注入的服务
 
         Args:
@@ -263,7 +263,7 @@ class ServiceMixin:
         super().__init__(*args, **kwargs)
         self._service_registry = get_service_registry()
 
-    def _get_service(self, service_name: str) -> Optional[Any]:
+    def _get_service(self, service_name: str) -> Any | None:
         """获取注入的服务
 
         Args:

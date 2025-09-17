@@ -1,7 +1,6 @@
 import json
-
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any
 
 import numpy as np
 
@@ -21,21 +20,23 @@ class StrategyEvolutionMonitor:
         self.config = self._load_config(config_path)
         # history 结构: List[Dict[str, Any]]
         # 每个 Dict 代表一代的数据, key 为部落名, value 为该部落的监控指标
-        self.history: List[Dict[str, Dict[str, Any]]] = []
+        self.history: list[dict[str, dict[str, Any]]] = []
 
-    def _load_config(self, config_path: str) -> Dict[str, Any]:
+    def _load_config(self, config_path: str) -> dict[str, Any]:
         """加载配置文件。"""
         path = Path(config_path)
         if not path.exists():
             # 如果在项目根目录找不到，尝试在当前文件目录下寻找
             alt_path = Path(__file__).parent.parent / config_path
             if not alt_path.exists():
-                raise FileNotFoundError(f"Monitor config file not found at: {config_path} or {alt_path}")
+                raise FileNotFoundError(
+                    f"Monitor config file not found at: {config_path} or {alt_path}"
+                )
             path = alt_path
         with open(path, encoding="utf-8") as f:
             return json.load(f)
 
-    def _calculate_diversity(self, strategies: List[Any]) -> float:
+    def _calculate_diversity(self, strategies: list[Any]) -> float:
         """
         计算种群多样性。
         通过计算种群中所有策略对之间参数的Jaccard距离的平均值来衡量。
@@ -63,7 +64,9 @@ class StrategyEvolutionMonitor:
                 num_pairs += 1
         return total_distance / num_pairs if num_pairs > 0 else 0.0
 
-    def observe(self, generation: int, populations: Dict[str, List[Any]], fitnesses: Dict[str, List[float]]):
+    def observe(
+        self, generation: int, populations: dict[str, list[Any]], fitnesses: dict[str, list[float]]
+    ):
         """
         观察并记录每个部落在当前代的状态。
         Args:
@@ -85,7 +88,7 @@ class StrategyEvolutionMonitor:
             }
         self.history.append(gen_data)
 
-    def diagnose(self) -> Dict[str, List[str]]:
+    def diagnose(self) -> dict[str, list[str]]:
         """
         根据历史观察数据，诊断进化过程中的问题。
         Returns:
@@ -94,7 +97,7 @@ class StrategyEvolutionMonitor:
         if not self.history:
             return {}
 
-        diagnoses: Dict[str, List[str]] = {}
+        diagnoses: dict[str, list[str]] = {}
         latest_gen_data = self.history[-1]
 
         for trader_type, data in latest_gen_data.items():
@@ -117,11 +120,16 @@ class StrategyEvolutionMonitor:
                     if trader_type in self.history[-i]
                 ]
                 # 如果过去N代的最大适应度没有显著提升
-                if len(recent_max_fitnesses) == stagnation_generations and np.std(recent_max_fitnesses) < 1e-6:
+                if (
+                    len(recent_max_fitnesses) == stagnation_generations
+                    and np.std(recent_max_fitnesses) < 1e-6
+                ):
                     diagnoses[trader_type].append("stagnation")
         return diagnoses
 
-    def recommend_interventions(self, diagnoses: Dict[str, List[str]]) -> Dict[str, List[Dict[str, Any]]]:
+    def recommend_interventions(
+        self, diagnoses: dict[str, list[str]]
+    ) -> dict[str, list[dict[str, Any]]]:
         """
         根据诊断结果，推荐干预措施。
         Args:
@@ -129,20 +137,24 @@ class StrategyEvolutionMonitor:
         Returns:
             Dict[str, List[Dict[str, Any]]]]: 每个部落的干预建议列表。
         """
-        recommendations: Dict[str, List[Dict[str, Any]]] = {}
+        recommendations: dict[str, list[dict[str, Any]]] = {}
         for trader_type, problems in diagnoses.items():
             recommendations[trader_type] = []
             for problem in problems:
                 if problem == "premature_convergence" or problem == "stagnation":
                     # 建议增加变异率以跳出局部最优
-                    increase_mutation_config = self.config.get("interventions", {}).get("increase_mutation_rate", {})
+                    increase_mutation_config = self.config.get("interventions", {}).get(
+                        "increase_mutation_rate", {}
+                    )
                     if increase_mutation_config:
                         recommendations[trader_type].append(
                             {"action": "increase_mutation_rate", "params": increase_mutation_config}
                         )
                     # 如果停滞非常严重，可以考虑触发"大灾变"
                     if problem == "stagnation":
-                        cataclysm_config = self.config.get("interventions", {}).get("trigger_cataclysm", {})
+                        cataclysm_config = self.config.get("interventions", {}).get(
+                            "trigger_cataclysm", {}
+                        )
                         if cataclysm_config:
                             recommendations[trader_type].append(
                                 {"action": "trigger_cataclysm", "params": cataclysm_config}

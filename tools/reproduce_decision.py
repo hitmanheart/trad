@@ -59,8 +59,15 @@ def reproduce_decision(trace_id: str) -> dict:
 
     stage = log_entry.get("stage")
     if stage != "generate_trading_signals":
-        logger.error(f"此脚本目前只支持复现 'generate_trading_signals' 阶段的决策，而日志的阶段是 '{stage}'。")
-        return {"trace_id": trace_id, "status": "failure", "reason": "unsupported_stage", "details": {"stage": stage}}
+        logger.error(
+            f"此脚本目前只支持复现 'generate_trading_signals' 阶段的决策，而日志的阶段是 '{stage}'。"
+        )
+        return {
+            "trace_id": trace_id,
+            "status": "failure",
+            "reason": "unsupported_stage",
+            "details": {"stage": stage},
+        }
 
     try:
         context = log_entry["context"]["before"]
@@ -114,7 +121,12 @@ def reproduce_decision(trace_id: str) -> dict:
 
     except Exception as e:
         logger.error(f"执行 generate_trading_signals 过程中发生错误: {e}", exc_info=True)
-        return {"trace_id": trace_id, "status": "failure", "reason": "execution_error", "details": {"error": str(e)}}
+        return {
+            "trace_id": trace_id,
+            "status": "failure",
+            "reason": "execution_error",
+            "details": {"error": str(e)},
+        }
 
     # 比较结果
     signals_match = original_signals == reproduced_signals
@@ -128,7 +140,10 @@ def reproduce_decision(trace_id: str) -> dict:
             "reason": "reproduction_successful",
             "details": {
                 "original": {"signals": original_signals, "gate_decision": original_gate_decision},
-                "reproduced": {"signals": reproduced_signals, "gate_decision": reproduced_gate_decision},
+                "reproduced": {
+                    "signals": reproduced_signals,
+                    "gate_decision": reproduced_gate_decision,
+                },
             },
         }
     else:
@@ -141,7 +156,10 @@ def reproduce_decision(trace_id: str) -> dict:
                 "signals_match": signals_match,
                 "gate_decision_match": gate_decision_match,
                 "original": {"signals": original_signals, "gate_decision": original_gate_decision},
-                "reproduced": {"signals": reproduced_signals, "gate_decision": reproduced_gate_decision},
+                "reproduced": {
+                    "signals": reproduced_signals,
+                    "gate_decision": reproduced_gate_decision,
+                },
             },
         }
 

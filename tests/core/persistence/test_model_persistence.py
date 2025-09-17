@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 模型持久化架构单元测试
 
@@ -14,7 +13,6 @@
 import os
 import shutil
 import tempfile
-
 from datetime import datetime
 from unittest.mock import Mock, patch
 
@@ -67,7 +65,14 @@ class TestIModelPersistence:
 
     def test_interface_methods_exist(self):
         """测试接口定义了所有必需的方法"""
-        required_methods = ["save_model", "load_model", "delete_model", "exists", "get_metadata", "list_models"]
+        required_methods = [
+            "save_model",
+            "load_model",
+            "delete_model",
+            "exists",
+            "get_metadata",
+            "list_models",
+        ]
 
         for method_name in required_methods:
             assert hasattr(IModelPersistence, method_name)
@@ -86,7 +91,11 @@ class TestFileSystemModelPersistence:
         self.test_model = Mock()
         self.test_model.save = Mock()
         self.test_model_id = "test_model_123"
-        self.test_metadata = {"model_type": "test", "version": "1.0", "created_at": datetime.now().isoformat()}
+        self.test_metadata = {
+            "model_type": "test",
+            "version": "1.0",
+            "created_at": datetime.now().isoformat(),
+        }
 
         # 使用真实的临时目录创建持久化实例
         self.persistence = FileSystemModelPersistence(base_dir=self.temp_dir)
@@ -180,7 +189,11 @@ class TestFileSystemModelPersistence:
         """测试获取元数据"""
         model = MockModel("metadata_test")
         model_id = "test_metadata_model"
-        original_metadata = {"version": "2.0", "description": "测试模型", "parameters": {"lr": 0.001}}
+        original_metadata = {
+            "version": "2.0",
+            "description": "测试模型",
+            "parameters": {"lr": 0.001},
+        }
 
         self.persistence.save_model(model, model_id, original_metadata)
 
@@ -308,9 +321,10 @@ class TestMongoDBModelPersistence:
         mock_mongo_adapter.find_one.return_value = mock_document
 
         # 模拟GridFS检索
-        with patch.object(persistence, "_retrieve_model_data") as mock_retrieve, patch.object(
-            persistence, "_deserialize_model"
-        ) as mock_deserialize:
+        with (
+            patch.object(persistence, "_retrieve_model_data") as mock_retrieve,
+            patch.object(persistence, "_deserialize_model") as mock_deserialize,
+        ):
             mock_model = MockModel("loaded_data")
             mock_retrieve.return_value = b"serialized_data"
             mock_deserialize.return_value = mock_model
@@ -466,11 +480,21 @@ class TestBaseEnvTraderIntegration:
                 return [0.1, 0.2, 0.3]
 
         trader = TestTrader(
-            config={"trader_id": "test_trader", "version": "1.0", "model_persistence": {"type": "filesystem"}}
+            config={
+                "trader_id": "test_trader",
+                "version": "1.0",
+                "model_persistence": {"type": "filesystem"},
+            }
         )
 
         # 注入模拟的持久化器
         trader._persistence = mock_persistence
+
+        # 同时mock模型管理器，因为save_model实际使用的是_model_manager
+        mock_model_manager = Mock()
+        mock_model_manager.save_model.return_value = "test_trader_1.0_20240101_120000"
+        mock_model_manager.cleanup_old_models.return_value = 0
+        trader._model_manager = mock_model_manager
 
         return trader
 
@@ -483,26 +507,48 @@ class TestBaseEnvTraderIntegration:
         # 保存模型
         result = mock_trader.save_model(metadata={"test": "integration"})
 
-        assert result is True
-        mock_persistence.save_model.assert_called_once()
+        assert result == "test_trader_1.0_20240101_120000"
+        mock_trader._model_manager.save_model.assert_called_once()
 
     def test_load_model_integration(self, mock_trader, mock_persistence):
         """测试加载模型集成"""
+        # 创建mock metadata对象
+        mock_metadata = Mock()
+        mock_metadata.trainer_class = "TestTrader"
+        mock_metadata.trainer_id = "test_trader"
+
+        # 设置mock_model_manager的load_model返回值
+        mock_trader._model_manager.load_model.return_value = (
+            MockModel("loaded_model"),
+            mock_metadata,
+        )
+
         # 加载模型
         result = mock_trader.load_model(MockModel)
 
         assert result is True
         assert mock_trader.model is not None
         assert mock_trader.is_trained is True
-        mock_persistence.load_model.assert_called_once()
+        mock_trader._model_manager.load_model.assert_called_once()
 
     def test_list_saved_models_integration(self, mock_trader, mock_persistence):
         """测试列出保存的模型集成"""
+        # 创建mock metadata对象
+        mock_metadata = Mock()
+        mock_metadata.to_dict.return_value = {"trainer_id": "test_trader", "version": "1.0"}
+        mock_metadata.trainer_id = "test_trader"
+        mock_metadata.created_at = Mock()
+        mock_metadata.created_at.isoformat.return_value = "2024-01-01T10:00:00"
+        mock_metadata.model_type = "test_model"
+
+        # 设置mock_model_manager的list_models返回值
+        mock_trader._model_manager.list_models.return_value = {"test_trader_1.0_001": mock_metadata}
+
         models = mock_trader.list_saved_models()
 
         assert len(models) == 1
         assert "test_trader_1.0_001" in models
-        mock_persistence.list_models.assert_called_once()
+        mock_trader._model_manager.list_models.assert_called_once()
 
     def test_delete_model_integration(self, mock_trader, mock_persistence):
         """测试删除模型集成"""
@@ -510,13 +556,16 @@ class TestBaseEnvTraderIntegration:
         mock_trader.model = MockModel("to_be_deleted")
         mock_trader.is_trained = True
 
+        # 设置mock_model_manager的delete_model返回值
+        mock_trader._model_manager.delete_model.return_value = True
+
         # 删除当前模型
         result = mock_trader.delete_model()
 
         assert result is True
         assert mock_trader.model is None
         assert mock_trader.is_trained is False
-        mock_persistence.delete_model.assert_called_once()
+        mock_trader._model_manager.delete_model.assert_called_once()
 
     def test_auto_save_after_training(self, mock_trader, mock_persistence):
         """测试训练后自动保存"""
@@ -532,7 +581,7 @@ class TestBaseEnvTraderIntegration:
             saved_id = mock_trader.auto_save_after_training({"training_loss": 0.05})
 
             assert saved_id == "test_trader_1.0_20240101_120000"
-            mock_persistence.save_model.assert_called()
+            mock_trader._model_manager.save_model.assert_called()
 
     def test_run_full_cycle_with_auto_save(self, mock_trader, mock_persistence):
         """测试完整流程包含自动保存"""
@@ -546,7 +595,7 @@ class TestBaseEnvTraderIntegration:
             # 验证模型被训练和保存
             assert mock_trader.model is not None
             assert mock_trader.is_trained is True
-            mock_persistence.save_model.assert_called()
+            mock_trader._model_manager.save_model.assert_called()
 
 
 if __name__ == "__main__":

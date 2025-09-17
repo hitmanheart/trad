@@ -54,7 +54,9 @@ def start_cli_mode(args):
         from quant_cli import main as quant_cli_main
 
         # 创建新的交易会话
-        session = session_manager.create_session(session_type="cli", description=f"CLI模式 - {args.mode}")
+        session = session_manager.create_session(
+            session_type="cli", description=f"CLI模式 - {args.mode}"
+        )
         try:
             # 调用CLI主函数
             success = quant_cli_main(args, session)
@@ -75,15 +77,22 @@ def start_strategy_generation(args):
     """启动策略生成流程"""
     logger.info("正在启动策略生成流程...")
     try:
-        from services.strategy_generation_service import StrategyGenerationService
+        from core.app_config import get_app_config
+        from core.interfaces import IStrategyService
 
-        # 初始化服务并运行
-        service = StrategyGenerationService(
-            strategy_config_name=args.strategy_config,
-            hpo_config_name=args.hpo_config,
-            population_size=args.population_size,
-            top_k=args.top_k,
-        )
+        # 获取应用配置和依赖注入容器
+        app_config = get_app_config()
+        container = app_config.get_container()
+
+        # 通过依赖注入获取策略服务
+        service = container.resolve(IStrategyService)
+
+        # 配置服务参数
+        service.strategy_config_name = args.strategy_config
+        service.hpo_config_name = args.hpo_config
+        service.population_size = args.population_size
+        service.top_k = args.top_k
+
         service.run()
         logger.info("策略生成流程执行完毕")
         return 0
@@ -118,7 +127,10 @@ def main():
     # CLI模式参数
     cli_group = parser.add_argument_group("CLI模式选项")
     cli_group.add_argument(
-        "--mode", choices=["backtest", "training", "auto", "all"], default="backtest", help="CLI运行模式"
+        "--mode",
+        choices=["backtest", "training", "auto", "all"],
+        default="backtest",
+        help="CLI运行模式",
     )
     cli_group.add_argument("--config", type=str, help="配置文件名称")
     cli_group.add_argument("--start_date", type=str, help="开始日期 (YYYY-MM-DD)")

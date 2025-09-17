@@ -1,9 +1,8 @@
 import json
 import logging
 import os
-
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any
 
 import pandas as pd
 
@@ -13,8 +12,8 @@ class DataQualityReport:
     生成和管理数据质量报告。
     """
 
-    def __init__(self, data_type: str, config: Dict[str, Any]):
-        self.report: Dict[str, Any] = {
+    def __init__(self, data_type: str, config: dict[str, Any]):
+        self.report: dict[str, Any] = {
             "metadata": {
                 "data_type": data_type,
                 "report_time": datetime.now().isoformat(),
@@ -39,18 +38,22 @@ class DataQualityReport:
         removed_count = int(before_count - after_count)
         self.report["summary"]["duplicates_removed"] = removed_count
 
-    def record_missing_values(self, missing_info: Dict[str, int]):
+    def record_missing_values(self, missing_info: dict[str, int]):
         if not self.enabled:
             return
-        self.report["details"]["missing_values"] = {k: int(v) for k, v in (missing_info or {}).items()}
+        self.report["details"]["missing_values"] = {
+            k: int(v) for k, v in (missing_info or {}).items()
+        }
         total_missing = int(sum(self.report["details"]["missing_values"].values()))
         self.report["summary"]["total_missing_values"] = total_missing
 
-    def record_outliers(self, outlier_info: Dict[str, List[int]]):
+    def record_outliers(self, outlier_info: dict[str, list[int]]):
         if not self.enabled:
             return
         # 仅记录数量，避免体量过大
-        self.report["details"]["outliers_detected"] = {k: len(v or []) for k, v in (outlier_info or {}).items()}
+        self.report["details"]["outliers_detected"] = {
+            k: len(v or []) for k, v in (outlier_info or {}).items()
+        }
         total_outliers = int(sum(self.report["details"]["outliers_detected"].values()))
         self.report["summary"]["total_outliers_detected"] = total_outliers
 
@@ -61,7 +64,7 @@ class DataQualityReport:
         self.report["summary"]["final_cols"] = int(len(df.columns))
         self.report["metadata"]["status"] = "completed"
 
-    def get_summary(self) -> Dict[str, Any]:
+    def get_summary(self) -> dict[str, Any]:
         if not self.enabled:
             return {}
         summary = self.report.get("summary", {})
@@ -93,4 +96,6 @@ class DataQualityReport:
         except OSError as e:
             print(f"[DataQualityReport] Error saving report to {filepath}: {e}")
         except Exception as e:
-            logging.error(f"[DataQualityReport] An unexpected error occurred while saving report: {e}")
+            logging.error(
+                f"[DataQualityReport] An unexpected error occurred while saving report: {e}"
+            )

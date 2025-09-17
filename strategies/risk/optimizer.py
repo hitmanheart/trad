@@ -1,9 +1,7 @@
 # 风险参数优化器模块
 import os
 import random
-
 from collections import deque
-from typing import Dict, List, Optional
 
 import torch
 import torch.nn as nn
@@ -35,11 +33,11 @@ class RiskParameterOptimizer:
     风险参数优化器，基于强化学习模型优化风险参数
     """
 
-    def __init__(self, config: Optional[Dict] = None):
+    def __init__(self, config: dict | None = None):
         self.config = config or {}
-        self.model: Optional[RiskOptimizerModel] = None
-        self.train_history: List[Dict] = []
-        self.best_params: Dict = {}
+        self.model: RiskOptimizerModel | None = None
+        self.train_history: list[dict] = []
+        self.best_params: dict = {}
         self.initialized = False
         self.logger = get_logger("risk_optimizer")
         self.logger.info("初始化风险参数优化器")
@@ -77,10 +75,19 @@ class RiskParameterOptimizer:
             handle_exception(TradingSystemException(f"导入依赖失败: {e}", 5001), self.logger)
             self.initialized = False
         except Exception as e:
-            handle_exception(TradingSystemException(f"初始化风险优化器失败: {e}", 5002), self.logger)
+            handle_exception(
+                TradingSystemException(f"初始化风险优化器失败: {e}", 5002), self.logger
+            )
             self.initialized = False
 
-    def train(self, state: List[float], action: List[float], reward: float, next_state: List[float], done: bool):
+    def train(
+        self,
+        state: list[float],
+        action: list[float],
+        reward: float,
+        next_state: list[float],
+        done: bool,
+    ):
         """
         训练模型
         :param state: 当前状态
@@ -105,7 +112,9 @@ class RiskParameterOptimizer:
                 next_states = torch.tensor([i[3] for i in minibatch], dtype=torch.float32)
                 dones = torch.tensor([i[4] for i in minibatch], dtype=torch.float32)
 
-                target = rewards + self.gamma * torch.max(self.model(next_states), dim=1)[0] * (1 - dones)
+                target = rewards + self.gamma * torch.max(self.model(next_states), dim=1)[0] * (
+                    1 - dones
+                )
 
                 current_q = self.model(states).gather(1, actions.long().unsqueeze(1)).squeeze(1)
 
@@ -119,12 +128,14 @@ class RiskParameterOptimizer:
                     self.epsilon *= self.epsilon_decay
 
                 self.train_history.append({"loss": loss.item(), "epsilon": self.epsilon})
-                self.logger.debug(f"训练批次完成，损失: {loss.item():.4f}, 探索率: {self.epsilon:.4f}")
+                self.logger.debug(
+                    f"训练批次完成，损失: {loss.item():.4f}, 探索率: {self.epsilon:.4f}"
+                )
 
         except Exception as e:
             handle_exception(TradingSystemException(f"训练模型失败: {e}", 5003), self.logger)
 
-    def predict(self, state: List[float]) -> List[float]:
+    def predict(self, state: list[float]) -> list[float]:
         """
         预测最优风险参数
         :param state: 当前状态
@@ -160,7 +171,9 @@ class RiskParameterOptimizer:
             self.logger.info(f"模型保存成功: {path}")
 
         except Exception as e:
-            handle_exception(TradingSystemException(f"保存模型失败: {e}", 5005, {"path": path}), self.logger)
+            handle_exception(
+                TradingSystemException(f"保存模型失败: {e}", 5005, {"path": path}), self.logger
+            )
 
     def load_model(self, path: str = "models/risk_optimizer_model.pth"):
         """
@@ -176,10 +189,12 @@ class RiskParameterOptimizer:
                 self.logger.warning(f"模型文件不存在: {path}")
 
         except Exception as e:
-            handle_exception(TradingSystemException(f"加载模型失败: {e}", 5006, {"path": path}), self.logger)
+            handle_exception(
+                TradingSystemException(f"加载模型失败: {e}", 5006, {"path": path}), self.logger
+            )
             self.initialized = False
 
-    def get_optimizer_state(self) -> Dict:
+    def get_optimizer_state(self) -> dict:
         """
         获取优化器状态
         :return: 优化器状态字典

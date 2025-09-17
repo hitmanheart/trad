@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Any, Dict, Optional
+from typing import Any
 
 from .i_trade import ITrade
 
@@ -8,7 +8,7 @@ class IFeeModel(ABC):
     """费用模型接口定义"""
 
     @abstractmethod
-    def __init__(self, config: Optional[Dict[str, Any]] = None) -> None:
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
         """
         初始化费用模型
 
@@ -31,7 +31,7 @@ class IFeeModel(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """
         将模型参数转换为字典
 

@@ -4,12 +4,10 @@
 """
 
 import pickle
-
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any
 
 import gridfs
-
 from bson import ObjectId
 from pymongo import MongoClient
 from pymongo.collection import Collection
@@ -58,10 +56,10 @@ class MongoDBModelPersistence(IModelPersistence):
         self.use_gridfs_threshold = use_gridfs_threshold
 
         # 初始化连接
-        self._client: Optional[MongoClient] = None
-        self._database: Optional[Database] = None
-        self._collection: Optional[Collection] = None
-        self._gridfs: Optional[gridfs.GridFS] = None
+        self._client: MongoClient | None = None
+        self._database: Database | None = None
+        self._collection: Collection | None = None
+        self._gridfs: gridfs.GridFS | None = None
 
         self._connect()
         self._ensure_indexes()
@@ -127,7 +125,7 @@ class MongoDBModelPersistence(IModelPersistence):
             logger.warning(f"模型原生序列化失败，使用pickle: {e}")
             return pickle.dumps(model)
 
-    def _deserialize_model(self, data: bytes, model_class: Optional[type] = None) -> Any:
+    def _deserialize_model(self, data: bytes, model_class: type | None = None) -> Any:
         """反序列化模型"""
         try:
             if model_class and hasattr(model_class, "load"):
@@ -150,7 +148,7 @@ class MongoDBModelPersistence(IModelPersistence):
             logger.warning(f"模型原生反序列化失败，使用pickle: {e}")
             return pickle.loads(data)  # noqa: S301 # 反序列化内部保存的可信模型数据
 
-    def _store_model_data(self, model: Any, model_id: str) -> Dict[str, Any]:
+    def _store_model_data(self, model: Any, model_id: str) -> dict[str, Any]:
         """存储模型数据"""
         model_data = self._serialize_model(model)
         model_size = len(model_data)
@@ -163,7 +161,9 @@ class MongoDBModelPersistence(IModelPersistence):
         if model_size > self.use_gridfs_threshold:
             # 使用GridFS存储大文件
             file_id = self._gridfs.put(
-                model_data, filename=f"{model_id}.pkl", metadata={"model_id": model_id, "created_at": datetime.now()}
+                model_data,
+                filename=f"{model_id}.pkl",
+                metadata={"model_id": model_id, "created_at": datetime.now()},
             )
             storage_info["gridfs_id"] = str(file_id)
         else:
@@ -172,7 +172,7 @@ class MongoDBModelPersistence(IModelPersistence):
 
         return storage_info
 
-    def _retrieve_model_data(self, storage_info: Dict[str, Any]) -> bytes:
+    def _retrieve_model_data(self, storage_info: dict[str, Any]) -> bytes:
         """检索模型数据"""
         if storage_info["storage_type"] == "gridfs":
             # 从GridFS读取
@@ -183,7 +183,9 @@ class MongoDBModelPersistence(IModelPersistence):
             # 从文档中读取
             return storage_info["data"]
 
-    def save_model(self, model: Any, model_id: str, metadata: Optional[Dict[str, Any]] = None, **kwargs) -> str:
+    def save_model(
+        self, model: Any, model_id: str, metadata: dict[str, Any] | None = None, **kwargs
+    ) -> str:
         """保存模型"""
         try:
             # 存储模型数据
@@ -222,7 +224,9 @@ class MongoDBModelPersistence(IModelPersistence):
                             logger.warning(f"清理旧GridFS文件失败: {e}")
 
                 document["updated_at"] = datetime.now()
-                self._collection.replace_one({"model_id": model_id}, document)
+                # 移除_id字段以避免更新immutable字段的错误
+                update_doc = {k: v for k, v in document.items() if k != "_id"}
+                self._collection.update_one({"model_id": model_id}, {"$set": update_doc})
                 doc_id = model_id
 
             logger.info(f"模型 {model_id} 保存成功到MongoDB")
@@ -232,7 +236,7 @@ class MongoDBModelPersistence(IModelPersistence):
             logger.error(f"模型 {model_id} 保存失败: {e}")
             raise ModelPersistenceError(f"模型保存失败: {e}") from e
 
-    def load_model(self, model_id: str, model_class: Optional[type] = None, **kwargs) -> Any:
+    def load_model(self, model_id: str, model_class: type | None = None, **kwargs) -> Any:
         """加载模型"""
         if not self.exists(model_id):
             raise ModelNotFoundError(f"模型 {model_id} 不存在")
@@ -257,7 +261,7 @@ class MongoDBModelPersistence(IModelPersistence):
             logger.error(f"模型 {model_id} 加载失败: {e}")
             raise ModelPersistenceError(f"模型加载失败: {e}") from e
 
-    def get_metadata(self, model_id: str) -> Dict[str, Any]:
+    def get_metadata(self, model_id: str) -> dict[str, Any]:
         """获取模型元数据"""
         if not self.exists(model_id):
             raise ModelNotFoundError(f"模型 {model_id} 不存在")
@@ -285,7 +289,7 @@ class MongoDBModelPersistence(IModelPersistence):
         except Exception as e:
             raise ModelPersistenceError(f"元数据读取失败: {e}") from e
 
-    def update_metadata(self, model_id: str, metadata: Dict[str, Any]) -> None:
+    def update_metadata(self, model_id: str, metadata: dict[str, Any]) -> None:
         """更新模型元数据"""
         if not self.exists(model_id):
             raise ModelNotFoundError(f"模型 {model_id} 不存在")
@@ -344,7 +348,9 @@ class MongoDBModelPersistence(IModelPersistence):
             logger.error(f"模型 {model_id} 删除失败: {e}")
             return False
 
-    def list_models(self, filter_criteria: Optional[Dict[str, Any]] = None) -> Dict[str, Dict[str, Any]]:
+    def list_models(
+        self, filter_criteria: dict[str, Any] | None = None
+    ) -> dict[str, dict[str, Any]]:
         """列出所有模型"""
         try:
             # 构建查询条件
@@ -385,7 +391,7 @@ class MongoDBModelPersistence(IModelPersistence):
             logger.error(f"列出模型失败: {e}")
             raise ModelPersistenceError(f"列出模型失败: {e}") from e
 
-    def get_model_versions(self, base_model_id: str) -> Dict[str, Dict[str, Any]]:
+    def get_model_versions(self, base_model_id: str) -> dict[str, dict[str, Any]]:
         """获取模型的所有版本"""
         try:
             # 使用正则表达式匹配版本
@@ -393,9 +399,9 @@ class MongoDBModelPersistence(IModelPersistence):
 
             pattern = f"^{re.escape(base_model_id)}"
 
-            cursor = self._collection.find({"model_id": {"$regex": pattern}}, {"storage_info.data": 0}).sort(
-                "saved_at", -1
-            )
+            cursor = self._collection.find(
+                {"model_id": {"$regex": pattern}}, {"storage_info.data": 0}
+            ).sort("saved_at", -1)
 
             versions = {}
             for document in cursor:
@@ -426,7 +432,9 @@ class MongoDBModelPersistence(IModelPersistence):
                 return 0
 
             # 按保存时间排序
-            sorted_versions = sorted(versions.items(), key=lambda x: x[1].get("saved_at", ""), reverse=True)
+            sorted_versions = sorted(
+                versions.items(), key=lambda x: x[1].get("saved_at", ""), reverse=True
+            )
 
             # 删除多余的版本
             deleted_count = 0

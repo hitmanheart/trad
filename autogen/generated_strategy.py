@@ -1,7 +1,6 @@
 import importlib
-
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any
 
 from strategies.base_trader import BaseTrader
 
@@ -13,8 +12,14 @@ class GeneratedStrategy(BaseTrader):
     该策略的逻辑由传入的参数动态定义，包括使用哪些指标、如何组合它们以及交易逻辑。
     """
 
-    parameters: Dict[str, Any] = field(default_factory=dict)
-    symbols: List[str] = field(default_factory=list)
+    parameters: dict[str, Any] = field(default_factory=dict)
+    symbols: list[str] = field(default_factory=list)
+    strategy_id: str = field(default="")
+    content: dict[str, Any] = field(default_factory=dict)
+    language: str = field(default="python")
+    env_affinity: dict[str, Any] = field(default_factory=dict)
+    creation_timestamp: Any = field(default=None)
+    last_updated_timestamp: Any = field(default=None)
 
     def __post_init__(self):
         """在 dataclass 初始化后，配置并初始化基类。"""
@@ -42,10 +47,14 @@ class GeneratedStrategy(BaseTrader):
         indicator_name = config.get("name")
 
         if not class_path:
-            self.logger.warning(f"指标 '{indicator_name}' 的配置中缺少 'indicator_class' 字段，将跳过该指标。")
+            self.logger.warning(
+                f"指标 '{indicator_name}' 的配置中缺少 'indicator_class' 字段，将跳过该指标。"
+            )
             return None
 
-        indicator_params = {k: v for k, v in config.items() if k not in ["id", "name", "indicator_class"]}
+        indicator_params = {
+            k: v for k, v in config.items() if k not in ["id", "name", "indicator_class"]
+        }
 
         try:
             module_path, class_name = class_path.rsplit(".", 1)

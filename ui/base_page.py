@@ -3,9 +3,8 @@
 """
 
 import logging
-
 from abc import ABC, abstractmethod
-from typing import Any, ClassVar, List
+from typing import Any, ClassVar
 
 import streamlit as st
 
@@ -134,7 +133,7 @@ class DefaultPageServicesMixin:
     """页面默认服务注入Mixin"""
 
     # 声明所需服务名称
-    required_services: ClassVar[List[str]] = []
+    required_services: ClassVar[list[str]] = []
 
     def _initialize_services(self) -> None:
         """按需注入服务"""

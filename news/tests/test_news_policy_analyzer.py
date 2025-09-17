@@ -1,7 +1,6 @@
 import unittest
-
 from datetime import date, datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -13,8 +12,8 @@ from news.analyzers.news_policy_baseloader import BaseNewsLoader
 # Create a mock news loader
 class MockNewsLoader(BaseNewsLoader):
     def fetch_latest_news(
-        self, start_date: Optional[str] = None, end_date: Optional[str] = None, **kwargs
-    ) -> List[Dict[str, Any]]:
+        self, start_date: str | None = None, end_date: str | None = None, **kwargs
+    ) -> list[dict[str, Any]]:
         """Returns a list of news items that conform to the format."""
         return [
             {
@@ -73,7 +72,9 @@ class TestNewsPolicyAnalyzer(unittest.TestCase):
 
     def test_analyze_sentiment(self):
         """Test the sentiment analysis function."""
-        text_pos = "Company performance exceeds expectations, with a significant increase in profits."
+        text_pos = (
+            "Company performance exceeds expectations, with a significant increase in profits."
+        )
         sentiment_pos = self.analyzer.analyze_sentiment(text_pos)
         self.assertIsInstance(sentiment_pos, float)
         self.assertGreater(sentiment_pos, 0.1)

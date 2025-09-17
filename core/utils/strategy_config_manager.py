@@ -1,4 +1,4 @@
-from typing import Any, Dict
+from typing import Any
 
 import yaml
 
@@ -11,7 +11,7 @@ class StrategyConfigManager:
     def __init__(self, config_path: str = "config/strategies.yml"):
         self.config_path = config_path
 
-    def load_strategy_config(self) -> Dict[str, Any]:
+    def load_strategy_config(self) -> dict[str, Any]:
         """
         从YAML文件加载策略配置。
         """
@@ -21,7 +21,7 @@ class StrategyConfigManager:
         except FileNotFoundError:
             return {}
 
-    def update_strategy_config(self, config: Dict[str, Any]):
+    def update_strategy_config(self, config: dict[str, Any]):
         """
         将更新后的策略配置写入YAML文件。
         """

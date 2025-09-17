@@ -1,4 +1,4 @@
-from typing import Any, Dict, Optional
+from typing import Any
 
 import torch
 import torch.nn as nn
@@ -20,9 +20,11 @@ class GatingNetwork(nn.Module):
             num_experts (int): 专家的数量。
         """
         super().__init__()
-        self.gate = nn.Sequential(nn.Linear(input_dim, 64), nn.ReLU(), nn.Linear(64, num_experts), nn.Softmax(dim=-1))
+        self.gate = nn.Sequential(
+            nn.Linear(input_dim, 64), nn.ReLU(), nn.Linear(64, num_experts), nn.Softmax(dim=-1)
+        )
 
-    def forward(self, x: torch.Tensor, trace_id: Optional[str] = None) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, trace_id: str | None = None) -> torch.Tensor:
         """
         前向传播。
 
@@ -44,7 +46,7 @@ class GatingNetwork(nn.Module):
         return weights
 
 
-def get_gating_input(market_env: Dict[str, Any], stock_features: Dict[str, Any]) -> torch.Tensor:
+def get_gating_input(market_env: dict[str, Any], stock_features: dict[str, Any]) -> torch.Tensor:
     """
     构建门控网络的输入张量。
 

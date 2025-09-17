@@ -1,16 +1,14 @@
 import os
-
-from typing import Any, Dict, Union
+from typing import Any
 
 import numpy as np
 import pandas as pd
-
 from stable_baselines3 import PPO, SAC
 from stable_baselines3.common.evaluation import evaluate_policy
 
+from core.data_manager_factory import get_loader
 from core.logging.log_config import get_logger
 from strategies.ai_traders.ai_base_trader import BaseEnvTrader
-from trad_data.loader.data_loader import DataLoader
 
 from .trader_stable import TradingEnv
 
@@ -23,7 +21,7 @@ class OpportunisticTrader(BaseEnvTrader):
     继承自 BaseEnvTrader，利用其标准化的工作流程。
     """
 
-    def __init__(self, config: Dict[str, Any], **kwargs):
+    def __init__(self, config: dict[str, Any], **kwargs):
         """
         初始化机会型交易员。
 
@@ -46,7 +44,7 @@ class OpportunisticTrader(BaseEnvTrader):
     def data_loader(self):
         if self._data_loader is None:
             # Lazy initialization of DataLoader
-            self._data_loader = DataLoader()
+            self._data_loader = get_loader(singleton=True, source="local")  # 使用本地数据源
         return self._data_loader
 
     def prepare_data(self, **kwargs) -> pd.DataFrame:
@@ -68,7 +66,9 @@ class OpportunisticTrader(BaseEnvTrader):
 
         logger.info(f"为股票 {stock_code} 准备数据，时间范围: {start_date} 到 {end_date}")
 
-        df = self.data_loader.load_stock_data(stock_code=stock_code, start_date=start_date, end_date=end_date)
+        df = self.data_loader.load_stock_data(
+            symbol=stock_code, start_date=start_date, end_date=end_date
+        )
 
         if df.empty:
             logger.error(f"无法获取股票 {stock_code} 的数据")
@@ -121,10 +121,42 @@ class OpportunisticTrader(BaseEnvTrader):
             logger.error(f"数据中缺少以下必要的列: {missing_cols}")
             raise ValueError("无法创建环境，因为缺少必要的数据列。")
 
-        env_params = self.config.get("environment", {}).get("params", {})
-        return TradingEnv(data=data, series_codes=series_codes, **env_params)
+        env_config = self.config.get("environment", {}).get("params", {})
 
-    def train_model(self, data: pd.DataFrame, **kwargs) -> Union[PPO, SAC, None]:
+        # 获取基本面分析配置
+        enable_fundamental = self.config.get(
+            "enable_fundamental", True
+        )  # OpportunisticTrader启用基本面分析
+        fundamental_weight = self.config.get(
+            "fundamental_weight", 0.2
+        )  # OpportunisticTrader权重调整为0.2
+
+        # 获取估值偏差分析配置
+        enable_valuation_deviation = self.config.get(
+            "enable_valuation_deviation", True
+        )  # 启用估值偏差分析
+
+        # 构建TradingEnv支持的参数
+        env_params = {
+            "window_size": env_config.get("window_size", 30),
+            "initial_balance": env_config.get("initial_balance", 100000),
+            "trader_id": self.config.get("trader_id", "opportunistic_trader"),
+        }
+
+        # 添加基本面分析支持到环境参数
+        if enable_fundamental and hasattr(self, "fundamental_analyzer"):
+            env_params.update(
+                {
+                    "enable_fundamental": enable_fundamental,
+                    "fundamental_analyzer": self.fundamental_analyzer,
+                    "fundamental_weight": fundamental_weight,
+                    "enable_valuation_deviation": enable_valuation_deviation,
+                }
+            )
+
+        return TradingEnv(data=data, **env_params)
+
+    def train_model(self, data: pd.DataFrame, **kwargs) -> PPO | SAC | None:
         """
         训练交易模型。
 
@@ -203,18 +235,29 @@ class OpportunisticTrader(BaseEnvTrader):
         """
         if not self.is_trained:
             try:
-                self.load_model(data)
-            except FileNotFoundError:
-                logger.info("未找到预训练模型，将开始新的训练...")
-                self.train(data)
+                self.load_model()
+            except Exception as e:
+                logger.info(f"未找到预训练模型，将开始新的训练: {e}")
+                # 准备数据并训练
+                prepared_data = self.prepare_data(data=data)
+                self.train_model(prepared_data)
 
         if not self.model:
             logger.error("模型未能成功加载或训练，无法生成信号。")
             return {}
 
-        actions = self.predict(data)
-        signals = self._actions_to_signals(actions)
-        return signals
+        # 创建环境并获取观察
+        try:
+            env = self.create_environment(data)
+            obs = env.reset()
+
+            # 使用模型预测
+            actions, _ = self.predict(obs)
+            signals = self._actions_to_signals(actions)
+            return signals
+        except Exception as e:
+            logger.error(f"生成交易信号时出错: {e}")
+            return {}
 
     def _actions_to_signals(self, actions: np.ndarray) -> dict:
         """
@@ -261,7 +304,9 @@ class OpportunisticTrader(BaseEnvTrader):
                 return
 
         eval_env = self.create_environment(data)
-        mean_reward, std_reward = evaluate_policy(self.model, eval_env, n_eval_episodes=n_eval_episodes)
+        mean_reward, std_reward = evaluate_policy(
+            self.model, eval_env, n_eval_episodes=n_eval_episodes
+        )
 
         logger.info(f"评估结果 ({n_eval_episodes} 回合):")
         logger.info(f"  - 平均奖励: {mean_reward:.2f} +/- {std_reward:.2f}")

@@ -10,11 +10,12 @@ from strategies.stock_selector import StockSelector
 # Mock dependencies
 @pytest.fixture
 def mock_dependencies():
-    with patch("strategies.stock_selector.MarketEnvJudge") as mock_market_judge, patch(
-        "strategies.stock_selector.DataLoader"
-    ) as mock_data_loader, patch("strategies.stock_selector.DataProcessor") as mock_data_processor, patch(
-        "strategies.stock_selector.StockPoolManager"
-    ) as mock_stock_pool_manager:
+    with (
+        patch("strategies.stock_selector.MarketEnvJudge") as mock_market_judge,
+        patch("strategies.stock_selector.DataLoader") as mock_data_loader,
+        patch("strategies.stock_selector.DataProcessor") as mock_data_processor,
+        patch("strategies.stock_selector.StockPoolManager") as mock_stock_pool_manager,
+    ):
         # Mock instances
         mock_market_judge.return_value = MagicMock()
         mock_data_loader.get_instance.return_value = MagicMock()
@@ -36,7 +37,9 @@ def mock_dependencies():
                 "debt_to_equity": np.random.rand(50),
             }
         )
-        mock_data_loader.get_instance.return_value.get_all_fundamental_data.return_value = mock_fundamental_data
+        mock_data_loader.get_instance.return_value.get_all_fundamental_data.return_value = (
+            mock_fundamental_data
+        )
 
         yield
 
@@ -58,7 +61,9 @@ def test_stock_selector_traditional(mock_dependencies):
     stock_selector = StockSelector(config, config_manager=mock_config_manager)
     stock_selector.update_stock_pool()
 
-    dummy_market_data = pd.DataFrame(np.random.rand(100, 4), columns=["open", "high", "low", "close"])
+    dummy_market_data = pd.DataFrame(
+        np.random.rand(100, 4), columns=["open", "high", "low", "close"]
+    )
 
     # Test trend trader
     trend_stocks = stock_selector.select_stocks_for_trader("trend", dummy_market_data)
@@ -73,7 +78,9 @@ def test_stock_selector_traditional(mock_dependencies):
     print(f"Selected stocks for Stable Trader: {stable_stocks}")
 
     # Test opportunistic trader
-    opportunistic_stocks = stock_selector.select_stocks_for_trader("opportunistic", dummy_market_data)
+    opportunistic_stocks = stock_selector.select_stocks_for_trader(
+        "opportunistic", dummy_market_data
+    )
     assert isinstance(opportunistic_stocks, list)
     assert len(opportunistic_stocks) <= config["opportunistic_stocks_limit"]
 
@@ -102,7 +109,9 @@ def test_stock_selector_moe(mock_dependencies):
             "explorer": ["stock_4", "stock_10"],
         }
 
-        dummy_market_data = pd.DataFrame(np.random.rand(100, 4), columns=["open", "high", "low", "close"])
+        dummy_market_data = pd.DataFrame(
+            np.random.rand(100, 4), columns=["open", "high", "low", "close"]
+        )
 
         selections = stock_selector_moe.select_stocks_for_trader("trend", dummy_market_data)
 
@@ -148,12 +157,16 @@ def test_stock_selector_integration_with_new_data_flow(mock_dependencies):
     assert len(stock_selector.stock_pool) == 100
     assert all(stock_selector.stock_pool["symbol"].str.startswith("stock_"))
 
-    dummy_market_data = pd.DataFrame(np.random.rand(100, 4), columns=["open", "high", "low", "close"])
+    dummy_market_data = pd.DataFrame(
+        np.random.rand(100, 4), columns=["open", "high", "low", "close"]
+    )
 
     # 测试各类交易员的选股
     stable_stocks = stock_selector.select_stocks_for_trader("stable", dummy_market_data)
     trend_stocks = stock_selector.select_stocks_for_trader("trend", dummy_market_data)
-    opportunistic_stocks = stock_selector.select_stocks_for_trader("opportunistic", dummy_market_data)
+    opportunistic_stocks = stock_selector.select_stocks_for_trader(
+        "opportunistic", dummy_market_data
+    )
     explorer_stocks = stock_selector.select_stocks_for_trader("explorer", dummy_market_data)
 
     # 验证选股结果
@@ -197,7 +210,9 @@ def test_stock_selector_empty_pool_handling():
         mock_config_manager = MagicMock()
         stock_selector = StockSelector(config, config_manager=mock_config_manager)
 
-        dummy_market_data = pd.DataFrame(np.random.rand(10, 4), columns=["open", "high", "low", "close"])
+        dummy_market_data = pd.DataFrame(
+            np.random.rand(10, 4), columns=["open", "high", "low", "close"]
+        )
 
         # 测试空池处理
         result = stock_selector.select_stocks_for_trader("stable", dummy_market_data)

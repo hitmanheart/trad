@@ -18,7 +18,6 @@ import argparse
 import logging
 import os
 import sys
-
 from collections import defaultdict
 from datetime import datetime
 
@@ -66,7 +65,9 @@ class StockFileAnalyzer:
 
         total_files = len(csv_files)
         total_symbols = len(symbol_to_files)
-        multi_file_symbols = {sym: files for sym, files in symbol_to_files.items() if len(files) > 1}
+        multi_file_symbols = {
+            sym: files for sym, files in symbol_to_files.items() if len(files) > 1
+        }
         single_file_symbols_count = total_symbols - len(multi_file_symbols)
 
         stats = {
@@ -90,7 +91,9 @@ class StockFileAnalyzer:
         logger.info(f"多文件股票数: {stats['multi_file_symbols_count']}")
 
         if stats["multi_file_details"]:
-            avg_files = sum(stats["multi_file_details"].values()) / stats["multi_file_symbols_count"]
+            avg_files = (
+                sum(stats["multi_file_details"].values()) / stats["multi_file_symbols_count"]
+            )
             max_files = max(stats["multi_file_details"].items(), key=lambda item: item[1])
             logger.info(f"多文件股票的平均文件数: {avg_files:.2f}")
             logger.info(f"文件数最多的股票: {max_files[0]} ({max_files[1]}个文件)")
@@ -149,11 +152,15 @@ class StockFileAnalyzer:
 
         if stats:
             if new_multi_file_count < stats["multi_file_symbols_count"]:
-                logger.info(f"合并成功，减少了 {stats['multi_file_symbols_count'] - new_multi_file_count} 只多文件股票")
+                logger.info(
+                    f"合并成功，减少了 {stats['multi_file_symbols_count'] - new_multi_file_count} 只多文件股票"
+                )
             elif new_multi_file_count == stats["multi_file_symbols_count"]:
                 logger.info("没有新增多文件股票，合并结果保持稳定")
             else:
-                logger.warning(f"发现了 {new_multi_file_count - stats['multi_file_symbols_count']} 只新的多文件股票")
+                logger.warning(
+                    f"发现了 {new_multi_file_count - stats['multi_file_symbols_count']} 只新的多文件股票"
+                )
 
         if new_multi_file_count == 0:
             logger.info("所有股票均已合并为单一文件，验证通过！")
@@ -178,7 +185,9 @@ class StockFileAnalyzer:
         report.append(f"- 多文件股票数: {stats['multi_file_symbols_count']}")
 
         if stats["multi_file_details"]:
-            avg_files = sum(stats["multi_file_details"].values()) / stats["multi_file_symbols_count"]
+            avg_files = (
+                sum(stats["multi_file_details"].values()) / stats["multi_file_symbols_count"]
+            )
             max_files_item = max(stats["multi_file_details"].items(), key=lambda item: item[1])
             report.append(f"- 多文件股票的平均文件数: {avg_files:.2f}")
             report.append(f"- 文件数最多的股票: {max_files_item[0]} ({max_files_item[1]}个文件)")
@@ -186,11 +195,14 @@ class StockFileAnalyzer:
             report.append("## 多文件股票详情")
             report.append("| 股票代码 | 文件数量 |")
             report.append("|----------|----------|")
-            for symbol, count in sorted(stats["multi_file_details"].items(), key=lambda item: item[1], reverse=True):
+            for symbol, count in sorted(
+                stats["multi_file_details"].items(), key=lambda item: item[1], reverse=True
+            ):
                 report.append(f"| {symbol} | {count} |")
 
         report_file = (
-            self.data_path.parent / f"stock_file_analysis_report_{self.data_type}_{datetime.now():%Y%m%d%H%M%S}.md"
+            self.data_path.parent
+            / f"stock_file_analysis_report_{self.data_type}_{datetime.now():%Y%m%d%H%M%S}.md"
         )
         with open(report_file, "w", encoding="utf-8") as f:
             f.write("\n".join(report))

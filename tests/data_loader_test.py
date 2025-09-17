@@ -1,5 +1,4 @@
 import unittest
-
 from unittest.mock import patch
 
 import pandas as pd
@@ -19,9 +18,9 @@ class TestDataLoaderIntegration(unittest.TestCase):
         self.config = get_config()
         # self.data_source_manager = DataSourceManager.get_instance(self.config_manager)
         # 使用统一数据管理器替代
-        from core.unified_data_manager import get_enhanced_data_manager
+        from core.unified_data_manager import get_unified_data_manager
 
-        self.data_manager = get_enhanced_data_manager()
+        self.data_manager = get_unified_data_manager()
         self.data_loader = DataLoader(config_manager=self.config)
 
     def tearDown(self):

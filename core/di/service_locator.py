@@ -1,0 +1,132 @@
+"""服务定位器实现
+
+提供简化的服务访问接口，封装依赖注入容器的复杂性。
+"""
+
+from functools import lru_cache
+from typing import TypeVar
+
+from .container import Container
+
+T = TypeVar("T")
+
+
+class ServiceLocator:
+    """服务定位器
+
+    提供简化的服务访问接口，内部使用依赖注入容器。
+    支持缓存和延迟初始化。
+    """
+
+    def __init__(self, container: Container):
+        self._container = container
+        self._cache = {}
+
+    def get(self, service_type: type[T], name: str | None = None) -> T:
+        """获取服务实例
+
+        Args:
+            service_type: 服务类型
+            name: 服务名称
+
+        Returns:
+            服务实例
+        """
+        return self._container.resolve(service_type, name)
+
+    def try_get(self, service_type: type[T], name: str | None = None) -> T | None:
+        """尝试获取服务实例
+
+        Args:
+            service_type: 服务类型
+            name: 服务名称
+
+        Returns:
+            服务实例，失败返回None
+        """
+        return self._container.try_resolve(service_type, name)
+
+    def is_registered(self, service_type: type, name: str | None = None) -> bool:
+        """检查服务是否已注册
+
+        Args:
+            service_type: 服务类型
+            name: 服务名称
+
+        Returns:
+            是否已注册
+        """
+        return self._container.is_registered(service_type, name)
+
+    @lru_cache(maxsize=128)
+    def get_cached(self, service_type: type[T], name: str | None = None) -> T:
+        """获取缓存的服务实例
+
+        注意：只适用于单例服务，会缓存第一次获取的实例。
+
+        Args:
+            service_type: 服务类型
+            name: 服务名称
+
+        Returns:
+            服务实例
+        """
+        return self.get(service_type, name)
+
+    def clear_cache(self) -> None:
+        """清除缓存"""
+        self.get_cached.cache_clear()
+        self._cache.clear()
+
+
+# 全局服务定位器实例
+_global_locator: ServiceLocator | None = None
+
+
+def get_service_locator() -> ServiceLocator:
+    """获取全局服务定位器
+
+    Returns:
+        全局服务定位器实例
+    """
+    global _global_locator
+    if _global_locator is None:
+        from . import get_container
+
+        _global_locator = ServiceLocator(get_container())
+    return _global_locator
+
+
+def reset_service_locator() -> None:
+    """重置全局服务定位器（主要用于测试）"""
+    global _global_locator
+    if _global_locator is not None:
+        _global_locator.clear_cache()
+    _global_locator = None
+
+
+# 便捷函数
+def get_service(service_type: type[T], name: str | None = None) -> T:
+    """获取服务实例的便捷函数
+
+    Args:
+        service_type: 服务类型
+        name: 服务名称
+
+    Returns:
+        服务实例
+    """
+    return get_service_locator().get(service_type, name)
+
+
+def try_get_service(service_type: type[T], name: str | None = None) -> T | None:
+    """尝试获取服务实例的便捷函数
+
+    Args:
+        service_type: 服务类型
+        name: 服务名称
+
+    Returns:
+        服务实例，失败返回None
+    """
+    return get_service_locator().try_get(service_type, name)

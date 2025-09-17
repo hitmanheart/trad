@@ -18,7 +18,6 @@ from __future__ import annotations
 import json
 import os
 import uuid
-
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from enum import Enum
@@ -72,7 +71,9 @@ class StrategyRegistry:
     _instance = None
 
     def __init__(self, registry_path: str | None = None):
-        self.registry_path = registry_path or os.path.join(os.path.dirname(__file__), "strategy_registry.json")
+        self.registry_path = registry_path or os.path.join(
+            os.path.dirname(__file__), "strategy_registry.json"
+        )
         self._strategies: dict[str, StrategyMetadata] = {}
         self._ensure_registry_exists()
         self._load_registry()

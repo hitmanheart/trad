@@ -1,4 +1,4 @@
-from typing import Any, Dict, List
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -9,7 +9,12 @@ class PerformanceAnalyzer:
     A class to analyze the performance of a trading strategy.
     """
 
-    def __init__(self, daily_history: pd.DataFrame, trade_history: List[Dict[str, Any]], initial_capital: float):
+    def __init__(
+        self,
+        daily_history: pd.DataFrame,
+        trade_history: list[dict[str, Any]],
+        initial_capital: float,
+    ):
         """
         Initializes the PerformanceAnalyzer.
 
@@ -71,7 +76,7 @@ class PerformanceAnalyzer:
             return 0.0
         return total_return / abs(max_drawdown)
 
-    def run_analysis(self) -> Dict[str, float]:
+    def run_analysis(self) -> dict[str, float]:
         """Runs all performance calculations and returns a dictionary of metrics."""
         if self.daily_history.empty:
             return {

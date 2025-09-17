@@ -14,7 +14,12 @@ DATA_ESTIMATION = {
         "with_indexes": "~400MB",
     },
     "fundamental_data": {"stocks": 5000, "quarters": 12, "bytes_per_record": 500, "total": "30MB"},
-    "news_data": {"daily_articles": 1000, "days": 750, "bytes_per_article": 2000, "total": "~1.5GB"},
+    "news_data": {
+        "daily_articles": 1000,
+        "days": 750,
+        "bytes_per_article": 2000,
+        "total": "~1.5GB",
+    },
 }
 
 # Redis内存配置建议

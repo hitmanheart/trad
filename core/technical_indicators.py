@@ -10,9 +10,8 @@
 import hashlib
 import json
 import os
-
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -47,13 +46,17 @@ class TechnicalIndicators:
     def data_manager(self):
         """延迟获取数据管理器以避免循环导入"""
         if self._data_manager is None:
-            from core.unified_data_manager import get_enhanced_data_manager
+            from core.unified_data_manager import get_unified_data_manager
 
-            self._data_manager = get_enhanced_data_manager()
+            self._data_manager = get_unified_data_manager()
         return self._data_manager
 
     def calculate_indicators(
-        self, data: pd.DataFrame, indicators: List[Dict[str, Any]], symbol: Optional[str] = None, use_cache: bool = True
+        self,
+        data: pd.DataFrame,
+        indicators: list[dict[str, Any]],
+        symbol: str | None = None,
+        use_cache: bool = True,
     ) -> pd.DataFrame:
         """
         为单个标的计算技术指标
@@ -95,13 +98,13 @@ class TechnicalIndicators:
 
     def calculate_batch_indicators(
         self,
-        symbols: List[str],
-        indicators: List[Dict[str, Any]],
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
+        symbols: list[str],
+        indicators: list[dict[str, Any]],
+        start_date: str | None = None,
+        end_date: str | None = None,
         max_workers: int = 4,
         use_cache: bool = True,
-    ) -> Dict[str, pd.DataFrame]:
+    ) -> dict[str, pd.DataFrame]:
         """
         批量计算多个标的的技术指标
 
@@ -123,7 +126,12 @@ class TechnicalIndicators:
             future_to_symbol = {}
             for symbol in symbols:
                 future = executor.submit(
-                    self._calculate_single_symbol, symbol, indicators, start_date, end_date, use_cache
+                    self._calculate_single_symbol,
+                    symbol,
+                    indicators,
+                    start_date,
+                    end_date,
+                    use_cache,
                 )
                 future_to_symbol[future] = symbol
 
@@ -171,7 +179,7 @@ class TechnicalIndicators:
 
         return result
 
-    def get_available_indicators(self) -> Dict[str, Any]:
+    def get_available_indicators(self) -> dict[str, Any]:
         """
         获取可用的技术指标列表
 
@@ -180,7 +188,7 @@ class TechnicalIndicators:
         """
         return self.indicator_manager.indicators.copy()
 
-    def clear_cache(self, symbol: Optional[str] = None) -> None:
+    def clear_cache(self, symbol: str | None = None) -> None:
         """
         清除指标缓存
 
@@ -212,17 +220,19 @@ class TechnicalIndicators:
     def _calculate_single_symbol(
         self,
         symbol: str,
-        indicators: List[Dict[str, Any]],
-        start_date: Optional[str],
-        end_date: Optional[str],
+        indicators: list[dict[str, Any]],
+        start_date: str | None,
+        end_date: str | None,
         use_cache: bool,
-    ) -> Optional[pd.DataFrame]:
+    ) -> pd.DataFrame | None:
         """
         计算单个标的的指标（内部方法）
         """
         try:
             # 加载数据
-            data = self.data_manager.load_stock_data(symbol=symbol, start_date=start_date, end_date=end_date)
+            data = self.data_manager.load_stock_data(
+                symbol=symbol, start_date=start_date, end_date=end_date
+            )
 
             if data is None or data.empty:
                 return None
@@ -234,7 +244,9 @@ class TechnicalIndicators:
             print(f"处理 {symbol} 时出错: {e}")
             return None
 
-    def _calculate_indicators_internal(self, data: pd.DataFrame, indicators: List[Dict[str, Any]]) -> pd.DataFrame:
+    def _calculate_indicators_internal(
+        self, data: pd.DataFrame, indicators: list[dict[str, Any]]
+    ) -> pd.DataFrame:
         """
         内部指标计算方法
         """
@@ -246,7 +258,9 @@ class TechnicalIndicators:
 
         return result
 
-    def _generate_cache_key(self, data: pd.DataFrame, indicators: List[Dict[str, Any]], symbol: str) -> str:
+    def _generate_cache_key(
+        self, data: pd.DataFrame, indicators: list[dict[str, Any]], symbol: str
+    ) -> str:
         """
         生成缓存键
         """
@@ -270,7 +284,7 @@ class TechnicalIndicators:
 
         return f"{symbol}_{cache_hash}"
 
-    def _load_from_cache(self, cache_key: str) -> Optional[pd.DataFrame]:
+    def _load_from_cache(self, cache_key: str) -> pd.DataFrame | None:
         """
         从缓存加载数据
         """

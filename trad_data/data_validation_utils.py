@@ -1,11 +1,12 @@
 from logging import Logger
-from typing import Dict, Optional
 
 import numpy as np
 import pandas as pd
 
 
-def postprocess_and_validate(df: pd.DataFrame, config, logger: Logger, data_type: str, symbol: str) -> pd.DataFrame:
+def postprocess_and_validate(
+    df: pd.DataFrame, config, logger: Logger, data_type: str, symbol: str
+) -> pd.DataFrame:
     """
     对加载的数据进行后处理和校验
     :param df: 待处理的数据
@@ -27,7 +28,9 @@ def postprocess_and_validate(df: pd.DataFrame, config, logger: Logger, data_type
 
 
 def validate_and_resolve_conflicts(
-    data_sources: Dict[str, pd.DataFrame], logger: Logger, source_weights: Optional[Dict[str, int]] = None
+    data_sources: dict[str, pd.DataFrame],
+    logger: Logger,
+    source_weights: dict[str, int] | None = None,
 ) -> pd.DataFrame:
     """
     验证并解决不同数据源之间的数据冲突
@@ -44,8 +47,12 @@ def validate_and_resolve_conflicts(
         source_weights = {source: 1 for source in data_sources.keys()}
 
     # 获取所有日期的并集
-    all_dates = sorted(list(set.union(*[set(df.index) for df in data_sources.values() if not df.empty])))
-    all_columns = sorted(list(set.union(*[set(df.columns) for df in data_sources.values() if not df.empty])))
+    all_dates = sorted(
+        list(set.union(*[set(df.index) for df in data_sources.values() if not df.empty]))
+    )
+    all_columns = sorted(
+        list(set.union(*[set(df.columns) for df in data_sources.values() if not df.empty]))
+    )
 
     result_df = pd.DataFrame(index=all_dates, columns=all_columns)
 
@@ -94,6 +101,8 @@ def validate_and_resolve_conflicts(
                 # 计算最大值和最小值的差异百分比
                 max_val, min_val = max(values), min(values)
                 if min_val != 0 and (max_val - min_val) / min_val > 0.05:  # 5% 阈值
-                    logger.warning(f"Data conflict on {date} for {col}: values={values}, sources={sources_with_data}")
+                    logger.warning(
+                        f"Data conflict on {date} for {col}: values={values}, sources={sources_with_data}"
+                    )
 
     return result_df

@@ -1,13 +1,12 @@
 import os
 import sys
 import unittest
-
 from datetime import datetime, timedelta
 
 # 添加项目根目录到Python路径
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
-from news.loaders.eastmoney_loader import EastMoneyNewsLoader
+from news.loaders.eastmoney_news_loader import EastMoneyNewsLoader
 
 
 class TestEastMoneyNewsLoader(unittest.TestCase):
@@ -46,9 +45,11 @@ class TestEastMoneyNewsLoader(unittest.TestCase):
 
     def test_fetch_news_data_with_date_range(self):
         """测试带日期范围的新闻获取"""
-        end_date = datetime.now()
-        start_date = end_date - timedelta(days=3)
-        news_list = self.loader.fetch_market_news(start_date=start_date, end_date=end_date)
+        end_date = datetime.now().strftime("%Y-%m-%d")
+        start_date = (datetime.now() - timedelta(days=3)).strftime("%Y-%m-%d")
+        news_list = self.loader.fetch_news_data(
+            symbol="all", start_date=start_date, end_date=end_date
+        )
         self.assertIsInstance(news_list, list)
 
     def test_empty_response_handling(self):

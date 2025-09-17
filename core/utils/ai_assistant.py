@@ -2,10 +2,15 @@ import json
 import logging
 import os
 import time
+from typing import Any
 
-from typing import Any, Dict, List, Optional
+try:
+    import openai
 
-import openai
+    OPENAI_AVAILABLE = True
+except ImportError:
+    openai = None
+    OPENAI_AVAILABLE = False
 
 # Assuming config.config_utils is a valid module for loading config.
 # If not, this might need to be adjusted based on project structure.
@@ -26,23 +31,27 @@ class GPTAssistant:
         self.prompts = self.config.get("prompts", {})
         self.conversation_history = []
 
-        if not self.api_key:
-            self.mock_mode = True
-            logger.warning("OPENAI_API_KEY not found. GPTAssistant is in mock mode.")
-        else:
+        # 检查是否有API密钥和openai模块
+        if self.api_key and OPENAI_AVAILABLE:
             openai.api_key = self.api_key
             self.mock_mode = False
+        else:
+            self.mock_mode = True
+            if not OPENAI_AVAILABLE:
+                logger.warning("OpenAI模块不可用，将使用模拟模式")
+            elif not self.api_key:
+                logger.warning("未找到OpenAI API密钥，将使用模拟模式")
         logger.info(f"GPT助手初始化成功，使用模型: {self.model}")
 
-    def _get_prompt(self, task: str, sub_task: Optional[str] = None) -> Optional[str]:
+    def _get_prompt(self, task: str, sub_task: str | None = None) -> str | None:
         """从配置中获取提示"""
         if sub_task:
             return self.prompts.get(task, {}).get(sub_task)
         return self.prompts.get(task)
 
-    def _call_api(self, messages: List[Dict[str, str]], max_tokens: int = 1000) -> Optional[str]:
+    def _call_api(self, messages: list[dict[str, str]], max_tokens: int = 1000) -> str | None:
         """内部方法，用于调用OpenAI API并处理重试逻辑"""
-        if self.mock_mode:
+        if self.mock_mode or not OPENAI_AVAILABLE:
             logger.warning("GPT助手处于模拟模式，返回示例响应")
             return "# 模拟GPT-5响应\n这是一个模拟的响应结果。在实际使用中，这里将显示真实的GPT-5生成内容。"
 
@@ -68,7 +77,9 @@ class GPTAssistant:
                 time.sleep(2)  # 重试前等待2秒
         return None
 
-    def stock_analysis(self, stock_data: Dict[str, Any], analysis_type: str = "technical") -> Optional[str]:
+    def stock_analysis(
+        self, stock_data: dict[str, Any], analysis_type: str = "technical"
+    ) -> str | None:
         if analysis_type not in ["technical", "fundamental", "sentiment"]:
             logger.error(f"无效的分析类型: {analysis_type}")
             return None
@@ -77,9 +88,14 @@ class GPTAssistant:
             if not system_prompt:
                 logger.error("无法加载股票分析的提示")
                 return None
-            user_prompt = f"请对以下股票数据进行{analysis_type}分析:\n{json.dumps(stock_data, indent=2)}"
+            user_prompt = (
+                f"请对以下股票数据进行{analysis_type}分析:\n{json.dumps(stock_data, indent=2)}"
+            )
             response = self._call_api(
-                [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]
+                [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ]
             )
             if response:
                 logger.info(f"成功生成{analysis_type}分析报告")
@@ -88,14 +104,17 @@ class GPTAssistant:
             logger.error(f"股票分析失败: {e!s}")
             return None
 
-    def code_completion(self, prompt: str, language: str = "python", max_tokens: int = 1000) -> Optional[str]:
+    def code_completion(
+        self, prompt: str, language: str = "python", max_tokens: int = 1000
+    ) -> str | None:
         try:
             system_prompt = self._get_prompt("code_generation", "completion")
             if not system_prompt:
                 logger.error("无法加载代码生成的提示")
                 return None
             response = self._call_api(
-                [{"role": "system", "content": system_prompt}, {"role": "user", "content": prompt}], max_tokens
+                [{"role": "system", "content": system_prompt}, {"role": "user", "content": prompt}],
+                max_tokens,
             )
             if response:
                 logger.info(f"成功生成{language}代码")
@@ -104,7 +123,7 @@ class GPTAssistant:
             logger.error(f"代码生成失败: {e!s}")
             return None
 
-    def code_explanation(self, code: str, language: str = "python") -> Optional[str]:
+    def code_explanation(self, code: str, language: str = "python") -> str | None:
         try:
             system_prompt = self._get_prompt("code_generation", "explanation")
             if not system_prompt:
@@ -112,7 +131,10 @@ class GPTAssistant:
                 return None
             user_prompt = f"请解释以下 {language} 代码:\n```\n{code}\n```"
             response = self._call_api(
-                [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]
+                [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ]
             )
             if response:
                 logger.info("成功生成代码解释")
@@ -121,7 +143,7 @@ class GPTAssistant:
             logger.error(f"代码解释失败: {e!s}")
             return None
 
-    def bug_fix(self, code: str, error_message: str = "", language: str = "python") -> Optional[str]:
+    def bug_fix(self, code: str, error_message: str = "", language: str = "python") -> str | None:
         try:
             system_prompt = self._get_prompt("code_generation", "bug_fix")
             if not system_prompt:
@@ -129,7 +151,10 @@ class GPTAssistant:
                 return None
             user_prompt = f"请修复以下 {language} 代码中的错误。\n错误信息: {error_message}\n代码:\n```\n{code}\n```"
             response = self._call_api(
-                [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]
+                [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ]
             )
             if response:
                 logger.info("成功修复代码bug")
@@ -138,7 +163,7 @@ class GPTAssistant:
             logger.error(f"bug修复失败: {e!s}")
             return None
 
-    def documentation(self, code: str, language: str = "python") -> Optional[str]:
+    def documentation(self, code: str, language: str = "python") -> str | None:
         try:
             system_prompt = self._get_prompt("code_generation", "documentation")
             if not system_prompt:
@@ -146,7 +171,10 @@ class GPTAssistant:
                 return None
             user_prompt = f"请为以下 {language} 代码生成文档:\n```\n{code}\n```"
             response = self._call_api(
-                [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]
+                [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ]
             )
             if response:
                 logger.info("成功生成代码文档")
@@ -155,7 +183,9 @@ class GPTAssistant:
             logger.error(f"文档生成失败: {e!s}")
             return None
 
-    def strategy_optimization(self, strategy_code: str, performance_data: Dict[str, Any]) -> Optional[str]:
+    def strategy_optimization(
+        self, strategy_code: str, performance_data: dict[str, Any]
+    ) -> str | None:
         try:
             system_prompt = self._get_prompt("strategy_management", "optimization")
             if not system_prompt:
@@ -167,7 +197,10 @@ class GPTAssistant:
                 f"策略代码:\n```python\n{strategy_code}\n```"
             )
             response = self._call_api(
-                [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]
+                [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ]
             )
             if response:
                 logger.info("成功优化交易策略")
@@ -176,15 +209,20 @@ class GPTAssistant:
             logger.error(f"策略优化失败: {e!s}")
             return None
 
-    def market_trend_analysis(self, market_data: Dict[str, Any]) -> Optional[str]:
+    def market_trend_analysis(self, market_data: dict[str, Any]) -> str | None:
         try:
             system_prompt = self._get_prompt("market_analysis", "trend")
             if not system_prompt:
                 logger.error("无法加载市场趋势分析的提示")
                 return None
-            user_prompt = f"请根据以下市场数据分析当前市场趋势:\n{json.dumps(market_data, indent=2)}"
+            user_prompt = (
+                f"请根据以下市场数据分析当前市场趋势:\n{json.dumps(market_data, indent=2)}"
+            )
             response = self._call_api(
-                [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]
+                [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ]
             )
             if response:
                 logger.info("成功生成市场趋势分析报告")

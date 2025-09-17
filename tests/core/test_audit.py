@@ -3,7 +3,6 @@
 import json
 import os
 import tempfile
-
 from datetime import datetime
 from unittest.mock import patch
 
@@ -90,7 +89,7 @@ class TestAuditLogger:
 
         # 读取日志文件验证内容
         log_file = os.path.join(self.temp_dir, f"audit_{datetime.now().strftime('%Y%m%d')}.jsonl")
-        with open(log_file, "r", encoding="utf-8") as f:
+        with open(log_file, encoding="utf-8") as f:
             log_entry = json.loads(f.read().strip())
 
         assert log_entry["stage"] == stage
@@ -110,7 +109,7 @@ class TestAuditLogger:
 
         # 验证日志中的trace_id
         log_file = os.path.join(self.temp_dir, f"audit_{datetime.now().strftime('%Y%m%d')}.jsonl")
-        with open(log_file, "r", encoding="utf-8") as f:
+        with open(log_file, encoding="utf-8") as f:
             log_entry = json.loads(f.read().strip())
 
         assert log_entry["trace_id"] == custom_trace_id
@@ -125,7 +124,7 @@ class TestAuditLogger:
 
         # 验证日志内容
         log_file = os.path.join(self.temp_dir, f"audit_{datetime.now().strftime('%Y%m%d')}.jsonl")
-        with open(log_file, "r", encoding="utf-8") as f:
+        with open(log_file, encoding="utf-8") as f:
             log_entry = json.loads(f.read().strip())
 
         assert log_entry["stage"] == stage
@@ -140,7 +139,7 @@ class TestAuditLogger:
 
         # 验证日志内容
         log_file = os.path.join(self.temp_dir, f"audit_{datetime.now().strftime('%Y%m%d')}.jsonl")
-        with open(log_file, "r", encoding="utf-8") as f:
+        with open(log_file, encoding="utf-8") as f:
             log_entry = json.loads(f.read().strip())
 
         assert log_entry["stage"] == stage
@@ -155,7 +154,7 @@ class TestAuditLogger:
 
         # 验证日志文件包含所有条目
         log_file = os.path.join(self.temp_dir, f"audit_{datetime.now().strftime('%Y%m%d')}.jsonl")
-        with open(log_file, "r", encoding="utf-8") as f:
+        with open(log_file, encoding="utf-8") as f:
             lines = f.read().strip().split("\n")
 
         assert len(lines) == 3
@@ -165,7 +164,7 @@ class TestAuditLogger:
             assert log_entry["stage"] == stages[i]
             assert log_entry["data"]["stage"] == stages[i]
 
-    @patch("builtins.open", side_effect=IOError("Mock file error"))
+    @patch("builtins.open", side_effect=OSError("Mock file error"))
     def test_log_file_write_error(self, mock_open):
         """测试文件写入错误处理"""
         stage = "test_stage"

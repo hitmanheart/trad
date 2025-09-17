@@ -9,8 +9,8 @@ import pandas as pd
 
 from core.data.market_data import MarketData
 from core.enums import MarketRegime
+from core.mapping.unified_mapper import UnifiedMapper
 from core.market_state.provider import MarketStateProvider
-from core.market_state.state_mapper import MarketStateMapper
 from core.strategies.market_env_trader import MarketEnvTrader
 from news.signal_fuser import NewsSignalFuser
 
@@ -60,7 +60,7 @@ def create_sample_market_data():
 def demo_market_state_mapping():
     """演示市场状态映射"""
     print("=== 市场状态映射演示 ===")
-    mapper = MarketStateMapper()
+    mapper = UnifiedMapper()
     five_states = [
         MarketRegime.TREND_UP,
         MarketRegime.TREND_DOWN,
@@ -146,7 +146,9 @@ def demo_error_handling():
 
     # 测试空数据情况
     print("\n2. 空数据情况:")
-    result_empty = fuser.fuse_signals(pd.DataFrame(), pd.DataFrame(), target_date=datetime(2023, 1, 15))
+    result_empty = fuser.fuse_signals(
+        pd.DataFrame(), pd.DataFrame(), target_date=datetime(2023, 1, 15)
+    )
     print(f"   融合结果: {result_empty}")
 
 

@@ -3,7 +3,7 @@
 基于现有BayesianABPolicy的最小扩展实现
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import pandas as pd
 
@@ -16,7 +16,7 @@ class NewsPolicyABTester(BayesianABPolicy):
     最小化扩展：仅添加新闻政策实验配置能力
     """
 
-    def __init__(self, config: Optional[Dict[str, Any]] = None):
+    def __init__(self, config: dict[str, Any] | None = None):
         """
         初始化新闻政策A/B测试器
 
@@ -34,7 +34,9 @@ class NewsPolicyABTester(BayesianABPolicy):
             **(config or {}),
         }
 
-    def setup_news_experiment(self, variants: List[str], experiment_type: str = "news_weight") -> Dict[str, Any]:
+    def setup_news_experiment(
+        self, variants: list[str], experiment_type: str = "news_weight"
+    ) -> dict[str, Any]:
         """
         设置新闻政策对比实验
 
@@ -59,7 +61,7 @@ class NewsPolicyABTester(BayesianABPolicy):
         champion_data: pd.DataFrame,
         challenger_data: pd.DataFrame,
         experiment_type: str = "news_weight",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         评估新闻政策因子效果
 
@@ -93,7 +95,7 @@ class NewsPolicyABTester(BayesianABPolicy):
         champion_data: pd.DataFrame,
         challenger_data: pd.DataFrame,
         experiment_type: str,
-    ) -> Dict[str, float]:
+    ) -> dict[str, float]:
         """
         计算新闻政策专用评估指标
 
@@ -105,7 +107,7 @@ class NewsPolicyABTester(BayesianABPolicy):
         Returns:
             新闻政策专用指标
         """
-        metrics: Dict[str, float] = {}
+        metrics: dict[str, float] = {}
         # 最小化实现：仅计算基础差异指标
         if experiment_type == "news_weight":
             # 新闻权重实验：计算信息比率差异
@@ -127,7 +129,7 @@ class NewsPolicyABTester(BayesianABPolicy):
 
         return metrics
 
-    def get_experiment_summary(self, experiment_id: str) -> Dict[str, Any]:
+    def get_experiment_summary(self, experiment_id: str) -> dict[str, Any]:
         """
         获取实验摘要
 

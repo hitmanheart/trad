@@ -1,7 +1,6 @@
 import contextlib
 import logging
 import threading
-
 from datetime import datetime
 from queue import Empty, Queue
 
@@ -48,7 +47,9 @@ class SystemStatus:
         self.last_updated = datetime.now()
 
     def set_data_loading_status(self, status, progress=0, message="", **kwargs):
-        self.data_loading_status.update({"status": status, "progress": progress, "message": message})
+        self.data_loading_status.update(
+            {"status": status, "progress": progress, "message": message}
+        )
         for key, value in kwargs.items():
             if key in self.data_loading_status:
                 self.data_loading_status[key] = value
@@ -194,7 +195,11 @@ class SystemStatus:
         logger.info(f"回测状态更新为: {status}, 进度: {progress}%, 消息: {message}")
 
     def set_trading_status(self, status, active_positions=0, message=""):
-        self.trading_status = {"status": status, "active_positions": active_positions, "message": message}
+        self.trading_status = {
+            "status": status,
+            "active_positions": active_positions,
+            "message": message,
+        }
         self.update()
         logger.info(f"交易状态更新为: {status}, 持仓数量: {active_positions}, 消息: {message}")
 
@@ -202,6 +207,50 @@ class SystemStatus:
         self.model_training_status = {"status": status, "progress": progress, "message": message}
         self.update()
         logger.info(f"模型训练状态更新为: {status}, 进度: {progress}%, 消息: {message}")
+
+    def update_status(self, status_type: str, status_data=None, **kwargs):
+        """通用状态更新方法
+
+        Args:
+            status_type: 状态类型，如 'data_loading', 'trading', 'backtest' 等
+            status_data: 状态数据字典（可选）
+            **kwargs: 状态相关的参数（当status_data为None时使用）
+        """
+        # 如果传递了status_data字典，使用它；否则使用kwargs
+        if status_data is not None:
+            data = status_data
+        else:
+            data = kwargs
+
+        if status_type == "data_loading":
+            self.set_data_loading_status(
+                data.get("status", "unknown"), data.get("progress", 0.0), data.get("message", "")
+            )
+        elif status_type == "trading":
+            self.set_trading_status(
+                data.get("status", "unknown"),
+                data.get("active_positions", 0),
+                data.get("message", ""),
+            )
+        elif status_type == "backtest":
+            self.set_backtest_status(
+                data.get("status", "unknown"), data.get("progress", 0.0), data.get("message", "")
+            )
+        elif status_type == "model_training":
+            self.set_model_training_status(
+                data.get("status", "unknown"), data.get("progress", 0.0), data.get("message", "")
+            )
+        else:
+            # 对于未知状态类型，创建通用状态字典
+            status_dict = {
+                "status": data.get("status", "unknown"),
+                "progress": data.get("progress", 0.0),
+                "message": data.get("message", ""),
+                "timestamp": datetime.now(),
+                **{k: v for k, v in data.items() if k not in ["status", "progress", "message"]},
+            }
+            setattr(self, f"{status_type}_status", status_dict)
+        self.update()
 
 
 class TaskManager:
@@ -314,7 +363,9 @@ class TaskManager:
                 completed_stocks=completed_count, current_stock=current_symbol
             )
             self.system_status.set_data_loading_status(
-                "running", progress=progress, message=f"正在加载股票数据 ({completed_count}/{total_count})"
+                "running",
+                progress=progress,
+                message=f"正在加载股票数据 ({completed_count}/{total_count})",
             )
 
         try:
@@ -345,7 +396,9 @@ class TaskManager:
             logger.info(f"批量数据加载任务完成: {results}")
 
         except Exception as e:
-            self.system_status.set_data_loading_status("error", progress=0, message=f"批量加载失败: {str(e)}")
+            self.system_status.set_data_loading_status(
+                "error", progress=0, message=f"批量加载失败: {str(e)}"
+            )
             raise
 
     def _execute_incremental_update(self, **kwargs):
@@ -363,7 +416,7 @@ def initialize_services(service_container=None, skip_services=None):
 
     # DataSourceManager已废弃，使用统一数据管理器
     # from trad_data.loader.data_source_manager import DataSourceManager
-    from core.unified_data_manager import get_enhanced_data_manager
+    from core.unified_data_manager import get_unified_data_manager
     from services.incremental_update_service import IncrementalUpdateService
     from trad_data.data_cache import DataCache
 
@@ -383,7 +436,7 @@ def initialize_services(service_container=None, skip_services=None):
         if service_container and service_container.has("data_source_manager"):
             data_source_manager = service_container._services["data_source_manager"]
         else:
-            data_source_manager = get_enhanced_data_manager()
+            data_source_manager = get_unified_data_manager()
 
         if service_container and service_container.has("data_cache"):
             data_cache = service_container._services["data_cache"]
@@ -394,7 +447,9 @@ def initialize_services(service_container=None, skip_services=None):
         incremental_update_service = None
         if "incremental_update_service" not in skip_services:
             if service_container and service_container.has("incremental_update_service"):
-                incremental_update_service = service_container._services["incremental_update_service"]
+                incremental_update_service = service_container._services[
+                    "incremental_update_service"
+                ]
             else:
                 incremental_update_service = IncrementalUpdateService(
                     config, system_status, data_source_manager, data_cache
@@ -418,9 +473,14 @@ def initialize_services(service_container=None, skip_services=None):
                 service_container.register("data_source_manager", data_source_manager)
             if not service_container.has("data_cache"):
                 service_container.register("data_cache", data_cache)
-            if "incremental_update_service" not in skip_services and incremental_update_service is not None:
+            if (
+                "incremental_update_service" not in skip_services
+                and incremental_update_service is not None
+            ):
                 if not service_container.has("incremental_update_service"):
-                    service_container.register("incremental_update_service", incremental_update_service)
+                    service_container.register(
+                        "incremental_update_service", incremental_update_service
+                    )
             if not service_container.has("task_manager"):
                 service_container.register("task_manager", task_manager)
 

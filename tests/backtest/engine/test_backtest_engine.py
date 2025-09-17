@@ -2,7 +2,6 @@ import logging
 import os
 import sys
 import unittest
-
 from unittest.mock import MagicMock
 
 import pandas as pd
@@ -58,7 +57,9 @@ class TestBacktestEngine(unittest.TestCase):
             DataLoader.reset_instance()
 
         # 1. 创建测试用的市场数据
-        dates = pd.to_datetime(["2023-01-01", "2023-01-02", "2023-01-03", "2023-01-04", "2023-01-05"])
+        dates = pd.to_datetime(
+            ["2023-01-01", "2023-01-02", "2023-01-03", "2023-01-04", "2023-01-05"]
+        )
         data = {("STOCK_A", "close"): [8, 12, 25, 15, 9], ("STOCK_B", "close"): [15, 8, 9, 22, 25]}
         df = pd.DataFrame(data, index=dates)
         df.columns = pd.MultiIndex.from_tuples(df.columns)
@@ -101,15 +102,19 @@ class TestBacktestEngine(unittest.TestCase):
 
         # 获取配置实例
         try:
-            config_instance = get_config()
+            _ = get_config()
             # 注意：新配置系统不支持动态配置注入，使用默认配置
         except Exception as e:
             raise unittest.SkipTest(f"配置系统初始化失败，跳过：{e}") from e
 
         # 使用 MagicMock 组装 StrategyManager 与 DataLoader
         self.mock_data_loader = MagicMock(spec=DataLoader)
-        self.mock_backtest_data_manager = MagicMock()
-        self.mock_backtest_data_manager.get_data.return_value = pd.DataFrame()
+        # 使用EnhancedDataManager替代BacktestDataManager
+        from core.unified_data_manager import EnhancedDataManager
+
+        # 模拟数据管理器
+        self.mock_data_manager = MagicMock(spec=EnhancedDataManager)
+        self.mock_data_manager.load_stock_data.return_value = pd.DataFrame()
 
         # StrategyManager 若不可用，用 MagicMock 兜底
         try:
@@ -124,12 +129,19 @@ class TestBacktestEngine(unittest.TestCase):
             "champion": self.champion_strategy,
             "challenger": self.challenger_strategy,
         }.get(name)
-        self.strategy_manager.strategies = {"champion": self.champion_strategy, "challenger": self.challenger_strategy}
-        self.strategy_manager.strategies = {"champion": self.champion_strategy, "challenger": self.challenger_strategy}
+        self.strategy_manager.strategies = {
+            "champion": self.champion_strategy,
+            "challenger": self.challenger_strategy,
+        }
+        self.strategy_manager.strategies = {
+            "champion": self.champion_strategy,
+            "challenger": self.challenger_strategy,
+        }
 
         # 实例化 BacktestEngine
         try:
-            self.engine = BacktestEngine(config_manager=config_instance, data_manager=self.mock_backtest_data_manager)
+            # BacktestEngine不需要config_manager参数，直接传入data_manager
+            self.engine = BacktestEngine(data_manager=self.mock_data_manager)
         except Exception as e:
             raise unittest.SkipTest(f"BacktestEngine 实例化失败，跳过：{e}") from e
 
@@ -145,7 +157,7 @@ class TestBacktestEngine(unittest.TestCase):
         print("\n[DEBUG] Backtest Engine Configuration:")
 
         # 仅验证接口，避免深度依赖
-        self.assertTrue(hasattr(self.engine, "config_manager"))
+        self.assertTrue(hasattr(self.engine, "config"))
 
         # 运行回测（若方法存在）
         if hasattr(self.engine, "run_backtest_event_driven"):

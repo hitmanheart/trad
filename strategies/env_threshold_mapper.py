@@ -1,8 +1,5 @@
-from typing import Dict, Tuple
-
 import numpy as np
 import pandas as pd
-
 from sklearn.exceptions import NotFittedError
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
@@ -23,8 +20,8 @@ class EnvironmentThresholdMapper:
         risk_manager: RiskManager,
         market_env_judge: MarketEnvJudge,
         evaluator: SSOTEvaluator,
-        var_scaler_bounds: Tuple[float, float] = (0.70, 1.15),
-        single_name_scaler_bounds: Tuple[float, float] = (0.80, 1.20),
+        var_scaler_bounds: tuple[float, float] = (0.70, 1.15),
+        single_name_scaler_bounds: tuple[float, float] = (0.80, 1.20),
         strong_sector_boost: float = 0.20,
         smoothing_window: int = 5,
     ):
@@ -62,7 +59,7 @@ class EnvironmentThresholdMapper:
         self.enabled = True
         self.logger.info("EnvironmentThresholdMapper initialized")
 
-    def _get_market_features(self) -> Dict[str, float]:
+    def _get_market_features(self) -> dict[str, float]:
         """
         获取市场环境特征
 
@@ -77,7 +74,7 @@ class EnvironmentThresholdMapper:
         }
         return market_features
 
-    def _get_portfolio_features(self) -> Dict[str, float]:
+    def _get_portfolio_features(self) -> dict[str, float]:
         """
         获取组合当前风险状态特征
 
@@ -92,7 +89,7 @@ class EnvironmentThresholdMapper:
             "portfolio_cvar": risk_params.get("cvar_max", 0.0),
         }
 
-    def _get_sector_features(self) -> Dict[str, Dict[str, float]]:
+    def _get_sector_features(self) -> dict[str, dict[str, float]]:
         """
         获取板块特征
 
@@ -109,7 +106,7 @@ class EnvironmentThresholdMapper:
             }
         return sector_features
 
-    def _generate_scaling_factors(self) -> Tuple[float, float]:
+    def _generate_scaling_factors(self) -> tuple[float, float]:
         """
         生成缩放系数
 
@@ -161,7 +158,7 @@ class EnvironmentThresholdMapper:
         )
         return smoothed_var_scaler, smoothed_single_name_scaler
 
-    def get_adjusted_thresholds(self) -> Dict[str, float]:
+    def get_adjusted_thresholds(self) -> dict[str, float]:
         """
         获取调整后的风险阈值
 
@@ -179,7 +176,7 @@ class EnvironmentThresholdMapper:
         }
         return adjusted_thresholds
 
-    def get_sector_boosts(self) -> Dict[str, float]:
+    def get_sector_boosts(self) -> dict[str, float]:
         """
         获取板块加成系数
 

@@ -1,9 +1,8 @@
 # g:\gp\trad\core\evaluation\feedback_analyzer.py
 
 import json
-
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import pandas as pd
 
@@ -27,7 +26,7 @@ class FeedbackAnalyzer:
         self.log_dir = Path(log_dir)
         self.log_dir.mkdir(parents=True, exist_ok=True)
 
-    def load_logs(self, date_str: str | None = None) -> List[Dict[str, Any]]:
+    def load_logs(self, date_str: str | None = None) -> list[dict[str, Any]]:
         """
         加载指定日期的审计日志。
 
@@ -56,7 +55,7 @@ class FeedbackAnalyzer:
 
         return log_entries
 
-    def get_all_trace_ids(self) -> List[str]:
+    def get_all_trace_ids(self) -> list[str]:
         """
         从所有日志文件中扫描并返回所有唯一的 trace_id。
 
@@ -68,8 +67,8 @@ class FeedbackAnalyzer:
         return sorted(list(trace_ids))
 
     def get_rebalance_cycles(
-        self, logs: Optional[List[Dict[str, Any]]] = None, trace_id: Optional[str] = None
-    ) -> Dict[str, Dict[str, Any]]:
+        self, logs: list[dict[str, Any]] | None = None, trace_id: str | None = None
+    ) -> dict[str, dict[str, Any]]:
         """
         从日志中提取完整的再平衡周期（通过 trace_id 关联）。
 
@@ -103,8 +102,8 @@ class FeedbackAnalyzer:
         return cycles
 
     def get_gating_decisions(
-        self, logs: Optional[List[Dict[str, Any]]] = None, trace_id: Optional[str] = None
-    ) -> Dict[str, List[Dict[str, Any]]]:
+        self, logs: list[dict[str, Any]] | None = None, trace_id: str | None = None
+    ) -> dict[str, list[dict[str, Any]]]:
         """
         从日志中提取门控网络决策事件。
 
@@ -134,8 +133,8 @@ class FeedbackAnalyzer:
         return decisions
 
     def get_decision_fusion_cycles(
-        self, logs: Optional[List[Dict[str, Any]]] = None, trace_id: Optional[str] = None
-    ) -> Dict[str, Dict[str, Any]]:
+        self, logs: list[dict[str, Any]] | None = None, trace_id: str | None = None
+    ) -> dict[str, dict[str, Any]]:
         """
         从日志中提取完整的决策融合周期。
 
@@ -178,7 +177,7 @@ class FeedbackAnalyzer:
                     cycles[current_trace_id][event] = log.get("data")
         return cycles
 
-    def analyze_rebalance_performance(self, cycles: Dict[str, Dict[str, Any]]):
+    def analyze_rebalance_performance(self, cycles: dict[str, dict[str, Any]]):
         """
         分析再平衡周期的表现。
         """
@@ -208,7 +207,9 @@ class FeedbackAnalyzer:
             logger.warning(f"发现 {len(extreme_scaling)} 次极端的缩放调整 (大于1.5或小于0.5)。")
             logger.warning(f"\n{extreme_scaling.to_string()}")
 
-    def analyze_gating_performance(self, decisions: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
+    def analyze_gating_performance(
+        self, decisions: dict[str, list[dict[str, Any]]]
+    ) -> dict[str, Any]:
         """
         分析门控网络决策的表现，并返回结构化的分析结果。
 
@@ -255,7 +256,7 @@ class FeedbackAnalyzer:
 
         return analysis_result
 
-    def analyze_fusion_performance(self, cycles: Dict[str, Dict[str, Any]]):
+    def analyze_fusion_performance(self, cycles: dict[str, dict[str, Any]]):
         """
         分析决策融合过程的表现。
         """
@@ -307,7 +308,9 @@ class FeedbackAnalyzer:
             return
 
         df = pd.DataFrame(analysis_data)
-        df["abs_deviation_pct"] = (abs(df["deviation"]) / abs(df["weighted_avg_position"])).fillna(0) * 100
+        df["abs_deviation_pct"] = (abs(df["deviation"]) / abs(df["weighted_avg_position"])).fillna(
+            0
+        ) * 100
 
         # 分析偏差
         logger.info("最终信号与加权平均决策的偏差分析:")

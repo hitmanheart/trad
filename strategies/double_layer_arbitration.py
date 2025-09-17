@@ -1,8 +1,7 @@
 import json
 import logging
 import os
-
-from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
@@ -44,18 +43,24 @@ class DoubleLayerArbitrator:
         self.arbitration_history = []
         self.gating_rules = self._load_gating_rules(gating_rules_path)
 
-    def _load_gating_rules(self, path: str) -> Dict[str, Any]:
+    def _load_gating_rules(self, path: str) -> dict[str, Any]:
         """加载门控规则文件"""
         default_rules = {
             "rules": {
                 "TOTAL_GROSS_EXPOSURE_LIMIT": {"value": 1.0, "id": "TOTAL_GROSS_EXPOSURE_LIMIT"},
-                "MAX_CONCENTRATION_PER_SYMBOL": {"value": 0.2, "id": "MAX_CONCENTRATION_PER_SYMBOL"},
-                "GATE_WARN_FREQUENCY_THRESHOLD": {"value": 0.3, "id": "GATE_WARN_FREQUENCY_THRESHOLD"},
+                "MAX_CONCENTRATION_PER_SYMBOL": {
+                    "value": 0.2,
+                    "id": "MAX_CONCENTRATION_PER_SYMBOL",
+                },
+                "GATE_WARN_FREQUENCY_THRESHOLD": {
+                    "value": 0.3,
+                    "id": "GATE_WARN_FREQUENCY_THRESHOLD",
+                },
             }
         }
         try:
             if os.path.exists(path):
-                with open(path, "r", encoding="utf-8") as f:
+                with open(path, encoding="utf-8") as f:
                     rules = json.load(f)
                     # 确保所有默认规则都存在
                     for key, default_value in default_rules["rules"].items():
@@ -70,15 +75,17 @@ class DoubleLayerArbitrator:
             return default_rules
 
     def select_and_validate_strategy(
-        self, market_data: pd.DataFrame, portfolio: Dict[str, Any]
-    ) -> Tuple[Optional[str], Dict[str, Any], Dict[str, Any]]:
+        self, market_data: pd.DataFrame, portfolio: dict[str, Any]
+    ) -> tuple[str | None, dict[str, Any], dict[str, Any]]:
         """
         选择策略并进行风险验证
         """
         logger.info("开始双层仲裁流程")
 
         # 第一层：策略选择
-        best_strategy, strategy_params, evaluation_results = self.strategy_selector.select_best_strategy(market_data)
+        best_strategy, strategy_params, evaluation_results = (
+            self.strategy_selector.select_best_strategy(market_data)
+        )
         if not best_strategy:
             logger.warning("第一层仲裁：未能选择任何有效策略。")
             return None, {}, {}
@@ -103,8 +110,8 @@ class DoubleLayerArbitrator:
         return best_strategy, strategy_params, risk_validation
 
     def _validate_strategy_risk(
-        self, strategy_name: str, strategy_params: Dict[str, Any], portfolio: Dict[str, float]
-    ) -> Dict[str, Any]:
+        self, strategy_name: str, strategy_params: dict[str, Any], portfolio: dict[str, float]
+    ) -> dict[str, Any]:
         """
         验证策略的风险
         """
@@ -118,10 +125,14 @@ class DoubleLayerArbitrator:
         adjusted_params = None
 
         if not is_valid:
-            logger.warning(f"策略 {strategy_name} 风险验证失败: {portfolio_risk_check.get('message')}")
+            logger.warning(
+                f"策略 {strategy_name} 风险验证失败: {portfolio_risk_check.get('message')}"
+            )
             logger.info(f"尝试调整策略 {strategy_name} 的参数")
 
-            adjusted_params = self._adjust_strategy_params(strategy_name, strategy_params, portfolio_risk_check)
+            adjusted_params = self._adjust_strategy_params(
+                strategy_name, strategy_params, portfolio_risk_check
+            )
             if adjusted_params:
                 # 假设调整后即合规，真实场景可能需要重新评估
                 is_valid = True
@@ -141,9 +152,9 @@ class DoubleLayerArbitrator:
     def _adjust_strategy_params(
         self,
         strategy_name: str,
-        strategy_params: Dict[str, Any],
-        risk_check_details: Dict[str, Any],
-    ) -> Optional[Dict[str, Any]]:
+        strategy_params: dict[str, Any],
+        risk_check_details: dict[str, Any],
+    ) -> dict[str, Any] | None:
         """
         根据详细的风险检查结果，智能调整策略参数。
         """
@@ -188,7 +199,7 @@ class DoubleLayerArbitrator:
         logger.info(f"参数调整完成. 调整后参数: {adjusted_params}")
         return adjusted_params
 
-    def _cap_target_positions(self, signals: Dict, max_cap: float, tol: float = 1e-6) -> Dict:
+    def _cap_target_positions(self, signals: dict, max_cap: float, tol: float = 1e-6) -> dict:
         """
         将信号的目标仓位限制在 max_cap 以内。
         """
@@ -212,8 +223,8 @@ class DoubleLayerArbitrator:
         return {"changed": changed, "count": count}
 
     def generate_trading_signals(
-        self, market_data: pd.DataFrame, portfolio: Dict[str, Any], trace_id: str
-    ) -> Dict[str, Dict[str, Any]]:
+        self, market_data: pd.DataFrame, portfolio: dict[str, Any], trace_id: str
+    ) -> dict[str, dict[str, Any]]:
         """
         生成交易信号，考虑当前持股和现金数量
         """
@@ -221,7 +232,9 @@ class DoubleLayerArbitrator:
 
         try:
             # 策略选择与风险验证
-            best_strategy, strategy_params, risk_validation = self.select_and_validate_strategy(market_data, portfolio)
+            best_strategy, strategy_params, risk_validation = self.select_and_validate_strategy(
+                market_data, portfolio
+            )
 
             audit_logger.log(
                 stage="strategy_selection",
@@ -234,7 +247,13 @@ class DoubleLayerArbitrator:
             )
             decision_logger.info(
                 f"Strategy selected: {best_strategy}",
-                extra={"extra_data": {"trace_id": trace_id, "strategy": best_strategy, "params": strategy_params}},
+                extra={
+                    "extra_data": {
+                        "trace_id": trace_id,
+                        "strategy": best_strategy,
+                        "params": strategy_params,
+                    }
+                },
             )
 
             if not risk_validation.get("is_valid"):
@@ -253,7 +272,8 @@ class DoubleLayerArbitrator:
 
             # 入口 Guard 校验
             entry_guard_invalid = any(
-                not np.isfinite(float(sig.get("target_position", 0.0))) or float(sig.get("target_position", 0.0)) < 0.0
+                not np.isfinite(float(sig.get("target_position", 0.0)))
+                or float(sig.get("target_position", 0.0)) < 0.0
                 for sig in signals.values()
             )
             audit_logger.log(
@@ -272,7 +292,9 @@ class DoubleLayerArbitrator:
                 for signal in signals.values():
                     if "target_position" in signal:
                         signal["target_position"] *= adjustment
-                audit_logger.log(stage="risk_adjusted_signals", trace_id=trace_id, data={"signals": signals})
+                audit_logger.log(
+                    stage="risk_adjusted_signals", trace_id=trace_id, data={"signals": signals}
+                )
 
             # 再平衡
             rebalance_needed, adjusted_signals = self.rebalance_policy.apply(signals, portfolio)
@@ -294,19 +316,29 @@ class DoubleLayerArbitrator:
             logger.error(f"生成交易信号时发生意外错误: {e}", exc_info=True)
             return {}
 
-    def _apply_gating_and_governance(self, signals: Dict, trace_id: str, entry_guard_invalid: bool) -> Dict:
+    def _apply_gating_and_governance(
+        self, signals: dict, trace_id: str, entry_guard_invalid: bool
+    ) -> dict:
         """应用门控和治理规则"""
         try:
             # 准备 Gate 检查所需信息
-            gross_exposure = sum(max(0.0, float(sig.get("target_position", 0.0))) for sig in signals.values())
+            gross_exposure = sum(
+                max(0.0, float(sig.get("target_position", 0.0))) for sig in signals.values()
+            )
             summary_before = {
                 "gross_exposure": round(gross_exposure, 6),
                 "symbols": len(signals),
                 "max_target": round(
-                    max((float(sig.get("target_position", 0.0)) for sig in signals.values()), default=0.0), 6
+                    max(
+                        (float(sig.get("target_position", 0.0)) for sig in signals.values()),
+                        default=0.0,
+                    ),
+                    6,
                 ),
             }
-            audit_logger.log(stage="gate_before", trace_id=trace_id, data={"summary": summary_before})
+            audit_logger.log(
+                stage="gate_before", trace_id=trace_id, data={"summary": summary_before}
+            )
 
             # Gate 决策
             decision = "PASS"
@@ -314,7 +346,8 @@ class DoubleLayerArbitrator:
 
             # BLOCK 条件：入口校验失败、无信号、或信号中仍有非法值
             is_invalid_signal = any(
-                not np.isfinite(float(sig.get("target_position", 0.0))) or float(sig.get("target_position", 0.0)) < 0.0
+                not np.isfinite(float(sig.get("target_position", 0.0)))
+                or float(sig.get("target_position", 0.0)) < 0.0
                 for sig in signals.values()
             )
             if entry_guard_invalid or not signals or is_invalid_signal:
@@ -327,10 +360,15 @@ class DoubleLayerArbitrator:
                 decision = "WARN"
                 decision_reason = "warn-gross-exposure"
                 # 降级操作：按比例缩减所有仓位
-                scale_factor = self.gating_rules["rules"]["TOTAL_GROSS_EXPOSURE_LIMIT"]["value"] / gross_exposure
+                scale_factor = (
+                    self.gating_rules["rules"]["TOTAL_GROSS_EXPOSURE_LIMIT"]["value"]
+                    / gross_exposure
+                )
                 for sig in signals.values():
                     sig["target_position"] *= scale_factor
-                audit_logger.log(stage="gate_warn_degradation", trace_id=trace_id, data={"signals": signals})
+                audit_logger.log(
+                    stage="gate_warn_degradation", trace_id=trace_id, data={"signals": signals}
+                )
 
             # 记录决策
             gate_decision_data = {
@@ -341,21 +379,37 @@ class DoubleLayerArbitrator:
             audit_logger.log(stage="gate_decision", trace_id=trace_id, data=gate_decision_data)
             decision_logger.info(
                 f"Gating decision: {decision}",
-                extra={"extra_data": {"trace_id": trace_id, "stage": "gate_decision", "decision": decision}},
+                extra={
+                    "extra_data": {
+                        "trace_id": trace_id,
+                        "stage": "gate_decision",
+                        "decision": decision,
+                    }
+                },
             )
 
             # 记录 after 摘要
             if decision != "BLOCK":
                 summary_after = {
                     "gross_exposure": round(
-                        sum(max(0.0, float(sig.get("target_position", 0.0))) for sig in signals.values()), 6
+                        sum(
+                            max(0.0, float(sig.get("target_position", 0.0)))
+                            for sig in signals.values()
+                        ),
+                        6,
                     ),
                     "symbols": len(signals),
                     "max_target": round(
-                        max((float(sig.get("target_position", 0.0)) for sig in signals.values()), default=0.0), 6
+                        max(
+                            (float(sig.get("target_position", 0.0)) for sig in signals.values()),
+                            default=0.0,
+                        ),
+                        6,
                     ),
                 }
-                audit_logger.log(stage="gate_after", trace_id=trace_id, data={"summary": summary_after})
+                audit_logger.log(
+                    stage="gate_after", trace_id=trace_id, data={"summary": summary_after}
+                )
 
             return signals
 
@@ -363,7 +417,9 @@ class DoubleLayerArbitrator:
             logger.exception("Gate 或审计流程出现异常，已忽略但建议检查实现与输入数据。")
             return signals  # 异常时返回原始信号
 
-    def generate_trading_plan(self, signals: Dict[str, Any], portfolio: Dict[str, Any], trace_id: str) -> Dict:
+    def generate_trading_plan(
+        self, signals: dict[str, Any], portfolio: dict[str, Any], trace_id: str
+    ) -> dict:
         """
         基于最终信号生成交易计划
         """
@@ -375,13 +431,17 @@ class DoubleLayerArbitrator:
 
         # 出口 Guard 校验
         exit_guard_invalid = any(
-            not np.isfinite(float(sig.get("target_position", 0.0))) or float(sig.get("target_position", 0.0)) < 0.0
+            not np.isfinite(float(sig.get("target_position", 0.0)))
+            or float(sig.get("target_position", 0.0)) < 0.0
             for sig in signals.values()
         )
         audit_logger.log(
             stage="exit_guard",
             trace_id=trace_id,
-            data={"is_valid": not exit_guard_invalid, "reason": "非法target_position" if exit_guard_invalid else None},
+            data={
+                "is_valid": not exit_guard_invalid,
+                "reason": "非法target_position" if exit_guard_invalid else None,
+            },
         )
         if exit_guard_invalid:
             logger.error("出口Guard检测到非法信号，交易计划生成中止。")

@@ -1,13 +1,11 @@
 import logging
 import time
-
 from threading import Thread
-from typing import Optional
 
 import schedule
 
 from config import get_config
-from core.base.base_manager import BaseManager
+from core.base.unified_base_manager import UnifiedBaseManager
 from core.governance.canary_policy import SharpeRatioPolicy
 from strategies.capital.canary_manager import CanaryManager
 from strategies.strategy_manager import StrategyManager
@@ -16,7 +14,7 @@ from trad_data.performance_retriever import PerformanceRetriever
 logger = logging.getLogger(__name__)
 
 
-class CanaryAnalysisService(BaseManager):
+class CanaryAnalysisService(UnifiedBaseManager):
     """
     一个独立的服务，用于定期分析和评估灰度策略的表现，并根据结果自动更新配置。
     继承BaseManager以统一配置管理和初始化模式。
@@ -41,7 +39,7 @@ class CanaryAnalysisService(BaseManager):
         self.is_running = False
         self.thread = None
 
-    def _initialize_canary_manager(self) -> Optional[CanaryManager]:
+    def _initialize_canary_manager(self) -> CanaryManager | None:
         """根据配置初始化CanaryManager。"""
         policy_config = self.canary_config.get("policy")
         if not policy_config:
@@ -74,7 +72,9 @@ class CanaryAnalysisService(BaseManager):
         canary_pairs = self.strategy_manager.get_canary_pairs()
 
         for env, champion_id, challenger_id in canary_pairs:
-            self.logger.info(f"正在评估环境 '{env}' 的策略对: Champion={champion_id}, Challenger={challenger_id}")
+            self.logger.info(
+                f"正在评估环境 '{env}' 的策略对: Champion={champion_id}, Challenger={challenger_id}"
+            )
             champion_performance = self.performance_retriever.get_performance(champion_id, env)
             challenger_performance = self.performance_retriever.get_performance(challenger_id, env)
 
@@ -82,7 +82,9 @@ class CanaryAnalysisService(BaseManager):
                 self.logger.warning("无法获取冠军或挑战者策略的完整性能数据，跳过本次评估。")
                 continue
 
-            decision = self.canary_manager.evaluate(champion_performance, challenger_performance, env)
+            decision = self.canary_manager.evaluate(
+                champion_performance, challenger_performance, env
+            )
             action = decision.get("action")
 
             if action == "PROMOTE":

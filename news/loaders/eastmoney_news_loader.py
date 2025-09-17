@@ -4,7 +4,7 @@
 """
 
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import akshare as ak
 
@@ -29,10 +29,10 @@ class EastMoneyNewsLoader:
     def fetch_news_data(
         self,
         symbol: str,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
         limit: int = 50,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """
         从东方财富获取新闻数据
 
@@ -59,7 +59,7 @@ class EastMoneyNewsLoader:
 
             if symbol == "all":
                 # 获取市场整体新闻 - 使用平安银行作为代表性股票
-                news_df = ak.stock_news_em(stock="000001")
+                news_df = ak.stock_news_em(symbol="000001")
                 if news_df is not None and not news_df.empty:
                     news_df = news_df.sort_values(by="发布时间", ascending=False).head(limit)
                     for _, row in news_df.iterrows():
@@ -78,7 +78,7 @@ class EastMoneyNewsLoader:
                         news_list.append(news_item)
             else:
                 # 获取特定股票的新闻
-                news_df = ak.stock_news_em(stock=symbol)
+                news_df = ak.stock_news_em(symbol=symbol)
                 if news_df is not None and not news_df.empty:
                     news_df = news_df.sort_values(by="发布时间", ascending=False).head(limit)
                     for _, row in news_df.iterrows():
@@ -103,7 +103,7 @@ class EastMoneyNewsLoader:
             logger.error(f"从{self.source_name}获取新闻失败: {e}")
             return []
 
-    def fetch_market_news(self, limit: int = 50) -> List[Dict[str, Any]]:
+    def fetch_market_news(self, limit: int = 50) -> list[dict[str, Any]]:
         """
         获取市场整体新闻的快捷方法
 
@@ -115,7 +115,7 @@ class EastMoneyNewsLoader:
         """
         return self.fetch_news_data(symbol="all", limit=limit)
 
-    def fetch_stock_news(self, symbol: str, limit: int = 20) -> List[Dict[str, Any]]:
+    def fetch_stock_news(self, symbol: str, limit: int = 20) -> list[dict[str, Any]]:
         """
         获取特定股票新闻的快捷方法
 
@@ -127,3 +127,21 @@ class EastMoneyNewsLoader:
             个股新闻列表
         """
         return self.fetch_news_data(symbol=symbol, limit=limit)
+
+    def fetch_latest_news(
+        self, start_date: str | None = None, end_date: str | None = None, **kwargs
+    ) -> list[dict[str, Any]]:
+        """
+        获取最新的新闻数据（实现BaseNewsLoader的抽象方法）
+
+        :param start_date: 开始日期，格式 YYYY-MM-DD HH:MM:SS
+        :param end_date: 结束日期，格式 YYYY-MM-DD HH:MM:SS
+        :param kwargs: 其他参数，如limit、symbol等
+        :return: 新闻列表
+        """
+        limit = kwargs.get("limit", 50)
+        symbol = kwargs.get("symbol", "all")
+
+        return self.fetch_news_data(
+            symbol=symbol, start_date=start_date, end_date=end_date, limit=limit
+        )

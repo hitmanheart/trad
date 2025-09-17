@@ -16,9 +16,13 @@ def test_render_navigation():
     mock_sidebar = MagicMock()
     mock_button = MagicMock(return_value=False)
 
-    with patch("streamlit.sidebar", return_value=mock_sidebar), patch("streamlit.markdown"), patch(
-        "streamlit.button", mock_button
-    ), patch("streamlit.caption"), patch.object(pf, "get_current_page", return_value="dashboard"):
+    with (
+        patch("streamlit.sidebar", return_value=mock_sidebar),
+        patch("streamlit.markdown"),
+        patch("streamlit.button", mock_button),
+        patch("streamlit.caption"),
+        patch.object(pf, "get_current_page", return_value="dashboard"),
+    ):
         pf.render_navigation()
 
         # 验证导航按钮创建
@@ -106,11 +110,13 @@ def test_main_entry_point():
     """测试主入口函数"""
     from dashboard import main
 
-    with patch("streamlit.set_page_config"), patch(
-        "ui.page_factory.page_factory.render_navigation"
-    ) as mock_render_nav, patch("streamlit.title"), patch("streamlit.caption"), patch(
-        "ui.page_factory.page_factory.render_current_page"
-    ) as mock_render_page:
+    with (
+        patch("streamlit.set_page_config"),
+        patch("ui.page_factory.page_factory.render_navigation") as mock_render_nav,
+        patch("streamlit.title"),
+        patch("streamlit.caption"),
+        patch("ui.page_factory.page_factory.render_current_page") as mock_render_page,
+    ):
         main()
 
         # 验证导航和页面渲染被调用

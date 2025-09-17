@@ -61,7 +61,9 @@ class GeneticTrader(RLAgent):
                 [secrets.SystemRandom().gauss(0, 1) for _ in range(np.prod(layer_weights.shape))]
             ).reshape(layer_weights.shape)
 
-            mutated_layer = layer_weights + (random_perturbation * mutation_strength * mutation_mask)
+            mutated_layer = layer_weights + (
+                random_perturbation * mutation_strength * mutation_mask
+            )
             mutated_gene.append(mutated_layer)
 
         self.set_gene(mutated_gene)

@@ -126,7 +126,9 @@ class EvolutionManager:
         # 变异操作
         for trader in new_traders:
             if np.random.random() < self.config["mutation_rate"]:
-                trader.mutate(self.config["mutation_rate"], self.config.get("mutation_strength", 0.1))
+                trader.mutate(
+                    self.config["mutation_rate"], self.config.get("mutation_strength", 0.1)
+                )
 
         return new_traders
 
@@ -233,13 +235,18 @@ if __name__ == "__main__":
 
     # 2. 初始化进化管理器
     evo_manager = EvolutionManager(
-        population_size=evo_config["population_size"], state_size=state_size, action_size=action_size, config=evo_config
+        population_size=evo_config["population_size"],
+        state_size=state_size,
+        action_size=action_size,
+        config=evo_config,
     )
 
     # 3. 执行进化循环
     num_generations = 3
     for gen in range(num_generations):
-        evo_manager.logger.info(f"--- Starting Evolution Generation {gen + 1}/{num_generations} ---")
+        evo_manager.logger.info(
+            f"--- Starting Evolution Generation {gen + 1}/{num_generations} ---"
+        )
 
         # 执行进化（评估、选择、交叉、变异、训练）
         evo_manager.evolve(market_data)
@@ -247,7 +254,9 @@ if __name__ == "__main__":
         # 打印当前最佳表现者
         if evo_manager.best_performers:
             best_trader, best_performance = evo_manager.best_performers[0]
-            evo_manager.logger.info(f"Generation {gen + 1} Best Performer Fitness: {best_performance['fitness']:.4f}")
+            evo_manager.logger.info(
+                f"Generation {gen + 1} Best Performer Fitness: {best_performance['fitness']:.4f}"
+            )
 
     evo_manager.logger.info("--- Evolution process finished ---")
 

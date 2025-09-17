@@ -2,9 +2,8 @@
 import json
 import logging
 import os
-
 from datetime import datetime
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from config import get_risk_config
 from core.exceptions import RiskError as RiskException, handle_exception
@@ -17,7 +16,7 @@ class RiskManager:
     支持动态风险参数调整、多级风险评估等功能
     """
 
-    def __init__(self, config: Optional[Dict] = None):
+    def __init__(self, config: dict | None = None):
         """
         初始化风险管理器。
         :param config: (可选) 配置字典，用于覆盖默认配置。
@@ -33,7 +32,11 @@ class RiskManager:
         os.makedirs("logs", exist_ok=True)
 
         # 配置审计日志处理器
-        audit_handler = logging.FileHandler("logs/governance_audit.log")
+        from logging.handlers import RotatingFileHandler
+
+        audit_handler = RotatingFileHandler(
+            "logs/governance_audit.log", maxBytes=10 * 1024 * 1024, backupCount=5, encoding="utf-8"
+        )
         audit_handler.setFormatter(logging.Formatter("%(asctime)s - %(message)s"))
         self.audit_logger = logging.getLogger("governance_audit")
         self.audit_logger.addHandler(audit_handler)
@@ -59,7 +62,7 @@ class RiskManager:
 
         self.logger.info("风险管理器初始化完成")
 
-    def update_risk_parameters(self, params: Dict):
+    def update_risk_parameters(self, params: dict):
         """
         更新风险参数
         :param params: 风险参数字典
@@ -75,7 +78,9 @@ class RiskManager:
             for key, value in params.items():
                 target_key = alias_map.get(key, key)
                 if target_key in self.config:
-                    if isinstance(self.config[target_key], (int, float)) and not isinstance(value, (int, float)):
+                    if isinstance(self.config[target_key], (int, float)) and not isinstance(
+                        value, (int, float)
+                    ):
                         raise RiskException(f"参数 {target_key} 必须是数字", 4001)
                     self.config[target_key] = value
                     self.logger.info(f"更新风险参数: {target_key} = {value}")
@@ -90,7 +95,7 @@ class RiskManager:
         except Exception as e:
             handle_exception(RiskException(f"更新风险参数失败: {e!s}", 4001), self.logger)
 
-    def update_trader_performance(self, trader_id: str, performance: Dict):
+    def update_trader_performance(self, trader_id: str, performance: dict):
         """
         更新交易员表现
         :param trader_id: 交易员ID
@@ -147,14 +152,18 @@ class RiskManager:
         try:
             if volatility > 0.15:
                 self.logger.warning(f"资产 {asset_id} 波动率过高 ({volatility}), 降低风险敞口")
-                self.asset_specific_risk[asset_id] = min(0.2, self.asset_specific_risk.get(asset_id, 0.1) * 1.2)
+                self.asset_specific_risk[asset_id] = min(
+                    0.2, self.asset_specific_risk.get(asset_id, 0.1) * 1.2
+                )
             elif volatility < 0.05:
                 self.logger.info(f"资产 {asset_id} 波动率过低 ({volatility}), 增加风险敞口")
-                self.asset_specific_risk[asset_id] = max(0.05, self.asset_specific_risk.get(asset_id, 0.1) * 0.9)
+                self.asset_specific_risk[asset_id] = max(
+                    0.05, self.asset_specific_risk.get(asset_id, 0.1) * 0.9
+                )
         except Exception as e:
             handle_exception(RiskException(f"根据波动率调整风险参数失败: {e!s}", 4005), self.logger)
 
-    def optimize_risk_params(self, market_state: Dict) -> Dict:
+    def optimize_risk_params(self, market_state: dict) -> dict:
         """
         优化风险参数
         :param market_state: 市场状态
@@ -180,7 +189,7 @@ class RiskManager:
             handle_exception(RiskException(f"优化风险参数失败: {e!s}", 4006), self.logger)
             return {}
 
-    def get_trader_risk_params(self, trader_id: str) -> Dict:
+    def get_trader_risk_params(self, trader_id: str) -> dict:
         """
         获取交易员风险参数
         :param trader_id: 交易员ID
@@ -195,7 +204,7 @@ class RiskManager:
             params["max_position_size"] = self.risk_budget[trader_id]
         return params
 
-    def set_asset_specific_risk(self, asset_id: str, risk_params: Dict):
+    def set_asset_specific_risk(self, asset_id: str, risk_params: dict):
         """
         设置资产特定风险参数
         :param asset_id: 资产ID
@@ -211,7 +220,7 @@ class RiskManager:
         except Exception as e:
             handle_exception(RiskException(f"设置资产特定风险参数失败: {e!s}", 4008), self.logger)
 
-    def perform_post_trade_risk_check(self, trade: Dict, portfolio: Dict) -> Tuple[bool, str]:
+    def perform_post_trade_risk_check(self, trade: dict, portfolio: dict) -> tuple[bool, str]:
         """
         执行交易后的二次硬线检查
         :param trade: 交易信息
@@ -225,7 +234,9 @@ class RiskManager:
             # 1. 检查交易是否符合风险参数
             is_compliant, msg = self._check_risk_limits(asset_id, position_size)
             if not is_compliant:
-                self._log_governance_audit("risk_check", "fail", msg, {"trade": trade, "portfolio": portfolio})
+                self._log_governance_audit(
+                    "risk_check", "fail", msg, {"trade": trade, "portfolio": portfolio}
+                )
                 return False, msg
 
             # 2. 检查每日亏损限制
@@ -233,7 +244,9 @@ class RiskManager:
             max_daily_loss = self.config.get("max_daily_loss", 0.05)
             if daily_loss > max_daily_loss:
                 msg = f"每日亏损 ({daily_loss:.2%}) 超过限制 ({max_daily_loss:.2%})"
-                self._log_governance_audit("risk_check", "fail", msg, {"trade": trade, "portfolio": portfolio})
+                self._log_governance_audit(
+                    "risk_check", "fail", msg, {"trade": trade, "portfolio": portfolio}
+                )
                 return False, msg
 
             # 3. 检查流动性
@@ -241,20 +254,29 @@ class RiskManager:
             min_liquidity = self.config.get("min_liquidity", 0.1)
             if liquidity < min_liquidity:
                 msg = f"流动性 ({liquidity:.2f}) 低于阈值 ({min_liquidity:.2f})"
-                self._log_governance_audit("risk_check", "fail", msg, {"trade": trade, "portfolio": portfolio})
+                self._log_governance_audit(
+                    "risk_check", "fail", msg, {"trade": trade, "portfolio": portfolio}
+                )
                 return False, msg
 
             msg = "所有交易后风险检查通过"
-            self._log_governance_audit("risk_check", "pass", msg, {"trade": trade, "portfolio": portfolio})
+            self._log_governance_audit(
+                "risk_check", "pass", msg, {"trade": trade, "portfolio": portfolio}
+            )
             return True, msg
         except Exception as e:
             error_msg = f"执行交易后风险检查时发生错误: {e!s}"
             self._log_governance_audit(
-                "risk_check", "error", error_msg, {"trade": trade, "portfolio": portfolio, "exception": str(e)}
+                "risk_check",
+                "error",
+                error_msg,
+                {"trade": trade, "portfolio": portfolio, "exception": str(e)},
             )
             return False, error_msg
 
-    def _log_governance_audit(self, audit_type: str, status: str, message: str, details: Optional[Dict] = None):
+    def _log_governance_audit(
+        self, audit_type: str, status: str, message: str, details: dict | None = None
+    ):
         """
         记录治理审计日志
         """
@@ -271,7 +293,7 @@ class RiskManager:
         except Exception as e:
             self.logger.error(f"写入审计日志失败: {e!s}")
 
-    def _update_portfolio_risk_score(self, portfolio: Dict) -> float:
+    def _update_portfolio_risk_score(self, portfolio: dict) -> float:
         """
         更新组合风险评分
         """
@@ -293,11 +315,15 @@ class RiskManager:
             handle_exception(RiskException(f"更新组合风险评分失败: {e!s}", 4009), self.logger)
             return 0.5
 
-    def _check_portfolio_risk_limits(self, portfolio: Dict) -> Dict[str, Any]:
+    def _check_portfolio_risk_limits(self, portfolio: dict) -> dict[str, Any]:
         """
         检查组合风险限制
         """
-        result = {"is_compliant": True, "message": "组合风险限制检查通过", "details": {"breaches": []}}
+        result = {
+            "is_compliant": True,
+            "message": "组合风险限制检查通过",
+            "details": {"breaches": []},
+        }
         try:
             risk_score = self._update_portfolio_risk_score(portfolio)
             risk_limit = self.config.get("portfolio_risk_limit", 0.15)
@@ -333,7 +359,7 @@ class RiskManager:
             handle_exception(RiskException(error_msg, 4010), self.logger)
             return {"is_compliant": False, "message": error_msg, "details": {"error": str(e)}}
 
-    def _check_risk_limits(self, asset_id: str, position_size: float) -> Tuple[bool, str]:
+    def _check_risk_limits(self, asset_id: str, position_size: float) -> tuple[bool, str]:
         """
         检查单资产风险限制
         """
@@ -343,22 +369,29 @@ class RiskManager:
                 return False, f"仓位 ({position_size:.4f}) 超过最大限制 ({max_position_size})"
 
             if asset_id in self.asset_specific_risk:
-                asset_limit = self.asset_specific_risk[asset_id].get("max_position_size", max_position_size)
+                asset_limit = self.asset_specific_risk[asset_id].get(
+                    "max_position_size", max_position_size
+                )
                 if position_size > asset_limit:
-                    return False, f"资产 {asset_id} 仓位 ({position_size:.4f}) 超过特定限制 ({asset_limit})"
+                    return (
+                        False,
+                        f"资产 {asset_id} 仓位 ({position_size:.4f}) 超过特定限制 ({asset_limit})",
+                    )
 
             return True, "风险检查通过"
         except Exception as e:
             handle_exception(RiskException(f"检查风险限制失败: {e!s}", 4011), self.logger)
             return False, f"检查风险限制时发生错误: {e!s}"
 
-    def _check_position_limits(self, asset_id: str, position_size: float) -> Tuple[bool, str]:
+    def _check_position_limits(self, asset_id: str, position_size: float) -> tuple[bool, str]:
         """
         检查仓位限制
         """
         return self._check_risk_limits(asset_id, position_size)
 
-    def check_stop_loss_take_profit(self, asset_id: str, entry_price: float, current_price: float) -> Tuple[str, float]:
+    def check_stop_loss_take_profit(
+        self, asset_id: str, entry_price: float, current_price: float
+    ) -> tuple[str, float]:
         """
         检查止损止盈
         """
@@ -369,7 +402,9 @@ class RiskManager:
             price_change = (current_price - entry_price) / entry_price
 
             asset_params = self.asset_specific_risk.get(asset_id, {})
-            stop_loss_threshold = asset_params.get("stop_loss_threshold", self.config.get("stop_loss_threshold", 0.05))
+            stop_loss_threshold = asset_params.get(
+                "stop_loss_threshold", self.config.get("stop_loss_threshold", 0.05)
+            )
             take_profit_threshold = asset_params.get(
                 "take_profit_threshold", self.config.get("take_profit_threshold", 0.1)
             )
@@ -390,7 +425,7 @@ class RiskManager:
             handle_exception(RiskException(f"检查止损止盈失败: {e!s}", 4012), self.logger)
             return "hold", current_price
 
-    def get_hard_risk_limits(self, market_data: Dict) -> Dict:
+    def get_hard_risk_limits(self, market_data: dict) -> dict:
         """
         获取风控硬护栏限制
         """
@@ -422,7 +457,7 @@ class RiskManager:
                 "risk_score": 0.5,
             }
 
-    def _calculate_current_drawdown(self, market_data: Dict) -> float:
+    def _calculate_current_drawdown(self, market_data: dict) -> float:
         """
         计算当前回撤
         """
@@ -468,13 +503,13 @@ class RiskManager:
         except Exception as e:
             handle_exception(RiskException(f"设置预期收益失败: {e!s}", 4014), self.logger)
 
-    def validate_position_size(self, asset_id: str, position_size: float) -> Tuple[bool, str]:
+    def validate_position_size(self, asset_id: str, position_size: float) -> tuple[bool, str]:
         """
         验证仓位大小
         """
         return self._check_risk_limits(asset_id, position_size)
 
-    def update_with_evaluation_metrics(self, metrics: Dict[str, Any]):
+    def update_with_evaluation_metrics(self, metrics: dict[str, Any]):
         """
         使用评估指标更新风险管理器的内部状态
         """
@@ -490,3 +525,54 @@ class RiskManager:
             f"RiskManager 已通过评估指标更新: 夏普率={self.current_sharpe_ratio}, "
             f"最大回撤={self.current_max_drawdown}, CVaR={self.current_cvar}"
         )
+
+    def size_positions(
+        self, target_positions: dict[str, float], available_cash: float
+    ) -> dict[str, float]:
+        """
+        根据可用现金调整目标仓位大小
+        :param target_positions: 目标仓位字典 {asset_id: target_position}
+        :param available_cash: 可用现金
+        :return: 调整后的仓位字典 {asset_id: adjusted_position}
+        """
+        try:
+            if available_cash <= 0:
+                self.logger.warning("可用现金不足，无法调整仓位")
+                return {asset_id: 0.0 for asset_id in target_positions}
+
+            # 计算总目标仓位
+            total_target = sum(abs(pos) for pos in target_positions.values())
+
+            # 如果总目标仓位为0，直接返回
+            if total_target == 0:
+                return target_positions
+
+            # 根据可用现金按比例调整仓位
+            adjusted_positions = {}
+            for asset_id, target_pos in target_positions.items():
+                # 计算调整后的仓位
+                adjusted_pos = target_pos * (available_cash / total_target)
+
+                # 应用单个资产的风险限制
+                is_valid, _ = self.validate_position_size(asset_id, abs(adjusted_pos))
+                if not is_valid:
+                    # 如果超出限制，按最大允许仓位调整
+                    max_position_size = self.config.get("max_position_size", 0.2)
+                    if asset_id in self.asset_specific_risk:
+                        max_position_size = self.asset_specific_risk[asset_id].get(
+                            "max_position_size", max_position_size
+                        )
+
+                    # 保持原方向，但限制大小
+                    if adjusted_pos > 0:
+                        adjusted_pos = min(adjusted_pos, max_position_size)
+                    else:
+                        adjusted_pos = max(adjusted_pos, -max_position_size)
+
+                adjusted_positions[asset_id] = adjusted_pos
+
+            self.logger.info(f"已根据可用现金 {available_cash} 调整仓位")
+            return adjusted_positions
+        except Exception as e:
+            handle_exception(RiskException(f"调整仓位大小失败: {e!s}", 4015), self.logger)
+            return target_positions

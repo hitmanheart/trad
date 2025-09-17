@@ -1,0 +1,201 @@
+"""股票池管理器工厂类
+
+提供统一的StockPoolManager实例创建和管理机制，
+确保DataLoader正确注入，避免重复创建和配置问题。
+支持从统一配置中读取数据源设置，避免硬编码。"""
+
+import logging
+from threading import Lock
+from typing import Any, Optional
+
+from config.unified_config_v2 import get_data_source_config
+from core.data_manager_factory import get_loader
+from trad_data.loader.data_loader import DataLoader
+from trad_data.stock_pool_manager import StockPoolManager
+
+
+class StockPoolManagerFactory:
+    """股票池管理器工厂类
+
+    采用单例模式管理StockPoolManager实例，
+    确保DataLoader正确注入和配置统一。
+    """
+
+    _instance: Optional["StockPoolManagerFactory"] = None
+    _lock = Lock()
+    _stock_pool_manager: StockPoolManager | None = None
+    _data_loader: DataLoader | None = None
+
+    def __new__(cls) -> "StockPoolManagerFactory":
+        """单例模式实现"""
+        if cls._instance is None:
+            with cls._lock:
+                if cls._instance is None:
+                    cls._instance = super().__new__(cls)
+        return cls._instance
+
+    def __init__(self):
+        """初始化工厂"""
+        if not hasattr(self, "_initialized"):
+            self.logger = logging.getLogger(self.__class__.__name__)
+            self._initialized = True
+            self.logger.info("StockPoolManagerFactory 初始化完成")
+
+    def get_stock_pool_manager(
+        self, config_manager: Any | None = None, force_recreate: bool = False
+    ) -> StockPoolManager:
+        """获取StockPoolManager实例
+
+        Args:
+            config_manager: 配置管理器实例
+            force_recreate: 是否强制重新创建实例
+
+        Returns:
+            配置好DataLoader的StockPoolManager实例
+        """
+        with self._lock:
+            if self._stock_pool_manager is None or force_recreate:
+                self._create_stock_pool_manager(config_manager)
+
+            return self._stock_pool_manager
+
+    def _create_stock_pool_manager(self, config_manager: Any | None = None) -> None:
+        """创建StockPoolManager实例
+
+        Args:
+            config_manager: 配置管理器实例
+        """
+        try:
+            # 创建StockPoolManager实例
+            if config_manager:
+                self._stock_pool_manager = StockPoolManager(config_manager)
+            else:
+                self._stock_pool_manager = StockPoolManager()
+
+            # 获取或创建DataLoader实例
+            if self._data_loader is None:
+                self._data_loader = self._create_data_loader()
+
+            # 注入DataLoader到StockPoolManager
+            self._stock_pool_manager.set_data_loader(self._data_loader)
+
+            self.logger.info("StockPoolManager实例创建完成，DataLoader已注入")
+
+        except Exception as e:
+            self.logger.error(f"创建StockPoolManager实例失败: {e}")
+            raise
+
+    def _create_data_loader(self) -> DataLoader:
+        """创建DataLoader实例，从配置中获取数据源设置
+
+        Returns:
+            DataLoader实例
+        """
+        try:
+            # 从统一配置中获取数据源设置
+            data_source_config = get_data_source_config()
+            source_priority = data_source_config.source_priority
+
+            # 获取股票基础信息的数据源优先级
+            stock_basic_sources = source_priority.get(
+                "stock_basic", ["tushare", "akshare", "baostock"]
+            )
+
+            # 使用优先级最高的数据源
+            preferred_source = stock_basic_sources[0] if stock_basic_sources else "tushare"
+
+            self.logger.info(f"使用数据源: {preferred_source}，优先级: {stock_basic_sources}")
+
+            # 创建DataLoader实例
+            return get_loader(singleton=True, source=preferred_source)
+
+        except Exception as e:
+            self.logger.warning(f"从配置获取数据源失败，使用默认tushare: {e}")
+            # 降级到默认的tushare数据源
+            return get_loader(singleton=True, source="tushare")
+
+    def get_data_loader(self) -> DataLoader | None:
+        """获取DataLoader实例
+
+        Returns:
+            DataLoader实例
+        """
+        if self._data_loader is None:
+            try:
+                self._data_loader = self._create_data_loader()
+                self.logger.info("DataLoader实例创建完成")
+            except Exception as e:
+                self.logger.error(f"创建DataLoader实例失败: {e}")
+                return None
+
+        return self._data_loader
+
+    def reset(self) -> None:
+        """重置工厂状态（主要用于测试）
+
+        清除所有缓存的实例，下次调用时会重新创建。
+        """
+        with self._lock:
+            self._stock_pool_manager = None
+            self._data_loader = None
+            self.logger.info("StockPoolManagerFactory 状态已重置")
+
+    def get_status(self) -> dict[str, Any]:
+        """获取工厂状态信息
+
+        Returns:
+            包含工厂状态的字典
+        """
+        return {
+            "stock_pool_manager_created": self._stock_pool_manager is not None,
+            "data_loader_created": self._data_loader is not None,
+            "factory_initialized": hasattr(self, "_initialized"),
+        }
+
+    @classmethod
+    def get_instance(cls) -> "StockPoolManagerFactory":
+        """获取工厂单例实例（类方法）
+
+        Returns:
+            StockPoolManagerFactory实例
+        """
+        return get_stock_pool_manager_factory()
+
+
+# 全局工厂实例
+_factory_instance: StockPoolManagerFactory | None = None
+_factory_lock = Lock()
+
+
+def get_stock_pool_manager_factory() -> StockPoolManagerFactory:
+    """获取全局StockPoolManagerFactory实例
+
+    Returns:
+        StockPoolManagerFactory实例
+    """
+    global _factory_instance
+    if _factory_instance is None:
+        with _factory_lock:
+            if _factory_instance is None:
+                _factory_instance = StockPoolManagerFactory()
+    return _factory_instance
+
+
+def get_configured_stock_pool_manager(config_manager: Any | None = None) -> StockPoolManager:
+    """获取配置好的StockPoolManager实例（便捷函数）
+
+    Args:
+        config_manager: 配置管理器实例
+
+    Returns:
+        配置好DataLoader的StockPoolManager实例
+    """
+    factory = get_stock_pool_manager_factory()
+    return factory.get_stock_pool_manager(config_manager)
+
+
+def reset_factory() -> None:
+    """重置工厂状态（主要用于测试）"""
+    global _factory_instance
+    if _factory_instance:
+        _factory_instance.reset()

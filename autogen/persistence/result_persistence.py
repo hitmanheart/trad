@@ -3,7 +3,6 @@ import datetime
 
 import numpy as np
 import pandas as pd
-
 from deap import tools
 
 from .mongo_adapter import MongoPersistenceAdapter
@@ -45,7 +44,7 @@ class ResultPersistence:
                 fitness_values = data.fitness.values
                 # 将评估分数的元组转换为带键的字典
                 eval_metrics = ["sharpe", "sortino", "max_drawdown", "win_rate", "profit_factor"]
-                eval_results_dict = dict(zip(eval_metrics, fitness_values))
+                eval_results_dict = dict(zip(eval_metrics, fitness_values, strict=False))
                 # 创建配对并递归地准备它以便存储
                 # 下面的元组处理器会将其转换为列表
                 strategy_eval_pair = (strategy_obj, eval_results_dict)
@@ -61,7 +60,10 @@ class ResultPersistence:
         if hasattr(data, "to_dict"):
             return self._prepare_data(data.to_dict())
         if isinstance(data, dict):
-            return {(k.name if hasattr(k, "name") else k): self._prepare_data(v) for k, v in data.items()}
+            return {
+                (k.name if hasattr(k, "name") else k): self._prepare_data(v)
+                for k, v in data.items()
+            }
         if isinstance(data, (list, tuple)):
             return [self._prepare_data(item) for item in data]
         if isinstance(data, (np.integer, np.int64)):
@@ -79,5 +81,7 @@ class ResultPersistence:
         if isinstance(data, (str, int, float, bool, type(None))):
             return data
         # Fallback for any other type
-        print(f"[DEBUG] _prepare_data: Fallback to str() for type {type(data)} with value: {str(data)[:200]}")
+        print(
+            f"[DEBUG] _prepare_data: Fallback to str() for type {type(data)} with value: {str(data)[:200]}"
+        )
         return str(data)

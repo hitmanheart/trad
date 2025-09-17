@@ -13,7 +13,7 @@
 """
 
 from datetime import datetime, timedelta
-from typing import Any, Dict
+from typing import Any
 
 import pandas as pd
 import streamlit as st
@@ -40,7 +40,9 @@ class BacktestTrainingPage(BasePage):
         st.markdown("---")
 
         # 创建标签页
-        tab1, tab2, tab3, tab4 = st.tabs(["📊 任务概览", "🎯 任务创建", "📈 结果分析", "⚙️ 系统监控"])
+        tab1, tab2, tab3, tab4 = st.tabs(
+            ["📊 任务概览", "🎯 任务创建", "📈 结果分析", "⚙️ 系统监控"]
+        )
 
         with tab1:
             self._render_task_overview()
@@ -107,7 +109,9 @@ class BacktestTrainingPage(BasePage):
             st.subheader("🔄 创建回测任务")
             with st.form("backtest_form"):
                 strategy_name = st.selectbox(
-                    "选择策略", ["DoubleLayerArbitration", "ConservativeTrader", "TrendTrader"], key="backtest_strategy"
+                    "选择策略",
+                    ["DoubleLayerArbitration", "ConservativeTrader", "TrendTrader"],
+                    key="backtest_strategy",
                 )
 
                 symbol = st.text_input("股票代码", placeholder="000001", key="backtest_symbol")
@@ -121,7 +125,9 @@ class BacktestTrainingPage(BasePage):
         with col2:
             st.subheader("🧠 创建训练任务")
             with st.form("training_form"):
-                model_type = st.selectbox("模型类型", ["lstm", "transformer", "xgboost"], key="training_model")
+                model_type = st.selectbox(
+                    "模型类型", ["lstm", "transformer", "xgboost"], key="training_model"
+                )
 
                 symbol = st.text_input("训练标的", placeholder="all", key="training_symbol")
                 epochs = st.number_input("训练轮数", min_value=1, max_value=100, value=10)
@@ -197,15 +203,19 @@ class BacktestTrainingPage(BasePage):
         st.subheader("资源使用趋势")
 
         # 模拟历史数据
-        time_points = pd.date_range(start=datetime.now() - timedelta(hours=1), periods=12, freq="5min")
+        time_points = pd.date_range(
+            start=datetime.now() - timedelta(hours=1), periods=12, freq="5min"
+        )
         memory_data = [50 + i * 2 + (i % 3) * 5 for i in range(12)]
         cpu_data = [30 + i * 1.5 + (i % 4) * 3 for i in range(12)]
 
-        chart_data = pd.DataFrame({"时间": time_points, "内存使用率(%)": memory_data, "CPU使用率(%)": cpu_data})
+        chart_data = pd.DataFrame(
+            {"时间": time_points, "内存使用率(%)": memory_data, "CPU使用率(%)": cpu_data}
+        )
 
         st.line_chart(chart_data.set_index("时间"))
 
-    def _get_all_tasks(self) -> Dict[str, Any]:
+    def _get_all_tasks(self) -> dict[str, Any]:
         """获取所有任务"""
         try:
             return self.system_status.get_all_tasks()
@@ -225,7 +235,12 @@ class BacktestTrainingPage(BasePage):
             self.system_status.update_status(
                 task_id,
                 "pending",
-                {"strategy": strategy, "symbol": symbol, "start_date": str(start_date), "end_date": str(end_date)},
+                {
+                    "strategy": strategy,
+                    "symbol": symbol,
+                    "start_date": str(start_date),
+                    "end_date": str(end_date),
+                },
             )
 
         except Exception as e:
@@ -248,7 +263,7 @@ class BacktestTrainingPage(BasePage):
         except Exception as e:
             st.error(f"创建训练任务失败: {str(e)}")
 
-    def _format_result_summary(self, details: Dict[str, Any]) -> str:
+    def _format_result_summary(self, details: dict[str, Any]) -> str:
         """格式化结果摘要"""
         if not details:
             return "无数据"
@@ -263,7 +278,7 @@ class BacktestTrainingPage(BasePage):
 
         return "结果已生成"
 
-    def _render_detailed_results(self, details: Dict[str, Any]) -> None:
+    def _render_detailed_results(self, details: dict[str, Any]) -> None:
         """渲染详细结果"""
         st.json(details)
 

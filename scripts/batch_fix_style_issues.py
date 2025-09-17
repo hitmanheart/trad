@@ -2,12 +2,11 @@ import argparse
 import json
 import re
 import sys
-
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from datetime import datetime
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
 
 # 说明：
 # 本脚本用于三类任务：
@@ -40,7 +39,7 @@ def normalize_path(p: Path) -> str:
     return str(p.as_posix())
 
 
-def should_exclude(path: Path, excludes: List[str]) -> bool:
+def should_exclude(path: Path, excludes: list[str]) -> bool:
     try:
         # 使用相对于项目根目录的路径进行匹配
         relative_path = path.relative_to(PROJECT_ROOT)
@@ -55,14 +54,14 @@ def should_exclude(path: Path, excludes: List[str]) -> bool:
     return False
 
 
-def iter_python_files(base: Path, excludes: List[str]) -> Iterable[Path]:
+def iter_python_files(base: Path, excludes: list[str]) -> Iterable[Path]:
     for p in base.rglob("*.py"):
         if should_exclude(p, excludes):
             continue
         yield p
 
 
-def run_ruff_json(path: Path) -> List[dict]:
+def run_ruff_json(path: Path) -> list[dict]:
     """
     调用 ruff 生成 JSON 报告。
     返回：list[dict]，每个 dict 为一条违规记录。
@@ -117,7 +116,7 @@ def run_ruff_json(path: Path) -> List[dict]:
         return []
 
 
-def run_ruff_fix(path: Path, rules: List[str], write_changes: bool = False) -> Tuple[bool, str]:
+def run_ruff_fix(path: Path, rules: list[str], write_changes: bool = False) -> tuple[bool, str]:
     """
     对指定路径执行 Ruff 自动修复。
     参数：
@@ -150,13 +149,13 @@ def run_ruff_fix(path: Path, rules: List[str], write_changes: bool = False) -> T
         return False, str(e)
 
 
-def stats_syntax(files: Iterable[Path]) -> Dict[str, List[dict]]:
+def stats_syntax(files: Iterable[Path]) -> dict[str, list[dict]]:
     """
     对文件集合做语法检查统计。
     返回：{"errors": [ {file, line, type, raw} ... ], "ok": [file, ...]}
     """
-    errors: List[dict] = []
-    oks: List[str] = []
+    errors: list[dict] = []
+    oks: list[str] = []
 
     import py_compile
 
@@ -196,7 +195,9 @@ def stats_syntax(files: Iterable[Path]) -> Dict[str, List[dict]]:
             )
         except SyntaxError as e:
             msg_lower = (e.msg or "").lower()
-            err_type = "missing_indented_block" if "expected an indented block" in msg_lower else "syntax"
+            err_type = (
+                "missing_indented_block" if "expected an indented block" in msg_lower else "syntax"
+            )
             line_no = int(e.lineno) if getattr(e, "lineno", None) else None
             raw = f"SyntaxError: {e.msg} at {p}:{line_no if line_no is not None else '?'}"
             errors.append(
@@ -219,7 +220,7 @@ def stats_syntax(files: Iterable[Path]) -> Dict[str, List[dict]]:
     return {"errors": errors, "ok": oks}
 
 
-def stats_ruff(path: Path) -> Dict[str, int]:
+def stats_ruff(path: Path) -> dict[str, int]:
     """
     统计 Ruff 规则代码分布，如 F821、E999 等。
     返回：{rule_code: count}
@@ -274,7 +275,7 @@ def is_header_line(line: str) -> bool:
     )
 
 
-def insert_pass_for_missing_block(lines: List[str], lineno: int) -> Tuple[bool, List[str]]:
+def insert_pass_for_missing_block(lines: list[str], lineno: int) -> tuple[bool, list[str]]:
     """
     在指定 lineno（1-based，指语句头行）后一行插入合适缩进的 pass。
     返回：(是否修改, 新行数组)
@@ -309,7 +310,7 @@ def insert_pass_for_missing_block(lines: List[str], lineno: int) -> Tuple[bool, 
     return True, new_lines
 
 
-def compile_file(path: Path) -> Tuple[bool, str]:
+def compile_file(path: Path) -> tuple[bool, str]:
     """编译单个文件，返回 (是否成功, 消息)。"""
     import py_compile
 
@@ -320,7 +321,9 @@ def compile_file(path: Path) -> Tuple[bool, str]:
         return False, f"{path}: {type(e).__name__}: {e}"
 
 
-def batch_fix_missing_blocks(base: Path, excludes: List[str], write_changes: bool) -> Dict[str, List[str]]:
+def batch_fix_missing_blocks(
+    base: Path, excludes: list[str], write_changes: bool
+) -> dict[str, list[str]]:
     """
     针对"缺少缩进块"的语法错误做最小插桩修复。
     策略：先用 py_compile 找到错误，并定位到出错行；再对对应文件插入 pass；修复后再次编译校验。
@@ -328,7 +331,9 @@ def batch_fix_missing_blocks(base: Path, excludes: List[str], write_changes: boo
     """
     files = list(iter_python_files(base, excludes))
     syntax = stats_syntax(files)
-    problems = [e for e in syntax["errors"] if e.get("type") == "missing_indented_block" and e.get("line")]
+    problems = [
+        e for e in syntax["errors"] if e.get("type") == "missing_indented_block" and e.get("line")
+    ]
 
     result = {"fixed": [], "skipped": [], "failed": []}
     if not problems:
@@ -337,7 +342,7 @@ def batch_fix_missing_blocks(base: Path, excludes: List[str], write_changes: boo
     backup_root = PROJECT_ROOT / "backups" / "auto" / datetime.now().strftime("%Y%m%d_%H%M%S")
 
     # 将同一文件的多个问题行按从后到前处理，避免插入行导致行号偏移
-    problems_by_file: Dict[str, List[int]] = defaultdict(list)
+    problems_by_file: dict[str, list[int]] = defaultdict(list)
     for p in problems:
         problems_by_file[p["file"]].append(int(p["line"]))
 
@@ -382,7 +387,9 @@ def batch_fix_missing_blocks(base: Path, excludes: List[str], write_changes: boo
     return result
 
 
-def batch_fix_ruff(base: Path, excludes: List[str], rules: List[str], write_changes: bool) -> Dict[str, List[str]]:
+def batch_fix_ruff(
+    base: Path, excludes: list[str], rules: list[str], write_changes: bool
+) -> dict[str, list[str]]:
     """
     针对指定的 Ruff 规则执行自动修复。
     策略：先备份，再执行 ruff --fix。
@@ -431,7 +438,9 @@ def cmd_stats(args: argparse.Namespace) -> int:
     # 语法统计
     files = list(iter_python_files(base, excludes))
     syntax = stats_syntax(files)
-    syn_err_counter = Counter(e["type"] for e in syntax["errors"]) if syntax["errors"] else Counter()
+    syn_err_counter = (
+        Counter(e["type"] for e in syntax["errors"]) if syntax["errors"] else Counter()
+    )
 
     # Ruff 统计（按配置强制排除）
     ruff_counts = stats_ruff(base)
@@ -480,7 +489,9 @@ def cmd_fix_ruff(args: argparse.Namespace) -> int:
     result = batch_fix_ruff(base, excludes, args.rules, write_changes=args.write)
 
     summary = {k: len(v) for k, v in result.items()}
-    out = save_report({"base": str(base), "rules": args.rules, **result, "summary": summary}, name="fix_ruff")
+    out = save_report(
+        {"base": str(base), "rules": args.rules, **result, "summary": summary}, name="fix_ruff"
+    )
 
     print("Ruff 自动修复：")
     print(f"- 规则: {args.rules}")
@@ -512,7 +523,7 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if not getattr(args, "command", None):

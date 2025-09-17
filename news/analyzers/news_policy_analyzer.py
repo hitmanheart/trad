@@ -1,12 +1,10 @@
 import os
-
 from datetime import date, datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import numpy as np
 import pandas as pd
 import yaml
-
 from sklearn.feature_extraction.text import TfidfVectorizer
 from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
 
@@ -48,18 +46,20 @@ class NewsPolicyAnalyzer:
         self.data_cache = DataCache()
 
         self.tfidf_vectorizer, self.feature_names = self._init_tfidf_vectorizer()
-        self.policy_tfidf_vectorizer, self.policy_feature_names = self._init_policy_tfidf_vectorizer()
+        self.policy_tfidf_vectorizer, self.policy_feature_names = (
+            self._init_policy_tfidf_vectorizer()
+        )
 
         self.news_cache = self._load_cached_news()
         self.policy_cache = self._load_cached_policies()
 
-    def _load_news_config(self, config_path: str) -> Dict[str, Any]:
+    def _load_news_config(self, config_path: str) -> dict[str, Any]:
         """加载新闻分析器配置。"""
         try:
             # 修正路径，使其相对于当前文件
             current_dir = os.path.dirname(__file__)
             full_path = os.path.join(current_dir, config_path)
-            with open(full_path, "r", encoding="utf-8") as f:
+            with open(full_path, encoding="utf-8") as f:
                 config = yaml.safe_load(f)
             logger.info(f"Successfully loaded news config from {full_path}")
             return config
@@ -101,9 +101,11 @@ class NewsPolicyAnalyzer:
             logger.error(f"Failed to initialize policy TF-IDF vectorizer: {e}")
             return TfidfVectorizer(), []
 
-    def _calculate_keyword_strength(self, text: str, vectorizer: TfidfVectorizer) -> Dict[str, Dict[str, float]]:
+    def _calculate_keyword_strength(
+        self, text: str, vectorizer: TfidfVectorizer
+    ) -> dict[str, dict[str, float]]:
         """计算文本中各类关键词的强度。"""
-        keyword_strengths: Dict[str, Dict[str, float]] = {"macro": {}, "events": {}}
+        keyword_strengths: dict[str, dict[str, float]] = {"macro": {}, "events": {}}
         try:
             # 动态拟合和转换
             tfidf_matrix = vectorizer.fit_transform([text])
@@ -178,13 +180,17 @@ class NewsPolicyAnalyzer:
         """通用情感分析。"""
         return vader_analyzer.polarity_scores(text)["compound"]
 
-    def evaluate_news_impact(self, news_date: date, title: str, content: str, source: str) -> Dict[str, Any]:
+    def evaluate_news_impact(
+        self, news_date: date, title: str, content: str, source: str
+    ) -> dict[str, Any]:
         """评估单条新闻的市场影响。"""
         full_text = title + " " + content
         sentiment_score = self.analyze_sentiment(full_text)
         keyword_strengths = self._calculate_keyword_strength(full_text, self.tfidf_vectorizer)
 
-        total_keyword_strength = sum(sum(strengths.values()) for strengths in keyword_strengths.values())
+        total_keyword_strength = sum(
+            sum(strengths.values()) for strengths in keyword_strengths.values()
+        )
         source_weight = self._get_source_weight(source)
 
         impact_score = abs(sentiment_score) * (1 + total_keyword_strength) * source_weight
@@ -218,21 +224,25 @@ class NewsPolicyAnalyzer:
 
         # 更新缓存
         new_entry = pd.DataFrame([result])
-        self.news_cache = pd.concat([self.news_cache, new_entry], ignore_index=True).drop_duplicates(
-            subset=["date", "title"]
-        )
+        self.news_cache = pd.concat(
+            [self.news_cache, new_entry], ignore_index=True
+        ).drop_duplicates(subset=["date", "title"])
 
         return result
 
     def evaluate_policy_impact(
         self, policy_date: date, title: str, content: str, source: str = "国家统计局"
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """评估单条政策的市场影响。"""
         full_text = title + " " + content
         sentiment_score = self.analyze_sentiment(full_text)
-        keyword_strengths = self._calculate_keyword_strength(full_text, self.policy_tfidf_vectorizer)
+        keyword_strengths = self._calculate_keyword_strength(
+            full_text, self.policy_tfidf_vectorizer
+        )
 
-        total_keyword_strength = sum(sum(strengths.values()) for strengths in keyword_strengths.values())
+        total_keyword_strength = sum(
+            sum(strengths.values()) for strengths in keyword_strengths.values()
+        )
         source_weight = self._get_source_weight(source)
 
         impact_score = abs(sentiment_score) * (1 + total_keyword_strength) * source_weight
@@ -266,15 +276,15 @@ class NewsPolicyAnalyzer:
 
         # 更新缓存
         new_entry = pd.DataFrame([result])
-        self.policy_cache = pd.concat([self.policy_cache, new_entry], ignore_index=True).drop_duplicates(
-            subset=["date", "title"]
-        )
+        self.policy_cache = pd.concat(
+            [self.policy_cache, new_entry], ignore_index=True
+        ).drop_duplicates(subset=["date", "title"])
 
         return result
 
     def fetch_latest_news(
-        self, start_date: Optional[str] = None, end_date: Optional[str] = None, **kwargs
-    ) -> List[Dict]:
+        self, start_date: str | None = None, end_date: str | None = None, **kwargs
+    ) -> list[dict]:
         """通过注入的新闻加载器获取最新新闻。"""
         logger.info(
             f"Fetching latest news via {self.news_loader.__class__.__name__} "
@@ -287,7 +297,9 @@ class NewsPolicyAnalyzer:
             start_date = (datetime.now() - timedelta(days=3)).strftime("%Y-%m-%d %H:%M:%S")
 
         try:
-            news_list = self.news_loader.fetch_latest_news(start_date=start_date, end_date=end_date, **kwargs)
+            news_list = self.news_loader.fetch_latest_news(
+                start_date=start_date, end_date=end_date, **kwargs
+            )
 
             if not news_list:
                 logger.info("No news found for the given period.")
@@ -312,7 +324,9 @@ class NewsPolicyAnalyzer:
 
     def _get_source_weight(self, source: str) -> float:
         """获取新闻来源权重。"""
-        return self.source_weights.get("sources", {}).get(source, self.source_weights.get("default_weight", 1.0))
+        return self.source_weights.get("sources", {}).get(
+            source, self.source_weights.get("default_weight", 1.0)
+        )
 
     def _calculate_decay_factor(self, days_since: int, max_duration: int) -> float:
         """计算时效衰减因子。"""
@@ -321,7 +335,7 @@ class NewsPolicyAnalyzer:
         decay_rate = self.config.get("decay_rate", 0.5)
         return max(0, 1 - (days_since / max_duration) ** decay_rate)
 
-    def get_impact_on_date(self, target_date: date) -> List[Dict[str, Any]]:
+    def get_impact_on_date(self, target_date: date) -> list[dict[str, Any]]:
         """获取特定日期的综合影响。"""
         relevant_impacts = []
 
@@ -365,7 +379,11 @@ class NewsPolicyAnalyzer:
             normalized_scores = [0.5] * len(scores)
 
         for i, item in enumerate(impacts):
-            signed_score = normalized_scores[i] if item["impact_direction"] == "positive" else -normalized_scores[i]
+            signed_score = (
+                normalized_scores[i]
+                if item["impact_direction"] == "positive"
+                else -normalized_scores[i]
+            )
             # 政策的权重更高
             type_weight = 1.5 if item["type"] == "policy" else 1.0
             final_weight = item["source_weight"] * type_weight
@@ -402,7 +420,9 @@ class NewsPolicyAnalyzer:
             },
         ]
         for policy in simulated_policies:
-            self.evaluate_policy_impact(policy["date"], policy["title"], policy["content"], policy["source"])
+            self.evaluate_policy_impact(
+                policy["date"], policy["title"], policy["content"], policy["source"]
+            )
         self._save_policies_to_cache()
 
 
@@ -421,7 +441,7 @@ if __name__ == "__main__":
 
         # 在无法导入时，可以提供一个备用的空加载器
         class EmptyLoader(BaseNewsLoader):
-            def fetch_latest_news(self, **kwargs) -> List[Dict[str, Any]]:
+            def fetch_latest_news(self, **kwargs) -> list[dict[str, Any]]:
                 return []
 
         news_loader = EmptyLoader()
@@ -430,7 +450,9 @@ if __name__ == "__main__":
     entity_extractor = EntityRelationExtractor()
 
     # 2. 实例化分析器，并注入加载器和提取器
-    analyzer = NewsPolicyAnalyzer(news_loader=news_loader, entity_extractor=entity_extractor, config_path=config_file)
+    analyzer = NewsPolicyAnalyzer(
+        news_loader=news_loader, entity_extractor=entity_extractor, config_path=config_file
+    )
 
     # 3. 更新新闻和政策缓存
     print("Step 1: Updating news and policy cache...")

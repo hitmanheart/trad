@@ -1,13 +1,12 @@
 import logging
-
-from typing import Dict, Optional
+from datetime import datetime, timedelta
 
 import pandas as pd
-
 from sklearn.cluster import DBSCAN
 from sklearn.preprocessing import StandardScaler
 
 from config import get_config
+from core.unified_data_manager import get_unified_data_manager
 
 # 配置日志
 logger = logging.getLogger(__name__)
@@ -19,11 +18,12 @@ class FundBehaviorAnalyzer:
     整合融资融券、沪深港通、港股通和大宗交易数据，提供估值、成长和盈利能力分析
     """
 
-    def __init__(self, config: Optional[Dict] = None, data_processor=None):
+    def __init__(self, config: dict | None = None, data_processor=None, data_manager=None):
         """
         初始化资金行为分析官增强版
         :param config: 配置字典
         :param data_processor: 数据处理器实例
+        :param data_manager: 数据管理器实例，用于获取资金数据
         """
         # 获取配置管理器实例
         config = get_config()
@@ -42,7 +42,13 @@ class FundBehaviorAnalyzer:
             base_cfg.update(config)
         self.config = base_cfg
         self.scaler = StandardScaler()
-        self.cluster_model = DBSCAN(eps=self.config["cluster_eps"], min_samples=self.config["cluster_min_samples"])
+        self.cluster_model = DBSCAN(
+            eps=self.config["cluster_eps"], min_samples=self.config["cluster_min_samples"]
+        )
+
+        # 初始化数据管理器，用于获取资金数据
+        self.data_manager = data_manager or get_unified_data_manager()
+
         self.behavior_patterns = {
             "accumulation": "机构持续吸筹模式",
             "distribution": "机构持续派发模式",
@@ -60,10 +66,10 @@ class FundBehaviorAnalyzer:
     def identify_capital_flow(
         self,
         transaction_data: pd.DataFrame,
-        margin_data: Optional[pd.DataFrame] = None,
-        block_trade_data: Optional[pd.DataFrame] = None,
-        hsgt_data: Optional[pd.DataFrame] = None,
-    ) -> Dict:
+        margin_data: pd.DataFrame | None = None,
+        block_trade_data: pd.DataFrame | None = None,
+        hsgt_data: pd.DataFrame | None = None,
+    ) -> dict:
         """
         识别资金流向，整合融资融券和沪深港通等数据，返回多维度汇总
         """
@@ -78,7 +84,9 @@ class FundBehaviorAnalyzer:
 
         # 计算净流入流出
         if "in_flow" in transaction_data.columns and "out_flow" in transaction_data.columns:
-            transaction_data["net_flow"] = transaction_data["in_flow"] - transaction_data["out_flow"]
+            transaction_data["net_flow"] = (
+                transaction_data["in_flow"] - transaction_data["out_flow"]
+            )
         else:
             transaction_data["net_flow"] = 0
 
@@ -94,7 +102,9 @@ class FundBehaviorAnalyzer:
             return 0
 
         transaction_data["amount_ratio"] = transaction_data.apply(calculate_amount_ratio, axis=1)
-        transaction_data["is_large_order"] = transaction_data["amount_ratio"] >= self.config["large_order_threshold"]
+        transaction_data["is_large_order"] = (
+            transaction_data["amount_ratio"] >= self.config["large_order_threshold"]
+        )
 
         large_orders = transaction_data[transaction_data["is_large_order"]]
         large_order_flow = []
@@ -109,7 +119,9 @@ class FundBehaviorAnalyzer:
             )
 
         margin_analysis = self._analyze_margin_data(margin_data) if margin_data is not None else {}
-        block_trade_analysis = self._analyze_block_trade_data(block_trade_data) if block_trade_data is not None else {}
+        block_trade_analysis = (
+            self._analyze_block_trade_data(block_trade_data) if block_trade_data is not None else {}
+        )
         hsgt_analysis = self._analyze_hsgt_data(hsgt_data) if hsgt_data is not None else {}
 
         return {
@@ -119,12 +131,14 @@ class FundBehaviorAnalyzer:
             "hsgt_analysis": hsgt_analysis,
         }
 
-    def _analyze_margin_data(self, margin_data: pd.DataFrame) -> Dict:
+    def _analyze_margin_data(self, margin_data: pd.DataFrame) -> dict:
         """分析融资融券数据"""
         try:
             if "rzye" in margin_data.columns and "rqye" in margin_data.columns:
                 latest_margin_balance = margin_data["rzye"].iloc[-1] + margin_data["rqye"].iloc[-1]
-                margin_change = latest_margin_balance - (margin_data["rzye"].iloc[-2] + margin_data["rqye"].iloc[-2])
+                margin_change = latest_margin_balance - (
+                    margin_data["rzye"].iloc[-2] + margin_data["rqye"].iloc[-2]
+                )
                 return {
                     "latest_balance": latest_margin_balance,
                     "balance_change": margin_change,
@@ -135,7 +149,7 @@ class FundBehaviorAnalyzer:
             logger.warning(f"融资融券数据分析失败: {e}")
             return {"error": "数据分析失败"}
 
-    def _analyze_block_trade_data(self, block_trade_data: pd.DataFrame) -> Dict:
+    def _analyze_block_trade_data(self, block_trade_data: pd.DataFrame) -> dict:
         """分析大宗交易数据"""
         try:
             if "discount_rate" in block_trade_data.columns:
@@ -149,7 +163,7 @@ class FundBehaviorAnalyzer:
             logger.warning(f"大宗交易数据分析失败: {e}")
             return {"error": "数据分析失败"}
 
-    def _analyze_hsgt_data(self, hsgt_data: pd.DataFrame) -> Dict:
+    def _analyze_hsgt_data(self, hsgt_data: pd.DataFrame) -> dict:
         """分析沪深港通数据"""
         try:
             if "net_amount" in hsgt_data.columns:
@@ -159,3 +173,131 @@ class FundBehaviorAnalyzer:
         except Exception as e:
             logger.warning(f"沪深港通数据分析失败: {e}")
             return {"error": "数据分析失败"}
+
+    def get_fund_data_and_analyze(self, symbol: str, trigger_date: str | None = None) -> dict:
+        """
+        获取资金数据并进行分析的统一入口
+
+        :param symbol: 股票代码
+        :param trigger_date: 触发日期，默认为当前日期
+        :return: 资金行为分析结果
+        """
+        try:
+            # 确定触发日期
+            if trigger_date is None:
+                trigger_date = datetime.now().strftime("%Y-%m-%d")
+
+            # 使用配置化时间窗口计算开始日期
+            try:
+                from config.time_window_config import calculate_date_range
+
+                start_date_dt, _ = calculate_date_range("fund_behavior_analysis", trigger_date)
+                start_date = start_date_dt.strftime("%Y-%m-%d")
+                logger.debug(f"使用配置化时间窗口: {start_date} - {trigger_date}")
+            except Exception as e:
+                # 向后兼容：配置加载失败时使用默认值
+                logger.warning(f"时间窗口配置加载失败，使用默认值: {e}")
+                trigger_dt = datetime.strptime(trigger_date, "%Y-%m-%d")
+                start_date = (trigger_dt - timedelta(days=3 * 365)).strftime("%Y-%m-%d")
+
+            logger.info(f"开始获取{symbol}的资金数据，时间范围：{start_date} 到 {trigger_date}")
+
+            # 获取资金数据
+            fund_data = self.data_manager.get_fund_data(
+                symbol=symbol, start_date=start_date, end_date=trigger_date
+            )
+
+            # 检查数据是否为空
+            is_empty = False
+            if fund_data is None:
+                is_empty = True
+            elif isinstance(fund_data, pd.DataFrame) and fund_data.empty:
+                is_empty = True
+            elif isinstance(fund_data, dict) and not any(
+                df is not None and isinstance(df, pd.DataFrame) and not df.empty
+                for df in fund_data.values()
+            ):
+                is_empty = True
+
+            if is_empty:
+                logger.warning(f"未获取到{symbol}的资金数据")
+                return {
+                    "symbol": symbol,
+                    "analysis_date": trigger_date,
+                    "data_status": "no_data",
+                    "message": "未获取到资金数据",
+                }
+
+            logger.info(f"成功获取{symbol}的资金数据，共{len(fund_data)}条记录")
+
+            # 从资金数据中分离不同类型的数据
+            # 注意：这里假设fund_data包含了所有类型的资金数据
+            # 实际实现中可能需要根据数据结构进行调整
+            transaction_data = fund_data.get("transaction", pd.DataFrame())
+            margin_data = fund_data.get("margin", None)
+            block_trade_data = fund_data.get("block_trade", None)
+            hsgt_data = fund_data.get("hsgt", None)
+
+            # 如果fund_data是单一DataFrame，则作为transaction_data处理
+            if isinstance(fund_data, pd.DataFrame):
+                transaction_data = fund_data
+                margin_data = None
+                block_trade_data = None
+                hsgt_data = None
+
+            # 进行资金行为分析
+            analysis_result = self.identify_capital_flow(
+                transaction_data=transaction_data,
+                margin_data=margin_data,
+                block_trade_data=block_trade_data,
+                hsgt_data=hsgt_data,
+            )
+
+            # 添加数据获取信息
+            analysis_result.update(
+                {
+                    "symbol": symbol,
+                    "data_range": {
+                        "start_date": start_date,
+                        "end_date": trigger_date,
+                        "records_count": len(fund_data)
+                        if isinstance(fund_data, pd.DataFrame)
+                        else sum(
+                            len(df)
+                            for df in [transaction_data, margin_data, block_trade_data, hsgt_data]
+                            if df is not None and isinstance(df, pd.DataFrame)
+                        ),
+                    },
+                    "analysis_date": trigger_date,
+                    "data_status": "success",
+                }
+            )
+
+            return analysis_result
+
+        except Exception as e:
+            logger.error(f"获取资金数据并分析失败: {e}")
+            return {
+                "symbol": symbol,
+                "analysis_date": trigger_date or datetime.now().strftime("%Y-%m-%d"),
+                "data_status": "error",
+                "error": str(e),
+            }
+
+    def analyze(
+        self,
+        transaction_data: pd.DataFrame,
+        margin_data: pd.DataFrame | None = None,
+        block_trade_data: pd.DataFrame | None = None,
+        hsgt_data: pd.DataFrame | None = None,
+    ) -> dict:
+        """
+        统一分析入口，供 FundEventListener 调用。
+        此方法封装了 identify_capital_flow，未来可在此处整合更多分析维度。
+
+        注意：此方法保持向后兼容，用于直接传入数据的场景
+        如需获取资金数据并分析，请使用get_fund_data_and_analyze方法
+        """
+        return self.identify_capital_flow(
+            transaction_data, margin_data, block_trade_data, hsgt_data
+        )

@@ -1,7 +1,7 @@
 import logging
-
+from collections.abc import Callable
 from datetime import datetime
-from typing import Any, Callable, Dict
+from typing import Any
 
 import numpy as np
 import optuna
@@ -18,7 +18,7 @@ class HyperparameterOptimizer:
         self,
         env_creator: Callable[[], any],
         strategy_creator: Callable[[any], any],
-        param_space: Dict[str, Any],
+        param_space: dict[str, Any],
         market_judge: MarketEnvJudge = None,
         objective_type: str = "sharpe",
     ):
@@ -41,7 +41,7 @@ class HyperparameterOptimizer:
             logger.error(f"Error evaluating params {params}: {e}")
             return -np.inf
 
-    def _sample_params(self, trial: optuna.Trial) -> Dict[str, Any]:
+    def _sample_params(self, trial: optuna.Trial) -> dict[str, Any]:
         """从参数空间中采样"""
         params = {}
         for name, config in self.param_space.items():
@@ -53,7 +53,7 @@ class HyperparameterOptimizer:
                 params[name] = trial.suggest_categorical(name, config["choices"])
         return params
 
-    def _evaluate_params(self, params: Dict[str, Any]) -> float:
+    def _evaluate_params(self, params: dict[str, Any]) -> float:
         """评估单组参数的表现"""
         env = self.env_creator()
         strategy = self.strategy_creator(env, **params)
@@ -70,7 +70,7 @@ class HyperparameterOptimizer:
             return env.sharpe_ratio
         return env.total_return
 
-    def _save_trial_history(self, trial: optuna.Trial, params: Dict[str, Any], score: float):
+    def _save_trial_history(self, trial: optuna.Trial, params: dict[str, Any], score: float):
         """保存单次试验的记录"""
         trial.set_user_attr("params", params)
         self.optimization_history.append(
@@ -82,7 +82,7 @@ class HyperparameterOptimizer:
             }
         )
 
-    def optimize(self, n_trials: int, direction: str = "maximize") -> Dict[str, Any]:
+    def optimize(self, n_trials: int, direction: str = "maximize") -> dict[str, Any]:
         """执行超参数优化"""
         self.study = optuna.create_study(direction=direction)
         self.study.optimize(self._objective, n_trials=n_trials, timeout=600)
@@ -103,7 +103,7 @@ class MarketAwareHyperparameterOptimizer(HyperparameterOptimizer):
         self,
         env_creator: Callable[[], any],
         strategy_creator: Callable[[any], any],
-        param_space: Dict,
+        param_space: dict,
         market_judge: MarketEnvJudge,
     ):
         super().__init__(env_creator, strategy_creator, param_space, market_judge)
@@ -147,7 +147,9 @@ class MarketAwareHyperparameterOptimizer(HyperparameterOptimizer):
                 total_weighted_score += score * prob
 
             # 记录结果
-            self._save_market_aware_trial_history(trial, params, scores, total_weighted_score, dominant_env)
+            self._save_market_aware_trial_history(
+                trial, params, scores, total_weighted_score, dominant_env
+            )
 
             return total_weighted_score
 
@@ -155,7 +157,7 @@ class MarketAwareHyperparameterOptimizer(HyperparameterOptimizer):
             logger.error(f"评估参数失败: {params}, 错误: {e}", exc_info=True)
             return -np.inf if self.study.direction == "maximize" else np.inf
 
-    def _evaluate_params_for_state(self, env: Any, params: Dict[str, Any]) -> float:
+    def _evaluate_params_for_state(self, env: Any, params: dict[str, Any]) -> float:
         """在特定市场状态下评估参数"""
         strategy = self.strategy_creator(env, **params)
 
@@ -171,7 +173,12 @@ class MarketAwareHyperparameterOptimizer(HyperparameterOptimizer):
             return self._evaluate_params(params)
 
     def _save_market_aware_trial_history(
-        self, trial: optuna.Trial, params: Dict, scores: Dict, weighted_score: float, dominant_env: str
+        self,
+        trial: optuna.Trial,
+        params: dict,
+        scores: dict,
+        weighted_score: float,
+        dominant_env: str,
     ):
         """保存市场感知试验的记录"""
         trial.set_user_attr("params", params)

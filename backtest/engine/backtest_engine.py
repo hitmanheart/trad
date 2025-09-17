@@ -4,8 +4,6 @@ import os
 import queue
 import threading
 
-from typing import Dict, Optional
-
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -17,7 +15,7 @@ from core.position_sizing.sizer_engines import FixedPositionSizer
 from core.settings import settings
 from core.signal_to_order import SignalConverter
 from core.strategies.base_strategy import BaseStrategy
-from core.unified_data_manager import get_enhanced_data_manager
+from core.unified_data_manager import get_unified_data_manager
 from strategies.risk.risk_manager import RiskManager
 from strategies.strategy_manager import StrategyManager
 
@@ -31,7 +29,12 @@ class BacktestEngine:
     """
 
     def __init__(
-        self, config_manager=None, data_manager=None, data_loader=None, position_sizer=None, backtest_config=None
+        self,
+        config_manager=None,
+        data_manager=None,
+        data_loader=None,
+        position_sizer=None,
+        backtest_config=None,
     ):
         self.config_manager = config_manager
         if config_manager:
@@ -50,7 +53,7 @@ class BacktestEngine:
 
         # 初始化数据管理器
         if data_manager is None:
-            self.data_manager = get_enhanced_data_manager()
+            self.data_manager = get_unified_data_manager()
         else:
             self.data_manager = data_manager
 
@@ -68,7 +71,7 @@ class BacktestEngine:
         self.strategy_evaluator = None
         self.results = {}
         self.metrics = {}
-        self.report: Optional[StandardReport] = None
+        self.report: StandardReport | None = None
         self.data_cache = {}  # 数据缓存
         self.lock = threading.Lock()  # 线程锁，用于保护共享资源
         self.transactions = []
@@ -104,8 +107,8 @@ class BacktestEngine:
     def load_data(
         self,
         symbol: str,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
         data_source: str = "csv",
         force_refresh: bool = False,
     ) -> pd.DataFrame:
@@ -172,7 +175,9 @@ class BacktestEngine:
                 else:
                     # 回退：尝试寻找可能的日期列
                     cand_cols = [
-                        c for c in data.columns if any(k in c.lower() for k in ["date", "日期", "time", "datetime"])
+                        c
+                        for c in data.columns
+                        if any(k in c.lower() for k in ["date", "日期", "time", "datetime"])
                     ]
                     if cand_cols:
                         cand = cand_cols[0]
@@ -187,7 +192,9 @@ class BacktestEngine:
                             if new_index.isna().sum() < len(data) * 0.5:
                                 data.index = new_index
                             else:
-                                logger.warn("数据缺少可识别的日期列且索引无法完全解析为日期，保持原样以避免数据损坏")
+                                logger.warn(
+                                    "数据缺少可识别的日期列且索引无法完全解析为日期，保持原样以避免数据损坏"
+                                )
                         except Exception:
                             logger.warn("数据索引日期解析失败，保持原样")
         except Exception as e:
@@ -226,7 +233,7 @@ class BacktestEngine:
         commission: float,
         slippage: float,
         start_date: pd.Timestamp,
-    ) -> Dict[str, Portfolio]:
+    ) -> dict[str, Portfolio]:
         """
         运行事件驱动回测，支持多策略
 
@@ -244,11 +251,13 @@ class BacktestEngine:
         logger.info(f"开始事件驱动回测，初始资金: {initial_cash}，支持多策略")
 
         events = queue.Queue()
-        portfolios: Dict[str, Portfolio] = {}
+        portfolios: dict[str, Portfolio] = {}
 
         # 为每个策略创建一个独立的投资组合
         for tag in strategy_manager.strategies.keys():
-            portfolios[tag] = Portfolio(market_data, events, initial_cash, commission, slippage, tag)
+            portfolios[tag] = Portfolio(
+                market_data, events, initial_cash, commission, slippage, tag
+            )
 
         # 初始时，为每个代码生成一个 MarketEvent
         for symbol in market_data.assets:
@@ -323,7 +332,7 @@ class BacktestEngine:
         slippage: float,
         start_date: pd.Timestamp = None,
         end_date: pd.Timestamp = None,
-    ) -> Dict[str, pd.DataFrame]:
+    ) -> dict[str, pd.DataFrame]:
         """
         专为单个、动态生成的策略运行事件驱动回测。
 
@@ -341,9 +350,13 @@ class BacktestEngine:
         """
         # 根据 start_date 和 end_date 筛选 market_data
         if start_date:
-            market_data.data = {symbol: df[df.index >= start_date] for symbol, df in market_data.data.items()}
+            market_data.data = {
+                symbol: df[df.index >= start_date] for symbol, df in market_data.data.items()
+            }
         if end_date:
-            market_data.data = {symbol: df[df.index <= end_date] for symbol, df in market_data.data.items()}
+            market_data.data = {
+                symbol: df[df.index <= end_date] for symbol, df in market_data.data.items()
+            }
 
         logger.info(f"开始为单个动态策略 '{strategy.name}' 进行事件驱动回测")
 
@@ -366,7 +379,10 @@ class BacktestEngine:
         if not portfolio:
             return {"portfolio_history": pd.DataFrame(), "trade_history": []}
 
-        return {"portfolio_history": portfolio.get_daily_portfolio_history(), "trade_history": portfolio.trade_history}
+        return {
+            "portfolio_history": portfolio.get_daily_portfolio_history(),
+            "trade_history": portfolio.trade_history,
+        }
 
     def run_rolling_backtest(
         self,
@@ -377,7 +393,7 @@ class BacktestEngine:
         slippage: float,
         window_size: int = 252,
         step_size: int = 63,
-    ) -> Dict:
+    ) -> dict:
         """
         滚动窗口回测，支持通过 StrategyManager 进行多策略回测
 
@@ -478,7 +494,9 @@ class BacktestEngine:
         # 创建输出目录/报告目录
         os.makedirs(output_dir, exist_ok=True)
         if not report_name:
-            report_name = f"report_{self.report.strategy_name}_{pd.Timestamp.now().strftime('%Y%m%d_%H%M%S')}"
+            report_name = (
+                f"report_{self.report.strategy_name}_{pd.Timestamp.now().strftime('%Y%m%d_%H%M%S')}"
+            )
 
         report_path_base = os.path.join(output_dir, report_name)
 

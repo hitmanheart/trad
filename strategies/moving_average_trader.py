@@ -1,4 +1,4 @@
-from typing import Any, Dict
+from typing import Any
 
 import pandas as pd
 
@@ -6,6 +6,7 @@ from core.data.structures import MarketData
 from core.exceptions import DataValidationError
 from core.logging.log_config import get_logger
 from strategies.base_trader import BaseTrader
+from strategies.fundamental_analyzer import FundamentalAnalyzer
 
 logger = get_logger(__name__)
 
@@ -16,7 +17,7 @@ class MovingAverageTrader(BaseTrader):
     该类整合了 SimpleTrader 和 MAStrategy 的功能，提供了一个统一的实现。
     """
 
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: dict[str, Any]):
         """
         初始化 MovingAverageTrader。
 
@@ -27,12 +28,19 @@ class MovingAverageTrader(BaseTrader):
         self.parameters = self.config.get("parameters", {})
         self.symbols = self.config.get("symbols", [])
 
+        # 初始化基本面分析器
+        self.fundamental_analyzer = FundamentalAnalyzer()
+
         # 从配置中读取参数，并提供默认值
         self.price_field = self.parameters.get("price_field", "close")
         self.short_window = int(self.parameters.get("short_window", 5))
         self.long_window = int(self.parameters.get("long_window", 20))
         self.buy_target_position = float(self.parameters.get("buy_target_position", 0.8))
         self.sell_target_position = float(self.parameters.get("sell_target_position", 0.0))
+
+        # 基本面分析相关参数
+        self.enable_fundamental_filter = self.parameters.get("enable_fundamental_filter", True)
+        self.fundamental_weight = self.parameters.get("fundamental_weight", 0.3)  # 基本面权重
 
         logger.info(
             "Initialized MovingAverageTrader with params: "
@@ -41,7 +49,7 @@ class MovingAverageTrader(BaseTrader):
             f"sell_target={self.sell_target_position}"
         )
 
-    def _validate_data(self, data: Dict[str, Any]) -> None:
+    def _validate_data(self, data: dict[str, Any]) -> None:
         """
         验证当前市场快照数据是否满足策略执行的最低要求。
 
@@ -57,7 +65,9 @@ class MovingAverageTrader(BaseTrader):
 
         for symbol in self.symbols:
             if symbol not in data:
-                logger.warning(f"Market data for symbol '{symbol}' is missing in the current snapshot.")
+                logger.warning(
+                    f"Market data for symbol '{symbol}' is missing in the current snapshot."
+                )
                 continue
 
             symbol_data = data[symbol]
@@ -69,19 +79,21 @@ class MovingAverageTrader(BaseTrader):
                 # 为了兼容旧的 SimpleTrader 测试用例，允许直接提供价格
                 if "price" in symbol_data:
                     continue
-                raise DataValidationError(f"K-line data for symbol '{symbol}' is not a valid DataFrame or is empty.")
+                raise DataValidationError(
+                    f"K-line data for symbol '{symbol}' is not a valid DataFrame or is empty."
+                )
 
             if len(symbol_data["klines"]) < self.long_window:
                 logger.warning(
-                    "Not enough data for symbol '%s' to calculate long window MA. " "Required: %s, Available: %s",
+                    "Not enough data for symbol '%s' to calculate long window MA. Required: %s, Available: %s",
                     symbol,
                     self.long_window,
                     len(symbol_data["klines"]),
                 )
 
     def _core_decision_logic(
-        self, data: Dict[str, Any], market_data: MarketData, portfolio: Any = None
-    ) -> Dict[str, Any]:
+        self, data: dict[str, Any], market_data: MarketData, portfolio: Any = None
+    ) -> dict[str, Any]:
         """
         基于移动平均线交叉的核心决策逻辑。
 
@@ -100,7 +112,9 @@ class MovingAverageTrader(BaseTrader):
         my_symbol_data = [data[s] for s in self.symbols if s in data]
         if all(isinstance(d, dict) and "price" in d and "klines" not in d for d in my_symbol_data):
             # 如果没有时间戳且是简单格式，则进入简单决策模式
-            logger.info("No timestamp and simple format for own symbols, entering simple decision mode.")
+            logger.info(
+                "No timestamp and simple format for own symbols, entering simple decision mode."
+            )
             return self._simple_decision_mode(data)
 
         for symbol in self.symbols:
@@ -112,7 +126,9 @@ class MovingAverageTrader(BaseTrader):
                 if "klines" in data[symbol] and isinstance(data[symbol]["klines"], pd.DataFrame):
                     history = data[symbol]["klines"]
                     if not current_timestamp:
-                        logger.warning(f"Could not determine current timestamp for {symbol}, skipping.")
+                        logger.warning(
+                            f"Could not determine current timestamp for {symbol}, skipping."
+                        )
                         continue
 
                     if len(history) < self.long_window:
@@ -123,8 +139,12 @@ class MovingAverageTrader(BaseTrader):
                         continue
 
                     # 计算移动平均线
-                    history["short_ma"] = history[self.price_field].rolling(window=self.short_window).mean()
-                    history["long_ma"] = history[self.price_field].rolling(window=self.long_window).mean()
+                    history["short_ma"] = (
+                        history[self.price_field].rolling(window=self.short_window).mean()
+                    )
+                    history["long_ma"] = (
+                        history[self.price_field].rolling(window=self.long_window).mean()
+                    )
 
                     # 需要至少两个数据点来检测交叉
                     if (
@@ -134,7 +154,9 @@ class MovingAverageTrader(BaseTrader):
                         or pd.isna(history["short_ma"].iloc[-2])
                         or pd.isna(history["long_ma"].iloc[-2])
                     ):
-                        logger.info(f"Not enough valid MA data points for {symbol} to detect crossover, skipping.")
+                        logger.info(
+                            f"Not enough valid MA data points for {symbol} to detect crossover, skipping."
+                        )
                         continue
 
                     # 获取最新和前一个时刻的均线值
@@ -148,7 +170,7 @@ class MovingAverageTrader(BaseTrader):
                         # 金叉 - 短期均线从下方穿过长期均线
                         logger.info(f"Golden cross detected for {symbol}.")
                         signal_strength = self._calculate_signal_strength(
-                            last_short_ma, last_long_ma, prev_short_ma, prev_long_ma
+                            last_short_ma, last_long_ma, prev_short_ma, prev_long_ma, symbol
                         )
                         adjusted_position = self._apply_risk_management(
                             symbol, self.buy_target_position, signal_strength
@@ -164,7 +186,7 @@ class MovingAverageTrader(BaseTrader):
                         # 死叉 - 短期均线从上方穿过长期均线
                         logger.info(f"Death cross detected for {symbol}.")
                         signal_strength = self._calculate_signal_strength(
-                            last_short_ma, last_long_ma, prev_short_ma, prev_long_ma
+                            last_short_ma, last_long_ma, prev_short_ma, prev_long_ma, symbol
                         )
                         adjusted_position = self._apply_risk_management(
                             symbol, self.sell_target_position, signal_strength
@@ -183,7 +205,7 @@ class MovingAverageTrader(BaseTrader):
 
         return {"action": "rebalance", "signals": signals}
 
-    def _simple_decision_mode(self, data: Dict[str, Any]) -> Dict[str, Any]:
+    def _simple_decision_mode(self, data: dict[str, Any]) -> dict[str, Any]:
         """
         简单决策模式：基于当前价格做基本的买卖决策
         用于处理测试数据格式 {'STOCK_SIMPLE': {'price': 9}}
@@ -223,7 +245,7 @@ class MovingAverageTrader(BaseTrader):
 
         return {"action": "rebalance", "signals": signals}
 
-    def _get_timestamp_from_snapshot(self, data: Dict[str, Any]) -> Any:
+    def _get_timestamp_from_snapshot(self, data: dict[str, Any]) -> Any:
         """从市场快照中提取一个有效的时间戳。"""
         for symbol_data in data.values():
             if isinstance(symbol_data, dict) and "timestamp" in symbol_data:
@@ -231,19 +253,61 @@ class MovingAverageTrader(BaseTrader):
         return None
 
     def _calculate_signal_strength(
-        self, short_ma: float, long_ma: float, prev_short_ma: float, prev_long_ma: float
+        self,
+        short_ma: float,
+        long_ma: float,
+        prev_short_ma: float,
+        prev_long_ma: float,
+        symbol: str = None,
     ) -> float:
         """
         计算信号强度，用于风险管理和仓位调整
+        集成基本面分析结果调整信号强度
 
         Args:
             short_ma: 当前短期均线值
             long_ma: 当前长期均线值
             prev_short_ma: 前一期短期均线值
             prev_long_ma: 前一期长期均线值
+            symbol: 股票代码，用于基本面分析
 
         Returns:
             float: 信号强度，范围0-1
+        """
+        # 计算技术面信号强度
+        technical_strength = self._calculate_technical_strength(
+            short_ma, long_ma, prev_short_ma, prev_long_ma
+        )
+
+        # 如果未启用基本面过滤或无股票代码，直接返回技术面强度
+        if not self.enable_fundamental_filter or not symbol:
+            return technical_strength
+
+        # 获取基本面分析结果
+        try:
+            fundamental_score = self._get_fundamental_score(symbol)
+            # 综合技术面和基本面信号强度
+            combined_strength = (
+                technical_strength * (1 - self.fundamental_weight)
+                + fundamental_score * self.fundamental_weight
+            )
+
+            logger.debug(
+                f"Signal strength for {symbol}: technical={technical_strength:.3f}, "
+                f"fundamental={fundamental_score:.3f}, combined={combined_strength:.3f}"
+            )
+
+            return combined_strength
+
+        except Exception as e:
+            logger.warning(f"Failed to get fundamental analysis for {symbol}: {e}")
+            return technical_strength
+
+    def _calculate_technical_strength(
+        self, short_ma: float, long_ma: float, prev_short_ma: float, prev_long_ma: float
+    ) -> float:
+        """
+        计算纯技术面信号强度
         """
         # 计算均线差值和变化率
         current_diff = abs(short_ma - long_ma)
@@ -261,7 +325,41 @@ class MovingAverageTrader(BaseTrader):
 
         return signal_strength
 
-    def _apply_risk_management(self, symbol: str, base_target_position: float, signal_strength: float) -> float:
+    def _get_fundamental_score(self, symbol: str) -> float:
+        """
+        获取股票的基本面评分
+
+        Args:
+            symbol: 股票代码
+
+        Returns:
+            float: 基本面评分，范围0-1
+        """
+        try:
+            # 获取估值分析结果
+            valuation_result = self.fundamental_analyzer.analyze_valuation(symbol)
+
+            if not valuation_result or "valuation_score" not in valuation_result:
+                logger.debug(f"No valuation data available for {symbol}")
+                return 0.5  # 中性评分
+
+            # 将估值评分转换为0-1范围
+            valuation_score = valuation_result["valuation_score"]
+
+            # 估值评分通常在0-100范围，转换为0-1
+            normalized_score = min(max(valuation_score / 100.0, 0.0), 1.0)
+
+            # 对于买入信号，低估值（高分）更好；对于卖出信号，高估值（低分）更好
+            # 这里返回原始评分，具体应用在调用处处理
+            return normalized_score
+
+        except Exception as e:
+            logger.warning(f"Error getting fundamental score for {symbol}: {e}")
+            return 0.5  # 出错时返回中性评分
+
+    def _apply_risk_management(
+        self, symbol: str, base_target_position: float, signal_strength: float
+    ) -> float:
         """
         应用风险管理规则调整目标仓位
 
@@ -279,7 +377,9 @@ class MovingAverageTrader(BaseTrader):
 
         # 信号强度过低时，减少仓位
         if signal_strength < min_signal_strength:
-            logger.info(f"Signal strength {signal_strength} below threshold {min_signal_strength} for {symbol}")
+            logger.info(
+                f"Signal strength {signal_strength} below threshold {min_signal_strength} for {symbol}"
+            )
             return 0.0
 
         # 根据信号强度调整仓位
@@ -296,8 +396,8 @@ class MovingAverageTrader(BaseTrader):
         return adjusted_position
 
     def generate_trading_signals(
-        self, data: Dict[str, Any], market_data: Any = None, portfolio: Any = None
-    ) -> Dict[str, Any]:
+        self, data: dict[str, Any], market_data: Any = None, portfolio: Any = None
+    ) -> dict[str, Any]:
         """
         生成交易信号的主要接口，兼容现有系统调用
 

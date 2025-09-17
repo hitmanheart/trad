@@ -1,0 +1,551 @@
+#!/usr/bin/env python3
+"""
+DataOperationService 治理适配器
+
+将现有的DataOperationService包装为符合ServiceGovernanceBase标准的治理服务。
+提供统一的配置管理、审计日志和健康检查能力。
+
+设计原则：
+1. 最小入侵：不修改原有DataOperationService代码
+2. 向后兼容：保持原有接口不变
+3. 治理增强：添加标准化的治理能力
+4. 性能优化：避免重复初始化和资源浪费
+"""
+
+from datetime import datetime
+from typing import Any
+
+from config.unified_config import UnifiedConfigManager
+from core.audit import generate_trace_id
+from core.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
+from services.data_operation_service import DataOperationService
+
+
+class DataOperationServiceAdapter(ServiceGovernanceBase):
+    """
+    DataOperationService 治理适配器
+
+    将DataOperationService包装为标准化的治理服务，提供：
+    - 统一配置管理
+    - 标准化审计日志
+    - 健康状态监控
+    - 服务生命周期管理
+    - 操作性能监控
+    """
+
+    def __init__(
+        self,
+        service_name: str = "data_operation_service",
+        config_manager: UnifiedConfigManager | None = None,
+    ):
+        """
+        初始化适配器
+
+        Args:
+            service_name: 服务名称
+            config_manager: 配置管理器
+        """
+        super().__init__(service_name, config_manager)
+
+        # 延迟初始化原始服务，避免循环依赖
+        self._service: DataOperationService | None = None
+        self._initialization_error: Exception | None = None
+
+        # 服务特定配置
+        self._service_config = {
+            "health_check_interval": self.get_config(
+                "services.data_operation_service.health_check_interval", 300
+            ),
+            "max_retry_attempts": self.get_config(
+                "services.data_operation_service.max_retry_attempts", 3
+            ),
+            "timeout_seconds": self.get_config(
+                "services.data_operation_service.timeout_seconds", 1800
+            ),
+            "enable_performance_monitoring": self.get_config(
+                "services.data_operation_service.enable_performance_monitoring", True
+            ),
+        }
+
+        # 操作性能监控指标
+        self._metrics = {
+            "total_operations": 0,
+            "successful_operations": 0,
+            "failed_operations": 0,
+            "last_operation_time": None,
+            "average_operation_time": 0.0,
+            "total_operation_time": 0.0,
+            "operations_by_type": {
+                "full_load": 0,
+                "incremental_update": 0,
+                "unified_download": 0,
+                "status_check": 0,
+            },
+        }
+
+        self.logger.info(f"DataOperationService适配器初始化完成: {service_name}")
+
+    def _initialize_service(self) -> bool:
+        """
+        初始化DataOperationService实例
+
+        Returns:
+            bool: 初始化是否成功
+        """
+        try:
+            # 确保DataOperationService已初始化
+            service = self._get_service()
+            return service.is_initialized()
+        except Exception as e:
+            self.logger.error(f"DataOperationService适配器初始化失败: {e}")
+            return False
+
+    def get_config(self, key: str, default=None):
+        """获取配置值"""
+        if self.config_manager:
+            return self.config_manager.get_config(key, default)
+        return default
+
+    def _get_service(self) -> DataOperationService:
+        """
+        获取DataOperationService实例（延迟初始化）
+
+        Returns:
+            DataOperationService实例
+
+        Raises:
+            RuntimeError: 如果初始化失败
+        """
+        if self._service is None and self._initialization_error is None:
+            try:
+                self.logger.info("正在初始化DataOperationService...")
+                self._service = DataOperationService(config_manager=self.config_manager)
+
+                # 确保DataOperationService已正确初始化
+                if not self._service.is_initialized():
+                    raise RuntimeError("DataOperationService初始化状态异常")
+
+                # 审计服务初始化
+                self.audit_operation(
+                    operation="service_initialization",
+                    data={
+                        "service_type": "DataOperationService",
+                        "initialization_time": datetime.now().isoformat(),
+                        "config_keys": list(self._service_config.keys()),
+                        "service_initialized": self._service.is_initialized(),
+                    },
+                )
+
+                self.logger.info("DataOperationService初始化成功")
+
+            except Exception as e:
+                self._initialization_error = e
+                self.logger.error(f"DataOperationService初始化失败: {e}")
+
+                # 审计初始化失败
+                self.audit_exception(
+                    exception=e,
+                    operation="service_initialization",
+                    additional_data={"service_type": "DataOperationService"},
+                )
+
+                raise RuntimeError(f"DataOperationService初始化失败: {e}") from e
+
+        if self._initialization_error:
+            raise RuntimeError(f"DataOperationService初始化失败: {self._initialization_error}")
+
+        return self._service
+
+    def _perform_health_check(self) -> dict[str, Any]:
+        """
+        执行具体的健康检查逻辑
+
+        Returns:
+            健康状态信息
+        """
+        health_info = {
+            "status": ServiceHealthStatus.UNKNOWN,
+            "check_time": datetime.now().isoformat(),
+            "details": {},
+            "metrics": self._metrics.copy(),
+        }
+
+        try:
+            # 检查服务初始化状态
+            if self._initialization_error:
+                health_info.update(
+                    {
+                        "status": ServiceHealthStatus.UNHEALTHY,
+                        "details": {
+                            "error": "服务初始化失败",
+                            "error_message": str(self._initialization_error),
+                        },
+                    }
+                )
+                return health_info
+
+            # 尝试获取服务实例
+            service = self._get_service()
+
+            # 检查数据状态
+            data_status = service.check_data_status()
+
+            # 检查任务状态
+            task_status = service.check_task_status()
+
+            # 评估健康状态
+            if "error" in data_status or task_status.get("status") == "error":
+                status = ServiceHealthStatus.DEGRADED
+                details = {
+                    "data_status_error": data_status.get("error"),
+                    "task_status": task_status.get("status", "unknown"),
+                    "task_error": task_status.get("error"),
+                }
+            else:
+                status = ServiceHealthStatus.HEALTHY
+                details = {
+                    "data_status": "正常",
+                    "task_status": task_status.get("status", "idle"),
+                    "data_summary": {
+                        "total_files": data_status.get("total_files", 0),
+                        "latest_date": data_status.get("latest_date", "unknown"),
+                        "coverage_days": data_status.get("coverage_days", 0),
+                    },
+                }
+
+            health_info.update({"status": status, "details": details})
+
+        except Exception as e:
+            health_info.update(
+                {
+                    "status": ServiceHealthStatus.UNHEALTHY,
+                    "details": {"error": "健康检查失败", "error_message": str(e)},
+                }
+            )
+
+            self.logger.error(f"健康检查失败: {e}")
+
+        return health_info
+
+    def trigger_full_load_async(self, years: int = 3) -> bool:
+        """
+        触发全量数据加载（带治理增强）
+
+        Args:
+            years: 加载年数
+
+        Returns:
+            是否成功启动
+        """
+        trace_id = generate_trace_id()
+        start_time = datetime.now()
+
+        try:
+            # 审计操作开始
+            self.audit_operation(
+                operation="trigger_full_load_start",
+                data={"years": years, "operation_type": "full_load"},
+                trace_id=trace_id,
+            )
+
+            # 执行全量加载
+            service = self._get_service()
+            result = service.trigger_full_load_async(years)
+
+            # 更新性能指标
+            operation_time = (datetime.now() - start_time).total_seconds()
+            self._update_metrics("full_load", success=result, operation_time=operation_time)
+
+            # 审计操作结果
+            self.audit_operation(
+                operation="trigger_full_load_complete",
+                data={"success": result, "years": years, "operation_time_seconds": operation_time},
+                trace_id=trace_id,
+            )
+
+            return result
+
+        except Exception as e:
+            # 更新失败指标
+            operation_time = (datetime.now() - start_time).total_seconds()
+            self._update_metrics("full_load", success=False, operation_time=operation_time)
+
+            # 审计异常
+            self.audit_exception(
+                exception=e,
+                operation="trigger_full_load",
+                trace_id=trace_id,
+                additional_data={"years": years, "operation_time_seconds": operation_time},
+            )
+
+            raise
+
+    def trigger_incremental_update_async(self, data_status: dict[str, Any] | None = None) -> bool:
+        """
+        触发增量数据更新（带治理增强）
+
+        Args:
+            data_status: 数据状态信息
+
+        Returns:
+            是否成功启动
+        """
+        trace_id = generate_trace_id()
+        start_time = datetime.now()
+
+        try:
+            # 审计操作开始
+            self.audit_operation(
+                operation="trigger_incremental_update_start",
+                data={
+                    "has_data_status": data_status is not None,
+                    "operation_type": "incremental_update",
+                },
+                trace_id=trace_id,
+            )
+
+            # 执行增量更新
+            service = self._get_service()
+            result = service.trigger_incremental_update_async(data_status)
+
+            # 更新性能指标
+            operation_time = (datetime.now() - start_time).total_seconds()
+            self._update_metrics(
+                "incremental_update", success=result, operation_time=operation_time
+            )
+
+            # 审计操作结果
+            self.audit_operation(
+                operation="trigger_incremental_update_complete",
+                data={"success": result, "operation_time_seconds": operation_time},
+                trace_id=trace_id,
+            )
+
+            return result
+
+        except Exception as e:
+            # 更新失败指标
+            operation_time = (datetime.now() - start_time).total_seconds()
+            self._update_metrics("incremental_update", success=False, operation_time=operation_time)
+
+            # 审计异常
+            self.audit_exception(
+                exception=e,
+                operation="trigger_incremental_update",
+                trace_id=trace_id,
+                additional_data={"operation_time_seconds": operation_time},
+            )
+
+            raise
+
+    def trigger_unified_download(
+        self, dry_run: bool = False, trace_id: str | None = None
+    ) -> dict[str, Any]:
+        """
+        触发统一下载（带治理增强）
+
+        Args:
+            dry_run: 是否为试运行模式
+            trace_id: 跟踪ID
+
+        Returns:
+            下载结果
+        """
+        if trace_id is None:
+            trace_id = generate_trace_id()
+
+        start_time = datetime.now()
+
+        try:
+            # 审计操作开始
+            self.audit_operation(
+                operation="trigger_unified_download_start",
+                data={"dry_run": dry_run, "operation_type": "unified_download"},
+                trace_id=trace_id,
+            )
+
+            # 执行统一下载
+            service = self._get_service()
+            result = service.trigger_unified_download(dry_run, trace_id)
+
+            # 更新性能指标
+            operation_time = (datetime.now() - start_time).total_seconds()
+            success = result.get("success", False)
+            self._update_metrics("unified_download", success=success, operation_time=operation_time)
+
+            # 审计操作结果
+            self.audit_operation(
+                operation="trigger_unified_download_complete",
+                data={
+                    "success": success,
+                    "dry_run": dry_run,
+                    "operation_time_seconds": operation_time,
+                    "total_gaps": result.get("total_gaps", 0),
+                    "estimated_time": result.get("estimated_time", 0),
+                },
+                trace_id=trace_id,
+            )
+
+            return result
+
+        except Exception as e:
+            # 更新失败指标
+            operation_time = (datetime.now() - start_time).total_seconds()
+            self._update_metrics("unified_download", success=False, operation_time=operation_time)
+
+            # 审计异常
+            self.audit_exception(
+                exception=e,
+                operation="trigger_unified_download",
+                trace_id=trace_id,
+                additional_data={"dry_run": dry_run, "operation_time_seconds": operation_time},
+            )
+
+            raise
+
+    def check_data_status(self) -> dict[str, Any]:
+        """
+        检查数据状态（带治理增强）
+
+        Returns:
+            数据状态信息
+        """
+        start_time = datetime.now()
+
+        try:
+            # 执行状态检查
+            service = self._get_service()
+            status = service.check_data_status()
+
+            # 更新性能指标
+            operation_time = (datetime.now() - start_time).total_seconds()
+            self._update_metrics("status_check", success=True, operation_time=operation_time)
+
+            # 审计状态查询
+            self.audit_operation(
+                operation="check_data_status",
+                data={
+                    "total_files": status.get("total_files", 0),
+                    "latest_date": status.get("latest_date", "unknown"),
+                    "coverage_days": status.get("coverage_days", 0),
+                    "operation_time_seconds": operation_time,
+                },
+            )
+
+            return status
+
+        except Exception as e:
+            # 更新失败指标
+            operation_time = (datetime.now() - start_time).total_seconds()
+            self._update_metrics("status_check", success=False, operation_time=operation_time)
+
+            self.audit_exception(
+                exception=e,
+                operation="check_data_status",
+                additional_data={"operation_time_seconds": operation_time},
+            )
+            raise
+
+    def check_task_status(self) -> dict[str, Any]:
+        """
+        检查任务状态（带治理增强）
+
+        Returns:
+            任务状态信息
+        """
+        try:
+            service = self._get_service()
+            status = service.check_task_status()
+
+            # 审计任务状态查询
+            self.audit_operation(
+                operation="check_task_status",
+                data={
+                    "task_status": status.get("status", "unknown"),
+                    "has_error": "error" in status,
+                },
+            )
+
+            return status
+
+        except Exception as e:
+            self.audit_exception(exception=e, operation="check_task_status")
+            raise
+
+    def stop_task_manager(self):
+        """
+        停止任务管理器（带治理增强）
+        """
+        try:
+            service = self._get_service()
+            service.stop_task_manager()
+
+            # 审计任务停止
+            self.audit_operation(
+                operation="stop_task_manager", data={"stop_time": datetime.now().isoformat()}
+            )
+
+        except Exception as e:
+            self.audit_exception(exception=e, operation="stop_task_manager")
+            raise
+
+    def _update_metrics(self, operation_type: str, success: bool, operation_time: float):
+        """
+        更新性能指标
+
+        Args:
+            operation_type: 操作类型
+            success: 是否成功
+            operation_time: 操作耗时（秒）
+        """
+        self._metrics["total_operations"] += 1
+        self._metrics["last_operation_time"] = datetime.now().isoformat()
+        self._metrics["total_operation_time"] += operation_time
+
+        if success:
+            self._metrics["successful_operations"] += 1
+        else:
+            self._metrics["failed_operations"] += 1
+
+        # 更新操作类型统计
+        if operation_type in self._metrics["operations_by_type"]:
+            self._metrics["operations_by_type"][operation_type] += 1
+
+        # 计算平均操作时间
+        if self._metrics["total_operations"] > 0:
+            self._metrics["average_operation_time"] = (
+                self._metrics["total_operation_time"] / self._metrics["total_operations"]
+            )
+
+    def get_metrics(self) -> dict[str, Any]:
+        """
+        获取服务性能指标
+
+        Returns:
+            性能指标字典
+        """
+        return self._metrics.copy()
+
+    def shutdown(self):
+        """
+        关闭服务
+        """
+        try:
+            if self._service:
+                # 停止任务管理器
+                self._service.stop_task_manager()
+
+                # 审计服务关闭
+                self.audit_operation(
+                    operation="service_shutdown",
+                    data={
+                        "shutdown_time": datetime.now().isoformat(),
+                        "final_metrics": self._metrics.copy(),
+                    },
+                )
+
+            self.logger.info(f"服务 {self.service_name} 已关闭")
+
+        except Exception as e:
+            self.logger.error(f"关闭服务时出错: {e}")
+            self.audit_exception(exception=e, operation="service_shutdown")

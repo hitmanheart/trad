@@ -7,10 +7,8 @@
 """
 
 import json
-
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Dict, List
 
 import pandas as pd
 import plotly.express as px
@@ -80,7 +78,9 @@ class AlertCenterPage(BasePage):
             search_term = st.text_input("搜索告警", placeholder="输入关键词...")
         with col2:
             severity_filter = st.multiselect(
-                "严重级别", ["CRITICAL", "HIGH", "MEDIUM", "LOW"], default=["CRITICAL", "HIGH", "MEDIUM"]
+                "严重级别",
+                ["CRITICAL", "HIGH", "MEDIUM", "LOW"],
+                default=["CRITICAL", "HIGH", "MEDIUM"],
             )
         with col3:
             date_range = st.date_input(
@@ -119,13 +119,19 @@ class AlertCenterPage(BasePage):
             # 告警阈值设置
             st.subheader("告警阈值")
             cpu_threshold = st.slider("CPU使用率阈值 (%)", 0, 100, config.get("cpu_threshold", 80))
-            memory_threshold = st.slider("内存使用率阈值 (%)", 0, 100, config.get("memory_threshold", 85))
-            disk_threshold = st.slider("磁盘使用率阈值 (%)", 0, 100, config.get("disk_threshold", 90))
+            memory_threshold = st.slider(
+                "内存使用率阈值 (%)", 0, 100, config.get("memory_threshold", 85)
+            )
+            disk_threshold = st.slider(
+                "磁盘使用率阈值 (%)", 0, 100, config.get("disk_threshold", 90)
+            )
             # 通知设置
             st.subheader("通知设置")
             email_enabled = st.checkbox("启用邮件通知", config.get("email_enabled", True))
             sms_enabled = st.checkbox("启用短信通知", config.get("sms_enabled", False))
-            email_address = st.text_input("邮件地址", value=config.get("email_address", "admin@example.com"))
+            email_address = st.text_input(
+                "邮件地址", value=config.get("email_address", "admin@example.com")
+            )
             # 保存配置
             if st.button("保存配置"):
                 new_config = {
@@ -142,7 +148,7 @@ class AlertCenterPage(BasePage):
                 st.rerun()
 
     @error_handler
-    def get_realtime_alerts(self) -> List[Dict]:
+    def get_realtime_alerts(self) -> list[dict]:
         """获取实时告警数据"""
         try:
             # 从告警管理器获取实际告警数据
@@ -174,7 +180,9 @@ class AlertCenterPage(BasePage):
             return []
 
     @error_handler
-    def get_filtered_alerts(self, search_term: str, severity_filter: List[str], date_filter: tuple) -> List[Dict]:
+    def get_filtered_alerts(
+        self, search_term: str, severity_filter: list[str], date_filter: tuple
+    ) -> list[dict]:
         """获取过滤后的告警历史"""
         try:
             # 从告警管理器获取历史告警数据
@@ -217,7 +225,7 @@ class AlertCenterPage(BasePage):
             return []
 
     @error_handler
-    def render_alert_card(self, alert: Dict) -> None:
+    def render_alert_card(self, alert: dict) -> None:
         """渲染单个告警卡片"""
         severity = alert.get("severity", "MEDIUM")
         color = self.get_severity_color(severity)
@@ -237,7 +245,7 @@ class AlertCenterPage(BasePage):
             )
 
     @error_handler
-    def render_history_alert_item(self, alert: Dict) -> None:
+    def render_history_alert_item(self, alert: dict) -> None:
         """渲染历史告警项"""
         col1, col2, col3 = st.columns([3, 1, 1])
         with col1:
@@ -251,7 +259,7 @@ class AlertCenterPage(BasePage):
                 st.json(alert)
 
     @error_handler
-    def render_severity_distribution(self, data: List[Dict]) -> None:
+    def render_severity_distribution(self, data: list[dict]) -> None:
         """渲染严重程度分布图"""
         st.subheader("严重程度分布")
         if data:
@@ -265,7 +273,7 @@ class AlertCenterPage(BasePage):
             st.info("暂无数据")
 
     @error_handler
-    def render_type_distribution(self, data: List[Dict]) -> None:
+    def render_type_distribution(self, data: list[dict]) -> None:
         """渲染类型分布图"""
         st.subheader("告警类型分布")
         if data:
@@ -298,14 +306,14 @@ class AlertCenterPage(BasePage):
         return colors.get(severity.upper(), "#6c757d")
 
     @error_handler
-    def save_alert_config(self, config: Dict) -> None:
+    def save_alert_config(self, config: dict) -> None:
         """保存告警配置"""
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.config_path, "w", encoding="utf-8") as f:
             json.dump(config, f, ensure_ascii=False, indent=2)
 
     @error_handler
-    def load_alert_config(self) -> Dict:
+    def load_alert_config(self) -> dict:
         """加载告警配置"""
         if self.config_path.exists():
             with open(self.config_path, encoding="utf-8") as f:

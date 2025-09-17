@@ -1,8 +1,5 @@
-from typing import Dict, Optional, Tuple
-
 import numpy as np
 import pandas as pd
-
 from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_squared_error
 from sklearn.model_selection import train_test_split
@@ -23,7 +20,11 @@ class AdaptiveThresholdSystem:
     """
 
     def __init__(
-        self, market_judge: MarketEnvJudge, config: Optional[Dict] = None, backtest_engine=None, evaluator=None
+        self,
+        market_judge: MarketEnvJudge,
+        config: dict | None = None,
+        backtest_engine=None,
+        evaluator=None,
     ):
         """
         初始化自适应阈值系统
@@ -64,10 +65,12 @@ class AdaptiveThresholdSystem:
         if self.config["model_type"] == "ridge":
             return Ridge(alpha=1.0)
         else:
-            logger.warning(f"Unsupported model type: {self.config['model_type']}. Defaulting to Ridge.")
+            logger.warning(
+                f"Unsupported model type: {self.config['model_type']}. Defaulting to Ridge."
+            )
             return Ridge(alpha=1.0)
 
-    def setup_optimizer(self, param_space: Dict, results_path: str):
+    def setup_optimizer(self, param_space: dict, results_path: str):
         """
         设置超参数优化器
         :param param_space: 参数空间
@@ -88,7 +91,7 @@ class AdaptiveThresholdSystem:
         )
         logger.info("Hyperparameter optimizer setup complete")
 
-    def _create_mock_trader(self, params: Dict) -> BaseTrader:
+    def _create_mock_trader(self, params: dict) -> BaseTrader:
         """
         创建一个用于优化的模拟交易员
         """
@@ -106,7 +109,7 @@ class AdaptiveThresholdSystem:
 
         return MockTrader(**self.config.get("trader_config", {}))
 
-    def run_hyperparameter_optimization(self, data: pd.DataFrame, n_trials: int) -> Optional[Dict]:
+    def run_hyperparameter_optimization(self, data: pd.DataFrame, n_trials: int) -> dict | None:
         """
         运行超参数优化
         :param data: 训练数据
@@ -127,7 +130,9 @@ class AdaptiveThresholdSystem:
 
         return best_params
 
-    def train_model(self, market_data: pd.DataFrame, risk_metrics: pd.DataFrame, threshold_data: pd.DataFrame) -> bool:
+    def train_model(
+        self, market_data: pd.DataFrame, risk_metrics: pd.DataFrame, threshold_data: pd.DataFrame
+    ) -> bool:
         """
         训练自适应阈值模型
         :param market_data: 市场数据
@@ -186,7 +191,9 @@ class AdaptiveThresholdSystem:
             logger.error(f"Failed to train adaptive threshold models: {e}", exc_info=True)
             return False
 
-    def get_adaptive_threshold(self, market_data: pd.DataFrame, risk_metrics: pd.DataFrame) -> Tuple[float, Dict]:
+    def get_adaptive_threshold(
+        self, market_data: pd.DataFrame, risk_metrics: pd.DataFrame
+    ) -> tuple[float, dict]:
         """
         获取自适应阈值
         :param market_data: 当前市场数据
@@ -194,11 +201,18 @@ class AdaptiveThresholdSystem:
         :return: 自适应阈值和详细信息
         """
         try:
-            market_state, confidence, state_probs = self.market_judge.judge_market_state(market_data)
+            market_state, confidence, state_probs = self.market_judge.judge_market_state(
+                market_data
+            )
             logger.info(f"Current market state: {market_state} (confidence: {confidence:.2f})")
 
-            if market_state not in self.threshold_cache or "model" not in self.threshold_cache[market_state]:
-                logger.warning(f"No model found for market state {market_state}, using default threshold.")
+            if (
+                market_state not in self.threshold_cache
+                or "model" not in self.threshold_cache[market_state]
+            ):
+                logger.warning(
+                    f"No model found for market state {market_state}, using default threshold."
+                )
                 return 0.05, {
                     "market_state": market_state,
                     "confidence": confidence,
@@ -210,7 +224,9 @@ class AdaptiveThresholdSystem:
             model = model_info["model"]
             features = model_info["features"]
 
-            input_features = pd.DataFrame([risk_metrics.iloc[-1]], columns=risk_metrics.columns)[features]
+            input_features = pd.DataFrame([risk_metrics.iloc[-1]], columns=risk_metrics.columns)[
+                features
+            ]
 
             threshold = model.predict(input_features)[0]
             logger.info(f"Predicted threshold: {threshold:.4f} for market state {market_state}")
@@ -247,4 +263,6 @@ class AdaptiveThresholdSystem:
             logger.info("Update frequency reached, retraining models...")
             self.train_model(market_data, risk_metrics, threshold_data)
         else:
-            logger.info(f"No update needed. Current count: {self.update_count}/{self.config['update_frequency']}")
+            logger.info(
+                f"No update needed. Current count: {self.update_count}/{self.config['update_frequency']}"
+            )

@@ -1,9 +1,10 @@
 import logging
-
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import pandas as pd
+
+from core.base.unified_base_manager import UnifiedBaseManager
 
 
 # Mock objects for standalone execution and testing
@@ -14,8 +15,8 @@ class MockBaseCanaryPolicy:
         self,
         champion_performance: pd.DataFrame,
         challenger_performance: pd.DataFrame,
-        market_context: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        market_context: str | None = None,
+    ) -> dict[str, Any]:
         # Simplified evaluation logic for mock
         if challenger_performance["returns"].mean() > champion_performance["returns"].mean():
             return {"decision": "PROMOTE", "reason": "Challenger outperforms champion."}
@@ -41,36 +42,44 @@ except ImportError:
     MarketEnvJudge = MockMarketEnvJudge
 
 
-class CanaryManager:
+class CanaryManager(UnifiedBaseManager):
     """
     The CanaryManager is a grayscale decision engine responsible for evaluating the
     performance of a challenger strategy (Canary) against a champion strategy.
     It decides whether to promote, roll back, or maintain the current strategy based on a defined policy.
     """
 
-    def __init__(
+    def _get_default_config(self) -> dict[str, Any]:
+        """获取默认配置"""
+        return {
+            "evaluation_interval": "1d",
+            "min_evaluation_period": 7,
+            "max_history_records": 1000,
+            "enable_market_context": True,
+        }
+
+    def _initialize(
         self,
         champion_strategy_id: str,
         challenger_strategy_id: str,
         policy: BaseCanaryPolicy,
-        config: Optional[Dict[str, Any]] = None,
-    ):
+        **kwargs,
+    ) -> None:
         """
-        Initializes the CanaryManager.
+        初始化CanaryManager
 
         Args:
-            champion_strategy_id (str): The ID of the champion strategy.
-            challenger_strategy_id (str): The ID of the challenger strategy.
-            policy (BaseCanaryPolicy): The policy object used for evaluation and decision-making.
-            config (Optional[Dict[str, Any]]): Configuration for the canary evaluation. Defaults to None.
+            champion_strategy_id: 冠军策略ID
+            challenger_strategy_id: 挑战者策略ID
+            policy: 评估策略对象
+            **kwargs: 其他初始化参数
         """
         self.champion_strategy_id = champion_strategy_id
         self.challenger_strategy_id = challenger_strategy_id
         self.policy = policy
-        self.config = config if config is not None else {}
-        self.history: List[Dict[str, Any]] = []
-        logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
-        logging.info(
+        self.history: list[dict[str, Any]] = []
+
+        self.logger.info(
             f"CanaryManager initialized for champion '{champion_strategy_id}' "
             f"and challenger '{challenger_strategy_id}'."
         )
@@ -82,17 +91,17 @@ class CanaryManager:
         """
         try:
             context = MarketEnvJudge.get_current_environment()
-            logging.info(f"Current market context: {context}")
+            self.logger.info(f"Current market context: {context}")
             return context
         except Exception as e:
-            logging.error(f"Failed to get market context: {e}")
+            self.logger.error(f"Failed to get market context: {e}")
             return "UNKNOWN"
 
     def run_evaluation(
         self,
         champion_performance: pd.DataFrame,
         challenger_performance: pd.DataFrame,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Runs the complete evaluation and decision-making process.
 
@@ -103,12 +112,14 @@ class CanaryManager:
         Returns:
             Dict[str, Any]: A dictionary containing the decision and its rationale.
         """
-        if not isinstance(champion_performance, pd.DataFrame) or not isinstance(challenger_performance, pd.DataFrame):
+        if not isinstance(champion_performance, pd.DataFrame) or not isinstance(
+            challenger_performance, pd.DataFrame
+        ):
             raise ValueError("Performance data must be pandas DataFrames.")
 
         market_context = self.get_current_market_context()
 
-        logging.info("Running canary evaluation...")
+        self.logger.info("Running canary evaluation...")
         evaluation_result = self.policy.evaluate(
             champion_performance, challenger_performance, market_context=market_context
         )
@@ -120,10 +131,10 @@ class CanaryManager:
         }
 
         self.record_decision(decision_details, evaluation_result)
-        logging.info(f"Evaluation complete. Decision: {decision_details['decision']}.")
+        self.logger.info(f"Evaluation complete. Decision: {decision_details['decision']}.")
         return decision_details
 
-    def record_decision(self, decision: Dict[str, Any], evaluation_result: Dict[str, Any]):
+    def record_decision(self, decision: dict[str, Any], evaluation_result: dict[str, Any]):
         """
         Records the history of a canary decision.
 
@@ -140,7 +151,7 @@ class CanaryManager:
             "policy": self.policy.__class__.__name__,
         }
         self.history.append(record)
-        logging.info(f"Decision recorded: {decision['decision']}")
+        self.logger.info(f"Decision recorded: {decision['decision']}")
 
 
 if __name__ == "__main__":

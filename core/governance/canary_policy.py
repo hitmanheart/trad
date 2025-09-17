@@ -1,4 +1,4 @@
-from typing import Any, Dict, Optional
+from typing import Any
 
 import pandas as pd
 
@@ -8,10 +8,12 @@ class BaseCanaryPolicy:
     灰度发布策略的基类，定义了评估挑战者策略表现和决策的接口。
     """
 
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: dict[str, Any]):
         self.config = config
 
-    def evaluate(self, champion_performance: pd.DataFrame, challenger_performance: pd.DataFrame) -> Dict[str, Any]:
+    def evaluate(
+        self, champion_performance: pd.DataFrame, challenger_performance: pd.DataFrame
+    ) -> dict[str, Any]:
         """
         评估挑战者策略相对于冠军策略的表现。
 
@@ -25,7 +27,7 @@ class BaseCanaryPolicy:
         """
         raise NotImplementedError
 
-    def decide(self, evaluation_result: Dict[str, Any]) -> str:
+    def decide(self, evaluation_result: dict[str, Any]) -> str:
         """
         根据评估结果，决定下一步的操作（PROMOTE, ROLLBACK, MAINTAIN）。
 
@@ -43,7 +45,9 @@ class SharpeRatioPolicy(BaseCanaryPolicy):
     基于夏普比率差异的简单灰度发布策略。
     """
 
-    def evaluate(self, champion_performance: pd.DataFrame, challenger_performance: pd.DataFrame) -> Dict[str, Any]:
+    def evaluate(
+        self, champion_performance: pd.DataFrame, challenger_performance: pd.DataFrame
+    ) -> dict[str, Any]:
         champion_sharpe = self._calculate_sharpe(champion_performance)
         challenger_sharpe = self._calculate_sharpe(challenger_performance)
         return {
@@ -52,7 +56,7 @@ class SharpeRatioPolicy(BaseCanaryPolicy):
             "sharpe_diff": challenger_sharpe - champion_sharpe,
         }
 
-    def decide(self, evaluation_result: Dict[str, Any]) -> str:
+    def decide(self, evaluation_result: dict[str, Any]) -> str:
         sharpe_diff = evaluation_result.get("sharpe_diff", 0)
         promotion_threshold = self.config.get("promotion_threshold", 0.1)
         rollback_threshold = self.config.get("rollback_threshold", -0.05)
@@ -80,7 +84,9 @@ class MultiCriteriaPolicy(BaseCanaryPolicy):
     评估多个KPI，并根据权重和阈值进行决策。
     """
 
-    def evaluate(self, champion_performance: pd.DataFrame, challenger_performance: pd.DataFrame) -> Dict[str, Any]:
+    def evaluate(
+        self, champion_performance: pd.DataFrame, challenger_performance: pd.DataFrame
+    ) -> dict[str, Any]:
         champion_kpis = self._calculate_all_kpis(champion_performance)
         challenger_kpis = self._calculate_all_kpis(challenger_performance)
 
@@ -92,7 +98,7 @@ class MultiCriteriaPolicy(BaseCanaryPolicy):
 
         return comparison
 
-    def decide(self, evaluation_result: Dict[str, Any]) -> str:
+    def decide(self, evaluation_result: dict[str, Any]) -> str:
         rules = self.config.get("rules", [])
         promotion_threshold = self.config.get("promotion_score_threshold", 1)
         rollback_threshold = self.config.get("rollback_score_threshold", 1)
@@ -121,7 +127,7 @@ class MultiCriteriaPolicy(BaseCanaryPolicy):
         else:
             return "MAINTAIN"
 
-    def _calculate_all_kpis(self, performance: pd.DataFrame) -> Dict[str, float]:
+    def _calculate_all_kpis(self, performance: pd.DataFrame) -> dict[str, float]:
         if performance.empty or "returns" not in performance.columns:
             return {"sharpe": 0.0, "sortino": 0.0, "max_drawdown": 0.0}
 
@@ -156,7 +162,7 @@ class ContextualCanaryPolicy(BaseCanaryPolicy):
         champion_performance: pd.DataFrame,
         challenger_performance: pd.DataFrame,
         market_env: pd.DataFrame = None,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         在不同市场环境下评估挑战者与冠军策略的表现。
 
@@ -172,8 +178,12 @@ class ContextualCanaryPolicy(BaseCanaryPolicy):
             return {"error": "Market environment data not provided for ContextualCanaryPolicy"}
 
         # 合并表现数据和环境数据
-        champ_perf_env = pd.merge(champion_performance, market_env, left_index=True, right_index=True, how="inner")
-        chall_perf_env = pd.merge(challenger_performance, market_env, left_index=True, right_index=True, how="inner")
+        champ_perf_env = pd.merge(
+            champion_performance, market_env, left_index=True, right_index=True, how="inner"
+        )
+        chall_perf_env = pd.merge(
+            challenger_performance, market_env, left_index=True, right_index=True, how="inner"
+        )
 
         results_by_env = {}
         for env in chall_perf_env["environment"].unique():
@@ -191,7 +201,7 @@ class ContextualCanaryPolicy(BaseCanaryPolicy):
         }
         return results_by_env
 
-    def decide(self, evaluation_result: Dict[str, Any], current_context: Optional[str] = None) -> str:
+    def decide(self, evaluation_result: dict[str, Any], current_context: str | None = None) -> str:
         """
         根据当前市场环境和评估结果进行决策。
 
@@ -227,7 +237,11 @@ class ContextualCanaryPolicy(BaseCanaryPolicy):
             return "MAINTAIN"
 
     def _calculate_sharpe(self, performance: pd.DataFrame) -> float:
-        if performance.empty or "returns" not in performance.columns or performance["returns"].std() == 0:
+        if (
+            performance.empty
+            or "returns" not in performance.columns
+            or performance["returns"].std() == 0
+        ):
             return 0.0
         return (performance["returns"].mean() / performance["returns"].std()) * (252**0.5)
 
@@ -238,7 +252,9 @@ class BayesianABPolicy(BaseCanaryPolicy):
     该策略评估挑战者策略优于冠军策略的概率。
     """
 
-    def evaluate(self, champion_performance: pd.DataFrame, challenger_performance: pd.DataFrame) -> Dict[str, Any]:
+    def evaluate(
+        self, champion_performance: pd.DataFrame, challenger_performance: pd.DataFrame
+    ) -> dict[str, Any]:
         """
         使用贝叶斯方法计算挑战者优于冠军的概率。
 
@@ -277,7 +293,7 @@ class BayesianABPolicy(BaseCanaryPolicy):
 
         return {"prob_challenger_is_better": prob_better, "expected_lift": expected_lift}
 
-    def decide(self, evaluation_result: Dict[str, Any]) -> str:
+    def decide(self, evaluation_result: dict[str, Any]) -> str:
         """
         根据贝叶斯概率做出决策。
 
@@ -289,7 +305,9 @@ class BayesianABPolicy(BaseCanaryPolicy):
         """
         prob_better = evaluation_result.get("prob_challenger_is_better", 0.5)
         promotion_threshold = self.config.get("promotion_threshold", 0.95)  # 95%的概率优于冠军
-        rollback_threshold = self.config.get("rollback_threshold", 0.5)  # 低于50%的概率，说明可能更差
+        rollback_threshold = self.config.get(
+            "rollback_threshold", 0.5
+        )  # 低于50%的概率，说明可能更差
 
         if prob_better > promotion_threshold:
             return "PROMOTE"

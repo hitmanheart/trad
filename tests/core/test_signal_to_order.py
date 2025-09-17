@@ -120,7 +120,9 @@ class TestSignalConverter:
         """测试计算决策价值"""
         # 模拟现金和持仓
         self.mock_portfolio.get_available_cash = Mock(return_value=10000.0)
-        self.mock_portfolio.get_total_position = Mock(side_effect=lambda symbol: 100 if symbol == "000001.SZ" else 0)
+        self.mock_portfolio.get_total_position = Mock(
+            side_effect=lambda symbol: 100 if symbol == "000001.SZ" else 0
+        )
 
         value = self.converter._get_decision_value(self.mock_portfolio, self.sample_market_data)
         # 现金10000 + 持仓价值(100 * 10.0) = 11000
@@ -212,7 +214,10 @@ class TestSignalConverter:
 
     def test_convert_signals_multiple_signals(self):
         """测试多个信号转换"""
-        signals = [Signal(symbol="000001.SZ", target_position=0.3), Signal(symbol="000002.SZ", target_position=0.2)]
+        signals = [
+            Signal(symbol="000001.SZ", target_position=0.3),
+            Signal(symbol="000002.SZ", target_position=0.2),
+        ]
 
         # 模拟组合状态
         self.mock_portfolio.get_total_position = Mock(return_value=0)

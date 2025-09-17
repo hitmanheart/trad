@@ -69,7 +69,9 @@ class TestConfigIntegration:
 
         # 检查必要的MongoDB配置项
         if mongodb_config:  # 如果MongoDB配置存在
-            assert "host" in mongodb_config or "enabled" in mongodb_config, "MongoDB配置应包含基本信息"
+            assert (
+                "host" in mongodb_config or "enabled" in mongodb_config
+            ), "MongoDB配置应包含基本信息"
 
     def test_get_strategy_config(self):
         """测试获取策略配置"""

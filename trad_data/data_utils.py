@@ -1,5 +1,4 @@
 import re
-
 from datetime import datetime
 
 from core.logging.log_config import get_logger
@@ -37,7 +36,9 @@ def format_date(date_str: str, input_format="%Y-%m-%d", output_format="%Y%m%d") 
         return datetime.strptime(date_str, input_format).strftime(output_format)
     except (ValueError, TypeError):
         # 如果格式化失败，返回原字符串，并记录警告
-        logger.debug(f"Date formatting failed for '{date_str}' with format '{input_format}'. Returning original.")
+        logger.debug(
+            f"Date formatting failed for '{date_str}' with format '{input_format}'. Returning original."
+        )
         return date_str
 
 

@@ -14,9 +14,9 @@ from optim.evolutionary_optimizer import EvolutionaryOptimizer
 
 from backtest.engine.backtest_engine import BacktestEngine
 from config import get_config
+from core.data_manager_factory import get_loader
 from core.evaluation.ssot_evaluator import SSOTEvaluator
 from core.logging.log_config import get_logger
-from data.data_loader import DataLoader
 from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
 from strategies.ai_traders.genetic_trader import GeneticTrader
 from strategies.ai_traders.trader_stable import TradingEnv
@@ -37,7 +37,8 @@ def main():
 
         # 2. 加载数据
         logger.info("📊 加载数据...")
-        data_loader = DataLoader(config)
+        # 使用本地数据源而非API数据源
+        data_loader = get_loader(singleton=True, source="local")
         market_data = data_loader.load_all_historical_data()
         if market_data.empty:
             logger.error("❌ 未加载任何市场数据，无法继续。请检查数据源配置。")
@@ -62,7 +63,11 @@ def main():
             return GeneticTrader(state_size, action_size, params)
 
         # 定义参数空间
-        param_space = {"layer_sizes": [32, 64, 128], "mutation_rate": (0.01, 0.2), "crossover_rate": (0.6, 0.9)}
+        param_space = {
+            "layer_sizes": [32, 64, 128],
+            "mutation_rate": (0.01, 0.2),
+            "crossover_rate": (0.6, 0.9),
+        }
 
         # 4. 实例化进化优化器
         logger.info("🧬 实例化进化优化器...")

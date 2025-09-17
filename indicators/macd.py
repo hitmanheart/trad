@@ -8,7 +8,9 @@ class MACD(BaseIndicator):
     Moving Average Convergence Divergence (MACD) Indicator.
     """
 
-    def __init__(self, fast_period: int = 12, slow_period: int = 26, signal_period: int = 9, **kwargs):
+    def __init__(
+        self, fast_period: int = 12, slow_period: int = 26, signal_period: int = 9, **kwargs
+    ):
         """
         Initializes the MACD indicator.
 

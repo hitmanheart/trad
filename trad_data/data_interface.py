@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-
 from abc import ABC, abstractmethod
 
 import pandas as pd
@@ -99,7 +98,9 @@ class StandardDataFormat:
             if date_col in standardized_df.columns:
                 try:
                     if not pd.api.types.is_datetime64_any_dtype(standardized_df[date_col]):
-                        standardized_df[date_col] = pd.to_datetime(standardized_df[date_col], errors="coerce")
+                        standardized_df[date_col] = pd.to_datetime(
+                            standardized_df[date_col], errors="coerce"
+                        )
                 except Exception as e:
                     logging.warning(f"Failed to convert {date_col} to datetime: {e}")
 
@@ -119,7 +120,9 @@ class StandardDataFormat:
 
         if "date" in df.columns and not pd.api.types.is_datetime64_any_dtype(df["date"]):
             return False
-        if "report_date" in df.columns and not pd.api.types.is_datetime64_any_dtype(df["report_date"]):
+        if "report_date" in df.columns and not pd.api.types.is_datetime64_any_dtype(
+            df["report_date"]
+        ):
             return False
         if "symbol" in df.columns and df["symbol"].dtype != object:
             return False
@@ -134,7 +137,11 @@ class StandardDataFormat:
         except Exception:
             return False
 
-        date_col = "date" if "date" in df.columns else ("report_date" if "report_date" in df.columns else None)
+        date_col = (
+            "date"
+            if "date" in df.columns
+            else ("report_date" if "report_date" in df.columns else None)
+        )
         if date_col is not None:
             try:
                 if not df[date_col].is_monotonic_increasing:
@@ -151,6 +158,13 @@ class DataQualityStandards:
 
     MISSING_VALUE_TOLERANCE: float = 0.05  # 5%
     OUTLIER_THRESHOLD: float = 3.0  # 3倍标准差
+
+    # 股本数据质量标准
+    SHARE_CAPITAL_MISSING_TOLERANCE: float = 0.10  # 股本数据允许10%缺失
+    MIN_SHARE_VALUE: float = 1000000  # 最小股本数量（100万股）
+    MAX_SHARE_VALUE: float = 100000000000  # 最大股本数量（1000亿股）
+    MIN_MARKET_VALUE: float = 100000000  # 最小市值（1亿元）
+    MAX_MARKET_VALUE: float = 10000000000000  # 最大市值（10万亿元）
 
     @staticmethod
     def validate_stock_data(df: pd.DataFrame) -> bool:
@@ -182,3 +196,134 @@ class DataQualityStandards:
                 return False
 
         return True
+
+    @staticmethod
+    def validate_share_capital_data(df: pd.DataFrame) -> dict:
+        """验证股本数据质量
+        Args:
+            df: 股本数据DataFrame
+        Returns:
+            dict: 包含验证结果和详细信息的字典
+        """
+        result = {
+            "is_valid": True,
+            "quality_score": 0.0,
+            "issues": [],
+            "warnings": [],
+            "statistics": {},
+        }
+
+        if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+            result["is_valid"] = False
+            result["issues"].append("数据为空或格式错误")
+            return result
+
+        total_checks = 0
+        passed_checks = 0
+
+        # 1. 检查必要字段
+        required_fields = ["symbol", "date"]
+        for field in required_fields:
+            total_checks += 1
+            if field in df.columns and not df[field].isna().all():
+                passed_checks += 1
+            else:
+                result["issues"].append(f"缺少必要字段: {field}")
+
+        # 2. 检查股本字段存在性和合理性
+        share_fields = ["total_shares", "float_shares"]
+        share_fields_present = [f for f in share_fields if f in df.columns]
+
+        if share_fields_present:
+            total_checks += 1
+            passed_checks += 1
+
+            # 检查股本数值合理性
+            for field in share_fields_present:
+                if field in df.columns:
+                    series = df[field].dropna()
+                    if len(series) > 0:
+                        # 检查数值范围
+                        min_val = series.min()
+                        max_val = series.max()
+
+                        if min_val < DataQualityStandards.MIN_SHARE_VALUE:
+                            result["warnings"].append(f"{field}存在异常小值: {min_val}")
+
+                        if max_val > DataQualityStandards.MAX_SHARE_VALUE:
+                            result["warnings"].append(f"{field}存在异常大值: {max_val}")
+
+                        # 检查缺失率
+                        missing_ratio = df[field].isna().sum() / len(df)
+                        if missing_ratio > DataQualityStandards.SHARE_CAPITAL_MISSING_TOLERANCE:
+                            result["warnings"].append(f"{field}缺失率过高: {missing_ratio:.1%}")
+        else:
+            result["warnings"].append("未找到股本相关字段")
+
+        # 3. 检查市值字段
+        market_value_fields = ["total_market_value", "float_market_value"]
+        mv_fields_present = [f for f in market_value_fields if f in df.columns]
+
+        if mv_fields_present:
+            total_checks += 1
+            passed_checks += 1
+
+            for field in mv_fields_present:
+                series = df[field].dropna()
+                if len(series) > 0:
+                    min_val = series.min()
+                    max_val = series.max()
+
+                    if min_val < DataQualityStandards.MIN_MARKET_VALUE:
+                        result["warnings"].append(f"{field}存在异常小值: {min_val}")
+
+                    if max_val > DataQualityStandards.MAX_MARKET_VALUE:
+                        result["warnings"].append(f"{field}存在异常大值: {max_val}")
+
+        # 4. 检查数据逻辑一致性
+        if "total_shares" in df.columns and "float_shares" in df.columns:
+            total_checks += 1
+            # 流通股本应该小于等于总股本
+            valid_ratio = (df["float_shares"] <= df["total_shares"]).sum() / len(df)
+            if valid_ratio > 0.95:  # 95%以上的数据应该满足逻辑
+                passed_checks += 1
+            else:
+                result["issues"].append(f"流通股本大于总股本的比例过高: {1 - valid_ratio:.1%}")
+
+        if "total_market_value" in df.columns and "float_market_value" in df.columns:
+            total_checks += 1
+            # 流通市值应该小于等于总市值
+            valid_ratio = (df["float_market_value"] <= df["total_market_value"]).sum() / len(df)
+            if valid_ratio > 0.95:
+                passed_checks += 1
+            else:
+                result["issues"].append(f"流通市值大于总市值的比例过高: {1 - valid_ratio:.1%}")
+
+        # 5. 检查日期格式
+        if "date" in df.columns:
+            total_checks += 1
+            try:
+                pd.to_datetime(
+                    df["date"].dropna().iloc[0] if len(df["date"].dropna()) > 0 else None
+                )
+                passed_checks += 1
+            except (ValueError, IndexError, TypeError):
+                result["issues"].append("日期格式错误")
+
+        # 计算质量评分
+        result["quality_score"] = passed_checks / total_checks if total_checks > 0 else 0.0
+
+        # 如果有严重问题，标记为无效
+        if len(result["issues"]) > 0:
+            result["is_valid"] = False
+
+        # 统计信息
+        result["statistics"] = {
+            "total_records": len(df),
+            "total_checks": total_checks,
+            "passed_checks": passed_checks,
+            "issues_count": len(result["issues"]),
+            "warnings_count": len(result["warnings"]),
+        }
+
+        return result

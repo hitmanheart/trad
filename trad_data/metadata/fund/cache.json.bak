@@ -1,0 +1,32 @@
+{
+  "metadata": {
+    "data_type": "fund",
+    "last_updated": "2025-09-17T09:09:27.461603",
+    "file_count": 1,
+    "total_size_mb": 0.0,
+    "date_range": {
+      "start_date": "2023-01-01T00:00:00",
+      "end_date": "2023-01-02T00:00:00"
+    },
+    "files": [
+      {
+        "path": "test_fund_data.csv",
+        "size_mb": 0.0,
+        "modified_time": "2025-09-17T09:09:27.453481",
+        "date_range": {
+          "start": "2023-01-01T00:00:00",
+          "end": "2023-01-02T00:00:00"
+        }
+      }
+    ],
+    "quality_issues": [],
+    "summary": {
+      "status": "healthy",
+      "file_count": 1,
+      "total_size_mb": 0.0,
+      "quality_issues_count": 0,
+      "date_range_days": 2
+    }
+  },
+  "last_update_time": "2025-09-17T09:09:27.471574"
+}

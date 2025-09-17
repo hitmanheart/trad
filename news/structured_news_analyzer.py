@@ -5,16 +5,15 @@
 
 import json
 import logging
-
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any
 
 # 依赖
 from news.analyzers.news_policy_analyzer import NewsPolicyAnalyzer
 from news.analyzers.news_policy_baseloader import BaseNewsLoader
 from news.entity_relation_extractor import EntityRelationExtractor
 from news.event_chain_tracker import EventChainTracker
-from news.loaders.jinshi_news_loader import JinshiNewsLoader  # Default loader
+from news.loaders.eastmoney_news_loader import EastMoneyNewsLoader  # Default loader
 
 # 配置日志
 logger = logging.getLogger(__name__)
@@ -23,12 +22,14 @@ logger = logging.getLogger(__name__)
 class StructuredNewsAnalyzer:
     """结构化新闻分析器"""
 
-    def __init__(self, entity_relation_extractor: EntityRelationExtractor, news_loader: BaseNewsLoader = None):
+    def __init__(
+        self, entity_relation_extractor: EntityRelationExtractor, news_loader: BaseNewsLoader = None
+    ):
         self.entity_extractor = entity_relation_extractor
         self.event_tracker = EventChainTracker(self.entity_extractor)
 
         if news_loader is None:
-            news_loader = JinshiNewsLoader()
+            news_loader = EastMoneyNewsLoader()
 
         self.policy_analyzer = NewsPolicyAnalyzer(
             news_loader=news_loader, entity_relation_extractor=self.entity_extractor
@@ -45,9 +46,9 @@ class StructuredNewsAnalyzer:
             "event_chain_weight": 0.2,
         }
 
-    def analyze_structured_news(self, news_data: List[Dict]) -> Dict:
+    def analyze_structured_news(self, news_data: list[dict]) -> dict:
         """分析结构化新闻数据"""
-        results: Dict[str, Any] = {
+        results: dict[str, Any] = {
             "total_news": len(news_data),
             "entities": {},
             "relations": [],
@@ -88,10 +89,10 @@ class StructuredNewsAnalyzer:
             logger.error(f"结构化新闻分析失败: {e}", exc_info=True)
             return self._fallback_analysis(news_data)
 
-    def _extract_entities_and_relations(self, news_data: List[Dict]) -> Dict:
+    def _extract_entities_and_relations(self, news_data: list[dict]) -> dict:
         """抽取实体和关系"""
-        entities: Dict[str, Any] = {}
-        relations: List[Dict] = []
+        entities: dict[str, Any] = {}
+        relations: list[dict] = []
 
         for news in news_data:
             text = news.get("content", "") or news.get("title", "")
@@ -143,7 +144,7 @@ class StructuredNewsAnalyzer:
             "relation_count": len(relations),
         }
 
-    def _track_event_chains(self, news_data: List[Dict]) -> Dict:
+    def _track_event_chains(self, news_data: list[dict]) -> dict:
         """追踪事件链"""
         for news in news_data:
             self.event_tracker.process_news(news)
@@ -177,12 +178,13 @@ class StructuredNewsAnalyzer:
         return {
             "chains": chain_data,
             "total_chains": len(filtered_chains),
-            "avg_impact_strength": sum(c.impact_strength for c in filtered_chains) / len(filtered_chains)
+            "avg_impact_strength": sum(c.impact_strength for c in filtered_chains)
+            / len(filtered_chains)
             if filtered_chains
             else 0,
         }
 
-    def _validate_market_impact(self, news_data: List[Dict], analysis_results: Dict) -> Dict:
+    def _validate_market_impact(self, news_data: list[dict], analysis_results: dict) -> dict:
         """验证市场影响"""
         validation_metrics = {
             "entity_relevance": 0.0,
@@ -193,14 +195,19 @@ class StructuredNewsAnalyzer:
         # 实际实现需要对接行情数据和历史回测系统
         return validation_metrics
 
-    def _generate_combined_signals(self, base_analysis: List[Dict], structured_results: Dict) -> List[Dict]:
+    def _generate_combined_signals(
+        self, base_analysis: list[dict], structured_results: dict
+    ) -> list[dict]:
         """生成综合信号"""
         signals = []
 
         # 基于实体关系的信号
         if "entities" in structured_results:
             for entity_name, entity_data in structured_results["entities"].items():
-                if entity_data.get("type") == "company" and abs(entity_data.get("avg_sentiment", 0)) > 0.3:
+                if (
+                    entity_data.get("type") == "company"
+                    and abs(entity_data.get("avg_sentiment", 0)) > 0.3
+                ):
                     signals.append(
                         {
                             "type": "entity_sentiment",
@@ -243,7 +250,9 @@ class StructuredNewsAnalyzer:
         try:
             start_index = text.index(entity_name)
             window = text[
-                max(0, start_index - window_size) : min(len(text), start_index + len(entity_name) + window_size)
+                max(0, start_index - window_size) : min(
+                    len(text), start_index + len(entity_name) + window_size
+                )
             ]
 
             positive_count = sum(1 for word in positive_words if word in window)
@@ -256,7 +265,7 @@ class StructuredNewsAnalyzer:
         except ValueError:
             return 0.0
 
-    def _fallback_analysis(self, news_data: List[Dict]) -> Dict:
+    def _fallback_analysis(self, news_data: list[dict]) -> dict:
         """在发生严重错误时提供降级的基础分析"""
         logger.warning("执行降级分析流程")
         return {
@@ -270,7 +279,7 @@ class StructuredNewsAnalyzer:
             "error": "结构化分析失败，使用降级分析结果",
         }
 
-    def get_real_time_insights(self, entity_name: str) -> Dict:
+    def get_real_time_insights(self, entity_name: str) -> dict:
         """获取特定实体的实时洞察"""
         # 此功能依赖于 event_tracker 的实时状态
         insights = {
@@ -319,7 +328,9 @@ if __name__ == "__main__":
         },
         {
             "title": "工商银行回应降准：将改善银行盈利能力",
-            "content": ("工商银行表示，央行降准有助于降低银行资金成本，" "改善盈利能力，对银行业构成实质性利好。"),
+            "content": (
+                "工商银行表示，央行降准有助于降低银行资金成本，改善盈利能力，对银行业构成实质性利好。"
+            ),
             "publish_time": "2024-01-15T10:30:00",
             "source": "工商银行公告",
         },

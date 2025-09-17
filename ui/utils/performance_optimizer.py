@@ -8,8 +8,8 @@
 
 import functools
 import time
-
-from typing import Any, Callable, Dict, List, Optional, TypeVar
+from collections.abc import Callable
+from typing import Any, TypeVar
 
 import pandas as pd
 import streamlit as st
@@ -88,7 +88,7 @@ def cache_dataframe(df: pd.DataFrame) -> pd.DataFrame:
 
 
 @st.cache_data(ttl=3600)  # 1小时缓存
-def cache_dict(data: Dict[str, Any]) -> Dict[str, Any]:
+def cache_dict(data: dict[str, Any]) -> dict[str, Any]:
     """缓存字典数据
 
     Args:
@@ -101,7 +101,7 @@ def cache_dict(data: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @st.cache_data(ttl=3600)  # 1小时缓存
-def cache_list(data: List[Any]) -> List[Any]:
+def cache_list(data: list[Any]) -> list[Any]:
     """缓存列表数据
 
     Args:
@@ -133,8 +133,8 @@ def optimize_dataframe_display(df: pd.DataFrame, max_rows: int = 1000) -> pd.Dat
 
 
 def batch_process(
-    items: List[Any], batch_size: int = 100, process_func: Optional[Callable[[Any], Any]] = None
-) -> List[Any]:
+    items: list[Any], batch_size: int = 100, process_func: Callable[[Any], Any] | None = None
+) -> list[Any]:
     """批处理列表项，避免一次处理过多数据
 
     Args:
@@ -193,7 +193,11 @@ def optimize_component_rendering(component_func: Callable[..., Any]) -> Callable
 def clear_performance_cache() -> None:
     """清除性能优化相关的缓存"""
     # 清除session_state中的lazy_load缓存
-    keys_to_clear = [k for k in st.session_state.keys() if k.startswith("lazy_load_") or k.startswith("component_")]
+    keys_to_clear = [
+        k
+        for k in st.session_state.keys()
+        if k.startswith("lazy_load_") or k.startswith("component_")
+    ]
     for key in keys_to_clear:
         del st.session_state[key]
 

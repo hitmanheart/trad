@@ -11,21 +11,18 @@
 import asyncio
 import json
 import os
-
 from dataclasses import asdict, is_dataclass
 from datetime import datetime
 
 import numpy as np
 import pandas as pd
 
-from traders.trader_manager import TraderManager
-
-from autogen.autogen_service import AutoGenService
+from autogen.autogen_service import AutogenService
 from autogen.evolution_zoned import ZonedEvolutionRunner
 from config import get_config
+from core.data_manager_factory import get_loader
 from core.logging.log_config import get_logger
-from data.data_loader import DataLoader
-from strategies.strategy_manager import StrategyManager
+from traders.trader_manager import TraderManager
 
 # 初始化日志
 logger = get_logger("AutoGenRunner")
@@ -56,43 +53,94 @@ async def main():
         logger.info("🔧 初始化配置和管理器...")
         config = get_config()
         trader_manager = TraderManager(config)
-        strategy_manager = StrategyManager(config, trader_manager)
-        data_loader = DataLoader(config)
+        data_loader = get_loader(singleton=True, source="local")  # 使用本地数据源
 
         # 2. 加载历史数据
         logger.info("📊 加载历史数据...")
-        market_data = data_loader.load_all_historical_data()
-        if market_data.empty:
+        # 使用一个示例股票代码加载数据，实际应用中可能需要加载多只股票
+        try:
+            market_data = data_loader.load_stock_data(
+                symbol="000001.SZ",  # 示例股票代码
+                start_date="2022-01-01",
+                end_date="2024-12-31",
+            )
+        except Exception as e:
+            logger.warning(f"⚠️ 加载历史数据失败: {e}")
+            market_data = pd.DataFrame()
+
+        if market_data is None or market_data.empty:
             logger.warning("⚠️ 未找到历史数据，将使用模拟数据进行测试。")
             dates = pd.to_datetime(pd.date_range(start="2022-01-01", periods=500))
             market_data = pd.DataFrame(
                 {
-                    "high": 101 + pd.Series(range(len(dates))).cumsum() * 0.1 + np.random.normal(0, 1, len(dates)),
-                    "low": 99 + pd.Series(range(len(dates))).cumsum() * 0.1 + np.random.normal(0, 1, len(dates)),
-                    "close": 100 + pd.Series(range(len(dates))).cumsum() * 0.1 + np.random.normal(0, 1, len(dates)),
+                    "open": 100
+                    + pd.Series(range(len(dates))).cumsum() * 0.1
+                    + np.random.normal(0, 1, len(dates)),
+                    "high": 101
+                    + pd.Series(range(len(dates))).cumsum() * 0.1
+                    + np.random.normal(0, 1, len(dates)),
+                    "low": 99
+                    + pd.Series(range(len(dates))).cumsum() * 0.1
+                    + np.random.normal(0, 1, len(dates)),
+                    "close": 100
+                    + pd.Series(range(len(dates))).cumsum() * 0.1
+                    + np.random.normal(0, 1, len(dates)),
                     "volume": np.random.randint(1000000, 10000000, len(dates)),
                 },
                 index=dates,
             )
         logger.info(f"✅ 数据加载完成，共 {len(market_data)} 条记录")
 
-        # 3. 创建自动进化服务
-        autogen_service = AutoGenService(strategy_manager, trader_manager, market_data)
-        zoned_evolution_runner = ZonedEvolutionRunner(autogen_service.backtest_engine, config)
+        # 3. 创建自动进化服务所需的组件
+        from autogen.evaluator import StrategyEvaluator as Evaluator
+        from autogen.generator import StrategyGenerator
+        from autogen.persistence.mongo_adapter import MongoPersistenceAdapter
+
+        # 创建各个组件
+        from autogen.search_space import get_default_search_space
+        from backtest.engine.backtest_engine import BacktestEngine
+        from core.governance.evolution_monitor import EvolutionMonitor
+
+        search_space = get_default_search_space()
+        generator = StrategyGenerator(search_space)
+
+        # 创建回测引擎和适应度权重
+        backtest_engine = BacktestEngine()
+        fitness_weights = {
+            "trend": {"return": 0.4, "sharpe": 0.3, "max_drawdown": 0.2, "win_rate": 0.1},
+            "opportunistic": {"return": 0.3, "sharpe": 0.4, "max_drawdown": 0.2, "win_rate": 0.1},
+        }
+        evaluator = Evaluator(backtest_engine, fitness_weights)
+        persistence = MongoPersistenceAdapter()
+        monitor = EvolutionMonitor()
+
+        # 创建自动进化服务
+        autogen_service = AutogenService(generator, evaluator, persistence, monitor)
+        zoned_evolution_runner = ZonedEvolutionRunner()
 
         # 4. 运行分区进化
         logger.info("🔄 开始分区进化...")
-        zoned_results, summary = await zoned_evolution_runner.run_evolution()
+        zoned_results = zoned_evolution_runner.run_zoned_evolution(
+            data=market_data, symbol="000001.SZ", max_generations=10, population_size=20
+        )
 
         logger.info("\n📊 分区进化完成：")
-        logger.info(f"   成功进化: {summary['successful_evolutions']}")
-        logger.info(f"   注册策略: {summary['registered_strategies']}")
-        for env, metrics in summary["environment_breakdown"].items():
-            logger.info(f"   - {env}: Sharpe={metrics['sharpe_ratio']:.2f}, Return={metrics['total_return']:.2%}")
+        for result in zoned_results:
+            logger.info(f"  环境: {result.environment}")
+            if result.success and result.performance_metrics:
+                fitness = result.performance_metrics.get("fitness", 0.0)
+                logger.info(f"  适应度: {fitness:.4f}")
+            else:
+                logger.info(f"  状态: 失败 - {result.error_message}")
+            logger.info(f"  策略ID: {result.strategy_id}")
+
+        logger.info(f"\n📈 总结: 成功完成{len(zoned_results)}个环境的策略进化")
 
         # 保存分区进化结果
+        results_dir = config.get("evolution_results_path") or "autogen/output"
+        os.makedirs(results_dir, exist_ok=True)
         results_path = os.path.join(
-            config.get("evolution_results_path"), f"zoned_evolution_{datetime.now():%Y%m%d_%H%M%S}.json"
+            results_dir, f"zoned_evolution_{datetime.now():%Y%m%d_%H%M%S}.json"
         )
         serializable_results = serialize_results(zoned_results)
         with open(results_path, "w", encoding="utf-8") as f:

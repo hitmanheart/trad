@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any
 
 from .event_types import EventType
 
@@ -29,7 +29,7 @@ class MarketEvent(Event):
     symbol: str
     data_date: datetime
     # 可选字段（有默认值）
-    data: Dict[str, Any] = field(default_factory=dict)
+    data: dict[str, Any] = field(default_factory=dict)
     # 初始化后生成的字段
     timestamp: datetime = field(init=False)
 
@@ -52,8 +52,8 @@ class SignalEvent(Event):
     signal_type: str
     # 可选字段（有默认值）
     strength: float = 1.0
-    target_position: Optional[float] = None
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    target_position: float | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
     timestamp: datetime = field(default_factory=datetime.now)
 
     def __post_init__(self):
@@ -75,9 +75,9 @@ class OrderEvent(Event):
     quantity: int
     direction: str
     # 可选字段（有默认值）
-    price: Optional[float] = None
-    order_id: Optional[str] = None
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    price: float | None = None
+    order_id: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
     timestamp: datetime = field(default_factory=datetime.now)
 
     def __post_init__(self):
@@ -100,10 +100,71 @@ class FillEvent(Event):
     fill_price: float
     # 可选字段（有默认值）
     commission: float = 0.0
-    order_id: Optional[str] = None
-    fill_id: Optional[str] = None
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    order_id: str | None = None
+    fill_id: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
     timestamp: datetime = field(default_factory=datetime.now)
 
     def __post_init__(self):
         self.type = EventType.FILL
+
+
+@dataclass
+class DataSaveEvent(Event):
+    """
+    数据保存事件
+    当数据文件被保存时触发，用于通知元数据更新系统。
+    """
+
+    # 必须提供的字段
+    file_path: str  # 保存的文件路径
+    data_type: str  # 数据类型：stock_data, news_data等
+    symbol: str | None = None  # 股票代码（如果适用）
+    # 可选字段
+    file_size: int | None = None  # 文件大小
+    record_count: int | None = None  # 记录数量
+    metadata: dict[str, Any] = field(default_factory=dict)
+    timestamp: datetime = field(default_factory=datetime.now)
+
+    def __post_init__(self):
+        self.type = EventType.DATA_SAVE
+
+
+@dataclass
+class BatchOperationEvent(Event):
+    """
+    批量操作事件
+    当开始或结束批量数据操作时触发，用于优化元数据更新策略。
+    """
+
+    # 必须提供的字段
+    operation_id: str  # 批量操作唯一标识
+    operation_type: str  # 操作类型：batch_start, batch_end
+    # 可选字段
+    expected_file_count: int | None = None  # 预期文件数量
+    actual_file_count: int | None = None  # 实际处理文件数量
+    metadata: dict[str, Any] = field(default_factory=dict)
+    timestamp: datetime = field(default_factory=datetime.now)
+
+    def __post_init__(self):
+        self.type = EventType.BATCH_OPERATION
+
+
+@dataclass
+class MetadataUpdateEvent(Event):
+    """
+    元数据更新事件
+    当元数据索引需要更新时触发。
+    """
+
+    # 必须提供的字段
+    update_type: str  # 更新类型：incremental, full_rebuild
+    target_paths: list[str]  # 需要更新的路径列表
+    # 可选字段
+    batch_id: str | None = None  # 批次标识
+    priority: str = "normal"  # 优先级：high, normal, low
+    metadata: dict[str, Any] = field(default_factory=dict)
+    timestamp: datetime = field(default_factory=datetime.now)
+
+    def __post_init__(self):
+        self.type = EventType.METADATA_UPDATE

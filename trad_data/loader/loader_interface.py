@@ -12,7 +12,9 @@ class DataInterface(ABC):
         self.cfg = cfg
 
     @abstractmethod
-    def load_stock_daily(self, stock_code: str, start_date: str, end_date: str, **kwargs) -> pd.DataFrame | None:
+    def load_stock_daily(
+        self, stock_code: str, start_date: str, end_date: str, **kwargs
+    ) -> pd.DataFrame | None:
         """
         加载股票日线数据。
         """
@@ -26,7 +28,9 @@ class DataInterface(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def load_index_daily(self, index_code: str, start_date: str, end_date: str, **kwargs) -> pd.DataFrame | None:
+    def load_index_daily(
+        self, index_code: str, start_date: str, end_date: str, **kwargs
+    ) -> pd.DataFrame | None:
         """
         加载指数日线数据。
         """

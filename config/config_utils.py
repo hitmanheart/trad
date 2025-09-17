@@ -1,8 +1,7 @@
 import json
 import logging
 import os
-
-from typing import Any, Dict
+from typing import Any
 
 # Assuming config_validator and env_loader are in the same package.
 from .config_validator import ConfigValidator
@@ -11,7 +10,7 @@ from .env_loader import load_env
 logger = logging.getLogger(__name__)
 
 
-def load_config(config_file: str = "config/config.json") -> Dict[str, Any]:
+def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
     """
     加载、验证并返回配置。
     如果配置文件不存在，会尝试从环境变量加载并创建一个默认的。
@@ -76,7 +75,7 @@ def load_config(config_file: str = "config/config.json") -> Dict[str, Any]:
     return config
 
 
-def save_config(config_data: Dict[str, Any], config_file: str = "config/config.json") -> bool:
+def save_config(config_data: dict[str, Any], config_file: str = "config/config.json") -> bool:
     """
     将配置字典保存到JSON文件。
 

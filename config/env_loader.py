@@ -1,12 +1,11 @@
 import json
 import os
-
-from typing import Any, Dict
+from typing import Any
 
 from dotenv import load_dotenv
 
 
-def load_env() -> Dict[str, Any]:
+def load_env() -> dict[str, Any]:
     """Loads .env file and returns environment variables as a dict."""
     load_dotenv()
     return os.environ
@@ -35,7 +34,7 @@ class EnvLoader:
         self.config = self._apply_env_overrides(merged)
 
     # ------------------------------ 基础加载 ------------------------------
-    def _load_config_file(self) -> Dict[str, Any]:
+    def _load_config_file(self) -> dict[str, Any]:
         """加载 config.json（若缺失或格式错误则返回空字典）"""
         if not os.path.exists(self.config_file_path):
             return {}
@@ -47,7 +46,7 @@ class EnvLoader:
             print(f"警告: 读取配置文件失败: {e}，将使用默认配置与环境变量覆盖")
             return {}
 
-    def _get_default_config(self) -> Dict[str, Any]:
+    def _get_default_config(self) -> dict[str, Any]:
         """默认配置，尽量覆盖系统运行所需关键项"""
         return {
             "data_sources": {"preferred": "tushare", "tushare": {"api_key": ""}},
@@ -72,13 +71,17 @@ class EnvLoader:
             "training": {"epochs": 100, "batch_size": 32, "learning_rate": 0.001},
             "backtest": {"default_duration": "3y", "max_workers": 4},
             "stock_pool_config_path": "config/stock_pool_config.json",
-            "risk_management": {"base_max_drawdown": 0.1, "base_max_position_size": 0.3, "base_daily_loss_limit": 0.05},
+            "risk_management": {
+                "base_max_drawdown": 0.1,
+                "base_max_position_size": 0.3,
+                "base_daily_loss_limit": 0.05,
+            },
             "fund_behavior": {"large_order_threshold": 0.005},
             "system": {"python_unbuffered": 1, "timezone": "Asia/Shanghai"},
         }
 
     # ------------------------------ 环境覆盖 ------------------------------
-    def _apply_env_overrides(self, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    def _apply_env_overrides(self, cfg: dict[str, Any]) -> dict[str, Any]:
         """应用环境变量覆盖项"""
         # 深拷贝以避免外部引用被修改
         result = json.loads(json.dumps(cfg))
@@ -130,7 +133,7 @@ class EnvLoader:
 
     # ------------------------------ 工具方法 ------------------------------
     @staticmethod
-    def _set_by_path(d: Dict[str, Any], path: str, value: Any) -> None:
+    def _set_by_path(d: dict[str, Any], path: str, value: Any) -> None:
         """根据点路径设置 dict 值，例如 path=a.b.c"""
         keys = path.split(".")
         cur = d
@@ -141,7 +144,7 @@ class EnvLoader:
         cur[keys[-1]] = value
 
     @staticmethod
-    def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
+    def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
         """浅递归合并：override 优先，非 dict 直接覆盖"""
         if not override:
             return dict(base)
@@ -154,11 +157,11 @@ class EnvLoader:
         return result
 
     # ------------------------------ API ------------------------------
-    def get_config(self) -> Dict[str, Any]:
+    def get_config(self) -> dict[str, Any]:
         """获取最终配置（字典）"""
         return self.config
 
 
 # 创建全局配置实例，供 "from config.env_loader import config" 使用
 _env_loader = EnvLoader()
-config: Dict[str, Any] = _env_loader.get_config()
+config: dict[str, Any] = _env_loader.get_config()

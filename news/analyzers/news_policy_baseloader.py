@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 
 class BaseNewsLoader(ABC):
@@ -7,8 +7,8 @@ class BaseNewsLoader(ABC):
 
     @abstractmethod
     def fetch_latest_news(
-        self, start_date: Optional[str] = None, end_date: Optional[str] = None, **kwargs
-    ) -> List[Dict[str, Any]]:
+        self, start_date: str | None = None, end_date: str | None = None, **kwargs
+    ) -> list[dict[str, Any]]:
         """
         获取最新的新闻数据。
 

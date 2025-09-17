@@ -1,7 +1,6 @@
 import json
-
 from datetime import date
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import pandas as pd
 
@@ -22,9 +21,9 @@ class SignalFuser:
         :param config_path: 配置文件路径
         """
         self.config = self._load_config(config_path)
-        self.audit_logs: List[Dict[str, Any]] = []
+        self.audit_logs: list[dict[str, Any]] = []
         self.data_cache = None
-        self.market_state_provider: Optional[MarketStateProvider] = None
+        self.market_state_provider: MarketStateProvider | None = None
 
     def set_data_cache(self, data_cache):
         """
@@ -42,10 +41,10 @@ class SignalFuser:
 
     def _get_market_regime_auto(
         self,
-        index_data: Optional[pd.DataFrame] = None,
-        concept_data: Optional[pd.DataFrame] = None,
-        macro_data: Optional[pd.DataFrame] = None,
-        industry_data: Optional[pd.DataFrame] = None,
+        index_data: pd.DataFrame | None = None,
+        concept_data: pd.DataFrame | None = None,
+        macro_data: pd.DataFrame | None = None,
+        industry_data: pd.DataFrame | None = None,
         fallback_regime: str = "choppy",
     ) -> str:
         """
@@ -83,7 +82,7 @@ class SignalFuser:
             logger.error(f"获取市场状态失败: {e}")
             return fallback_regime
 
-    def _load_config(self, config_path: str) -> Dict[str, Any]:
+    def _load_config(self, config_path: str) -> dict[str, Any]:
         """加载配置文件"""
         try:
             with open(config_path, encoding="utf-8") as f:
@@ -107,7 +106,7 @@ class SignalFuser:
                 "default_cap_pct": 0.06,
             }
 
-    def get_cached_fused_signal(self, target_date: date) -> Optional[Dict[str, Any]]:
+    def get_cached_fused_signal(self, target_date: date) -> dict[str, Any] | None:
         """
         从缓存中获取融合信号
         :param target_date: 目标日期
@@ -130,7 +129,7 @@ class SignalFuser:
 
         return None
 
-    def save_fused_signal_to_cache(self, target_date: date, result: Dict[str, Any]):
+    def save_fused_signal_to_cache(self, target_date: date, result: dict[str, Any]):
         """
         保存融合信号到缓存
         :param target_date: 目标日期
@@ -153,12 +152,12 @@ class SignalFuser:
         base_signal: float,
         news_signal: float,
         signal_type: str = "news",
-        index_data: Optional[pd.DataFrame] = None,
-        concept_data: Optional[pd.DataFrame] = None,
-        macro_data: Optional[pd.DataFrame] = None,
-        industry_data: Optional[pd.DataFrame] = None,
+        index_data: pd.DataFrame | None = None,
+        concept_data: pd.DataFrame | None = None,
+        macro_data: pd.DataFrame | None = None,
+        industry_data: pd.DataFrame | None = None,
         fallback_regime: str = "choppy",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         自动融合信号（自动获取市场状态）
         """
@@ -168,8 +167,12 @@ class SignalFuser:
         return self.fuse_signals(base_signal, news_signal, signal_type, market_regime)
 
     def fuse_signals(
-        self, base_signal: float, news_signal: float, signal_type: str = "news", market_regime: str = "choppy"
-    ) -> Dict[str, Any]:
+        self,
+        base_signal: float,
+        news_signal: float,
+        signal_type: str = "news",
+        market_regime: str = "choppy",
+    ) -> dict[str, Any]:
         """
         融合信号
         :param base_signal: 基础信号
@@ -183,7 +186,8 @@ class SignalFuser:
 
         regime_adjustments = signal_config.get("regime_adjustments", {})
         max_contrib_pct = regime_adjustments.get(
-            market_regime, signal_config.get("max_contrib_pct_default", self.config["default_cap_pct"])
+            market_regime,
+            signal_config.get("max_contrib_pct_default", self.config["default_cap_pct"]),
         )
 
         signal_contribution = news_signal * signal_weight
@@ -217,7 +221,7 @@ class SignalFuser:
             "audit_entry": audit_entry,
         }
 
-    def get_audit_logs(self) -> List[Dict[str, Any]]:
+    def get_audit_logs(self) -> list[dict[str, Any]]:
         """获取审计日志"""
         return self.audit_logs.copy()
 
@@ -225,7 +229,7 @@ class SignalFuser:
         """清空审计日志"""
         self.audit_logs.clear()
 
-    def get_clipping_stats(self) -> Dict[str, Any]:
+    def get_clipping_stats(self) -> dict[str, Any]:
         """获取限幅统计信息"""
         if not self.audit_logs:
             return {"total_signals": 0, "clipped_count": 0, "clip_rate": 0.0}
@@ -234,9 +238,13 @@ class SignalFuser:
         clipped_count = sum(1 for entry in self.audit_logs if entry["was_clipped"])
         clip_rate = clipped_count / total_signals if total_signals > 0 else 0.0
 
-        return {"total_signals": total_signals, "clipped_count": clipped_count, "clip_rate": clip_rate}
+        return {
+            "total_signals": total_signals,
+            "clipped_count": clipped_count,
+            "clip_rate": clip_rate,
+        }
 
-    def get_top_source_contributions(self, top_n: int = 5) -> List[Dict[str, Any]]:
+    def get_top_source_contributions(self, top_n: int = 5) -> list[dict[str, Any]]:
         """
         获取来源贡献Top-N (占位符)
         """
@@ -251,7 +259,9 @@ class SignalFuser:
         # 实际实现需要区分不同类型的信号
         logger.warning("get_policy_contribution_ratio 是一个占位符实现")
         policy_contrib = sum(
-            e["clipped_contribution"] for e in self.audit_logs if e["signal_type"] in ["policy", "nda", "nbs"]
+            e["clipped_contribution"]
+            for e in self.audit_logs
+            if e["signal_type"] in ["policy", "nda", "nbs"]
         )
         total_contrib = sum(e["clipped_contribution"] for e in self.audit_logs)
 

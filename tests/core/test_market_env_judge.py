@@ -1,7 +1,6 @@
 """市场环境判断器测试"""
 
 import tempfile
-
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -170,7 +169,9 @@ class TestMarketEnvJudge:
         with tempfile.NamedTemporaryFile() as tmp_file:
             judge.save_model(tmp_file.name)
 
-            mock_joblib.dump.assert_called_once_with({"kmeans": mock_kmeans, "version": "v0.1.0"}, tmp_file.name)
+            mock_joblib.dump.assert_called_once_with(
+                {"kmeans": mock_kmeans, "version": "v0.1.0"}, tmp_file.name
+            )
 
     @patch("core.market_env_judge.joblib")
     def test_save_model_error_handling(self, mock_joblib):

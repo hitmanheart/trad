@@ -13,7 +13,6 @@ NewsDataDownloader 单元测试
 
 import sys
 import unittest
-
 from unittest.mock import Mock, patch
 
 # 确保项目根目录在 sys.path 中
@@ -44,7 +43,14 @@ class TestNewsDataDownloader(unittest.TestCase):
         self.assertTrue(self.downloader.fail_fast)
 
         # 测试新闻加载器类（延迟初始化）
-        expected_loaders = ["reliable_rss", "eastmoney", "baidu_economic", "nbs_policy", "cls_xinhua", "akshare"]
+        expected_loaders = [
+            "reliable_rss",
+            "eastmoney",
+            "baidu_economic",
+            "nbs_policy",
+            "cls_xinhua",
+            "akshare",
+        ]
         for loader_name in expected_loaders:
             self.assertIn(loader_name, self.downloader._loader_classes)
 
@@ -114,7 +120,10 @@ class TestNewsDataDownloader(unittest.TestCase):
         days_back = 3
 
         with patch.object(self.downloader, "get_available_sources") as mock_sources:
-            mock_sources.return_value = {"reliable_rss": {"available": True}, "eastmoney": {"available": True}}
+            mock_sources.return_value = {
+                "reliable_rss": {"available": True},
+                "eastmoney": {"available": True},
+            }
 
             gap_analysis = self.downloader.analyze_news_gaps(sources, days_back)
 
@@ -182,7 +191,11 @@ class TestNewsDataDownloader(unittest.TestCase):
     def test_dry_run_analysis(self):
         """测试dry-run分析"""
         with patch.object(self.downloader, "analyze_news_gaps") as mock_analyze:
-            mock_analyze.return_value = {"total_gaps": 3, "estimated_time": 5.5, "estimated_volume": 15}
+            mock_analyze.return_value = {
+                "total_gaps": 3,
+                "estimated_time": 5.5,
+                "estimated_volume": 15,
+            }
 
             with patch.object(self.downloader, "get_available_sources") as mock_sources:
                 mock_sources.return_value = {
@@ -315,7 +328,9 @@ class TestNewsDataDownloader(unittest.TestCase):
 
         # 验证审计日志
         mock_audit.log.assert_called_once_with(
-            stage="news_data_download", event="no_gaps_found", data={"message": "新闻数据完整，无需下载"}
+            stage="news_data_download",
+            event="no_gaps_found",
+            data={"message": "新闻数据完整，无需下载"},
         )
 
     def test_download_specific_sources_empty(self):

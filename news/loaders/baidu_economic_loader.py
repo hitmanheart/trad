@@ -4,7 +4,7 @@
 """
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import akshare as ak
 import pandas as pd
@@ -28,8 +28,8 @@ class BaiduEconomicLoader:
         self.source_weight = 0.9  # 政策类新闻权重较高
 
     def fetch_news_data(
-        self, start_date: Optional[str] = None, end_date: Optional[str] = None, limit: int = 50
-    ) -> List[Dict[str, Any]]:
+        self, start_date: str | None = None, end_date: str | None = None, limit: int = 50
+    ) -> list[dict[str, Any]]:
         """
         获取百度经济热点数据
 
@@ -49,7 +49,9 @@ class BaiduEconomicLoader:
                 return self._fetch_backup_economic_data(limit)
 
             # 数据清洗和格式化
-            economic_df["公布时间"] = pd.to_datetime(economic_df["公布时间"]).dt.strftime("%Y-%m-%d %H:%M:%S")
+            economic_df["公布时间"] = pd.to_datetime(economic_df["公布时间"]).dt.strftime(
+                "%Y-%m-%d %H:%M:%S"
+            )
             economic_df = economic_df.sort_values(by="公布时间", ascending=False)
 
             # 日期过滤
@@ -120,7 +122,7 @@ class BaiduEconomicLoader:
                 return value
         return 3  # 默认中等重要性
 
-    def _fetch_backup_economic_data(self, limit: int) -> List[Dict[str, Any]]:
+    def _fetch_backup_economic_data(self, limit: int) -> list[dict[str, Any]]:
         """备选方案：生成基础的经济新闻数据"""
         logger.info("使用备选方案生成基础经济热点数据")
         news_list = []
@@ -152,7 +154,7 @@ class BaiduEconomicLoader:
 
         return news_list
 
-    def fetch_policy_news(self, limit: int = 30) -> List[Dict[str, Any]]:
+    def fetch_policy_news(self, limit: int = 30) -> list[dict[str, Any]]:
         """
         获取政策新闻的快捷方法
 

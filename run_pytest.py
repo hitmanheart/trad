@@ -47,7 +47,16 @@ def run_pytest_on_docker():
     """
     try:
         # 构建命令
-        cmd = ["docker", "compose", "exec", "app", "pytest", "tests/test_simple.py", "-v", "--tb=short"]
+        cmd = [
+            "docker",
+            "compose",
+            "exec",
+            "app",
+            "pytest",
+            "tests/test_simple.py",
+            "-v",
+            "--tb=short",
+        ]
 
         print(f"运行命令: {' '.join(cmd)}")
 

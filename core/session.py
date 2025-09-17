@@ -1,7 +1,6 @@
 import uuid
-
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any
 
 
 class TradingSession:
@@ -14,7 +13,7 @@ class TradingSession:
     operations are traceable and auditable.
     """
 
-    def __init__(self, session_id: Optional[str] = None, **kwargs: Any):
+    def __init__(self, session_id: str | None = None, **kwargs: Any):
         """
         Initializes a new TradingSession.
 
@@ -25,10 +24,10 @@ class TradingSession:
         """
         self.session_id: str = session_id or f"session_{uuid.uuid4()}"
         self.start_time: datetime = datetime.now()
-        self.end_time: Optional[datetime] = None
+        self.end_time: datetime | None = None
         self.status: str = "running"
-        self.parameters: Dict[str, Any] = kwargs
-        self.results: Dict[str, Any] = {}
+        self.parameters: dict[str, Any] = kwargs
+        self.results: dict[str, Any] = {}
         self._log_entries: list[str] = []
 
     def complete(self, success: bool = True) -> None:
@@ -60,7 +59,7 @@ class TradingSession:
             f"start_time={self.start_time.isoformat()})"
         )
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Serializes the session object to a dictionary."""
         return {
             "session_id": self.session_id,

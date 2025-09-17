@@ -1,4 +1,4 @@
-from typing import Any, Dict, List
+from typing import Any
 
 import numpy as np
 
@@ -17,9 +17,11 @@ class TraderEvaluator:
                               and returns a numerical reward score.
         """
         self.reward_mechanism = reward_mechanism
-        self.metrics_history: Dict[str, List[Dict[str, Any]]] = {}
+        self.metrics_history: dict[str, list[dict[str, Any]]] = {}
 
-    def evaluate_trader(self, trader_id: str, performance_history: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def evaluate_trader(
+        self, trader_id: str, performance_history: list[dict[str, Any]]
+    ) -> dict[str, Any]:
         """
         Evaluates a trader based on a list of performance records.
 

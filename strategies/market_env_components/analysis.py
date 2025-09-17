@@ -29,7 +29,9 @@ def analyze_concept_heat(concept_data: pd.DataFrame) -> pd.DataFrame:
         concept_data["heat_score"] = concept_data["pct_chg"] * concept_data["vol_rank"]
 
         # 按日期和热度得分排序
-        concept_data["heat_rank"] = concept_data.groupby("trade_date")["heat_score"].rank(ascending=False)
+        concept_data["heat_rank"] = concept_data.groupby("trade_date")["heat_score"].rank(
+            ascending=False
+        )
 
         # 定义热度等级
         def assign_heat_level(series):
@@ -37,7 +39,9 @@ def analyze_concept_heat(concept_data: pd.DataFrame) -> pd.DataFrame:
             labels = ["high", "medium", "low"]
             return pd.cut(series, bins=bins, labels=labels, include_lowest=True)
 
-        concept_data["heat_level"] = concept_data.groupby("trade_date")["heat_rank"].transform(assign_heat_level)
+        concept_data["heat_level"] = concept_data.groupby("trade_date")["heat_rank"].transform(
+            assign_heat_level
+        )
 
         latest_date = concept_data["trade_date"].max()
         n_concepts = concept_data["concept_name"].nunique()
@@ -83,18 +87,23 @@ def predict_concept_trend(concept_data: pd.DataFrame, lookback_period: int = 20)
         ema26 = concept_data.groupby("concept_name")["close"].ewm(span=26, adjust=False).mean()
         concept_data["dif"] = (ema12 - ema26).reset_index(level=0, drop=True)
         concept_data["dea"] = (
-            concept_data.groupby("concept_name")["dif"].ewm(span=9, adjust=False).mean().reset_index(level=0, drop=True)
+            concept_data.groupby("concept_name")["dif"]
+            .ewm(span=9, adjust=False)
+            .mean()
+            .reset_index(level=0, drop=True)
         )
         concept_data["macd"] = (concept_data["dif"] - concept_data["dea"]) * 2
 
         # 综合判断趋势
         concept_data["trend"] = "neutral"
-        concept_data.loc[(concept_data["ma_short"] > concept_data["ma_long"]) & (concept_data["macd"] > 0), "trend"] = (
-            "up"
-        )
-        concept_data.loc[(concept_data["ma_short"] < concept_data["ma_long"]) & (concept_data["macd"] < 0), "trend"] = (
-            "down"
-        )
+        concept_data.loc[
+            (concept_data["ma_short"] > concept_data["ma_long"]) & (concept_data["macd"] > 0),
+            "trend",
+        ] = "up"
+        concept_data.loc[
+            (concept_data["ma_short"] < concept_data["ma_long"]) & (concept_data["macd"] < 0),
+            "trend",
+        ] = "down"
 
         logger.info(f"Predicted trends for {concept_data['concept_name'].nunique()} concepts")
         return concept_data

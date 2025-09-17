@@ -5,8 +5,6 @@
 - 显示股票池基本信息和数据时间范围
 """
 
-from typing import List, Optional
-
 import pandas as pd
 import streamlit as st
 
@@ -36,8 +34,11 @@ class StockPoolStatsPage(BasePage):
         # 尝试从服务注册表获取
         manager = self._get_service("stock_pool_manager")
         if manager is None:
-            # 如果没有注册，创建新实例并注册
-            manager = StockPoolManager()
+            # 使用工厂类创建新实例并注册
+            from trad_data.stock_pool_factory import StockPoolManagerFactory
+
+            factory = StockPoolManagerFactory.get_instance()
+            manager = factory.get_stock_pool_manager()
             self._register_service("stock_pool_manager", manager)
         return manager
 
@@ -92,7 +93,7 @@ class StockPoolStatsPage(BasePage):
         else:
             st.warning("未能获取到任何股票的数据时间范围。")
 
-    def _get_stock_list(self) -> List[str]:
+    def _get_stock_list(self) -> list[str]:
         """获取股票列表
 
         Returns:
@@ -110,7 +111,9 @@ class StockPoolStatsPage(BasePage):
         # 如果获取失败，返回空列表
         return []
 
-    def _get_data_time_range(self, stock_list: List[str]) -> tuple[List[pd.Timestamp], List[pd.Timestamp]]:
+    def _get_data_time_range(
+        self, stock_list: list[str]
+    ) -> tuple[list[pd.Timestamp], list[pd.Timestamp]]:
         """获取数据时间范围
 
         Args:
@@ -135,7 +138,7 @@ class StockPoolStatsPage(BasePage):
 
         return all_start_dates, all_end_dates
 
-    def _get_stock_pool_manager(self) -> Optional[StockPoolManager]:
+    def _get_stock_pool_manager(self) -> StockPoolManager | None:
         """获取股票池管理器
 
         Returns:
@@ -146,12 +149,14 @@ class StockPoolStatsPage(BasePage):
         if spm is not None and isinstance(spm, StockPoolManager):
             return spm
 
-        # 如果服务容器中没有，尝试创建新实例
+        # 如果服务容器中没有，使用工厂类创建新实例
         try:
             from config import get_config
+            from trad_data.stock_pool_factory import StockPoolManagerFactory
 
             config = get_config()
-            return StockPoolManager(config)
+            factory = StockPoolManagerFactory.get_instance()
+            return factory.get_stock_pool_manager(config)
         except Exception as e:
             st.error(f"创建股票池管理器失败: {e}")
             return None

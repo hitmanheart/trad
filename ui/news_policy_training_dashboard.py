@@ -44,13 +44,19 @@ def render_news_policy_training():
         with st.form("strategy_config"):
             st.write("配置新闻策略参数")
             # 新闻权重
-            news_weight = st.slider("新闻情感权重", min_value=0.0, max_value=1.0, value=0.7, step=0.1)
+            news_weight = st.slider(
+                "新闻情感权重", min_value=0.0, max_value=1.0, value=0.7, step=0.1
+            )
             # 技术指标权重
-            tech_weight = st.slider("技术指标权重", min_value=0.0, max_value=1.0, value=0.3, step=0.1)
+            tech_weight = st.slider(
+                "技术指标权重", min_value=0.0, max_value=1.0, value=0.3, step=0.1
+            )
             # 时间窗口
             time_window = st.select_slider("时间窗口", options=[1, 3, 5, 7, 14, 30], value=7)
             # 风险阈值
-            risk_threshold = st.number_input("风险阈值", min_value=0.0, max_value=1.0, value=0.05, step=0.01)
+            risk_threshold = st.number_input(
+                "风险阈值", min_value=0.0, max_value=1.0, value=0.05, step=0.01
+            )
 
             submitted = st.form_submit_button("保存配置")
             if submitted:

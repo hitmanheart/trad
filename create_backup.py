@@ -8,7 +8,6 @@ import datetime
 import fnmatch
 import os
 import zipfile
-
 from pathlib import Path
 
 
@@ -20,14 +19,13 @@ class StrictProjectBackup:
 
         # 从backup.md中提取的精确排除规则
         self.excluded_dirs = {
-            # 数据类（可重新下载/生成）
-            "trad_data/unified",
-            "trad_data/cache",
-            "docker_data/data",
-            "trad_data",  # 完全排除trad_data目录
-            # 测试结果和输出
-            "backtest/output",
-            "backtest/result",
+            # 版本控制
+            ".git",
+            ".svn",
+            ".hg",
+            # 报告和文档生成
+            "htmlcov",
+            "reports/coverage",
             "reports/data_quality",
             "hpo_results",
             # 自动备份和临时文件
@@ -49,6 +47,18 @@ class StrictProjectBackup:
             "ENV",
             ".vscode",
             ".idea",
+            # 用户指定的排除目录
+            ".benchmarks",
+            "_audit_out",
+            "backups",
+            "data_cache",
+            "docker_data",
+            "test_cache",
+            "test_models",
+            "tests",
+            ".trae",
+            "DOCS",
+            "LOGS",
         }
 
         self.excluded_files = {
@@ -57,12 +67,17 @@ class StrictProjectBackup:
             "大型文件代码分析报告.md",
             "web_interface_evaluation_report.md",
             "get-pip.py",
+            "trad_data/mock_data.csv",
             # 压缩包和大型文件
             "*.zip",
             "*.tar.gz",
             "*.tar.xz",
             "*.7z",
             "*.rar",
+            # 测试结果和输出
+            "*.test_result.txt",
+            "*.test_output.txt",
+            "*.debug_output.txt",
             # Python编译文件
             "*.pyc",
             "*.pyo",
@@ -106,6 +121,11 @@ class StrictProjectBackup:
         if rel_path in self.excluded_dirs:
             return True
 
+        # 检查父目录是否被排除
+        for excluded_dir in self.excluded_dirs:
+            if rel_path.startswith(excluded_dir + "/"):
+                return True
+
         # 检查通配符模式
         for pattern in self.excluded_dir_patterns:
             if fnmatch.fnmatch(rel_path, pattern):
@@ -118,8 +138,23 @@ class StrictProjectBackup:
         filename = file_path.name
         rel_path = str(file_path.relative_to(self.project_root)).replace("\\", "/")
 
+        # 检查文件是否在被排除的目录中
+        parent_dir = str(file_path.parent.relative_to(self.project_root)).replace("\\", "/")
+        if parent_dir in self.excluded_dirs:
+            return True
+
+        # 检查父目录是否被排除
+        for excluded_dir in self.excluded_dirs:
+            if parent_dir.startswith(excluded_dir + "/"):
+                return True
+
         # 检查精确匹配的文件
-        if rel_path in {"test_plot.png", "大型文件代码分析报告.md", "web_interface_evaluation_report.md", "get-pip.py"}:
+        if rel_path in {
+            "test_plot.png",
+            "大型文件代码分析报告.md",
+            "web_interface_evaluation_report.md",
+            "get-pip.py",
+        }:
             return True
 
         # 检查文件名模式
@@ -205,11 +240,12 @@ class StrictProjectBackup:
             print(f"❌ 备份创建失败: {e}")
             return ""
 
+    # 修复逻辑错误
     def show_backup_summary(self):
         """显示备份摘要"""
-        files = self.get_files_to_backup()
+        files_to_backup = self.get_files_to_backup()
 
-        if not files:
+        if not files_to_backup:
             print("❌ 没有找到需要备份的文件")
             return
 
@@ -217,7 +253,7 @@ class StrictProjectBackup:
         file_types = {}
         total_size = 0
 
-        for file_path in files:
+        for file_path in files_to_backup:
             ext = file_path.suffix.lower()
             size = file_path.stat().st_size
 
@@ -230,7 +266,7 @@ class StrictProjectBackup:
 
         print("📊 备份文件摘要:")
         print("=" * 50)
-        print(f"总文件数: {len(files)}")
+        print(f"总文件数: {len(files_to_backup)}")
         print(f"总大小: {total_size / 1024:.2f} KB")
 
         print("\n按文件类型分布:")
@@ -239,13 +275,13 @@ class StrictProjectBackup:
             size = stats["size"]
             print(f"  {ext}: {count}个 ({size / 1024:.2f} KB)")
 
-        # 显示排除的文件类型统计
+        # 计算排除的文件数
         all_files = []
         for root, _dirs, files in os.walk(self.project_root):
             for file in files:
                 all_files.append(Path(root) / file)
 
-        excluded_count = len(all_files) - len(files)
+        excluded_count = len(all_files) - len(files_to_backup)
         if excluded_count > 0:
             print(f"\n🚫 已排除文件数: {excluded_count}")
             print("排除规则严格按照backup.md执行")
@@ -253,6 +289,8 @@ class StrictProjectBackup:
 
 def main():
     """主函数"""
+    import sys
+
     project_root = Path(__file__).parent
 
     print("🚀 项目备份工具 - 严格按照backup.md排除清单")
@@ -263,14 +301,26 @@ def main():
     # 显示备份摘要
     backup_tool.show_backup_summary()
 
-    # 创建备份
-    response = input("\n❓ 是否创建备份？(y/N): ").strip().lower()
-    if response == "y":
+    # 检查命令行参数，支持非交互模式
+    auto_backup = len(sys.argv) > 1 and sys.argv[1] == "--auto"
+
+    if auto_backup:
+        # 自动模式，直接创建备份
+        print("\n🤖 自动模式: 正在创建备份...")
         backup_path = backup_tool.create_backup()
         if backup_path:
             print(f"\n✅ 备份完成: {backup_path}")
+        else:
+            print("❌ 备份创建失败")
     else:
-        print("❌ 备份已取消")
+        # 交互模式
+        response = input("\n❓ 是否创建备份？(y/N): ").strip().lower()
+        if response == "y":
+            backup_path = backup_tool.create_backup()
+            if backup_path:
+                print(f"\n✅ 备份完成: {backup_path}")
+        else:
+            print("❌ 备份已取消")
 
 
 if __name__ == "__main__":

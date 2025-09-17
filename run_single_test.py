@@ -14,7 +14,18 @@ def run_test_in_docker(test_file):
     """
     try:
         # 构建命令
-        cmd = ["docker", "compose", "exec", "app", "python", "-m", "pytest", test_file, "-v", "--tb=short"]
+        cmd = [
+            "docker",
+            "compose",
+            "exec",
+            "app",
+            "python",
+            "-m",
+            "pytest",
+            test_file,
+            "-v",
+            "--tb=short",
+        ]
 
         print(f"运行命令: {' '.join(cmd)}")
 

@@ -3,7 +3,7 @@
 提供统一的模拟对象和数据生成器，确保测试的一致性和可靠性。
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -29,7 +29,7 @@ class MockDataGenerator:
         end_date: str = "2023-12-31",
         freq: str = "D",
         include_volume: bool = True,
-        seed: Optional[int] = 42,
+        seed: int | None = 42,
     ) -> pd.DataFrame:
         """生成模拟股票数据
 
@@ -267,7 +267,7 @@ class MockPatchManager:
         self.patches = []
         self.mock_data_cache = {}
 
-    def create_talib_patches(self) -> List[patch]:
+    def create_talib_patches(self) -> list[patch]:
         """创建talib函数的模拟补丁
 
         Returns:
@@ -283,7 +283,7 @@ class MockPatchManager:
         self.patches.extend(talib_patches)
         return talib_patches
 
-    def create_data_loader_patch(self, mock_data: Optional[pd.DataFrame] = None) -> patch:
+    def create_data_loader_patch(self, mock_data: pd.DataFrame | None = None) -> patch:
         """创建数据加载器的模拟补丁
 
         Args:
@@ -306,12 +306,14 @@ class MockPatchManager:
         self.patches.append(data_loader_patch)
 
         # 也模拟strategies模块中的DataLoader引用
-        strategies_data_loader_patch = patch("strategies.ai_traders.trader_trend.DataLoader", mock_data_loader_class)
+        strategies_data_loader_patch = patch(
+            "strategies.ai_traders.trader_trend.DataLoader", mock_data_loader_class
+        )
         self.patches.append(strategies_data_loader_patch)
 
         return data_loader_patch
 
-    def create_config_patches(self) -> List[patch]:
+    def create_config_patches(self) -> list[patch]:
         """创建配置相关的模拟补丁
 
         Returns:
@@ -323,13 +325,15 @@ class MockPatchManager:
             patch("builtins.open", create=True),
             patch("json.dump"),
             patch("json.load", return_value={}),
-            patch("core.governance.version_control.get_git_commit_hash", return_value="test_commit"),
+            patch(
+                "core.governance.version_control.get_git_commit_hash", return_value="test_commit"
+            ),
         ]
 
         self.patches.extend(config_patches)
         return config_patches
 
-    def start_all_patches(self) -> Dict[str, Any]:
+    def start_all_patches(self) -> dict[str, Any]:
         """启动所有补丁
 
         Returns:
@@ -367,7 +371,7 @@ def create_standard_test_environment(
     include_talib: bool = True,
     include_data_loader: bool = True,
     include_config: bool = True,
-    mock_data: Optional[pd.DataFrame] = None,
+    mock_data: pd.DataFrame | None = None,
 ) -> MockPatchManager:
     """创建标准测试环境
 

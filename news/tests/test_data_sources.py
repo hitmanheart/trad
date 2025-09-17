@@ -6,12 +6,13 @@
 import logging
 import os
 import sys
-
 from datetime import datetime, timedelta
 
 # 添加项目根目录到Python路径, 确保可以导入项目模块
 sys.path.append(
-    "/app" if os.path.exists("/app") else os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    "/app"
+    if os.path.exists("/app")
+    else os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 )
 
 # 配置日志
@@ -54,7 +55,9 @@ def test_tushare_news():
         loader = TushareLoader(api_token=token)
         end_date = datetime.now()
         start_date = end_date - timedelta(days=3)
-        news_df = loader.get_news(start_date=start_date.strftime("%Y%m%d"), end_date=end_date.strftime("%Y%m%d"))
+        news_df = loader.get_news(
+            start_date=start_date.strftime("%Y%m%d"), end_date=end_date.strftime("%Y%m%d")
+        )
 
         if not news_df.empty:
             logger.info(f"成功获取 {len(news_df)} 条Tushare新闻数据")

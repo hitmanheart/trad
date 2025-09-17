@@ -26,7 +26,9 @@ class ATR(BaseIndicator):
         Returns:
             pd.DataFrame: DataFrame with ATR column added.
         """
-        logging.info(f"ATR: Calculating with period {self.period}. In columns: {list(data.columns)}")
+        logging.info(
+            f"ATR: Calculating with period {self.period}. In columns: {list(data.columns)}"
+        )
         if "high" not in data.columns or "low" not in data.columns or "close" not in data.columns:
             raise ValueError("Data must contain 'high', 'low', and 'close' columns.")
 

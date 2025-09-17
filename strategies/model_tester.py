@@ -1,8 +1,7 @@
 import logging
 import time
 import traceback
-
-from typing import Any, Dict
+from typing import Any
 
 import numpy as np
 
@@ -24,7 +23,7 @@ class ModelTester:
         self.trader = trader
         self.test_results = {}
 
-    def run_quick_test(self, duration_hours: int = 5) -> Dict[str, Any]:
+    def run_quick_test(self, duration_hours: int = 5) -> dict[str, Any]:
         """
         运行快速测试
         Args:
@@ -59,10 +58,17 @@ class ModelTester:
                 for code in test_data:
                     logger.info(f"已准备股票 {code} 的测试数据，数据形状: {test_data[code].shape}")
                     # 检查数据中是否包含'date'索引
-                    if not hasattr(test_data[code].index, "name") or test_data[code].index.name != "date":
-                        logger.warning(f"股票 {code} 数据的索引名称不是'date'，而是: {test_data[code].index.name}")
+                    if (
+                        not hasattr(test_data[code].index, "name")
+                        or test_data[code].index.name != "date"
+                    ):
+                        logger.warning(
+                            f"股票 {code} 数据的索引名称不是'date'，而是: {test_data[code].index.name}"
+                        )
                         # 检查数据的前几行
-                        logger.info(f"股票 {code} 数据的前5行索引: {test_data[code].index[:5].tolist()}")
+                        logger.info(
+                            f"股票 {code} 数据的前5行索引: {test_data[code].index[:5].tolist()}"
+                        )
             except Exception as e:
                 logger.error(f"准备数据时出错: {e!s}")
                 logger.error(f"异常堆栈: {traceback.format_exc()}")
@@ -137,7 +143,9 @@ class ModelTester:
 
             # 计算胜率
             if self.test_results["total_trades"] > 0:
-                self.test_results["win_rate"] = self.test_results["win_rate"] / self.test_results["total_trades"]
+                self.test_results["win_rate"] = (
+                    self.test_results["win_rate"] / self.test_results["total_trades"]
+                )
 
         self.test_results["end_time"] = time.time()
         duration = self.test_results["end_time"] - self.test_results["start_time"]

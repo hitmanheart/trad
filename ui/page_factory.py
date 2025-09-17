@@ -2,8 +2,8 @@
 
 import importlib
 import logging
-
-from typing import Any, Callable, Dict, Optional
+from collections.abc import Callable
+from typing import Any
 
 import streamlit as st
 
@@ -17,8 +17,8 @@ class PageFactory:
 
     def __init__(self):
         """初始化页面工厂"""
-        self._pages: Dict[str, Callable[[], Any]] = {}
-        self._current_page: Optional[str] = None
+        self._pages: dict[str, Callable[[], Any]] = {}
+        self._current_page: str | None = None
         self._initialize_pages()
 
     def _initialize_pages(self) -> None:
@@ -26,9 +26,10 @@ class PageFactory:
         # 直接从ui.pages包导入所有页面渲染函数
         from ui.pages import (
             render_alert_center_page,
+            render_background_service_page,
             render_backtest_training,
             render_dashboard,
-            render_data_management,
+            render_data_management_page,
             render_news_policy_training,
             render_system_overview,
             show_stock_pool_stats,
@@ -36,14 +37,17 @@ class PageFactory:
 
         # 注册所有页面
         self.register_page("dashboard", render_dashboard)
-        self.register_page("data_management", render_data_management)
+        self.register_page("data_management", render_data_management_page)
         self.register_page("stock_pool_stats", show_stock_pool_stats)
         self.register_page("news_policy_training", render_news_policy_training)
         self.register_page("backtest_training", render_backtest_training)
         self.register_page("system_overview", render_system_overview)
+        self.register_page("background_service", render_background_service_page)
         self.register_page("alert_center", render_alert_center_page)
 
-    def _register_optional_page(self, key: str, module_path: str, func_name: str, title: str, icon: str) -> None:
+    def _register_optional_page(
+        self, key: str, module_path: str, func_name: str, title: str, icon: str
+    ) -> None:
         """带降级的可选页面注册
         - 若模块/函数存在则注册真实页面
         - 否则注册占位渲染，避免导入时直接崩溃（ImportError）
@@ -72,7 +76,7 @@ class PageFactory:
         """获取页面渲染函数"""
         return self._pages.get(page_key)
 
-    def get_available_pages(self) -> Dict[str, Any]:
+    def get_available_pages(self) -> dict[str, Any]:
         """获取可用页面列表"""
         return {
             "dashboard": {"title": "仪表盘", "icon": "📊"},
@@ -81,6 +85,7 @@ class PageFactory:
             "news_policy_training": {"title": "新闻策略训练", "icon": "📰"},
             "backtest_training": {"title": "回测训练中心", "icon": "🎯"},
             "system_overview": {"title": "系统概览", "icon": "⚙️"},
+            "background_service": {"title": "后台服务管理", "icon": "🔧"},
             "alert_center": {"title": "告警中心", "icon": "📢"},
         }
 

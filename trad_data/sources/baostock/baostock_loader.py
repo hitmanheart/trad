@@ -1,37 +1,42 @@
 import baostock as bs
 import pandas as pd
 
+from core.exception_handlers import (
+    exception_context,
+)
 from core.logging.log_config import get_logger
 from trad_data.data_interface import StandardDataFormat
-from trad_data.data_mapper import DataSourceMapper
-from trad_data.loader.loader_interface import DataInterface
+
+# 导入新的基础数据加载器
+try:
+    from core.base.base_data_loader import BaseDataLoader
+except ImportError:
+    # 向后兼容：如果新基类不存在，使用原有接口
+    from trad_data.loader.loader_interface import DataInterface as BaseDataLoader
 
 logger = get_logger(__name__)
 
 
-class BaostockLoader(DataInterface):
+class BaostockLoader(BaseDataLoader):
     """
     Baostock数据源加载器。
     """
 
     def __init__(self, cfg=None):
         super().__init__(cfg)
-        self.mapper = DataSourceMapper()
-        self.bs_connected = False
-        self._ensure_baostock_connection()
-
-    def _ensure_baostock_connection(self) -> bool:
-        if self.bs_connected:
-            return True
         try:
-            lg = bs.login()
-            if lg.error_code != "0":
-                logger.error(f"Baostock login failed: {lg.error_msg}")
-                self.bs_connected = False
-                return False
-            logger.info("Baostock login successful")
-            self.bs_connected = True
-            return True
+            with exception_context("generic_operation", "data_module", "default") as ctx:
+                ctx.add_context("operation", "initialization")
+                import baostock as bs
+
+                lg = bs.login()
+                if lg.error_code != "0":
+                    logger.error(f"Baostock login failed: {lg.error_msg}")
+                    self.bs_connected = False
+                    return False
+                logger.info("Baostock login successful")
+                self.bs_connected = True
+                return True
         except Exception as e:
             logger.error(f"Failed to initialize Baostock: {e}")
             self.bs_connected = False
@@ -95,7 +100,9 @@ class BaostockLoader(DataInterface):
             logger.error(f"Failed to load daily stock data for {stock_code} from Baostock: {e}")
             return None
 
-    def load_index_daily(self, index_code: str, start_date: str, end_date: str) -> pd.DataFrame | None:
+    def load_index_daily(
+        self, index_code: str, start_date: str, end_date: str
+    ) -> pd.DataFrame | None:
         if not self._ensure_baostock_connection():
             return None
         bs_symbol = self._convert_to_baostock_symbol(index_code)
@@ -133,14 +140,18 @@ class BaostockLoader(DataInterface):
             logger.error(f"Failed to load daily index data for {index_code} from Baostock: {e}")
             return None
 
-    def load_stock_minute(self, stock_code: str, period: str = "5", adjust: str = "qfq") -> pd.DataFrame | None:
+    def load_stock_minute(
+        self, stock_code: str, period: str = "5", adjust: str = "qfq"
+    ) -> pd.DataFrame | None:
         if not self._ensure_baostock_connection():
             return None
         # Baostock分钟数据功能暂未实现
         logger.warning("Baostock minute data loading is not implemented yet")
         return None
 
-    def load_stock_basic(self, exchange: str = "", list_status: str = "L", fields: str = "") -> pd.DataFrame | None:
+    def load_stock_basic(
+        self, exchange: str = "", list_status: str = "L", fields: str = ""
+    ) -> pd.DataFrame | None:
         """
         从Baostock获取A股股票基本信息列表。
         Args:
@@ -183,7 +194,9 @@ class BaostockLoader(DataInterface):
                 df = df[df["symbol"].str.startswith("sh")]
             elif exchange and exchange.upper() == "SZSE":
                 df = df[df["symbol"].str.startswith("sz")]
-            df["symbol"] = df["symbol"].str.replace("sh.", "", regex=False).str.replace("sz.", "", regex=False)
+            df["symbol"] = (
+                df["symbol"].str.replace("sh.", "", regex=False).str.replace("sz.", "", regex=False)
+            )
             # 添加默认值
             df["industry"] = "未知"
             df["area"] = "未知"

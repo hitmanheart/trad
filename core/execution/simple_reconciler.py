@@ -1,7 +1,6 @@
 import uuid
-
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from .i_portfolio import IPortfolio
 from .i_reconciler import IReconciler
@@ -11,17 +10,17 @@ from .i_trade import ITrade
 class SimpleReconciler(IReconciler):
     """简单对账器实现"""
 
-    def __init__(self, config: Optional[Dict[str, Any]] = None):
+    def __init__(self, config: dict[str, Any] | None = None):
         self.config = config or {}
         self.tolerance = self.config.get("tolerance", 0.001)  # 容差率
-        self.reconciliation_history: List[Dict[str, Any]] = []
+        self.reconciliation_history: list[dict[str, Any]] = []
 
     def reconcile(
         self,
         portfolio: IPortfolio,
-        expected_positions: Dict[str, float],
-        executed_trades: List[ITrade],
-    ) -> Dict[str, Any]:
+        expected_positions: dict[str, float],
+        executed_trades: list[ITrade],
+    ) -> dict[str, Any]:
         """
         执行对账
         """
@@ -49,7 +48,10 @@ class SimpleReconciler(IReconciler):
         # 检查现金差异
         # 注意：这里简化处理，实际应用中需要更复杂的现金对账逻辑
         cash_change_from_trades = sum(
-            trade.executed_price * trade.executed_quantity * (-1 if trade.order.side == "buy" else 1) - trade.fees
+            trade.executed_price
+            * trade.executed_quantity
+            * (-1 if trade.order.side == "buy" else 1)
+            - trade.fees
             for trade in executed_trades
         )
 
@@ -78,7 +80,7 @@ class SimpleReconciler(IReconciler):
 
         return result
 
-    def generate_reconciliation_report(self) -> Dict[str, Any]:
+    def generate_reconciliation_report(self) -> dict[str, Any]:
         """
         生成对账报告
         """

@@ -1,26 +1,197 @@
-import logging
+#!/usr/bin/env python3
+"""Trading system exceptions and error handling."""
 
-from typing import Any, Dict, Optional
+import json
+import logging
+import traceback
+from datetime import datetime
+from enum import Enum
+from typing import Any
+
+
+class ErrorSeverity(Enum):
+    """错误严重性级别"""
+
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
 
 
 class TradingSystemError(Exception):
-    """交易系统基础异常类"""
+    """Base exception for all trading system errors."""
 
-    def __init__(self, message: str, error_code: int = 500, details: Optional[Dict[str, Any]] = None):
+    def __init__(
+        self,
+        message: str,
+        error_code: str | None = None,
+        context: dict[str, Any] | None = None,
+        original_exception: Exception | None = None,
+        trace_id: str | None = None,
+        details: dict[str, Any] | None = None,
+    ):
+        super().__init__(message)
         self.message = message
-        self.error_code = error_code
-        self.details: Dict[str, Any] = details or {}
-        super().__init__(f"[{self.error_code}] {self.message}")
+        self.error_code = error_code or self.__class__.__name__
+        self.context = context or {}
+        self.original_exception = original_exception
+        self.trace_id = trace_id
+        self.details: dict[str, Any] = details or {}
+        self.timestamp = datetime.now().isoformat()
+        self.traceback_info = traceback.format_exc()
 
-    def to_dict(self) -> Dict[str, Any]:
-        """将异常转换为字典格式，便于审计与日志输出。"""
-        return {"error_code": self.error_code, "message": self.message, "details": self.details}
+    def to_dict(self) -> dict[str, Any]:
+        """Convert exception to dictionary."""
+        return {
+            "error_type": self.__class__.__name__,
+            "message": self.message,
+            "error_code": self.error_code,
+            "context": self.context,
+            "timestamp": self.timestamp,
+            "traceback": self.traceback_info,
+            "trace_id": self.trace_id,
+            "original_exception": str(self.original_exception) if self.original_exception else None,
+            "details": self.details,
+        }
+
+    def to_json(self) -> str:
+        """Convert exception to JSON string."""
+        return json.dumps(self.to_dict(), ensure_ascii=False, indent=2)
+
+    @property
+    def severity(self) -> ErrorSeverity:
+        """Get error severity level."""
+        return ErrorSeverity.MEDIUM  # Default severity
+
+
+# Trading system exception hierarchy
+class TradingSystemException(TradingSystemError):
+    """Alias for TradingSystemError for backward compatibility."""
+
+    pass
+
+
+class AuthenticationException(TradingSystemError):
+    """Authentication related errors."""
+
+    @property
+    def severity(self) -> ErrorSeverity:
+        return ErrorSeverity.HIGH
+
+
+class AuthenticationError(AuthenticationException):
+    """Alias for AuthenticationException."""
+
+    pass
+
+
+class ConfigurationException(TradingSystemError):
+    """Configuration related errors."""
+
+    @property
+    def severity(self) -> ErrorSeverity:
+        return ErrorSeverity.HIGH
+
+
+class ConfigurationError(ConfigurationException):
+    """Alias for ConfigurationException."""
+
+    pass
 
 
 class ConfigError(TradingSystemError):
     """配置相关异常"""
 
     pass
+
+
+class DataTypeException(TradingSystemError):
+    """Data type related errors."""
+
+    @property
+    def severity(self) -> ErrorSeverity:
+        return ErrorSeverity.MEDIUM
+
+
+class DataException(TradingSystemError):
+    """Data related errors."""
+
+    @property
+    def severity(self) -> ErrorSeverity:
+        return ErrorSeverity.MEDIUM
+
+
+class DataIntegrityException(DataException):
+    """数据完整性异常"""
+
+    @property
+    def severity(self) -> ErrorSeverity:
+        return ErrorSeverity.HIGH
+
+
+class DataSourceException(DataException):
+    """数据源异常"""
+
+    @property
+    def severity(self) -> ErrorSeverity:
+        return ErrorSeverity.MEDIUM
+
+
+class DownloadException(TradingSystemError):
+    """下载异常"""
+
+    @property
+    def severity(self) -> ErrorSeverity:
+        return ErrorSeverity.MEDIUM
+
+
+class GapAnalysisException(TradingSystemError):
+    """缺口分析异常"""
+
+    @property
+    def severity(self) -> ErrorSeverity:
+        return ErrorSeverity.MEDIUM
+
+
+class NetworkException(TradingSystemError):
+    """Network related errors."""
+
+    @property
+    def severity(self) -> ErrorSeverity:
+        return ErrorSeverity.HIGH
+
+
+class TimeoutException(TradingSystemError):
+    """Timeout related errors."""
+
+    @property
+    def severity(self) -> ErrorSeverity:
+        return ErrorSeverity.MEDIUM
+
+
+class PermissionException(TradingSystemError):
+    """Permission related errors."""
+
+    @property
+    def severity(self) -> ErrorSeverity:
+        return ErrorSeverity.HIGH
+
+
+# Dependency injection related exceptions
+class CircularDependencyException(TradingSystemError):
+    """Circular dependency detected in DI container."""
+
+    @property
+    def severity(self) -> ErrorSeverity:
+        return ErrorSeverity.CRITICAL
+
+
+class ServiceNotFoundException(TradingSystemError):
+    """Service not found in DI container."""
+
+    @property
+    def severity(self) -> ErrorSeverity:
+        return ErrorSeverity.HIGH
 
 
 class DataError(TradingSystemError):
@@ -107,10 +278,60 @@ class RiskError(TradingSystemError):
     pass
 
 
+class UIError(TradingSystemError):
+    """UI层相关异常"""
+
+    pass
+
+
+class ServiceError(TradingSystemError):
+    """服务相关异常"""
+
+    pass
+
+
+class ServiceRegistrationError(ServiceError):
+    """服务注册异常"""
+
+    pass
+
+
+class ServiceNotFoundError(ServiceError):
+    """服务未找到异常"""
+
+    pass
+
+
+class ServiceStateError(ServiceError):
+    """服务状态异常"""
+
+    pass
+
+
+class ValidationException(TradingSystemError):
+    """Data validation errors."""
+
+    @property
+    def severity(self) -> ErrorSeverity:
+        return ErrorSeverity.MEDIUM
+
+
+class ValidationError(ValidationException):
+    """数据验证相关异常"""
+
+    pass
+
+
+class CacheError(TradingSystemError):
+    """缓存相关异常"""
+
+    pass
+
+
 def handle_exception(
     e: Exception,
-    logger: Optional[logging.Logger] = None,
-    additional_context: Optional[Dict[str, Any]] = None,
+    logger: logging.Logger | None = None,
+    additional_context: dict[str, Any] | None = None,
 ) -> None:
     """统一异常处理函数
 
@@ -120,7 +341,7 @@ def handle_exception(
     if logger is None:
         logger = logging.getLogger("exception")
 
-    ctx: Dict[str, Any] = dict(additional_context or {})
+    ctx: dict[str, Any] = dict(additional_context or {})
 
     if isinstance(e, TradingSystemError):
         error_info = e.to_dict()
@@ -136,13 +357,15 @@ def handle_exception(
 def convert_exception(
     e: Exception,
     error_code: int = 500,
-    additional_details: Optional[Dict[str, Any]] = None,
+    additional_details: dict[str, Any] | None = None,
 ) -> TradingSystemError:
     """将普通异常转换为交易系统异常，保持统一的异常结构。"""
     if isinstance(e, TradingSystemError):
         return e
 
-    details: Dict[str, Any] = dict(additional_details or {})
+    details: dict[str, Any] = dict(additional_details or {})
     details["original_exception"] = str(e)
 
-    return TradingSystemError(message=f"{type(e).__name__}: {e!s}", error_code=error_code, details=details)
+    return TradingSystemError(
+        message=f"{type(e).__name__}: {e!s}", error_code=error_code, details=details
+    )

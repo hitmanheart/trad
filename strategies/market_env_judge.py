@@ -1,14 +1,12 @@
 import json
 import os
-
 from enum import Enum
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 import joblib
 import numpy as np
 import pandas as pd
 import torch
-
 from sklearn.cluster import KMeans
 from sklearn.preprocessing import StandardScaler
 from transformers import TimeSeriesTransformerConfig, TimeSeriesTransformerForPrediction
@@ -52,7 +50,7 @@ class MarketEnvJudge:
         self,
         news_loader: BaseNewsLoader,
         entity_extractor: EntityRelationExtractor,
-        config: Optional[Dict] = None,
+        config: dict | None = None,
     ):
         """
         初始化市场环境官
@@ -61,7 +59,9 @@ class MarketEnvJudge:
         :param entity_extractor: 实体关系提取器实例
         """
         self.config = config or {}
-        self.news_policy_analyzer = NewsPolicyAnalyzer(news_loader=news_loader, entity_extractor=entity_extractor)
+        self.news_policy_analyzer = NewsPolicyAnalyzer(
+            news_loader=news_loader, entity_extractor=entity_extractor
+        )
         self.environment_types = [env.value for env in MarketEnv]
         self.kmeans_model = KMeans(n_clusters=self.config.get("n_clusters", 4))
         self.scaler = StandardScaler()
@@ -93,10 +93,12 @@ class MarketEnvJudge:
             d_model=self.config.get("15min_d_model", 32),
         )
 
-        self.daily_transformer_model = TimeSeriesTransformerForPrediction(self.daily_transformer_config).to(device)
-        self.fifteen_min_transformer_model = TimeSeriesTransformerForPrediction(self.fifteen_min_transformer_config).to(
-            device
-        )
+        self.daily_transformer_model = TimeSeriesTransformerForPrediction(
+            self.daily_transformer_config
+        ).to(device)
+        self.fifteen_min_transformer_model = TimeSeriesTransformerForPrediction(
+            self.fifteen_min_transformer_config
+        ).to(device)
 
         self.transformer_model = self.daily_transformer_model
         self.transformer_config = self.daily_transformer_config
@@ -116,9 +118,9 @@ class MarketEnvJudge:
     def train(
         self,
         index_data: pd.DataFrame,
-        macro_data: Optional[pd.DataFrame] = None,
-        industry_data: Optional[pd.DataFrame] = None,
-        concept_data: Optional[pd.DataFrame] = None,
+        macro_data: pd.DataFrame | None = None,
+        industry_data: pd.DataFrame | None = None,
+        concept_data: pd.DataFrame | None = None,
         frequency: str = "daily",
     ) -> None:
         """
@@ -133,12 +135,14 @@ class MarketEnvJudge:
         logger.info("Training market environment models...")
         pass
 
-    def get_latest_15min_signal(self) -> Dict:
+    def get_latest_15min_signal(self) -> dict:
         """
         获取最新的15分钟节奏信号（已弃用）：不再维护15min信号缓存，返回默认占位并提示弃用。
         :return: 默认占位信号结构
         """
-        logger.warning("get_latest_15min_signal is deprecated and will be removed in a future version.")
+        logger.warning(
+            "get_latest_15min_signal is deprecated and will be removed in a future version."
+        )
         return {
             "signal_strength": "unknown",
             "timestamp": None,
@@ -152,10 +156,10 @@ class MarketEnvJudge:
     def judge_market_state(
         self,
         index_data: pd.DataFrame,
-        concept_data: Optional[pd.DataFrame] = None,
-        macro_data: Optional[pd.DataFrame] = None,
-        industry_data: Optional[pd.DataFrame] = None,
-    ) -> Tuple[str, float, Dict]:
+        concept_data: pd.DataFrame | None = None,
+        macro_data: pd.DataFrame | None = None,
+        industry_data: pd.DataFrame | None = None,
+    ) -> tuple[str, float, dict]:
         """
         判断当前市场状态
         :param index_data: 当前指数数据
@@ -166,7 +170,11 @@ class MarketEnvJudge:
         """
         if not self.is_kmeans_trained:
             logger.warning("Market environment models not trained, using default state")
-            return "neutral", 0.5, {k: 1.0 / len(self.environment_types) for k in self.environment_types}
+            return (
+                "neutral",
+                0.5,
+                {k: 1.0 / len(self.environment_types) for k in self.environment_types},
+            )
 
         try:
             # This method is very complex and seems broken. I will simplify it based on what I can understand.
@@ -182,7 +190,11 @@ class MarketEnvJudge:
 
             if features_df.empty:
                 logger.warning("No valid features for market state judgment")
-                return "neutral", 0.5, {k: 1.0 / len(self.environment_types) for k in self.environment_types}
+                return (
+                    "neutral",
+                    0.5,
+                    {k: 1.0 / len(self.environment_types) for k in self.environment_types},
+                )
 
             scaled_features = self.scaler.transform(features_df)
             market_state_idx = self.kmeans_model.predict(scaled_features)[0]
@@ -198,16 +210,24 @@ class MarketEnvJudge:
 
         except Exception as e:
             logger.error(f"Failed to judge market state: {e}")
-            return "neutral", 0.5, {k: 1.0 / len(self.environment_types) for k in self.environment_types}
+            return (
+                "neutral",
+                0.5,
+                {k: 1.0 / len(self.environment_types) for k in self.environment_types},
+            )
 
-    def _calculate_state_probabilities(self, scaled_features: np.ndarray, current_state: str) -> Dict[str, float]:
+    def _calculate_state_probabilities(
+        self, scaled_features: np.ndarray, current_state: str
+    ) -> dict[str, float]:
         """
         计算各市场状态的概率分布
         :param scaled_features: 标准化后的特征
         :param current_state: 当前市场状态
         :return: 各市场状态的概率分布
         """
-        return calculate_state_probabilities(self.kmeans_model, scaled_features, current_state, self.transition_matrix)
+        return calculate_state_probabilities(
+            self.kmeans_model, scaled_features, current_state, self.transition_matrix
+        )
 
     def save_model(self, path: str) -> None:
         """
@@ -219,7 +239,10 @@ class MarketEnvJudge:
             joblib.dump(self.kmeans_model, os.path.join(path, "kmeans_model.pkl"))
             joblib.dump(self.scaler, os.path.join(path, "scaler.pkl"))
             if self.is_daily_transformer_trained:
-                torch.save(self.daily_transformer_model.state_dict(), os.path.join(path, "daily_transformer_model.pth"))
+                torch.save(
+                    self.daily_transformer_model.state_dict(),
+                    os.path.join(path, "daily_transformer_model.pth"),
+                )
             if self.is_fifteen_min_transformer_trained:
                 torch.save(
                     self.fifteen_min_transformer_model.state_dict(),
@@ -262,10 +285,14 @@ class MarketEnvJudge:
 
             minute_30_path = os.path.join(path, "minute_transformer_model_30min.pth")
             if os.path.exists(minute_30_path):
-                self.fifteen_min_transformer_model.load_state_dict(torch.load(minute_30_path, map_location=device))
+                self.fifteen_min_transformer_model.load_state_dict(
+                    torch.load(minute_30_path, map_location=device)
+                )
                 self.is_fifteen_min_transformer_trained = True
                 self.is_fifteen_min_pipeline_ready = True
-                logger.info("Loaded minute Transformer (30min) from minute_transformer_model_30min.pth")
+                logger.info(
+                    "Loaded minute Transformer (30min) from minute_transformer_model_30min.pth"
+                )
 
             transition_matrix_path = os.path.join(path, "transition_matrix.npy")
             if os.path.exists(transition_matrix_path):
@@ -292,7 +319,9 @@ class MarketEnvJudge:
         """
         return analyze_concept_heat_ext(concept_data)
 
-    def predict_concept_trend(self, concept_data: pd.DataFrame, lookback_period: int = 20) -> pd.DataFrame:
+    def predict_concept_trend(
+        self, concept_data: pd.DataFrame, lookback_period: int = 20
+    ) -> pd.DataFrame:
         """
         预测概念板块趋势
         :param concept_data: 概念板块历史数据
@@ -301,7 +330,9 @@ class MarketEnvJudge:
         """
         return predict_concept_trend_ext(concept_data, lookback_period)
 
-    def analyze_market_environment(self, index_data: pd.DataFrame, concept_data: pd.DataFrame) -> Dict[str, float]:
+    def analyze_market_environment(
+        self, index_data: pd.DataFrame, concept_data: pd.DataFrame
+    ) -> dict[str, float]:
         """
         分析市场环境类型概率分布
         :param index_data: 指数数据
@@ -311,8 +342,8 @@ class MarketEnvJudge:
         return analyze_market_environment_ext(index_data, concept_data, self.environment_types)
 
     def analyze_strategy_performance_correlation(
-        self, strategy_performance: pd.DataFrame, market_states: Optional[pd.DataFrame] = None
-    ) -> Dict[str, Any]:
+        self, strategy_performance: pd.DataFrame, market_states: pd.DataFrame | None = None
+    ) -> dict[str, Any]:
         """
         分析策略表现与市场状态的相关性
         :param strategy_performance: 策略表现数据
@@ -330,12 +361,19 @@ class MarketEnvJudge:
                 market_states = pd.DataFrame(
                     {
                         "trade_date": strategy_performance["trade_date"],
-                        "market_state": np.random.choice(self.environment_types, size=len(strategy_performance)),
+                        "market_state": np.random.choice(
+                            self.environment_types, size=len(strategy_performance)
+                        ),
                     }
                 )
             else:
-                if "trade_date" not in market_states.columns or "market_state" not in market_states.columns:
-                    logger.error("Market states data must contain 'trade_date' and 'market_state' columns")
+                if (
+                    "trade_date" not in market_states.columns
+                    or "market_state" not in market_states.columns
+                ):
+                    logger.error(
+                        "Market states data must contain 'trade_date' and 'market_state' columns"
+                    )
                     return {"error": "missing columns in market_states"}
 
             merged_data = pd.merge(strategy_performance, market_states, on="trade_date")
@@ -351,7 +389,9 @@ class MarketEnvJudge:
 
                 metrics = {
                     "avg_return": state_data["daily_return"].mean() * 100,
-                    "sharpe_ratio": (state_data["daily_return"].mean() / state_data["daily_return"].std())
+                    "sharpe_ratio": (
+                        state_data["daily_return"].mean() / state_data["daily_return"].std()
+                    )
                     * np.sqrt(252)
                     if state_data["daily_return"].std() > 0
                     else 0,
@@ -377,7 +417,7 @@ class MarketEnvJudge:
         drawdown = (cumulative_returns - peak) / peak
         return drawdown.min() * 100
 
-    def _update_feature_importance(self, performance_metrics: Dict[str, Dict]) -> None:
+    def _update_feature_importance(self, performance_metrics: dict[str, dict]) -> None:
         """
         更新特征重要性
         :param performance_metrics: 表现指标
@@ -388,9 +428,12 @@ class MarketEnvJudge:
                 for state, metrics in performance_metrics.items():
                     if state != "overall":
                         diff = {
-                            "avg_return_diff": metrics.get("avg_return", 0) - overall.get("avg_return", 0),
-                            "sharpe_ratio_diff": metrics.get("sharpe_ratio", 0) - overall.get("sharpe_ratio", 0),
-                            "max_drawdown_diff": metrics.get("max_drawdown", 0) - overall.get("max_drawdown", 0),
+                            "avg_return_diff": metrics.get("avg_return", 0)
+                            - overall.get("avg_return", 0),
+                            "sharpe_ratio_diff": metrics.get("sharpe_ratio", 0)
+                            - overall.get("sharpe_ratio", 0),
+                            "max_drawdown_diff": metrics.get("max_drawdown", 0)
+                            - overall.get("max_drawdown", 0),
                         }
                         if state not in self.feature_importance:
                             self.feature_importance[state] = {}

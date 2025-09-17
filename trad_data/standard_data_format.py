@@ -2,8 +2,6 @@
 
 import logging
 
-from typing import Dict, List, Union
-
 import pandas as pd
 
 from trad_data.standard_fields import StandardFieldsPool
@@ -13,22 +11,22 @@ class StandardDataFormat:
     """标准数据格式定义，字段来源于 StandardFieldsPool"""
 
     @staticmethod
-    def get_stock_fields_mapping() -> List[str]:
+    def get_stock_fields_mapping() -> list[str]:
         """获取股票数据字段映射（原始字段集合）"""
         return StandardFieldsPool.get_stock_data_fields()
 
     @staticmethod
-    def get_index_fields_mapping() -> List[str]:
+    def get_index_fields_mapping() -> list[str]:
         """获取指数数据字段映射（原始字段集合）"""
         return StandardFieldsPool.get_index_data_fields()
 
     @staticmethod
-    def get_financial_fields_mapping() -> List[str]:
+    def get_financial_fields_mapping() -> list[str]:
         """获取财务数据字段映射"""
         return StandardFieldsPool.get_financial_data_fields()
 
     @staticmethod
-    def standardize_data(df: pd.DataFrame, field_spec: Union[Dict[str, str], List[str]]) -> pd.DataFrame:
+    def standardize_data(df: pd.DataFrame, field_spec: dict[str, str] | list[str]) -> pd.DataFrame:
         """标准化数据格式
 
         Args:
@@ -58,14 +56,18 @@ class StandardDataFormat:
         if "date" in standardized_df.columns:
             try:
                 if not pd.api.types.is_datetime64_any_dtype(standardized_df["date"]):
-                    standardized_df["date"] = pd.to_datetime(standardized_df["date"], errors="coerce")
+                    standardized_df["date"] = pd.to_datetime(
+                        standardized_df["date"], errors="coerce"
+                    )
             except Exception as e:
                 logging.warning(f"Failed to convert date column to datetime: {e}")
 
         if "report_date" in standardized_df.columns:
             try:
                 if not pd.api.types.is_datetime64_any_dtype(standardized_df["report_date"]):
-                    standardized_df["report_date"] = pd.to_datetime(standardized_df["report_date"], errors="coerce")
+                    standardized_df["report_date"] = pd.to_datetime(
+                        standardized_df["report_date"], errors="coerce"
+                    )
             except Exception as e:
                 logging.warning(f"Failed to convert report_date column to datetime: {e}")
 

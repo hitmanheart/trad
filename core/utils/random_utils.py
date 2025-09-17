@@ -7,8 +7,6 @@ import random
 import string
 import time
 
-from typing import Optional
-
 
 def generate_random_string(length: int = 8) -> str:
     """生成随机字符串"""
@@ -20,7 +18,7 @@ def generate_random_id(prefix: str = "") -> str:
     return f"{prefix}{generate_random_string(12)}"
 
 
-def set_global_seed(seed: Optional[int] = None) -> int:
+def set_global_seed(seed: int | None = None) -> int:
     """
     设置全局随机种子，确保可复现性。
     - 不引入新依赖；对 numpy/torch 采用“可选设置”，存在才设置。
@@ -48,13 +46,18 @@ def set_global_seed(seed: Optional[int] = None) -> int:
     try:
         import torch
 
-        torch.manual_seed(seed)
-        torch.cuda.manual_seed_all(seed)
-        try:
-            torch.use_deterministic_algorithms(True)
-        except AttributeError:
-            pass
-    except ImportError:
+        # 检查torch是否已经被正确初始化
+        if hasattr(torch, "manual_seed"):
+            torch.manual_seed(seed)
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(seed)
+            try:
+                torch.use_deterministic_algorithms(True)
+            except (AttributeError, RuntimeError):
+                # 忽略不支持的操作或运行时错误
+                pass
+    except (ImportError, RuntimeError):
+        # 忽略导入错误或torch初始化错误
         pass
 
     os.environ["PYTHONHASHSEED"] = str(seed)

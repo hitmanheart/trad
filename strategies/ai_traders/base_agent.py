@@ -1,5 +1,4 @@
 import random
-
 from collections import deque
 
 import numpy as np
@@ -98,7 +97,9 @@ class RLAgent:
             self.update_target_model()
         else:
             # Numpy 回退模型（轻量级、无依赖）
-            self.logger.warning("TensorFlow 未安装，RLAgent 将使用轻量级 Numpy 回退实现（功能受限）")
+            self.logger.warning(
+                "TensorFlow 未安装，RLAgent 将使用轻量级 Numpy 回退实现（功能受限）"
+            )
             self.model = _SimpleQModel(state_size, action_size, self.config["learning_rate"])
             self.target_model = _SimpleQModel(state_size, action_size, self.config["learning_rate"])
             self.update_target_model()
@@ -114,7 +115,9 @@ class RLAgent:
         model.add(layers.Dense(32, activation="relu", input_shape=(self.state_size,)))
         model.add(layers.Dense(16, activation="relu"))
         model.add(layers.Dense(self.action_size, activation="linear"))
-        model.compile(loss="mse", optimizer=optimizers.Adam(learning_rate=self.config["learning_rate"]))
+        model.compile(
+            loss="mse", optimizer=optimizers.Adam(learning_rate=self.config["learning_rate"])
+        )
         return model
 
     def update_target_model(self):

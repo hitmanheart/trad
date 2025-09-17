@@ -6,10 +6,8 @@
 import json
 import logging
 import pathlib
-
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Dict, List, Optional
 
 import networkx as nx
 
@@ -23,7 +21,7 @@ class Entity:
 
     name: str
     type: str  # 'company', 'industry', 'policy', 'event', 'sector'
-    aliases: List[str] = None
+    aliases: list[str] = None
 
     def __post_init__(self):
         if self.aliases is None:
@@ -39,7 +37,7 @@ class Relation:
     relation_type: str  # 'belongs_to', 'affects', 'triggers', 'correlates_with'
     weight: float = 1.0
     timestamp: datetime = None
-    evidence: List[str] = None
+    evidence: list[str] = None
 
     def __post_init__(self):
         if self.timestamp is None:
@@ -99,7 +97,7 @@ class EntityRelationExtractor:
         except FileNotFoundError:
             logger.warning(f"配置文件 {self.config_path} 不存在，使用默认配置")
 
-    def extract_entities(self, text: str, timestamp: Optional[datetime] = None) -> List[Entity]:
+    def extract_entities(self, text: str, timestamp: datetime | None = None) -> list[Entity]:
         """从文本中抽取实体"""
         if timestamp is None:
             timestamp = datetime.now()
@@ -130,7 +128,9 @@ class EntityRelationExtractor:
         for event_type, keywords in self.event_types.items():
             for keyword in keywords:
                 if keyword in text:
-                    entities.append(Entity(name=f"{event_type}_{keyword}", type="event", aliases=[keyword]))
+                    entities.append(
+                        Entity(name=f"{event_type}_{keyword}", type="event", aliases=[keyword])
+                    )
                     break
 
         # 去重
@@ -144,8 +144,8 @@ class EntityRelationExtractor:
         return unique_entities
 
     def extract_relations(
-        self, text: str, entities: List[Entity], timestamp: Optional[datetime] = None
-    ) -> List[Relation]:
+        self, text: str, entities: list[Entity], timestamp: datetime | None = None
+    ) -> list[Relation]:
         """从文本中抽取关系"""
         if timestamp is None:
             timestamp = datetime.now()
@@ -161,7 +161,10 @@ class EntityRelationExtractor:
                 if self._check_company_industry_relation(company.name, industry.name):
                     relations.append(
                         Relation(
-                            source=company.name, target=industry.name, relation_type="belongs_to", evidence=[text[:100]]
+                            source=company.name,
+                            target=industry.name,
+                            relation_type="belongs_to",
+                            evidence=[text[:100]],
                         )
                     )
 
@@ -197,9 +200,25 @@ class EntityRelationExtractor:
                         )
                     )
 
+        # 4. 公司-公司关系（基于文本中的关联词）
+        for i, company1 in enumerate(companies):
+            for j, company2 in enumerate(companies):
+                if i != j and self._check_company_company_relation(
+                    company1.name, company2.name, text
+                ):
+                    relations.append(
+                        Relation(
+                            source=company1.name,
+                            target=company2.name,
+                            relation_type="correlates_with",
+                            weight=0.8,
+                            evidence=[text[:100]],
+                        )
+                    )
+
         return relations
 
-    def build_graph(self, entities: List[Entity], relations: List[Relation]):
+    def build_graph(self, entities: list[Entity], relations: list[Relation]):
         """构建关系图"""
         # 添加节点
         for entity in entities:
@@ -216,7 +235,7 @@ class EntityRelationExtractor:
                 evidence=relation.evidence,
             )
 
-    def find_related_entities(self, entity_name: str, max_depth: int = 2) -> List[str]:
+    def find_related_entities(self, entity_name: str, max_depth: int = 2) -> list[str]:
         """查找相关实体"""
         if entity_name not in self.graph:
             return []
@@ -228,7 +247,7 @@ class EntityRelationExtractor:
 
         return related
 
-    def get_entity_impact_chain(self, entity_name: str) -> List[List[str]]:
+    def get_entity_impact_chain(self, entity_name: str) -> list[list[str]]:
         """获取实体影响链条"""
         if entity_name not in self.graph:
             return []
@@ -248,7 +267,7 @@ class EntityRelationExtractor:
         paths.sort(key=len)
         return paths[:10]  # 返回前10条最短路径
 
-    def calculate_entity_centrality(self, entity_name: str) -> Dict[str, float]:
+    def calculate_entity_centrality(self, entity_name: str) -> dict[str, float]:
         """计算实体中心性"""
         if entity_name not in self.graph:
             return {}
@@ -261,7 +280,7 @@ class EntityRelationExtractor:
 
         return centrality
 
-    def _get_company_aliases(self) -> Dict[str, List[str]]:
+    def _get_company_aliases(self) -> dict[str, list[str]]:
         """获取公司别名映射"""
         aliases = {
             "贵州茅台": ["贵州茅台", "茅台", "600519"],
@@ -304,6 +323,56 @@ class EntityRelationExtractor:
             return company_lower in text.lower() and event_keyword in text
         return False
 
+    def _check_company_company_relation(self, company1: str, company2: str, text: str) -> bool:
+        """检查公司间的关系"""
+        # 检查文本中是否包含表示关联的词汇
+        correlation_keywords = [
+            "跟涨",
+            "跟跌",
+            "联动",
+            "同涨",
+            "同跌",
+            "一起",
+            "共同",
+            "同时",
+            "也",
+        ]
+
+        # 检查公司是否在文本中（包括别名）
+        company_aliases = self._get_company_aliases()
+
+        company1_in_text = False
+        company2_in_text = False
+
+        # 检查company1及其别名
+        if company1 in company_aliases:
+            for alias in company_aliases[company1]:
+                if alias in text:
+                    company1_in_text = True
+                    break
+        else:
+            company1_in_text = company1 in text
+
+        # 检查company2及其别名
+        if company2 in company_aliases:
+            for alias in company_aliases[company2]:
+                if alias in text:
+                    company2_in_text = True
+                    break
+        else:
+            company2_in_text = company2 in text
+
+        # 确保两个公司都在文本中
+        if not company1_in_text or not company2_in_text:
+            return False
+
+        # 检查是否有关联词汇
+        for keyword in correlation_keywords:
+            if keyword in text:
+                return True
+
+        return False
+
     def _calculate_policy_impact(self, policy: str, industry: str) -> float:
         """计算政策影响权重"""
         base_weights = {"货币政策": 0.8, "财政政策": 0.7, "监管政策": 0.9, "产业政策": 0.6}
@@ -321,7 +390,11 @@ class EntityRelationExtractor:
         pathlib.Path(filepath).parent.mkdir(parents=True, exist_ok=True)
         data = {
             "nodes": [
-                {"name": node, "type": self.graph.nodes[node]["type"], "aliases": self.graph.nodes[node]["aliases"]}
+                {
+                    "name": node,
+                    "type": self.graph.nodes[node]["type"],
+                    "aliases": self.graph.nodes[node]["aliases"],
+                }
                 for node in self.graph.nodes()
             ],
             "edges": [
@@ -350,7 +423,9 @@ class EntityRelationExtractor:
 
             # 添加节点
             for node_data in data["nodes"]:
-                self.graph.add_node(node_data["name"], type=node_data["type"], aliases=node_data["aliases"])
+                self.graph.add_node(
+                    node_data["name"], type=node_data["type"], aliases=node_data["aliases"]
+                )
 
             # 添加边
             for edge_data in data["edges"]:

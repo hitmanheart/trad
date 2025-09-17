@@ -1,9 +1,9 @@
 """页面路由管理器"""
 
 import logging
-
+from collections.abc import Callable
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any
 
 import streamlit as st
 
@@ -28,7 +28,7 @@ class PageConfig:
         title: str,
         icon: str,
         render_func: Callable[[], Any],
-        dependencies: Optional[List[str]] = None,
+        dependencies: list[str] | None = None,
         cache_enabled: bool = False,
     ):
         self.key = key
@@ -44,9 +44,9 @@ class PageRouter:
 
     def __init__(self):
         """初始化页面路由器"""
-        self._pages: Dict[str, PageConfig] = {}
-        self._page_cache: Dict[str, Any] = {}
-        self._current_page: Optional[str] = None
+        self._pages: dict[str, PageConfig] = {}
+        self._page_cache: dict[str, Any] = {}
+        self._current_page: str | None = None
 
     def register_page(
         self,
@@ -54,7 +54,7 @@ class PageRouter:
         title: str,
         icon: str,
         render_func: Callable[[], Any],
-        dependencies: Optional[List[str]] = None,
+        dependencies: list[str] | None = None,
         cache_enabled: bool = False,
     ) -> None:
         """注册页面"""
@@ -76,7 +76,7 @@ class PageRouter:
         else:
             logger.error(f"尝试导航到不存在的页面: {page_key}")
 
-    def get_current_page(self) -> Optional[str]:
+    def get_current_page(self) -> str | None:
         """获取当前页面"""
         return st.session_state.get("current_page", "dashboard")
 

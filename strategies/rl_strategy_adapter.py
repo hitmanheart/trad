@@ -1,4 +1,4 @@
-from typing import Any, Dict
+from typing import Any
 
 from core.exceptions import TraderInitializationError
 from core.logging.log_config import get_logger
@@ -13,7 +13,7 @@ class RLStrategyAdapter(BaseTrader):
     将一个基于 gymnasium.Env 的环境和一个预训练的RL模型封装成一个标准的 BaseTrader 策略。
     """
 
-    def __init__(self, strategy_config: Dict[str, Any], data_cache: Any = None):
+    def __init__(self, strategy_config: dict[str, Any], data_cache: Any = None):
         """
         初始化RL策略适配器。
         实际的环境和模型加载被推迟到 `initialize` 方法中。
@@ -48,9 +48,13 @@ class RLStrategyAdapter(BaseTrader):
                 else:
                     self.obs = None
         except Exception as e:
-            logger.error(f"Failed to initialize RLStrategyAdapter '{self.name}': {e}", exc_info=True)
+            logger.error(
+                f"Failed to initialize RLStrategyAdapter '{self.name}': {e}", exc_info=True
+            )
             self._transition_to(TraderStatus.ERROR)
-            raise TraderInitializationError(f"Error initializing RLStrategyAdapter '{self.name}'") from e
+            raise TraderInitializationError(
+                f"Error initializing RLStrategyAdapter '{self.name}'"
+            ) from e
 
     def _create_env(self):
         """根据配置创建Gym环境。"""
@@ -62,7 +66,9 @@ class RLStrategyAdapter(BaseTrader):
         logger.error("RL模型加载逻辑 (_load_model) 尚未实现。")
         return None
 
-    def _core_decision_logic(self, data: Any, market_data: Any = None, portfolio: Any = None) -> Dict[str, Any]:
+    def _core_decision_logic(
+        self, data: Any, market_data: Any = None, portfolio: Any = None
+    ) -> dict[str, Any]:
         """
         使用RL模型进行决策，并将其转换为标准决策格式。
         """
@@ -121,16 +127,16 @@ class RLStrategyAdapter(BaseTrader):
         else:
             return self.generate_empty_decision()
 
-    def _validate_data(self, data: Dict[str, Any]) -> bool:
+    def _validate_data(self, data: dict[str, Any]) -> bool:
         """数据验证逻辑。对于RL适配器，可以简化或依赖于环境内部的验证。"""
         return True
 
-    def _update_state(self, trade_decision: Dict[str, Any]):
+    def _update_state(self, trade_decision: dict[str, Any]):
         """状态更新逻辑。RL适配器的状态由其内部环境和模型管理。"""
         # 在RL环境中，状态通常在 `step` 函数后更新，这里可以留空或添加额外逻辑
         pass
 
-    def _log_metrics(self, trade_decision: Dict[str, Any]):
+    def _log_metrics(self, trade_decision: dict[str, Any]):
         """记录适配器特有的指标。"""
         # 可以记录与RL相关的特定指标，例如动作分布等
         pass

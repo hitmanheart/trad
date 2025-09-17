@@ -3,7 +3,6 @@ FeatureBus类的单元测试
 """
 
 import unittest
-
 from datetime import date
 
 import pandas as pd
@@ -29,7 +28,13 @@ class TestFeatureBus(unittest.TestCase):
         feature_df = pd.DataFrame(features).set_index("date")
 
         target_dates = pd.to_datetime(
-            [date(2023, 1, 1), date(2023, 1, 2), date(2023, 1, 3), date(2023, 1, 4), date(2023, 1, 5)]
+            [
+                date(2023, 1, 1),
+                date(2023, 1, 2),
+                date(2023, 1, 3),
+                date(2023, 1, 4),
+                date(2023, 1, 5),
+            ]
         )
 
         # 执行对齐

@@ -6,7 +6,6 @@ without requiring the project to be installed as a package.
 """
 
 import os
-
 from pathlib import Path
 
 # Add the project root directory to the module search path.

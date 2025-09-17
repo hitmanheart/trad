@@ -7,10 +7,9 @@ import json
 import pickle
 import shutil
 import zipfile
-
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Optional, Union
+from typing import Any
 
 from config.path_manager import get_path_manager
 from core.logging.log_config import get_logger
@@ -32,7 +31,10 @@ class FileSystemModelPersistence(IModelPersistence):
     """
 
     def __init__(
-        self, base_dir: Optional[Union[str, Path]] = None, compress_models: bool = True, auto_backup: bool = True
+        self,
+        base_dir: str | Path | None = None,
+        compress_models: bool = True,
+        auto_backup: bool = True,
     ):
         """初始化文件系统持久化器
 
@@ -147,7 +149,7 @@ class FileSystemModelPersistence(IModelPersistence):
                 temp_pkl_path.unlink()
             raise ModelPersistenceError(f"压缩模型保存失败: {e}") from e
 
-    def _load_compressed_model(self, model_path: Path, model_class: Optional[type] = None) -> Any:
+    def _load_compressed_model(self, model_path: Path, model_class: type | None = None) -> Any:
         """加载压缩模型"""
         temp_dir = model_path.parent / f"temp_{model_path.stem}"
 
@@ -181,7 +183,9 @@ class FileSystemModelPersistence(IModelPersistence):
             if temp_dir.exists():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
-    def save_model(self, model: Any, model_id: str, metadata: Optional[Dict[str, Any]] = None, **kwargs) -> str:
+    def save_model(
+        self, model: Any, model_id: str, metadata: dict[str, Any] | None = None, **kwargs
+    ) -> str:
         """保存模型"""
         try:
             # 创建备份（如果模型已存在）
@@ -232,7 +236,7 @@ class FileSystemModelPersistence(IModelPersistence):
             logger.error(f"模型 {model_id} 保存失败: {e}")
             raise ModelPersistenceError(f"模型保存失败: {e}") from e
 
-    def load_model(self, model_id: str, model_class: Optional[type] = None, **kwargs) -> Any:
+    def load_model(self, model_id: str, model_class: type | None = None, **kwargs) -> Any:
         """加载模型"""
         if not self.exists(model_id):
             raise ModelNotFoundError(f"模型 {model_id} 不存在")
@@ -256,7 +260,7 @@ class FileSystemModelPersistence(IModelPersistence):
             logger.error(f"模型 {model_id} 加载失败: {e}")
             raise ModelPersistenceError(f"模型加载失败: {e}") from e
 
-    def get_metadata(self, model_id: str) -> Dict[str, Any]:
+    def get_metadata(self, model_id: str) -> dict[str, Any]:
         """获取模型元数据"""
         if not self.exists(model_id):
             raise ModelNotFoundError(f"模型 {model_id} 不存在")
@@ -264,12 +268,12 @@ class FileSystemModelPersistence(IModelPersistence):
         metadata_path = self._get_metadata_path(model_id)
 
         try:
-            with open(metadata_path, "r", encoding="utf-8") as f:
+            with open(metadata_path, encoding="utf-8") as f:
                 return json.load(f)
         except Exception as e:
             raise ModelPersistenceError(f"元数据读取失败: {e}") from e
 
-    def update_metadata(self, model_id: str, metadata: Dict[str, Any]) -> None:
+    def update_metadata(self, model_id: str, metadata: dict[str, Any]) -> None:
         """更新模型元数据"""
         if not self.exists(model_id):
             raise ModelNotFoundError(f"模型 {model_id} 不存在")
@@ -319,7 +323,9 @@ class FileSystemModelPersistence(IModelPersistence):
             logger.error(f"模型 {model_id} 删除失败: {e}")
             return False
 
-    def list_models(self, filter_criteria: Optional[Dict[str, Any]] = None) -> Dict[str, Dict[str, Any]]:
+    def list_models(
+        self, filter_criteria: dict[str, Any] | None = None
+    ) -> dict[str, dict[str, Any]]:
         """列出所有模型"""
         models = {}
         metadata_dir = self.base_dir / "metadata"
@@ -350,7 +356,7 @@ class FileSystemModelPersistence(IModelPersistence):
 
         return models
 
-    def get_model_versions(self, base_model_id: str) -> Dict[str, Dict[str, Any]]:
+    def get_model_versions(self, base_model_id: str) -> dict[str, dict[str, Any]]:
         """获取模型的所有版本"""
         all_models = self.list_models()
         versions = {}
@@ -370,7 +376,9 @@ class FileSystemModelPersistence(IModelPersistence):
             return 0
 
         # 按保存时间排序，保留最新的版本
-        sorted_versions = sorted(versions.items(), key=lambda x: x[1].get("saved_at", ""), reverse=True)
+        sorted_versions = sorted(
+            versions.items(), key=lambda x: x[1].get("saved_at", ""), reverse=True
+        )
 
         # 删除多余的版本
         deleted_count = 0

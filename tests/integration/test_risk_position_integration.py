@@ -16,7 +16,12 @@ from core.position_sizing.sizer_engines import RiskParityPositionSizer
 def backtest_config():
     """加载用于测试的回测配置。"""
     config_path = os.path.join(
-        os.path.dirname(__file__), "..", "..", "backtest", "configs", "backtest_config_ma_strategy.json"
+        os.path.dirname(__file__),
+        "..",
+        "..",
+        "backtest",
+        "configs",
+        "backtest_config_ma_strategy.json",
     )
     return load_config(config_path)
 
@@ -85,5 +90,7 @@ def test_risk_parity_sizer_integration(backtest_config, sample_market_data, mock
 
     # 验证总投资组合价值是否接近初始资本（允许有小的偏差）
     prices_on_date = market_data_obj.get_snapshot(current_time)
-    total_value = sum(target_positions[sym] * prices_on_date[sym]["close"] for sym in active_symbols)
+    total_value = sum(
+        target_positions[sym] * prices_on_date[sym]["close"] for sym in active_symbols
+    )
     assert initial_capital * 0.95 < total_value <= initial_capital

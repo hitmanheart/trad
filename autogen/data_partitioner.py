@@ -9,11 +9,10 @@
 
 import logging
 
-from typing import Dict, Optional
-
 import pandas as pd
 
-from strategies.market_env_judge import MarketEnv, MarketEnvJudge
+from core.market_env_judge import MarketEnvJudge
+from strategies.market_env_judge import MarketEnv
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +20,7 @@ logger = logging.getLogger(__name__)
 class EnvironmentDataPartitioner:
     """基于市场环境的数据分区器"""
 
-    def __init__(self, market_env_judge: Optional[MarketEnvJudge] = None):
+    def __init__(self, market_env_judge: MarketEnvJudge | None = None):
         """
         初始化分区器
 
@@ -29,14 +28,14 @@ class EnvironmentDataPartitioner:
             market_env_judge: 市场环境判断器实例，如为None则创建默认实例
         """
         self.env_judge = market_env_judge or MarketEnvJudge()
-        self.partition_cache: Dict[str, pd.DataFrame] = {}
+        self.partition_cache: dict[str, pd.DataFrame] = {}
 
     def partition_by_environment(
         self,
         data: pd.DataFrame,
         symbol: str = "000001.SH",
         cache_enabled: bool = True,
-    ) -> Dict[str, pd.DataFrame]:
+    ) -> dict[str, pd.DataFrame]:
         """
         按市场环境对数据进行分区
 
@@ -90,22 +89,25 @@ class EnvironmentDataPartitioner:
             if len(current_data) >= 20:  # 确保有足够的历史数据
                 try:
                     # 使用MarketEnvJudge判断当前环境
-                    market_state, confidence, state_prob = self.env_judge.judge_market_state(current_data)
+                    # 将DataFrame转换为numpy数组，取OHLC列
+                    market_array = current_data[["open", "high", "low", "close"]].values
+                    result = self.env_judge.predict_state(market_array)
+                    market_state = result["state"]
                     env_labels.append(market_state)
                 except Exception as e:
                     logger.warning(f"环境判断失败于 {idx}: {e}")
-                    env_labels.append(MarketEnv.UNKNOWN.value)
+                    env_labels.append(MarketEnv.NEUTRAL.value)
             else:
-                env_labels.append(MarketEnv.UNKNOWN.value)
+                env_labels.append(MarketEnv.NEUTRAL.value)
 
         labeled_data["market_env"] = env_labels
         return labeled_data
 
-    def get_partition_summary(self, partitions: Dict[str, pd.DataFrame]) -> Dict[str, int]:
+    def get_partition_summary(self, partitions: dict[str, pd.DataFrame]) -> dict[str, int]:
         """获取分区统计摘要"""
         return {env: len(data) for env, data in partitions.items()}
 
-    def validate_partitions(self, partitions: Dict[str, pd.DataFrame]) -> bool:
+    def validate_partitions(self, partitions: dict[str, pd.DataFrame]) -> bool:
         """验证分区的有效性"""
         if not partitions:
             logger.error("分区结果为空")

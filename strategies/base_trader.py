@@ -1,8 +1,7 @@
 import json
 import logging
-
 from enum import Enum, auto
-from typing import Any, Dict, Optional
+from typing import Any
 
 from core.exceptions import (
     DataValidationError,
@@ -13,7 +12,9 @@ from core.exceptions import (
 )
 
 # 配置日志记录器
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+)
 
 
 class TraderStatus(Enum):
@@ -45,7 +46,7 @@ class BaseTrader:
         _decision_stats (Dict[str, int]): 内部决策统计。
     """
 
-    def __init__(self, config: Optional[Dict[str, Any]] = None):
+    def __init__(self, config: dict[str, Any] | None = None):
         """
         初始化交易员实例。
 
@@ -60,14 +61,14 @@ class BaseTrader:
             if config is not None and not isinstance(config, dict):
                 raise TraderConfigError("Config must be a dictionary or None.")
 
-            self.config: Dict[str, Any] = config or {}
+            self.config: dict[str, Any] = config or {}
             self.name: str = self.config.get("name", self.__class__.__name__)
             self.logger = logging.getLogger(self.name)
 
             self.status: TraderStatus = TraderStatus.CREATED
-            self.risk_manager: Optional[Any] = None  # 待具体实现
+            self.risk_manager: Any | None = None  # 待具体实现
 
-            self._decision_stats: Dict[str, int] = {
+            self._decision_stats: dict[str, int] = {
                 "total_decisions": 0,
                 "buy_decisions": 0,
                 "sell_decisions": 0,
@@ -77,7 +78,9 @@ class BaseTrader:
             self.logger.info(f"Trader '{self.name}' created with status {self.status.name}.")
 
         except Exception as e:
-            raise TraderInitializationError(f"Failed to initialize trader {self.__class__.__name__}: {e}") from e
+            raise TraderInitializationError(
+                f"Failed to initialize trader {self.__class__.__name__}: {e}"
+            ) from e
 
     def _transition_to(self, new_status: TraderStatus) -> None:
         """
@@ -90,11 +93,15 @@ class BaseTrader:
             TraderStatusError: 如果目标状态类型无效。
         """
         if not isinstance(new_status, TraderStatus):
-            self.logger.error(f"Attempted to transition to an invalid status type: {type(new_status)}")
+            self.logger.error(
+                f"Attempted to transition to an invalid status type: {type(new_status)}"
+            )
             raise TraderStatusError(f"Invalid status type: {type(new_status)}")
 
         if self.status != new_status:
-            self.logger.info(f"Trader '{self.name}' status changed from {self.status.name} to {new_status.name}")
+            self.logger.info(
+                f"Trader '{self.name}' status changed from {self.status.name} to {new_status.name}"
+            )
             self.status = new_status
 
     def initialize(self) -> None:
@@ -106,7 +113,9 @@ class BaseTrader:
         self._transition_to(TraderStatus.INITIALIZED)
         self.logger.info(f"Trader {self.name} has been initialized.")
 
-    def make_decision(self, data: Any, market_data: Any = None, portfolio: Any = None) -> Dict[str, Any]:
+    def make_decision(
+        self, data: Any, market_data: Any = None, portfolio: Any = None
+    ) -> dict[str, Any]:
         """
         执行交易决策的核心模板方法。
 
@@ -172,7 +181,9 @@ class BaseTrader:
         if isinstance(data, dict) and not data:
             raise DataValidationError("Input data dictionary cannot be empty")
 
-    def _core_decision_logic(self, data: Any, market_data: Any = None, portfolio: Any = None) -> Dict[str, Any]:
+    def _core_decision_logic(
+        self, data: Any, market_data: Any = None, portfolio: Any = None
+    ) -> dict[str, Any]:
         """
         核心决策逻辑，必须由子类实现。
         """
@@ -182,15 +193,15 @@ class BaseTrader:
         """钩子方法：在核心决策之前执行。"""
         pass
 
-    def _post_decision_hooks(self, data: Any, decision: Dict[str, Any]) -> None:
+    def _post_decision_hooks(self, data: Any, decision: dict[str, Any]) -> None:
         """钩子方法：在核心决策之后执行。"""
         pass
 
-    def _update_state(self, trade_decision: Dict[str, Any]) -> None:
+    def _update_state(self, trade_decision: dict[str, Any]) -> None:
         """钩子方法：更新内部状态。"""
         pass
 
-    def _log_metrics(self, trade_decision: Dict[str, Any]) -> None:
+    def _log_metrics(self, trade_decision: dict[str, Any]) -> None:
         """钩子方法：记录性能指标。"""
         action = trade_decision.get("action", "hold")
         confidence = trade_decision.get("confidence", 0.0)
@@ -201,7 +212,7 @@ class BaseTrader:
         """钩子方法：统一处理异常。"""
         self.logger.error(f"An error occurred during decision making: {error}", exc_info=True)
 
-    def _update_decision_stats(self, decision: Dict[str, Any]) -> None:
+    def _update_decision_stats(self, decision: dict[str, Any]) -> None:
         """更新决策统计。"""
         action = decision.get("action", "hold").lower()
         if action == "buy":
@@ -211,11 +222,11 @@ class BaseTrader:
         else:
             self._decision_stats["hold_decisions"] += 1
 
-    def get_decision_stats(self) -> Dict[str, int]:
+    def get_decision_stats(self) -> dict[str, int]:
         """获取决策统计信息。"""
         return self._decision_stats.copy()
 
-    def generate_empty_decision(self, reason: str = "No action taken") -> Dict[str, Any]:
+    def generate_empty_decision(self, reason: str = "No action taken") -> dict[str, Any]:
         """生成一个空的或默认的决策。"""
         return {
             "action": "hold",
@@ -241,7 +252,9 @@ class BaseTrader:
             self.logger.info(f"Trader {self.name} is recovering from ERROR state.")
             self._transition_to(TraderStatus.RUNNING)
             return True
-        self.logger.warning(f"Trader {self.name} is not in a recoverable state (current: {self.status.name}).")
+        self.logger.warning(
+            f"Trader {self.name} is not in a recoverable state (current: {self.status.name})."
+        )
         return False
 
 
@@ -251,7 +264,9 @@ if __name__ == "__main__":
     class MockTrader(BaseTrader):
         """用于测试的模拟交易员子类。"""
 
-        def _core_decision_logic(self, data: Any, market_data: Any = None, portfolio: Any = None) -> Dict[str, Any]:
+        def _core_decision_logic(
+            self, data: Any, market_data: Any = None, portfolio: Any = None
+        ) -> dict[str, Any]:
             price = data.get("price")
             if price is None:
                 raise DataValidationError("Price is missing from data")

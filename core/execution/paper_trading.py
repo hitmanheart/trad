@@ -1,7 +1,6 @@
 import uuid
-
 from datetime import date, datetime
-from typing import Any, ClassVar, Dict, List, Optional
+from typing import Any, ClassVar
 
 from .i_fee_model import IFeeModel
 from .i_order import IOrder, OrderStatus
@@ -24,8 +23,8 @@ class PaperTradingOrder(IOrder):
         order_type: str,
         side: str,
         timestamp: datetime,
-        order_id: Optional[str] = None,
-        tags: Optional[Dict[str, Any]] = None,
+        order_id: str | None = None,
+        tags: dict[str, Any] | None = None,
     ) -> None:
         self.asset_id = asset_id
         self.quantity = float(quantity)
@@ -34,7 +33,7 @@ class PaperTradingOrder(IOrder):
         self.side = str(side).lower()
         self.timestamp = timestamp
         self.order_id = order_id or str(uuid.uuid4())
-        self.tags: Dict[str, Any] = tags or {}
+        self.tags: dict[str, Any] = tags or {}
         self.status: OrderStatus = OrderStatus.PENDING
         self.fee: float = 0.0
         self.executed_price: float = 0.0
@@ -51,7 +50,7 @@ class PaperTradingOrder(IOrder):
         else:
             self.status = OrderStatus.PARTIALLY_FILLED
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "order_id": self.order_id,
             "asset_id": self.asset_id,
@@ -86,11 +85,11 @@ class PaperTradingTrade(ITrade):
         executed_quantity: float,
         executed_price: float,
         execution_time: datetime,
-        trade_id: Optional[str] = None,
-        fees: Optional[float] = None,
-        slippage: Optional[float] = None,
-        pnl: Optional[float] = None,
-        tags: Optional[Dict[str, Any]] = None,
+        trade_id: str | None = None,
+        fees: float | None = None,
+        slippage: float | None = None,
+        pnl: float | None = None,
+        tags: dict[str, Any] | None = None,
     ) -> None:
         self.order = order
         self.executed_quantity = float(executed_quantity)
@@ -102,7 +101,7 @@ class PaperTradingTrade(ITrade):
         self.pnl = pnl
         self.tags = tags or {}
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "trade_id": self.trade_id,
             "order_id": self.order.order_id,
@@ -132,7 +131,7 @@ class PositionLot:
 class ConstantFeeModel(IFeeModel):
     """常量费率模型：按成交额*fee_rate 收费（双边）。"""
 
-    def __init__(self, config: Optional[Dict[str, Any]] = None) -> None:
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
         cfg = config or {}
         self.fee_rate: float = float(cfg.get("fee_rate", 0.0))
 
@@ -140,18 +139,18 @@ class ConstantFeeModel(IFeeModel):
         value = float(trade.executed_quantity) * float(trade.executed_price)
         return round(value * self.fee_rate, 4)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {"model_name": "ConstantFeeModel", "fee_rate": self.fee_rate}
 
 
 class ConstantSlippageModel(ISlippageModel):
     """常量基点滑点：price_offset = price * bps/10000（买入+，卖出-）。"""
 
-    def __init__(self, config: Optional[Dict[str, Any]] = None) -> None:
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
         cfg = config or {}
         self.slippage_bps: float = float(cfg.get("slippage_bps", 0.0))
 
-    def calculate_slippage(self, order: IOrder, market_data: Dict[str, Any]) -> float:
+    def calculate_slippage(self, order: IOrder, market_data: dict[str, Any]) -> float:
         price = float(order.limit_price)
         offset = price * (self.slippage_bps / 10000.0)
         side = str(getattr(order, "side", "")).lower()
@@ -159,7 +158,7 @@ class ConstantSlippageModel(ISlippageModel):
             offset = -offset
         return round(offset, 4)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {"model_name": "ConstantSlippageModel", "slippage_bps": self.slippage_bps}
 
 
@@ -169,10 +168,10 @@ class PaperTradingPortfolio:
     def __init__(self, initial_capital: float = 0.0) -> None:
         self.reset(initial_capital)
 
-    def reset(self, initial_capital: Optional[float] = None) -> None:
+    def reset(self, initial_capital: float | None = None) -> None:
         self.initial_capital = float(initial_capital or 0.0)
         self.cash: float = float(initial_capital or 0.0)
-        self.positions: Dict[str, List[PositionLot]] = {}
+        self.positions: dict[str, list[PositionLot]] = {}
 
     def set_cash(self, amount: float) -> None:
         self.cash = float(amount)
@@ -180,9 +179,13 @@ class PaperTradingPortfolio:
     def get_cash(self) -> float:
         return float(self.cash)
 
-    def add_position_lot(self, asset_id: str, quantity: float, cost_price: float, purchase_date: date) -> None:
+    def add_position_lot(
+        self, asset_id: str, quantity: float, cost_price: float, purchase_date: date
+    ) -> None:
         lots = self.positions.setdefault(asset_id, [])
-        lots.append(PositionLot(quantity=quantity, purchase_date=purchase_date, cost_price=cost_price))
+        lots.append(
+            PositionLot(quantity=quantity, purchase_date=purchase_date, cost_price=cost_price)
+        )
 
     def get_total_position(self, asset_id: str) -> float:
         lots = self.positions.get(asset_id, [])
@@ -205,7 +208,7 @@ class PaperTradingPortfolio:
             self.cash += qty * price - fee
             remain = qty
             lots = self.positions.get(asset_id, [])
-            new_lots: List[PositionLot] = []
+            new_lots: list[PositionLot] = []
             for lot in lots:
                 if remain <= 1e-9:
                     new_lots.append(lot)
@@ -223,33 +226,35 @@ class PaperTradingPortfolio:
 class PaperTradingVenue:
     """撮合场内：负责校验规则、撮合成交、记录订单与成交。"""
 
-    _instances: ClassVar[Dict[str, "PaperTradingVenue"]] = {}
+    _instances: ClassVar[dict[str, "PaperTradingVenue"]] = {}
 
     @classmethod
     def get_instance(
         cls,
         name: str,
-        config: Optional[Dict[str, Any]] = None,
+        config: dict[str, Any] | None = None,
         _match_on_send: bool = False,
     ) -> "PaperTradingVenue":
         if name not in cls._instances:
-            cls._instances[name] = PaperTradingVenue(name=name, config=config or {}, _match_on_send=_match_on_send)
+            cls._instances[name] = PaperTradingVenue(
+                name=name, config=config or {}, _match_on_send=_match_on_send
+            )
         return cls._instances[name]
 
     @classmethod
     def clear_instances(cls) -> None:
         cls._instances.clear()
 
-    def __init__(self, name: str, config: Dict[str, Any], _match_on_send: bool = False) -> None:
+    def __init__(self, name: str, config: dict[str, Any], _match_on_send: bool = False) -> None:
         self.name = name
         self.config = config or {}
         self._match_on_send = bool(_match_on_send)
         initial_capital = float(self.config.get("initial_capital", 1_000_000.0))
         self.portfolio = PaperTradingPortfolio(initial_capital=initial_capital)
-        self.trades: List[PaperTradingTrade] = []
-        self.orders: Dict[str, PaperTradingOrder] = {}
+        self.trades: list[PaperTradingTrade] = []
+        self.orders: dict[str, PaperTradingOrder] = {}
         self.now: datetime = datetime(1970, 1, 1)
-        self.prev_close: Dict[str, float] = {}
+        self.prev_close: dict[str, float] = {}
 
         fee_cfg = self.config.get("fee", {})
         fee_model_name = fee_cfg.get("model", "ConstantFeeModel")
@@ -270,19 +275,19 @@ class PaperTradingVenue:
     def set_time(self, now: datetime) -> None:
         self.now = now
 
-    def set_previous_close_prices(self, mapping: Dict[str, float]) -> None:
+    def set_previous_close_prices(self, mapping: dict[str, float]) -> None:
         self.prev_close = {k: float(v) for k, v in (mapping or {}).items()}
 
-    def get_order_status(self, order_id: str) -> Optional[PaperTradingOrder]:
+    def get_order_status(self, order_id: str) -> PaperTradingOrder | None:
         return self.orders.get(order_id)
 
-    def _check_quantity_rules(self, order: PaperTradingOrder) -> Optional[str]:
+    def _check_quantity_rules(self, order: PaperTradingOrder) -> str | None:
         if order.side == "buy":
             if int(order.quantity) % 100 != 0:
                 return "Buy quantity must be a multiple of 100"
         return None
 
-    def _check_t1_rule(self, order: PaperTradingOrder) -> Optional[str]:
+    def _check_t1_rule(self, order: PaperTradingOrder) -> str | None:
         if order.side != "sell":
             return None
         total_pos = self.portfolio.get_total_position(order.asset_id)
@@ -293,7 +298,7 @@ class PaperTradingVenue:
             return "Insufficient position"
         return None
 
-    def _check_price_limit(self, order: PaperTradingOrder) -> Optional[str]:
+    def _check_price_limit(self, order: PaperTradingOrder) -> str | None:
         prev = self.prev_close.get(order.asset_id)
         if prev is None:
             return None

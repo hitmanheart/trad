@@ -4,13 +4,11 @@
 """
 
 import logging
-
 from collections import deque
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import numpy as np
-
 from sklearn.decomposition import PCA
 from sklearn.ensemble import IsolationForest
 from sklearn.preprocessing import StandardScaler
@@ -37,7 +35,7 @@ class NewsFeatureExtractor:
             "social_media_mentions",
         ]
 
-    def extract_features(self, news_item: Dict) -> np.ndarray:
+    def extract_features(self, news_item: dict) -> np.ndarray:
         """提取单条新闻特征"""
         features = [
             news_item.get("sentiment_score", 0.0),
@@ -53,7 +51,7 @@ class NewsFeatureExtractor:
         ]
         return np.array(features)
 
-    def extract_batch_features(self, news_batch: List[Dict]) -> np.ndarray:
+    def extract_batch_features(self, news_batch: list[dict]) -> np.ndarray:
         """提取批次特征"""
         return np.array([self.extract_features(news) for news in news_batch])
 
@@ -64,14 +62,16 @@ class NewsAnomalyDetector:
     def __init__(self, contamination: float = 0.05, random_state: int = 42):
         self.contamination = contamination
         self.random_state = random_state
-        self.isolation_forest = IsolationForest(contamination=self.contamination, random_state=self.random_state)
+        self.isolation_forest = IsolationForest(
+            contamination=self.contamination, random_state=self.random_state
+        )
         self.scaler = StandardScaler()
         self.pca = PCA(n_components=0.95)
         self.feature_extractor = NewsFeatureExtractor()
         self.history_buffer = deque(maxlen=1000)
         self.is_fitted = False
 
-    def fit(self, training_data: List[Dict]) -> None:
+    def fit(self, training_data: list[dict]) -> None:
         """训练异常检测模型"""
         if not training_data:
             return
@@ -87,7 +87,7 @@ class NewsAnomalyDetector:
         except Exception as e:
             logger.error(f"模型训练失败: {e}")
 
-    def detect_anomalies(self, news_data: List[Dict]) -> List[Dict[str, Any]]:
+    def detect_anomalies(self, news_data: list[dict]) -> list[dict[str, Any]]:
         """检测异常新闻"""
         if not news_data or not self.is_fitted:
             return self._fallback_detection(news_data)
@@ -100,7 +100,7 @@ class NewsAnomalyDetector:
             anomaly_scores = self.isolation_forest.decision_function(features_pca)
 
             anomalies = []
-            for i, (pred, score) in enumerate(zip(predictions, anomaly_scores)):
+            for i, (pred, score) in enumerate(zip(predictions, anomaly_scores, strict=False)):
                 if pred == -1:
                     news = news_data[i]
                     anomaly_info = {
@@ -129,9 +129,12 @@ class NewsAnomalyDetector:
             return "medium"
         return "low"
 
-    def _classify_anomaly(self, news_item: Dict) -> str:
+    def _classify_anomaly(self, news_item: dict) -> str:
         """分类异常类型"""
-        if news_item.get("sentiment_score", 0.5) > 0.9 or news_item.get("sentiment_score", 0.5) < 0.1:
+        if (
+            news_item.get("sentiment_score", 0.5) > 0.9
+            or news_item.get("sentiment_score", 0.5) < 0.1
+        ):
             return "extreme_sentiment"
         if news_item.get("keyword_density", 0) > 0.9:
             return "high_impact_keywords"
@@ -139,7 +142,7 @@ class NewsAnomalyDetector:
             return "frequency_spike"
         return "general_anomaly"
 
-    def _fallback_detection(self, news_data: List[Dict]) -> List[Dict]:
+    def _fallback_detection(self, news_data: list[dict]) -> list[dict]:
         """回退检测方案"""
         anomalies = []
         for news in news_data:
@@ -168,7 +171,7 @@ class RealTimeAnomalyMonitor:
         self.anomaly_history = deque(maxlen=1000)
         self.last_update = datetime.now()
 
-    def add_news(self, news_item: Dict) -> Optional[Dict]:
+    def add_news(self, news_item: dict) -> dict | None:
         """添加新闻并检测异常"""
         self.current_window.append(news_item)
 
@@ -195,7 +198,7 @@ class RealTimeAnomalyMonitor:
             return True
         return False
 
-    def get_recent_anomalies(self, hours: int = 1) -> List[Dict]:
+    def get_recent_anomalies(self, hours: int = 1) -> list[dict]:
         """获取最近异常"""
         recent_anomalies = []
         threshold = datetime.now() - timedelta(hours=hours)
@@ -204,11 +207,17 @@ class RealTimeAnomalyMonitor:
                 recent_anomalies.append(anomaly)
         return recent_anomalies
 
-    def get_anomaly_statistics(self) -> Dict[str, Any]:
+    def get_anomaly_statistics(self) -> dict[str, Any]:
         """获取异常统计"""
-        stats = {"total_anomalies": len(self.anomaly_history), "anomaly_types": {}, "severity_distribution": {}}
+        stats = {
+            "total_anomalies": len(self.anomaly_history),
+            "anomaly_types": {},
+            "severity_distribution": {},
+        }
         for anomaly in self.anomaly_history:
-            stats["anomaly_types"][anomaly["anomaly_type"]] = stats["anomaly_types"].get(anomaly["anomaly_type"], 0) + 1
+            stats["anomaly_types"][anomaly["anomaly_type"]] = (
+                stats["anomaly_types"].get(anomaly["anomaly_type"], 0) + 1
+            )
             stats["severity_distribution"][anomaly["severity"]] = (
                 stats["severity_distribution"].get(anomaly["severity"], 0) + 1
             )
@@ -248,7 +257,9 @@ if __name__ == "__main__":
 
     print(f"检测到 {len(anomalies)} 个异常")
     for anomaly in anomalies[:5]:
-        print(f"类型: {anomaly['anomaly_type']}, 严重程度: {anomaly['severity']}, 分数: {anomaly['anomaly_score']:.3f}")
+        print(
+            f"类型: {anomaly['anomaly_type']}, 严重程度: {anomaly['severity']}, 分数: {anomaly['anomaly_score']:.3f}"
+        )
 
     # 测试实时监控系统
     monitor = RealTimeAnomalyMonitor()

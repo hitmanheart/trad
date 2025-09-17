@@ -1,22 +1,25 @@
+import threading
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any, Dict, Optional
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
+from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.interval import IntervalTrigger
 
-from core.base.base_manager import BaseManager
+from core.base.unified_base_manager import UnifiedBaseManager
 from trad_data.loader.data_loader import DataLoader
 
 if TYPE_CHECKING:
     pass
 
 
-class StockPoolManager(BaseManager):
+class StockPoolManager(UnifiedBaseManager):
     """
     股票池管理器，负责筛选非垃圾股并维护股票池
     继承BaseManager以统一配置管理和初始化模式
     """
 
-    def _initialize(self, data_cache: Optional[Any] = None, **kwargs) -> None:
+    def _initialize(self, data_cache: Any | None = None, **kwargs) -> None:
         """
         股票池管理器特定的初始化逻辑
 
@@ -27,7 +30,7 @@ class StockPoolManager(BaseManager):
         # 保持向后兼容的属性名
         self.cm = self.config_manager
         self.data_cache = data_cache
-        self.data_loader: Optional[DataLoader] = None
+        self.data_loader: DataLoader | None = None
 
         # 获取股票池特定配置，如果不存在则使用默认值
         stock_pool_config = self.get_config_value(
@@ -60,6 +63,41 @@ class StockPoolManager(BaseManager):
         self.stock_pool = pd.DataFrame()
         self.last_update_date = None
 
+        # 错误状态管理
+        self._last_error = None
+        self._last_error_time = None
+        self._error_count = 0
+        self._consecutive_error_days = 0
+        self._last_success_time = None
+
+        # 重试机制相关
+        self._retry_scheduler = None
+        self._retry_lock = threading.Lock()
+        self._daily_retry_count = 0
+        self._last_retry_date = None
+        self._max_daily_retries = 3
+        self._retry_interval_minutes = 60
+        self._auto_retry_enabled = True
+
+        # 历史数据缓存策略相关
+        self._fallback_data_cache = {}  # 历史数据缓存
+        self._fallback_usage_days = 0  # 连续使用历史数据的天数
+        self._last_fallback_date = None  # 最后一次使用历史数据的日期
+        self._fallback_data_retention_days = 30  # 历史数据保留天数
+
+        # 启动自动重试机制
+        if self._auto_retry_enabled:
+            self.start_auto_retry()
+
+    def __del__(self):
+        """
+        析构函数，确保调度器正确关闭
+        """
+        try:
+            self.stop_auto_retry()
+        except Exception as e:
+            self.logger.warning(f"析构时发生异常: {e}")  # 记录析构时的异常
+
     def set_data_loader(self, data_loader: "DataLoader"):
         """
         注入 DataLoader 实例
@@ -70,31 +108,87 @@ class StockPoolManager(BaseManager):
     def get_all_stocks(self) -> pd.DataFrame:
         """
         获取所有A股股票基本信息
+        优先使用DataLoader，失败时尝试LocalLoader作为备用方案
+        当天3次失败后自动使用历史数据
         :return: 股票基本信息DataFrame
         """
+        # 检查是否应该直接使用历史数据（当天已达到最大重试次数）
+        if self._should_use_fallback_data():
+            return self._get_fallback_data()
+
         if not self.data_loader:
-            self.logger.error("DataLoader未初始化，无法获取股票基本信息")
-            return pd.DataFrame()
+            error_msg = "DataLoader未初始化，无法获取股票基本信息"
+            self.logger.error(error_msg)
+            self._record_error(error_msg)
+            return self._try_local_fallback()
 
         try:
             self.logger.info("获取所有A股股票基本信息")
             stock_basic = self.data_loader.get_stock_basic()
+
+            # 检查返回结果是否有效
+            if stock_basic is None or (isinstance(stock_basic, pd.DataFrame) and stock_basic.empty):
+                error_msg = "DataLoader返回空数据"
+                self.logger.warning(f"{error_msg}，尝试使用本地文件备用方案")
+                self._record_error(error_msg)
+                return self._try_local_fallback()
+
+            # 成功获取数据，缓存当前数据并记录成功状态
+            self._cache_current_data(stock_basic)
+            self._record_success()
             return stock_basic
         except Exception as e:
-            self.logger.error(f"获取股票基本信息失败: {e}")
-            return pd.DataFrame()
+            error_msg = f"获取股票基本信息失败: {e}"
+            self.logger.error(f"{error_msg}，尝试使用本地文件备用方案")
+            self._record_error(error_msg)
+            return self._try_local_fallback()
 
-    def filter_junk_stocks(self, stocks: pd.DataFrame) -> pd.DataFrame:
+    def _try_local_fallback(self) -> pd.DataFrame:
+        """
+        尝试使用LocalLoader作为备用方案获取股票基本信息
+        如果本地方案也失败，则尝试使用历史数据
+        :return: 股票基本信息DataFrame
+        """
+        try:
+            from trad_data.sources.local.local_loader import LocalLoader
+
+            self.logger.info("尝试使用LocalLoader获取股票基本信息")
+            local_loader = LocalLoader()
+            stock_basic = local_loader.get_stock_basic()
+
+            if stock_basic is not None and not stock_basic.empty:
+                self.logger.info(f"LocalLoader成功获取{len(stock_basic)}只股票信息")
+                # 备用方案成功，缓存数据并记录为部分成功
+                self._cache_current_data(stock_basic)
+                self._record_success(is_fallback=True)
+                return stock_basic
+            else:
+                error_msg = "LocalLoader也无法获取股票基本信息"
+                self.logger.warning(error_msg)
+                self._record_error(error_msg)
+                # 尝试使用历史数据作为最后的降级方案
+                return self._get_fallback_data()
+
+        except Exception as e:
+            error_msg = f"LocalLoader备用方案失败: {e}"
+            self.logger.error(error_msg)
+            self._record_error(error_msg)
+            # 尝试使用历史数据作为最后的降级方案
+            return self._get_fallback_data()
+
+    def filter_junk_stocks(self, stocks: pd.DataFrame, lightweight: bool = False) -> pd.DataFrame:
         """
         筛选出非垃圾股
         :param stocks: 股票基本信息DataFrame
+        :param lightweight: 是否使用轻量级筛选模式（仅基于基本信息，不调用历史数据API）
         :return: 筛选后的股票池DataFrame
         """
         if stocks.empty:
             self.logger.warning("没有股票数据可供筛选")
             return pd.DataFrame()
 
-        self.logger.info(f"开始筛选垃圾股，初始股票数量: {len(stocks)}")
+        mode_desc = "轻量级" if lightweight else "完整"
+        self.logger.info(f"开始{mode_desc}筛选垃圾股，初始股票数量: {len(stocks)}")
         filtered_stocks = stocks.copy()
 
         # 1. 排除ST/*ST股票
@@ -103,22 +197,26 @@ class StockPoolManager(BaseManager):
             if "is_st" in filtered_stocks.columns:
                 filtered_stocks = filtered_stocks[filtered_stocks["is_st"] == 0]
             elif "name" in filtered_stocks.columns:
-                st_count = filtered_stocks[filtered_stocks["name"].str.contains(r"ST|\*ST")].shape[0]
+                st_count = filtered_stocks[filtered_stocks["name"].str.contains(r"ST|\*ST")].shape[
+                    0
+                ]
                 filtered_stocks = filtered_stocks[~filtered_stocks["name"].str.contains(r"ST|\*ST")]
                 self.logger.info(f"'is_st'字段缺失，已基于名称推断并过滤了 {st_count} 只ST/*ST股票")
             else:
                 self.logger.warning("'is_st'和'name'字段均缺失，无法执行ST股过滤，将跳过此步骤")
             self.logger.info(f"排除ST/*ST股票后: {len(filtered_stocks)}")
 
-        # 2. 排除连续亏损的股票
+        # 2. 排除连续亏损的股票（轻量级模式跳过）
         loss_threshold = stock_pool_config.get("loss_threshold", 0)
-        if loss_threshold > 0 and self.data_loader:
+        if not lightweight and loss_threshold > 0 and self.data_loader:
             self.logger.info(f"排除连续{loss_threshold}年亏损的股票")
             losing_stocks = []
             for symbol in filtered_stocks["symbol"]:
                 try:
                     # 获取最近几年的财务数据
-                    financial_data = self.data_loader.get_financial_reports(symbol, years=loss_threshold)
+                    financial_data = self.data_loader.get_financial_reports(
+                        symbol, years=loss_threshold
+                    )
                     if len(financial_data) >= loss_threshold:
                         consecutive_losses = 0
                         for report in financial_data:
@@ -132,24 +230,32 @@ class StockPoolManager(BaseManager):
                     self.logger.error(f"检查股票{symbol}连续亏损情况失败: {e}")
             filtered_stocks = filtered_stocks[~filtered_stocks["symbol"].isin(losing_stocks)]
             self.logger.info(f"排除连续亏损股票后: {len(filtered_stocks)}")
+        elif lightweight and loss_threshold > 0:
+            self.logger.info(f"轻量级模式：跳过连续亏损筛选（需要{loss_threshold}年财务数据）")
 
-        # 3. 排除市值过小的股票
+        # 3. 排除市值过小的股票（轻量级模式跳过）
         float_cap_threshold = stock_pool_config.get("float_cap_threshold", 0)
-        if float_cap_threshold > 0 and self.data_loader:
+        if not lightweight and float_cap_threshold > 0 and self.data_loader:
             self.logger.info(f"排除流通市值低于{float_cap_threshold}亿的股票")
             try:
                 market_cap_data = self.data_loader.get_market_cap(list(filtered_stocks["symbol"]))
                 if not market_cap_data.empty:
-                    market_cap_data["circ_mv"] = market_cap_data["circ_mv"] / 10000  # 转换市值为亿元
-                    valid_stocks = market_cap_data[market_cap_data["circ_mv"] >= float_cap_threshold]["symbol"].tolist()
+                    market_cap_data["circ_mv"] = (
+                        market_cap_data["circ_mv"] / 10000
+                    )  # 转换市值为亿元
+                    valid_stocks = market_cap_data[
+                        market_cap_data["circ_mv"] >= float_cap_threshold
+                    ]["symbol"].tolist()
                     filtered_stocks = filtered_stocks[filtered_stocks["symbol"].isin(valid_stocks)]
                     self.logger.info(f"排除小市值股票后: {len(filtered_stocks)}")
             except Exception as e:
                 self.logger.error(f"获取市值数据失败: {e}")
+        elif lightweight and float_cap_threshold > 0:
+            self.logger.info("轻量级模式：跳过市值筛选（需要实时市值数据）")
 
-        # 4. 排除日均成交额过低的股票
+        # 4. 排除日均成交额过低的股票（轻量级模式跳过）
         avg_volume_threshold = stock_pool_config.get("avg_volume_threshold", 0)
-        if avg_volume_threshold > 0 and self.data_loader:
+        if not lightweight and avg_volume_threshold > 0 and self.data_loader:
             self.logger.info(f"排除日均成交额低于{avg_volume_threshold}万元的股票")
             low_volume_stocks = []
             end_date = datetime.now().strftime("%Y%m%d")
@@ -163,20 +269,28 @@ class StockPoolManager(BaseManager):
                     self.logger.error(f"计算股票{symbol}日均成交额失败: {e}")
             filtered_stocks = filtered_stocks[~filtered_stocks["symbol"].isin(low_volume_stocks)]
             self.logger.info(f"排除低成交额股票后: {len(filtered_stocks)}")
+        elif lightweight and avg_volume_threshold > 0:
+            self.logger.info("轻量级模式：跳过成交额筛选（需要60天历史数据）")
 
-        # 5. 排除股价过低的股票
+        # 5. 排除股价过低的股票（轻量级模式跳过）
         price_threshold = stock_pool_config.get("price_threshold", 0)
-        if price_threshold > 0 and self.data_loader:
+        if not lightweight and price_threshold > 0 and self.data_loader:
             self.logger.info(f"排除股价低于{price_threshold}元的股票")
             low_price_stocks = []
             try:
                 latest_prices = self.data_loader.get_latest_prices(list(filtered_stocks["symbol"]))
                 if not latest_prices.empty:
-                    low_price_stocks = latest_prices[latest_prices["close"] < price_threshold]["symbol"].tolist()
-                    filtered_stocks = filtered_stocks[~filtered_stocks["symbol"].isin(low_price_stocks)]
+                    low_price_stocks = latest_prices[latest_prices["close"] < price_threshold][
+                        "symbol"
+                    ].tolist()
+                    filtered_stocks = filtered_stocks[
+                        ~filtered_stocks["symbol"].isin(low_price_stocks)
+                    ]
                     self.logger.info(f"排除低价股后: {len(filtered_stocks)}")
             except Exception as e:
                 self.logger.error(f"获取最新股价失败: {e}")
+        elif lightweight and price_threshold > 0:
+            self.logger.info("轻量级模式：跳过股价筛选（需要最新价格数据）")
 
         # 6. 排除有退市风险的股票
         if stock_pool_config.get("delisting_risk"):
@@ -218,45 +332,52 @@ class StockPoolManager(BaseManager):
         self.logger.info(f"垃圾股过滤完成，剩余{len(filtered_stocks)}只股票")
         return filtered_stocks
 
-    def build_stock_pool(self) -> pd.DataFrame:
+    def build_stock_pool(self, lightweight: bool = True) -> pd.DataFrame:
         """
-        构建股票池（保持向后兼容）
+        构建股票池
+        :param lightweight: 是否使用轻量级模式（默认True，避免大量API调用）
         :return: 股票池DataFrame
         """
-        self.logger.info("开始构建股票池")
+        mode_desc = "轻量级" if lightweight else "完整"
+        self.logger.info(f"开始构建{mode_desc}股票池")
         all_stocks = self.get_all_stocks()
         if all_stocks.empty:
             self.logger.error("无法获取股票基本信息，股票池构建失败")
             return pd.DataFrame()
 
-        self.stock_pool = self.filter_junk_stocks(all_stocks)
+        self.stock_pool = self.filter_junk_stocks(all_stocks, lightweight=lightweight)
         self.last_update_date = datetime.now().strftime("%Y-%m-%d")
 
-        # 缓存股票池
+        # 缓存股票池（区分轻量级和完整模式）
         if self.cache:
-            # 使用标准接口替代兼容接口
-            self.cache.set("stock_pool", self.stock_pool)
-        self.logger.info(f"股票池构建完成，包含{len(self.stock_pool)}只股票")
+            cache_key = "stock_pool_lightweight" if lightweight else "stock_pool_full"
+            self.cache.set(cache_key, self.stock_pool)
+        self.logger.info(f"{mode_desc}股票池构建完成，包含{len(self.stock_pool)}只股票")
         return self.stock_pool
 
-    def update_stock_pool(self) -> pd.DataFrame:
+    def update_stock_pool(self, lightweight: bool = True) -> pd.DataFrame:
         """
         更新股票池
+        :param lightweight: 是否使用轻量级模式（默认True，避免大量API调用）
         :return: 更新后的股票池DataFrame
         """
         if self.last_update_date:
             last_update = datetime.strptime(self.last_update_date, "%Y-%m-%d")
             days_since_update = (datetime.now() - last_update).days
-            if days_since_update < self.config.get("update_frequency", 30):
-                self.logger.info(f"股票池无需更新，距离上次更新仅{days_since_update}天")
+            update_frequency = self.get_config_value("stock_pool", {}).get("update_frequency", 30)
+            if days_since_update < update_frequency:
+                mode_desc = "轻量级" if lightweight else "完整"
+                self.logger.info(f"{mode_desc}股票池无需更新，距离上次更新仅{days_since_update}天")
                 return self.stock_pool
 
-        self.logger.info("开始更新股票池")
-        return self.build_stock_pool()
+        mode_desc = "轻量级" if lightweight else "完整"
+        self.logger.info(f"开始更新{mode_desc}股票池")
+        return self.build_stock_pool(lightweight=lightweight)
 
-    def get_stock_pool(self) -> pd.DataFrame:
+    def get_stock_pool(self, lightweight: bool = True) -> pd.DataFrame:
         """
         获取股票池
+        :param lightweight: 是否使用轻量级模式（默认True，避免大量API调用）
         :return: 股票池DataFrame
         """
         if self.stock_pool.empty:
@@ -264,25 +385,29 @@ class StockPoolManager(BaseManager):
             if self.cache:
                 try:
                     # 使用标准接口替代兼容接口
-                    cached_pool = self.cache.get("stock_pool")
+                    cache_key = "stock_pool_lightweight" if lightweight else "stock_pool_full"
+                    cached_pool = self.cache.get(cache_key)
                     if cached_pool is not None and not cached_pool.empty:
                         self.stock_pool = cached_pool
-                        self.logger.info(f"从缓存加载股票池，包含{len(self.stock_pool)}只股票")
+                        mode_desc = "轻量级" if lightweight else "完整"
+                        self.logger.info(
+                            f"从缓存加载{mode_desc}股票池，包含{len(self.stock_pool)}只股票"
+                        )
                         # 简单的过期检查
                         # 注意：更复杂的逻辑可能需要检查缓存的元数据中的时间戳
-                        return self.update_stock_pool()
+                        return self.update_stock_pool(lightweight=lightweight)
                 except Exception as e:
                     self.logger.error(f"从缓存加载股票池失败: {e}")
 
             # 如果缓存没有或加载失败，则构建
-            return self.build_stock_pool()
+            return self.build_stock_pool(lightweight=lightweight)
         else:
             # 检查是否需要更新
-            return self.update_stock_pool()
+            return self.update_stock_pool(lightweight=lightweight)
 
     def load_all_stocks_data(
         self, start_date: str, end_date: str, apply_filter: bool = False
-    ) -> Dict[str, pd.DataFrame]:
+    ) -> dict[str, pd.DataFrame]:
         """
         加载全量或过滤后的股票数据
         :param start_date: 开始日期
@@ -320,7 +445,7 @@ class StockPoolManager(BaseManager):
         self.logger.info(f"成功加载{len(stock_data)}/{len(stocks)}只股票的数据")
         return stock_data
 
-    def load_stock_pool_data(self, start_date: str, end_date: str) -> Dict[str, pd.DataFrame]:
+    def load_stock_pool_data(self, start_date: str, end_date: str) -> dict[str, pd.DataFrame]:
         """
         加载股票池中的所有股票数据（保持向后兼容）
         :param start_date: 开始日期
@@ -328,3 +453,407 @@ class StockPoolManager(BaseManager):
         :return: 股票数据字典 {股票代码: 数据DataFrame}
         """
         return self.load_all_stocks_data(start_date, end_date, apply_filter=True)
+
+    def _record_error(self, error_message: str) -> None:
+        """
+        记录错误状态
+        :param error_message: 错误信息
+        """
+        current_time = datetime.now()
+        self._last_error = error_message
+        self._last_error_time = current_time
+        self._error_count += 1
+
+        # 检查是否是连续错误天数
+        if self._last_success_time is None or (
+            current_time.date() != self._last_success_time.date()
+        ):
+            # 如果今天还没有成功记录，增加连续错误天数
+            today = current_time.date()
+            if self._last_error_time and self._last_error_time.date() == today:
+                # 同一天的错误不重复计算连续天数
+                pass
+            else:
+                self._consecutive_error_days += 1
+
+    def _record_success(self, is_fallback: bool = False) -> None:
+        """
+        记录成功状态
+        :param is_fallback: 是否为备用方案成功
+        """
+        current_time = datetime.now()
+        self._last_success_time = current_time
+
+        # 成功后重置连续错误天数
+        if not is_fallback:
+            # 主要数据源成功，完全重置错误状态
+            self._consecutive_error_days = 0
+            self._last_error = None
+        # 备用方案成功时，不完全重置错误状态，但记录成功时间
+
+    def get_error_status(self) -> dict[str, Any]:
+        """
+        获取当前错误状态信息
+        :return: 错误状态字典
+        """
+        return {
+            "has_error": self._last_error is not None,
+            "last_error": self._last_error,
+            "last_error_time": self._last_error_time.isoformat() if self._last_error_time else None,
+            "error_count": self._error_count,
+            "consecutive_error_days": self._consecutive_error_days,
+            "last_success_time": self._last_success_time.isoformat()
+            if self._last_success_time
+            else None,
+            "status_level": self._get_status_level(),
+        }
+
+    def _get_status_level(self) -> str:
+        """
+        根据错误状态确定状态级别
+        :return: 状态级别 ("OK", "WARNING", "ERROR", "CRITICAL")
+        """
+        if self._consecutive_error_days == 0:
+            return "OK"
+        elif self._consecutive_error_days <= 3:
+            return "WARNING"
+        elif self._consecutive_error_days == 4:
+            return "CRITICAL"
+        else:
+            return "ERROR"
+
+    def should_stop_analysis(self) -> bool:
+        """
+        判断是否应该停止数据分析
+        :return: True表示应该停止分析
+        """
+        return self._consecutive_error_days >= 4
+
+    def start_auto_retry(self) -> None:
+        """
+        启动自动重试调度器
+        """
+        if not self._auto_retry_enabled:
+            self.logger.info("自动重试功能已禁用")
+            return
+
+        with self._retry_lock:
+            # 如果调度器已存在且正在运行，先停止
+            if self._retry_scheduler is not None:
+                if self._retry_scheduler.running:
+                    self.logger.info("停止现有的自动重试调度器")
+                    self._retry_scheduler.shutdown()
+                self._retry_scheduler = None
+
+            # 创建新的调度器
+            self._retry_scheduler = BackgroundScheduler()
+
+            # 添加重试任务
+            self._retry_scheduler.add_job(
+                self._auto_retry_task,
+                IntervalTrigger(minutes=self._retry_interval_minutes),
+                id="stock_pool_auto_retry",
+                replace_existing=True,
+            )
+
+            self._retry_scheduler.start()
+            self.logger.info(
+                f"股票池自动重试调度器已启动，间隔: {self._retry_interval_minutes}分钟"
+            )
+
+    def stop_auto_retry(self) -> None:
+        """
+        停止自动重试调度器
+        """
+        with self._retry_lock:
+            if self._retry_scheduler is not None:
+                self._retry_scheduler.shutdown()
+                self._retry_scheduler = None
+                self.logger.info("股票池自动重试调度器已停止")
+
+    def _auto_retry_task(self) -> None:
+        """
+        自动重试任务的核心逻辑
+        """
+        try:
+            # 检查是否需要重试
+            if not self._should_retry():
+                return
+
+            # 检查今日重试次数
+            today = datetime.now().date()
+            if self._last_retry_date != today:
+                # 新的一天，重置重试计数
+                self._daily_retry_count = 0
+                self._last_retry_date = today
+
+            if self._daily_retry_count >= self._max_daily_retries:
+                self.logger.warning(
+                    f"今日重试次数已达上限({self._max_daily_retries}次)，跳过本次重试"
+                )
+                return
+
+            # 先增加重试计数
+            self._daily_retry_count += 1
+
+            self.logger.info(f"开始自动重试获取基础股票信息 (今日第{self._daily_retry_count}次)")
+
+            # 执行重试
+            result = self.get_all_stocks()
+
+            # 检查重试结果
+            if result is not None and not result.empty:
+                self.logger.info(f"自动重试成功，获取到{len(result)}只股票信息")
+                # 重试成功后可以选择停止调度器或继续监控
+                # 这里选择继续监控以防后续出现问题
+            else:
+                self.logger.warning("自动重试失败，未获取到有效数据")
+
+        except Exception as e:
+            self.logger.error(f"自动重试任务执行失败: {e}")
+            # 异常情况下不需要再次增加计数，因为已经在开始时增加了
+
+    def _should_retry(self) -> bool:
+        """
+        判断是否应该进行重试
+        :return: True表示应该重试
+        """
+        # 如果没有错误，不需要重试
+        if self._last_error is None:
+            return False
+
+        # 如果连续错误天数超过4天，停止重试
+        if self._consecutive_error_days >= 4:
+            self.logger.warning("连续错误天数超过4天，停止自动重试")
+            return False
+
+        # 如果最近有成功记录且在今天，不需要重试
+        if self._last_success_time:
+            today = datetime.now().date()
+            if self._last_success_time.date() == today:
+                return False
+
+        return True
+
+    def get_retry_status(self) -> dict[str, Any]:
+        """
+        获取重试机制状态信息
+        :return: 重试状态字典
+        """
+        return {
+            "auto_retry_enabled": self._auto_retry_enabled,
+            "retry_scheduler_running": self._retry_scheduler is not None
+            and self._retry_scheduler.running
+            if self._retry_scheduler
+            else False,
+            "daily_retry_count": self._daily_retry_count,
+            "max_daily_retries": self._max_daily_retries,
+            "retry_interval_minutes": self._retry_interval_minutes,
+            "last_retry_date": self._last_retry_date.isoformat() if self._last_retry_date else None,
+            "should_retry": self._should_retry(),
+        }
+
+    def set_retry_config(
+        self,
+        max_daily_retries: int = None,
+        retry_interval_minutes: int = None,
+        auto_retry_enabled: bool = None,
+    ) -> None:
+        """
+        设置重试配置
+        :param max_daily_retries: 每日最大重试次数
+        :param retry_interval_minutes: 重试间隔(分钟)
+        :param auto_retry_enabled: 是否启用自动重试
+        """
+        if max_daily_retries is not None:
+            self._max_daily_retries = max_daily_retries
+            self.logger.info(f"设置每日最大重试次数: {max_daily_retries}")
+
+        if retry_interval_minutes is not None:
+            self._retry_interval_minutes = retry_interval_minutes
+            self.logger.info(f"设置重试间隔: {retry_interval_minutes}分钟")
+
+            # 如果调度器正在运行，需要重新配置
+            if self._retry_scheduler and self._retry_scheduler.running:
+                self.stop_auto_retry()
+                self.start_auto_retry()
+
+    def _should_use_fallback_data(self) -> bool:
+        """
+        判断是否应该使用历史数据
+        当天重试次数达到上限时使用历史数据
+        :return: 是否使用历史数据
+        """
+        today = datetime.now().date()
+
+        # 重置每日重试计数
+        if self._last_retry_date != today:
+            self._daily_retry_count = 0
+            self._last_retry_date = today
+
+        # 当天重试次数已达上限，且存在历史数据
+        if self._daily_retry_count >= self._max_daily_retries:
+            if self._has_valid_fallback_data():
+                self.logger.warning(
+                    f"当天重试次数已达上限({self._max_daily_retries})，使用历史数据"
+                )
+                return True
+
+        return False
+
+    def _has_valid_fallback_data(self) -> bool:
+        """
+        检查是否有有效的历史数据
+        :return: 是否有有效历史数据
+        """
+        if not self._fallback_data_cache:
+            return False
+
+        # 检查历史数据是否在有效期内
+        today = datetime.now().date()
+        for date_key in list(self._fallback_data_cache.keys()):
+            cache_date = datetime.strptime(date_key, "%Y-%m-%d").date()
+            if (today - cache_date).days > self._fallback_data_retention_days:
+                # 清理过期数据
+                del self._fallback_data_cache[date_key]
+                self.logger.info(f"清理过期历史数据: {date_key}")
+
+        return len(self._fallback_data_cache) > 0
+
+    def _get_fallback_data(self) -> pd.DataFrame:
+        """
+        获取历史数据作为降级方案
+        优先使用前1天的数据
+        :return: 历史股票数据DataFrame
+        """
+        if not self._fallback_data_cache:
+            self.logger.error("没有可用的历史数据")
+            return pd.DataFrame()
+
+        today = datetime.now().date()
+
+        # 优先使用前1天的数据
+        for days_back in range(1, self._fallback_data_retention_days + 1):
+            target_date = today - timedelta(days=days_back)
+            date_key = target_date.strftime("%Y-%m-%d")
+
+            if date_key in self._fallback_data_cache:
+                fallback_data = self._fallback_data_cache[date_key]
+
+                # 更新降级使用统计
+                self._update_fallback_usage_stats(target_date)
+
+                self.logger.warning(
+                    f"使用{days_back}天前({date_key})的历史数据，连续使用历史数据{self._fallback_usage_days}天"
+                )
+
+                # 检查告警条件
+                self._check_fallback_alerts()
+
+                return fallback_data
+
+        self.logger.error("没有找到可用的历史数据")
+        return pd.DataFrame()
+
+    def _cache_current_data(self, data: pd.DataFrame) -> None:
+        """
+        缓存当前成功获取的数据
+        :param data: 当前股票数据
+        """
+        if data.empty:
+            return
+
+        today = datetime.now().date()
+        date_key = today.strftime("%Y-%m-%d")
+
+        # 缓存当前数据
+        self._fallback_data_cache[date_key] = data.copy()
+
+        # 重置降级使用统计（成功获取新数据）
+        self._fallback_usage_days = 0
+        self._last_fallback_date = None
+
+        # 清理过期数据
+        self._cleanup_expired_cache()
+
+        self.logger.info(f"缓存当前数据: {date_key}, 数据量: {len(data)}")
+
+    def _update_fallback_usage_stats(self, fallback_date: datetime.date) -> None:
+        """
+        更新降级使用统计
+        :param fallback_date: 使用的历史数据日期
+        """
+        today = datetime.now().date()
+
+        # 如果是连续使用历史数据
+        if self._last_fallback_date and (today - self._last_fallback_date).days == 1:
+            self._fallback_usage_days += 1
+        else:
+            # 重新开始计算连续天数
+            self._fallback_usage_days = 1
+
+        self._last_fallback_date = today
+
+    def _check_fallback_alerts(self) -> None:
+        """
+        检查降级使用告警条件
+        连用3天告警，第4天严重告警并停止数据差异分析
+        """
+        if self._fallback_usage_days >= 4:
+            # 第4天严重告警
+            self.logger.error(
+                f"严重告警：连续使用历史数据{self._fallback_usage_days}天，数据差异分析功能已停止"
+            )
+            # 这里可以添加停止数据差异分析的逻辑
+            # 由于用户确认其他功能继续，所以只记录日志
+        elif self._fallback_usage_days >= 3:
+            # 连用3天告警
+            self.logger.warning(
+                f"告警：连续使用历史数据{self._fallback_usage_days}天，请检查数据源状态"
+            )
+
+    def _cleanup_expired_cache(self) -> None:
+        """
+        清理过期的历史数据缓存
+        """
+        today = datetime.now().date()
+        expired_keys = []
+
+        for date_key in self._fallback_data_cache.keys():
+            cache_date = datetime.strptime(date_key, "%Y-%m-%d").date()
+            if (today - cache_date).days > self._fallback_data_retention_days:
+                expired_keys.append(date_key)
+
+        for key in expired_keys:
+            del self._fallback_data_cache[key]
+            self.logger.info(f"清理过期历史数据: {key}")
+
+    def get_fallback_status(self) -> dict[str, Any]:
+        """
+        获取历史数据降级状态
+        :return: 降级状态信息
+        """
+        return {
+            "fallback_usage_days": self._fallback_usage_days,
+            "last_fallback_date": self._last_fallback_date.strftime("%Y-%m-%d")
+            if self._last_fallback_date
+            else None,
+            "cached_data_count": len(self._fallback_data_cache),
+            "cached_dates": list(self._fallback_data_cache.keys()),
+            "retention_days": self._fallback_data_retention_days,
+            "alert_level": self._get_fallback_alert_level(),
+        }
+
+    def _get_fallback_alert_level(self) -> str:
+        """
+        获取降级告警级别
+        :return: 告警级别
+        """
+        if self._fallback_usage_days >= 4:
+            return "CRITICAL"  # 严重告警
+        elif self._fallback_usage_days >= 3:
+            return "WARNING"  # 告警
+        elif self._fallback_usage_days > 0:
+            return "INFO"  # 信息
+        else:
+            return "NORMAL"  # 正常

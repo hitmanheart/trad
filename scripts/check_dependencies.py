@@ -9,8 +9,6 @@ import importlib
 import os
 import sys
 
-from typing import Dict, List
-
 # 将项目根目录添加到 Python 路径中
 # 这使得脚本可以从任何位置运行，并能正确导入项目模块
 project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -21,7 +19,7 @@ print(f"项目根目录: {project_root}")
 print(f"Python 路径已更新: {project_root in sys.path}")
 
 
-def check_dependencies(dep_list: List[str], check_type: str) -> Dict[str, bool]:
+def check_dependencies(dep_list: list[str], check_type: str) -> dict[str, bool]:
     """
     通用依赖检查函数
 

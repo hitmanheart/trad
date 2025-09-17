@@ -28,8 +28,12 @@ class TestStandardReport(unittest.TestCase):
         trades_df = pd.DataFrame(
             {
                 "profit": [100, -50, 200, -20],
-                "entry_time": pd.to_datetime(["2023-01-01", "2023-01-05", "2023-01-10", "2023-01-15"]),
-                "exit_time": pd.to_datetime(["2023-01-02", "2023-01-06", "2023-01-12", "2023-01-16"]),
+                "entry_time": pd.to_datetime(
+                    ["2023-01-01", "2023-01-05", "2023-01-10", "2023-01-15"]
+                ),
+                "exit_time": pd.to_datetime(
+                    ["2023-01-02", "2023-01-06", "2023-01-12", "2023-01-16"]
+                ),
             }
         )
         self.trades = trades_df.to_dict("records")
@@ -52,14 +56,19 @@ class TestStandardReport(unittest.TestCase):
     def test_edge_cases(self):
         """Test edge cases like no trades or flat equity."""
         # No trades
-        portfolio_df_no_trades = pd.DataFrame({"date": pd.to_datetime(["2023-01-01"]), "equity": [10000]})
+        portfolio_df_no_trades = pd.DataFrame(
+            {"date": pd.to_datetime(["2023-01-01"]), "equity": [10000]}
+        )
         report_no_trades = StandardReport(portfolio_df_no_trades, [], self.risk_free_rate)
         self.assertEqual(report_no_trades.metrics["num_trades"], 0)
         self.assertEqual(report_no_trades.metrics["win_rate"], 0)
 
         # Flat equity
         portfolio_df_flat = pd.DataFrame(
-            {"date": pd.to_datetime(["2023-01-01", "2023-01-02", "2023-01-03"]), "equity": [10000, 10000, 10000]}
+            {
+                "date": pd.to_datetime(["2023-01-01", "2023-01-02", "2023-01-03"]),
+                "equity": [10000, 10000, 10000],
+            }
         )
         trades_flat = [{"profit": 0}, {"profit": 0}, {"profit": 0}]
         report_flat = StandardReport(portfolio_df_flat, trades_flat, self.risk_free_rate)
@@ -68,7 +77,9 @@ class TestStandardReport(unittest.TestCase):
 
     def test_empty_data(self):
         """Test with empty portfolio data."""
-        report_empty = StandardReport(pd.DataFrame({"equity": [], "date": []}), [], self.risk_free_rate)
+        report_empty = StandardReport(
+            pd.DataFrame({"equity": [], "date": []}), [], self.risk_free_rate
+        )
         self.assertIsInstance(report_empty.metrics, dict)
         self.assertEqual(report_empty.metrics["num_trades"], 0)
 

@@ -1,12 +1,53 @@
 import logging
 import os
 import time
-
 from collections import defaultdict
 from threading import Lock
-from typing import Any, ClassVar, Dict, List, Optional
+from typing import Any, ClassVar
 
 import psutil
+
+# 导入缓存装饰器和回写管理器
+try:
+    from trad_data.cache_decorators import (
+        cache_exception_handler,
+        cache_operation_context,
+        cache_operation_monitor,
+    )
+    from trad_data.cache_writeback_manager import CacheWritebackManager
+except ImportError:
+    # 如果装饰器模块不存在，提供空实现
+    def cache_operation_monitor(operation_type="unknown"):
+        def decorator(func):
+            return func
+
+        return decorator
+
+    def cache_exception_handler(fallback_value=None, log_errors=True):
+        def decorator(func):
+            return func
+
+        return decorator
+
+    def cache_operation_context(operation_name, key=None):
+        from contextlib import contextmanager
+
+        @contextmanager
+        def context():
+            yield
+
+        return context
+
+    class CacheWritebackManager:
+        def __init__(self, **kwargs):
+            pass
+
+        def get_with_writeback(self, key):
+            return None, None
+
+        def set_with_cascade(self, key, value, ttl=None):
+            return False
+
 
 # 尝试导入可选缓存后端，失败则安全降级
 try:
@@ -33,10 +74,10 @@ class DataCache:
     目标：保证导入与测试收集不报错，保留既有接口；当后端不可用时安全降级。
     """
 
-    _instances: ClassVar[Dict[Any, "DataCache"]] = {}
+    _instances: ClassVar[dict[Any, "DataCache"]] = {}
 
     @classmethod
-    def get_instance(cls, config: Optional[Dict[str, Any]] = None) -> "DataCache":
+    def get_instance(cls, config: dict[str, Any] | None = None) -> "DataCache":
         if cls not in cls._instances:
             cls._instances[cls] = cls(config=config)
         return cls._instances[cls]
@@ -49,9 +90,9 @@ class DataCache:
     def __init__(
         self,
         cache_dir: str = "./cache",
-        mongodb_uri: Optional[str] = "mongodb://mongo:27017/",
+        mongodb_uri: str | None = "mongodb://mongo:27017/",
         db_name: str = "stock_data",
-        config: Optional[Dict[str, Any]] = None,
+        config: dict[str, Any] | None = None,
     ) -> None:
         self.cache_dir = cache_dir
         os.makedirs(self.cache_dir, exist_ok=True)
@@ -93,8 +134,15 @@ class DataCache:
 
         # 缓存统计信息
         self.cache_stats = defaultdict(int)
-        self._kv_dict: Dict[str, Any] = {}
+        self._kv_dict: dict[str, Any] = {}
         self._mongo_lock = Lock()
+
+        # 初始化回写管理器
+        self._writeback_manager = CacheWritebackManager(
+            memory_cache=self.memory_cache,
+            redis_cache=self.redis_cache,
+            mongo_cache=self.mongo_cache,
+        )
 
         # 监控统计
         self._stats_lock = Lock()
@@ -102,7 +150,7 @@ class DataCache:
         self._miss_count = 0
         self._error_count = 0
         self._last_stats_time = time.time()
-        self._performance_history: List[Dict[str, Any]] = []
+        self._performance_history: list[dict[str, Any]] = []
 
         # 报警阈值配置
         self._alert_config = {
@@ -134,107 +182,70 @@ class DataCache:
         self._kv_dict[key] = data
 
     # 通用KV（最小实现），便于上层偶发性使用
+    @cache_operation_monitor(operation_type="get")
+    @cache_exception_handler(fallback_value=None)
     def get(self, key: str, default: Any = None) -> Any:
         start_time = time.time()
 
         try:
-            # 尝试从内存缓存获取
-            if self.memory_cache is not None:
-                try:
-                    val = self.memory_cache.get(key)
-                    if val is not None:
-                        self._record_hit()
-                        return val
-                except Exception as e:
-                    self._record_error()
-                    logger.debug(f"Memory cache get failed for key {key}: {e}")
+            # 使用回写管理器统一处理三层缓存获取和回写
+            value, hit_level = self._writeback_manager.get_with_writeback(key)
 
-            # 尝试从Redis获取
-            if self.redis_cache is not None:
-                try:
-                    val = self.redis_cache.get(key)
-                    if val is not None:
-                        # 回写到内存缓存
-                        if self.memory_cache is not None:
-                            try:
-                                self.memory_cache.set(key, val)
-                            except Exception as e:
-                                logger.debug(f"Memory cache set failed for key {key}: {e}")
-                        self._record_hit()
-                        return val
-                except Exception as e:
-                    self._record_error()
-                    logger.debug(f"Redis cache get failed for key {key}: {e}")
-
-            # 尝试从Mongo获取
-            if self.mongo_cache is not None:
-                try:
-                    val = self.mongo_cache.get(key)
-                    if val is not None:
-                        # 回写到上级缓存
-                        if self.redis_cache is not None:
-                            try:
-                                self.redis_cache.set(key, val)
-                            except Exception as e:
-                                logger.debug(f"Redis cache set failed for key {key}: {e}")
-                        if self.memory_cache is not None:
-                            try:
-                                self.memory_cache.set(key, val)
-                            except Exception as e:
-                                logger.debug(f"Memory cache set failed for key {key}: {e}")
-                        self._record_hit()
-                        return val
-                except Exception as e:
-                    self._record_error()
-                    logger.debug(f"Mongo cache get failed for key {key}: {e}")
-
-            # 最后尝试内存字典
-            val = self._kv_dict.get(key, default)
-            if val != default:
+            if value is not None:
                 self._record_hit()
-            else:
-                self._record_miss()
-            return val
+                return value
 
+            # 检查本地字典缓存（作为最后备份）
+            if key in self._kv_dict:
+                value = self._kv_dict[key]
+                # 使用回写管理器回写到上层缓存
+                try:
+                    self._writeback_manager.set_with_cascade(key, value)
+                except Exception as e:
+                    logger.debug(f"Cache writeback failed for key {key}: {e}")
+
+                self._record_hit()
+                return value
+
+            # 未找到，记录miss
+            self._record_miss()
+            return default
+
+        except Exception as e:
+            logger.error(f"Cache get operation failed for key {key}: {e}")
+            self._record_error()
+            return default
         finally:
             # 记录性能数据
             elapsed = time.time() - start_time
             self._record_performance("get", elapsed)
 
-    def set(self, key: str, value: Any, ttl: Optional[int] = None) -> None:
+    @cache_operation_monitor(operation_type="set")
+    @cache_exception_handler(fallback_value=None)
+    def set(self, key: str, value: Any, ttl: int | None = None) -> None:
         start_time = time.time()
 
         try:
-            # 写入所有可用的缓存层
-            if self.memory_cache is not None:
-                try:
-                    self.memory_cache.set(key, value, ttl)
-                except Exception as e:
-                    self._record_error()
-                    logger.debug(f"Memory cache set failed for key {key}: {e}")
-
-            if self.redis_cache is not None:
-                try:
-                    self.redis_cache.set(key, value, ttl or 0)
-                except Exception as e:
-                    self._record_error()
-                    logger.debug(f"Redis cache set failed for key {key}: {e}")
-
-            if self.mongo_cache is not None:
-                try:
-                    self.mongo_cache.set(key, value, ttl=None)
-                except Exception as e:
-                    self._record_error()
-                    logger.debug(f"Mongo cache set failed for key {key}: {e}")
+            # 使用回写管理器统一处理三层缓存写入
+            success = self._writeback_manager.set_with_cascade(key, value, ttl=ttl)
 
             # 总是写入内存字典作为最后保障
             self._kv_dict[key] = value
 
+            if not success:
+                logger.warning(f"Some cache layers failed to set key {key}")
+                self._record_error()
+
+        except Exception as e:
+            logger.error(f"Cache set operation failed for key {key}: {e}")
+            self._record_error()
         finally:
             # 记录性能数据
             elapsed = time.time() - start_time
             self._record_performance("set", elapsed)
 
+    @cache_operation_monitor(operation_type="delete")
+    @cache_exception_handler(fallback_value=False)
     def delete(self, key: str) -> bool:
         """
         删除缓存项
@@ -246,50 +257,29 @@ class DataCache:
             bool: 删除是否成功
         """
         start_time = time.time()
-        success = False
 
         try:
-            # 从内存缓存删除
-            if self.memory_cache is not None:
-                try:
-                    self.memory_cache.delete(key)
-                    success = True
-                except Exception as e:
-                    logger.debug(f"Memory cache delete failed for key {key}: {e}")
-                    self._record_error()
-
-            # 从Redis删除
-            if self.redis_cache is not None:
-                try:
-                    self.redis_cache.delete(key)
-                    success = True
-                except Exception as e:
-                    logger.debug(f"Redis cache delete failed for key {key}: {e}")
-                    self._record_error()
-
-            # 从Mongo删除
-            if self.mongo_cache is not None:
-                try:
-                    self.mongo_cache.delete(key)
-                    success = True
-                except Exception as e:
-                    logger.debug(f"Mongo cache delete failed for key {key}: {e}")
-                    self._record_error()
+            # 使用回写管理器统一处理三层缓存删除
+            success_count = self._writeback_manager.delete_from_all_levels(key)
 
             # 从本地字典删除
+            local_deleted = False
             if key in self._kv_dict:
                 self._kv_dict.pop(key, None)
-                success = True
+                local_deleted = True
+
+            return success_count > 0 or local_deleted
 
         except Exception as e:
-            logger.error(f"Cache delete error for key {key}: {e}")
+            logger.error(f"Cache delete operation failed for key {key}: {e}")
             self._record_error()
+            return False
         finally:
             elapsed_time = time.time() - start_time
             self._record_performance("delete", elapsed_time)
 
-        return success
-
+    @cache_operation_monitor(operation_type="clear")
+    @cache_exception_handler(fallback_value=False)
     def clear(self) -> bool:
         """
         清空所有缓存
@@ -301,31 +291,29 @@ class DataCache:
         success = True
 
         try:
-            # 清空内存缓存
-            if self.memory_cache is not None:
+            # 清空各层缓存
+            if self.memory_cache:
                 try:
                     self.memory_cache.clear()
                 except Exception as e:
                     logger.warning(f"Memory cache clear failed: {e}")
-                    self._record_error()
+                    self._record_error("memory", str(e))
                     success = False
 
-            # 清空Redis缓存
-            if self.redis_cache is not None:
+            if self.redis_cache:
                 try:
                     self.redis_cache.clear()
                 except Exception as e:
                     logger.warning(f"Redis cache clear failed: {e}")
-                    self._record_error()
+                    self._record_error("redis", str(e))
                     success = False
 
-            # 清空Mongo缓存
-            if self.mongo_cache is not None:
+            if self.mongo_cache:
                 try:
                     self.mongo_cache.clear()
                 except Exception as e:
                     logger.warning(f"Mongo cache clear failed: {e}")
-                    self._record_error()
+                    self._record_error("mongo", str(e))
                     success = False
 
             # 清空本地字典
@@ -426,7 +414,7 @@ class DataCache:
         else:
             logger.info(f"DataCache 统计: 命中率 {hit_rate:.2%}, 总请求 {total_requests}")
 
-    def get_cache_stats(self) -> Dict[str, Any]:
+    def get_cache_stats(self) -> dict[str, Any]:
         """获取缓存统计信息"""
         with self._stats_lock:
             total_requests = self._hit_count + self._miss_count
@@ -468,7 +456,9 @@ class DataCache:
                 self._alert_config[key] = value
 
     # 批量操作接口
-    def get_many(self, keys: List[str]) -> Dict[str, Any]:
+    @cache_operation_monitor(operation_type="get_many")
+    @cache_exception_handler(fallback_value={})
+    def get_many(self, keys: list[str]) -> dict[str, Any]:
         """
         批量获取缓存数据
 
@@ -549,7 +539,9 @@ class DataCache:
 
         return result
 
-    def set_many(self, mapping: Dict[str, Any], ttl: Optional[int] = None) -> bool:
+    @cache_operation_monitor(operation_type="set_many")
+    @cache_exception_handler(fallback_value=False)
+    def set_many(self, mapping: dict[str, Any], ttl: int | None = None) -> bool:
         """
         批量设置缓存数据
 
@@ -597,7 +589,9 @@ class DataCache:
 
         return success
 
-    def delete_many(self, keys: List[str]) -> bool:
+    @cache_operation_monitor(operation_type="delete_many")
+    @cache_exception_handler(fallback_value=False)
+    def delete_many(self, keys: list[str]) -> bool:
         """
         批量删除缓存数据
 
@@ -655,6 +649,8 @@ class DataCache:
 
         return success
 
+    @cache_operation_monitor(operation_type="exists")
+    @cache_exception_handler(fallback_value=False)
     def exists(self, key: str) -> bool:
         """
         检查缓存键是否存在

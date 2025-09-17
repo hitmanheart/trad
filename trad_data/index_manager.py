@@ -1,18 +1,17 @@
 import contextlib
 import json
 import threading
-
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any
 
-from core.base.base_manager import BaseManager
+from core.base.unified_base_manager import UnifiedBaseManager
 
 if TYPE_CHECKING:
     pass
 
 
-class IndexManager(BaseManager):
+class IndexManager(UnifiedBaseManager):
     """管理股票数据索引
 
     继承BaseManager以统一配置管理和初始化模式
@@ -36,12 +35,12 @@ class IndexManager(BaseManager):
 
         self.index_file_path = Path(index_config.get("index_file_path", index_file_path))
         self.alias_file_path = Path(index_config.get("alias_file_path", alias_file_path))
-        self.index_cache: Dict[str, Dict] = {}
-        self.last_update_time: Optional[datetime] = None
+        self.index_cache: dict[str, dict] = {}
+        self.last_update_time: datetime | None = None
         self.update_lock = threading.RLock()
         self.cache_ttl_seconds = index_config.get("cache_ttl_seconds", 3600)  # 1 hour
         self.index_version = index_config.get("index_version", "1.0")
-        self._alias_to_canonical: Dict[str, str] = {}
+        self._alias_to_canonical: dict[str, str] = {}
 
         # 更新配置以包含索引管理器配置
         self.update_config(
@@ -64,7 +63,9 @@ class IndexManager(BaseManager):
             if self.alias_file_path.exists():
                 with self.alias_file_path.open("r", encoding="utf-8") as f:
                     self._alias_to_canonical = json.load(f)
-                self.logger.info(f"Loaded {len(self._alias_to_canonical)} symbol aliases from {self.alias_file_path}")
+                self.logger.info(
+                    f"Loaded {len(self._alias_to_canonical)} symbol aliases from {self.alias_file_path}"
+                )
         except Exception as e:
             self.logger.warning(f"Could not load symbol aliases from {self.alias_file_path}: {e}")
 
@@ -77,7 +78,9 @@ class IndexManager(BaseManager):
                         data = json.load(f)
                         self.index_cache = data.get("index", {})
                         self.last_update_time = datetime.now()
-                        self.logger.info(f"Successfully loaded index with {len(self.index_cache)} entries.")
+                        self.logger.info(
+                            f"Successfully loaded index with {len(self.index_cache)} entries."
+                        )
                 else:
                     self.logger.warning(
                         f"Index file not found at {self.index_file_path}. Starting with an empty index."
@@ -107,14 +110,16 @@ class IndexManager(BaseManager):
         """Checks if the cache is expired and reloads if necessary."""
         if self.last_update_time is None:
             return True  # Was never loaded
-        is_expired = (datetime.now() - self.last_update_time).total_seconds() > self.cache_ttl_seconds
+        is_expired = (
+            datetime.now() - self.last_update_time
+        ).total_seconds() > self.cache_ttl_seconds
         if is_expired:
             self.logger.info("Index cache expired. Reloading...")
             self.load_index()
         return is_expired
 
     @staticmethod
-    def _parse_date_range_from_filename(filename: str) -> Optional[Tuple[str, str]]:
+    def _parse_date_range_from_filename(filename: str) -> tuple[str, str] | None:
         """Tries to parse a date range (YYYY-MM-DD_YYYY-MM-DD) from a filename."""
         with contextlib.suppress(Exception):
             parts = Path(filename).stem.split("_")
@@ -125,14 +130,18 @@ class IndexManager(BaseManager):
         return None
 
     @staticmethod
-    def _merge_segments(segs: List[Tuple[str, str]]) -> List[Dict[str, str]]:
+    def _merge_segments(segs: list[tuple[str, str]]) -> list[dict[str, str]]:
         """Merges overlapping or adjacent date segments."""
         if not segs:
             return []
 
         try:
             parsed = sorted(
-                [(datetime.strptime(s, "%Y-%m-%d"), datetime.strptime(e, "%Y-%m-%d")) for s, e in segs if s and e],
+                [
+                    (datetime.strptime(s, "%Y-%m-%d"), datetime.strptime(e, "%Y-%m-%d"))
+                    for s, e in segs
+                    if s and e
+                ],
                 key=lambda x: x[0],
             )
         except (ValueError, TypeError):
@@ -141,18 +150,20 @@ class IndexManager(BaseManager):
         if not parsed:
             return []
 
-        merged: List[Tuple[datetime, datetime]] = []
+        merged: list[tuple[datetime, datetime]] = []
         for s, e in parsed:
             if not merged or s > merged[-1][1] + timedelta(days=1):
                 merged.append((s, e))
             else:
                 merged[-1] = (merged[-1][0], max(merged[-1][1], e))
 
-        return [{"start": m[0].strftime("%Y-%m-%d"), "end": m[1].strftime("%Y-%m-%d")} for m in merged]
+        return [
+            {"start": m[0].strftime("%Y-%m-%d"), "end": m[1].strftime("%Y-%m-%d")} for m in merged
+        ]
 
-    def _recompute_coverage(self, files: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def _recompute_coverage(self, files: list[dict[str, Any]]) -> dict[str, Any]:
         """Recomputes the coverage field from a list of file entries."""
-        segments: List[Tuple[str, str]] = []
+        segments: list[tuple[str, str]] = []
         earliest, latest = None, None
 
         for f in files:
@@ -173,7 +184,7 @@ class IndexManager(BaseManager):
             "file_count": len(files),
         }
 
-    def _ensure_aggregated_structure(self, key: str, symbol: str, data_type: str) -> Dict[str, Any]:
+    def _ensure_aggregated_structure(self, key: str, symbol: str, data_type: str) -> dict[str, Any]:
         """Ensures the entry for a key is in the new aggregated format."""
         entry = self.index_cache.get(key, {})
         if "files" not in entry:
@@ -202,7 +213,14 @@ class IndexManager(BaseManager):
                 upgraded.update(
                     {
                         k: latest_file.get(k)
-                        for k in ("filename", "path", "full_path", "size", "last_modified", "date_range")
+                        for k in (
+                            "filename",
+                            "path",
+                            "full_path",
+                            "size",
+                            "last_modified",
+                            "date_range",
+                        )
                     }
                 )
 
@@ -210,7 +228,7 @@ class IndexManager(BaseManager):
             return upgraded
         return entry
 
-    def _merge_file_into_entry(self, entry: Dict[str, Any], file_info: Dict[str, Any]):
+    def _merge_file_into_entry(self, entry: dict[str, Any], file_info: dict[str, Any]):
         """Merges a single file's info into an aggregated entry."""
         files = entry.get("files", [])
         filename = file_info.get("filename")
@@ -230,7 +248,14 @@ class IndexManager(BaseManager):
             entry.update(
                 {
                     k: latest_file.get(k)
-                    for k in ("filename", "path", "full_path", "size", "last_modified", "date_range")
+                    for k in (
+                        "filename",
+                        "path",
+                        "full_path",
+                        "size",
+                        "last_modified",
+                        "date_range",
+                    )
                 }
             )
 
@@ -249,7 +274,7 @@ class IndexManager(BaseManager):
             csv_files = list(data_path.rglob("*.csv"))
             self.logger.info(f"Found {len(csv_files)} CSV files in {data_path} for update.")
 
-            aggregations: Dict[str, Dict[str, Any]] = {}
+            aggregations: dict[str, dict[str, Any]] = {}
             processed_count = 0
 
             for file in csv_files:
@@ -283,7 +308,9 @@ class IndexManager(BaseManager):
                         file_info["date_range"] = {"start": dr[0], "end": dr[1]}
 
                     if key not in aggregations:
-                        aggregations[key] = self._ensure_aggregated_structure(key, symbol, data_type)
+                        aggregations[key] = self._ensure_aggregated_structure(
+                            key, symbol, data_type
+                        )
 
                     self._merge_file_into_entry(aggregations[key], file_info)
                     processed_count += 1
@@ -299,10 +326,10 @@ class IndexManager(BaseManager):
                 f"Batch update complete. Processed {processed_count} files into {len(aggregations)} index entries."
             )
 
-    def get_symbol_coverage_map(self, data_type: str = "daily") -> Dict[str, Dict[str, Any]]:
+    def get_symbol_coverage_map(self, data_type: str = "daily") -> dict[str, dict[str, Any]]:
         """Returns a map of symbol to its data coverage information."""
         self._check_cache_expiry()
-        coverage_map: Dict[str, Dict[str, Any]] = {}
+        coverage_map: dict[str, dict[str, Any]] = {}
 
         for key, info in self.index_cache.items():
             if not key.endswith(f"_{data_type}"):
@@ -325,7 +352,7 @@ class IndexManager(BaseManager):
 
         return coverage_map
 
-    def get_global_coverage(self, data_type: str = "daily") -> Dict[str, Any]:
+    def get_global_coverage(self, data_type: str = "daily") -> dict[str, Any]:
         """Returns global coverage statistics for a given data type."""
         cov_map = self.get_symbol_coverage_map(data_type)
         if not cov_map:

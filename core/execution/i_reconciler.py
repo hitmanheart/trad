@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from .i_portfolio import IPortfolio
 from .i_trade import ITrade
@@ -9,7 +9,7 @@ class IReconciler(ABC):
     """对账接口定义"""
 
     @abstractmethod
-    def __init__(self, config: Optional[Dict[str, Any]] = None):
+    def __init__(self, config: dict[str, Any] | None = None):
         """
         初始化对账器
 
@@ -22,9 +22,9 @@ class IReconciler(ABC):
     def reconcile(
         self,
         portfolio: IPortfolio,
-        expected_positions: Dict[str, float],
-        executed_trades: List[ITrade],
-    ) -> Dict[str, Any]:
+        expected_positions: dict[str, float],
+        executed_trades: list[ITrade],
+    ) -> dict[str, Any]:
         """
         执行对账
 
@@ -39,7 +39,7 @@ class IReconciler(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def generate_reconciliation_report(self) -> Dict[str, Any]:
+    def generate_reconciliation_report(self) -> dict[str, Any]:
         """
         生成对账报告
 

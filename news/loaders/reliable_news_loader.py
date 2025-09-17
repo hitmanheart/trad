@@ -6,9 +6,8 @@
 import hashlib
 import logging
 import time
-
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import feedparser
 import requests
@@ -31,29 +30,29 @@ class ReliableNewsLoader:
 
         # 可访问的权威新闻源
         self.authoritative_sources = {
-            "people_finance": {
-                "url": "http://finance.people.com.cn/rss/pf.xml",
-                "name": "人民网财经",
-                "weight": 1.0,
-                "category": "权威新闻",
+            "ft_chinese": {
+                "url": "http://www.ftchinese.com/rss/feed",
+                "name": "FT中文网",
+                "weight": 0.85,
+                "category": "市场",
             },
-            "xinhua_finance": {
-                "url": "http://www.news.cn/rss/finance.xml",
-                "name": "新华社财经",
-                "weight": 0.95,
-                "category": "权威新闻",
+            "cctv_finance": {
+                "url": "http://news.cctv.com/rss/finance.xml",
+                "name": "央视网财经",
+                "weight": 0.9,
+                "category": "政策",
             },
-            "sina_finance": {
-                "url": "http://rss.sina.com.cn/finance/roll.xml",
-                "name": "新浪财经",
-                "weight": 0.7,
-                "category": "财经新闻",
+            "ce_finance": {
+                "url": "http://www.ce.cn/rss/finance.xml",
+                "name": "中国经济网",
+                "weight": 0.8,
+                "category": "政策",
             },
-            "qq_finance": {
-                "url": "http://finance.qq.com/financenews/rss_financenews.xml",
-                "name": "腾讯财经",
-                "weight": 0.6,
-                "category": "财经新闻",
+            "yicai_finance": {
+                "url": "https://www.yicai.com/rss/all.xml",
+                "name": "第一财经",
+                "weight": 0.8,
+                "category": "市场",
             },
         }
 
@@ -77,7 +76,9 @@ class ReliableNewsLoader:
         logger.debug(f"所有日期格式解析失败: {date_str}, 回退到当前时间")
         return datetime.now()
 
-    def _fetch_rss_feed(self, source_key: str, source_config: dict, days_back: int = 7) -> List[Dict[str, Any]]:
+    def _fetch_rss_feed(
+        self, source_key: str, source_config: dict, days_back: int = 7
+    ) -> list[dict[str, Any]]:
         """获取单个RSS源的新闻"""
         news_list = []
         url = source_config.get("url")
@@ -96,7 +97,9 @@ class ReliableNewsLoader:
 
             for entry in feed.entries:
                 try:
-                    pub_date = self._parse_date(entry.get("published_parsed") or entry.get("published"))
+                    pub_date = self._parse_date(
+                        entry.get("published_parsed") or entry.get("published")
+                    )
                     if pub_date < cutoff_date:
                         continue
 
@@ -108,7 +111,7 @@ class ReliableNewsLoader:
                     link = entry.get("link", "")
 
                     # 生成唯一ID
-                    unique_id = hashlib.sha256(f"{title}{link}".encode("utf-8")).hexdigest()
+                    unique_id = hashlib.sha256(f"{title}{link}".encode()).hexdigest()
 
                     news_list.append(
                         {
@@ -141,9 +144,9 @@ class ReliableNewsLoader:
         days_back: int = 7,
         limit: int = 50,
         include_authoritative: bool = True,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
-    ) -> List[Dict[str, Any]]:
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> list[dict[str, Any]]:
         """
         DataLoader统一接口方法
         """
@@ -151,7 +154,9 @@ class ReliableNewsLoader:
 
         sources_to_fetch = self.authoritative_sources
         if not include_authoritative:
-            sources_to_fetch = {k: v for k, v in self.authoritative_sources.items() if v["category"] != "权威新闻"}
+            sources_to_fetch = {
+                k: v for k, v in self.authoritative_sources.items() if v["category"] != "权威新闻"
+            }
 
         for source_key, source_config in sources_to_fetch.items():
             try:
@@ -176,6 +181,24 @@ class ReliableNewsLoader:
         result = unique_news[:limit]
         logger.info(f"权威新闻源总计获取 {len(result)} 条新闻")
         return result
+
+    def fetch_latest_news(
+        self, start_date: str | None = None, end_date: str | None = None, **kwargs
+    ) -> list[dict[str, Any]]:
+        """
+        获取最新的新闻数据（实现BaseNewsLoader的抽象方法）
+
+        :param start_date: 开始日期，格式 YYYY-MM-DD HH:MM:SS
+        :param end_date: 结束日期，格式 YYYY-MM-DD HH:MM:SS
+        :param kwargs: 其他参数，如limit等
+        :return: 新闻列表
+        """
+        limit = kwargs.get("limit", 50)
+        days_back = kwargs.get("days_back", 7)
+
+        return self.fetch_news_data(
+            symbol="all", days_back=days_back, limit=limit, start_date=start_date, end_date=end_date
+        )
 
     def test_connectivity(self) -> bool:
         """测试新闻源连通性"""

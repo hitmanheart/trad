@@ -1,21 +1,25 @@
 import pandas as pd
 
+from core.trading_context import TradingContext
+
 
 class PositionSizer:
     """
     统一仓位定尺器，根据多源输入决定最终仓位。
     """
 
-    def __init__(self, risk_manager, env_policy):
+    def __init__(self, risk_manager, env_policy, context: TradingContext):
         """
         初始化 PositionSizer。
 
         Args:
             risk_manager: 风险管理器实例。
             env_policy: 环境策略实例。
+            context: 交易上下文实例。
         """
         self.risk_manager = risk_manager
         self.env_policy = env_policy
+        self.context = context
 
     def determine_target_positions(self, raw_signals: pd.DataFrame) -> pd.DataFrame:
         """
@@ -32,11 +36,22 @@ class PositionSizer:
 
         # 2. 应用调整因子到原始信号
         adjusted_signals = raw_signals.copy()
-        adjusted_signals["adjusted_strength"] = adjusted_signals["signal_strength"] * adjustment_factor
+        adjusted_signals["adjusted_strength"] = (
+            adjusted_signals["signal_strength"] * adjustment_factor
+        )
 
-        # 3. 获取风险模型建议的仓位
-        final_positions = self.risk_manager.size_positions(adjusted_signals)
+        # 3. 转换为字典格式以供风险模型使用
+        signal_dict = adjusted_signals.set_index("symbol")["adjusted_strength"].to_dict()
 
-        # 4. TODO: 在此可以加入更多逻辑，例如组合优化
+        # 4. 获取风险模型建议的仓位
+        risk_adjusted_positions = self.risk_manager.size_positions(signal_dict, 100000)
 
-        return final_positions[["symbol", "target_position"]]
+        # 5. 使用交易上下文进一步调整仓位
+        final_positions = self.context.size_positions(risk_adjusted_positions, 100000)
+        final_positions_df = pd.DataFrame(
+            list(final_positions.items()), columns=["symbol", "target_position"]
+        )
+
+        # 6. TODO: 在此可以加入更多逻辑，例如组合优化
+
+        return final_positions_df[["symbol", "target_position"]]

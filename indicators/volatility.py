@@ -21,7 +21,9 @@ def calculate_atr(data: pd.DataFrame, period: int = 14) -> pd.Series:
     return atr
 
 
-def calculate_bollinger_bands(data: pd.DataFrame, period: int = 20, std_dev: float = 2) -> pd.DataFrame:
+def calculate_bollinger_bands(
+    data: pd.DataFrame, period: int = 20, std_dev: float = 2
+) -> pd.DataFrame:
     """计算布林带"""
     sma = data["close"].rolling(window=period).mean()
     std = data["close"].rolling(window=period).std()

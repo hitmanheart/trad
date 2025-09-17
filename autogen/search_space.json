@@ -310,5 +310,8 @@
             ]
         }
     ],
-    "take_profit_rules": []
+    "take_profit_rules": [],
+    "symbols": {
+        "values": ["AAPL", "GOOG", "MSFT"]
+    }
 }

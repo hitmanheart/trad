@@ -1,7 +1,6 @@
 import json
 import os
-
-from typing import Any, Dict, List, Optional
+from typing import Any
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -56,22 +55,26 @@ class TrainingEvaluatorSelector:
             hyperparameter_optimizer=mock_hyperparameter_optimizer,
             evolutionary_optimizer=mock_evolutionary_optimizer,
         )
-        self.selector = StrategySelector(self.evaluator, self.market_judge, self.evolutionary_framework)
+        self.selector = StrategySelector(
+            self.evaluator, self.market_judge, self.evolutionary_framework
+        )
 
-        self.best_models: Dict[str, Any] = {}
+        self.best_models: dict[str, Any] = {}
 
     def _initialize_default_rewards(self):
         """
         初始化默认奖励函数
         """
 
-        def risk_adjusted_return_reward(returns: List[float], risk_free_rate: float = 0.02) -> float:
+        def risk_adjusted_return_reward(
+            returns: list[float], risk_free_rate: float = 0.02
+        ) -> float:
             if not returns:
                 return 0.0
             mean_return = np.mean(returns)
             return mean_return - risk_free_rate
 
-        def sharpe_ratio_reward(returns: List[float], risk_free_rate: float = 0.02) -> float:
+        def sharpe_ratio_reward(returns: list[float], risk_free_rate: float = 0.02) -> float:
             if len(returns) < 2:
                 return 0.0
             std_dev = np.std(returns)
@@ -99,7 +102,7 @@ class TrainingEvaluatorSelector:
         self.reward_mechanism.add_reward_function(win_rate_reward, weight=0.15)
         self.reward_mechanism.add_reward_function(profit_loss_ratio_reward, weight=0.1)
 
-    def evaluate_training_results(self, test_start_date: str, test_end_date: str) -> Dict:
+    def evaluate_training_results(self, test_start_date: str, test_end_date: str) -> dict:
         """
         评估训练结果
         :param test_start_date: 测试开始日期
@@ -115,7 +118,9 @@ class TrainingEvaluatorSelector:
             logger.error("股票池为空，无法进行评估")
             return {}
 
-        test_stocks = np.random.choice(stock_pool, size=min(len(stock_pool), 20), replace=False).tolist()
+        test_stocks = np.random.choice(
+            stock_pool, size=min(len(stock_pool), 20), replace=False
+        ).tolist()
 
         test_data = {}
         for symbol in test_stocks:
@@ -155,7 +160,7 @@ class TrainingEvaluatorSelector:
 
         return evaluation_results
 
-    def select_best_models(self, evaluation_results: Optional[Dict] = None) -> Dict:
+    def select_best_models(self, evaluation_results: dict | None = None) -> dict:
         """
         选择最佳模型
         :param evaluation_results: 评估结果字典，如果为None则从文件加载
@@ -178,7 +183,9 @@ class TrainingEvaluatorSelector:
             logger.error("评估结果为空，无法选择最佳模型")
             return {}
 
-        valid_results = {name: metrics for name, metrics in evaluation_results.items() if "error" not in metrics}
+        valid_results = {
+            name: metrics for name, metrics in evaluation_results.items() if "error" not in metrics
+        }
         if not valid_results:
             logger.error("没有有效的评估结果")
             return {}
@@ -192,7 +199,9 @@ class TrainingEvaluatorSelector:
             logger.error("无法计算策略得分")
             return {}
 
-        sorted_strategies = sorted(strategy_performance.items(), key=lambda item: item[1]["score"], reverse=True)
+        sorted_strategies = sorted(
+            strategy_performance.items(), key=lambda item: item[1]["score"], reverse=True
+        )
 
         if sorted_strategies:
             best_name, best_perf = sorted_strategies[0]
@@ -215,7 +224,7 @@ class TrainingEvaluatorSelector:
 
         return self.best_models
 
-    def automated_evaluation_selection(self, test_start_date: str, test_end_date: str) -> Dict:
+    def automated_evaluation_selection(self, test_start_date: str, test_end_date: str) -> dict:
         """
         自动化评估和选择流程
         :param test_start_date: 测试开始日期

@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import akshare as ak
 import requests
@@ -14,7 +14,7 @@ class NBSNewsLoader:
     国家统计局(NBS)要闻加载器
     """
 
-    def __init__(self, config: Optional[Dict[str, Any]] = None):
+    def __init__(self, config: dict[str, Any] | None = None):
         """
         初始化NBS要闻加载器
         :param config: 配置字典
@@ -28,9 +28,11 @@ class NBSNewsLoader:
             "cache_ttl": 3600,
         }
         self.session = requests.Session()
-        self.session.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"})
+        self.session.headers.update(
+            {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+        )
 
-    def fetch_news(self, limit: int = 20) -> List[Dict[str, Any]]:
+    def fetch_news(self, limit: int = 20) -> list[dict[str, Any]]:
         """
         获取国家统计局要闻 - 使用AkShare获取真实的国家统计局新闻
         :param limit: 限制返回数量
@@ -45,7 +47,7 @@ class NBSNewsLoader:
                 return []
 
             news_list = []
-            for i, row in enumerate(news_df.head(limit).iterrows()):
+            for i, (index, row) in enumerate(news_df.head(limit).iterrows()):
                 news_item = {
                     "date": row.get("date", datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
                     "title": row.get("title", "无标题"),
@@ -62,7 +64,7 @@ class NBSNewsLoader:
             logger.error(f"Failed to fetch NBS news: {e}")
             return []
 
-    def fetch_announcements(self, limit: int = 100) -> List[Dict[str, Any]]:
+    def fetch_announcements(self, limit: int = 100) -> list[dict[str, Any]]:
         """
         获取国家统计局公告
         :param limit: 限制返回数量
@@ -78,7 +80,7 @@ class NBSNewsLoader:
                 return []
 
             announcement_list = []
-            for i, row in enumerate(news_df.head(limit).iterrows()):
+            for i, (index, row) in enumerate(news_df.head(limit).iterrows()):
                 announcement = {
                     "date": row.get("date", datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
                     "title": row.get("title", "无标题"),
@@ -96,13 +98,15 @@ class NBSNewsLoader:
             logger.error(f"Unexpected error when fetching announcements from NBS: {e}")
             return []
 
-    def fetch_news_by_id(self, news_id: str) -> Optional[Dict[str, Any]]:
+    def fetch_news_by_id(self, news_id: str) -> dict[str, Any] | None:
         """
         根据ID获取特定新闻
         :param news_id: 新闻ID
         :return: 新闻数据
         """
-        logger.warning("Fetching by ID is not directly supported by this loader; returning a mock item.")
+        logger.warning(
+            "Fetching by ID is not directly supported by this loader; returning a mock item."
+        )
         # 这是一个模拟实现，因为我们无法通过ID从聚合源中精确获取
         if news_id:
             return {
@@ -115,3 +119,17 @@ class NBSNewsLoader:
                 "category": "要闻",
             }
         return None
+
+    def fetch_latest_news(
+        self, start_date: str | None = None, end_date: str | None = None, **kwargs
+    ) -> list[dict[str, Any]]:
+        """
+        获取最新的新闻数据（实现BaseNewsLoader的抽象方法）
+
+        :param start_date: 开始日期，格式 YYYY-MM-DD HH:MM:SS
+        :param end_date: 结束日期，格式 YYYY-MM-DD HH:MM:SS
+        :param kwargs: 其他参数，如limit等
+        :return: 新闻列表
+        """
+        limit = kwargs.get("limit", 20)
+        return self.fetch_news(limit=limit)

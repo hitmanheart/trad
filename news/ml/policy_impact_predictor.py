@@ -5,15 +5,13 @@ LSTM政策影响预测模型
 
 import json
 import logging
-
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.optim as optim
-
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
@@ -70,12 +68,14 @@ class PolicyImpactFeatureEngineer:
             "historical_response",
         ]
 
-    def extract_features(self, policy_data: Dict) -> np.ndarray:
+    def extract_features(self, policy_data: dict) -> np.ndarray:
         """从单条政策数据中提取特征"""
         features = [float(policy_data.get(col, 0.0)) for col in self.feature_columns]
         return np.array(features)
 
-    def create_sequence_features(self, policy_history: List[Dict], window_size: int = 7) -> np.ndarray:
+    def create_sequence_features(
+        self, policy_history: list[dict], window_size: int = 7
+    ) -> np.ndarray:
         """从历史政策中创建时序特征序列"""
         sequences = []
         for i in range(len(policy_history) - window_size + 1):
@@ -88,9 +88,9 @@ class PolicyImpactFeatureEngineer:
 class PolicyImpactPredictor:
     """政策影响预测器"""
 
-    def __init__(self, model_path: Optional[str] = None):
+    def __init__(self, model_path: str | None = None):
         self.model_path = Path(model_path or "models/policy_impact/lstm_predictor")
-        self.model: Optional[LSTMPolicyImpactModel] = None
+        self.model: LSTMPolicyImpactModel | None = None
         self.feature_engineer = PolicyImpactFeatureEngineer()
         self.scaler = StandardScaler()
         self.sequence_scaler = MinMaxScaler()
@@ -109,11 +109,13 @@ class PolicyImpactPredictor:
 
         if model_file.exists() and scaler_file.exists():
             try:
-                self.model = LSTMPolicyImpactModel(self.input_size, self.hidden_size, self.num_layers)
+                self.model = LSTMPolicyImpactModel(
+                    self.input_size, self.hidden_size, self.num_layers
+                )
                 self.model.load_state_dict(torch.load(model_file, map_location="cpu"))
                 self.model.eval()
 
-                with open(scaler_file, "r") as f:
+                with open(scaler_file) as f:
                     scaler_data = json.load(f)
                     self.scaler = StandardScaler()
                     self.scaler.mean_ = np.array(scaler_data["mean_"])
@@ -126,7 +128,7 @@ class PolicyImpactPredictor:
             logger.warning("模型文件或scaler不存在，将使用回退方案")
             self.model = None
 
-    def _prepare_data(self, policy_sequence: List[Dict]) -> Optional[torch.Tensor]:
+    def _prepare_data(self, policy_sequence: list[dict]) -> torch.Tensor | None:
         """准备用于预测的数据"""
         if len(policy_sequence) < self.window_size:
             logger.warning("数据序列长度不足，无法进行预测")
@@ -135,10 +137,12 @@ class PolicyImpactPredictor:
         sequence_window = policy_sequence[-self.window_size :]
         features = np.array([self.feature_engineer.extract_features(p) for p in sequence_window])
         features_scaled = self.scaler.transform(features)
-        features_tensor = torch.FloatTensor(features_scaled).unsqueeze(0)  # (1, window_size, input_size)
+        features_tensor = torch.FloatTensor(features_scaled).unsqueeze(
+            0
+        )  # (1, window_size, input_size)
         return features_tensor
 
-    def predict_impact(self, policy_sequence: List[Dict]) -> Dict[str, Any]:
+    def predict_impact(self, policy_sequence: list[dict]) -> dict[str, Any]:
         """预测政策影响"""
         if not policy_sequence or self.model is None:
             return self._fallback_prediction(policy_sequence)
@@ -163,7 +167,7 @@ class PolicyImpactPredictor:
             logger.error(f"LSTM预测失败: {e}")
             return self._fallback_prediction(policy_sequence)
 
-    def _fallback_prediction(self, policy_sequence: Optional[List[Dict]] = None) -> Dict[str, Any]:
+    def _fallback_prediction(self, policy_sequence: list[dict] | None = None) -> dict[str, Any]:
         """回退预测方案，基于规则"""
         if not policy_sequence:
             return {
@@ -190,7 +194,7 @@ class PolicyImpactPredictor:
             "model_used": "fallback_rule_based",
         }
 
-    def _calculate_confidence(self, policy_sequence: List[Dict]) -> float:
+    def _calculate_confidence(self, policy_sequence: list[dict]) -> float:
         """计算预测置信度"""
         if not policy_sequence:
             return 0.3
@@ -198,7 +202,9 @@ class PolicyImpactPredictor:
         # 简单示例：基于数据质量和一致性
         sentiments = [p.get("sentiment_score", 0.5) for p in policy_sequence[-self.window_size :]]
         consistency = 1 - np.std(sentiments)
-        data_quality = np.mean([p.get("source_authority", 0.5) for p in policy_sequence[-self.window_size :]])
+        data_quality = np.mean(
+            [p.get("source_authority", 0.5) for p in policy_sequence[-self.window_size :]]
+        )
 
         confidence = 0.6 * data_quality + 0.4 * consistency
         return min(1.0, confidence)
@@ -210,7 +216,9 @@ class PolicyDataGenerator:
     def __init__(self):
         self.feature_engineer = PolicyImpactFeatureEngineer()
 
-    def generate_synthetic_data(self, num_samples: int, window_size: int) -> Tuple[np.ndarray, np.ndarray]:
+    def generate_synthetic_data(
+        self, num_samples: int, window_size: int
+    ) -> tuple[np.ndarray, np.ndarray]:
         """生成合成的特征和标签"""
         num_features = len(self.feature_engineer.feature_columns)
         x_data = np.random.rand(num_samples, window_size, num_features)
@@ -247,7 +255,9 @@ def train_model(
     x_scaled = x_scaled_reshaped.reshape(x_data.shape)
 
     # 3. 划分数据集
-    x_train, x_test, y_train, y_test = train_test_split(x_scaled, y_data, test_size=0.2, random_state=42)
+    x_train, x_test, y_train, y_test = train_test_split(
+        x_scaled, y_data, test_size=0.2, random_state=42
+    )
 
     # 4. 创建Tensor
     x_train_tensor = torch.FloatTensor(x_train)
@@ -271,7 +281,7 @@ def train_model(
         optimizer.step()
 
         if (epoch + 1) % 5 == 0:
-            logger.info(f"Epoch [{epoch+1}/{num_epochs}], Loss: {loss.item():.4f}")
+            logger.info(f"Epoch [{epoch + 1}/{num_epochs}], Loss: {loss.item():.4f}")
 
     # 7. 评估模型
     model.eval()

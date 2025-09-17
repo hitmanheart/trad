@@ -1,5 +1,4 @@
 import unittest
-
 from unittest.mock import MagicMock, patch
 
 from autogen.persistence.result_persistence import ResultPersistence
@@ -52,8 +51,12 @@ class TestResultPersistence(unittest.TestCase):
         self.assertIn("best_strategies_by_trader", saved_data)
         self.assertIn(trader_key, saved_data["best_strategies_by_trader"])
         self.assertEqual(len(saved_data["best_strategies_by_trader"][trader_key]), 1)
-        self.assertEqual(saved_data["best_strategies_by_trader"][trader_key][0][0]["name"], "best_strat_1")
-        self.assertEqual(saved_data["best_strategies_by_trader"][trader_key][0][1]["sharpe_ratio"], 1.5)
+        self.assertEqual(
+            saved_data["best_strategies_by_trader"][trader_key][0][0]["name"], "best_strat_1"
+        )
+        self.assertEqual(
+            saved_data["best_strategies_by_trader"][trader_key][0][1]["sharpe_ratio"], 1.5
+        )
 
         self.assertIn("population_by_trader", saved_data)
         self.assertIn(trader_key, saved_data["population_by_trader"])

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 增强缓存系统测试
 测试DataCache的监控统计、批量操作、兼容接口等功能

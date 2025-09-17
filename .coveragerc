@@ -1,0 +1,172 @@
+# Coverage.py配置文件
+
+[run]
+# 运行配置
+source = .
+branch = True
+parallel = True
+concurrency = thread,multiprocessing
+
+# 包含的文件模式
+include =
+    trad_data/*
+    services/*
+    utils/*
+    *.py
+
+# 排除的文件模式
+omit =
+    */tests/*
+    */test_*
+    *_test.py
+    */conftest.py
+    */setup.py
+    */venv/*
+    */virtualenv/*
+    */.venv/*
+    */site-packages/*
+    */migrations/*
+    */alembic/*
+    */scripts/*
+    */docs/*
+    */build/*
+    */dist/*
+    */__pycache__/*
+    */.*
+    */tmp/*
+    */temp/*
+    */cache/*
+    */logs/*
+    */reports/*
+    */data/*
+    */fixtures/*
+    */mock_*
+    */dummy_*
+    */example_*
+    */demo_*
+
+# 数据文件位置
+data_file = .coverage
+
+# 插件
+plugins =
+    coverage_conditional_plugin
+
+[report]
+# 报告配置
+exclude_lines =
+    # 标准排除模式
+    pragma: no cover
+    pragma: nocover
+    def __repr__
+    if self.debug:
+    if settings.DEBUG
+    raise AssertionError
+    raise NotImplementedError
+    if 0:
+    if False:
+    if __name__ == .__main__.:
+    class .*\bProtocol\):
+    @(abc\.)?abstractmethod
+
+    # 类型检查相关
+    if TYPE_CHECKING:
+    if typing.TYPE_CHECKING:
+
+    # 调试和开发相关
+    def __str__
+    def __unicode__
+    def get_absolute_url
+
+    # 异常处理
+    except ImportError
+    except ModuleNotFoundError
+    except KeyboardInterrupt
+
+    # 日志相关
+    logger\.(debug|info|warning|error|critical)
+    log\.(debug|info|warning|error|critical)
+
+    # 平台特定代码
+    if sys.platform
+    if platform.system
+
+    # 版本检查
+    if sys.version_info
+
+    # 配置和常量
+    if config\.
+    if settings\.
+
+# 显示缺失的行号
+show_missing = True
+
+# 跳过覆盖率为空的文件
+skip_empty = True
+
+# 跳过被覆盖的文件
+skip_covered = False
+
+# 排序方式：Name, Stmts, Miss, Cover
+sort = Cover
+
+# 精度
+precision = 2
+
+# 部分分支的阈值
+partial_branches = True
+
+# 失败阈值
+fail_under = 80
+
+[html]
+# HTML报告配置
+directory = reports/coverage-html
+title = TRAD项目代码覆盖率报告
+
+# 额外的CSS
+extra_css =
+    reports/coverage-custom.css
+
+# 显示上下文
+show_contexts = True
+
+# 跳过被覆盖的文件
+skip_covered = False
+
+# 跳过空文件
+skip_empty = True
+
+[xml]
+# XML报告配置
+output = reports/coverage.xml
+
+[json]
+# JSON报告配置
+output = reports/coverage.json
+show_contexts = True
+pretty_print = True
+
+[lcov]
+# LCOV报告配置（用于某些CI工具）
+output = reports/coverage.lcov
+
+# 路径配置
+[paths]
+source =
+    .
+    /app
+    /app/trad_data
+    /app/services
+    /app/utils
+
+# 条件覆盖配置
+[coverage:conditional]
+# 根据环境变量或其他条件排除代码
+rules =
+    "sys.platform == 'win32'": windows-only
+    "sys.platform != 'win32'": not-windows
+    "os.environ.get('TESTING')" : testing
+    "not os.environ.get('TESTING')": not-testing
+    "sys.version_info >= (3, 9)": py39-plus
+    "sys.version_info < (3, 9)": py38-minus

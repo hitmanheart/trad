@@ -4,9 +4,8 @@
 
 import json
 import os
-
 from datetime import datetime
-from typing import Any, Dict
+from typing import Any
 
 from core.audit import audit_logger
 from utils.error_handler import error_handler
@@ -22,9 +21,15 @@ class DataStatusChecker:
         self.config_manager = config_manager
 
     @error_handler
-    def check_data_status(self, symbol: str) -> Dict[str, Any]:
+    def check_data_status(self, symbol: str) -> dict[str, Any]:
         """检查股票数据状态"""
-        status = {"symbol": symbol, "exists": False, "last_update": None, "data_range": None, "file_size": 0}
+        status = {
+            "symbol": symbol,
+            "exists": False,
+            "last_update": None,
+            "data_range": None,
+            "file_size": 0,
+        }
 
         try:
             # 检查数据文件
@@ -43,11 +48,13 @@ class DataStatusChecker:
             return status
 
         except Exception as e:
-            audit_logger.log("check_data_status", {"symbol": symbol, "error": str(e), "status": "failed"})
+            audit_logger.log(
+                "check_data_status", {"symbol": symbol, "error": str(e), "status": "failed"}
+            )
             return status
 
     @error_handler
-    def get_recommended_action_text(self, status: Dict[str, Any]) -> str:
+    def get_recommended_action_text(self, status: dict[str, Any]) -> str:
         """获取推荐操作文本"""
         symbol = status["symbol"]
 
@@ -72,7 +79,7 @@ class DataStatusChecker:
             return f"❓ 股票 {symbol} 数据状态未知"
 
     @error_handler
-    def check(self) -> Dict[str, Any]:
+    def check(self) -> dict[str, Any]:
         """检查整体数据状态
 
         Returns:
@@ -84,14 +91,32 @@ class DataStatusChecker:
         status = {"has_data": False, "latest_date": None, "message": "未找到数据"}
 
         try:
-            # 检查数据目录
-            stocks_dir = os.path.join(self.data_dir, "stocks")
-            if not os.path.exists(stocks_dir):
-                return status
+            # 检查数据目录 - 支持新的统一数据目录结构
+            stocks_dirs = [
+                os.path.join(self.data_dir, "stocks"),  # 旧格式
+                os.path.join(self.data_dir, "unified", "raw", "stock", "daily"),  # 新格式
+            ]
 
-            # 检查股票文件
-            stock_files = [f for f in os.listdir(stocks_dir) if f.endswith(".csv")]
-            if not stock_files:
+            stock_files = []
+            stocks_dir = None
+
+            # 查找存在的股票数据目录
+            for dir_path in stocks_dirs:
+                if os.path.exists(dir_path):
+                    stocks_dir = dir_path
+                    if dir_path.endswith("daily"):  # 新格式：子目录中的CSV文件
+                        for subdir in os.listdir(dir_path):
+                            subdir_path = os.path.join(dir_path, subdir)
+                            if os.path.isdir(subdir_path):
+                                csv_files = [
+                                    f for f in os.listdir(subdir_path) if f.endswith(".csv")
+                                ]
+                                stock_files.extend(csv_files)
+                    else:  # 旧格式：直接的CSV文件
+                        stock_files = [f for f in os.listdir(dir_path) if f.endswith(".csv")]
+                    break
+
+            if not stocks_dir or not stock_files:
                 return status
 
             status["has_data"] = True

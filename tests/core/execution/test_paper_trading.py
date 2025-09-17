@@ -1,7 +1,6 @@
 import os
 import sys
 import unittest
-
 from datetime import datetime, timedelta
 
 # 确保可以从项目根目录导入模块
@@ -99,7 +98,9 @@ class TestPaperTradingVenue(unittest.TestCase):
         """测试卖出碎股允许：先持有120股，先卖20再卖100均应成功。"""
         self.venue.set_time(self.start_time)
         # 前一日买入，满足 T+1 可卖
-        self.venue.portfolio.add_position_lot("SH600000", 120, 9.0, (self.start_time - timedelta(days=1)).date())
+        self.venue.portfolio.add_position_lot(
+            "SH600000", 120, 9.0, (self.start_time - timedelta(days=1)).date()
+        )
 
         # 卖出20股（碎股）
         sell_order_odd = PaperTradingOrder(
@@ -132,7 +133,9 @@ class TestPaperTradingVenue(unittest.TestCase):
     def test_t1_sell_success(self):
         """测试T+1卖出成功：前一日买入的100股今日可卖。"""
         self.venue.set_time(self.start_time)
-        self.venue.portfolio.add_position_lot("SH600000", 100, 9.0, (self.start_time - timedelta(days=1)).date())
+        self.venue.portfolio.add_position_lot(
+            "SH600000", 100, 9.0, (self.start_time - timedelta(days=1)).date()
+        )
         sell_order = PaperTradingOrder(
             asset_id="SH600000",
             quantity=100,
@@ -167,7 +170,9 @@ class TestPaperTradingVenue(unittest.TestCase):
         self.assertIn("exceeds price limit", rejected_buy_order.tags.get("rejection_reason", ""))
 
         # 昨日持仓，低于跌停（8.9）卖出应拒绝
-        self.venue.portfolio.add_position_lot("SH600000", 100, 10.0, (self.start_time - timedelta(days=1)).date())
+        self.venue.portfolio.add_position_lot(
+            "SH600000", 100, 10.0, (self.start_time - timedelta(days=1)).date()
+        )
         sell_order_lower = PaperTradingOrder(
             asset_id="SH600000",
             quantity=100,

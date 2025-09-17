@@ -27,7 +27,7 @@
     },
     "akshare": {},
     "tushare": {
-      "token": "5f870e6f169ba3ba43fec95ef3c4fc55f6ddc1249eb93d51553244a5",
+      "token": "488736838cf68e9e1e97677f910c74c24ac1727be90888c98a2675cc",
       "rate_limit": 1000,
       "max_workers": 8,
       "batch_size": 100,
@@ -47,6 +47,38 @@
       "enabled": false,
       "china_gov": "http://www.gov.cn/rss/govnews.xml",
       "finance_sina": "https://finance.sina.com.cn/rss/hy.xml"
+    },
+    "news_data_sources": {
+      "reliable_rss": {
+        "enabled": true,
+        "priority": 1,
+        "description": "权威RSS新闻源"
+      },
+      "eastmoney": {
+        "enabled": true,
+        "priority": 3,
+        "description": "东方财富新闻"
+      },
+      "baidu_economic": {
+        "enabled": true,
+        "priority": 4,
+        "description": "百度经济热点"
+      },
+      "nbs_policy": {
+        "enabled": true,
+        "priority": 2,
+        "description": "国家统计局政策新闻"
+      },
+      "cls_xinhua": {
+        "enabled": false,
+        "priority": 5,
+        "description": "财联社新华社新闻（已失效）"
+      },
+      "akshare": {
+        "enabled": true,
+        "priority": 6,
+        "description": "AkShare通用新闻源"
+      }
     }
   },
   "strategies": {
@@ -230,7 +262,7 @@
     }
   },
   "autogen_fitness_weights": {
-    "conservative": {
+    "stable": {
       "sharpe_ratio": 0.5,
       "max_drawdown": -0.3,
       "sortino_ratio": 0.2
@@ -509,6 +541,56 @@
       "serialization": "msgpack",
       "batch_operations": true,
       "pipeline": true
+    }
+  },
+  "background_services": {
+    "auto_start": [
+      "data_scheduler",
+      "training_scheduler",
+      "catalog_refresh_service"
+    ],
+    "restart_policy": "on_failure",
+    "health_check_interval": 30,
+    "log_retention_days": 7,
+    "auto_start_with_system": true,
+    "services": {
+      "data_scheduler": {
+        "name": "数据更新调度器",
+        "description": "定期更新股票数据、基本面数据等",
+        "type": "scheduler",
+        "restart_strategy": "exponential_backoff",
+        "max_restart_attempts": 5,
+        "health_check_timeout": 10
+      },
+      "training_scheduler": {
+        "name": "模型训练调度器",
+        "description": "定期训练和更新交易模型",
+        "type": "scheduler",
+        "restart_strategy": "exponential_backoff",
+        "max_restart_attempts": 3,
+        "health_check_timeout": 15
+      },
+      "catalog_refresh_service": {
+        "name": "数据目录刷新服务",
+        "description": "自动同步元数据，保持数据一致性",
+        "type": "catalog_refresh",
+        "restart_strategy": "exponential_backoff",
+        "max_restart_attempts": 5,
+        "health_check_timeout": 20,
+        "auto_update_enabled": true,
+        "sync_config": {
+          "full_scan_schedule": "0 2 * * *",
+          "incremental_check_schedule": "0 */3 * * *",
+          "post_trading_incremental": "0 16 * * 1-5",
+          "deep_scan_schedule": "0 3 * * 0",
+          "performance_limits": {
+            "max_concurrent_scans": 4,
+            "scan_batch_size": 100,
+            "io_throttle_ms": 10,
+            "memory_limit_mb": 1024
+          }
+        }
+      }
     }
   }
 }

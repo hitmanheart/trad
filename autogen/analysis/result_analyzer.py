@@ -1,5 +1,4 @@
 import json
-
 from pathlib import Path
 
 import pandas as pd
@@ -128,7 +127,9 @@ class ResultAnalyzer:
 
         # 按部落展示最佳策略
         for trader_type in self.trad_data:
-            trader_df = df[df["trader_type"] == trader_type].sort_values(by="sharpe_ratio", ascending=False)
+            trader_df = df[df["trader_type"] == trader_type].sort_values(
+                by="sharpe_ratio", ascending=False
+            )
             if not trader_df.empty:
                 best_strategy = trader_df.iloc[0]
                 report += f"- **最佳策略ID**: {best_strategy['strategy_id']}\n"

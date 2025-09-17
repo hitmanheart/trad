@@ -2,13 +2,10 @@
 Market Environment Judge - Simplified implementation
 """
 
-from typing import Dict
-
 import numpy as np
 
 try:
     import joblib
-
     from sklearn.cluster import KMeans
 except ImportError:
     KMeans = None
@@ -31,7 +28,7 @@ class MarketEnvJudge:
         self.freq = freq
         self.state_map = {0: "bull", 1: "bear", 2: "sideways", 3: "volatile"}
 
-    def predict_state(self, market_data: np.ndarray) -> Dict[str, str]:
+    def predict_state(self, market_data: np.ndarray) -> dict[str, str]:
         """
         Predict market environment state (simplified version)
 
@@ -42,10 +39,16 @@ class MarketEnvJudge:
             Dict containing state and metrics
         """
         if len(market_data) < 20:
-            return {"state": "sideways", "reason": "Insufficient data, using fallback strategy", "freq": self.freq}
+            return {
+                "state": "sideways",
+                "reason": "Insufficient data, using fallback strategy",
+                "freq": self.freq,
+            }
 
         # Calculate price momentum and volatility
-        price_change = (market_data[-1, 3] - market_data[0, 3]) / market_data[0, 3]  # Close price change
+        price_change = (market_data[-1, 3] - market_data[0, 3]) / market_data[
+            0, 3
+        ]  # Close price change
         returns = np.diff(market_data[:, 3]) / market_data[:-1, 3]
         volatility = np.std(returns)
 

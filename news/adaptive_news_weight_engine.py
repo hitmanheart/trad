@@ -10,15 +10,13 @@
 """
 
 import json
-
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
 
 import numpy as np
 import pandas as pd
-
 from loguru import logger
 
 # from . import news_audit_trail # Assuming this exists
@@ -54,7 +52,7 @@ class TrainingTrigger:
 
     trigger_time: datetime
     trigger_type: str  # e.g., 'scheduled', 'event_driven'
-    details: Dict[str, Any] = field(default_factory=dict)
+    details: dict[str, Any] = field(default_factory=dict)
 
 
 class AdaptiveNewsWeightEngine:
@@ -68,7 +66,7 @@ class AdaptiveNewsWeightEngine:
     4. 防过拟合：权重变化平滑和边界控制
     """
 
-    def __init__(self, config: Optional[Dict] = None):
+    def __init__(self, config: dict | None = None):
         self.config = {**DEFAULT_CONFIG, **(config or {})}
         self.data_dir = Path(self.config["data_dir"])
         self.weights_file = self.data_dir / "source_weights.json"
@@ -77,15 +75,15 @@ class AdaptiveNewsWeightEngine:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         logger.info("自适应新闻权重引擎已初始化。")
 
-    def _load_weights(self) -> Dict[str, float]:
+    def _load_weights(self) -> dict[str, float]:
         """加载权重文件，如果不存在则创建。"""
         if not self.weights_file.exists():
             logger.warning(f"权重文件 {self.weights_file} 不存在，将使用默认权重。")
             return {}
         try:
-            with open(self.weights_file, "r", encoding="utf-8") as f:
+            with open(self.weights_file, encoding="utf-8") as f:
                 return json.load(f)
-        except (json.JSONDecodeError, IOError) as e:
+        except (OSError, json.JSONDecodeError) as e:
             logger.error(f"加载权重文件失败: {e}，将使用默认权重。")
             return {}
 
@@ -94,7 +92,7 @@ class AdaptiveNewsWeightEngine:
         try:
             with open(self.weights_file, "w", encoding="utf-8") as f:
                 json.dump(self.weights, f, indent=4, ensure_ascii=False)
-        except IOError as e:
+        except OSError as e:
             logger.error(f"保存权重文件失败: {e}")
 
     def get_weight(self, source: str) -> float:
@@ -109,7 +107,8 @@ class AdaptiveNewsWeightEngine:
         """
         logger.info("开始根据策略表现更新新闻来源权重...")
         performance_data = performance_data[
-            performance_data["timestamp"] >= datetime.utcnow() - timedelta(days=self.config["performance_window"])
+            performance_data["timestamp"]
+            >= datetime.utcnow() - timedelta(days=self.config["performance_window"])
         ]
 
         if performance_data.empty:
@@ -118,7 +117,9 @@ class AdaptiveNewsWeightEngine:
 
         # Group by source and calculate performance metrics
         source_performance = (
-            performance_data.groupby("source")["prediction_outcome"].agg(["sum", "count"]).reset_index()
+            performance_data.groupby("source")["prediction_outcome"]
+            .agg(["sum", "count"])
+            .reset_index()
         )
         source_performance.columns = ["source", "successes", "total"]
 
@@ -149,15 +150,22 @@ class AdaptiveNewsWeightEngine:
             smoothed_weight = (1 - self.config["smoothing_factor"]) * old_weight + self.config[
                 "smoothing_factor"
             ] * new_weight
-            final_weight = np.clip(smoothed_weight, self.config["min_weight"], self.config["max_weight"])
+            final_weight = np.clip(
+                smoothed_weight, self.config["min_weight"], self.config["max_weight"]
+            )
 
             # Anomaly detection
             if abs(final_weight - old_weight) > self.config["anomaly_threshold"]:
                 logger.warning(
                     f"来源 '{source}' 的权重变化异常: {old_weight:.3f} -> {final_weight:.3f}。将限制本次更新幅度。"
                 )
-                final_weight = old_weight + np.sign(final_weight - old_weight) * self.config["anomaly_threshold"]
-                final_weight = np.clip(final_weight, self.config["min_weight"], self.config["max_weight"])
+                final_weight = (
+                    old_weight
+                    + np.sign(final_weight - old_weight) * self.config["anomaly_threshold"]
+                )
+                final_weight = np.clip(
+                    final_weight, self.config["min_weight"], self.config["max_weight"]
+                )
 
             if final_weight != old_weight:
                 self.weights[source] = final_weight
@@ -182,10 +190,10 @@ class AdaptiveNewsWeightEngine:
         try:
             with open(self.history_file, "a", encoding="utf-8") as f:
                 f.write(json.dumps(record.__dict__, default=str) + """\n""")
-        except IOError as e:
+        except OSError as e:
             logger.error(f"记录权重更新历史失败: {e}")
 
-    def trigger_training(self, trigger_type: str, details: Optional[Dict] = None):
+    def trigger_training(self, trigger_type: str, details: dict | None = None):
         """
         触发一次训练或权重再评估。
         """
@@ -197,6 +205,6 @@ class AdaptiveNewsWeightEngine:
         # For now, we just log it.
         # Example: self.event_publisher.publish('training_triggered', trigger_record)
 
-    def get_all_weights(self) -> Dict[str, float]:
+    def get_all_weights(self) -> dict[str, float]:
         """返回所有来源的当前权重。"""
         return self.weights.copy()

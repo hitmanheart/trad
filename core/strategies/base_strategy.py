@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Any, Dict
+from typing import Any
 
 
 class BaseStrategy(ABC):
@@ -21,8 +21,8 @@ class BaseStrategy(ABC):
 
     @abstractmethod
     def generate_signals(
-        self, timestamp: datetime, market_snapshot: Dict[str, Any], market_data: Any
-    ) -> Dict[str, float]:
+        self, timestamp: datetime, market_snapshot: dict[str, Any], market_data: Any
+    ) -> dict[str, float]:
         """
         根据市场数据生成交易信号。
 

@@ -4,11 +4,9 @@
 """
 
 import re
-
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Set
 
 from .entity_relation_extractor import Entity, EntityRelationExtractor
 
@@ -22,10 +20,10 @@ class Event:
     title: str
     content: str
     timestamp: datetime
-    entities: Set[str]  # 涉及的实体
+    entities: set[str]  # 涉及的实体
     sentiment: float  # 情感得分：-1.0 到 1.0
     impact_score: float  # 影响力得分：0.0 到 1.0
-    parent_id: Optional[str] = None  # 父事件ID
+    parent_id: str | None = None  # 父事件ID
 
 
 @dataclass
@@ -34,8 +32,8 @@ class EventChain:
 
     id: str
     root_event: Event
-    events: List[Event]
-    entities: Set[str]  # 涉及的所有实体
+    events: list[Event]
+    entities: set[str]  # 涉及的所有实体
     impact_strength: float  # 事件链整体影响力
 
     @property
@@ -52,9 +50,9 @@ class EventChainTracker:
 
     def __init__(self, extractor: EntityRelationExtractor):
         self.extractor = extractor
-        self.events: Dict[str, Event] = {}  # event_id -> Event
+        self.events: dict[str, Event] = {}  # event_id -> Event
         self.entity_events = defaultdict(list)  # entity -> List[event_id]
-        self.event_chains: Dict[str, EventChain] = {}  # chain_id -> EventChain
+        self.event_chains: dict[str, EventChain] = {}  # chain_id -> EventChain
 
         # 事件类型映射
         self.event_patterns = {
@@ -91,7 +89,7 @@ class EventChainTracker:
             "company_to_sector": 120,  # 公司到行业影响
         }
 
-    def process_news_batch(self, news_list: List[Dict]) -> List[Event]:
+    def process_news_batch(self, news_list: list[dict]) -> list[Event]:
         """处理一批新闻，识别事件"""
         events = []
         for news in news_list:
@@ -104,7 +102,7 @@ class EventChainTracker:
                     self.entity_events[entity].append(event.id)
         return events
 
-    def _identify_event(self, news: Dict) -> Optional[Event]:
+    def _identify_event(self, news: dict) -> Event | None:
         """从单条新闻识别事件"""
         title = news.get("title", "")
         content = news.get("content", "")
@@ -143,7 +141,7 @@ class EventChainTracker:
             impact_score=impact_score,
         )
 
-    def build_event_chains(self, events: List[Event]) -> List[EventChain]:
+    def build_event_chains(self, events: list[Event]) -> list[EventChain]:
         """构建事件链"""
         chains = []
         processed = set()
@@ -164,7 +162,7 @@ class EventChainTracker:
 
         return chains
 
-    def _find_related_events(self, root_event: Event, all_events: List[Event]) -> List[Event]:
+    def _find_related_events(self, root_event: Event, all_events: list[Event]) -> list[Event]:
         """查找与根事件相关的事件"""
         related_events = []
         max_diff = max(self.time_windows.values())
@@ -201,7 +199,7 @@ class EventChainTracker:
         # 4. 影响强度检查
         return not effect_event.impact_score < cause_event.impact_score * 0.3
 
-    def _create_event_chain(self, root_event: Event, events: List[Event]) -> EventChain:
+    def _create_event_chain(self, root_event: Event, events: list[Event]) -> EventChain:
         """创建事件链"""
         # 确保根事件在首位
         if events and events[0] != root_event:
@@ -245,7 +243,7 @@ class EventChainTracker:
 
         return (positive_count - negative_count) / total
 
-    def _calculate_impact_score(self, event_type: str, entities: List[Entity], text: str) -> float:
+    def _calculate_impact_score(self, event_type: str, entities: list[Entity], text: str) -> float:
         """计算事件影响得分"""
         # 基础分数
         base_scores = {
@@ -264,7 +262,7 @@ class EventChainTracker:
 
         return base_score * entity_factor * length_factor
 
-    def get_active_chains(self, time_window: timedelta = timedelta(hours=2)) -> List[EventChain]:
+    def get_active_chains(self, time_window: timedelta = timedelta(hours=2)) -> list[EventChain]:
         """获取活跃的事件链"""
         now = datetime.now()
         active_chains = []
@@ -273,7 +271,7 @@ class EventChainTracker:
                 active_chains.append(chain)
         return sorted(active_chains, key=lambda x: x.impact_strength, reverse=True)
 
-    def get_chain_by_entity(self, entity_name: str) -> List[EventChain]:
+    def get_chain_by_entity(self, entity_name: str) -> list[EventChain]:
         """获取涉及特定实体的事件链"""
         chains = []
         for chain in self.event_chains.values():
@@ -281,7 +279,7 @@ class EventChainTracker:
                 chains.append(chain)
         return sorted(chains, key=lambda x: x.start_time, reverse=True)
 
-    def predict_next_events(self, chain: EventChain) -> List[Dict]:
+    def predict_next_events(self, chain: EventChain) -> list[dict]:
         """预测事件链的下一步发展"""
         if not chain.events:
             return []
@@ -303,7 +301,9 @@ class EventChainTracker:
                     "type": next_type,
                     "probability": 0.7,  # 简单固定概率，实际应基于历史数据计算
                     "expected_time": last_event.timestamp
-                    + timedelta(minutes=self.time_windows.get(f"{last_event.type}_to_{next_type}", 30)),
+                    + timedelta(
+                        minutes=self.time_windows.get(f"{last_event.type}_to_{next_type}", 30)
+                    ),
                 }
             )
 

@@ -3,8 +3,7 @@
 """
 
 import os
-
-from typing import Any, Dict, Optional
+from typing import Any
 
 # 模型配置
 MODEL_CONFIGS = {
@@ -57,7 +56,12 @@ MODEL_CONFIGS = {
             "price_impact",
             "social_media_mentions",
         ],
-        "thresholds": {"extreme_sentiment": 0.9, "high_frequency": 3.0, "volume_spike": 2.0, "market_correlation": 0.8},
+        "thresholds": {
+            "extreme_sentiment": 0.9,
+            "high_frequency": 3.0,
+            "volume_spike": 2.0,
+            "market_correlation": 0.8,
+        },
     },
 }
 
@@ -77,22 +81,48 @@ PATH_CONFIGS = {
 
 # 运行时配置
 RUNTIME_CONFIGS = {
-    "batch_processing": {"max_batch_size": 100, "timeout_seconds": 30, "retry_attempts": 3, "retry_delay": 1.0},
+    "batch_processing": {
+        "max_batch_size": 100,
+        "timeout_seconds": 30,
+        "retry_attempts": 3,
+        "retry_delay": 1.0,
+    },
     "monitoring": {"log_level": "INFO", "metrics_interval": 60, "alert_threshold": 0.8},
-    "performance": {"enable_cache": True, "cache_ttl": 3600, "max_memory_mb": 1024, "cleanup_interval": 300},
+    "performance": {
+        "enable_cache": True,
+        "cache_ttl": 3600,
+        "max_memory_mb": 1024,
+        "cleanup_interval": 300,
+    },
 }
 
 # 阈值配置
 THRESHOLD_CONFIGS = {
-    "sentiment": {"positive": 0.3, "neutral": (-0.3, 0.3), "negative": -0.3, "high_confidence": 0.8},
-    "policy_impact": {"significant": 0.7, "moderate": (0.4, 0.7), "low": 0.4, "high_confidence": 0.75},
+    "sentiment": {
+        "positive": 0.3,
+        "neutral": (-0.3, 0.3),
+        "negative": -0.3,
+        "high_confidence": 0.8,
+    },
+    "policy_impact": {
+        "significant": 0.7,
+        "moderate": (0.4, 0.7),
+        "low": 0.4,
+        "high_confidence": 0.75,
+    },
     "anomaly": {"critical": 0.9, "warning": (0.7, 0.9), "normal": 0.7},
 }
 
 # 特征权重配置
 FEATURE_WEIGHTS = {
     "sentiment": {"content_weight": 0.6, "title_weight": 0.3, "source_weight": 0.1},
-    "policy_impact": {"sentiment": 0.25, "authority": 0.2, "relevance": 0.2, "market_context": 0.15, "historical": 0.2},
+    "policy_impact": {
+        "sentiment": 0.25,
+        "authority": 0.2,
+        "relevance": 0.2,
+        "market_context": 0.15,
+        "historical": 0.2,
+    },
     "anomaly": {"statistical": 0.4, "contextual": 0.3, "temporal": 0.3},
 }
 
@@ -109,7 +139,9 @@ LOGGING_CONFIG = {
     "disable_existing_loggers": False,
     "formatters": {
         "standard": {"format": "%(asctime)s [%(levelname)s] %(name)s: %(message)s"},
-        "detailed": {"format": "%(asctime)s [%(levelname)s] %(name)s.%(funcName)s:%(lineno)d: %(message)s"},
+        "detailed": {
+            "format": "%(asctime)s [%(levelname)s] %(name)s.%(funcName)s:%(lineno)d: %(message)s"
+        },
     },
     "handlers": {
         "console": {"class": "logging.StreamHandler", "level": "INFO", "formatter": "standard"},
@@ -124,34 +156,34 @@ LOGGING_CONFIG = {
 }
 
 
-def get_model_config(model_type: str) -> Dict[str, Any]:
+def get_model_config(model_type: str) -> dict[str, Any]:
     """获取模型配置"""
     return MODEL_CONFIGS.get(model_type, {})
 
 
-def get_path_config(path_type: str, sub_type: Optional[str] = None) -> str:
+def get_path_config(path_type: str, sub_type: str | None = None) -> str:
     """获取路径配置"""
     if sub_type:
         return PATH_CONFIGS.get(path_type, {}).get(sub_type, "")
     return PATH_CONFIGS.get(path_type, "")
 
 
-def get_runtime_config(config_type: str) -> Dict[str, Any]:
+def get_runtime_config(config_type: str) -> dict[str, Any]:
     """获取运行时配置"""
     return RUNTIME_CONFIGS.get(config_type, {})
 
 
-def get_threshold_config(threshold_type: str) -> Dict[str, Any]:
+def get_threshold_config(threshold_type: str) -> dict[str, Any]:
     """获取阈值配置"""
     return THRESHOLD_CONFIGS.get(threshold_type, {})
 
 
-def get_feature_weights(weight_type: str) -> Dict[str, float]:
+def get_feature_weights(weight_type: str) -> dict[str, float]:
     """获取特征权重"""
     return FEATURE_WEIGHTS.get(weight_type, {})
 
 
-def get_cache_config(cache_type: str) -> Dict[str, Any]:
+def get_cache_config(cache_type: str) -> dict[str, Any]:
     """获取缓存配置"""
     return CACHE_CONFIGS.get(cache_type, {})
 

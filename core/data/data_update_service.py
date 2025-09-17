@@ -20,7 +20,7 @@ class DataUpdateService:
     def __init__(
         self,
         config_manager,  # ConfigManager（宽松类型以避免循环导入）
-        data_source_manager,  # DataSourceManager
+        data_source_manager,  # EnhancedDataManager
         data_cache,  # DataCache
         system_status: SystemStatus | None,
     ) -> None:

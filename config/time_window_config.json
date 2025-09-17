@@ -1,0 +1,52 @@
+{
+  "description": "统一时间窗口配置文件",
+  "version": "1.0.0",
+  "default_window": {
+    "years": 3,
+    "description": "默认3年时间窗口"
+  },
+  "window_types": {
+    "data_download": {
+      "years": 3,
+      "description": "数据下载默认3年窗口"
+    },
+    "gap_analysis": {
+      "years": 3,
+      "description": "缺口分析默认3年窗口"
+    },
+    "integrity_check": {
+      "years": 3,
+      "description": "完整性检查默认3年窗口"
+    },
+    "backtest": {
+      "years": 3,
+      "description": "回测默认3年窗口"
+    },
+    "strategy": {
+      "days": 252,
+      "description": "策略默认1年窗口"
+    }
+  },
+  "data_types": {
+    "stock": {
+      "years": 3,
+      "description": "股票数据默认3年窗口"
+    },
+    "fund": {
+      "years": 3,
+      "description": "资金数据默认3年窗口"
+    },
+    "index": {
+      "years": 3,
+      "description": "指数数据默认3年窗口"
+    },
+    "news": {
+      "years": 3,
+      "description": "新闻数据默认3年窗口"
+    },
+    "technical": {
+      "days": 252,
+      "description": "技术指标默认1年窗口"
+    }
+  }
+}

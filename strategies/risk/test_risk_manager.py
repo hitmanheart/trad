@@ -2,7 +2,6 @@ import json
 import os
 import sys
 import unittest
-
 from datetime import datetime
 from unittest.mock import patch
 
@@ -30,7 +29,9 @@ class TestRiskManagerNewFeatures(unittest.TestCase):
 
         # Mock audit log path
         self.test_audit_log = "logs/test_governance_audit.log"
-        self.mock_audit_log_path = patch("strategies.risk.risk_manager.AUDIT_LOG_PATH", self.test_audit_log).start()
+        self.mock_audit_log_path = patch(
+            "strategies.risk.risk_manager.AUDIT_LOG_PATH", self.test_audit_log
+        ).start()
 
         self.risk_manager = RiskManager()
 
@@ -46,16 +47,16 @@ class TestRiskManagerNewFeatures(unittest.TestCase):
     def test_perform_post_trade_risk_check_pass(self):
         """Test case for a successful post-trade risk check."""
         trade = {
-            "symbol": "AAPL",
+            "symbol": "000001",
             "quantity": 10,
-            "price": 150.0,
+            "price": 15.0,
             "side": "buy",
             "timestamp": datetime.now().isoformat(),
         }
         portfolio = {
             "total_value": 1000000,
-            "positions": {"AAPL": 50},
-            "liquidity": {"AAPL": 2000000},
+            "positions": {"000001": 50},
+            "liquidity": {"000001": 2000000},
             "daily_loss": -0.02,
         }
         passed, message = self.risk_manager.perform_post_trade_risk_check(trade, portfolio)
@@ -152,15 +153,21 @@ class TestRiskManagerNewFeatures(unittest.TestCase):
         """Test risk parameter adjustment for high market volatility."""
         rm = RiskManager()
         rm.update_market_volatility(0.35)
-        self.assertAlmostEqual(rm.config.get("max_position_size"), self.config["max_position_size"] * 0.5, places=6)
-        self.assertAlmostEqual(rm.config.get("stop_loss_threshold"), self.config["stop_loss_threshold"] * 0.6, places=6)
+        self.assertAlmostEqual(
+            rm.config.get("max_position_size"), self.config["max_position_size"] * 0.5, places=6
+        )
+        self.assertAlmostEqual(
+            rm.config.get("stop_loss_threshold"), self.config["stop_loss_threshold"] * 0.6, places=6
+        )
 
     def test_update_market_volatility_low(self):
         """Test risk parameter adjustment for low market volatility."""
         rm = RiskManager()
         rm.original_risk_params = rm.config.copy()
         rm.update_market_volatility(0.08)
-        expected_size = min(self.config["max_position_size"] * 1.1, self.config["max_position_size"])
+        expected_size = min(
+            self.config["max_position_size"] * 1.1, self.config["max_position_size"]
+        )
         self.assertAlmostEqual(rm.config.get("max_position_size"), expected_size, places=6)
 
     def test_learn_from_performance_by_reward_positive(self):
@@ -180,7 +187,11 @@ class TestRiskManagerNewFeatures(unittest.TestCase):
     def test_learn_from_performance_by_trader_id_good(self):
         """Test learning from a trader with good performance."""
         trader_id = "good_trader"
-        self.risk_manager.trader_performance[trader_id] = {"sharpe_ratio": 1.5, "max_drawdown": 0.05, "win_rate": 0.60}
+        self.risk_manager.trader_performance[trader_id] = {
+            "sharpe_ratio": 1.5,
+            "max_drawdown": 0.05,
+            "win_rate": 0.60,
+        }
         self.risk_manager.risk_budget[trader_id] = 0.10
         self.risk_manager.learn_from_performance(trader_id)
         self.assertAlmostEqual(self.risk_manager.risk_budget[trader_id], 0.105, places=6)
@@ -188,7 +199,11 @@ class TestRiskManagerNewFeatures(unittest.TestCase):
     def test_learn_from_performance_by_trader_id_bad(self):
         """Test learning from a trader with bad performance."""
         trader_id = "bad_trader"
-        self.risk_manager.trader_performance[trader_id] = {"sharpe_ratio": 0.3, "max_drawdown": 0.25, "win_rate": 0.40}
+        self.risk_manager.trader_performance[trader_id] = {
+            "sharpe_ratio": 0.3,
+            "max_drawdown": 0.25,
+            "win_rate": 0.40,
+        }
         self.risk_manager.risk_budget[trader_id] = 0.10
         self.risk_manager.learn_from_performance(trader_id)
         self.assertAlmostEqual(self.risk_manager.risk_budget[trader_id], 0.09, places=6)
@@ -198,32 +213,42 @@ class TestRiskManagerNewFeatures(unittest.TestCase):
         rm = RiskManager()
         rm.original_risk_params = rm.config.copy()
         rm.adjust_risk_parameters_based_on_market_regime("trend_up")
-        self.assertGreater(rm.config["max_position_size"], rm.original_risk_params["max_position_size"])
+        self.assertGreater(
+            rm.config["max_position_size"], rm.original_risk_params["max_position_size"]
+        )
 
     def test_adjust_risk_parameters_based_on_market_regime_trend_down(self):
         """Test risk parameter adjustment for a downward trend market regime."""
         rm = RiskManager()
         rm.original_risk_params = rm.config.copy()
         rm.adjust_risk_parameters_based_on_market_regime("trend_down")
-        self.assertLess(rm.config["max_position_size"], rm.original_risk_params["max_position_size"])
+        self.assertLess(
+            rm.config["max_position_size"], rm.original_risk_params["max_position_size"]
+        )
 
     def test_adjust_risk_parameters_based_on_market_regime_volatile(self):
         """Test risk parameter adjustment for a volatile market regime."""
         rm = RiskManager()
         rm.original_risk_params = rm.config.copy()
         rm.adjust_risk_parameters_based_on_market_regime("volatile")
-        self.assertAlmostEqual(rm.config["max_position_size"], rm.original_risk_params["max_position_size"] * 0.7)
+        self.assertAlmostEqual(
+            rm.config["max_position_size"], rm.original_risk_params["max_position_size"] * 0.7
+        )
 
     def test_adjust_risk_parameters_based_on_market_regime_range_bound(self):
         """Test risk parameter adjustment for a range-bound market regime."""
         rm = RiskManager()
         rm.original_risk_params = rm.config.copy()
         rm.adjust_risk_parameters_based_on_market_regime("range_bound")
-        self.assertLess(rm.config["max_position_size"], rm.original_risk_params["max_position_size"])
+        self.assertLess(
+            rm.config["max_position_size"], rm.original_risk_params["max_position_size"]
+        )
 
     def test_adjust_risk_parameters_based_on_market_regime_unknown(self):
         """Test risk parameter adjustment for an unknown market regime."""
         rm = RiskManager()
         rm.original_risk_params = rm.config.copy()
         rm.adjust_risk_parameters_based_on_market_regime("unknown")
-        self.assertEqual(rm.config["max_position_size"], rm.original_risk_params["max_position_size"])
+        self.assertEqual(
+            rm.config["max_position_size"], rm.original_risk_params["max_position_size"]
+        )

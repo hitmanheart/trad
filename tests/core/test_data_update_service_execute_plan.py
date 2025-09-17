@@ -1,5 +1,3 @@
-from typing import Dict, List, Optional, Tuple
-
 import pytest
 
 from core.audit import audit_logger
@@ -11,10 +9,10 @@ from core.data.data_update_service import DataUpdateService
 class _DummyConfigManager:
     """瘦身版的 ConfigManager，仅提供 get_config"""
 
-    def __init__(self, conf: Dict):
+    def __init__(self, conf: dict):
         self._conf = conf
 
-    def get_config(self) -> Dict:
+    def get_config(self) -> dict:
         return self._conf
 
 
@@ -22,7 +20,7 @@ class _DummySystemStatus:
     """收集 set_data_loading_status 的入参，便于断言进度与上下文"""
 
     def __init__(self) -> None:
-        self.calls: List[Dict] = []
+        self.calls: list[dict] = []
 
     def set_data_loading_status(
         self,
@@ -37,7 +35,7 @@ class _DummySystemStatus:
         total_tasks: int,
         completed_tasks: int,
         start_time: str,
-        symbols: List[str],
+        symbols: list[str],
     ) -> None:
         # 仅记录，不做任何业务
         self.calls.append(
@@ -80,12 +78,14 @@ def service(monkeypatch):
     dsm = _DummyDSM()
     data_cache = object()
     sys_status = _DummySystemStatus()
-    svc = DataUpdateService(config_manager=cm, data_source_manager=dsm, data_cache=data_cache, system_status=sys_status)
+    svc = DataUpdateService(
+        config_manager=cm, data_source_manager=dsm, data_cache=data_cache, system_status=sys_status
+    )
 
     # 捕获审计日志
-    audited: List[Tuple[str, str, Dict, str]] = []
+    audited: list[tuple[str, str, dict, str]] = []
 
-    def _fake_log(stage: str, event: str, data: dict, trace_id: Optional[str] = None) -> str:
+    def _fake_log(stage: str, event: str, data: dict, trace_id: str | None = None) -> str:
         audited.append((stage, event, data, trace_id or ""))
         # 返回 trace_id 以模拟真实行为
         return trace_id or ""
@@ -93,16 +93,16 @@ def service(monkeypatch):
     monkeypatch.setattr(audit_logger, "log", _fake_log, raising=True)
 
     # 捕获 _parallel_update 的调用参数，避免真实执行
-    parallel_calls: List[Dict] = []
+    parallel_calls: list[dict] = []
 
     def _fake_parallel_update(
         self,
-        stocks: List[str],
+        stocks: list[str],
         start_date: str,
         end_date: str,
         max_workers: int,
-        progress_ctx: Dict,
-        tasks_to_run: List[Tuple[str, str, str]],
+        progress_ctx: dict,
+        tasks_to_run: list[tuple[str, str, str]],
         total_tasks: int,
         completed_tasks_at_start: int,
         data_type: str = "historical",
@@ -126,7 +126,7 @@ def service(monkeypatch):
     return svc, audited, parallel_calls, sys_status
 
 
-def _make_plan() -> Dict[str, List[Dict[str, str]]]:
+def _make_plan() -> dict[str, list[dict[str, str]]]:
     """固定的下载计划，便于断言 tasks_to_run 的顺序与边界"""
     return {
         "000001.SZ": [
@@ -145,7 +145,9 @@ def _make_plan() -> Dict[str, List[Dict[str, str]]]:
 def test_execute_plan_basic_and_audit(service, monkeypatch):
     svc, audited, parallel_calls, sys_status = service
     # 无断点：返回 None 即可
-    monkeypatch.setattr(DataUpdateService, "_load_progress_breakpoint", lambda self, key: None, raising=True)
+    monkeypatch.setattr(
+        DataUpdateService, "_load_progress_breakpoint", lambda self, key: None, raising=True
+    )
     plan = _make_plan()
     ok = svc.execute_plan(plan, trace_id="TRACE-XYZ")
     assert ok is True
@@ -156,7 +158,11 @@ def test_execute_plan_basic_and_audit(service, monkeypatch):
     assert call["start_date"] == "2024-01-02"
     assert call["end_date"] == "2024-01-09"
     # 进度上下文（进度键契约）
-    assert call["progress_ctx"] == {"scope": "execute_plan", "start": "2024-01-02", "end": "2024-01-09"}
+    assert call["progress_ctx"] == {
+        "scope": "execute_plan",
+        "start": "2024-01-02",
+        "end": "2024-01-09",
+    }
     # 所有任务（无断点裁剪）
     assert call["total_tasks"] == 3
     assert call["completed_tasks_at_start"] == 0

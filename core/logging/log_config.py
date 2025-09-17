@@ -2,7 +2,6 @@ import json
 import logging
 import os
 import traceback
-
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 
@@ -42,13 +41,17 @@ class LogConfig:
         # 控制台处理器（简化文本格式）
         console_handler = logging.StreamHandler()
         console_handler.setLevel(self.default_level)
-        console_formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+        console_formatter = logging.Formatter(
+            "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+        )
         console_handler.setFormatter(console_formatter)
         root_logger.addHandler(console_handler)
 
         # 文件处理器（结构化JSON）
         log_file = os.path.join(self.log_dir, "app.log")
-        file_handler = RotatingFileHandler(log_file, maxBytes=10 * 1024 * 1024, backupCount=5, encoding="utf-8")
+        file_handler = RotatingFileHandler(
+            log_file, maxBytes=100 * 1024 * 1024, backupCount=10, encoding="utf-8"
+        )
         file_handler.setLevel(logging.INFO)
         file_handler.setFormatter(JsonFormatter())
         root_logger.addHandler(file_handler)

@@ -5,8 +5,6 @@
 
 import logging
 
-from typing import Dict, List, Optional, Type
-
 from ui.base_page import BasePage
 
 logger = logging.getLogger(__name__)
@@ -20,12 +18,12 @@ class Router:
 
     def __init__(self):
         """初始化路由器"""
-        self.routes: Dict[str, Type[BasePage]] = {}
-        self.current_page: Optional[BasePage] = None
-        self.history: List[str] = []
+        self.routes: dict[str, type[BasePage]] = {}
+        self.current_page: BasePage | None = None
+        self.history: list[str] = []
         self.max_history = 10
 
-    def register(self, route_name: str, page_class: Type[BasePage]) -> None:
+    def register(self, route_name: str, page_class: type[BasePage]) -> None:
         """注册路由
 
         Args:
@@ -38,7 +36,7 @@ class Router:
         self.routes[route_name] = page_class
         logger.debug(f"注册路由: {route_name} -> {page_class.__name__}")
 
-    def navigate(self, route_name: str, **kwargs) -> Optional[BasePage]:
+    def navigate(self, route_name: str, **kwargs) -> BasePage | None:
         """导航到指定路由
 
         Args:
@@ -67,7 +65,7 @@ class Router:
         logger.info(f"导航到: {route_name}")
         return new_page
 
-    def back(self) -> Optional[BasePage]:
+    def back(self) -> BasePage | None:
         """返回上一页
 
         Returns:
@@ -84,7 +82,7 @@ class Router:
         previous_route = self.history[-1]
         return self.navigate(previous_route)
 
-    def get_available_routes(self) -> List[str]:
+    def get_available_routes(self) -> list[str]:
         """获取所有可用路由
 
         Returns:

@@ -1,8 +1,6 @@
 import json
 import re
-
 from pathlib import Path
-from typing import Dict, List
 
 import yaml
 
@@ -16,14 +14,16 @@ class ArchitectureGuidanceChecker:
         if not self.readme_path.exists():
             raise FileNotFoundError(f"README.md not found at {self.readme_path}")
 
-    def extract_tech_stack_from_readme(self) -> Dict[str, List[str]]:
+    def extract_tech_stack_from_readme(self) -> dict[str, list[str]]:
         """从README.md提取技术栈定义"""
         tech_stack = {"required_services": [], "cache": [], "database": []}
         try:
             with open(self.readme_path, encoding="utf-8") as f:
                 content = f.read()
                 # 使用更宽松的正则表达式来匹配技术栈部分
-                tech_stack_match = re.search(r"技术栈选型与规范(.*?)架构图", content, re.DOTALL | re.IGNORECASE)
+                tech_stack_match = re.search(
+                    r"技术栈选型与规范(.*?)架构图", content, re.DOTALL | re.IGNORECASE
+                )
                 if not tech_stack_match:
                     return tech_stack
 
@@ -40,7 +40,7 @@ class ArchitectureGuidanceChecker:
             print(f"Error reading or parsing README.md: {e}")
         return tech_stack
 
-    def suggest_cache_implementation_alignment(self) -> List[str]:
+    def suggest_cache_implementation_alignment(self) -> list[str]:
         """基于README提供缓存实现的对齐建议"""
         suggestions = []
         data_cache_path = self.project_root / "trad_data" / "data_cache.py"
@@ -60,7 +60,7 @@ class ArchitectureGuidanceChecker:
                 suggestions.append(f"⚠️ 无法分析 trad_data/data_cache.py: {e}")
         return suggestions
 
-    def check_config_compliance(self, tech_stack: Dict[str, List[str]]) -> List[str]:
+    def check_config_compliance(self, tech_stack: dict[str, list[str]]) -> list[str]:
         """检查配置文件是否符合技术栈"""
         violations = []
         compose_path = self.project_root / "docker-compose.yml"
@@ -94,7 +94,7 @@ class ArchitectureGuidanceChecker:
 
         return violations
 
-    def check_directory_structure_compliance(self) -> List[str]:
+    def check_directory_structure_compliance(self) -> list[str]:
         """检查目录结构是否符合README定义"""
         violations = []
         required_dirs = ["trad_data/cache"]
@@ -103,7 +103,7 @@ class ArchitectureGuidanceChecker:
                 violations.append(f"❌ 缺少目录: {rel_dir}")
         return violations
 
-    def check_unused_directories(self) -> List[str]:
+    def check_unused_directories(self) -> list[str]:
         """检查未使用的目录"""
         warnings = []
         if (self.project_root / "cache").exists():
@@ -112,7 +112,7 @@ class ArchitectureGuidanceChecker:
             warnings.append("⚠️ 顶级 data_cache/ 目录可能是遗留目录，建议清理")
         return warnings
 
-    def run_guidance_check(self) -> Dict[str, any]:
+    def run_guidance_check(self) -> dict[str, any]:
         """运行架构设计参考检查"""
         print("🔍 开始架构设计参考检查...")
         tech_stack = self.extract_tech_stack_from_readme()
@@ -131,7 +131,7 @@ class ArchitectureGuidanceChecker:
             "recommendations": self._generate_recommendations(cache_suggestions, cleanup_warnings),
         }
 
-    def _generate_recommendations(self, suggestions: List[str], warnings: List[str]) -> List[str]:
+    def _generate_recommendations(self, suggestions: list[str], warnings: list[str]) -> list[str]:
         """生成改进建议"""
         recommendations = []
         if suggestions:
@@ -144,7 +144,9 @@ class ArchitectureGuidanceChecker:
         if not recommendations:
             recommendations.append("✅ 架构设计基本符合参考建议。")
 
-        recommendations.append("\n📝 注意: README为设计参考，允许讨论与优化，但在PR中说明偏差原因与收益。")
+        recommendations.append(
+            "\n📝 注意: README为设计参考，允许讨论与优化，但在PR中说明偏差原因与收益。"
+        )
         return recommendations
 
 

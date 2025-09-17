@@ -4,19 +4,18 @@
 为新闻模块和其他下游模块提供标准化的市场状态获取接口
 """
 
-from typing import Any, Dict, Optional
+from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from core.market_env_judge import MarketEnvJudge
-
-from .state_mapper import MarketStateMapper
 
 
 class MarketStateProvider:
     """统一市场状态提供器，封装市场环境官的调用"""
 
-    def __init__(self, market_env_judge: Optional[MarketEnvJudge] = None):
+    def __init__(self, market_env_judge: MarketEnvJudge | None = None):
         """
         初始化市场状态提供器
 
@@ -24,14 +23,14 @@ class MarketStateProvider:
             market_env_judge: 市场环境官实例，如果为None则创建新实例
         """
         self.market_env_judge = market_env_judge or MarketEnvJudge()
-        self._cache: Dict[str, Any] = {}
+        self._cache: dict[str, Any] = {}
 
     def _generate_cache_key(
         self,
-        index_data: Optional[pd.DataFrame] = None,
-        concept_data: Optional[pd.DataFrame] = None,
-        macro_data: Optional[pd.DataFrame] = None,
-        industry_data: Optional[pd.DataFrame] = None,
+        index_data: pd.DataFrame | None = None,
+        concept_data: pd.DataFrame | None = None,
+        macro_data: pd.DataFrame | None = None,
+        industry_data: pd.DataFrame | None = None,
     ) -> str:
         """根据输入数据的哈希生成缓存键"""
         # 一个简单的缓存键生成逻辑，实际应用中可能需要更稳健的哈希
@@ -46,12 +45,38 @@ class MarketStateProvider:
             key_parts.append(str(pd.util.hash_pandas_object(industry_data).sum()))
         return "_".join(key_parts)
 
+    def _convert_to_market_data(self, index_data: pd.DataFrame) -> np.ndarray:
+        """
+        将DataFrame转换为MarketEnvJudge需要的numpy数组格式
+
+        Args:
+            index_data: 指数数据DataFrame
+
+        Returns:
+            np.ndarray: 转换后的市场数据数组
+        """
+        if index_data.empty:
+            return np.array([])
+
+        # 假设DataFrame包含价格数据，取收盘价列
+        if "close" in index_data.columns:
+            return index_data["close"].values
+        elif "Close" in index_data.columns:
+            return index_data["Close"].values
+        else:
+            # 如果没有明确的价格列，取第一个数值列
+            numeric_cols = index_data.select_dtypes(include=[np.number]).columns
+            if len(numeric_cols) > 0:
+                return index_data[numeric_cols[0]].values
+            else:
+                return np.array([])
+
     def get_current_market_state(
         self,
         index_data: pd.DataFrame,
-        concept_data: Optional[pd.DataFrame] = None,
-        macro_data: Optional[pd.DataFrame] = None,
-        industry_data: Optional[pd.DataFrame] = None,
+        concept_data: pd.DataFrame | None = None,
+        macro_data: pd.DataFrame | None = None,
+        industry_data: pd.DataFrame | None = None,
         use_cache: bool = True,
     ) -> str:
         """
@@ -72,7 +97,9 @@ class MarketStateProvider:
             return self._cache[cache_key]["news_state"]
 
         try:
-            details = self.get_market_state_with_details(index_data, concept_data, macro_data, industry_data)
+            details = self.get_market_state_with_details(
+                index_data, concept_data, macro_data, industry_data
+            )
             if use_cache:
                 self._cache[cache_key] = details
             return details["news_state"]
@@ -82,9 +109,9 @@ class MarketStateProvider:
     def get_unified_market_state(
         self,
         index_data: pd.DataFrame,
-        concept_data: Optional[pd.DataFrame] = None,
-        macro_data: Optional[pd.DataFrame] = None,
-        industry_data: Optional[pd.DataFrame] = None,
+        concept_data: pd.DataFrame | None = None,
+        macro_data: pd.DataFrame | None = None,
+        industry_data: pd.DataFrame | None = None,
     ) -> str:
         """
         获取统一格式的市场状态
@@ -93,7 +120,9 @@ class MarketStateProvider:
             str: 统一格式的市场状态
         """
         try:
-            details = self.get_market_state_with_details(index_data, concept_data, macro_data, industry_data)
+            details = self.get_market_state_with_details(
+                index_data, concept_data, macro_data, industry_data
+            )
             return details["unified_state"]
         except Exception:
             return "stable"
@@ -101,10 +130,10 @@ class MarketStateProvider:
     def get_market_state_with_details(
         self,
         index_data: pd.DataFrame,
-        concept_data: Optional[pd.DataFrame] = None,
-        macro_data: Optional[pd.DataFrame] = None,
-        industry_data: Optional[pd.DataFrame] = None,
-    ) -> Dict[str, Any]:
+        concept_data: pd.DataFrame | None = None,
+        macro_data: pd.DataFrame | None = None,
+        industry_data: pd.DataFrame | None = None,
+    ) -> dict[str, Any]:
         """
         获取详细的市场状态信息
 
@@ -112,22 +141,42 @@ class MarketStateProvider:
             Dict: 包含原始状态、统一状态、新闻状态、置信度等信息
         """
         try:
-            market_state, confidence, probabilities = self.market_env_judge.judge_market_state(
-                index_data=index_data,
-                concept_data=concept_data,
-                macro_data=macro_data,
-                industry_data=industry_data,
-            )
+            # 将DataFrame转换为numpy数组供MarketEnvJudge使用
+            market_data = self._convert_to_market_data(index_data)
 
-            unified_state = MarketStateMapper.marketenv_to_unified(market_state)
-            news_state = MarketStateMapper.unified_to_news(unified_state)
+            # 调用MarketEnvJudge的predict_state方法
+            result = self.market_env_judge.predict_state(market_data)
+
+            # 解析结果
+            state_str = result.get("state", "sideways")
+
+            # 映射状态字符串到枚举
+            state_mapping = {
+                "bull": "trending_up",
+                "bear": "trending_down",
+                "volatile": "volatile",
+                "sideways": "stable",
+            }
+
+            unified_state_str = state_mapping.get(state_str, "stable")
+
+            # 映射到新闻模块状态
+            news_mapping = {
+                "trending_up": "trending",
+                "trending_down": "trending",
+                "volatile": "volatile",
+                "stable": "stable",
+            }
+
+            news_state = news_mapping.get(unified_state_str, "stable")
 
             return {
-                "original_state": market_state.value,
-                "unified_state": unified_state.value,
+                "original_state": state_str,
+                "unified_state": unified_state_str,
                 "news_state": news_state,
-                "confidence": confidence,
-                "probabilities": probabilities,
+                "price_change": result.get("price_change", "0.0"),
+                "volatility": result.get("volatility", "0.0"),
+                "freq": result.get("freq", "D"),
                 "timestamp": pd.Timestamp.now().isoformat(),
             }
         except Exception as e:
@@ -135,8 +184,6 @@ class MarketStateProvider:
                 "original_state": "unknown",
                 "unified_state": "stable",
                 "news_state": "stable",
-                "confidence": 0.0,
-                "probabilities": {},
                 "timestamp": pd.Timestamp.now().isoformat(),
                 "error": str(e),
             }

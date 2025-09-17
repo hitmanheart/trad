@@ -3,9 +3,8 @@
 """
 
 import json
-
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import akshare as ak
 import requests
@@ -20,7 +19,7 @@ class NDAPolicyLoader:
     国家数据局(NDA)政策解读加载器
     """
 
-    def __init__(self, config: Optional[Dict[str, Any]] = None):
+    def __init__(self, config: dict[str, Any] | None = None):
         """
         初始化NDA政策解读加载器
         :param config: 配置字典
@@ -33,11 +32,13 @@ class NDAPolicyLoader:
             "cache_ttl": 3600,
         }
         self.session = requests.Session()
-        self.session.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"})
+        self.session.headers.update(
+            {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+        )
 
     def fetch_policy_interpretations(
-        self, start_date: Optional[str] = None, end_date: Optional[str] = None, limit: int = 100
-    ) -> List[Dict[str, Any]]:
+        self, start_date: str | None = None, end_date: str | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
         """
         获取政策解读/发布会文字稿 - 使用AkShare获取真实的政策新闻
         :param start_date: 开始日期 (YYYY-MM-DD)
@@ -51,7 +52,9 @@ class NDAPolicyLoader:
             news_df = None
             try:
                 news_df = ak.news_cctv(
-                    date=start_date.replace("-", "") if start_date else datetime.now().strftime("%Y%m%d")
+                    date=start_date.replace("-", "")
+                    if start_date
+                    else datetime.now().strftime("%Y%m%d")
                 )
             except Exception as e:
                 logger.warning(f"新浪财经接口失败: {e}, 使用东方财富")
@@ -69,8 +72,12 @@ class NDAPolicyLoader:
             # 获取前limit条新闻作为政策相关新闻
             for i, (_, row) in enumerate(news_df.head(limit).iterrows()):
                 date_col = "日期" if "日期" in row else "pub_time" if "pub_time" in row else None
-                title_col = "新闻标题" if "新闻标题" in row else "title" if "title" in row else "无标题"
-                content_col = "新闻内容" if "新闻内容" in row else "digest" if "digest" in row else "无内容"
+                title_col = (
+                    "新闻标题" if "新闻标题" in row else "title" if "title" in row else "无标题"
+                )
+                content_col = (
+                    "新闻内容" if "新闻内容" in row else "digest" if "digest" in row else "无内容"
+                )
 
                 publish_date = row.get(date_col, datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
                 if isinstance(publish_date, datetime):
@@ -93,7 +100,7 @@ class NDAPolicyLoader:
             logger.error(f"Failed to fetch policy interpretations: {e}")
             return []
 
-    def fetch_policy_by_id(self, policy_id: str) -> Optional[Dict[str, Any]]:
+    def fetch_policy_by_id(self, policy_id: str) -> dict[str, Any] | None:
         """
         根据ID获取特定政策解读
         :param policy_id: 政策ID
@@ -127,10 +134,12 @@ class NDAPolicyLoader:
             logger.error(f"Failed to parse JSON response from NDA: {e}")
             return None
         except Exception as e:
-            logger.error(f"Unexpected error when fetching policy interpretation by ID from NDA: {e}")
+            logger.error(
+                f"Unexpected error when fetching policy interpretation by ID from NDA: {e}"
+            )
             return None
 
-    def search_policies(self, keywords: List[str], limit: int = 50) -> List[Dict[str, Any]]:
+    def search_policies(self, keywords: list[str], limit: int = 50) -> list[dict[str, Any]]:
         """
         根据关键词搜索政策解读
         :param keywords: 关键词列表

@@ -1,8 +1,7 @@
 import importlib
 import inspect
 import pkgutil
-
-from typing import Any, Dict, List, Type
+from typing import Any
 
 import pandas as pd
 
@@ -22,25 +21,31 @@ class IndicatorManager:
             indicators_dir (str): The directory where indicator modules are located.
         """
         self.indicators_package_name = indicators_dir
-        self.indicators: Dict[str, Type[BaseIndicator]] = self._load_indicators()
+        self.indicators: dict[str, type[BaseIndicator]] = self._load_indicators()
 
-    def _load_indicators(self) -> Dict[str, Type[BaseIndicator]]:
+    def _load_indicators(self) -> dict[str, type[BaseIndicator]]:
         """
         Dynamically loads all indicator classes from the specified package.
 
         Returns:
             A dictionary mapping indicator names to their corresponding classes.
         """
-        indicators: Dict[str, Type[BaseIndicator]] = {}
+        indicators: dict[str, type[BaseIndicator]] = {}
         try:
             package = importlib.import_module(self.indicators_package_name)
             for _, module_name, _ in pkgutil.walk_packages(package.__path__):
                 if module_name.endswith((".base", ".manager")) or module_name.startswith("_"):
                     continue
                 try:
-                    module = importlib.import_module(f".{module_name}", package=self.indicators_package_name)
+                    module = importlib.import_module(
+                        f".{module_name}", package=self.indicators_package_name
+                    )
                     for name, obj in inspect.getmembers(module):
-                        if inspect.isclass(obj) and issubclass(obj, BaseIndicator) and obj is not BaseIndicator:
+                        if (
+                            inspect.isclass(obj)
+                            and issubclass(obj, BaseIndicator)
+                            and obj is not BaseIndicator
+                        ):
                             # Store the class itself, not an instance
                             indicator_name = getattr(obj, "name", name.lower())
                             indicators[indicator_name] = obj
@@ -50,7 +55,9 @@ class IndicatorManager:
             print(f"Error loading indicators package '{self.indicators_package_name}': {e}")
         return indicators
 
-    def calculate(self, data: pd.DataFrame, indicator_configs: List[Dict[str, Any]]) -> pd.DataFrame:
+    def calculate(
+        self, data: pd.DataFrame, indicator_configs: list[dict[str, Any]]
+    ) -> pd.DataFrame:
         """
         Calculates the specified indicators on the given data.
 

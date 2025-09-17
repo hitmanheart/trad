@@ -1,6 +1,5 @@
 import json
-
-from typing import Any, Dict, Optional
+from typing import Any
 
 from core.evaluation.ssot_evaluator import SSOTEvaluator
 from core.logging.log_config import get_logger
@@ -18,10 +17,10 @@ class DynamicParameterAdjuster:
         self,
         market_judge: MarketEnvJudge,
         evaluator: SSOTEvaluator,
-        strategy_config: Dict[str, Any],
+        strategy_config: dict[str, Any],
         risk_manager: Any,  # 接受 RiskManager 实例
-        adjustment_rules_path: Optional[str] = None,
-        gating_rules_path: Optional[str] = None,
+        adjustment_rules_path: str | None = None,
+        gating_rules_path: str | None = None,
     ):
         """
         初始化动态参数调整器。
@@ -44,7 +43,7 @@ class DynamicParameterAdjuster:
         self.gating_rules = self._load_gating_rules(gating_rules_path)
         self.adjustment_history = []
 
-    def _load_adjustment_rules(self, file_path: Optional[str]) -> Dict[str, Any]:
+    def _load_adjustment_rules(self, file_path: str | None) -> dict[str, Any]:
         """
         加载参数调整规则。
         规则定义了在不同市场环境下，应如何调整哪些参数。
@@ -61,7 +60,7 @@ class DynamicParameterAdjuster:
             logger.warning("No adjustment rules path provided, using empty rules.")
             return {}
 
-    def _load_gating_rules(self, file_path: Optional[str]) -> list:
+    def _load_gating_rules(self, file_path: str | None) -> list:
         """
         加载门控规则。
         """
@@ -103,11 +102,13 @@ class DynamicParameterAdjuster:
         try:
             with open(self.adjustment_rules_path, "w") as f:
                 json.dump(self.adjustment_rules, f, indent=4)
-            logger.info(f"Successfully saved updated adjustment rules to {self.adjustment_rules_path}")
+            logger.info(
+                f"Successfully saved updated adjustment rules to {self.adjustment_rules_path}"
+            )
         except Exception as e:
             logger.error(f"Failed to save adjustment rules to {self.adjustment_rules_path}: {e}")
 
-    def suggest_parameters(self, current_data: Any) -> Dict[str, Any]:
+    def suggest_parameters(self, current_data: Any) -> dict[str, Any]:
         """
         根据当前市场环境，建议新的策略参数。
 
@@ -129,7 +130,9 @@ class DynamicParameterAdjuster:
         applied_rule = "none"
 
         for rule_name, rule in self.adjustment_rules.items():
-            if rule.get("market_state") == market_state and confidence >= rule.get("confidence_threshold", 0.7):
+            if rule.get("market_state") == market_state and confidence >= rule.get(
+                "confidence_threshold", 0.7
+            ):
                 adjustments = rule.get("adjustments", {})
                 for param, adjustment in adjustments.items():
                     if param in suggested_params:
@@ -147,12 +150,14 @@ class DynamicParameterAdjuster:
 
         return suggested_params
 
-    def incorporate_feedback(self, insights: Dict[str, Any]):
+    def incorporate_feedback(self, insights: dict[str, Any]):
         """
         吸收来自反馈分析的见解，并调整内部规则。
         """
         logger.info(f"Incorporating feedback insights: {insights}")
-        adjustment_rules_updated = self._adjust_rebalance_rules(insights.get("rebalance_feedback", {}))
+        adjustment_rules_updated = self._adjust_rebalance_rules(
+            insights.get("rebalance_feedback", {})
+        )
         gating_rules_updated = self._adjust_gating_rules(insights.get("gating_feedback", {}))
 
         if adjustment_rules_updated:
@@ -168,7 +173,7 @@ class DynamicParameterAdjuster:
 
         logger.info("Feedback insights processed.")
 
-    def _adjust_rebalance_rules(self, rebalance_feedback: Dict[str, Any]) -> bool:
+    def _adjust_rebalance_rules(self, rebalance_feedback: dict[str, Any]) -> bool:
         """
         根据再平衡反馈调整相关规则。
         """
@@ -197,7 +202,7 @@ class DynamicParameterAdjuster:
                             )
         return rules_updated
 
-    def _adjust_gating_rules(self, gating_feedback: Dict[str, Any]) -> bool:
+    def _adjust_gating_rules(self, gating_feedback: dict[str, Any]) -> bool:
         """
         根据门控决策反馈调整相关规则。
         """
@@ -220,7 +225,9 @@ class DynamicParameterAdjuster:
 
         return rules_updated
 
-    def record_adjustment(self, market_state: str, confidence: float, rule_name: str, adjusted_params: Dict[str, Any]):
+    def record_adjustment(
+        self, market_state: str, confidence: float, rule_name: str, adjusted_params: dict[str, Any]
+    ):
         """
         记录一次参数调整事件。
         """

@@ -1,6 +1,5 @@
 import json
 import logging
-
 from pathlib import Path
 
 import pytest
@@ -49,7 +48,7 @@ def test_batch_update_index(index_manager: IndexManager, caplog):
     index_manager.batch_update_index(data_type="daily")
 
     # 验证索引文件已创建并包含正确的内容
-    with open(index_manager.index_file_path, "r") as f:
+    with open(index_manager.index_file_path) as f:
         index_data = json.load(f)
 
     assert "version" in index_data
@@ -71,7 +70,9 @@ def test_symbol_coverage_map(index_manager: IndexManager):
     # 验证结果
     assert "SH600519" in coverage  # 验证别名可以访问
     assert "KWEICHOWMOUTAI" in coverage
-    assert "ANOTHER" in coverage  # 文件名格式为 ANOTHER_STOCK_2023-01-01_2023-12-31.csv，提取的股票代码是 ANOTHER
+    assert (
+        "ANOTHER" in coverage
+    )  # 文件名格式为 ANOTHER_STOCK_2023-01-01_2023-12-31.csv，提取的股票代码是 ANOTHER
 
     # 验证覆盖率数据结构
     for _symbol, cov_data in coverage.items():

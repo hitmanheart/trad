@@ -1,6 +1,5 @@
 import json
 import os
-
 from datetime import datetime
 
 from config.config_validator import ConfigValidator
@@ -98,7 +97,9 @@ class BacktestConfigLoader:
                 return False
 
             # 验证仓位限制
-            if "max_position_per_stock" in risk_config and not (0 < risk_config["max_position_per_stock"] <= 1):
+            if "max_position_per_stock" in risk_config and not (
+                0 < risk_config["max_position_per_stock"] <= 1
+            ):
                 self.logger.error("单股最大仓位必须在0-1之间")
                 return False
 

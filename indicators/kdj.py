@@ -48,6 +48,8 @@ class KDJ(BaseIndicator):
         d = k.ewm(com=self.m2 - 1, adjust=False).mean()
         j = 3 * k - 2 * d
 
-        result_df = pd.DataFrame({f"KDJ_K_{self.n}_{self.m1}": k, f"KDJ_D_{self.n}_{self.m2}": d, f"KDJ_J_{self.n}": j})
+        result_df = pd.DataFrame(
+            {f"KDJ_K_{self.n}_{self.m1}": k, f"KDJ_D_{self.n}_{self.m2}": d, f"KDJ_J_{self.n}": j}
+        )
 
         return result_df

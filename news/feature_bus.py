@@ -1,5 +1,5 @@
 from datetime import date
-from typing import Any, Dict, List
+from typing import Any
 
 import pandas as pd
 
@@ -11,9 +11,11 @@ class FeatureBus:
 
     def __init__(self):
         """初始化特征总线"""
-        self.feature_cache: Dict[str, pd.DataFrame] = {}
+        self.feature_cache: dict[str, pd.DataFrame] = {}
 
-    def align_features_to_dates(self, features: List[Dict[str, Any]], target_dates: List[date]) -> pd.DataFrame:
+    def align_features_to_dates(
+        self, features: list[dict[str, Any]], target_dates: list[date]
+    ) -> pd.DataFrame:
         """
         将特征对齐到目标日期
         :param features: 特征列表
@@ -63,7 +65,9 @@ class FeatureBus:
 
         # 假设我们需要一个完整的日期范围来对齐
         if "date" in features.columns:
-            date_range = pd.date_range(start=features["date"].min(), end=features["date"].max(), freq="D")
+            date_range = pd.date_range(
+                start=features["date"].min(), end=features["date"].max(), freq="D"
+            )
             aligned_df = pd.DataFrame(index=date_range)
             features.set_index(pd.to_datetime(features["date"]), inplace=True)
             aligned_df = aligned_df.join(features.drop(columns=["date"]))
@@ -85,7 +89,9 @@ class FeatureBus:
             聚合后的特征DataFrame
         """
         if features.empty or "date" not in features.columns:
-            return pd.DataFrame(columns=["date", "news_signal", "policy_signal", "composite_signal"])
+            return pd.DataFrame(
+                columns=["date", "news_signal", "policy_signal", "composite_signal"]
+            )
 
         # 按日期聚合
         aggregated = (
@@ -114,9 +120,9 @@ class FeatureBus:
         normalized_df = df.copy()
         if method == "zscore":
             # Z-score标准化
-            normalized_df[numeric_columns] = (df[numeric_columns] - df[numeric_columns].mean()) / df[
-                numeric_columns
-            ].std()
+            normalized_df[numeric_columns] = (
+                df[numeric_columns] - df[numeric_columns].mean()
+            ) / df[numeric_columns].std()
         elif method == "minmax":
             # Min-Max标准化
             normalized_df[numeric_columns] = (df[numeric_columns] - df[numeric_columns].min()) / (
@@ -124,14 +130,14 @@ class FeatureBus:
             )
         elif method == "robust":
             # Robust标准化 (使用中位数和四分位距)
-            normalized_df[numeric_columns] = (df[numeric_columns] - df[numeric_columns].median()) / (
-                df[numeric_columns].quantile(0.75) - df[numeric_columns].quantile(0.25)
-            )
+            normalized_df[numeric_columns] = (
+                df[numeric_columns] - df[numeric_columns].median()
+            ) / (df[numeric_columns].quantile(0.75) - df[numeric_columns].quantile(0.25))
 
         normalized_df.fillna(0, inplace=True)  # 处理除以0产生的NaN
         return normalized_df
 
-    def get_feature_stats(self, df: pd.DataFrame) -> Dict[str, Any]:
+    def get_feature_stats(self, df: pd.DataFrame) -> dict[str, Any]:
         """
         获取特征统计信息
         :param df: 特征DataFrame

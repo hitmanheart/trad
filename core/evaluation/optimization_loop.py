@@ -1,6 +1,6 @@
 # g:\gp\trad\core\evaluation\optimization_loop.py
 
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from core.evaluation.dynamic_parameter_adjuster import DynamicParameterAdjuster
 from core.evaluation.feedback_analyzer import FeedbackAnalyzer
@@ -14,7 +14,9 @@ class OptimizationLoop:
     编排反馈分析和参数调整，形成一个完整的自优化循环。
     """
 
-    def __init__(self, feedback_analyzer: FeedbackAnalyzer, parameter_adjuster: DynamicParameterAdjuster):
+    def __init__(
+        self, feedback_analyzer: FeedbackAnalyzer, parameter_adjuster: DynamicParameterAdjuster
+    ):
         """
         初始化优化循环。
 
@@ -25,7 +27,7 @@ class OptimizationLoop:
         self.feedback_analyzer = feedback_analyzer
         self.parameter_adjuster = parameter_adjuster
 
-    def run_cycle(self, trace_id: Optional[str] = None):
+    def run_cycle(self, trace_id: str | None = None):
         """
         执行一个完整的优化周期。
 
@@ -57,12 +59,14 @@ class OptimizationLoop:
         # new_params = self.parameter_adjuster.suggest_parameters(current_market_condition)
         # logger.info(f"生成新的参数建议: {new_params}")
 
-    def _extract_insights_from_analysis(self, rebalance_cycles: Dict, gating_decisions: Dict) -> Dict[str, Any]:
+    def _extract_insights_from_analysis(
+        self, rebalance_cycles: dict, gating_decisions: dict
+    ) -> dict[str, Any]:
         """
         从分析结果中提取结构化的见解。
         （此为简化实现，未来可扩展）
         """
-        insights: Dict[str, Any] = {
+        insights: dict[str, Any] = {
             "rebalance_feedback": {},
             "gating_feedback": {},
         }
@@ -87,7 +91,7 @@ class OptimizationLoop:
 
         # 分析门控决策
         if gating_decisions:
-            all_decisions: List[Dict[str, Any]] = []
+            all_decisions: list[dict[str, Any]] = []
             for decisions_list in gating_decisions.values():
                 all_decisions.extend(decisions_list)
 

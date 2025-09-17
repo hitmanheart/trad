@@ -14,7 +14,9 @@ class AbstractPositionSizer:
     - order_like 可为 OrderEvent 或 SignalEvent（为兼容测试与旧代码）。
     """
 
-    def size_order(self, portfolio: Portfolio, order_like, market_data: MarketData | None) -> OrderEvent | None:
+    def size_order(
+        self, portfolio: Portfolio, order_like, market_data: MarketData | None
+    ) -> OrderEvent | None:
         raise NotImplementedError
 
     # 工具：将 SignalEvent 统一转为 OrderEvent（市价单，数量为0，方向由信号推断）
@@ -65,7 +67,9 @@ class FixedPositionSizer(AbstractPositionSizer):
             raise ValueError("fixed_quantity 必须非负")
         self.fixed_quantity = int(fixed_quantity)
 
-    def size_order(self, portfolio: Portfolio, order_like, market_data: MarketData | None) -> OrderEvent | None:
+    def size_order(
+        self, portfolio: Portfolio, order_like, market_data: MarketData | None
+    ) -> OrderEvent | None:
         order = self._coerce_to_order(order_like)
         if self.fixed_quantity <= 0:
             return self._clone_with(order, quantity=0)
@@ -112,10 +116,12 @@ class RiskParityPositionSizer(AbstractPositionSizer):
         all_assets = market_data.assets
 
         # Create a dictionary of weights for all assets
-        weights_map = dict(zip(all_assets, all_weights_array))
+        weights_map = dict(zip(all_assets, all_weights_array, strict=False))
 
         target_positions = {}
-        portfolio_value = float(getattr(portfolio, "decision_value", getattr(portfolio, "total_value", 0.0)))
+        portfolio_value = float(
+            getattr(portfolio, "decision_value", getattr(portfolio, "total_value", 0.0))
+        )
 
         for symbol in symbols_to_process:
             weight = weights_map.get(symbol)
@@ -140,13 +146,6 @@ class RiskParityPositionSizer(AbstractPositionSizer):
 
     # ---------- 内部工具 ----------
     def _calculate_volatility(self, price_series: pd.Series | pd.DataFrame) -> float:
-        """
-        计算简单波动率（收益率标准差）。
-        支持传入：
-        - DataFrame: 包含价格字段（优先使用 price_field），否则尝试第一列
-        - Series: 直接视为价格序列
-        返回非负浮点数；若无法计算则返回 np.nan
-        """
         try:
             if isinstance(price_series, pd.DataFrame):
                 if self.price_field in price_series.columns:
@@ -154,7 +153,6 @@ class RiskParityPositionSizer(AbstractPositionSizer):
                 elif "price" in price_series.columns:
                     px = price_series["price"]
                 else:
-                    # 兜底：取第一列
                     px = price_series.iloc[:, 0]
             else:
                 px = price_series
@@ -166,14 +164,18 @@ class RiskParityPositionSizer(AbstractPositionSizer):
         except Exception:
             return np.nan
 
-    def _assets_and_date(self, market_data: MarketData, date: pd.Timestamp | None) -> tuple[list[str], pd.Timestamp]:
+    def _assets_and_date(
+        self, market_data: MarketData, date: pd.Timestamp | None
+    ) -> tuple[list[str], pd.Timestamp]:
         if date is None:
             if market_data.data.empty:
                 raise ValueError("market_data 为空，无法确定日期")
             date = market_data.data.index[-1]
         return list(market_data.assets), pd.Timestamp(date)
 
-    def _risk_parity_weights(self, market_data: MarketData, date: pd.Timestamp | None = None) -> np.ndarray:
+    def _risk_parity_weights(
+        self, market_data: MarketData, date: pd.Timestamp | None = None
+    ) -> np.ndarray:
         """
         简化权重计算：w_i ∝ 1/vol_i；若所有 vol 为 nan 或 0，则均匀分配。
         """
@@ -203,7 +205,9 @@ class RiskParityPositionSizer(AbstractPositionSizer):
         return float(price) if price is not None else None
 
     # ---------- 对外接口 ----------
-    def size_order(self, portfolio: Portfolio, order_like, market_data: MarketData | None) -> OrderEvent | None:
+    def size_order(
+        self, portfolio: Portfolio, order_like, market_data: MarketData | None
+    ) -> OrderEvent | None:
         order = self._coerce_to_order(order_like)
         if market_data is None:
             # 无市场数据时无法按风险平价分配，数量置 0
@@ -226,7 +230,9 @@ class RiskParityPositionSizer(AbstractPositionSizer):
         price = self._get_price(market_data, order.symbol, date)
         if price is None or price <= 0:
             return self._clone_with(order, quantity=0)
-        budget = float(getattr(portfolio, "decision_value", getattr(portfolio, "total_value", 0.0))) * w
+        budget = (
+            float(getattr(portfolio, "decision_value", getattr(portfolio, "total_value", 0.0))) * w
+        )
         if budget <= 0:
             return self._clone_with(order, quantity=0)
         qty = int(np.floor(budget / price))

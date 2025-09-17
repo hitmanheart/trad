@@ -1,9 +1,8 @@
 import json
 import random
-
+from collections.abc import Callable
 from copy import deepcopy
 from datetime import datetime
-from typing import Callable, Dict, List, Optional
 
 import numpy as np
 
@@ -36,7 +35,9 @@ try:
     from stable_baselines3.common.evaluation import evaluate_policy as _sb3_evaluate_policy
 except ImportError:
     _sb3_evaluate_policy = None
-    logger.warning("stable_baselines3 not found. Using a lightweight fallback for policy evaluation.")
+    logger.warning(
+        "stable_baselines3 not found. Using a lightweight fallback for policy evaluation."
+    )
 
 
 def evaluate_policy(model, env, n_eval_episodes=10):
@@ -91,10 +92,10 @@ class RewardMechanism:
     """
 
     def __init__(self):
-        self.reward_functions: List[Callable] = []
-        self.weights: List[float] = []
-        self.base_weights: List[float] = []
-        self.market_environment: Optional[Dict] = None
+        self.reward_functions: list[Callable] = []
+        self.weights: list[float] = []
+        self.base_weights: list[float] = []
+        self.market_environment: dict | None = None
 
     def add_reward_function(self, func: Callable, weight: float = 1.0):
         """Adds a reward function and its weight."""
@@ -102,7 +103,7 @@ class RewardMechanism:
         self.weights.append(weight)
         self.base_weights.append(weight)
 
-    def set_market_environment(self, environment: Dict):
+    def set_market_environment(self, environment: dict):
         """Sets the current market environment and adjusts weights."""
         self.market_environment = environment
         self._adjust_weights_based_on_environment()
@@ -144,7 +145,7 @@ class RewardMechanism:
                 logger.error(f"Error calculating reward for {func.__name__}: {e}", exc_info=True)
         return total_reward
 
-    def calculate_total_reward(self, metrics: Dict) -> float:
+    def calculate_total_reward(self, metrics: dict) -> float:
         """计算基于指标字典的总奖励值
 
         :param metrics: 包含各种性能指标的字典
@@ -163,9 +164,17 @@ class RewardMechanism:
                     reward = func(metrics["returns"])
                 elif "max_drawdown" in func_name and "max_drawdown" in metrics:
                     reward = func(metrics["max_drawdown"])
-                elif "win_rate" in func_name and "win_trades" in metrics and "total_trades" in metrics:
+                elif (
+                    "win_rate" in func_name
+                    and "win_trades" in metrics
+                    and "total_trades" in metrics
+                ):
                     reward = func(metrics["win_trades"], metrics["total_trades"])
-                elif "profit_loss_ratio" in func_name and "total_profit" in metrics and "total_loss" in metrics:
+                elif (
+                    "profit_loss_ratio" in func_name
+                    and "total_profit" in metrics
+                    and "total_loss" in metrics
+                ):
                     reward = func(metrics["total_profit"], metrics["total_loss"])
                 else:
                     # 如果找不到匹配的指标，跳过此奖励函数
@@ -173,7 +182,9 @@ class RewardMechanism:
 
                 total_reward += self.weights[i] * reward
             except Exception as e:
-                logger.error(f"Error calculating total reward for {func.__name__}: {e}", exc_info=True)
+                logger.error(
+                    f"Error calculating total reward for {func.__name__}: {e}", exc_info=True
+                )
 
         return total_reward
 
@@ -183,12 +194,14 @@ class ParameterOptimizer:
     Parameter optimizer using an improved genetic algorithm.
     """
 
-    def __init__(self, env_creator: Callable, strategy_creator: Callable, param_space: Dict, n_jobs: int = 1):
+    def __init__(
+        self, env_creator: Callable, strategy_creator: Callable, param_space: dict, n_jobs: int = 1
+    ):
         self.env_creator = env_creator
         self.strategy_creator = strategy_creator
         self.param_space = param_space
         self.n_jobs = n_jobs
-        self.best_params: Optional[Dict] = None
+        self.best_params: dict | None = None
         self.best_score = -np.inf
         self.no_improvement_count = 0
         self.max_no_improvement = 10  # For early stopping
@@ -201,8 +214,8 @@ class ParameterOptimizer:
         elitism_rate: float = 0.2,
         selection_method: str = "tournament",
         tournament_size: int = 3,
-        evaluate_individual_func: Optional[Callable[[Dict], float]] = None,
-    ) -> Optional[Dict]:
+        evaluate_individual_func: Callable[[dict], float] | None = None,
+    ) -> dict | None:
         """
         Optimizes parameters using an improved genetic algorithm.
         """
@@ -211,11 +224,18 @@ class ParameterOptimizer:
         elitism_count = int(population_size * elitism_rate)
 
         for generation in range(generations):
-            current_mutation_rate = self._adjust_mutation_rate(initial_mutation_rate, generation, generations)
+            current_mutation_rate = self._adjust_mutation_rate(
+                initial_mutation_rate, generation, generations
+            )
 
             scores = self._evaluate_population(population, evaluate_func)
 
-            sorted_population = [x for _, x in sorted(zip(scores, population), key=lambda pair: pair[0], reverse=True)]
+            sorted_population = [
+                x
+                for _, x in sorted(
+                    zip(scores, population, strict=False), key=lambda pair: pair[0], reverse=True
+                )
+            ]
             sorted_scores = sorted(scores, reverse=True)
 
             current_best_score = sorted_scores[0]
@@ -227,10 +247,16 @@ class ParameterOptimizer:
                 elites[i] = self._mutate_individual(elites[i], current_mutation_rate * 0.5)
 
             parents = self._select_parents(
-                population, scores, population_size - elitism_count, selection_method, tournament_size
+                population,
+                scores,
+                population_size - elitism_count,
+                selection_method,
+                tournament_size,
             )
 
-            offspring = self._crossover_and_mutate(parents, population_size - elitism_count, current_mutation_rate)
+            offspring = self._crossover_and_mutate(
+                parents, population_size - elitism_count, current_mutation_rate
+            )
 
             population = elites + offspring
 
@@ -243,7 +269,9 @@ class ParameterOptimizer:
                 )
             else:
                 self.no_improvement_count += 1
-                logger.info(f"Generation {generation}: No improvement. Count: {self.no_improvement_count}")
+                logger.info(
+                    f"Generation {generation}: No improvement. Count: {self.no_improvement_count}"
+                )
 
             if self._check_early_stopping():
                 logger.info(f"Early stopping after {generation} generations due to no improvement.")
@@ -252,7 +280,7 @@ class ParameterOptimizer:
         self._save_best_params("best_params.json")
         return self.best_params
 
-    def _initialize_population(self, size: int) -> List[Dict]:
+    def _initialize_population(self, size: int) -> list[dict]:
         """Initializes population with stratified sampling for diversity."""
         population = []
 
@@ -281,7 +309,9 @@ class ParameterOptimizer:
 
         return population
 
-    def _evaluate_population(self, population: List[Dict], evaluate_func: Callable[[Dict], float]) -> List[float]:
+    def _evaluate_population(
+        self, population: list[dict], evaluate_func: Callable[[dict], float]
+    ) -> list[float]:
         """Evaluates the fitness of the entire population."""
         results = []
         if self.n_jobs > 1:
@@ -300,7 +330,9 @@ class ParameterOptimizer:
                         fitness = future.result()
                         individual_to_fitness[str(individual)] = fitness
                     except Exception as e:
-                        logger.error(f"Error evaluating individual {individual}: {e}", exc_info=True)
+                        logger.error(
+                            f"Error evaluating individual {individual}: {e}", exc_info=True
+                        )
                         individual_to_fitness[str(individual)] = -float("inf")
 
                 for ind in population:
@@ -314,7 +346,7 @@ class ParameterOptimizer:
                     results.append(-float("inf"))
         return results
 
-    def _evaluate_individual(self, params: Dict) -> float:
+    def _evaluate_individual(self, params: dict) -> float:
         """Evaluates the fitness of a single individual."""
         try:
             env = self.env_creator()
@@ -328,12 +360,12 @@ class ParameterOptimizer:
 
     def _select_parents(
         self,
-        population: List[Dict],
-        scores: List[float],
+        population: list[dict],
+        scores: list[float],
         num_parents: int,
         method: str = "tournament",
         tournament_size: int = 3,
-    ) -> List[Dict]:
+    ) -> list[dict]:
         """Selects parents based on fitness."""
         parents = []
         if method == "tournament":
@@ -354,7 +386,9 @@ class ParameterOptimizer:
             raise ValueError(f"Unsupported selection method: {method}")
         return parents
 
-    def _crossover_and_mutate(self, parents: List[Dict], population_size: int, mutation_rate: float) -> List[Dict]:
+    def _crossover_and_mutate(
+        self, parents: list[dict], population_size: int, mutation_rate: float
+    ) -> list[dict]:
         """Performs crossover and mutation."""
         offspring = []
         while len(offspring) < population_size:
@@ -364,7 +398,7 @@ class ParameterOptimizer:
             offspring.append(self._apply_constraints(mutated_child))
         return offspring
 
-    def _uniform_crossover(self, parent1: Dict, parent2: Dict) -> Dict:
+    def _uniform_crossover(self, parent1: dict, parent2: dict) -> dict:
         """Performs uniform crossover."""
         child = {}
         for name in parent1:
@@ -374,7 +408,7 @@ class ParameterOptimizer:
                 child[name] = parent2[name]
         return child
 
-    def _mutate_individual(self, individual: Dict, mutation_rate: float) -> Dict:
+    def _mutate_individual(self, individual: dict, mutation_rate: float) -> dict:
         """Mutates an individual."""
         mutated = deepcopy(individual)
         for name in mutated:
@@ -388,12 +422,14 @@ class ParameterOptimizer:
                     mutated[name] += mutation_value
         return mutated
 
-    def _adjust_mutation_rate(self, initial_rate: float, generation: int, max_generations: int) -> float:
+    def _adjust_mutation_rate(
+        self, initial_rate: float, generation: int, max_generations: int
+    ) -> float:
         """Dynamically adjusts the mutation rate."""
         # Linear decay
         return initial_rate * (1 - generation / max_generations)
 
-    def _apply_constraints(self, individual: Dict) -> Dict:
+    def _apply_constraints(self, individual: dict) -> dict:
         """Applies parameter constraints."""
         constrained = deepcopy(individual)
         for name, value in constrained.items():

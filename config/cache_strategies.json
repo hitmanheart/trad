@@ -1,0 +1,150 @@
+{
+  "strategies": {
+    "data_status": {
+      "ttl_seconds": 300,
+      "level": "hybrid",
+      "priority": 3,
+      "max_size": 1000,
+      "eviction_policy": "lru",
+      "compression": false,
+      "serialization": "pickle",
+      "tags": ["data", "status"],
+      "description": "数据状态信息缓存，用于UnifiedDataStatusService"
+    },
+    "task_status": {
+      "ttl_seconds": 120,
+      "level": "memory_only",
+      "priority": 3,
+      "max_size": 500,
+      "eviction_policy": "lru",
+      "compression": false,
+      "serialization": "pickle",
+      "tags": ["task", "status"],
+      "description": "任务状态缓存，用于UI状态查询"
+    },
+    "download_progress": {
+      "ttl_seconds": 60,
+      "level": "memory_only",
+      "priority": 4,
+      "max_size": 200,
+      "eviction_policy": "lru",
+      "compression": false,
+      "serialization": "pickle",
+      "tags": ["download", "progress"],
+      "description": "下载进度缓存，实时性要求高"
+    },
+    "gap_analysis": {
+      "ttl_seconds": 1800,
+      "level": "hybrid",
+      "priority": 2,
+      "max_size": 100,
+      "eviction_policy": "lru",
+      "compression": true,
+      "serialization": "pickle",
+      "tags": ["gap", "analysis"],
+      "description": "缺口分析结果缓存，计算成本高，适合长期缓存"
+    },
+    "metadata": {
+      "ttl_seconds": 86400,
+      "level": "hybrid",
+      "priority": 2,
+      "max_size": 50,
+      "eviction_policy": "lru",
+      "compression": false,
+      "serialization": "pickle",
+      "tags": ["metadata"],
+      "description": "元数据缓存，变化频率低，可长期缓存"
+    },
+    "ui_status": {
+      "ttl_seconds": 300,
+      "level": "memory_only",
+      "priority": 1,
+      "max_size": 100,
+      "eviction_policy": "lru",
+      "compression": false,
+      "serialization": "json",
+      "tags": ["ui", "status"],
+      "description": "UI状态缓存，优先级较低"
+    },
+    "indicators": {
+      "ttl_seconds": 3600,
+      "level": "hybrid",
+      "priority": 2,
+      "max_size": 200,
+      "eviction_policy": "lru",
+      "compression": true,
+      "serialization": "pickle",
+      "tags": ["indicators", "calculation"],
+      "description": "技术指标计算缓存，计算密集型，适合缓存"
+    },
+    "market_state": {
+      "ttl_seconds": 300,
+      "level": "distributed",
+      "priority": 3,
+      "max_size": 50,
+      "eviction_policy": "lru",
+      "compression": false,
+      "serialization": "json",
+      "tags": ["market", "state"],
+      "description": "市场状态缓存，需要分布式共享"
+    },
+    "unified_data_access": {
+      "ttl_seconds": 3600,
+      "level": "hybrid",
+      "priority": 2,
+      "max_size": 500,
+      "eviction_policy": "lru",
+      "compression": true,
+      "serialization": "pickle",
+      "tags": ["data", "access"],
+      "description": "统一数据访问服务缓存"
+    },
+    "catalog_ui_data": {
+      "ttl_seconds": 300,
+      "level": "memory_only",
+      "priority": 1,
+      "max_size": 100,
+      "eviction_policy": "lru",
+      "compression": false,
+      "serialization": "pickle",
+      "tags": ["catalog", "ui"],
+      "description": "目录UI数据缓存"
+    },
+    "error_status": {
+      "ttl_seconds": 300,
+      "level": "memory_only",
+      "priority": 2,
+      "max_size": 200,
+      "eviction_policy": "lru",
+      "compression": false,
+      "serialization": "pickle",
+      "tags": ["error", "status"],
+      "description": "错误状态处理缓存"
+    },
+    "fingerprint": {
+      "ttl_seconds": 3600,
+      "level": "hybrid",
+      "priority": 2,
+      "max_size": 1000,
+      "eviction_policy": "lru",
+      "compression": true,
+      "serialization": "pickle",
+      "tags": ["fingerprint", "events"],
+      "description": "事件指纹缓存"
+    }
+  },
+  "global_settings": {
+    "default_ttl_seconds": 3600,
+    "default_level": "hybrid",
+    "default_priority": 2,
+    "default_max_size": 1000,
+    "default_eviction_policy": "lru",
+    "default_compression": false,
+    "default_serialization": "pickle",
+    "cleanup_interval_seconds": 3600,
+    "metrics_retention_days": 7
+  },
+  "updated_at": "2025-01-27T10:00:00",
+  "version": "1.0.0",
+  "description": "统一缓存策略配置文件，整合系统中所有缓存实现的TTL和策略配置"
+}

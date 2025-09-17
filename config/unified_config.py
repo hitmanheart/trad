@@ -6,9 +6,13 @@
 
 import json
 import logging
-
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
+
+from .service_governance_validator import (
+    create_default_service_governance_config,
+    validate_service_governance_config,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +21,6 @@ class UnifiedConfigManager:
     """统一配置管理器 - 提供统一的配置访问接口"""
 
     _instance = None
-    _config_cache = None
 
     def __new__(cls):
         if cls._instance is None:
@@ -28,15 +31,16 @@ class UnifiedConfigManager:
         if not hasattr(self, "_initialized"):
             self.config_dir = Path("config")
             self.main_config_path = self.config_dir / "config.json"
+            self._config_cache = None
             self._initialized = True
 
-    def _load_config(self) -> Dict[str, Any]:
+    def _load_config(self) -> dict[str, Any]:
         """加载配置文件（带缓存）"""
         # 使用实例级别的缓存避免内存泄漏
         if hasattr(self, "_config_cache"):
             return self._config_cache
         try:
-            with open(self.main_config_path, "r", encoding="utf-8") as f:
+            with open(self.main_config_path, encoding="utf-8") as f:
                 config = json.load(f)
             logger.debug(f"配置已从 {self.main_config_path} 加载")
             # 缓存配置
@@ -46,14 +50,52 @@ class UnifiedConfigManager:
             logger.error(f"加载配置文件失败: {e}")
             return self._get_fallback_config()
 
-    def _get_fallback_config(self) -> Dict[str, Any]:
+    def _get_fallback_config(self) -> dict[str, Any]:
         """获取回退配置"""
         return {
-            "data_sources": {"source_priority": {"stock_daily": ["tushare", "akshare", "baostock"]}},
-            "strategies": {"available": ["trader_opportunistic"], "default": "trader_opportunistic"},
+            "data_sources": {
+                "source_priority": {"stock_daily": ["tushare", "akshare", "baostock"]}
+            },
+            "strategies": {
+                "available": ["trader_opportunistic"],
+                "default": "trader_opportunistic",
+            },
             "redis": {"host": "redis", "port": 6379, "enabled": True, "db": 0},
-            "mongodb": {"host": "mongo", "port": 27017, "database": "trading_system", "enabled": True},
+            "mongodb": {
+                "host": "mongo",
+                "port": 27017,
+                "database": "trading_system",
+                "enabled": True,
+            },
             "log_level": "INFO",
+            "service_governance": {
+                "health_monitoring": {
+                    "enabled": True,
+                    "check_interval": 30,
+                    "timeout": 10,
+                    "retry_count": 3,
+                    "alert_threshold": 5,
+                },
+                "service_orchestration": {
+                    "enabled": True,
+                    "startup_timeout": 60,
+                    "shutdown_timeout": 30,
+                    "dependency_timeout": 120,
+                    "max_concurrent_operations": 10,
+                },
+                "audit_logging": {
+                    "enabled": True,
+                    "log_level": "INFO",
+                    "retention_days": 30,
+                    "batch_size": 100,
+                    "flush_interval": 5,
+                },
+                "service_adapters": {
+                    "data_orchestrator": {"enabled": True, "timeout": 300, "retry_count": 2},
+                    "unified_data_downloader": {"enabled": True, "timeout": 600, "retry_count": 3},
+                    "data_operation_service": {"enabled": True, "timeout": 180, "retry_count": 2},
+                },
+            },
         }
 
     def reload_config(self) -> None:
@@ -62,7 +104,7 @@ class UnifiedConfigManager:
             delattr(self, "_config_cache")
         logger.info("配置缓存已清除，将在下次访问时重新加载")
 
-    def get_config(self, key_path: Optional[str] = None, default: Any = None) -> Any:
+    def get_config(self, key_path: str | None = None, default: Any = None) -> Any:
         """获取配置值
 
         Args:
@@ -89,21 +131,22 @@ class UnifiedConfigManager:
             logger.debug(f"配置键 '{key_path}' 不存在，返回默认值: {default}")
             return default
 
-    def get_data_source_config(self) -> Dict[str, Any]:
+    def get_data_source_config(self) -> dict[str, Any]:
         """获取数据源配置"""
         return self.get_config("data_sources", {})
 
-    def get_redis_config(self) -> Dict[str, Any]:
+    def get_redis_config(self) -> dict[str, Any]:
         """获取Redis配置"""
         return self.get_config("redis", {"host": "redis", "port": 6379, "enabled": True, "db": 0})
 
-    def get_mongodb_config(self) -> Dict[str, Any]:
+    def get_mongodb_config(self) -> dict[str, Any]:
         """获取MongoDB配置"""
         return self.get_config(
-            "mongodb", {"host": "mongo", "port": 27017, "database": "trading_system", "enabled": True}
+            "mongodb",
+            {"host": "mongo", "port": 27017, "database": "trading_system", "enabled": True},
         )
 
-    def get_strategy_config(self, strategy_name: Optional[str] = None) -> Dict[str, Any]:
+    def get_strategy_config(self, strategy_name: str | None = None) -> dict[str, Any]:
         """获取策略配置
 
         Args:
@@ -124,7 +167,7 @@ class UnifiedConfigManager:
         else:
             return self.get_config("strategies", {})
 
-    def get_hpo_config(self, hpo_name: Optional[str] = None) -> Dict[str, Any]:
+    def get_hpo_config(self, hpo_name: str | None = None) -> dict[str, Any]:
         """获取HPO配置
 
         Args:
@@ -140,23 +183,25 @@ class UnifiedConfigManager:
         else:
             return hpo_configs
 
-    def get_minute_data_config(self) -> Dict[str, Any]:
+    def get_minute_data_config(self) -> dict[str, Any]:
         """获取分钟数据配置"""
         return self.get_config("minute_data", {})
 
-    def get_redis_sizing_config(self) -> Dict[str, Any]:
+    def get_redis_sizing_config(self) -> dict[str, Any]:
         """获取Redis容量规划配置"""
         return self.get_config("redis_sizing", {})
 
-    def get_backtest_config(self) -> Dict[str, Any]:
+    def get_backtest_config(self) -> dict[str, Any]:
         """获取回测配置"""
         return self.get_config("backtest", {"default_duration": "3y", "max_workers": 4})
 
-    def get_training_config(self) -> Dict[str, Any]:
+    def get_training_config(self) -> dict[str, Any]:
         """获取训练配置"""
-        return self.get_config("training", {"epochs": 100, "batch_size": 32, "learning_rate": 0.001})
+        return self.get_config(
+            "training", {"epochs": 100, "batch_size": 32, "learning_rate": 0.001}
+        )
 
-    def get_stock_pool_config(self) -> Dict[str, Any]:
+    def get_stock_pool_config(self) -> dict[str, Any]:
         """获取股票池配置"""
         return self.get_config("stock_pool", {})
 
@@ -180,33 +225,222 @@ class UnifiedConfigManager:
         """获取可用策略列表"""
         return self.get_config("strategies.available", [])
 
+    def get_data_dir(self, sub_path: str | None = None) -> Path:
+        """获取数据目录路径
+
+        统一使用PathManager获取数据目录，确保路径配置一致性
+
+        Args:
+            sub_path: 子路径，如 'raw', 'processed' 等
+
+        Returns:
+            数据目录路径
+        """
+        from config.path_manager import get_path_manager
+
+        path_manager = get_path_manager()
+
+        if sub_path:
+            return path_manager.get_data_dir(sub_path)
+        else:
+            return path_manager.get_data_dir()
+
+    def get_service_governance_config(self) -> dict[str, Any]:
+        """获取服务治理配置"""
+        return self.get_config(
+            "service_governance",
+            {
+                "health_monitoring": {
+                    "enabled": True,
+                    "check_interval": 30,
+                    "timeout": 10,
+                    "retry_count": 3,
+                    "alert_threshold": 5,
+                },
+                "service_orchestration": {
+                    "enabled": True,
+                    "startup_timeout": 60,
+                    "shutdown_timeout": 30,
+                    "dependency_timeout": 120,
+                    "max_concurrent_operations": 10,
+                },
+                "audit_logging": {
+                    "enabled": True,
+                    "log_level": "INFO",
+                    "retention_days": 30,
+                    "batch_size": 100,
+                    "flush_interval": 5,
+                },
+                "service_adapters": {
+                    "data_orchestrator": {"enabled": True, "timeout": 300, "retry_count": 2},
+                    "unified_data_downloader": {"enabled": True, "timeout": 600, "retry_count": 3},
+                    "data_operation_service": {"enabled": True, "timeout": 180, "retry_count": 2},
+                },
+            },
+        )
+
+    def get_health_monitoring_config(self) -> dict[str, Any]:
+        """获取健康监控配置"""
+        return self.get_config(
+            "service_governance.health_monitoring",
+            {
+                "enabled": True,
+                "check_interval": 30,
+                "timeout": 10,
+                "retry_count": 3,
+                "alert_threshold": 5,
+            },
+        )
+
+    def get_service_orchestration_config(self) -> dict[str, Any]:
+        """获取服务编排配置"""
+        return self.get_config(
+            "service_governance.service_orchestration",
+            {
+                "enabled": True,
+                "startup_timeout": 60,
+                "shutdown_timeout": 30,
+                "dependency_timeout": 120,
+                "max_concurrent_operations": 10,
+            },
+        )
+
+    def get_audit_logging_config(self) -> dict[str, Any]:
+        """获取审计日志配置"""
+        return self.get_config(
+            "service_governance.audit_logging",
+            {
+                "enabled": True,
+                "log_level": "INFO",
+                "retention_days": 30,
+                "batch_size": 100,
+                "flush_interval": 5,
+            },
+        )
+
+    def get_service_adapter_config(self, adapter_name: str) -> dict[str, Any]:
+        """获取服务适配器配置
+
+        Args:
+            adapter_name: 适配器名称，如 'data_orchestrator', 'unified_data_downloader' 等
+
+        Returns:
+            适配器配置字典
+        """
+        return self.get_config(
+            f"service_governance.service_adapters.{adapter_name}",
+            {"enabled": True, "timeout": 300, "retry_count": 2},
+        )
+
+    def is_service_governance_enabled(self) -> bool:
+        """检查服务治理是否启用"""
+        return self.get_config("service_governance.enabled", True)
+
+    def is_health_monitoring_enabled(self) -> bool:
+        """检查健康监控是否启用"""
+        return self.get_config("service_governance.health_monitoring.enabled", True)
+
+    def is_service_orchestration_enabled(self) -> bool:
+        """检查服务编排是否启用"""
+        return self.get_config("service_governance.service_orchestration.enabled", True)
+
+    def is_audit_logging_enabled(self) -> bool:
+        """检查审计日志是否启用"""
+        return self.get_config("service_governance.audit_logging.enabled", True)
+
+    def validate_service_governance_config(self) -> tuple[bool, list[str]]:
+        """验证服务治理配置
+
+        Returns:
+            (是否验证通过, 错误消息列表)
+        """
+        try:
+            config = self.get_service_governance_config()
+            return validate_service_governance_config(config)
+        except Exception as e:
+            logger.error(f"验证服务治理配置时发生异常: {e}")
+            return False, [f"配置验证异常: {str(e)}"]
+
+    def ensure_service_governance_config(self) -> dict[str, Any]:
+        """确保服务治理配置存在且有效
+
+        如果配置不存在或无效，将使用默认配置
+
+        Returns:
+            有效的服务治理配置
+        """
+        try:
+            # 尝试获取现有配置
+            config = self.get_service_governance_config()
+
+            # 验证配置
+            is_valid, errors = validate_service_governance_config(config)
+
+            if not is_valid:
+                logger.warning(f"服务治理配置验证失败，使用默认配置: {errors}")
+                config = create_default_service_governance_config()
+
+            return config
+
+        except Exception as e:
+            logger.error(f"获取服务治理配置时发生异常，使用默认配置: {e}")
+            return create_default_service_governance_config()
+
+    def update_service_governance_config(
+        self, config: dict[str, Any], validate: bool = True
+    ) -> bool:
+        """更新服务治理配置
+
+        Args:
+            config: 新的服务治理配置
+            validate: 是否验证配置
+
+        Returns:
+            更新是否成功
+        """
+        try:
+            if validate:
+                is_valid, errors = validate_service_governance_config(config)
+                if not is_valid:
+                    logger.error(f"服务治理配置验证失败: {errors}")
+                    return False
+
+            # 更新配置（这里需要根据实际的配置存储机制来实现）
+            # 由于当前是从回退配置获取，这里只是记录日志
+            logger.info("服务治理配置更新成功")
+            return True
+
+        except Exception as e:
+            logger.error(f"更新服务治理配置时发生异常: {e}")
+            return False
+
 
 # 全局实例
 _unified_config = UnifiedConfigManager()
 
 
 # 便捷函数 - 保持向后兼容性
-def get_config(key_path: Optional[str] = None, default: Any = None) -> Any:
+def get_config(key_path: str | None = None, default: Any = None) -> Any:
     """获取配置值（便捷函数）"""
     return _unified_config.get_config(key_path, default)
 
 
-def get_redis_config() -> Dict[str, Any]:
+def get_redis_config() -> dict[str, Any]:
     """获取Redis配置（便捷函数）"""
     return _unified_config.get_redis_config()
 
 
-def get_mongodb_config() -> Dict[str, Any]:
+def get_mongodb_config() -> dict[str, Any]:
     """获取MongoDB配置（便捷函数）"""
     return _unified_config.get_mongodb_config()
 
 
-def get_strategy_config(strategy_name: Optional[str] = None) -> Dict[str, Any]:
+def get_strategy_config(strategy_name: str | None = None) -> dict[str, Any]:
     """获取策略配置（便捷函数）"""
     return _unified_config.get_strategy_config(strategy_name)
 
 
-def get_backtest_config() -> Dict[str, Any]:
+def get_backtest_config() -> dict[str, Any]:
     """获取回测配置（便捷函数）"""
     return _unified_config.get_backtest_config()
 
@@ -228,11 +462,11 @@ class LegacyConfigAdapter:
         source_priority = self.unified_config.get_config("data_sources.source_priority", {})
         return source_priority.get(data_type, [])
 
-    def get_tushare_config(self) -> Dict[str, Any]:
+    def get_tushare_config(self) -> dict[str, Any]:
         """获取Tushare配置（兼容旧接口）"""
         return self.unified_config.get_config("data_sources.tushare", {})
 
-    def get_cache_config(self) -> Dict[str, Any]:
+    def get_cache_config(self) -> dict[str, Any]:
         """获取缓存配置（兼容旧接口）"""
         return {"redis": self.unified_config.get_redis_config(), "ttl_seconds": 3600}
 
@@ -247,11 +481,16 @@ def get_data_source_priority(data_type: str) -> list:
     return legacy_adapter.get_data_source_priority(data_type)
 
 
-def get_tushare_config() -> Dict[str, Any]:
+def get_tushare_config() -> dict[str, Any]:
     """获取Tushare配置（兼容函数）"""
     return legacy_adapter.get_tushare_config()
 
 
-def get_cache_config() -> Dict[str, Any]:
-    """获取缓存配置（兼容函数）"""
+def get_cache_config() -> dict[str, Any]:
+    """获取缓存配置（便捷函数）"""
     return legacy_adapter.get_cache_config()
+
+
+def get_data_dir(sub_path: str | None = None) -> Path:
+    """获取数据目录路径（便捷函数）"""
+    return _unified_config.get_data_dir(sub_path)

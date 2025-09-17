@@ -74,7 +74,7 @@ class TestPathManager:
         # 在pytest环境中运行，自动检测为测试环境
 
         pm = PathManager()
-        expected = "/app/trad_data/test_unified"
+        expected = "/app/trad_data/unified"
         assert str(pm.get_data_dir()) == expected
 
     def test_data_dir_host_production(self):

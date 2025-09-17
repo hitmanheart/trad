@@ -37,7 +37,11 @@ def test_adaptive_threshold_system_example_run():
 
     # 创建模拟对象
     mock_market_judge = MagicMock(spec=MarketEnvJudge)
-    mock_market_judge.judge_market_state.return_value = ("trend_up", 0.9, {"trend_up": 0.9, "trend_down": 0.1})
+    mock_market_judge.judge_market_state.return_value = (
+        "trend_up",
+        0.9,
+        {"trend_up": 0.9, "trend_down": 0.1},
+    )
 
     # 初始化系统
     system = AdaptiveThresholdSystem(

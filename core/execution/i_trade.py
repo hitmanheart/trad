@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any
 
 from .i_order import IOrder
 
@@ -15,10 +15,10 @@ class ITrade(ABC):
         executed_quantity: float,
         executed_price: float,
         execution_time: datetime,
-        trade_id: Optional[str] = None,
-        fees: Optional[float] = None,
-        slippage: Optional[float] = None,
-        tags: Optional[Dict[str, Any]] = None,
+        trade_id: str | None = None,
+        fees: float | None = None,
+        slippage: float | None = None,
+        tags: dict[str, Any] | None = None,
     ) -> None:
         """
         初始化成交
@@ -35,7 +35,7 @@ class ITrade(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """将成交转换为字典"""
         raise NotImplementedError
 

@@ -1,11 +1,10 @@
 import json
-
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from core.unified_data_manager import EnhancedDataManager as UnifiedDataManager, get_enhanced_data_manager
+from core.unified_data_manager import UnifiedDataManager, get_unified_data_manager
 
 
 @pytest.fixture
@@ -54,12 +53,12 @@ def test_get_data_summary(data_manager: UnifiedDataManager):
     assert summary["processed"]["features"] == {}
 
 
-def test_get_enhanced_data_manager_singleton():
+def test_get_unified_data_manager_singleton():
     """
-    测试 get_enhanced_data_manager 是否返回单例。
+    测试 get_unified_data_manager 是否返回单例。
     """
     # 重置全局实例以确保测试隔离
     with patch("core.unified_data_manager._enhanced_data_manager", new=None):
-        dm1 = get_enhanced_data_manager()
-        dm2 = get_enhanced_data_manager()
+        dm1 = get_unified_data_manager()
+        dm2 = get_unified_data_manager()
         assert dm1 is dm2

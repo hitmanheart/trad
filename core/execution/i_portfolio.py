@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from datetime import date, datetime
-from typing import Any, Dict
+from typing import Any
 
 from .i_order import IOrder
 
@@ -37,7 +37,7 @@ class IPortfolio(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def get_all_positions(self) -> Dict[str, float]:
+    def get_all_positions(self) -> dict[str, float]:
         """
         获取所有持仓
 
@@ -87,12 +87,12 @@ class IPortfolio(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def create_performance_report(self) -> Dict[str, Any]:
+    def create_performance_report(self) -> dict[str, Any]:
         """生成绩效报告"""
         raise NotImplementedError
 
     @abstractmethod
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """
         将持仓转换为字典
 

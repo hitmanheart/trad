@@ -14,7 +14,6 @@ It supports various modes of operation:
 import argparse
 import logging
 import sys
-
 from datetime import datetime
 
 # Configure logging

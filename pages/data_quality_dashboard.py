@@ -25,7 +25,7 @@ def get_latest_report(report_dir="data_cache/quality_reports"):
 def load_report_data(report_path):
     """Loads the data from a JSON report file."""
     try:
-        with open(report_path, "r", encoding="utf-8") as f:
+        with open(report_path, encoding="utf-8") as f:
             return json.load(f)
     except (FileNotFoundError, json.JSONDecodeError) as e:
         st.error(f"加载报告失败: {e}")

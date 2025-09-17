@@ -33,7 +33,9 @@ class TestSignalFuser(unittest.TestCase):
         # 验证计算结果
         self.assertEqual(result["base_signal"], base_signal)
         # 假设融合逻辑是简单的加权，具体应根据实际情况调整
-        expected_contribution = self.signal_fuser.calculate_news_contribution(news_signal, market_regime)
+        expected_contribution = self.signal_fuser.calculate_news_contribution(
+            news_signal, market_regime
+        )
         self.assertAlmostEqual(result["news_contribution"], expected_contribution)
         self.assertAlmostEqual(result["final_signal"], base_signal + expected_contribution)
         self.assertFalse(result["was_clipped"])

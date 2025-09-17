@@ -3,7 +3,6 @@ import json
 import logging
 import os
 import sys
-
 from datetime import datetime
 
 # 将项目根目录添加到 Python 模块搜索路径
@@ -51,7 +50,7 @@ def run_parameter_optimization() -> bool:
     try:
         pending_strategies = []
         if os.path.exists(OPTIMIZATION_QUEUE_PATH):
-            with open(OPTIMIZATION_QUEUE_PATH, "r") as f:
+            with open(OPTIMIZATION_QUEUE_PATH) as f:
                 pending_strategies = json.load(f)
             log.info(f"从队列中加载了 {len(pending_strategies)} 个待优化策略。")
         else:
@@ -118,7 +117,9 @@ def run_strategy_generation() -> bool:
             os.makedirs(os.path.dirname(OPTIMIZATION_QUEUE_PATH), exist_ok=True)
             with open(OPTIMIZATION_QUEUE_PATH, "w") as f:
                 json.dump(optimization_queue, f, indent=2)
-            log.info(f"已将 {len(optimization_queue)} 个策略加入参数优化队列: {OPTIMIZATION_QUEUE_PATH}")
+            log.info(
+                f"已将 {len(optimization_queue)} 个策略加入参数优化队列: {OPTIMIZATION_QUEUE_PATH}"
+            )
         else:
             log.info("本轮未发现新策略。")
 

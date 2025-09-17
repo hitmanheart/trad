@@ -3,16 +3,16 @@ from __future__ import annotations
 import json
 import os
 import threading
-
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
 import torch
-
 from torch import distributed as dist
 
 from config import get_config
+from core.data_manager_factory import get_loader
+from core.data_source_helper import get_preferred_data_source
 from core.logging.log_config import get_logger
 from news.analyzers.news_policy_baseloader import BaseNewsLoader
 from news.entity_relation_extractor import EntityRelationExtractor
@@ -22,11 +22,10 @@ from strategies.ai_traders.trader_stable import StableTrader
 from strategies.ai_traders.trader_trend import TrendTrader
 from strategies.market_env_judge import MarketEnvJudge
 from strategies.risk.risk_manager import RiskManager
-from trad_data.loader.data_loader import DataLoader
 from trad_data.stock_pool_manager import StockPoolManager
 
 if TYPE_CHECKING:
-    pass
+    from trad_data.loader.data_loader import DataLoader
 
 logger = get_logger(__name__)
 
@@ -97,8 +96,16 @@ class TrainingManager:
         news_loader: BaseNewsLoader | None = None,
         entity_extractor: EntityRelationExtractor | None = None,
     ) -> TrainingManager:
-        self.data_loader = data_loader if data_loader else DataLoader()
-        self.stock_pool_manager = stock_pool_manager if stock_pool_manager else StockPoolManager(get_config())
+        # 从配置中获取首选数据源，避免硬编码
+        if data_loader:
+            self.data_loader = data_loader
+        else:
+            preferred_source = get_preferred_data_source("stock_basic")
+            self.data_loader = get_loader(singleton=True, source=preferred_source)
+            self.logger.info(f"TrainingManager使用数据源: {preferred_source}")
+        self.stock_pool_manager = (
+            stock_pool_manager if stock_pool_manager else StockPoolManager(get_config())
+        )
         if self.stock_pool_manager:
             self.stock_pool_manager.set_data_loader(self.data_loader)
 
@@ -113,7 +120,9 @@ class TrainingManager:
         self.risk_manager = RiskManager()
         unified_config = get_config()
         self.traders = {
-            "stable": StableTrader(unified_config, news_loader=_news_loader, entity_extractor=_entity_extractor),
+            "stable": StableTrader(
+                unified_config, news_loader=_news_loader, entity_extractor=_entity_extractor
+            ),
             "trend": TrendTrader(unified_config),
             "opportunistic": OpportunisticTrader(unified_config),
         }
@@ -126,7 +135,9 @@ class TrainingManager:
                 self.use_distributed = True
                 self.rank = torch.distributed.get_rank()
                 self.world_size = torch.distributed.get_world_size()
-                logger.info(f"Distributed training enabled. Rank: {self.rank}, World Size: {self.world_size}")
+                logger.info(
+                    f"Distributed training enabled. Rank: {self.rank}, World Size: {self.world_size}"
+                )
             else:
                 logger.info("Distributed training not enabled.")
         except Exception as e:
@@ -173,7 +184,9 @@ class TrainingManager:
                 if self.rank == 0:
                     with self.status_lock:
                         self.training_status["stage_one"]["current_trader"] = name
-                        self.training_status["stage_one"]["progress"] = int((i / len(trader_names)) * 100)
+                        self.training_status["stage_one"]["progress"] = int(
+                            (i / len(trader_names)) * 100
+                        )
                         self.save_training_status()
 
                 logger.info(f"Rank {self.rank} starting to train base model for {name} trader.")
@@ -183,7 +196,9 @@ class TrainingManager:
                     if self.rank == 0:
                         base_model_path = os.path.join(self.models_path, f"{name}_base_model.pth")
                         # trader.save_model(base_model_path) # Assuming this method exists
-                        logger.info(f"Base model for {name} trader trained and saved to: {base_model_path}")
+                        logger.info(
+                            f"Base model for {name} trader trained and saved to: {base_model_path}"
+                        )
                 except Exception as e:
                     logger.error(f"Failed to train model for {name} trader: {e}")
                     if self.use_distributed:
@@ -196,13 +211,20 @@ class TrainingManager:
         if self.rank == 0 and self.market_judge:
             try:
                 logger.info("Training market environment judge model.")
-                if market_data.get("index_data") is not None and market_data.get("concept_data") is not None:
+                if (
+                    market_data.get("index_data") is not None
+                    and market_data.get("concept_data") is not None
+                ):
                     self.market_judge.train(market_data["index_data"], market_data["concept_data"])
                     market_model_path = os.path.join(self.models_path, "market_judge_model.pth")
                     # self.market_judge.save_model(market_model_path) # Assuming this method exists
-                    logger.info(f"Market environment judge model trained and saved to: {market_model_path}")
+                    logger.info(
+                        f"Market environment judge model trained and saved to: {market_model_path}"
+                    )
                 else:
-                    logger.warning("Index or concept data is incomplete. Skipping market judge training.")
+                    logger.warning(
+                        "Index or concept data is incomplete. Skipping market judge training."
+                    )
             except Exception as e:
                 logger.error(f"Failed to train market environment judge model: {e}")
                 return
@@ -297,12 +319,34 @@ if __name__ == "__main__":
 
     # Example: Run stage one training
     logger.info("Running Stage One Training...")
-    start_date = (datetime.now() - timedelta(days=365)).strftime("%Y%m%d")
-    end_date = datetime.now().strftime("%Y%m%d")
+    try:
+        from config.time_window_config import calculate_date_range
+
+        start_date_dt, end_date_dt = calculate_date_range("training_stage_one")
+        start_date = start_date_dt.strftime("%Y%m%d")
+        end_date = end_date_dt.strftime("%Y%m%d")
+        logger.debug(f"使用配置化时间窗口进行第一阶段训练: {start_date} - {end_date}")
+    except Exception as e:
+        # 向后兼容：配置加载失败时使用默认值
+        logger.warning(f"时间窗口配置加载失败，使用默认值: {e}")
+        start_date = (datetime.now() - timedelta(days=365)).strftime("%Y%m%d")
+        end_date = datetime.now().strftime("%Y%m%d")
+
     training_manager.stage_one_training(start_date=start_date, end_date=end_date)
 
     # Example: Run stage two training
     logger.info("Running Stage Two Training...")
-    training_manager.stage_two_training(recent_days=30, training_rounds=2)
+    try:
+        from config.time_window_config import TimeWindowConfigManager
+
+        config_manager = TimeWindowConfigManager()
+        recent_days = config_manager.get_window_days("training_stage_two")
+        logger.debug(f"使用配置化时间窗口进行第二阶段训练: {recent_days}天")
+    except Exception as e:
+        # 向后兼容：配置加载失败时使用默认值
+        logger.warning(f"时间窗口配置加载失败，使用默认值: {e}")
+        recent_days = 30
+
+    training_manager.stage_two_training(recent_days=recent_days, training_rounds=2)
 
     logger.info("Training process finished.")

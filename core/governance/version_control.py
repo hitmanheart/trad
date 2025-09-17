@@ -12,7 +12,9 @@ def get_git_commit_hash() -> str:
     try:
         # 优先通过 git 命令获取短哈希
         commit_hash = (
-            subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], stderr=subprocess.DEVNULL)
+            subprocess.check_output(
+                ["git", "rev-parse", "--short", "HEAD"], stderr=subprocess.DEVNULL
+            )
             .decode("utf-8")
             .strip()
         )

@@ -1,0 +1,289 @@
+{
+  "trial_run_summary": {
+    "timestamp": "2025-09-09 20:03:57",
+    "duration_seconds": 0.384891,
+    "overall_score": 0.81
+  },
+  "data_statistics": {
+    "total_files": 5484,
+    "loaded_files": 50,
+    "total_records": 750,
+    "unique_stocks": 50,
+    "date_range": {
+      "start": "2023-12-12",
+      "end": "2024-12-31"
+    }
+  },
+  "selected_stocks": [
+    {
+      "symbol": "000063.SZ",
+      "score": 0.6234721637045701,
+      "avg_volume": 2630439.37,
+      "price_trend": 0.05868040926142523,
+      "latest_price": 40.4
+    },
+    {
+      "symbol": "000008.SZ",
+      "score": 0.47211996447695315,
+      "avg_volume": 1392629.994,
+      "price_trend": 0.03322841530004458,
+      "latest_price": 2.9
+    },
+    {
+      "symbol": "000056.SZ",
+      "score": 0.4591777758279234,
+      "avg_volume": 1295014.291,
+      "price_trend": -0.028705471613668335,
+      "latest_price": 2.73
+    },
+    {
+      "symbol": "000066.SZ",
+      "score": 0.45895240508428575,
+      "avg_volume": 1173182.9940000002,
+      "price_trend": 0.06287900687280748,
+      "latest_price": 14.57
+    },
+    {
+      "symbol": "000002.SZ",
+      "score": 0.44954519386081926,
+      "avg_volume": 1188165.032,
+      "price_trend": -0.03508924815646039,
+      "latest_price": 7.26
+    },
+    {
+      "symbol": "000001.SZ",
+      "score": 0.4482217014671639,
+      "avg_volume": 1191453.8809999998,
+      "price_trend": 0.030842789134134914,
+      "latest_price": 11.7
+    },
+    {
+      "symbol": "000016.SZ",
+      "score": 0.44552884993496245,
+      "avg_volume": 1093958.6269999999,
+      "price_trend": 0.051908845403027995,
+      "latest_price": 5.52
+    },
+    {
+      "symbol": "000069.SZ",
+      "score": 0.3995193597426195,
+      "avg_volume": 828895.6159999998,
+      "price_trend": -0.012460805306624042,
+      "latest_price": 2.67
+    },
+    {
+      "symbol": "000006.SZ",
+      "score": 0.37612688162020175,
+      "avg_volume": 338993.28400000004,
+      "price_trend": 0.0936622627127004,
+      "latest_price": 7.32
+    },
+    {
+      "symbol": "000021.SZ",
+      "score": 0.3749686300284097,
+      "avg_volume": 557710.923,
+      "price_trend": 0.028405101617769917,
+      "latest_price": 19.06
+    },
+    {
+      "symbol": "000078.SZ",
+      "score": 0.37228525679774677,
+      "avg_volume": 548663.0390000001,
+      "price_trend": -0.024276432620601713,
+      "latest_price": 2.55
+    },
+    {
+      "symbol": "000031.SZ",
+      "score": 0.36454644876337206,
+      "avg_volume": 548146.518,
+      "price_trend": 0.00507668479435598,
+      "latest_price": 3.04
+    },
+    {
+      "symbol": "000060.SZ",
+      "score": 0.3531320366381989,
+      "avg_volume": 415987.43000000005,
+      "price_trend": 0.014222312203874253,
+      "latest_price": 4.69
+    },
+    {
+      "symbol": "000010.SZ",
+      "score": 0.3472215040446452,
+      "avg_volume": 389579.396,
+      "price_trend": -0.006975531001926333,
+      "latest_price": 2.81
+    },
+    {
+      "symbol": "000068.SZ",
+      "score": 0.33822787634282897,
+      "avg_volume": 332598.58800000005,
+      "price_trend": -0.0007380274304411819,
+      "latest_price": 3.35
+    }
+  ],
+  "strategies": [
+    {
+      "symbol": "000063.SZ",
+      "strategy_type": "momentum",
+      "signal": "BUY",
+      "confidence": 0.9
+    },
+    {
+      "symbol": "000008.SZ",
+      "strategy_type": "momentum",
+      "signal": "BUY",
+      "confidence": 0.8322841530004458
+    },
+    {
+      "symbol": "000056.SZ",
+      "strategy_type": "hold",
+      "signal": "HOLD",
+      "confidence": 0.5
+    },
+    {
+      "symbol": "000066.SZ",
+      "strategy_type": "momentum",
+      "signal": "BUY",
+      "confidence": 0.9
+    },
+    {
+      "symbol": "000002.SZ",
+      "strategy_type": "risk_control",
+      "signal": "SELL",
+      "confidence": 0.775446240782302
+    },
+    {
+      "symbol": "000001.SZ",
+      "strategy_type": "momentum",
+      "signal": "BUY",
+      "confidence": 0.8084278913413492
+    },
+    {
+      "symbol": "000016.SZ",
+      "strategy_type": "momentum",
+      "signal": "BUY",
+      "confidence": 0.9
+    },
+    {
+      "symbol": "000069.SZ",
+      "strategy_type": "hold",
+      "signal": "HOLD",
+      "confidence": 0.5
+    },
+    {
+      "symbol": "000006.SZ",
+      "strategy_type": "momentum",
+      "signal": "BUY",
+      "confidence": 0.9
+    },
+    {
+      "symbol": "000021.SZ",
+      "strategy_type": "momentum",
+      "signal": "BUY",
+      "confidence": 0.7840510161776992
+    },
+    {
+      "symbol": "000078.SZ",
+      "strategy_type": "hold",
+      "signal": "HOLD",
+      "confidence": 0.5
+    },
+    {
+      "symbol": "000031.SZ",
+      "strategy_type": "hold",
+      "signal": "HOLD",
+      "confidence": 0.5
+    },
+    {
+      "symbol": "000060.SZ",
+      "strategy_type": "hold",
+      "signal": "HOLD",
+      "confidence": 0.5
+    },
+    {
+      "symbol": "000010.SZ",
+      "strategy_type": "hold",
+      "signal": "HOLD",
+      "confidence": 0.5
+    },
+    {
+      "symbol": "000068.SZ",
+      "strategy_type": "hold",
+      "signal": "HOLD",
+      "confidence": 0.5
+    }
+  ],
+  "trades": [
+    {
+      "trade_id": "T0001",
+      "symbol": "000063.SZ",
+      "action": "BUY",
+      "quantity": 900,
+      "price": 40.4,
+      "value": 36360.0
+    },
+    {
+      "trade_id": "T0002",
+      "symbol": "000008.SZ",
+      "action": "BUY",
+      "quantity": 11900,
+      "price": 2.9,
+      "value": 34510.0
+    },
+    {
+      "trade_id": "T0003",
+      "symbol": "000066.SZ",
+      "action": "BUY",
+      "quantity": 2500,
+      "price": 14.57,
+      "value": 36425.0
+    },
+    {
+      "trade_id": "T0004",
+      "symbol": "000002.SZ",
+      "action": "SELL",
+      "quantity": 100,
+      "price": 7.26,
+      "value": 726.0
+    },
+    {
+      "trade_id": "T0005",
+      "symbol": "000001.SZ",
+      "action": "BUY",
+      "quantity": 2800,
+      "price": 11.7,
+      "value": 32759.999999999996
+    },
+    {
+      "trade_id": "T0006",
+      "symbol": "000016.SZ",
+      "action": "BUY",
+      "quantity": 6700,
+      "price": 5.52,
+      "value": 36984.0
+    },
+    {
+      "trade_id": "T0007",
+      "symbol": "000006.SZ",
+      "action": "BUY",
+      "quantity": 5100,
+      "price": 7.32,
+      "value": 37332.0
+    },
+    {
+      "trade_id": "T0008",
+      "symbol": "000021.SZ",
+      "action": "BUY",
+      "quantity": 1700,
+      "price": 19.06,
+      "value": 32401.999999999996
+    }
+  ],
+  "performance_metrics": {
+    "execution_time": 0.384891,
+    "data_processing_rate": 750.0,
+    "strategy_success_rate": 1.0,
+    "trade_execution_rate": 0.5333333333333333,
+    "overall_score": 0.81
+  }
+}

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 进度回调功能单元测试
 
@@ -8,7 +7,6 @@
 """
 
 import unittest
-
 from unittest.mock import Mock, call, patch
 
 from core.system_status import SystemStatus, TaskManager
@@ -45,7 +43,7 @@ class TestProgressCallback(unittest.TestCase):
 
         # Patch统一数据管理器获取方法
         self.dsm_patcher = patch(
-            "core.unified_data_manager.get_enhanced_data_manager",
+            "core.unified_data_manager.get_unified_data_manager",
             return_value=self.mock_data_source_manager,
         )
         self.dsm_patcher.start()

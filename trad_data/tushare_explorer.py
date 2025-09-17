@@ -1,7 +1,6 @@
 import logging
 import os
 import time
-
 from datetime import datetime
 
 import pandas as pd
@@ -109,7 +108,7 @@ class TushareExplorer:
     def discover_all_apis(self):
         """Automatically discover all available API interfaces"""
         if not self.discovery_mode:
-            logger.info("Automatic discovery mode is disabled. " "Skipping API discovery.")
+            logger.info("Automatic discovery mode is disabled. Skipping API discovery.")
             return
 
         self._connect_tushare()
@@ -121,7 +120,9 @@ class TushareExplorer:
             # This is an indirect way to get all api list, may not be accurate
             # A more reliable way is to get it from the official documentation
             api_list = [
-                name for name in dir(self.pro) if not name.startswith("_") and callable(getattr(self.pro, name))
+                name
+                for name in dir(self.pro)
+                if not name.startswith("_") and callable(getattr(self.pro, name))
             ]
             self.all_apis = sorted(api_list)
             logger.info(f"Successfully discovered {len(self.all_apis)} APIs.")
@@ -133,7 +134,9 @@ class TushareExplorer:
         if self.official_fields_df is None:
             return []
         try:
-            fields = self.official_fields_df[self.official_fields_df["api_name"] == api_name]["field"].tolist()
+            fields = self.official_fields_df[self.official_fields_df["api_name"] == api_name][
+                "field"
+            ].tolist()
             return fields
         except Exception as e:
             logger.warning(f"Failed to get official fields for API '{api_name}': {e}")
@@ -251,9 +254,7 @@ class TushareExplorer:
         # Deduplicate
         apis_to_explore = sorted(list(set(apis_to_explore)))
 
-        log_msg = (
-            f"Starting to explore {len(apis_to_explore)} API interfaces " f"(common free interfaces + custom interfaces"
-        )
+        log_msg = f"Starting to explore {len(apis_to_explore)} API interfaces (common free interfaces + custom interfaces"
         if self.discovery_mode and use_discovered_apis and self.all_apis:
             log_msg += "+ discovered interfaces"
         log_msg += ")..."
@@ -346,12 +347,16 @@ class TushareExplorer:
             reverse=True,
         )
 
-        report_content.append("| API Name | Total Official Fields | Available Fields | Availability | Error Message |")
+        report_content.append(
+            "| API Name | Total Official Fields | Available Fields | Availability | Error Message |"
+        )
         report_content.append("| :--- | :--- | :--- | :--- | :--- |")
 
         for api_name, result in sorted_apis:
             if result["total_official_fields"] > 0:
-                availability_rate = len(result["available_fields"]) / result["total_official_fields"] * 100
+                availability_rate = (
+                    len(result["available_fields"]) / result["total_official_fields"] * 100
+                )
             else:
                 availability_rate = 0
             error_msg = result["error"] if result["error"] else ""
@@ -375,7 +380,9 @@ class TushareExplorer:
             report_content.append(f"- **Available Fields:** {len(result['available_fields'])}")
 
             if result["total_official_fields"] > 0:
-                availability_rate = len(result["available_fields"]) / result["total_official_fields"] * 100
+                availability_rate = (
+                    len(result["available_fields"]) / result["total_official_fields"] * 100
+                )
                 availability_str = f"- **Availability:** {availability_rate:.2f}%"
             else:
                 availability_str = "- **Availability:** N/A"
@@ -385,7 +392,9 @@ class TushareExplorer:
                 report_content.append("\n**Available Fields List:**")
                 report_content.append(f"```\n{result['available_fields']}\n```\n")
 
-                missing_fields = sorted(list(set(result["official_fields"]) - set(result["available_fields"])))
+                missing_fields = sorted(
+                    list(set(result["official_fields"]) - set(result["available_fields"]))
+                )
                 if missing_fields:
                     report_content.append("**Missing Fields List:**")
                     report_content.append(f"```\n{missing_fields}\n```\n")
@@ -405,7 +414,9 @@ if __name__ == "__main__":
     # Or pass the token directly to the constructor
     tushare_token = os.getenv("TUSHARE_TOKEN")
     if not tushare_token:
-        raise ValueError("Tushare token not found. " "Please set the TUSHARE_TOKEN environment variable.")
+        raise ValueError(
+            "Tushare token not found. Please set the TUSHARE_TOKEN environment variable."
+        )
 
     output_directory = "./tushare_exploration_results"
 

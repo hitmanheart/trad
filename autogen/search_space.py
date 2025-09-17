@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Any, List
+from typing import Any
 
 
 @dataclass
@@ -8,7 +8,7 @@ class ParameterSpace:
 
     name: str
     param_type: str  # e.g., 'int', 'float', 'categorical'
-    range: List[Any]
+    range: list[Any]
 
 
 @dataclass
@@ -17,17 +17,17 @@ class IndicatorSpace:
 
     name: str
     indicator_class: str  # 指标的完整类路径，例如 'core.indicators.sma.SMACrossover'
-    parameters: List[ParameterSpace] = field(default_factory=list)
+    parameters: list[ParameterSpace] = field(default_factory=list)
 
 
 @dataclass
 class StrategySearchSpace:
     """定义整个策略的搜索空间。"""
 
-    entry_signals: List[IndicatorSpace] = field(default_factory=list)
-    exit_signals: List[IndicatorSpace] = field(default_factory=list)
-    stop_loss_rules: List[IndicatorSpace] = field(default_factory=list)
-    take_profit_rules: List[IndicatorSpace] = field(default_factory=list)
+    entry_signals: list[IndicatorSpace] = field(default_factory=list)
+    exit_signals: list[IndicatorSpace] = field(default_factory=list)
+    stop_loss_rules: list[IndicatorSpace] = field(default_factory=list)
+    take_profit_rules: list[IndicatorSpace] = field(default_factory=list)
 
 
 def get_default_search_space() -> StrategySearchSpace:

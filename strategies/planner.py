@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from core.data.structures import OrderRequest, Signal
 from core.execution.i_portfolio import IPortfolio
@@ -18,9 +18,9 @@ class Planner:
 
     def __init__(
         self,
-        rebalance_policy: Optional[RebalancePolicy] = None,
-        risk_manager: Optional[RiskManager] = None,
-        signal_converter: Optional[SignalConverter] = None,
+        rebalance_policy: RebalancePolicy | None = None,
+        risk_manager: RiskManager | None = None,
+        signal_converter: SignalConverter | None = None,
         transaction_cost_rate: float = 0.001,
         max_order_size: float = 0.1,
         min_order_size: float = 0.01,
@@ -51,10 +51,10 @@ class Planner:
 
     def generate_trading_plan(
         self,
-        signals: List[Signal],
+        signals: list[Signal],
         portfolio: IPortfolio,
-        latest_market_data: Dict[str, Dict[str, Any]],
-    ) -> List[OrderRequest]:
+        latest_market_data: dict[str, dict[str, Any]],
+    ) -> list[OrderRequest]:
         """
         生成交易计划。
 

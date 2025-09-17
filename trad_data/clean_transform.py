@@ -1,10 +1,7 @@
 import logging
 
-from typing import Dict, List, Optional
-
 import numpy as np
 import pandas as pd
-
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from trad_data.standard_fields import StandardFieldsPool
@@ -22,7 +19,7 @@ class DataCleaner:
     注：实现保持轻量，覆盖常见用法；具体业务可在上层组合。
     """
 
-    def __init__(self, config: Optional[Dict] = None):
+    def __init__(self, config: dict | None = None):
         self.config = config or {}
         # 这里保留可重用的全局 scaler 配置，但在按列处理时仍会新建实例，避免列间相互污染
         self.scalers = {"standard": StandardScaler, "minmax": MinMaxScaler}
@@ -56,7 +53,7 @@ class DataCleaner:
                 logger.warning(f"Type casting failed for column={col}: {e}")
         return df_typed
 
-    def handle_missing_values(self, df: pd.DataFrame, config: Dict) -> pd.DataFrame:
+    def handle_missing_values(self, df: pd.DataFrame, config: dict) -> pd.DataFrame:
         """
         统一缺失值处理：
         config: {
@@ -102,7 +99,9 @@ class DataCleaner:
                 df_clean[col] = df_clean[col].fillna(fill_value)
         return df_clean
 
-    def handle_outliers(self, df: pd.DataFrame, method: str = "clip", threshold: float = 3.0) -> pd.DataFrame:
+    def handle_outliers(
+        self, df: pd.DataFrame, method: str = "clip", threshold: float = 3.0
+    ) -> pd.DataFrame:
         """
         IQR 方法检测异常值：
         - method='clip': 截断到 [Q1 - k*IQR, Q3 + k*IQR]
@@ -147,7 +146,7 @@ class DataCleaner:
         self,
         df: pd.DataFrame,
         method: str = "standard",
-        columns: Optional[List[str]] = None,
+        columns: list[str] | None = None,
         fit: bool = True,
     ) -> pd.DataFrame:
         """

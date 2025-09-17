@@ -5,10 +5,9 @@
 
 import os
 import sys
-
 from pathlib import Path
-from typing import Dict, Optional
 
+from config.environment_config import get_env_path
 from core.logging.log_config import get_logger
 
 logger = get_logger(__name__)
@@ -57,13 +56,46 @@ class PathManager:
         if "pytest" in sys.modules or "unittest" in sys.modules:
             return True
 
-        # 检查命令行参数
-        if any("pytest" in arg or "test" in arg for arg in sys.argv):
+        # 检查命令行参数（更精确的检测）
+        if any("pytest" in arg for arg in sys.argv):
+            return True
+
+        # 检查是否运行测试文件（但排除临时测试脚本）
+        if any(
+            arg.endswith("_test.py") or arg.endswith("/test_") or "/tests/" in arg
+            for arg in sys.argv
+        ):
             return True
 
         return False
 
-    def get_data_dir(self, subdir: Optional[str] = None) -> Path:
+    def _get_trad_data_root(self) -> Path:
+        """获取规范的数据根目录（基于环境配置 TRAD_DATA_ROOT）
+        - A阶段：若在Docker且 TRAD_DATA_ROOT=/app/trad_data，则为旧根创建兼容别名 /app/data/trad_data -> /app/trad_data
+        """
+        env_root = get_env_path("TRAD_DATA_ROOT")
+        if env_root:
+            base = Path(env_root)
+        else:
+            # 非容器默认仍指向项目本地 data/trad_data
+            base = self._project_root / "data" / "trad_data"
+        base.mkdir(parents=True, exist_ok=True)
+
+        # 兼容旧根：仅限Docker且新根为 /app/trad_data 时创建符号链接（A阶段，合并后移除）
+        if self._in_docker and str(base) == "/app/trad_data":
+            legacy = Path("/app/data/trad_data")
+            try:
+                if not legacy.exists():
+                    legacy.parent.mkdir(parents=True, exist_ok=True)
+                    legacy.symlink_to(base, target_is_directory=True)
+                    logger.warning(
+                        "[Deprecation] 创建兼容别名: /app/data/trad_data -> /app/trad_data (A阶段临时，B阶段将移除)"
+                    )
+            except Exception as e:
+                logger.warning(f"[Deprecation] 兼容别名创建失败: {e!s}")
+        return base
+
+    def get_data_dir(self, subdir: str | None = None) -> Path:
         """获取数据目录路径
 
         Args:
@@ -72,21 +104,29 @@ class PathManager:
         Returns:
             数据目录的Path对象
         """
-        if self._in_docker:
-            base_dir = Path("/app/trad_data")
-        else:
-            base_dir = self._project_root / "trad_data"
-
-        # 根据环境选择不同的子目录
-        if self._is_testing:
-            data_dir = base_dir / "test_unified"
-        else:
-            data_dir = base_dir / "unified"
+        # 统一基于 TRAD_DATA_ROOT/unified
+        base_dir = self._get_trad_data_root()
+        data_dir = base_dir / "unified"
 
         if subdir:
             data_dir = data_dir / subdir
 
-        # 确保目录存在
+        data_dir.mkdir(parents=True, exist_ok=True)
+        return data_dir
+
+    def get_processed_data_dir(self) -> Path:
+        """获取处理后数据目录路径
+
+        Returns:
+            处理后数据目录的Path对象
+        """
+        base_dir = self._get_trad_data_root()
+        # A阶段保留测试分支以降低回归风险
+        if self._is_testing:
+            data_dir = base_dir / "test_unified" / "processed"
+        else:
+            data_dir = base_dir / "unified" / "processed"
+
         data_dir.mkdir(parents=True, exist_ok=True)
         return data_dir
 
@@ -142,7 +182,143 @@ class PathManager:
         results_dir.mkdir(parents=True, exist_ok=True)
         return results_dir
 
-    def get_environment_info(self) -> Dict[str, any]:
+    def get_data_root(self) -> Path:
+        """获取数据根目录路径
+
+        Returns:
+            数据根目录的Path对象
+        """
+        return self.get_data_dir()
+
+    def get_data_path(self, sub_path: str | None = None) -> Path:
+        """获取数据路径（支持灵活的子路径组合）
+
+        Args:
+            sub_path: 子路径，支持多级路径（如 'raw/stock/daily'）
+
+        Returns:
+            完整数据路径的Path对象
+        """
+        return self.get_data_dir(sub_path)
+
+    def get_unified_data_root(self) -> Path:
+        """获取统一数据根目录（向后兼容辅助方法）"""
+        return self.get_data_dir()
+
+    def get_metadata_dir(self, subdir: str | None = None) -> Path:
+        """获取元数据目录路径
+
+        Args:
+            subdir: 子目录名称（可选），例如 'storage' 或 'storage/stock_daily'
+
+        Returns:
+            元数据目录的Path对象
+        """
+        base = self._get_trad_data_root() / "metadata"
+        if subdir:
+            base = base / subdir
+        base.mkdir(parents=True, exist_ok=True)
+        return base
+
+    def validate_path_config(self) -> dict[str, any]:
+        """验证路径配置的有效性
+
+        Returns:
+            包含验证结果的字典
+        """
+        validation_result = {"valid": True, "errors": [], "warnings": [], "paths_checked": {}}
+
+        # 检查关键路径
+        critical_paths = {
+            "project_root": self._project_root,
+            "data_dir": self.get_data_dir(),
+            "config_dir": self.get_config_dir(),
+            "log_dir": self.get_log_dir(),
+            "model_dir": self.get_model_dir(),
+            "results_dir": self.get_results_dir(),
+        }
+
+        for path_name, path_obj in critical_paths.items():
+            path_info = {
+                "path": str(path_obj),
+                "exists": path_obj.exists(),
+                "is_dir": path_obj.is_dir() if path_obj.exists() else None,
+                "readable": os.access(path_obj, os.R_OK) if path_obj.exists() else None,
+                "writable": os.access(path_obj, os.W_OK) if path_obj.exists() else None,
+            }
+
+            validation_result["paths_checked"][path_name] = path_info
+
+            # 检查路径存在性
+            if not path_info["exists"]:
+                validation_result["warnings"].append(
+                    f"路径不存在: {path_name} -> {path_info['path']}"
+                )
+
+            # 检查是否为目录
+            elif not path_info["is_dir"]:
+                validation_result["errors"].append(
+                    f"路径不是目录: {path_name} -> {path_info['path']}"
+                )
+                validation_result["valid"] = False
+
+            # 检查读写权限
+            elif not path_info["readable"]:
+                validation_result["errors"].append(
+                    f"路径不可读: {path_name} -> {path_info['path']}"
+                )
+                validation_result["valid"] = False
+
+            elif not path_info["writable"]:
+                validation_result["warnings"].append(
+                    f"路径不可写: {path_name} -> {path_info['path']}"
+                )
+
+        return validation_result
+
+    def diagnose_path_config(self) -> str:
+        """诊断路径配置并生成报告
+
+        Returns:
+            路径配置诊断报告字符串
+        """
+        validation = self.validate_path_config()
+
+        report_lines = [
+            "=== PathManager 路径配置诊断报告 ===",
+            f"整体状态: {'✅ 正常' if validation['valid'] else '❌ 异常'}",
+            f"环境信息: Docker={self._in_docker}, Testing={self._is_testing}",
+            "",
+        ]
+
+        # 路径详情
+        report_lines.append("路径详情:")
+        for path_name, path_info in validation["paths_checked"].items():
+            status = "✅" if path_info["exists"] and path_info["is_dir"] else "❌"
+            report_lines.append(f"  {status} {path_name}: {path_info['path']}")
+            if path_info["exists"]:
+                permissions = []
+                if path_info["readable"]:
+                    permissions.append("R")
+                if path_info["writable"]:
+                    permissions.append("W")
+                report_lines.append(f"      权限: {'/'.join(permissions) if permissions else '无'}")
+
+        # 错误信息
+        if validation["errors"]:
+            report_lines.extend(["", "❌ 错误:"])
+            for error in validation["errors"]:
+                report_lines.append(f"  - {error}")
+
+        # 警告信息
+        if validation["warnings"]:
+            report_lines.extend(["", "⚠️ 警告:"])
+            for warning in validation["warnings"]:
+                report_lines.append(f"  - {warning}")
+
+        return "\n".join(report_lines)
+
+    def get_environment_info(self) -> dict[str, any]:
         """获取环境信息"""
         return {
             "project_root": str(self._project_root),

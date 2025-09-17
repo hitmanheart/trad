@@ -1,14 +1,13 @@
-from typing import Any, Dict, Tuple
+from typing import Any
 
-import gym
+import gymnasium as gym
 import numpy as np
 import pandas as pd
-
-from gym import spaces
+from gymnasium import spaces
 from stable_baselines3 import SAC
 from stable_baselines3.common.evaluation import evaluate_policy
 
-from core.utils.logging import get_logger
+from core.logging.log_config import get_logger
 from strategies.ai_traders.ai_base_trader import BaseEnvTrader
 
 logger = get_logger(__name__)
@@ -24,7 +23,9 @@ class ExplorerTradingEnv(gym.Env):
         self.window_size = window_size
 
         # 观察空间: [账户余额, 持有股份, 窗口期内的价格]
-        self.observation_space = spaces.Box(low=0, high=np.inf, shape=(self.window_size + 2,), dtype=np.float32)
+        self.observation_space = spaces.Box(
+            low=0, high=np.inf, shape=(self.window_size + 2,), dtype=np.float32
+        )
         # 动作空间: 0: 持有, 1: 买入, 2: 卖出
         self.action_space = spaces.Discrete(3)
 
@@ -41,11 +42,13 @@ class ExplorerTradingEnv(gym.Env):
         return self._next_observation()
 
     def _next_observation(self) -> np.ndarray:
-        frame = self.data.iloc[self.current_step - self.window_size : self.current_step]["close"].values
+        frame = self.data.iloc[self.current_step - self.window_size : self.current_step][
+            "close"
+        ].values
         obs = np.concatenate(([self.balance, self.shares_held], frame))
         return obs
 
-    def step(self, action: int) -> Tuple[np.ndarray, float, bool, Dict]:
+    def step(self, action: int) -> tuple[np.ndarray, float, bool, dict]:
         current_price = self.data["close"].iloc[self.current_step]
         self._take_action(action, current_price)
         self.current_step += 1
@@ -70,9 +73,46 @@ class ExplorerTradingEnv(gym.Env):
 class ExplorerTrader(BaseEnvTrader):
     """使用SAC算法进行探索性交易的交易员。"""
 
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: dict[str, Any]):
         super().__init__(config)
         self.model = None
+        self.data = None
+
+    def prepare_data(self, start_date: str = None, end_date: str = None, **kwargs) -> pd.DataFrame:
+        """准备训练和回测所需的数据。"""
+        # 这里应该从数据源加载真实数据，暂时使用模拟数据
+        if start_date is None:
+            start_date = self.config.get("data", {}).get("start_date", "2022-01-01")
+        if end_date is None:
+            end_date = self.config.get("data", {}).get("end_date", "2023-12-31")
+
+        # 生成模拟数据（实际应用中应从数据源获取）
+        import numpy as np
+
+        days = (pd.to_datetime(end_date) - pd.to_datetime(start_date)).days
+        dates = pd.date_range(start=start_date, periods=days)
+        price = 100 + np.random.randn(days).cumsum()
+        self.data = pd.DataFrame({"close": price}, index=dates)
+        return self.data
+
+    def create_environment(self, data: pd.DataFrame, **kwargs):
+        """根据准备好的数据创建交易环境。"""
+        return ExplorerTradingEnv(
+            data=data,
+            initial_balance=self.config.get("environment", {}).get("initial_balance", 100000),
+            window_size=self.config.get("environment", {}).get("window_size", 30),
+        )
+
+    def train_model(self, data: pd.DataFrame, **kwargs):
+        """训练交易模型。"""
+        self.env = self.create_environment(data)
+        self.model = SAC("MlpPolicy", self.env, verbose=0)
+        total_timesteps = kwargs.get("total_timesteps", 10000)
+        logger.info(f"开始训练SAC模型，总步数: {total_timesteps}")
+        self.model.learn(total_timesteps=total_timesteps)
+        self.is_trained = True
+        logger.info("SAC模型训练完成。")
+        return self.model
 
     def _create_environment(self) -> ExplorerTradingEnv:
         """创建并返回探索性交易环境。"""
@@ -91,7 +131,7 @@ class ExplorerTrader(BaseEnvTrader):
         self.is_trained = True
         logger.info("模型训练完成。")
 
-    def predict(self, obs: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    def predict(self, obs: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """使用训练好的模型进行预测。"""
         if not self.is_trained or self.model is None:
             raise RuntimeError("模型尚未训练，无法进行预测。")
@@ -114,7 +154,7 @@ class ExplorerTrader(BaseEnvTrader):
 
         return pd.DataFrame(signals)
 
-    def _actions_to_signals(self, action: np.ndarray, step: int) -> Dict:
+    def _actions_to_signals(self, action: np.ndarray, step: int) -> dict:
         """将动作转换为交易信号。"""
         signal = "hold"
         if action == 1:
@@ -131,7 +171,9 @@ class ExplorerTrader(BaseEnvTrader):
         """评估模型在测试环境下的表现。"""
         if not self.model:
             raise RuntimeError("模型未加载或未训练，无法进行评估。")
-        mean_reward, std_reward = evaluate_policy(self.model, test_env, n_eval_episodes=n_eval_episodes)
+        mean_reward, std_reward = evaluate_policy(
+            self.model, test_env, n_eval_episodes=n_eval_episodes
+        )
         logger.info(f"评估结果：平均回报={mean_reward:.2f}, 标准差={std_reward:.2f}")
         return mean_reward, std_reward
 
@@ -147,7 +189,11 @@ if __name__ == "__main__":
     test_config = {
         "trader_id": "explorer_trader_test_001",
         "version": "1.0.0",
-        "data": {"default_stock": "DUMMY_EXPLORER_STOCK", "start_date": "2022-01-01", "end_date": "2023-06-30"},
+        "data": {
+            "default_stock": "DUMMY_EXPLORER_STOCK",
+            "start_date": "2022-01-01",
+            "end_date": "2023-06-30",
+        },
         "environment": {"window_size": 30, "initial_balance": 100000},
         "model_save_dir": "models/test_traders",
     }

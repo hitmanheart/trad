@@ -1,13 +1,11 @@
 import logging
+from typing import Any
 
-from concurrent.futures import ProcessPoolExecutor, as_completed
-from typing import Any, Dict, List, Tuple
-
-from autogen.analysis.evaluator import Evaluator
-from autogen.generation.generator import StrategyGenerator
-from autogen.monitor import EvolutionMonitor
-from autogen.persistence.mongo_adapter import MongoAdapter
+from autogen.evaluator import StrategyEvaluator as Evaluator
+from autogen.generator import StrategyGenerator
+from autogen.persistence.mongo_adapter import MongoPersistenceAdapter as MongoAdapter
 from core.enums import TraderType
+from core.governance.evolution_monitor import EvolutionMonitor
 
 logger = logging.getLogger(__name__)
 
@@ -36,15 +34,15 @@ class AutogenService:
         self.persistence = persistence
         self.monitor = monitor
 
-        self.populations: Dict[TraderType, List[Any]] = {}
-        self.mutation_rates: Dict[TraderType, float] = {}
-        self.best_strategies: Dict[TraderType, List[Any]] = {}
+        self.populations: dict[TraderType, list[Any]] = {}
+        self.mutation_rates: dict[TraderType, float] = {}
+        self.best_strategies: dict[TraderType, list[Any]] = {}
 
     def get_current_mutation_rate(self, trader_type: TraderType) -> float:
         """获取指定部落当前的变异率。"""
         return self.mutation_rates.get(trader_type, 0.1)  # 返回一个默认值以防万一
 
-    def _apply_interventions(self, recommendations: Dict[str, List[Dict[str, Any]]]):
+    def _apply_interventions(self, recommendations: dict[str, list[dict[str, Any]]]):
         """应用监察官推荐的干预措施。"""
         for trader_type_str, interventions in recommendations.items():
             trader_type = TraderType(trader_type_str)
@@ -65,7 +63,9 @@ class AutogenService:
                     survivors = population[:survivor_count]
                     new_individuals_count = len(population) - survivor_count
                     new_individuals = [
-                        self.generator.generate(strategy_id=f"{trader_type.value}_cataclysm_new_{i + 1}")
+                        self.generator.generate(
+                            strategy_id=f"{trader_type.value}_cataclysm_new_{i + 1}"
+                        )
                         for i in range(new_individuals_count)
                     ]
                     self.populations[trader_type] = survivors + new_individuals
@@ -107,7 +107,8 @@ class AutogenService:
                 )
                 all_evaluated_populations[trader_type] = evaluated_population
                 fitnesses = [
-                    eval_result[1]["trader_fitness"][trader_type.value] for eval_result in evaluated_population
+                    eval_result[1]["trader_fitness"][trader_type.value]
+                    for eval_result in evaluated_population
                 ]
                 all_fitnesses_for_monitor[trader_type.value] = fitnesses
 
@@ -123,7 +124,9 @@ class AutogenService:
             for trader_type, evaluated_pop in all_evaluated_populations.items():
                 if not evaluated_pop:
                     continue
-                evaluated_pop.sort(key=lambda x: x[1]["trader_fitness"][trader_type.value], reverse=True)
+                evaluated_pop.sort(
+                    key=lambda x: x[1]["trader_fitness"][trader_type.value], reverse=True
+                )
                 self.best_strategies[trader_type] = evaluated_pop[:top_k]
 
             # Save results of the current generation
@@ -156,7 +159,7 @@ class AutogenService:
         market_env_history: dict,
         crossover_rate: float,
         mutation_rate: float,
-    ) -> List[Tuple[Any, Dict[str, Any]]]:
+    ) -> list[tuple[Any, dict[str, Any]]]:
         """
         为单个部落执行一代进化。
         评估当前种群，然后通过选择、交叉、变异生成下一代种群。
@@ -166,28 +169,31 @@ class AutogenService:
         current_population = self.populations[trader_type]
         population_with_eval = []
 
-        # 使用并行处理来评估整个种群
-        with ProcessPoolExecutor() as executor:
-            futures = {
-                executor.submit(
-                    self.evaluator.evaluate,
+        # 暂时不使用并行处理，直接串行评估以避免序列化问题
+        for strategy_config in current_population:
+            try:
+                evaluation = self.evaluator.evaluate(
                     strategy_config,
                     "2022-01-01",
                     "2022-12-31",
                     {},
                     market_env_history,
-                ): strategy_config
-                for strategy_config in current_population
-            }
+                )
+                # 调试信息：打印evaluation的结构
+                eval_keys = (
+                    list(evaluation.keys()) if isinstance(evaluation, dict) else "Not a dict"
+                )
+                debug_msg = f"DEBUG: evaluation keys: {eval_keys}"
+                print(debug_msg)
+                if isinstance(evaluation, dict) and "trader_fitness" in evaluation:
+                    print(
+                        f"DEBUG: trader_fitness keys: {list(evaluation['trader_fitness'].keys())}"
+                    )
+                population_with_eval.append((strategy_config, evaluation))
+            except Exception as e:
+                logger.error(f"策略评估失败: {getattr(strategy_config, 'id', 'N/A')}, 错误: {e}")
 
-            # 等待评估完成并收集结果
-            for future in as_completed(futures):
-                strategy_config = futures[future]
-                try:
-                    evaluation = future.result()
-                    population_with_eval.append((strategy_config, evaluation))
-                except Exception as e:
-                    logger.error(f"策略评估失败: {getattr(strategy_config, 'id', 'N/A')}, 错误: {e}")
+        # 串行处理已完成，不需要额外的循环
 
         return population_with_eval
 

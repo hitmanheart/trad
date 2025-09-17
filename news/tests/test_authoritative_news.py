@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 权威新闻V2加载器与分析器集成测试
 """
@@ -7,7 +6,6 @@
 import os
 import sys
 import unittest
-
 from datetime import date
 
 import pandas as pd
@@ -57,7 +55,9 @@ class TestAuthoritativeNewsPipeline(unittest.TestCase):
         all_news = cls_news + xinhua_news
 
         for news in all_news:
-            impact = self.analyzer.analyze(news["title"], news.get("content", ""), news["source"], news["date"])
+            impact = self.analyzer.analyze(
+                news["title"], news.get("content", ""), news["source"], news["date"]
+            )
             features.append(
                 {
                     "date": news["date"],
@@ -122,8 +122,18 @@ class TestAuthoritativeNewsPipeline(unittest.TestCase):
         print("\n▶️ 开始执行市场状态影响场景测试...")
 
         scenarios = [
-            {"market_state": "bull", "title": "央行降准释放流动性", "content": "...", "source": "新华社"},
-            {"market_state": "bear", "title": "监管加强金融科技监管", "content": "...", "source": "财联社"},
+            {
+                "market_state": "bull",
+                "title": "央行降准释放流动性",
+                "content": "...",
+                "source": "新华社",
+            },
+            {
+                "market_state": "bear",
+                "title": "监管加强金融科技监管",
+                "content": "...",
+                "source": "财联社",
+            },
         ]
 
         for scenario in scenarios:

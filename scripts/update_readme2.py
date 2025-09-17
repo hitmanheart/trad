@@ -5,7 +5,6 @@
 
 import subprocess
 import sys
-
 from pathlib import Path
 
 # --- 配置 --- #
@@ -53,7 +52,11 @@ def get_directory_structure(root_path: Path, exclude_dirs: set, exclude_files: s
             return
 
         # 过滤掉需要排除的目录和文件
-        items = [item for item in items if item.name not in exclude_dirs and item.name not in exclude_files]
+        items = [
+            item
+            for item in items
+            if item.name not in exclude_dirs and item.name not in exclude_files
+        ]
 
         for i, item in enumerate(items):
             is_last = i == len(items) - 1
@@ -81,7 +84,7 @@ def update_readme_structure(readme_path: Path, structure: str) -> bool:
         如果更新成功，返回True，否则返回False。
     """
     try:
-        with open(readme_path, "r", encoding="utf-8") as f:
+        with open(readme_path, encoding="utf-8") as f:
             content = f.read()
     except FileNotFoundError:
         print(f"错误: 找不到文件 {readme_path}")
@@ -98,7 +101,11 @@ def update_readme_structure(readme_path: Path, structure: str) -> bool:
         return False
 
     new_content = (
-        content[: start_index + len(STRUCTURE_START_MARKER)] + "\n```\n" + structure + "\n```\n" + content[end_index:]
+        content[: start_index + len(STRUCTURE_START_MARKER)]
+        + "\n```\n"
+        + structure
+        + "\n```\n"
+        + content[end_index:]
     )
 
     try:

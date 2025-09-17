@@ -1,4 +1,4 @@
-from typing import Any, Dict, Optional
+from typing import Any
 
 try:
     # 优先使用 Pydantic v1 API，便于兼容与稳定
@@ -22,24 +22,24 @@ class UnifiedSettings(BaseModel):
 
     # 常用一级配置块（保持与现有结构一致）
     log_level: str = Field("INFO", description="日志级别")
-    data_sources: Dict[str, Any] = Field(default_factory=dict, description="数据源配置")
-    mongodb: Dict[str, Any] = Field(default_factory=dict, description="MongoDB 配置")
-    redis: Dict[str, Any] = Field(default_factory=dict, description="Redis 配置")
-    backtest: Dict[str, Any] = Field(default_factory=dict, description="回测配置")
-    training: Dict[str, Any] = Field(default_factory=dict, description="训练配置")
-    risk_management: Dict[str, Any] = Field(default_factory=dict, description="风险管理配置")
-    system: Dict[str, Any] = Field(default_factory=dict, description="系统配置")
-    cache: Dict[str, Any] = Field(default_factory=dict, description="缓存配置")
+    data_sources: dict[str, Any] = Field(default_factory=dict, description="数据源配置")
+    mongodb: dict[str, Any] = Field(default_factory=dict, description="MongoDB 配置")
+    redis: dict[str, Any] = Field(default_factory=dict, description="Redis 配置")
+    backtest: dict[str, Any] = Field(default_factory=dict, description="回测配置")
+    training: dict[str, Any] = Field(default_factory=dict, description="训练配置")
+    risk_management: dict[str, Any] = Field(default_factory=dict, description="风险管理配置")
+    system: dict[str, Any] = Field(default_factory=dict, description="系统配置")
+    cache: dict[str, Any] = Field(default_factory=dict, description="缓存配置")
 
     class Config:
         extra = "allow"
         validate_assignment = True
 
-    def as_dict(self) -> Dict[str, Any]:
+    def as_dict(self) -> dict[str, Any]:
         return self.dict()
 
 
-_settings: Optional[UnifiedSettings] = None
+_settings: UnifiedSettings | None = None
 _logger = get_logger(__name__)
 
 
@@ -51,23 +51,40 @@ def _load_settings() -> UnifiedSettings:
     """
     config_manager = UnifiedConfigManager()
     cfg_dict = config_manager.get_config()
+
+    # 处理cfg_dict为None的情况
+    if cfg_dict is None:
+        _logger.warning("配置加载失败，使用默认配置")
+        cfg_dict = {
+            "log_level": "INFO",
+            "data_sources": {},
+            "mongodb": {},
+            "redis": {},
+            "backtest": {},
+            "training": {},
+            "risk_management": {},
+            "system": {},
+            "cache": {},
+        }
+
     try:
         return UnifiedSettings(**cfg_dict)
-    except ValidationError as e:
+    except (ValidationError, TypeError) as e:
         _logger.warning(f"配置校验失败，将使用回退机制: {e}")
         # 兜底：将关键字段补齐后再尝试一次，最大限度保证运行不中断
         fallback_data = {
-            "log_level": cfg_dict.get("log_level", "INFO"),
-            "data_sources": cfg_dict.get("data_sources", {}),
-            "mongodb": cfg_dict.get("mongodb", {}),
-            "redis": cfg_dict.get("redis", {}),
-            "backtest": cfg_dict.get("backtest", {}),
-            "training": cfg_dict.get("training", {}),
-            "risk_management": cfg_dict.get("risk_management", {}),
-            "system": cfg_dict.get("system", {}),
-            "cache": cfg_dict.get("cache", {}),
-            **cfg_dict,
+            "log_level": cfg_dict.get("log_level", "INFO") if cfg_dict else "INFO",
+            "data_sources": cfg_dict.get("data_sources", {}) if cfg_dict else {},
+            "mongodb": cfg_dict.get("mongodb", {}) if cfg_dict else {},
+            "redis": cfg_dict.get("redis", {}) if cfg_dict else {},
+            "backtest": cfg_dict.get("backtest", {}) if cfg_dict else {},
+            "training": cfg_dict.get("training", {}) if cfg_dict else {},
+            "risk_management": cfg_dict.get("risk_management", {}) if cfg_dict else {},
+            "system": cfg_dict.get("system", {}) if cfg_dict else {},
+            "cache": cfg_dict.get("cache", {}) if cfg_dict else {},
         }
+        if cfg_dict:
+            fallback_data.update(cfg_dict)
         return UnifiedSettings(**fallback_data)
 
 
@@ -98,6 +115,6 @@ settings = get_settings()
 # - 现有代码大量调用 get_config()（来自 config.config_manager），本模块不强行替换；
 # - 新代码可直接使用 `from core.settings import settings` 获取强类型配置；
 # - 若确需字典形式，可使用 `settings.as_dict()`。
-def get_config() -> Dict[str, Any]:
+def get_config() -> dict[str, Any]:
     """获取配置字典的兼容性函数。"""
     return settings.as_dict()

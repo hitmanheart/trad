@@ -1,11 +1,9 @@
 import json
 import os
-
 from datetime import datetime
 
 import numpy as np
 import pandas as pd
-
 from bson.objectid import ObjectId
 from pymongo import MongoClient
 
@@ -50,7 +48,13 @@ class MongoPersistenceAdapter:
         pipeline = [
             {"$match": {"run_id": {"$ne": None}}},
             {"$sort": {"saved_at": 1}},  # 按时间排序，以确定首次运行时间
-            {"$group": {"_id": "$run_id", "start_time": {"$first": "$saved_at"}, "generation_count": {"$sum": 1}}},
+            {
+                "$group": {
+                    "_id": "$run_id",
+                    "start_time": {"$first": "$saved_at"},
+                    "generation_count": {"$sum": 1},
+                }
+            },
             {
                 "$project": {
                     "run_id": "$_id",

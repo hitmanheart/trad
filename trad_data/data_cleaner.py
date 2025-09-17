@@ -1,10 +1,8 @@
 import logging
-
-from typing import Any, Dict, Optional
+from typing import Any
 
 import numpy as np
 import pandas as pd
-
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 try:
@@ -23,13 +21,13 @@ class DataCleaner:
     - 缺失值处理与异常值处理（提供工具方法）
     """
 
-    def __init__(self, config: Optional[Dict[str, Any]] = None):
+    def __init__(self, config: dict[str, Any] | None = None):
         """初始化数据清洗器
         :param config: 配置字典
         """
         self.config = config or {}
         self.scalers = {"standard": StandardScaler(), "minmax": MinMaxScaler()}
-        self.field_definitions: Dict[str, Dict[str, Any]] = (
+        self.field_definitions: dict[str, dict[str, Any]] = (
             StandardFieldsPool.get_all_fields() if StandardFieldsPool else {}
         )
 
@@ -50,7 +48,9 @@ class DataCleaner:
 
         if "trade_date" in df.columns:
             try:
-                df["trade_date"] = pd.to_datetime(df["trade_date"], errors="coerce", format="%Y%m%d")
+                df["trade_date"] = pd.to_datetime(
+                    df["trade_date"], errors="coerce", format="%Y%m%d"
+                )
             except ValueError:
                 df["trade_date"] = pd.to_datetime(df["trade_date"], errors="coerce")
         elif "ann_date" in df.columns:
@@ -127,7 +127,7 @@ class DataCleaner:
 
         return df_typed
 
-    def handle_missing_values(self, df: pd.DataFrame, config: Dict[str, Any]) -> pd.DataFrame:
+    def handle_missing_values(self, df: pd.DataFrame, config: dict[str, Any]) -> pd.DataFrame:
         """
         缺失值处理（支持 mean/median/mode/ffill/bfill/constant/drop）
         config 结构示例：
@@ -154,7 +154,7 @@ class DataCleaner:
 
             if isinstance(strategy_cfg, str):
                 method = strategy_cfg
-                params: Dict[str, Any] = {}
+                params: dict[str, Any] = {}
             elif isinstance(strategy_cfg, dict):
                 method = strategy_cfg.get("method", "mean")
                 params = {k: v for k, v in strategy_cfg.items() if k != "method"}
@@ -185,7 +185,9 @@ class DataCleaner:
 
         return df_clean
 
-    def handle_outliers(self, df: pd.DataFrame, method: str = "clip", threshold: float = 3.0, **kwargs) -> pd.DataFrame:
+    def handle_outliers(
+        self, df: pd.DataFrame, method: str = "clip", threshold: float = 3.0, **kwargs
+    ) -> pd.DataFrame:
         """
         异常值处理：使用 IQR（四分位距）更稳健地裁剪/移除异常值
         Args:

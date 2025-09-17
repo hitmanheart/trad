@@ -1,12 +1,10 @@
 import logging
-
 from unittest.mock import MagicMock, patch
 
 import gymnasium as gym
 import numpy as np
 import pandas as pd
 import pytest
-
 from gymnasium import spaces
 
 # The class we are testing
@@ -31,7 +29,9 @@ class MockTradingEnv(gym.Env):
         # 修正observation_space为1维，与真实TradingEnv保持一致
         # 真实TradingEnv使用21个特征的1维向量
         feature_count = 21  # 与TradingEnv中的feature_names数量保持一致
-        self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(feature_count,), dtype=np.float32)
+        self.observation_space = spaces.Box(
+            low=-np.inf, high=np.inf, shape=(feature_count,), dtype=np.float32
+        )
         self.action_space = spaces.Discrete(3)
         self.df = df
         self.current_step = 0
@@ -92,11 +92,16 @@ def patched_trader():
     dummy_data = generate_dummy_data()
 
     # Use the standardized test environment
-    with create_standard_test_environment(mock_data=dummy_data) as _, patch(  # mocks未使用
-        "strategies.ai_traders.trader_trend.BaseEnvTrader"
-    ), patch("strategies.ai_traders.trader_trend.TradingEnv", MockTradingEnv), patch(
-        "core.persistence.model_persistence_factory.ModelPersistenceFactory.create"
-    ) as mock_factory:
+    with (
+        create_standard_test_environment(mock_data=dummy_data) as _,
+        patch(  # mocks未使用
+            "strategies.ai_traders.trader_trend.BaseEnvTrader"
+        ),
+        patch("strategies.ai_traders.trader_trend.TradingEnv", MockTradingEnv),
+        patch(
+            "core.persistence.model_persistence_factory.ModelPersistenceFactory.create"
+        ) as mock_factory,
+    ):
         # 创建mock持久化对象
         mock_persistence = MagicMock()
         mock_factory.return_value = mock_persistence
@@ -118,7 +123,9 @@ def test_data_preparation(patched_trader):
     """Test the data preparation step."""
     trader, _ = patched_trader
     logger.info("2. Preparing Data...")
-    prepared_data = trader.prepare_data(stock_code="DUMMY", start_date="2022-01-01", end_date="2023-01-01")
+    prepared_data = trader.prepare_data(
+        stock_code="DUMMY", start_date="2022-01-01", end_date="2023-01-01"
+    )
     assert not prepared_data.empty
     assert "ma5" in prepared_data.columns
     assert trader.data is not None

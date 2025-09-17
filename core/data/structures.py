@@ -120,7 +120,7 @@ class Portfolio:
 
     def __init__(
         self,
-        market_data: "MarketData",
+        market_data: MarketData,
         event_queue: queue.Queue,
         initial_capital: float,
         commission: float,

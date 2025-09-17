@@ -1,6 +1,5 @@
 import filecmp
 import shutil
-
 from datetime import datetime
 from pathlib import Path
 
@@ -28,7 +27,9 @@ def create_snapshot():
     snapshot_path = DOCS_DIR / snapshot_filename
 
     # Find the most recent snapshot to compare against
-    existing_snapshots = sorted(DOCS_DIR.glob("README_*.md"), key=lambda p: p.stat().st_mtime, reverse=True)
+    existing_snapshots = sorted(
+        DOCS_DIR.glob("README_*.md"), key=lambda p: p.stat().st_mtime, reverse=True
+    )
 
     if existing_snapshots:
         latest_snapshot = existing_snapshots[0]

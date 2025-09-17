@@ -1,0 +1,156 @@
+{
+  "current_phase": "preparation",
+  "migration_plans": {
+    "catalog_ui_data_service": {
+      "component_name": "catalog_ui_data_service",
+      "component_path": "ui/services/catalog_ui_data_service.py",
+      "priority": 1,
+      "dependencies": [],
+      "estimated_effort": 8,
+      "risk_level": "medium",
+      "migration_strategy": "gradual_rollout",
+      "test_requirements": [
+        "单元测试覆盖率 >= 80%",
+        "集成测试通过",
+        "性能测试无回归",
+        "API接口测试通过",
+        "数据一致性测试通过"
+      ],
+      "rollback_plan": "回滚计划 - catalog_ui_data_service:\n1. 立即切换到旧接口（MigrationStrategy.OLD_ONLY）\n2. 验证功能正常性\n3. 记录回滚原因和问题\n4. 制定问题修复计划\n5. 重新评估迁移时机",
+      "notes": "迁移 catalog_ui_data_service 到统一数据访问接口"
+    },
+    "data_management_page": {
+      "component_name": "data_management_page",
+      "component_path": "ui/pages/data_management_page.py",
+      "priority": 2,
+      "dependencies": [
+        "catalog_ui_data_service"
+      ],
+      "estimated_effort": 16,
+      "risk_level": "high",
+      "migration_strategy": "new_with_fallback",
+      "test_requirements": [
+        "单元测试覆盖率 >= 80%",
+        "集成测试通过",
+        "性能测试无回归",
+        "UI功能测试通过",
+        "用户体验测试通过"
+      ],
+      "rollback_plan": "回滚计划 - data_management_page:\n1. 立即切换到旧接口（MigrationStrategy.OLD_ONLY）\n2. 验证功能正常性\n3. 记录回滚原因和问题\n4. 制定问题修复计划\n5. 重新评估迁移时机",
+      "notes": "迁移 data_management_page 到统一数据访问接口"
+    },
+    "data_adapter": {
+      "component_name": "data_adapter",
+      "component_path": "ui/utils/data_adapter.py",
+      "priority": 3,
+      "dependencies": [],
+      "estimated_effort": 4,
+      "risk_level": "low",
+      "migration_strategy": "new_only",
+      "test_requirements": [
+        "单元测试覆盖率 >= 80%",
+        "集成测试通过",
+        "性能测试无回归"
+      ],
+      "rollback_plan": "回滚计划 - data_adapter:\n1. 立即切换到旧接口（MigrationStrategy.OLD_ONLY）\n2. 验证功能正常性\n3. 记录回滚原因和问题\n4. 制定问题修复计划\n5. 重新评估迁移时机",
+      "notes": "迁移 data_adapter 到统一数据访问接口"
+    },
+    "data_download_adapter": {
+      "component_name": "data_download_adapter",
+      "component_path": "services/data_download_adapter.py",
+      "priority": 3,
+      "dependencies": [],
+      "estimated_effort": 6,
+      "risk_level": "medium",
+      "migration_strategy": "gradual_rollout",
+      "test_requirements": [
+        "单元测试覆盖率 >= 80%",
+        "集成测试通过",
+        "性能测试无回归"
+      ],
+      "rollback_plan": "回滚计划 - data_download_adapter:\n1. 立即切换到旧接口（MigrationStrategy.OLD_ONLY）\n2. 验证功能正常性\n3. 记录回滚原因和问题\n4. 制定问题修复计划\n5. 重新评估迁移时机",
+      "notes": "迁移 data_download_adapter 到统一数据访问接口"
+    },
+    "refactored_data_management_page": {
+      "component_name": "refactored_data_management_page",
+      "component_path": "ui/pages/refactored_data_management_page.py",
+      "priority": 4,
+      "dependencies": [
+        "catalog_ui_data_service",
+        "data_adapter"
+      ],
+      "estimated_effort": 4,
+      "risk_level": "low",
+      "migration_strategy": "new_only",
+      "test_requirements": [
+        "单元测试覆盖率 >= 80%",
+        "集成测试通过",
+        "性能测试无回归",
+        "UI功能测试通过",
+        "用户体验测试通过"
+      ],
+      "rollback_plan": "回滚计划 - refactored_data_management_page:\n1. 立即切换到旧接口（MigrationStrategy.OLD_ONLY）\n2. 验证功能正常性\n3. 记录回滚原因和问题\n4. 制定问题修复计划\n5. 重新评估迁移时机",
+      "notes": "迁移 refactored_data_management_page 到统一数据访问接口"
+    }
+  },
+  "migration_status": {
+    "catalog_ui_data_service": {
+      "component_name": "catalog_ui_data_service",
+      "status": "completed",
+      "progress_percentage": 1.0,
+      "started_at": "2025-09-14T11:24:50.096257",
+      "completed_at": "2025-09-14T11:24:51.104078",
+      "current_strategy": "gradual_rollout",
+      "performance_metrics": {},
+      "issues": [
+        "迁移失败: MigrationConfig.__init__() got an unexpected keyword argument 'component_overrides'"
+      ],
+      "last_updated": "2025-09-14T11:12:53.805816"
+    },
+    "data_management_page": {
+      "component_name": "data_management_page",
+      "status": "completed",
+      "progress_percentage": 1.0,
+      "started_at": "2025-09-14T11:26:39.475987",
+      "completed_at": "2025-09-14T11:26:41.483361",
+      "current_strategy": "new_with_fallback",
+      "performance_metrics": {},
+      "issues": [],
+      "last_updated": "2025-09-14T11:11:35.539953"
+    },
+    "data_adapter": {
+      "component_name": "data_adapter",
+      "status": "completed",
+      "progress_percentage": 1.0,
+      "started_at": "2025-09-14T11:26:49.711563",
+      "completed_at": "2025-09-14T11:26:50.719097",
+      "current_strategy": "new_only",
+      "performance_metrics": {},
+      "issues": [],
+      "last_updated": "2025-09-14T11:11:35.539959"
+    },
+    "data_download_adapter": {
+      "component_name": "data_download_adapter",
+      "status": "completed",
+      "progress_percentage": 1.0,
+      "started_at": "2025-09-14T11:27:13.798538",
+      "completed_at": "2025-09-14T11:27:14.805841",
+      "current_strategy": "gradual_rollout",
+      "performance_metrics": {},
+      "issues": [],
+      "last_updated": "2025-09-14T11:11:35.539961"
+    },
+    "refactored_data_management_page": {
+      "component_name": "refactored_data_management_page",
+      "status": "completed",
+      "progress_percentage": 1.0,
+      "started_at": "2025-09-14T11:26:59.169104",
+      "completed_at": "2025-09-14T11:26:59.679184",
+      "current_strategy": "new_only",
+      "performance_metrics": {},
+      "issues": [],
+      "last_updated": "2025-09-14T11:11:35.539964"
+    }
+  },
+  "last_updated": "2025-09-14T11:27:14.806028"
+}

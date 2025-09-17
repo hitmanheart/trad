@@ -4,7 +4,7 @@
 """
 
 from abc import ABC, abstractmethod
-from typing import Any, Dict, Optional
+from typing import Any
 
 
 class IModelPersistence(ABC):
@@ -15,7 +15,9 @@ class IModelPersistence(ABC):
     """
 
     @abstractmethod
-    def save_model(self, model: Any, model_id: str, metadata: Optional[Dict[str, Any]] = None, **kwargs) -> str:
+    def save_model(
+        self, model: Any, model_id: str, metadata: dict[str, Any] | None = None, **kwargs
+    ) -> str:
         """保存模型
 
         Args:
@@ -33,7 +35,7 @@ class IModelPersistence(ABC):
         pass
 
     @abstractmethod
-    def load_model(self, model_id: str, model_class: Optional[type] = None, **kwargs) -> Any:
+    def load_model(self, model_id: str, model_class: type | None = None, **kwargs) -> Any:
         """加载模型
 
         Args:
@@ -51,7 +53,7 @@ class IModelPersistence(ABC):
         pass
 
     @abstractmethod
-    def get_metadata(self, model_id: str) -> Dict[str, Any]:
+    def get_metadata(self, model_id: str) -> dict[str, Any]:
         """获取模型元数据
 
         Args:
@@ -66,7 +68,7 @@ class IModelPersistence(ABC):
         pass
 
     @abstractmethod
-    def update_metadata(self, model_id: str, metadata: Dict[str, Any]) -> None:
+    def update_metadata(self, model_id: str, metadata: dict[str, Any]) -> None:
         """更新模型元数据
 
         Args:
@@ -107,7 +109,9 @@ class IModelPersistence(ABC):
         pass
 
     @abstractmethod
-    def list_models(self, filter_criteria: Optional[Dict[str, Any]] = None) -> Dict[str, Dict[str, Any]]:
+    def list_models(
+        self, filter_criteria: dict[str, Any] | None = None
+    ) -> dict[str, dict[str, Any]]:
         """列出所有模型
 
         Args:
@@ -119,7 +123,7 @@ class IModelPersistence(ABC):
         pass
 
     @abstractmethod
-    def get_model_versions(self, base_model_id: str) -> Dict[str, Dict[str, Any]]:
+    def get_model_versions(self, base_model_id: str) -> dict[str, dict[str, Any]]:
         """获取模型的所有版本
 
         Args:

@@ -1,6 +1,6 @@
 """统一数据管理器测试
 
-测试EnhancedDataManager和相关适配器的功能。
+测试UnifiedDataManager和相关适配器的功能。
 """
 
 from unittest.mock import patch
@@ -10,11 +10,11 @@ import pandas as pd
 import pytest
 
 from core.technical_indicators import TechnicalIndicators
-from core.unified_data_manager import EnhancedDataManager, get_enhanced_data_manager
+from core.unified_data_manager import UnifiedDataManager, get_unified_data_manager
 
 
-class TestEnhancedDataManager:
-    """EnhancedDataManager测试类"""
+class TestUnifiedDataManager:
+    """UnifiedDataManager测试类"""
 
     @pytest.fixture
     def sample_data(self):
@@ -37,7 +37,7 @@ class TestEnhancedDataManager:
     @pytest.fixture
     def data_manager(self):
         """创建数据管理器实例"""
-        return EnhancedDataManager()
+        return UnifiedDataManager()
 
     def test_initialization(self, data_manager):
         """测试初始化"""
@@ -46,7 +46,7 @@ class TestEnhancedDataManager:
         assert hasattr(data_manager, "indicators")
         assert isinstance(data_manager.indicators, TechnicalIndicators)
 
-    @patch.object(EnhancedDataManager, "load_stock_data")
+    @patch.object(UnifiedDataManager, "load_stock_data")
     def test_get_data_with_cache(self, mock_load_data, data_manager, sample_data):
         """测试带缓存的数据获取"""
         # 模拟数据加载
@@ -66,7 +66,7 @@ class TestEnhancedDataManager:
         # 验证调用了数据加载方法
         assert mock_load_data.call_count >= 1
 
-    @patch.object(EnhancedDataManager, "load_stock_data")
+    @patch.object(UnifiedDataManager, "load_stock_data")
     def test_get_data_with_indicators(self, mock_load_data, data_manager, sample_data):
         """测试带技术指标的数据获取"""
         # 添加技术指标列到测试数据
@@ -78,7 +78,9 @@ class TestEnhancedDataManager:
         mock_load_data.return_value = sample_data_with_indicators
 
         # 获取带指标的数据
-        result = data_manager.get_data("TEST", "2023-01-01", "2023-03-31", indicators=["sma", "macd"])
+        result = data_manager.get_data(
+            "TEST", "2023-01-01", "2023-03-31", indicators=["sma", "macd"]
+        )
 
         # 验证结果包含指标
         assert not result.empty
@@ -87,7 +89,9 @@ class TestEnhancedDataManager:
     def test_get_stock_pool_data(self, data_manager):
         """测试股票池数据获取"""
         with patch.object(data_manager, "get_backtest_data") as mock_get_data:
-            mock_get_data.return_value = pd.DataFrame({"close": [10, 11, 12], "volume": [1000, 1100, 1200]})
+            mock_get_data.return_value = pd.DataFrame(
+                {"close": [10, 11, 12], "volume": [1000, 1100, 1200]}
+            )
 
             symbols = ["TEST1", "TEST2"]
             result = data_manager.get_stock_pool_data(symbols, "2023-01-01", "2023-01-31")
@@ -127,8 +131,8 @@ class TestEnhancedDataManager:
 
     def test_singleton_pattern(self):
         """测试单例模式"""
-        manager1 = get_enhanced_data_manager()
-        manager2 = get_enhanced_data_manager()
+        manager1 = get_unified_data_manager()
+        manager2 = get_unified_data_manager()
 
         assert manager1 is manager2
 
@@ -169,7 +173,9 @@ class TestTechnicalIndicators:
         )
 
         # 直接使用DataFrame计算指标
-        result = indicators.calculate_indicators(sample_data, [{"name": "sma", "params": {"period": 5}}], "TEST")
+        result = indicators.calculate_indicators(
+            sample_data, [{"name": "sma", "params": {"period": 5}}], "TEST"
+        )
 
         assert result is not None
         assert not result.empty
@@ -177,6 +183,11 @@ class TestTechnicalIndicators:
 
 class TestIntegration:
     """集成测试类"""
+
+    @pytest.fixture
+    def data_manager(self):
+        """创建数据管理器实例"""
+        return UnifiedDataManager()
 
     @pytest.fixture
     def mock_data_loader(self):
@@ -195,13 +206,13 @@ class TestIntegration:
             }
         ).set_index("date")
 
-        with patch.object(EnhancedDataManager, "load_stock_data", return_value=test_data) as mock:
+        with patch.object(UnifiedDataManager, "load_stock_data", return_value=test_data) as mock:
             yield mock
 
     def test_end_to_end_workflow(self, mock_data_loader):
         """测试端到端工作流"""
         # 创建管理器
-        manager = get_enhanced_data_manager()
+        manager = get_unified_data_manager()
 
         # 获取数据
         data = manager.get_data("TEST", "2023-01-01", "2023-01-31")
@@ -221,17 +232,261 @@ class TestIntegration:
 
     def test_enhanced_data_manager_methods(self):
         """测试增强数据管理器的方法"""
-        manager = get_enhanced_data_manager()
+        manager = get_unified_data_manager()
 
         # 测试方法存在性
         assert hasattr(manager, "load_stock_data")
         assert hasattr(manager, "get_data")
         assert hasattr(manager, "get_stock_pool_data")
+        assert hasattr(manager, "get_fund_data")
         assert hasattr(manager, "clear_cache")
 
         # 测试单例模式
-        manager2 = get_enhanced_data_manager()
+        manager2 = get_unified_data_manager()
         assert manager is manager2
+
+    def test_get_fund_data_success(self, data_manager):
+        """测试成功获取资金数据"""
+        with patch(
+            "trad_data.sources.tushare.tushare_loader.TushareLoader"
+        ) as mock_tushare_loader_class:
+            # 创建mock实例
+            mock_tushare_loader = mock_tushare_loader_class.return_value
+
+            # 模拟资金数据
+            mock_fund_data = {
+                "margin": pd.DataFrame(
+                    {
+                        "date": ["2023-01-01", "2023-01-02"],
+                        "margin_balance": [1000000, 1100000],
+                        "short_balance": [500000, 550000],
+                    }
+                ),
+                "moneyflow": pd.DataFrame(
+                    {"date": ["2023-01-01", "2023-01-02"], "net_inflow": [2000000, -1500000]}
+                ),
+            }
+
+            # 配置mock
+            mock_tushare_loader.get_fund_data.return_value = mock_fund_data
+
+            # 调用方法
+            result = data_manager.get_fund_data("000001", "2023-01-01", "2023-01-31")
+
+            # 验证结果
+            assert result is not None
+            assert isinstance(result, dict)
+            assert "margin" in result
+            assert "moneyflow" in result
+
+            # 验证调用参数
+            mock_tushare_loader.get_fund_data.assert_called_once_with(
+                start_date="20230101", end_date="20230131"
+            )
+
+    def test_get_fund_data_with_default_dates(self, data_manager):
+        """测试使用默认日期获取资金数据"""
+        with patch(
+            "trad_data.sources.tushare.tushare_loader.TushareLoader"
+        ) as mock_tushare_loader_class:
+            from datetime import datetime
+
+            # 创建mock实例
+            mock_tushare_loader = mock_tushare_loader_class.return_value
+
+            # 模拟资金数据
+            mock_fund_data = {
+                "margin": pd.DataFrame({"date": ["2023-01-01"], "margin_balance": [1000000]})
+            }
+
+            mock_tushare_loader.get_fund_data.return_value = mock_fund_data
+
+            # 调用方法（不指定日期）
+            with patch("datetime.datetime") as mock_datetime:
+                mock_datetime.now.return_value = datetime(2024, 1, 1)
+                mock_datetime.strptime.side_effect = datetime.strptime
+
+                result = data_manager.get_fund_data("000001")
+
+            # 验证结果
+            assert result is not None
+
+            # 验证调用了TushareLoader，且使用了3年前的开始日期
+            call_args = mock_tushare_loader.get_fund_data.call_args
+            assert call_args[1]["end_date"] == "20240101"
+            # 开始日期应该是3年前
+            start_date = call_args[1]["start_date"]
+            assert start_date == "20210101"  # 3年前
+
+    def test_get_fund_data_empty_result(self, data_manager):
+        """测试获取空资金数据"""
+        with patch(
+            "trad_data.sources.tushare.tushare_loader.TushareLoader"
+        ) as mock_tushare_loader_class:
+            # 创建mock实例
+            mock_tushare_loader = mock_tushare_loader_class.return_value
+
+            # 模拟空数据
+            mock_fund_data = {}
+            mock_tushare_loader.get_fund_data.return_value = mock_fund_data
+
+            # 调用方法
+            result = data_manager.get_fund_data("000001", "2023-01-01", "2023-01-31")
+
+            # 验证结果为None（因为数据为空）
+            assert result is None
+
+    def test_get_fund_data_with_cache(self, data_manager):
+        """测试带缓存的资金数据获取"""
+        with patch(
+            "trad_data.sources.tushare.tushare_loader.TushareLoader"
+        ) as mock_tushare_loader_class:
+            # 创建mock实例
+            mock_tushare_loader = mock_tushare_loader_class.return_value
+
+            # 模拟资金数据
+            mock_fund_data = {
+                "margin": pd.DataFrame({"date": ["2023-01-01"], "margin_balance": [1000000]})
+            }
+
+            mock_tushare_loader.get_fund_data.return_value = mock_fund_data
+
+            # 第一次调用
+            result1 = data_manager.get_fund_data(
+                "000001", "2023-01-01", "2023-01-31", use_cache=True
+            )
+
+            # 第二次调用（应该使用缓存）
+            result2 = data_manager.get_fund_data(
+                "000001", "2023-01-01", "2023-01-31", use_cache=True
+            )
+
+            # 验证结果
+            assert result1 is not None
+            assert result2 is not None
+            assert result1 == result2
+
+            # 验证只调用了一次TushareLoader（第二次使用缓存）
+            assert mock_tushare_loader.get_fund_data.call_count == 1
+
+    def test_get_fund_data_batch_success(self, data_manager):
+        """测试批量获取资金数据成功"""
+        with patch.object(data_manager, "get_fund_data") as mock_get_fund_data:
+            # 模拟单个资金数据获取
+            mock_fund_data = {
+                "margin": pd.DataFrame({"date": ["2023-01-01"], "margin_balance": [1000000]})
+            }
+            mock_get_fund_data.return_value = mock_fund_data
+
+            # 调用批量获取方法
+            symbols = ["000001", "000002"]
+            results = data_manager.get_fund_data_batch(
+                symbols=symbols, start_date="2023-01-01", end_date="2023-01-31"
+            )
+
+            # 验证结果
+            assert isinstance(results, dict)
+            assert len(results) == 2
+            assert "000001" in results
+            assert "000002" in results
+            assert results["000001"] == mock_fund_data
+            assert results["000002"] == mock_fund_data
+
+            # 验证调用次数
+            assert mock_get_fund_data.call_count == 2
+
+    def test_save_fund_data_to_files_success(self, data_manager, tmp_path):
+        """测试保存资金数据到文件成功"""
+        # 设置临时数据目录
+        with patch.object(data_manager, "get_config_value") as mock_get_config:
+            mock_get_config.return_value = str(tmp_path)
+
+            # 准备测试数据
+            fund_data = {
+                "margin": pd.DataFrame(
+                    {"date": ["2023-01-01", "2023-01-02"], "margin_balance": [1000000, 1100000]}
+                ),
+                "moneyflow": pd.DataFrame(
+                    {"date": ["2023-01-01", "2023-01-02"], "net_inflow": [2000000, -1500000]}
+                ),
+            }
+
+            # 调用保存方法
+            result = data_manager.save_fund_data_to_files(fund_data=fund_data, symbol="000001")
+
+            # 验证结果
+            assert result is True
+
+            # 验证文件是否创建
+            fund_dir = tmp_path / "trad_data" / "unified" / "raw" / "fund"
+            assert fund_dir.exists()
+
+            margin_file = fund_dir / "000001_margin.csv"
+            moneyflow_file = fund_dir / "000001_moneyflow.csv"
+            assert margin_file.exists()
+            assert moneyflow_file.exists()
+
+            # 验证文件内容
+            saved_margin = pd.read_csv(margin_file)
+            assert len(saved_margin) == 2
+            assert "date" in saved_margin.columns
+            assert "margin_balance" in saved_margin.columns
+
+    def test_save_fund_data_to_files_empty_data(self, data_manager):
+        """测试保存空资金数据"""
+        # 测试空数据
+        result = data_manager.save_fund_data_to_files(fund_data=None, symbol="000001")
+        assert result is False
+
+        # 测试空字典
+        result = data_manager.save_fund_data_to_files(fund_data={}, symbol="000001")
+        assert result is False
+
+    def test_get_fund_data_force_refresh(self, data_manager):
+        """测试强制刷新资金数据"""
+        with patch(
+            "trad_data.sources.tushare.tushare_loader.TushareLoader"
+        ) as mock_tushare_loader_class:
+            # 创建mock实例
+            mock_tushare_loader = mock_tushare_loader_class.return_value
+
+            # 模拟资金数据
+            mock_fund_data = {
+                "margin": pd.DataFrame({"date": ["2023-01-01"], "margin_balance": [1000000]})
+            }
+
+            mock_tushare_loader.get_fund_data.return_value = mock_fund_data
+
+            # 第一次调用
+            result1 = data_manager.get_fund_data(
+                "000001", "2023-01-01", "2023-01-31", use_cache=True
+            )
+
+            # 第二次调用（强制刷新）
+            result2 = data_manager.get_fund_data(
+                "000001", "2023-01-01", "2023-01-31", use_cache=True, force_refresh=True
+            )
+
+            # 验证结果
+            assert result1 is not None
+            assert result2 is not None
+
+            # 验证调用了两次TushareLoader（强制刷新忽略缓存）
+            assert mock_tushare_loader_class.call_count == 2
+
+    def test_get_fund_data_exception_handling(self, data_manager):
+        """测试资金数据获取异常处理"""
+        with patch(
+            "trad_data.sources.tushare.tushare_loader.TushareLoader"
+        ) as mock_tushare_loader_class:
+            # 模拟TushareLoader创建时抛出异常
+            mock_tushare_loader_class.side_effect = Exception("数据源连接失败")
+
+            # 调用方法
+            result = data_manager.get_fund_data("000001", "2023-01-01", "2023-01-31")
+
+            # 验证结果为None
+            assert result is None
 
 
 if __name__ == "__main__":

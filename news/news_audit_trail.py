@@ -6,9 +6,8 @@
 
 import json
 import logging
-
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 # 配置日志
 logging.basicConfig(level=logging.INFO)
@@ -18,7 +17,7 @@ logger = logging.getLogger(__name__)
 class NewsAuditTrail:
     """新闻审计追踪记录器"""
 
-    def __init__(self, trace_id: str, db_connection: Optional[Any] = None):
+    def __init__(self, trace_id: str, db_connection: Any | None = None):
         """
         初始化审计追踪实例。
 
@@ -31,15 +30,15 @@ class NewsAuditTrail:
 
         self.trace_id = trace_id
         self.db_connection = db_connection
-        self.logs: List[Dict[str, Any]] = []
+        self.logs: list[dict[str, Any]] = []
         self.start_time = datetime.now()
 
     def log_event(
         self,
         stage: str,
         status: str,
-        details: Dict[str, Any],
-        event_time: Optional[datetime] = None,
+        details: dict[str, Any],
+        event_time: datetime | None = None,
     ):
         """
         记录一个审计事件。
@@ -68,7 +67,7 @@ class NewsAuditTrail:
         if self.db_connection:
             self._write_to_db(event)
 
-    def _write_to_db(self, event: Dict[str, Any]):
+    def _write_to_db(self, event: dict[str, Any]):
         """
         将事件写入数据库（模拟）。
 
@@ -82,7 +81,7 @@ class NewsAuditTrail:
         except Exception as e:
             logger.error(f"数据库写入失败: {e}", exc_info=True)
 
-    def get_logs(self) -> List[Dict[str, Any]]:
+    def get_logs(self) -> list[dict[str, Any]]:
         """
         获取当前追踪实例的所有日志。
 
@@ -102,7 +101,7 @@ class NewsAuditTrail:
             with open(filepath, "w", encoding="utf-8") as f:
                 json.dump(self.logs, f, ensure_ascii=False, indent=2)
             logger.info(f"审计日志已保存到: {filepath}")
-        except IOError as e:
+        except OSError as e:
             logger.error(f"无法写入审计日志文件 {filepath}: {e}", exc_info=True)
 
     def __str__(self) -> str:
@@ -110,7 +109,7 @@ class NewsAuditTrail:
         返回审计追踪的字符串表示。
         """
         duration = (datetime.now() - self.start_time).total_seconds()
-        return f"NewsAuditTrail(trace_id='{self.trace_id}', " f"log_count={len(self.logs)}, duration={duration:.2f}s)"
+        return f"NewsAuditTrail(trace_id='{self.trace_id}', log_count={len(self.logs)}, duration={duration:.2f}s)"
 
 
 # 示例用法

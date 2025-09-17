@@ -2,9 +2,16 @@ services:
   app:
     build: .
     container_name: trad-app
+    env_file:
+      - .env
     ports:
       - "8501:8501"
       - "8502:8502"
+      - "8503:8503"
+      - "8504:8504"
+      - "8505:8505"
+      - "8506:8506"
+      - "8507:8507"
     volumes:
       - .:/app
       # 使用相对路径或环境变量而不是硬编码的绝对路径
@@ -22,6 +29,8 @@ services:
   api:
     build: .
     container_name: trad-api
+    env_file:
+      - .env
     command: uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
     ports:
       - "8000:8000"

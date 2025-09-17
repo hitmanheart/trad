@@ -3,8 +3,7 @@
 """
 
 import logging
-
-from typing import Any, Dict, List
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -14,16 +13,20 @@ class AlertingManager:
 
     def __init__(self):
         """初始化告警管理器"""
-        self.alerts: Dict[str, Dict[str, Any]] = {}
+        self.alerts: dict[str, dict[str, Any]] = {}
 
     def add_alert(self, symbol: str, alert_type: str, threshold: float, message: str) -> None:
         """添加告警"""
         if symbol not in self.alerts:
             self.alerts[symbol] = {}
 
-        self.alerts[symbol][alert_type] = {"threshold": threshold, "message": message, "triggered": False}
+        self.alerts[symbol][alert_type] = {
+            "threshold": threshold,
+            "message": message,
+            "triggered": False,
+        }
 
-    def check_alerts(self, symbol: str, current_value: float) -> List[str]:
+    def check_alerts(self, symbol: str, current_value: float) -> list[str]:
         """检查告警"""
         triggered = []
 

@@ -5,7 +5,7 @@
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 
 class ResponseAction(Enum):
@@ -16,6 +16,7 @@ class ResponseAction(Enum):
     INCREASE_POSITION = "increase_position"
     TRIGGER_ANALYSIS = "trigger_analysis"
     ALERT_MANUAL_INTERVENTION = "alert_manual_intervention"
+    ADJUST_PORTFOLIO = "adjust_portfolio"
 
 
 @dataclass
@@ -24,7 +25,7 @@ class EventResponseTemplate:
 
     severity: str
     action: ResponseAction
-    parameters: Dict[str, Any] = field(default_factory=dict)
+    parameters: dict[str, Any] = field(default_factory=dict)
     rationale: str = ""
     weight: float = 1.0
 
@@ -37,9 +38,9 @@ class EventResponseManager:
 
     def __init__(self):
         """初始化并加载所有响应模板"""
-        self.templates: Dict[str, EventResponseTemplate] = self._initialize_templates()
+        self.templates: dict[str, EventResponseTemplate] = self._initialize_templates()
 
-    def _initialize_templates(self) -> Dict[str, EventResponseTemplate]:
+    def _initialize_templates(self) -> dict[str, EventResponseTemplate]:
         """
         初始化所有预定义的响应模板
         模板的 key 格式为: f"{event_type}_{severity}"
@@ -87,14 +88,16 @@ class EventResponseManager:
         }
         return templates
 
-    def get_response_template(self, event_type: str, severity: str = "medium") -> Optional[EventResponseTemplate]:
+    def get_response_template(
+        self, event_type: str, severity: str = "medium"
+    ) -> EventResponseTemplate | None:
         """
         根据事件类型和严重性获取响应模板
         """
         template_key = f"{event_type}_{severity}"
         return self.templates.get(template_key)
 
-    def generate_response_plan(self, events: List[Dict]) -> Dict[str, Any]:
+    def generate_response_plan(self, events: list[dict]) -> dict[str, Any]:
         """
         根据一系列事件生成一个综合的、可执行的响应计划
         """
@@ -105,12 +108,20 @@ class EventResponseManager:
                 "rationale": "无事件，保持现有策略。",
             }
 
+    def get_response_plan(self, events: list[dict]) -> dict[str, Any]:
+        """
+        获取响应计划的别名方法，调用generate_response_plan
+        """
+        return self.generate_response_plan(events)
+
         # 按严重程度和事件类型聚合
         high_priority_events = [e for e in events if e.get("severity") == "high"]
         medium_priority_events = [e for e in events if e.get("severity") == "medium"]
 
         # 优先处理高优先级事件
-        primary_event = high_priority_events[0] if high_priority_events else medium_priority_events[0]
+        primary_event = (
+            high_priority_events[0] if high_priority_events else medium_priority_events[0]
+        )
 
         template = self.get_response_template(
             primary_event.get("event_type", ""), primary_event.get("severity", "medium")
@@ -130,14 +141,17 @@ class EventResponseManager:
             "rationale": template.rationale,
             "source_event_type": primary_event.get("event_type"),
             "affected_events": len(events),
-            "severity_distribution": {"high": len(high_priority_events), "medium": len(medium_priority_events)},
+            "severity_distribution": {
+                "high": len(high_priority_events),
+                "medium": len(medium_priority_events),
+            },
         }
 
         return response_plan
 
     def adjust_parameters_by_market_context(
-        self, response_plan: Dict, market_volatility: float, market_trend: str
-    ) -> Dict:
+        self, response_plan: dict, market_volatility: float, market_trend: str
+    ) -> dict:
         """
         根据当前市场环境（如波动性、趋势）动态调整响应计划的参数
         """
@@ -166,7 +180,7 @@ class EventResponseManager:
         event_type: str,
         severity: str,
         action: ResponseAction,
-        parameters: Dict,
+        parameters: dict,
         rationale: str,
         weight: float = 1.0,
     ) -> EventResponseTemplate:
@@ -174,7 +188,11 @@ class EventResponseManager:
         动态创建或更新一个自定义响应模板
         """
         template = EventResponseTemplate(
-            severity=severity, action=action, parameters=parameters, rationale=rationale, weight=weight
+            severity=severity,
+            action=action,
+            parameters=parameters,
+            rationale=rationale,
+            weight=weight,
         )
         self.templates[f"{event_type}_{severity}"] = template
         return template
@@ -197,7 +215,9 @@ if __name__ == "__main__":
     print(f"\n生成的响应计划: {plan}")
 
     # 3. 根据市场环境调整计划
-    adjusted_plan = manager.adjust_parameters_by_market_context(plan, market_volatility=0.35, market_trend="bullish")
+    adjusted_plan = manager.adjust_parameters_by_market_context(
+        plan, market_volatility=0.35, market_trend="bullish"
+    )
     print(f"\n调整后的响应计划: {adjusted_plan}")
 
     # 4. 创建自定义模板

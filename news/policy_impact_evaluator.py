@@ -11,15 +11,12 @@
 """
 
 import json
-
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Dict, List, Set
 
 import jieba
 import numpy as np
-
 from loguru import logger
 
 # 假设 news_audit_trail 在上层目录
@@ -34,7 +31,7 @@ class PolicyKeyword:
     category: str
     sentiment: float
     weight: float
-    related_industries: List[str]
+    related_industries: list[str]
 
 
 @dataclass
@@ -45,8 +42,8 @@ class PolicyEvent:
     title: str
     publish_time: datetime
     source: str
-    keywords: List[PolicyKeyword] = field(default_factory=list)
-    related_industries: Set[str] = field(default_factory=set)
+    keywords: list[PolicyKeyword] = field(default_factory=list)
+    related_industries: set[str] = field(default_factory=set)
     composite_score: float = 0.0
     content: str = ""
 
@@ -98,7 +95,7 @@ class PolicyImpactEvaluator:
         self.policy_keywords = self._load_policy_keywords()
         self.industry_mapping = self._load_industry_mapping()
 
-        self.impact_coefficients: Dict[str, float] = {}
+        self.impact_coefficients: dict[str, float] = {}
         self.load_coefficients()
 
         logger.info("PolicyImpactEvaluator 初始化完成")
@@ -127,7 +124,7 @@ class PolicyImpactEvaluator:
         for word in custom_words:
             jieba.add_word(word)
 
-    def _load_policy_keywords(self) -> List[PolicyKeyword]:
+    def _load_policy_keywords(self) -> list[PolicyKeyword]:
         """加载政策关键词"""
         default_keywords = [
             PolicyKeyword("降息", "monetary", 0.7, 1.3, ["银行", "房地产", "消费"]),
@@ -146,7 +143,7 @@ class PolicyImpactEvaluator:
             logger.warning(f"政策关键词加载失败，使用默认配置: {e}")
             return default_keywords
 
-    def _load_industry_mapping(self) -> Dict[str, List[str]]:
+    def _load_industry_mapping(self) -> dict[str, list[str]]:
         """加载行业映射配置"""
         default_mapping = {
             "房地产": ["降准", "降息", "房地产调控", "货币政策"],
@@ -162,7 +159,9 @@ class PolicyImpactEvaluator:
             logger.warning(f"行业映射加载失败，使用默认配置: {e}")
             return default_mapping
 
-    def parse_policy_content(self, title: str, content: str, publish_time: datetime, source: str) -> PolicyEvent:
+    def parse_policy_content(
+        self, title: str, content: str, publish_time: datetime, source: str
+    ) -> PolicyEvent:
         """解析政策内容，提取关键词和影响信息"""
         event_id = f"{source}_{publish_time.strftime('%Y%m%d%H%M%S')}"
         full_text = title + " " + content
@@ -195,7 +194,9 @@ class PolicyImpactEvaluator:
 
         return event
 
-    def evaluate_impact_on_stock(self, event: PolicyEvent, stock_list: List[Dict[str, str]]) -> List[StockImpact]:
+    def evaluate_impact_on_stock(
+        self, event: PolicyEvent, stock_list: list[dict[str, str]]
+    ) -> list[StockImpact]:
         """评估政策事件对一组股票的影响"""
         impacts = []
         for stock in stock_list:
@@ -243,7 +244,9 @@ class PolicyImpactEvaluator:
         """获取行业影响系数（可从缓存或模型获取）"""
         return self.impact_coefficients.get(industry, 1.0)
 
-    def apply_time_decay(self, impact: float, publish_time: datetime, decay_rate: float = 0.05) -> float:
+    def apply_time_decay(
+        self, impact: float, publish_time: datetime, decay_rate: float = 0.05
+    ) -> float:
         """应用时间衰减效应"""
         days_passed = (datetime.now() - publish_time).days
         decay_factor = np.exp(-decay_rate * days_passed)
@@ -300,7 +303,9 @@ def main():
     source = "新华社"
 
     # 1. 解析政策
-    policy_event = evaluator.parse_policy_content(policy_title, policy_content, publish_time, source)
+    policy_event = evaluator.parse_policy_content(
+        policy_title, policy_content, publish_time, source
+    )
     print(f"解析政策事件: {policy_event.title}")
     print(f"综合评分: {policy_event.composite_score:.2f}")
     print(f"关联行业: {policy_event.related_industries}")

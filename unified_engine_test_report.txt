@@ -1,0 +1,16 @@
+统一训练引擎回测验证报告
+生成时间: 2025-09-07 16:10:07.023652
+
+总测试数: 7
+通过测试: 2
+失败测试: 5
+成功率: 28.6%
+
+详细结果:
+  test_engine_import: 失败
+  test_persistence_manager: 失败
+  test_training_coordinator: 失败
+  test_evaluator: 失败
+  test_backward_compatibility: 失败
+  test_integration_workflow: 通过
+  test_performance_baseline: 通过

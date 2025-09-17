@@ -8,9 +8,8 @@
 from __future__ import annotations
 
 import functools
-import traceback
-
-from typing import Any, Callable, TypeVar, cast
+from collections.abc import Callable
+from typing import Any, TypeVar, cast
 
 from core.audit import audit_logger, generate_trace_id
 
@@ -31,15 +30,12 @@ def error_handler(func: F) -> F:
         try:
             return func(*args, **kwargs)
         except Exception as e:
-            # 记录到审计（使用正确签名：stage, data, trace_id）
-            audit_logger.log(
-                "ui_error",
-                data={
-                    "trace_id": trace_id,
-                    "function": getattr(func, "__name__", str(func)),
-                    "error": str(e),
-                    "stack": traceback.format_exc(),
-                },
+            # 记录到审计（使用统一的异常审计格式）
+            audit_logger.log_exception(
+                stage="ui_error",
+                exception=e,
+                operation=getattr(func, "__name__", str(func)),
+                module="ui",
                 trace_id=trace_id,
             )
 
@@ -50,7 +46,9 @@ def error_handler(func: F) -> F:
                 st.error(f"发生错误：{e} (trace_id: {trace_id})")
             except Exception:
                 # 非Streamlit环境或提示失败，降级到打印
-                print(f"[UI-ERROR] trace_id={trace_id} func={getattr(func, '__name__', str(func))} error={e}")
+                print(
+                    f"[UI-ERROR] trace_id={trace_id} func={getattr(func, '__name__', str(func))} error={e}"
+                )
             return None
 
     return cast(F, wrapper)

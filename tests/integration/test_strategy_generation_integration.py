@@ -1,7 +1,6 @@
 import json
 import os
 import unittest
-
 from datetime import datetime
 from unittest.mock import MagicMock, patch
 
@@ -17,7 +16,9 @@ class MockStrategy(BaseStrategy):
         super().__init__(config)
         self.strategy_id = strategy_id
 
-    def generate_signals(self, timestamp: datetime, market_snapshot: dict, market_data: any) -> dict:
+    def generate_signals(
+        self, timestamp: datetime, market_snapshot: dict, market_data: any
+    ) -> dict:
         return {"AAPL": 0.5}  # 返回一个简单的固定信号
 
 
@@ -25,7 +26,9 @@ class TestStrategyGenerationIntegration(unittest.TestCase):
     def setUp(self):
         """Set up for integration test."""
         self.config_path = os.path.abspath(
-            os.path.join(os.path.dirname(__file__), "..", "..", "config", "integration_test_config.json")
+            os.path.join(
+                os.path.dirname(__file__), "..", "..", "config", "integration_test_config.json"
+            )
         )
         self.registry_path = os.path.abspath(
             os.path.join(os.path.dirname(__file__), "..", "..", "config", "strategy_registry.json")
@@ -48,14 +51,19 @@ class TestStrategyGenerationIntegration(unittest.TestCase):
         self.ai_framework_patch = patch("strategies.AIEvolutionaryFramework")
         self.mock_ai_framework_class = self.ai_framework_patch.start()
         self.mock_ai_framework_instance = MagicMock()
-        self.mock_ai_framework_instance.run_evolutionary_cycle.return_value = self._get_mock_ai_report()
+        self.mock_ai_framework_instance.run_evolutionary_cycle.return_value = (
+            self._get_mock_ai_report()
+        )
         self.mock_ai_framework_class.return_value = self.mock_ai_framework_instance
 
         # Mock HyperparameterOptimizer to avoid dependency on actual config files
         self.hpo_patch = patch("strategies.hyperparameter_optimizer.HyperparameterOptimizer")
         self.mock_hpo_class = self.hpo_patch.start()
         self.mock_hpo_instance = MagicMock()
-        self.mock_hpo_instance.run_optimization.return_value = ({"window": 20, "ma_type": "SMA"}, 1.8)
+        self.mock_hpo_instance.run_optimization.return_value = (
+            {"window": 20, "ma_type": "SMA"},
+            1.8,
+        )
         self.mock_hpo_class.return_value = self.mock_hpo_instance
 
     def tearDown(self):
@@ -109,7 +117,9 @@ class TestStrategyGenerationIntegration(unittest.TestCase):
 
         # We use a real StrategyManager but mock the loading to avoid filesystem dependencies
         # This mock ensures that when a challenger is added, we don't need the actual strategy file
-        mock_strategy = MockStrategy(strategy_id="mock_id", config=config_data["strategies"]["base_strategy"])
+        mock_strategy = MockStrategy(
+            strategy_id="mock_id", config=config_data["strategies"]["base_strategy"]
+        )
 
         # We mock _load_single_strategy which is called by add_challenger
         def mock_load_strategy(strategy_id, config):

@@ -40,7 +40,9 @@ class TestMockDataGenerator:
         end_date = "2023-01-10"
         seed = 123
 
-        data = MockDataGenerator.generate_stock_data(start_date=start_date, end_date=end_date, seed=seed)
+        data = MockDataGenerator.generate_stock_data(
+            start_date=start_date, end_date=end_date, seed=seed
+        )
 
         # 验证日期范围
         expected_days = (pd.Timestamp(end_date) - pd.Timestamp(start_date)).days + 1
@@ -173,7 +175,13 @@ class TestMockPatchManager:
     def test_patch_manager_manual_setup_cleanup(self):
         """测试补丁管理器手动设置和清理"""
         mock_data = pd.DataFrame(
-            {"open": [100, 101], "high": [101, 102], "low": [99, 100], "close": [100.5, 101.5], "volume": [1000, 1100]}
+            {
+                "open": [100, 101],
+                "high": [101, 102],
+                "low": [99, 100],
+                "close": [100.5, 101.5],
+                "volume": [1000, 1100],
+            }
         )
 
         manager = MockPatchManager()
@@ -207,7 +215,13 @@ class TestCreateStandardTestEnvironment:
     def test_create_standard_environment_custom_data(self):
         """测试使用自定义数据创建标准测试环境"""
         custom_data = pd.DataFrame(
-            {"open": [50, 51], "high": [51, 52], "low": [49, 50], "close": [50.5, 51.5], "volume": [2000, 2100]}
+            {
+                "open": [50, 51],
+                "high": [51, 52],
+                "low": [49, 50],
+                "close": [50.5, 51.5],
+                "volume": [2000, 2100],
+            }
         )
 
         with create_standard_test_environment(mock_data=custom_data) as mocks:
@@ -240,7 +254,9 @@ class TestIntegration:
     def test_full_workflow(self):
         """测试完整的模拟工作流程"""
         # 生成模拟数据
-        stock_data = MockDataGenerator.generate_stock_data(start_date="2023-01-01", end_date="2023-01-31", seed=42)
+        stock_data = MockDataGenerator.generate_stock_data(
+            start_date="2023-01-01", end_date="2023-01-31", seed=42
+        )
 
         # 生成技术指标
         indicators_df = MockDataGenerator.generate_technical_indicators(stock_data)

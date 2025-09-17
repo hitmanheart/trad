@@ -1,0 +1,20 @@
+{
+  "report_id": "20250914_112818_24610",
+  "generated_at": "2025-09-14T11:28:18.468164",
+  "current_phase": "preparation",
+  "components_total": 5,
+  "components_completed": 5,
+  "components_in_progress": 0,
+  "components_failed": 0,
+  "overall_progress": 1.0,
+  "estimated_completion": null,
+  "performance_summary": {
+    "message": "无性能数据"
+  },
+  "issues_summary": [
+    "迁移失败: MigrationConfig.__init__() got an unexpected keyword argument 'component_overrides'"
+  ],
+  "recommendations": [
+    "准备进入清理阶段，移除旧代码"
+  ]
+}

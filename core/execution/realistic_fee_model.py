@@ -1,4 +1,4 @@
-from typing import Any, Dict, Optional
+from typing import Any
 
 from .i_fee_model import IFeeModel
 from .i_trade import ITrade
@@ -13,7 +13,7 @@ class RealisticFeeModel(IFeeModel):
     - 过户费：仅沪市股票收取（asset_id 包含 'SH' 或 '.SH'），按成交额*过户费率
     """
 
-    def __init__(self, config: Optional[Dict[str, Any]] = None) -> None:
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
         cfg = config or {}
         # 佣金率，默认万分之三
         self.commission_rate: float = float(cfg.get("commission_rate", 0.0003))
@@ -54,7 +54,7 @@ class RealisticFeeModel(IFeeModel):
         # 返回四舍五入到分更贴近日常结算；测试使用近似比较，2位精度即可
         return round(total_fee, 4)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "model_name": "RealisticFeeModel",
             "commission_rate": self.commission_rate,

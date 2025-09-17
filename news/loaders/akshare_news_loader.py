@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import akshare as ak
 import pandas as pd
@@ -20,8 +20,8 @@ class AkShareNewsLoader(BaseNewsLoader):
         pass
 
     def fetch_latest_news(
-        self, start_date: Optional[str] = None, end_date: Optional[str] = None, **kwargs
-    ) -> List[Dict[str, Any]]:
+        self, start_date: str | None = None, end_date: str | None = None, **kwargs
+    ) -> list[dict[str, Any]]:
         """
         从AkShare获取新闻数据。
         注意：AkShare 的部分新闻接口不支持按日期范围精确查询，
@@ -36,16 +36,24 @@ class AkShareNewsLoader(BaseNewsLoader):
         news_list = []
         try:
             if symbol == "all":
-                # 获取市场级新闻 - 使用新浪财经财经新闻
-                news_df = ak.stock_zh_sina_news(market="全部", symbol="全部")
-                if news_df is None or news_df.empty:
-                    logger.warning("新浪财经新闻为空, 尝试获取个股新闻作为备选")
+                # 获取市场级新闻 - 使用东方财富新闻接口
+                try:
+                    news_df = ak.stock_news_em(symbol="000001")  # 使用平安银行作为代表获取市场新闻
+                    if news_df is None or news_df.empty:
+                        logger.warning("东方财富新闻为空")
+                        return []
+                except Exception as e:
+                    logger.error(f"获取市场新闻失败: {e}")
                     return []
             else:
                 # 获取个股新闻
-                news_df = ak.stock_news_em(stock=symbol)
-                if news_df is None or news_df.empty:
-                    logger.warning(f"股票代码 {symbol} 的东方财富新闻为空")
+                try:
+                    news_df = ak.stock_news_em(symbol=symbol)
+                    if news_df is None or news_df.empty:
+                        logger.warning(f"股票代码 {symbol} 的东方财富新闻为空")
+                        return []
+                except Exception as e:
+                    logger.error(f"获取个股新闻失败: {e}")
                     return []
 
             # 处理数据格式
@@ -78,8 +86,12 @@ class AkShareNewsLoader(BaseNewsLoader):
                 news_item = {
                     "date": date_val,
                     "title": row[title_col] if title_col and pd.notna(row[title_col]) else "无标题",
-                    "content": row[content_col] if content_col and pd.notna(row[content_col]) else "无内容",
-                    "source": row[source_col] if source_col and pd.notna(row[source_col]) else "AkShare",
+                    "content": row[content_col]
+                    if content_col and pd.notna(row[content_col])
+                    else "无内容",
+                    "source": row[source_col]
+                    if source_col and pd.notna(row[source_col])
+                    else "AkShare",
                     "symbol": symbol if symbol != "all" else None,
                 }
                 news_list.append(news_item)
@@ -90,14 +102,14 @@ class AkShareNewsLoader(BaseNewsLoader):
             logger.error(f"从AkShare获取新闻数据时出错: {e}", exc_info=True)
             return []
 
-    def fetch_financial_news(self, symbol: str) -> List[Dict[str, Any]]:
+    def fetch_financial_news(self, symbol: str) -> list[dict[str, Any]]:
         """
         获取指定股票的财经新闻
         :param symbol: 股票代码
         :return: 财经新闻列表
         """
         try:
-            stock_news_df = ak.stock_news_em(stock=symbol)
+            stock_news_df = ak.stock_news_em(symbol=symbol)
             if stock_news_df is None or stock_news_df.empty:
                 logger.warning(f"股票代码 {symbol} 的东方财富新闻为空")
                 return []
@@ -108,8 +120,12 @@ class AkShareNewsLoader(BaseNewsLoader):
                     "date": row["pub_time"]
                     if "pub_time" in row and pd.notna(row["pub_time"])
                     else datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "title": row["title"] if "title" in row and pd.notna(row["title"]) else "无标题",
-                    "content": row["digest"] if "digest" in row and pd.notna(row["digest"]) else "无内容",
+                    "title": row["title"]
+                    if "title" in row and pd.notna(row["title"])
+                    else "无标题",
+                    "content": row["digest"]
+                    if "digest" in row and pd.notna(row["digest"])
+                    else "无内容",
                     "source": "东方财富",
                     "symbol": symbol,
                 }

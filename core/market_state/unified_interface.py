@@ -5,33 +5,35 @@
 
 import hashlib
 import time
-
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any
 
 import pandas as pd
 
+from core.mapping.unified_mapper import UnifiedMapper
 from strategies.market_env_judge import MarketEnvJudge
-
-from .state_mapper import MarketStateMapper
 
 
 class MarketEnvConfig:
     """市场环境配置类"""
 
     @staticmethod
-    def get_default_config() -> Dict[str, Any]:
+    def get_default_config() -> dict[str, Any]:
         """获取默认配置"""
         return {
             "cache_enabled": True,
             "cache_ttl": 300,  # 5分钟
             "async_enabled": False,
             "default_index_symbol": "000001.SH",
-            "market_env_config": {"n_clusters": 5, "window_size": 20, "features": ["close", "vol", "rsi", "macd"]},
+            "market_env_config": {
+                "n_clusters": 5,
+                "window_size": 20,
+                "features": ["close", "vol", "rsi", "macd"],
+            },
         }
 
     @staticmethod
-    def get_production_config() -> Dict[str, Any]:
+    def get_production_config() -> dict[str, Any]:
         """获取生产环境配置"""
         return {
             "cache_enabled": True,
@@ -53,38 +55,44 @@ class UnifiedMarketEnvInterface:
     支持多种返回格式：统一格式、新闻模块格式、原始格式
     """
 
-    def __init__(self, config: Optional[Dict[str, Any]] = None):
+    def __init__(self, config: dict[str, Any] | None = None):
         """初始化统一接口
 
         Args:
             config: 配置字典，如果为None则使用默认配置
         """
-        self.config = config or MarketEnvConfig.get_default_config()
+        # 正确合并配置：先获取默认配置，然后用传入的配置更新
+        default_config = MarketEnvConfig.get_default_config()
+        if config:
+            if not isinstance(config, dict):
+                raise TypeError(f"Config must be a dictionary, got {type(config)}")
+            default_config.update(config)
+        self.config = default_config
         self.cache_enabled = self.config.get("cache_enabled", True)
         self.cache_ttl = self.config.get("cache_ttl", 300)
         self.async_enabled = self.config.get("async_enabled", False)
         self.default_index_symbol = self.config.get("default_index_symbol", "000001.SH")
 
-        # 初始化市场环境官
-        self.market_env_judge = MarketEnvJudge()
+        # 初始化市场环境官 - 使用简化版本，传入None参数
+        self.market_env_judge = MarketEnvJudge(news_loader=None, entity_extractor=None)
 
         # 初始化状态映射器
-        self.market_state_mapper = MarketStateMapper()
+        self.market_state_mapper = UnifiedMapper()
 
         # 缓存存储
-        self._cache: Dict[str, Dict[str, Any]] = {}
+        self._cache: dict[str, dict[str, Any]] = {}
         self._cache_stats = {"hits": 0, "misses": 0, "size": 0}
         print("UnifiedMarketEnvInterface initialized")
 
     def get_market_state(
         self,
-        index_data: Optional[pd.DataFrame] = None,
-        concept_data: Optional[pd.DataFrame] = None,
-        macro_data: Optional[pd.DataFrame] = None,
-        industry_data: Optional[pd.DataFrame] = None,
+        index_data: pd.DataFrame | None = None,
+        concept_data: pd.DataFrame | None = None,
+        macro_data: pd.DataFrame | None = None,
+        industry_data: pd.DataFrame | None = None,
         return_format: str = "unified",
         use_cache: bool = True,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """获取市场环境状态
 
         Args:
@@ -101,7 +109,9 @@ class UnifiedMarketEnvInterface:
         try:
             # 生成缓存键
             cache_key = (
-                self._generate_cache_key(index_data, concept_data, macro_data, industry_data, return_format)
+                self._generate_cache_key(
+                    index_data, concept_data, macro_data, industry_data, return_format
+                )
                 if use_cache
                 else None
             )
@@ -114,11 +124,18 @@ class UnifiedMarketEnvInterface:
                     return cached_item["data"]
 
             # 调用市场环境官
-            market_state_result = self._call_market_env_judge(index_data, concept_data, macro_data, industry_data)
+            market_state_result = self._call_market_env_judge(
+                index_data, concept_data, macro_data, industry_data
+            )
 
             # 格式化结果
             formatted_result = self._format_result(
-                market_state_result, return_format, index_data, concept_data, macro_data, industry_data
+                market_state_result,
+                return_format,
+                index_data,
+                concept_data,
+                macro_data,
+                industry_data,
             )
 
             # 缓存结果
@@ -135,11 +152,11 @@ class UnifiedMarketEnvInterface:
 
     def _call_market_env_judge(
         self,
-        index_data: Optional[pd.DataFrame] = None,
-        concept_data: Optional[pd.DataFrame] = None,
-        macro_data: Optional[pd.DataFrame] = None,
-        industry_data: Optional[pd.DataFrame] = None,
-    ) -> Dict[str, Any]:
+        index_data: pd.DataFrame | None = None,
+        concept_data: pd.DataFrame | None = None,
+        macro_data: pd.DataFrame | None = None,
+        industry_data: pd.DataFrame | None = None,
+    ) -> dict[str, Any]:
         """调用市场环境官获取状态
 
         Args:
@@ -198,13 +215,13 @@ class UnifiedMarketEnvInterface:
 
     def _format_result(
         self,
-        market_state_result: Dict[str, Any],
+        market_state_result: dict[str, Any],
         return_format: str,
-        index_data: Optional[pd.DataFrame] = None,
-        concept_data: Optional[pd.DataFrame] = None,
-        macro_data: Optional[pd.DataFrame] = None,
-        industry_data: Optional[pd.DataFrame] = None,
-    ) -> Dict[str, Any]:
+        index_data: pd.DataFrame | None = None,
+        concept_data: pd.DataFrame | None = None,
+        macro_data: pd.DataFrame | None = None,
+        industry_data: pd.DataFrame | None = None,
+    ) -> dict[str, Any]:
         """格式化结果
 
         Args:
@@ -259,7 +276,9 @@ class UnifiedMarketEnvInterface:
 
         return result
 
-    def _get_default_market_state(self, return_format: str, error_msg: Optional[str] = None) -> Dict[str, Any]:
+    def _get_default_market_state(
+        self, return_format: str, error_msg: str | None = None
+    ) -> dict[str, Any]:
         """获取默认市场环境状态
 
         Args:
@@ -296,7 +315,7 @@ class UnifiedMarketEnvInterface:
 
         return default_state
 
-    def get_market_state_with_context(self, context_data: Dict[str, Any]) -> Dict[str, Any]:
+    def get_market_state_with_context(self, context_data: dict[str, Any]) -> dict[str, Any]:
         """使用上下文数据获取市场环境状态
 
         Args:
@@ -318,7 +337,7 @@ class UnifiedMarketEnvInterface:
         self._cache.clear()
         self._cache_stats["size"] = 0
 
-    def get_cache_stats(self) -> Dict[str, Any]:
+    def get_cache_stats(self) -> dict[str, Any]:
         """获取缓存统计信息
 
         Returns:
@@ -333,10 +352,10 @@ class UnifiedMarketEnvInterface:
 
     def _generate_cache_key(
         self,
-        index_data: Optional[pd.DataFrame] = None,
-        concept_data: Optional[pd.DataFrame] = None,
-        macro_data: Optional[pd.DataFrame] = None,
-        industry_data: Optional[pd.DataFrame] = None,
+        index_data: pd.DataFrame | None = None,
+        concept_data: pd.DataFrame | None = None,
+        macro_data: pd.DataFrame | None = None,
+        industry_data: pd.DataFrame | None = None,
         return_format: str = "unified",
     ) -> str:
         """生成缓存键
@@ -354,15 +373,23 @@ class UnifiedMarketEnvInterface:
         data_parts = [return_format]
         # 创建数据指纹
         if index_data is not None and not index_data.empty:
-            data_parts.append(f"index_{hashlib.sha256(index_data.to_json().encode()).hexdigest()[:8]}")
+            data_parts.append(
+                f"index_{hashlib.sha256(index_data.to_json().encode()).hexdigest()[:8]}"
+            )
 
         if concept_data is not None and not concept_data.empty:
-            data_parts.append(f"concept_{hashlib.sha256(concept_data.to_json().encode()).hexdigest()[:8]}")
+            data_parts.append(
+                f"concept_{hashlib.sha256(concept_data.to_json().encode()).hexdigest()[:8]}"
+            )
 
         if macro_data is not None and not macro_data.empty:
-            data_parts.append(f"macro_{hashlib.sha256(macro_data.to_json().encode()).hexdigest()[:8]}")
+            data_parts.append(
+                f"macro_{hashlib.sha256(macro_data.to_json().encode()).hexdigest()[:8]}"
+            )
 
         if industry_data is not None and not industry_data.empty:
-            data_parts.append(f"industry_{hashlib.sha256(industry_data.to_json().encode()).hexdigest()[:8]}")
+            data_parts.append(
+                f"industry_{hashlib.sha256(industry_data.to_json().encode()).hexdigest()[:8]}"
+            )
 
         return "_".join(data_parts)

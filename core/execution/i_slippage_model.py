@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Any, Dict, Optional
+from typing import Any
 
 from .i_order import IOrder
 
@@ -8,7 +8,7 @@ class ISlippageModel(ABC):
     """滑点模型接口定义"""
 
     @abstractmethod
-    def __init__(self, config: Optional[Dict[str, Any]] = None) -> None:
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
         """
         初始化滑点模型
 
@@ -18,7 +18,7 @@ class ISlippageModel(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def calculate_slippage(self, order: IOrder, market_data: Dict[str, Any]) -> float:
+    def calculate_slippage(self, order: IOrder, market_data: dict[str, Any]) -> float:
         """
         计算滑点
 
@@ -32,7 +32,7 @@ class ISlippageModel(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """
         将模型参数转换为字典
 

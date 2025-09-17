@@ -1,6 +1,5 @@
 import logging
-
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from .data.structures import OrderRequest, OrderSide, Signal
 from .execution.i_portfolio import IPortfolio
@@ -25,10 +24,10 @@ class SignalConverter:
 
     def convert(
         self,
-        signals: List[Signal],
+        signals: list[Signal],
         portfolio: IPortfolio,
-        latest_market_data: Dict[str, Dict[str, Any]],
-    ) -> List[OrderRequest]:
+        latest_market_data: dict[str, dict[str, Any]],
+    ) -> list[OrderRequest]:
         """
         将信号列表转换为订单请求列表。
         Args:
@@ -38,7 +37,7 @@ class SignalConverter:
         Returns:
             List[OrderRequest]: 交易订单请求列表。
         """
-        order_requests: List[OrderRequest] = []
+        order_requests: list[OrderRequest] = []
         decision_value = self._get_decision_value(portfolio, latest_market_data)
 
         def is_sell_signal(signal: Signal) -> bool:
@@ -55,7 +54,9 @@ class SignalConverter:
         sorted_signals = sorted(signals, key=is_sell_signal, reverse=True)
 
         for signal in sorted_signals:
-            order_request = self._create_order_request_for_signal(signal, portfolio, latest_market_data, decision_value)
+            order_request = self._create_order_request_for_signal(
+                signal, portfolio, latest_market_data, decision_value
+            )
             if order_request:
                 latest_price = self._get_latest_price(signal.symbol, latest_market_data)
                 if latest_price and (order_request.quantity * latest_price) >= self.min_trade_value:
@@ -121,7 +122,9 @@ class SignalConverter:
 
         return 0.0
 
-    def _get_decision_value(self, portfolio: Any, latest_market_data: Dict[str, Dict[str, Any]]) -> float:
+    def _get_decision_value(
+        self, portfolio: Any, latest_market_data: dict[str, dict[str, Any]]
+    ) -> float:
         """
         获取用于按权重分配的决策价值：
         - 优先 portfolio.get_decision_value()
@@ -152,9 +155,9 @@ class SignalConverter:
         self,
         signal: Signal,
         portfolio: IPortfolio,
-        latest_market_data: Dict[str, Dict[str, Any]],
+        latest_market_data: dict[str, dict[str, Any]],
         decision_value: float,
-    ) -> Optional[OrderRequest]:
+    ) -> OrderRequest | None:
         """
         为单个信号创建订单请求。
         如果不需要交易，则返回 None。
@@ -196,7 +199,9 @@ class SignalConverter:
         """将数量向下取整到最接近的手数。"""
         return int(quantity // lot_size * lot_size)
 
-    def _get_latest_price(self, symbol: str, latest_market_data: Dict[str, Dict[str, Any]]) -> Optional[float]:
+    def _get_latest_price(
+        self, symbol: str, latest_market_data: dict[str, dict[str, Any]]
+    ) -> float | None:
         """
         从市场数据快照中获取标的最新价格。
         如果配置的价格字段不存在，会尝试使用备用字段。

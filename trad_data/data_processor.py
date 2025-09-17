@@ -60,7 +60,9 @@ class DataProcessor:
             pass
         return {"status": "ok", "detail": "no_validator"}
 
-    def calculate_technical_indicators(self, df: pd.DataFrame, frequency: str = "daily") -> pd.DataFrame:
+    def calculate_technical_indicators(
+        self, df: pd.DataFrame, frequency: str = "daily"
+    ) -> pd.DataFrame:
         """依据 indicator_config 计算技术指标（最小实现）。"""
         if df is None or df.empty:
             return df
@@ -79,7 +81,9 @@ class DataProcessor:
         """占位实现，仅保持契约，不对数据做变更。"""
         return df
 
-    def calculate_15min_env_indicators(self, df: pd.DataFrame, market_index_df: pd.DataFrame) -> pd.DataFrame:
+    def calculate_15min_env_indicators(
+        self, df: pd.DataFrame, market_index_df: pd.DataFrame
+    ) -> pd.DataFrame:
         return self.calculate_minute_env_indicators(df, market_index_df, frequency="15min")
 
     def calculate_financial_ratios(self, df: pd.DataFrame) -> pd.DataFrame:

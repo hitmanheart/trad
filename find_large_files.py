@@ -82,7 +82,9 @@ def is_excluded(file_path, file_name):
     """判断文件是否应该被排除"""
     # 检查文件路径是否包含排除的目录
     for exclude_dir in EXCLUDE_DIRS:
-        if f"{os.sep}{exclude_dir}{os.sep}" in file_path or file_path.endswith(f"{os.sep}{exclude_dir}"):
+        if f"{os.sep}{exclude_dir}{os.sep}" in file_path or file_path.endswith(
+            f"{os.sep}{exclude_dir}"
+        ):
             return True
 
     # 检查文件名是否在排除列表中
@@ -100,7 +102,7 @@ def is_excluded(file_path, file_name):
 def check_file_content(file_path):
     """检查文件内容是否包含需要排除的模式"""
     try:
-        with open(file_path, "r", encoding="utf-8") as f:
+        with open(file_path, encoding="utf-8") as f:
             content = f.read()
             for pattern in EXCLUDE_CONTENT_PATTERNS:
                 if pattern in content:
@@ -127,7 +129,7 @@ def find_large_files(root_dir, min_lines=500):
                 continue
 
             try:
-                with open(file_path, "r", encoding="utf-8") as f:
+                with open(file_path, encoding="utf-8") as f:
                     lines = sum(1 for _ in f)
 
                 if lines > min_lines:
