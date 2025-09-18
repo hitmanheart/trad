@@ -43,23 +43,16 @@ class TestServiceFactory(unittest.TestCase):
         self, mock_get_container, mock_downloader_class
     ):
         """测试使用注入服务创建统一数据下载器"""
-        # 模拟容器和服务
-        mock_container = Mock()
-        mock_catalog_service = Mock()
+        # 模拟下载器实例
         mock_downloader = Mock()
-
-        mock_get_container.return_value = mock_container
-        mock_container.has.return_value = True
-        mock_container.get.return_value = mock_catalog_service
         mock_downloader_class.return_value = mock_downloader
 
         # 调用工厂方法
         result = self.factory.create_unified_data_downloader()
 
         # 验证调用
-        mock_container.has.assert_called_once()
-        mock_container.get.assert_called_once()
-        mock_downloader_class.assert_called_once_with(catalog_service=mock_catalog_service)
+        mock_downloader_class.assert_called_once_with()
+        mock_downloader._initialize.assert_called_once()
         self.assertEqual(result, mock_downloader)
 
     @patch("core.di.service_factory.UnifiedDataDownloader")
@@ -68,21 +61,16 @@ class TestServiceFactory(unittest.TestCase):
         self, mock_get_container, mock_downloader_class
     ):
         """测试不使用注入服务创建统一数据下载器"""
-        # 模拟容器无服务
-        mock_container = Mock()
+        # 模拟下载器实例
         mock_downloader = Mock()
-
-        mock_get_container.return_value = mock_container
-        mock_container.has.return_value = False
         mock_downloader_class.return_value = mock_downloader
 
         # 调用工厂方法
         result = self.factory.create_unified_data_downloader()
 
         # 验证调用
-        mock_container.has.assert_called_once()
-        mock_container.get.assert_not_called()
         mock_downloader_class.assert_called_once_with()
+        mock_downloader._initialize.assert_called_once()
         self.assertEqual(result, mock_downloader)
 
     @patch("core.di.service_factory.GapAnalysisService")
@@ -91,23 +79,16 @@ class TestServiceFactory(unittest.TestCase):
         self, mock_get_container, mock_gap_service_class
     ):
         """测试使用注入服务创建Gap分析服务"""
-        # 模拟容器和服务
-        mock_container = Mock()
-        mock_catalog_service = Mock()
+        # 模拟Gap分析服务实例
         mock_gap_service = Mock()
-
-        mock_get_container.return_value = mock_container
-        mock_container.has.return_value = True
-        mock_container.get.return_value = mock_catalog_service
         mock_gap_service_class.return_value = mock_gap_service
 
         # 调用工厂方法
         result = self.factory.create_gap_analysis_service()
 
         # 验证调用
-        mock_container.has.assert_called_once()
-        mock_container.get.assert_called_once()
-        mock_gap_service_class.assert_called_once_with(catalog_service=mock_catalog_service)
+        mock_gap_service_class.assert_called_once_with()
+        mock_gap_service._initialize.assert_called_once()
         self.assertEqual(result, mock_gap_service)
 
     @patch("core.di.service_factory.GapAnalysisService")
@@ -116,54 +97,41 @@ class TestServiceFactory(unittest.TestCase):
         self, mock_get_container, mock_gap_service_class
     ):
         """测试不使用注入服务创建Gap分析服务"""
-        # 模拟容器无服务
-        mock_container = Mock()
+        # 模拟Gap分析服务实例
         mock_gap_service = Mock()
-
-        mock_get_container.return_value = mock_container
-        mock_container.has.return_value = False
         mock_gap_service_class.return_value = mock_gap_service
 
         # 调用工厂方法
         result = self.factory.create_gap_analysis_service()
 
         # 验证调用
-        mock_container.has.assert_called_once()
-        mock_container.get.assert_not_called()
         mock_gap_service_class.assert_called_once_with()
+        mock_gap_service._initialize.assert_called_once()
         self.assertEqual(result, mock_gap_service)
 
     @patch("core.di.service_factory.get_container")
     def test_get_data_catalog_service_success(self, mock_get_container):
         """测试成功获取数据目录服务"""
-        # 模拟容器和服务
-        mock_container = Mock()
-        mock_catalog_service = Mock()
-
-        mock_get_container.return_value = mock_container
-        mock_container.has.return_value = True
-        mock_container.get.return_value = mock_catalog_service
-
         # 调用工厂方法
         result = self.factory.get_data_catalog_service()
 
-        # 验证结果
-        self.assertEqual(result, mock_catalog_service)
+        # 验证结果 - 应该返回UnifiedCatalogAdapter实例
+        self.assertIsNotNone(result)
+        from core.data.unified_catalog_adapter import UnifiedCatalogAdapter
+
+        self.assertIsInstance(result, UnifiedCatalogAdapter)
 
     @patch("core.di.service_factory.get_container")
     def test_get_data_catalog_service_not_found(self, mock_get_container):
         """测试数据目录服务未找到"""
-        # 模拟容器无服务
-        mock_container = Mock()
-
-        mock_get_container.return_value = mock_container
-        mock_container.has.return_value = False
-
-        # 调用工厂方法
+        # 调用工厂方法 - 现在总是返回UnifiedCatalogAdapter实例
         result = self.factory.get_data_catalog_service()
 
-        # 验证结果
-        self.assertIsNone(result)
+        # 验证结果 - 应该返回UnifiedCatalogAdapter实例
+        self.assertIsNotNone(result)
+        from core.data.unified_catalog_adapter import UnifiedCatalogAdapter
+
+        self.assertIsInstance(result, UnifiedCatalogAdapter)
 
     @patch("core.di.service_factory.UnifiedDataDownloader")
     @patch("core.di.service_factory.get_container")

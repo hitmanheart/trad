@@ -158,7 +158,11 @@ class ServiceContainer:
         Raises:
             ValueError: 当服务未注册时
         """
-        service_name = name or interface.__name__
+        # 处理字符串类型的服务名称
+        if isinstance(interface, str):
+            service_name = name or interface
+        else:
+            service_name = name or interface.__name__
 
         # 优先返回已注册的实例
         if service_name in self._services:
@@ -194,14 +198,18 @@ class ServiceContainer:
         """注册工厂函数
 
         Args:
-            interface: 服务接口类型
+            interface: 服务接口类型或服务名称字符串
             factory: 工厂函数
             name: 服务名称（可选）
 
         Returns:
             容器实例（支持链式调用）
         """
-        service_name = name or interface.__name__
+        # 处理字符串类型的interface
+        if isinstance(interface, str):
+            service_name = name or interface
+        else:
+            service_name = name or interface.__name__
 
         def wrapper():
             try:
@@ -543,21 +551,19 @@ def register_data_catalog_services():
     # 注册数据更新通知器
     container.register_singleton(DataUpdateNotifier, DataUpdateNotifier, "DataUpdateNotifier")
 
-    # 注册统一数据访问服务（不依赖IDataCatalogService）
-    def unified_data_access_factory():
+    # 注册统一数据访问服务（工厂函数避免循环依赖）
+    def create_unified_data_access_service():
         return UnifiedDataAccessService()
 
-    container._factories["UnifiedDataAccessService"] = unified_data_access_factory
+    container.register_factory("UnifiedDataAccessService", create_unified_data_access_service)
 
-    # 注册统一数据目录服务适配器（默认实现）
-    def unified_catalog_adapter_factory():
+    # 注册IDataCatalogService及其别名CatalogService
+    def get_catalog_service():
         unified_service = container.get("UnifiedDataAccessService")
         return create_unified_catalog_adapter(unified_service)
 
-    container._factories["IDataCatalogService"] = unified_catalog_adapter_factory
-
-    # 向后兼容：同时注册为CatalogService别名
-    container._factories["CatalogService"] = unified_catalog_adapter_factory
+    container.register_factory("IDataCatalogService", get_catalog_service)
+    container.register_factory("CatalogService", get_catalog_service)
 
     logging.getLogger(__name__).info("统一数据目录服务注册完成")
 

@@ -49,8 +49,8 @@ omit =
 data_file = .coverage
 
 # 插件
-plugins =
-    coverage_conditional_plugin
+# plugins =
+#     coverage_conditional_plugin
 
 [report]
 # 报告配置

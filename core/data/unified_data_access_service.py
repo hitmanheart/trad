@@ -376,26 +376,12 @@ class UnifiedDataAccessService:
             )
             self.cache_manager = UnifiedCacheManager(default_strategy)
 
-        # 兼容性组件（渐进式迁移）- 支持DI注入
+        # 兼容性组件（渐进式迁移）- 支持DI注入，避免循环依赖
         if catalog_service is not None:
             self.catalog_service = catalog_service
         else:
-            # 尝试从AppConfig获取DI实例，回退到直接实例化
-            try:
-                from core.app_config import get_service
-                app_config = get_service()
-                if app_config and app_config.is_catalog_di_enabled():
-                    self.catalog_service = app_config.get_catalog_service()
-                else:
-                    from core.di.bootstrap import get_initialized_container
-                    from core.interfaces.data_catalog_service import IDataCatalogService
-                    di_container = get_initialized_container()
-                    self.catalog_service = di_container.get(IDataCatalogService)
-            except Exception:
-                from core.di.bootstrap import get_initialized_container
-                from core.interfaces.data_catalog_service import IDataCatalogService
-                di_container = get_initialized_container()
-                self.catalog_service = di_container.get(IDataCatalogService)
+            # 延迟初始化，避免循环依赖
+            self.catalog_service = None
 
         self.meta_manager_factory = MetaManagerFactory()
 
