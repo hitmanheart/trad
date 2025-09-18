@@ -28,6 +28,10 @@ class TestServiceFactory(unittest.TestCase):
         self.factory = ServiceFactory()
         # 清理容器状态
         get_container().clear()
+        # 重新注册必要的服务
+        from core.di.service_container import register_data_catalog_services
+
+        register_data_catalog_services()
 
     def tearDown(self):
         """测试后清理"""

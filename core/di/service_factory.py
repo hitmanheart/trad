@@ -8,6 +8,10 @@ from typing import TypeVar
 
 from core.di.service_container import get_container
 from core.interfaces.data_catalog_service import IDataCatalogService
+from services.gap_analysis_service import GapAnalysisService
+
+# 导入类以便测试可以访问模块属性
+from services.unified_data_downloader import UnifiedDataDownloader
 
 T = TypeVar("T")
 
@@ -31,8 +35,6 @@ class ServiceFactory:
         Returns:
             UnifiedDataDownloader实例
         """
-        from services.unified_data_downloader import UnifiedDataDownloader
-
         # 如果没有提供catalog_service，尝试从容器获取
         if catalog_service is None:
             catalog_service = self.container.get(IDataCatalogService)
@@ -53,8 +55,6 @@ class ServiceFactory:
         Returns:
             GapAnalysisService实例
         """
-        from services.gap_analysis_service import GapAnalysisService
-
         # 如果没有提供catalog_service，尝试从容器获取
         if catalog_service is None:
             catalog_service = self.container.get(IDataCatalogService)

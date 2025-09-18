@@ -540,17 +540,18 @@ def register_data_catalog_services():
 
     container = get_container()
 
-    # 注册统一数据访问服务
-    container.register_singleton(
-        UnifiedDataAccessService, UnifiedDataAccessService, "UnifiedDataAccessService"
-    )
-
     # 注册数据更新通知器
     container.register_singleton(DataUpdateNotifier, DataUpdateNotifier, "DataUpdateNotifier")
 
+    # 注册统一数据访问服务（不依赖IDataCatalogService）
+    def unified_data_access_factory():
+        return UnifiedDataAccessService()
+
+    container._factories["UnifiedDataAccessService"] = unified_data_access_factory
+
     # 注册统一数据目录服务适配器（默认实现）
     def unified_catalog_adapter_factory():
-        unified_service = container.get(UnifiedDataAccessService, "UnifiedDataAccessService")
+        unified_service = container.get("UnifiedDataAccessService")
         return create_unified_catalog_adapter(unified_service)
 
     container._factories["IDataCatalogService"] = unified_catalog_adapter_factory
