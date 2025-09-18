@@ -543,38 +543,62 @@ class RiskManager:
                 return {asset_id: 0.0 for asset_id in target_positions}
 
             # 计算总目标仓位
-            total_target = sum(abs(pos) for pos in target_positions.values())
+            total_target_position = sum(
+                abs(position_size) for position_size in target_positions.values()
+            )
 
             # 如果总目标仓位为0，直接返回
-            if total_target == 0:
+            if total_target_position == 0:
                 return target_positions
 
             # 根据可用现金按比例调整仓位
             adjusted_positions = {}
-            for asset_id, target_pos in target_positions.items():
-                # 计算调整后的仓位
-                adjusted_pos = target_pos * (available_cash / total_target)
-
-                # 应用单个资产的风险限制
-                is_valid, _ = self.validate_position_size(asset_id, abs(adjusted_pos))
-                if not is_valid:
-                    # 如果超出限制，按最大允许仓位调整
-                    max_position_size = self.config.get("max_position_size", 0.2)
-                    if asset_id in self.asset_specific_risk:
-                        max_position_size = self.asset_specific_risk[asset_id].get(
-                            "max_position_size", max_position_size
-                        )
-
-                    # 保持原方向，但限制大小
-                    if adjusted_pos > 0:
-                        adjusted_pos = min(adjusted_pos, max_position_size)
-                    else:
-                        adjusted_pos = max(adjusted_pos, -max_position_size)
-
-                adjusted_positions[asset_id] = adjusted_pos
+            for asset_id, target_position in target_positions.items():
+                adjusted_position = self._calculate_adjusted_position(
+                    asset_id, target_position, available_cash, total_target_position
+                )
+                adjusted_positions[asset_id] = adjusted_position
 
             self.logger.info(f"已根据可用现金 {available_cash} 调整仓位")
             return adjusted_positions
         except Exception as e:
             handle_exception(RiskException(f"调整仓位大小失败: {e!s}", 4015), self.logger)
             return target_positions
+
+    def _calculate_adjusted_position(
+        self,
+        asset_id: str,
+        target_position: float,
+        available_cash: float,
+        total_target_position: float,
+    ) -> float:
+        """
+        计算单个资产的调整后仓位
+        """
+        # 计算按比例调整后的仓位
+        adjusted_position = target_position * (available_cash / total_target_position)
+
+        # 应用风险限制检查
+        is_valid, _ = self.validate_position_size(asset_id, abs(adjusted_position))
+        if not is_valid:
+            # 如果超出限制，按最大允许仓位调整
+            max_position_size = self._get_max_position_size_for_asset(asset_id)
+
+            # 保持原方向，但限制大小
+            if adjusted_position > 0:
+                adjusted_position = min(adjusted_position, max_position_size)
+            else:
+                adjusted_position = max(adjusted_position, -max_position_size)
+
+        return adjusted_position
+
+    def _get_max_position_size_for_asset(self, asset_id: str) -> float:
+        """
+        获取单个资产的最大允许仓位大小
+        """
+        max_position_size = self.config.get("max_position_size", 0.2)
+        if asset_id in self.asset_specific_risk:
+            max_position_size = self.asset_specific_risk[asset_id].get(
+                "max_position_size", max_position_size
+            )
+        return max_position_size
