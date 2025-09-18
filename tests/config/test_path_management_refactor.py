@@ -242,7 +242,7 @@ class TestPathService:
         assert "config" in results
         assert "raw_data" in results
 
-        for key, path in results.items():
+        for _key, path in results.items():
             if path is not None:
                 assert isinstance(path, Path)
 
@@ -311,7 +311,7 @@ class TestPathService:
         assert isinstance(migration_report, dict)
         assert len(migration_report) == 2
 
-        for old_path, report in migration_report.items():
+        for _old_path, report in migration_report.items():
             assert "new_alias" in report
             assert "status" in report
 

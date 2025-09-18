@@ -334,19 +334,33 @@ class MockApiServer:
         endpoint = self.endpoints.get(key)
 
         if not endpoint:
-            return HttpResponse(
+            response = HttpResponse(
                 status_code=HttpStatus.NOT_FOUND.value,
                 json_data={"error": "Endpoint not found"},
                 elapsed_time=time.time() - start_time,
             )
+            # 更新指标 - 404也算请求
+            self.metrics.total_requests += 1
+            self.metrics.failed_requests += 1
+            response_time = response.elapsed_time
+            self.metrics.min_response_time = min(self.metrics.min_response_time, response_time)
+            self.metrics.max_response_time = max(self.metrics.max_response_time, response_time)
+            return response
 
         # 认证检查
         if endpoint.auth_required and not self.authenticate_request(request):
-            return HttpResponse(
+            response = HttpResponse(
                 status_code=HttpStatus.UNAUTHORIZED.value,
                 json_data={"error": "Authentication required"},
                 elapsed_time=time.time() - start_time,
             )
+            # 更新指标 - 401也算请求
+            self.metrics.total_requests += 1
+            self.metrics.failed_requests += 1
+            response_time = response.elapsed_time
+            self.metrics.min_response_time = min(self.metrics.min_response_time, response_time)
+            self.metrics.max_response_time = max(self.metrics.max_response_time, response_time)
+            return response
 
         # 执行中间件
         for middleware in self.middleware_stack:
@@ -692,6 +706,15 @@ class TestApiNetworkBasic:
         )
 
         server.start()
+
+        # 在每个测试前重置状态
+        def reset_server_state():
+            server.metrics = NetworkMetrics()
+            server.request_log = []
+
+        # 重置状态
+        reset_server_state()
+
         yield server
         server.stop()
 
@@ -777,7 +800,8 @@ class TestApiNetworkBasic:
         print("  - 404 handling: ✓")
         print(f"  - Request log: {len(api_server.request_log)} entries")
         print(
-            f"  - Success rate: {api_server.metrics.successful_requests}/{api_server.metrics.total_requests}"
+            f"  - Success rate: "
+            f"{api_server.metrics.successful_requests}/{api_server.metrics.total_requests}"
         )
 
 
@@ -1041,7 +1065,8 @@ class TestApiNetworkIntegration:
         print(f"  - Servers used: {len(server_counts)}")
         print(f"  - Request distribution: {server_counts}")
         print(
-            f"  - Load balancer metrics: {load_balancer.metrics.total_requests} total, {load_balancer.metrics.successful_requests} successful"
+            f"  - Load balancer metrics: {load_balancer.metrics.total_requests} total, "
+            f"{load_balancer.metrics.successful_requests} successful"
         )
 
     def test_load_balancer_sticky_sessions(self, load_balancer):
@@ -1060,9 +1085,9 @@ class TestApiNetworkIntegration:
             servers_used.add(server_id)
 
         # 粘性会话应该确保所有请求都路由到同一个服务器
-        assert len(servers_used) == 1, (
-            f"Sticky sessions failed: used {len(servers_used)} servers instead of 1"
-        )
+        assert (
+            len(servers_used) == 1
+        ), f"Sticky sessions failed: used {len(servers_used)} servers instead of 1"
 
         # 验证会话存储
         assert session_id in load_balancer.session_store
@@ -1108,9 +1133,9 @@ class TestApiNetworkIntegration:
 
             if response.status_code == HttpStatus.OK.value:
                 server_used = response.json_data["server"]
-                assert server_used in healthy_servers, (
-                    f"Request routed to unhealthy server: {server_used}"
-                )
+                assert (
+                    server_used in healthy_servers
+                ), f"Request routed to unhealthy server: {server_used}"
                 print(f"  - Request correctly routed to healthy server: {server_used}")
             else:
                 print("  - No healthy servers available for routing")
@@ -1214,7 +1239,8 @@ class TestApiNetworkIntegration:
         print(f"  - Average response time: {avg_response_time:.3f}s")
         print(f"  - Throughput: {throughput:.1f} requests/second")
         print(
-            f"  - Server metrics: {api_server.metrics.total_requests} total, {api_server.metrics.successful_requests} successful"
+            f"  - Server metrics: {api_server.metrics.total_requests} total, "
+            f"{api_server.metrics.successful_requests} successful"
         )
 
         # 验证线程安全性

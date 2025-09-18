@@ -254,7 +254,8 @@ class BacktestTrainingControlCenter:
         print("|--------|----------|----------|")
         for task_id, task_info in sorted_tasks:
             print(
-                f"| {task_id} | {task_info['update_time']} | {task_info['details'].get('report_dir', 'N/A')} |"
+                f"| {task_id} | {task_info['update_time']} | "
+                f"{task_info['details'].get('report_dir', 'N/A')} |"
             )
 
         task_id_to_view = input("\n输入任务ID查看详细结果 (或按Enter跳过): ")

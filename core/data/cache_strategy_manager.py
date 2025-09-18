@@ -501,7 +501,7 @@ class CacheStrategyManager:
                 ttl_seconds=300,  # 5分钟
                 level=CacheLevel.HYBRID,
                 priority=CachePriority.HIGH,
-                max_size=1000,
+                max_size=500,  # 从1000优化到500
                 tags=["data", "status"],
                 description="数据状态信息缓存",
             ),
@@ -511,7 +511,7 @@ class CacheStrategyManager:
                 ttl_seconds=120,  # 2分钟
                 level=CacheLevel.MEMORY_ONLY,
                 priority=CachePriority.HIGH,
-                max_size=500,
+                max_size=300,  # 从500优化到300
                 tags=["task", "status"],
                 description="任务状态缓存",
             ),
@@ -521,7 +521,7 @@ class CacheStrategyManager:
                 ttl_seconds=60,  # 1分钟
                 level=CacheLevel.MEMORY_ONLY,
                 priority=CachePriority.CRITICAL,
-                max_size=200,
+                max_size=100,  # 从200优化到100
                 tags=["download", "progress"],
                 description="下载进度缓存",
             ),
@@ -539,7 +539,7 @@ class CacheStrategyManager:
             # 元数据缓存
             "metadata": CacheStrategy(
                 name="metadata",
-                ttl_seconds=86400,  # 24小时
+                ttl_seconds=3600,  # 1小时（从24小时优化）
                 level=CacheLevel.HYBRID,
                 priority=CachePriority.MEDIUM,
                 max_size=50,
@@ -598,7 +598,17 @@ class CacheStrategyManager:
                 try:
                     # 处理字符串到枚举的转换
                     level_value = strategy_data["level"]
-                    priority_str = strategy_data["priority"].upper()
+                    priority_value = strategy_data["priority"]
+
+                    # 安全处理priority值的类型转换
+                    if isinstance(priority_value, str):
+                        priority_str = priority_value.upper()
+                    elif isinstance(priority_value, int):
+                        # 如果是整数，转换为对应的枚举名称
+                        priority_mapping = {1: "LOW", 2: "MEDIUM", 3: "HIGH", 4: "CRITICAL"}
+                        priority_str = priority_mapping.get(priority_value, "MEDIUM")
+                    else:
+                        priority_str = str(priority_value).upper()
 
                     strategy = CacheStrategy(
                         name=name,
@@ -947,6 +957,36 @@ class CacheStrategyManager:
                     validation_results["invalid"].append(f"{name}: {str(e)}")
 
         return validation_results
+
+    def clear_all(self) -> int:
+        """清理所有缓存实例的数据
+
+        Returns:
+            清理的缓存实例数量
+        """
+        cleared_count = 0
+
+        with self._lock:
+            for strategy_name, cache_instance in self._cache_instances.items():
+                try:
+                    cache_instance.clear()
+                    cleared_count += 1
+                    self.logger.debug(f"清理缓存实例: {strategy_name}")
+                except Exception as e:
+                    self.logger.error(f"清理缓存实例失败 {strategy_name}: {e}")
+
+            # 重置所有指标
+            for metrics in self._metrics.values():
+                metrics.hits = 0
+                metrics.misses = 0
+                metrics.evictions = 0
+                metrics.memory_usage = 0
+                metrics.disk_usage = 0
+
+        if cleared_count > 0:
+            self.logger.info(f"清理了 {cleared_count} 个缓存实例")
+
+        return cleared_count
 
 
 # 全局缓存策略管理器实例

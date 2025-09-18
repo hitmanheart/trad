@@ -17,7 +17,6 @@ try:
         DataTypeCompatibilityManager,
         compatible_data_access,
         get_compatibility_manager,
-        set_migration_mode,
         validate_data_type_usage,
     )
     from core.monitoring.migration_monitor import (

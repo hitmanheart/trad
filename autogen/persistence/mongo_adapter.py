@@ -97,11 +97,11 @@ class MongoPersistenceAdapter:
         elif hasattr(data, "to_dict"):
             # 如果对象有 to_dict 方法，使用它
             return self._prepare_for_mongo(data.to_dict())
-        elif isinstance(data, (np.integer, np.floating, np.bool_)):
+        elif isinstance(data, np.integer | np.floating | np.bool_):
             return data.item()
-        elif isinstance(data, (np.ndarray, pd.Series)):
+        elif isinstance(data, np.ndarray | pd.Series):
             return data.tolist()
-        elif isinstance(data, (datetime, ObjectId)):
+        elif isinstance(data, datetime | ObjectId):
             return data
         else:
             # 对于其他无法处理的类型，转换为字符串

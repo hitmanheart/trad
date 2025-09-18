@@ -310,7 +310,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         # 基本验证：检查参数类型和值
         try:
             for key, value in params.items():
-                if isinstance(value, (int, float)) and value <= 0:
+                if isinstance(value, int | float) and value <= 0:
                     # 大多数技术指标参数应该是正数
                     if key in ["period", "window", "span", "length"]:
                         return False

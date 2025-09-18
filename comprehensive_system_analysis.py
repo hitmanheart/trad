@@ -22,7 +22,6 @@ from typing import Any
 sys.path.append("/app")
 
 from config.path_manager import get_path_manager
-from core.data.catalog_service import CatalogService
 from core.logging.log_config import get_logger
 from services.data_baseline_service import get_data_baseline_service
 from services.gap_analysis_service import GapAnalysisService
@@ -32,6 +31,22 @@ from trad_data.metadata.manager_factory import MetaManagerFactory
 
 class SystemAnalyzer:
     """系统综合分析器"""
+
+    def _get_catalog_service_with_di(self):
+        """通过DI获取CatalogService实例，回退到直接实例化"""
+        try:
+            from core.app_config import get_service
+
+            app_config = get_service()
+            if app_config and app_config.is_catalog_di_enabled():
+                return app_config.get_catalog_service()
+        except Exception:
+            pass
+        from core.di.bootstrap import get_initialized_container
+        from core.interfaces.data_catalog_service import IDataCatalogService
+
+        di_container = get_initialized_container()
+        return di_container.get(IDataCatalogService)
 
     def __init__(self):
         self.logger = get_logger(__name__)
@@ -47,7 +62,7 @@ class SystemAnalyzer:
         try:
             self.gap_service = GapAnalysisService()
             self.baseline_service = get_data_baseline_service()
-            self.catalog_service = CatalogService()
+            self.catalog_service = self._get_catalog_service_with_di()
             self.meta_factory = MetaManagerFactory()
             self.path_manager = get_path_manager()
         except Exception as e:

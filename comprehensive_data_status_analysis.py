@@ -14,8 +14,6 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any
 
-from core.data.catalog_service import CatalogService
-
 # 导入核心服务
 from services.data_baseline_service import get_data_baseline_service
 from services.gap_analysis_service import GapAnalysisService
@@ -32,10 +30,26 @@ logger = logging.getLogger(__name__)
 class ComprehensiveDataStatusAnalyzer:
     """综合数据状态分析器"""
 
+    def _get_catalog_service_with_di(self):
+        """通过DI获取CatalogService实例，回退到直接实例化"""
+        try:
+            from core.app_config import get_service
+
+            app_config = get_service()
+            if app_config and app_config.is_catalog_di_enabled():
+                return app_config.get_catalog_service()
+        except Exception:
+            pass
+        from core.di.bootstrap import get_initialized_container
+        from core.interfaces.data_catalog_service import IDataCatalogService
+
+        di_container = get_initialized_container()
+        return di_container.get(IDataCatalogService)
+
     def __init__(self):
         self.baseline_service = get_data_baseline_service()
         self.gap_service = GapAnalysisService()
-        self.catalog_service = CatalogService()
+        self.catalog_service = self._get_catalog_service_with_di()
         self.download_service = UnifiedDataDownloadService()
 
     def analyze_full_scope_definition(self) -> dict[str, Any]:
@@ -148,7 +162,10 @@ class ComprehensiveDataStatusAnalyzer:
                             type_files += file_count
                             type_records += record_count
 
-                            data_info = f"{symbol} {data_type}数据: 文件数={file_count}, 记录数={record_count}"
+                            data_info = (
+                                f"{symbol} {data_type}数据: "
+                                f"文件数={file_count}, 记录数={record_count}"
+                            )
                             logger.info(data_info)
                     except Exception as e:
                         logger.warning(f"获取 {symbol} {data_type} 覆盖信息失败: {e}")
@@ -215,9 +232,12 @@ class ComprehensiveDataStatusAnalyzer:
                     else [],  # 前5个缺口
                 }
 
-                total_symbols = getattr(gap_result, 'total_symbols', 0)
-                gate_decision = getattr(gap_result, 'gate_decision', 'unknown')
-                gap_analysis = f"{data_type.value} 缺口分析: 总标的={total_symbols}, 缺口数={gap_count}, Gate决策={gate_decision}"
+                total_symbols = getattr(gap_result, "total_symbols", 0)
+                gate_decision = getattr(gap_result, "gate_decision", "unknown")
+                gap_analysis = (
+                    f"{data_type.value} 缺口分析: 总标的={total_symbols}, "
+                    f"缺口数={gap_count}, Gate决策={gate_decision}"
+                )
                 logger.info(gap_analysis)
 
             # 汇总统计
@@ -413,7 +433,8 @@ class ComprehensiveDataStatusAnalyzer:
                 total_expected = q1["summary"].get("total_expected_records", 0)
                 max_stocks = q1["summary"].get("max_stock_count", 0)
                 report["key_findings"].append(
-                    f"✅ 全量口径定义成功，预期总记录数: {total_expected:,}，最大股票数: {max_stocks}"
+                    f"✅ 全量口径定义成功，预期总记录数: {total_expected:,}，"
+                    f"最大股票数: {max_stocks}"
                 )
             else:
                 report["key_findings"].append("❌ 全量口径定义存在问题")
@@ -510,7 +531,8 @@ async def main():
 
         for data_type, analysis in q3.get("gap_analysis", {}).items():
             print(
-                f"   - {data_type}: 缺口={analysis['gap_count']}, Gate决策={analysis.get('gate_decision', 'unknown')}"
+                f"   - {data_type}: 缺口={analysis['gap_count']}, "
+                f"Gate决策={analysis.get('gate_decision', 'unknown')}"
             )
 
     # 问题4: UI功能测试

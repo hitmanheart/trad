@@ -380,7 +380,7 @@ class MockMessageBroker:
             del self.queues[queue_name]
 
             # 从主题映射中移除
-            for topic, queue_names in self.topics.items():
+            for _topic, queue_names in self.topics.items():
                 if queue_name in queue_names:
                     queue_names.remove(queue_name)
 
@@ -764,7 +764,7 @@ class TestMessageQueueAsyncBasic:
         message_queue.publish(message)
 
         # 模拟处理失败多次
-        for attempt in range(3):  # 超过最大重试次数
+        for _attempt in range(3):  # 超过最大重试次数
             consumed_message = message_queue.consume("consumer-1")
             assert consumed_message is not None
 
@@ -852,7 +852,7 @@ class TestMessageQueueAsyncBasic:
         assert len(stats["queue_statistics"]) == 3
 
         # 验证每个队列的统计信息
-        for queue_name, queue_stats in stats["queue_statistics"].items():
+        for _queue_name, queue_stats in stats["queue_statistics"].items():
             assert "size" in queue_stats
             assert "processing" in queue_stats
             assert "statistics" in queue_stats

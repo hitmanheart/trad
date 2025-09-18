@@ -12,6 +12,7 @@ from typing import Any
 
 from core.data.data_validation_framework import DataValidationFramework, ValidationLevel
 from services.gap_analysis_service import GapAnalysisService
+from services.unified_data_download_service import DataCoverageStatus
 from services.unified_data_downloader import UnifiedDataDownloader
 from trad_data.data_type_definitions import DataType as GapDataType
 
@@ -62,7 +63,8 @@ class FundDataHandler:
             fund_types = kwargs.get("fund_types", list(self.fund_data_types.keys()))
 
             self.logger.info(
-                f"开始下载资金数据: {len(symbols)} 只股票, {len(fund_types)} 种类型, {start_date} 到 {end_date}"
+                f"开始下载资金数据: {len(symbols)} 只股票, {len(fund_types)} 种类型, "
+                f"{start_date} 到 {end_date}"
             )
 
             # 使用现有的UnifiedDataDownloader
@@ -279,6 +281,55 @@ class FundDataHandler:
                 for symbol in symbols
             }
 
+    def get_supported_fund_types(self) -> dict[str, str]:
+        """获取支持的资金数据类型
+
+        Returns:
+            Dict[str, str]: 资金数据类型映射
+        """
+        return self.fund_data_types.copy()
+
+    def get_data_coverage_status(
+        self, symbols: list[str], start_date: datetime, end_date: datetime, **kwargs
+    ) -> DataCoverageStatus:
+        """获取资金数据覆盖状态（标准化返回）"""
+
+        fund_type = kwargs.get("fund_type", "moneyflow")
+        existing_status = self.get_coverage_status(symbols, start_date, end_date, fund_type)
+
+        total_symbols = len(symbols)
+        covered_symbols = sum(1 for s in existing_status if existing_status[s]["has_data"])
+        coverage_percentage = (covered_symbols / total_symbols * 100) if total_symbols > 0 else 0.0
+        gaps = []  # 聚合gaps
+        for s in existing_status:
+            gaps.extend(
+                [
+                    (
+                        datetime.strptime(g["start"], "%Y-%m-%d"),
+                        datetime.strptime(g["end"], "%Y-%m-%d"),
+                    )
+                    for g in existing_status[s].get("gaps", [])
+                ]
+            )
+
+        status = (
+            "complete"
+            if coverage_percentage == 100
+            else "partial"
+            if coverage_percentage > 0
+            else "missing"
+        )
+        last_updated = datetime.now()
+
+        return DataCoverageStatus(
+            coverage_percentage=coverage_percentage,
+            gaps=gaps,
+            status=status,
+            total_symbols=total_symbols,
+            covered_symbols=covered_symbols,
+            last_updated=last_updated,
+        )
+
     def get_data_summary(self) -> dict[str, Any]:
         """获取资金数据概要信息
 
@@ -315,7 +366,7 @@ class FundDataHandler:
             all_symbols = set()
             total_size = 0
 
-            for fund_type, type_name in self.fund_data_types.items():
+            for fund_type, _type_name in self.fund_data_types.items():
                 type_dir = self.fund_data_dir / fund_type
                 if type_dir.exists():
                     csv_files = list(type_dir.glob("*.csv"))
@@ -389,11 +440,3 @@ class FundDataHandler:
                 "status": "error",
                 "error": str(e),
             }
-
-    def get_supported_fund_types(self) -> dict[str, str]:
-        """获取支持的资金数据类型
-
-        Returns:
-            Dict[str, str]: 资金数据类型映射
-        """
-        return self.fund_data_types.copy()

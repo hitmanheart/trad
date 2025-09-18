@@ -64,9 +64,9 @@ class Container(IDependencyContainer):
         if isinstance(interface, str):
             base_key = interface
         else:
-            # 处理UnionType等没有__name__属性的类型
+            # 简化键生成逻辑，优先使用__name__属性
             if hasattr(interface, "__name__"):
-                base_key = f"{interface.__module__}.{interface.__name__}"
+                base_key = interface.__name__
             else:
                 base_key = str(interface)
         return f"{base_key}#{name}" if name else base_key
@@ -146,12 +146,12 @@ class Container(IDependencyContainer):
                         break
                 frame = frame.f_back
 
-                # 如果还没找到，尝试在所有已加载的模块中查找
-                if resolved_interface == actual_interface:
-                    for _, module_obj in sys.modules.items():
-                        if module_obj and hasattr(module_obj, actual_interface):
-                            resolved_interface = getattr(module_obj, actual_interface)
-                            break
+            # 如果还没找到，尝试在所有已加载的模块中查找
+            if resolved_interface == actual_interface:
+                for _, module_obj in sys.modules.items():
+                    if module_obj and hasattr(module_obj, actual_interface):
+                        resolved_interface = getattr(module_obj, actual_interface)
+                        break
 
         key = self._get_key(resolved_interface, name)
 

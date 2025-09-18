@@ -7,8 +7,6 @@ import logging
 import time
 from unittest.mock import Mock, patch
 
-logger = logging.getLogger(__name__)
-
 from core.services.background_service_manager import (
     BackgroundServiceManager,
     RestartPolicy,
@@ -17,6 +15,8 @@ from core.services.background_service_manager import (
     ServiceType,
     get_service_manager,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class TestBackgroundServiceManager:

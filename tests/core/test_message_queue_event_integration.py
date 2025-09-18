@@ -505,7 +505,7 @@ class MockEventBus:
         """取消订阅"""
         with self._lock:
             # 从主题订阅中查找
-            for topic, subscriptions in self.subscribers.items():
+            for _topic, subscriptions in self.subscribers.items():
                 for i, sub in enumerate(subscriptions):
                     if sub["id"] == subscription_id:
                         subscriptions.pop(i)
@@ -513,7 +513,7 @@ class MockEventBus:
                         return True
 
             # 从模式订阅中查找
-            for i, (pattern, sub) in enumerate(self.pattern_subscribers):
+            for i, (_pattern, sub) in enumerate(self.pattern_subscribers):
                 if sub["id"] == subscription_id:
                     self.pattern_subscribers.pop(i)
                     self.stats["subscribers_count"] -= 1
@@ -1246,9 +1246,9 @@ class TestMessageQueueEventIntegration:
         print(f"  - Processing errors: {total_errors}")
         print(f"  - Concurrent threads: {concurrent_threads}")
         print(f"  - Avg processing time: {avg_processing_time * 1000:.2f}ms")
-        print(
-            f"  - Processing time range: {min_processing_time * 1000:.2f}ms - {max_processing_time * 1000:.2f}ms"
-        )
+        min_time_ms = f"{min_processing_time * 1000:.2f}"
+        max_time_ms = f"{max_processing_time * 1000:.2f}"
+        print(f"  - Processing time range: {min_time_ms}ms - {max_time_ms}ms")
 
         # 清理
         for consumer_id in consumers:
@@ -1326,7 +1326,7 @@ class TestMessageQueueEventIntegration:
             "recovered": 0,
         }
 
-        for msg_id, checkpoint in persistent_storage["checkpoints"].items():
+        for _msg_id, checkpoint in persistent_storage["checkpoints"].items():
             if checkpoint["status"] == "completed":
                 recovery_stats["completed"] += 1
             elif checkpoint["status"] == "processing":
@@ -1347,9 +1347,8 @@ class TestMessageQueueEventIntegration:
         print(f"  - Completed: {recovery_stats['completed']}")
         print(f"  - Crashed: {recovery_stats['crashed']}")
         print(f"  - Recovered: {recovery_stats['recovered']}")
-        print(
-            f"  - Recovery rate: {recovery_stats['recovered'] / max(recovery_stats['crashed'], 1) * 100:.1f}%"
-        )
+        recovery_rate = recovery_stats["recovered"] / max(recovery_stats["crashed"], 1) * 100
+        print(f"  - Recovery rate: {recovery_rate:.1f}%")
 
         # 清理
         queues["commands"].stop_consuming(consumer_id)
@@ -1455,7 +1454,7 @@ class TestMessageQueueEventIntegration:
         print(f"  - Processor workload: {dict(processor_workload)}")
 
         # 清理
-        for processor_id, consumer_id in processors:
+        for _processor_id, consumer_id in processors:
             queues["commands"].stop_consuming(consumer_id)
         queues["commands"].close()
 

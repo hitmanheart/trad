@@ -111,7 +111,8 @@ class ConfigMigrator:
             )
 
             self.logger.info(
-                f"配置迁移完成，共迁移 {len(migrated_config['service_governance']['services'])} 个服务"
+                f"配置迁移完成，共迁移 "
+                f"{len(migrated_config['service_governance']['services'])} 个服务"
             )
             return migrated_config
 

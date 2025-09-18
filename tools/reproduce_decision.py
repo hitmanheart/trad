@@ -60,7 +60,8 @@ def reproduce_decision(trace_id: str) -> dict:
     stage = log_entry.get("stage")
     if stage != "generate_trading_signals":
         logger.error(
-            f"此脚本目前只支持复现 'generate_trading_signals' 阶段的决策，而日志的阶段是 '{stage}'。"
+            f"此脚本目前只支持复现 'generate_trading_signals' 阶段的决策，"
+            f"而日志的阶段是 '{stage}'。"
         )
         return {
             "trace_id": trace_id,

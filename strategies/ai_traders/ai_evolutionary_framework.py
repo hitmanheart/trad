@@ -1,5 +1,5 @@
 import logging
-from typing import Any
+from datetime import datetime
 
 from backtest.engine.backtest_engine import BacktestEngine
 from core.evaluation.ssot_evaluator import SSOTEvaluator
@@ -40,68 +40,32 @@ class AIEvolutionaryFramework:
         self._hpo_config_name = None
         self._hpo_trials_per_individual = 0
 
-    def run_evolutionary_cycle(
-        self,
-        strategy_config_name: str,
-        hpo_config_name: str,
-        evo_generations: int = 10,
-        hpo_trials_per_individual: int = 20,
-    ) -> dict[str, Any]:
-        """
-        Runs the full evolutionary cycle.
+    def run_evolutionary_cycle(self, generations: int = 10) -> dict:
+        """运行进化周期"""
+        logger.info(f"开始进化周期，共 {generations} 代")
 
-        Args:
-            strategy_config_name (str): Base configuration for the strategy.
-            hpo_config_name (str): Configuration for the HPO task.
-            evo_generations (int): Number of generations for the evolutionary algorithm.
-            hpo_trials_per_individual (int): Number of HPO trials for each individual.
+        try:
+            # 调用ParameterOptimizer的run_optimization方法
+            best_params, best_score = self.evo.run_optimization(
+                evaluate_individual_func=self._evaluate_individual_with_hpo,
+                n_generations=generations,
+            )
 
-        Returns:
-            Dict[str, Any]: A report of the best strategy found.
-        """
-        logger.info("Starting AI evolutionary cycle.")
+            # 生成报告
+            report = {
+                "best_params": best_params,
+                "best_score": best_score,
+                "generations": generations,
+                "timestamp": datetime.now().isoformat(),
+                "framework": "AIEvolutionaryFramework",
+            }
 
-        self._strategy_config_name = strategy_config_name
-        self._hpo_config_name = hpo_config_name
-        self._hpo_trials_per_individual = hpo_trials_per_individual
+            logger.info(f"进化周期完成 - 最佳得分: {best_score}")
+            return report
 
-        # Set the evaluation function for the evolutionary optimizer
-        self.evo.evaluation_function = self._evaluate_individual_with_hpo
-
-        # Run the evolutionary optimization
-        best_params_from_evo = self.evo.run(generations=evo_generations)
-
-        logger.info(f"Best overall score from evolution: {self.evo.best_score}")
-
-        # Create a unique strategy variant ID
-        base_name = (
-            strategy_config_name.replace(".json", "")
-            if strategy_config_name.endswith(".json")
-            else strategy_config_name
-        )
-        strategy_variant_id = f"{base_name}_evo_best"
-
-        # Final report - structured to match StrategyGenerationService expectations
-        report = {
-            "strategy_variant_id": strategy_variant_id,
-            "generation_source": "AIEvolutionaryFramework",
-            "config": {
-                "params": best_params_from_evo,
-                "performance": {
-                    "score": self.evo.best_score,
-                    "sharpe": getattr(self.evo, "best_sharpe", 0.0),
-                    "return": getattr(self.evo, "best_return", 0.0),
-                },
-            },
-            "evolutionary_summary": {
-                "generations": evo_generations,
-                "hpo_trials_per_individual": hpo_trials_per_individual,
-                "total_evaluations": evo_generations * self.evo.population_size,  # Approximation
-                "best_score": self.evo.best_score,
-            },
-        }
-
-        return report
+        except Exception as e:
+            logger.error(f"进化周期执行失败: {e}")
+            raise
 
     def _evaluate_individual_with_hpo(self, params: dict) -> float:
         """

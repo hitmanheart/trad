@@ -41,7 +41,7 @@ class TestGapAnalysisPerformance(unittest.TestCase):
         trading_days = []
         current_date = start_date
 
-        for _ in range(num_days):
+        for __ in range(num_days):
             # 跳过周末（简化处理）
             while current_date.weekday() >= 5:
                 current_date += timedelta(days=1)
@@ -86,8 +86,11 @@ class TestGapAnalysisPerformance(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result.gate_decision, GateDecision.PASS)  # 完整数据应该通过
 
+        stock_count = len(symbols)
+        day_count = len(trading_days)
         print(
-            f"大数据集性能测试: {len(symbols)}只股票, {len(trading_days)}个交易日, 耗时: {execution_time:.2f}秒"
+            f"大数据集性能测试: {stock_count}只股票, {day_count}个交易日, "
+            f"耗时: {execution_time:.2f}秒"
         )
 
     def test_concurrent_access_performance(self):
@@ -140,7 +143,8 @@ class TestGapAnalysisPerformance(unittest.TestCase):
 
         avg_execution_time = sum(r["execution_time"] for r in results) / len(results)
         print(
-            f"并发性能测试: {num_threads}个线程, 总耗时: {total_time:.2f}秒, 平均单次耗时: {avg_execution_time:.2f}秒"
+            f"并发性能测试: {num_threads}个线程, 总耗时: {total_time:.2f}秒, "
+            f"平均单次耗时: {avg_execution_time:.2f}秒"
         )
 
     @patch("services.gap_analysis_service.GapAnalysisService._get_cached_result")
@@ -219,8 +223,11 @@ class TestGapAnalysisPerformance(unittest.TestCase):
         # 验证结果正确性
         self.assertIsNotNone(result)
 
+        stock_count = len(symbols)
+        day_count = len(trading_days)
         print(
-            f"内存使用测试: {len(symbols)}只股票, {len(trading_days)}个交易日, 内存增长: {memory_increase:.1f}MB"
+            f"内存使用测试: {stock_count}只股票, {day_count}个交易日, "
+            f"内存增长: {memory_increase:.1f}MB"
         )
 
     def test_repeated_calls_performance(self):
@@ -239,7 +246,7 @@ class TestGapAnalysisPerformance(unittest.TestCase):
         execution_times = []
         num_calls = 100
 
-        for i in range(num_calls):
+        for _i in range(num_calls):
             start_time = time.time()
             result = self.gap_service.analyze_gaps(
                 symbols=symbols, data_type=DataType.STOCK, use_full_market=False

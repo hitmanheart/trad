@@ -145,7 +145,7 @@ def test_industry_comparison(fundamental_analyzer, sample_financial_data, sample
     assert "industry" in result
     assert "relative_ratio" in result
     assert "is_industry_leader" in result
-    assert isinstance(result["is_industry_leader"], (bool, np.bool_))
+    assert isinstance(result["is_industry_leader"], bool | np.bool_)
 
 
 def test_update_parameters(fundamental_analyzer):

@@ -5,7 +5,7 @@ from typing import Any
 
 import streamlit as st
 
-from services.data_download_adapter import DataDownloadAdapter
+from services.unified_data_download_service import UnifiedDataDownloadService
 from services.unified_data_downloader import UnifiedDataDownloader  # 保持向后兼容
 from trad_data.metadata.manager_factory import MetaManagerFactory
 from ui.base_page import BasePage
@@ -19,6 +19,34 @@ from ui.utils.smart_refresh_manager import RefreshTrigger, get_smart_refresh_man
 
 class DataManagementPage(BasePage):
     """数据管理页面 - 统一的多数据类型元数据管理界面"""
+
+    def _get_catalog_service_with_di(self):
+        """通过DI获取CatalogService实例，回退到直接实例化"""
+        try:
+            from core.di.bootstrap import get_initialized_container
+            from core.interfaces.data_catalog_service import IDataCatalogService
+
+            container = get_initialized_container()
+            return container.get(IDataCatalogService)
+        except Exception:
+            pass
+        from core.data.catalog_service import CatalogService
+
+        return CatalogService()
+
+    def _get_gap_analysis_service_with_di(self):
+        """通过DI获取GapAnalysisService实例，回退到直接实例化"""
+        try:
+            from core.app_config import get_service
+
+            app_config = get_service()
+            if app_config and app_config.is_catalog_di_enabled():
+                return app_config.get_gap_analysis_service()
+        except Exception:
+            pass
+        from services.gap_analysis_service import GapAnalysisService
+
+        return GapAnalysisService()
 
     def __init__(self):
         super().__init__(title="🗃️ 数据管理", page_id="data_management")
@@ -83,11 +111,9 @@ class DataManagementPage(BasePage):
             st.warning(f"Catalog架构初始化失败，回退到原有架构: {e}")
             # 回退到手动初始化
             try:
-                from core.data.catalog_service import CatalogService
-                from services.gap_analysis_service import GapAnalysisService
-
-                catalog_service = CatalogService()
-                gap_analysis_service = GapAnalysisService()
+                # 尝试通过DI获取服务实例
+                catalog_service = self._get_catalog_service_with_di()
+                gap_analysis_service = self._get_gap_analysis_service_with_di()
                 self.catalog_ui_service = CatalogUIDataService(
                     catalog_service, gap_analysis_service
                 )
@@ -535,7 +561,8 @@ class DataManagementPage(BasePage):
         # 显示解析的股票代码
         if symbols:
             st.info(
-                f"将验证 {len(symbols)} 只股票: {', '.join(symbols[:5])}{'...' if len(symbols) > 5 else ''}"
+                f"将验证 {len(symbols)} 只股票: "
+                f"{', '.join(symbols[:5])}{'...' if len(symbols) > 5 else ''}"
             )
 
         # 执行验证
@@ -696,7 +723,8 @@ class DataManagementPage(BasePage):
         # 显示解析的股票代码
         if symbols:
             st.info(
-                f"将检查 {len(symbols)} 只股票的数据质量: {', '.join(symbols[:5])}{'...' if len(symbols) > 5 else ''}"
+                f"将检查 {len(symbols)} 只股票的数据质量: "
+                f"{', '.join(symbols[:5])}{'...' if len(symbols) > 5 else ''}"
             )
 
         # 执行质量检查
@@ -821,7 +849,8 @@ class DataManagementPage(BasePage):
             st.info(f"分析完成: {analysis.get('message', '准备开始下载')}")
             if analysis.get("gap_analysis", {}).get("total_gaps", 0) > 0:
                 st.info(
-                    f"预计时间: {analysis.get('estimated_time', 'N/A')}, 数据量: {analysis.get('data_volume', 'N/A')}"
+                    f"预计时间: {analysis.get('estimated_time', 'N/A')}, "
+                    f"数据量: {analysis.get('data_volume', 'N/A')}"
                 )
 
             # 执行下载
@@ -1195,8 +1224,8 @@ class DataManagementPage(BasePage):
         try:
             from config.unified_config import UnifiedConfigManager
 
-            # 初始化新的统一数据下载适配器
-            self.data_adapter = DataDownloadAdapter()
+            # 使用新的统一数据下载服务
+            self.data_adapter = UnifiedDataDownloadService()
 
             # 保持旧的下载器以确保向后兼容
             config_manager = UnifiedConfigManager()
@@ -1289,7 +1318,9 @@ class DataManagementPage(BasePage):
             summary = orchestration_result["summary"]
             if not summary["needs_download"]:
                 st.success(
-                    f"🎉 所有数据都是最新的，无需下载！（总计检查 {summary['stock_symbols_count']} 只股票，{summary['index_symbols_count']} 只指数）"
+                    f"🎉 所有数据都是最新的，无需下载！"
+                    f"（总计检查 {summary['stock_symbols_count']} 只股票，"
+                    f"{summary['index_symbols_count']} 只指数）"
                 )
                 return
 
@@ -1386,14 +1417,16 @@ class DataManagementPage(BasePage):
                         display_gaps = analysis_result.gap_details[:sample_size]
                         for gap in display_gaps:
                             st.write(
-                                f"• {gap.symbol}: {gap.start_date} ~ {gap.end_date} ({gap.missing_days}天)"
+                                f"• {gap.symbol}: {gap.start_date} ~ "
+                                f"{gap.end_date} ({gap.missing_days}天)"
                             )
 
                         # 如果有更多缺口，显示提示
                         if analysis_result.total_gaps > sample_size:
                             remaining = analysis_result.total_gaps - sample_size
                             st.info(
-                                f"💡 还有 {remaining} 个缺口未显示，共计 {analysis_result.total_gaps} 个缺口"
+                                f"💡 还有 {remaining} 个缺口未显示，"
+                                f"共计 {analysis_result.total_gaps} 个缺口"
                             )
             else:
                 st.success(f"{data_name}数据完整")

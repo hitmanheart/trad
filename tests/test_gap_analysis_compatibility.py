@@ -11,11 +11,11 @@ from unittest.mock import patch
 import pytest
 
 from services.gap_analysis_service import (
-    GapAnalysisResult,
     GapAnalysisService,
     GapDataType,
     GapInfo,
     GateDecision,
+    UnifiedGapAnalysisResult,
 )
 
 
@@ -37,7 +37,7 @@ class TestGapAnalysisCompatibility:
     def test_get_data_type_coverage_success(self, mock_gap_service):
         """测试get_data_type_coverage方法成功场景"""
         # 模拟analyze_gaps返回结果
-        mock_result = GapAnalysisResult(
+        mock_result = UnifiedGapAnalysisResult(
             data_type="stock_daily",
             total_symbols=100,
             total_gaps=5,
@@ -104,7 +104,7 @@ class TestGapAnalysisCompatibility:
             )
         ]
 
-        mock_result = GapAnalysisResult(
+        mock_result = UnifiedGapAnalysisResult(
             data_type="stock_daily",
             total_symbols=1,
             total_gaps=1,
@@ -183,7 +183,7 @@ class TestGapAnalysisCompatibility:
 
         # 测试实际调用（简化版本）
         with patch.object(mock_gap_service, "analyze_gaps") as mock_analyze:
-            mock_analyze.return_value = GapAnalysisResult(
+            mock_analyze.return_value = UnifiedGapAnalysisResult(
                 data_type="test",
                 total_symbols=1,
                 total_gaps=0,
@@ -204,7 +204,7 @@ class TestGapAnalysisCompatibility:
 
         # 测试实际调用（简化版本）
         with patch.object(mock_gap_service, "analyze_gaps") as mock_analyze:
-            mock_analyze.return_value = GapAnalysisResult(
+            mock_analyze.return_value = UnifiedGapAnalysisResult(
                 data_type="test",
                 total_symbols=1,
                 total_gaps=0,

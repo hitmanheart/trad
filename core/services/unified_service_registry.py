@@ -92,7 +92,9 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
 
         except Exception as e:
             logger.error(f"注册服务 {service_id} 失败: {str(e)}")
-            raise ServiceRegistrationError(f"Failed to register service {service_id}: {str(e)}")
+            raise ServiceRegistrationError(
+                f"Failed to register service {service_id}: {str(e)}"
+            ) from e
 
     def unregister_service(self, service_id: str) -> bool:
         """注销服务

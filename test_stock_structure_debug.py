@@ -12,7 +12,6 @@ sys.path.insert(0, "/app")
 
 from config.path_manager import get_path_manager
 from core.config.data_type_config_manager import data_type_config_manager
-from core.data.catalog_service import CatalogService
 from trad_data.metadata.metadata_config import get_data_type_config
 
 
@@ -23,7 +22,7 @@ def test_stock_directory_structure():
     # 获取stock_daily配置
     mappings = data_type_config_manager.get_all_mappings()
     stock_daily_mapping = None
-    for data_type, mapping in mappings.items():
+    for _data_type, mapping in mappings.items():
         if mapping.catalog_string == "stock_daily":
             stock_daily_mapping = mapping
             break
@@ -61,7 +60,7 @@ def test_stock_directory_structure():
 
             # 检查每个股票目录的文件
             total_files = 0
-            for i, stock_code in enumerate(stock_dirs[:3]):  # 只检查前3个
+            for _i, stock_code in enumerate(stock_dirs[:3]):  # 只检查前3个
                 stock_path = os.path.join(data_dir, stock_code)
                 csv_files = [f for f in os.listdir(stock_path) if f.endswith(".csv")]
                 total_files += len(csv_files)
@@ -75,7 +74,11 @@ def test_stock_directory_structure():
 
     # 测试CatalogService扫描
     print("\n3. CatalogService扫描测试:")
-    catalog_service = CatalogService()
+    from core.di.bootstrap import get_initialized_container
+    from core.interfaces.data_catalog_service import IDataCatalogService
+
+    container = get_initialized_container()
+    catalog_service = container.get(IDataCatalogService)
 
     try:
         entries = catalog_service.scan_data_directory("stock_daily")
@@ -95,10 +98,14 @@ def test_all_data_types_scan():
     """测试所有数据类型的扫描"""
     print("\n=== 所有数据类型扫描测试 ===")
 
-    catalog_service = CatalogService()
+    from core.di.bootstrap import get_initialized_container
+    from core.interfaces.data_catalog_service import IDataCatalogService
+
+    container = get_initialized_container()
+    catalog_service = container.get(IDataCatalogService)
     mappings = data_type_config_manager.get_all_mappings()
 
-    for data_type, mapping in mappings.items():
+    for _data_type, mapping in mappings.items():
         try:
             entries = catalog_service.scan_data_directory(mapping.catalog_string)
             print(f"  {mapping.catalog_string}: {len(entries)} 个条目")

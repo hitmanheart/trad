@@ -2,7 +2,8 @@
 动态仓位管理策略，根据市场环境和风险收益目标，在不同复杂度的策略间切换。
 
 - **Phase 1: Multi-Armed Bandit (MAB)** - 探索期，快速试探不同仓位水平的有效性。
-- **Phase 2: Constrained Optimization** - 稳定期，在满足风险约束（如最大回撤）的前提下，最大化夏普比率。
+- **Phase 2: Constrained Optimization** - 稳定期，在满足风险约束（如最大回撤）
+    的前提下，最大化夏普比率。
 - **Phase 3: Actor-Critic RL** - 进化期，使用强化学习动态调整仓位，适应更复杂的市场模式。
 
 核心组件:

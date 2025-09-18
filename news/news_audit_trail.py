@@ -109,7 +109,10 @@ class NewsAuditTrail:
         返回审计追踪的字符串表示。
         """
         duration = (datetime.now() - self.start_time).total_seconds()
-        return f"NewsAuditTrail(trace_id='{self.trace_id}', log_count={len(self.logs)}, duration={duration:.2f}s)"
+        return (
+            f"NewsAuditTrail(trace_id='{self.trace_id}', "
+            f"log_count={len(self.logs)}, duration={duration:.2f}s)"
+        )
 
 
 # 示例用法

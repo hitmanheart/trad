@@ -11,9 +11,9 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from config import get_config
-from config.config_manager import ConfigManager
+from config.unified_config_v2 import UnifiedConfigManagerV2
 from core.logging.log_config import get_logger
+from core.settings import get_config
 from core.system_status import SystemStatus
 from ui.base_page import BasePage
 from utils.error_handler import error_handler
@@ -31,7 +31,7 @@ class SystemOverviewPage(BasePage):
         """初始化系统概览页面"""
         super().__init__(page_id="system_overview", title="⚙️ 系统概览")
         self.config = get_config()
-        self.config_manager = ConfigManager()
+        self.config_manager = UnifiedConfigManagerV2()
         self.system_status = SystemStatus()
 
     @error_handler
@@ -865,10 +865,12 @@ class SystemOverviewPage(BasePage):
                     # 目前显示模拟日志
                     st.text_area(
                         f"{all_services_status[log_service]['name']} 日志",
-                        value=f"[INFO] {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} - 服务 {log_service} 正在运行\n"
-                        + f"[INFO] {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} - 服务状态: {all_services_status[log_service]['status']}\n"
-                        + f"[DEBUG] {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} - 服务实例健康检查通过\n"
-                        + "[INFO] 更多日志内容...",
+                        value=f"[INFO] {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} - "
+                        f"服务 {log_service} 正在运行\n"
+                        + f"[INFO] {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} - "
+                        f"服务状态: {all_services_status[log_service]['status']}\n"
+                        + f"[DEBUG] {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} - "
+                        f"服务实例健康检查通过\n" + "[INFO] 更多日志内容...",
                         height=300,
                     )
                 except Exception as e:

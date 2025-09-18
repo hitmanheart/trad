@@ -177,7 +177,8 @@ class MarketEnvJudge:
             )
 
         try:
-            # This method is very complex and seems broken. I will simplify it based on what I can understand.
+            # This method is very complex and seems broken. I will simplify it
+            # based on what I can understand.
             latest_index_data = index_data.iloc[-1:].copy()
 
             if concept_data is not None and not concept_data.empty:

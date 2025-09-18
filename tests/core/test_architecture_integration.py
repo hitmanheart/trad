@@ -55,9 +55,9 @@ class TestArchitectureIntegration:
         ]
 
         for interface_name in expected_interfaces:
-            assert any(interface_name in name for name in interface_names), (
-                f"接口 {interface_name} 未注册。已注册的接口: {interface_names}"
-            )
+            assert any(
+                interface_name in name for name in interface_names
+            ), f"接口 {interface_name} 未注册。已注册的接口: {interface_names}"
 
     def test_data_manager_dependency_injection(self):
         """测试数据管理器的依赖注入"""

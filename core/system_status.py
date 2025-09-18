@@ -57,7 +57,8 @@ class SystemStatus:
         logger.info(f"数据加载状态更新为: {status}, 进度: {progress}%, 消息: {message}")
         if self.data_loading_status.get("total_stocks", 0) > 0:
             logger.info(
-                f"股票进度: {self.data_loading_status['completed_stocks']}/{self.data_loading_status['total_stocks']}"
+                f"股票进度: {self.data_loading_status['completed_stocks']}/"
+                f"{self.data_loading_status['total_stocks']}"
             )
             if self.data_loading_status.get("total_trading_days", 0) > 0:
                 logger.info(

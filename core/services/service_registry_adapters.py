@@ -77,7 +77,7 @@ class DataServiceRegistryAdapter(IUnifiedServiceRegistry[Any]):
 
         except Exception as e:
             logger.error(f"数据服务注册失败 {registration.metadata.service_id}: {str(e)}")
-            raise ServiceRegistrationError(f"Failed to register data service: {str(e)}")
+            raise ServiceRegistrationError(f"Failed to register data service: {str(e)}") from e
 
     def unregister_service(self, service_id: str) -> bool:
         """注销服务"""
@@ -198,7 +198,7 @@ class UIServiceRegistryAdapter(IUnifiedServiceRegistry[Any]):
 
         except Exception as e:
             logger.error(f"UI服务注册失败 {registration.metadata.service_id}: {str(e)}")
-            raise ServiceRegistrationError(f"Failed to register UI service: {str(e)}")
+            raise ServiceRegistrationError(f"Failed to register UI service: {str(e)}") from e
 
     def unregister_service(self, service_id: str) -> bool:
         """注销UI服务"""
@@ -320,7 +320,7 @@ class StrategyRegistryAdapter(IUnifiedServiceRegistry[Any]):
 
         except Exception as e:
             logger.error(f"策略服务注册失败 {registration.metadata.service_id}: {str(e)}")
-            raise ServiceRegistrationError(f"Failed to register strategy service: {str(e)}")
+            raise ServiceRegistrationError(f"Failed to register strategy service: {str(e)}") from e
 
     def unregister_service(self, service_id: str) -> bool:
         """注销策略服务"""
@@ -454,7 +454,7 @@ class LegacyServiceRegistryAdapter(IUnifiedServiceRegistry[Any]):
 
         except Exception as e:
             logger.error(f"遗留服务注册失败 {registration.metadata.service_id}: {str(e)}")
-            raise ServiceRegistrationError(f"Failed to register legacy service: {str(e)}")
+            raise ServiceRegistrationError(f"Failed to register legacy service: {str(e)}") from e
 
     def unregister_service(self, service_id: str) -> bool:
         """从遗留注册表注销服务"""

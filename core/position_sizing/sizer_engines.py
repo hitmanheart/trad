@@ -41,8 +41,8 @@ class AbstractPositionSizer:
     @staticmethod
     def _clone_with(order: OrderEvent, **changes) -> OrderEvent:
         """在不使用 dataclasses.replace 的情况下克隆 OrderEvent，并应用字段变更。
-        由于 OrderEvent 定义了自定义 __init__ 且父类包含 type 字段，dataclasses.replace 会传入 type 导致报错。
-        这里手动重建，保证兼容性。
+        由于 OrderEvent 定义了自定义 __init__ 且父类包含 type 字段，
+        dataclasses.replace 会传入 type 导致报错。这里手动重建，保证兼容性。
         """
         return OrderEvent(
             strategy_tag=changes.get("strategy_tag", order.strategy_tag),

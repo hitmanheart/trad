@@ -276,6 +276,10 @@ class MockStreamProcessor:
 
                     processed_count = 0
                     last_metrics_update = current_time
+                else:
+                    # 即使不到1秒也要更新总处理数，确保指标准确
+                    self.metrics.events_processed += processed_count
+                    processed_count = 0
 
             except Exception:
                 self.metrics.error_count += 1
@@ -1389,6 +1393,9 @@ class TestRealtimeStreamIntegration:
 
         # 等待处理完成
         await asyncio.sleep(1.0)
+
+        # 等待处理器更新指标（处理器每秒更新一次指标）
+        await asyncio.sleep(1.5)
 
         # 收集性能指标
         metrics = monitor.collect_metrics()

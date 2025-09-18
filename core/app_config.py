@@ -6,7 +6,7 @@
 import logging
 
 # 配置管理实现
-from config.config_manager import ConfigManager
+from config import UnifiedConfigManagerV2
 
 # 缓存层实现
 from core.cache import MemoryCacheManager, MultiLevelCacheManager, RedisCacheManager
@@ -19,9 +19,12 @@ from core.data import (
     data_service_coordinator_adapter,
     data_service_registry,
 )
+from core.data.catalog_service import CatalogService
+from core.data.unified_data_access_service import UnifiedDataAccessService
 
 # 业务服务实现
 from core.di import ServiceContainer
+from core.di.bootstrap import get_initialized_container
 
 # 技术指标实现
 from core.indicators import CachedIndicatorCalculator, TechnicalIndicatorCalculator
@@ -40,6 +43,7 @@ from core.interfaces import (
     IStrategyService,
     IUnifiedDataDownloader,
 )
+from services.gap_analysis_service import GapAnalysisService
 from services.news_data_downloader import NewsDataDownloader
 
 logger = logging.getLogger(__name__)
@@ -54,6 +58,8 @@ class AppConfig:
     def __init__(self, container: ServiceContainer | None = None):
         self._container = container or ServiceContainer()
         self._initialized = False
+        self._di_enabled = True  # DI模式开关，默认启用
+        self._catalog_di_enabled = True  # Catalog服务DI开关
 
     def initialize(self, config: dict | None = None) -> None:
         """初始化应用程序配置
@@ -99,9 +105,152 @@ class AppConfig:
             logger.error(f"应用程序初始化失败: {e}")
             raise
 
+    def enable_di_mode(self, enabled: bool = True) -> None:
+        """启用/禁用DI模式
+
+        Args:
+            enabled: 是否启用DI模式
+        """
+        self._di_enabled = enabled
+        logger.info(f"DI模式已{'启用' if enabled else '禁用'}")
+
+    def enable_catalog_di(self, enabled: bool = True) -> None:
+        """启用/禁用Catalog服务DI模式
+
+        Args:
+            enabled: 是否启用Catalog服务DI
+        """
+        self._catalog_di_enabled = enabled
+        logger.info(f"Catalog服务DI已{'启用' if enabled else '禁用'}")
+
+    def register_catalog_services_with_di(self) -> None:
+        """使用ServiceContainer注册Catalog相关服务"""
+        if not self._di_enabled or not self._catalog_di_enabled:
+            logger.debug("DI模式或Catalog DI已禁用，跳过注册")
+            return
+
+        try:
+            # 延迟导入避免循环依赖
+            from core.data.catalog_service import CatalogService
+            from core.data.unified_data_access_service import UnifiedDataAccessService
+            from services.gap_analysis_service import GapAnalysisService
+            from ui.services.catalog_ui_data_service import CatalogUIDataService
+
+            # 注册CatalogService
+            if not self._container.is_registered(CatalogService):
+                self._container.register(CatalogService, CatalogService)
+                logger.debug("已注册CatalogService到DI容器")
+
+            # 注册UnifiedDataAccessService
+            if not self._container.is_registered(UnifiedDataAccessService):
+                self._container.register(UnifiedDataAccessService, UnifiedDataAccessService)
+                logger.debug("已注册UnifiedDataAccessService到DI容器")
+
+            # 注册GapAnalysisService
+            if not self._container.is_registered(GapAnalysisService):
+                self._container.register(GapAnalysisService, GapAnalysisService)
+                logger.debug("已注册GapAnalysisService到DI容器")
+
+            # 注册CatalogUIDataService工厂
+            def create_catalog_ui_data_service(container) -> CatalogUIDataService:
+                """CatalogUIDataService工厂函数，支持渐进式迁移"""
+                # 优先使用统一数据访问服务
+                unified_service = None
+                catalog_service = None
+
+                try:
+                    unified_service = container.resolve(UnifiedDataAccessService)
+                except Exception:
+                    # 回退到传统CatalogService
+                    try:
+                        catalog_service = container.resolve(CatalogService)
+                    except Exception:
+                        from core.di.bootstrap import get_initialized_container
+                        from core.interfaces.data_catalog_service import IDataCatalogService
+
+                        di_container = get_initialized_container()
+                        catalog_service = di_container.get(IDataCatalogService)
+
+                # 获取Gap分析服务
+                try:
+                    gap_service = container.resolve(GapAnalysisService)
+                except Exception:
+                    gap_service = GapAnalysisService()
+
+                return CatalogUIDataService(
+                    catalog_service=catalog_service,
+                    gap_analysis_service=gap_service,
+                    unified_data_service=unified_service,
+                )
+
+            self._container.register_factory(CatalogUIDataService, create_catalog_ui_data_service)
+            logger.debug("已注册CatalogUIDataService工厂到DI容器")
+
+            logger.info("Catalog服务DI注册完成")
+
+        except Exception as e:
+            logger.error(f"注册Catalog服务到DI容器失败: {e}")
+            raise
+
+    def get_catalog_service(self) -> CatalogService:
+        """获取CatalogService实例（通过DI）"""
+        try:
+            di_container = get_initialized_container()
+            return di_container.get(CatalogService)
+        except Exception:
+            # 如果DI容器中没有注册，返回默认实例
+            return CatalogService()
+
+    def get_unified_data_access_service(self) -> UnifiedDataAccessService:
+        """获取UnifiedDataAccessService实例（通过DI）
+
+        Returns:
+            UnifiedDataAccessService: 统一数据访问服务实例
+        """
+        try:
+            di_container = get_initialized_container()
+            return di_container.get(UnifiedDataAccessService)
+        except Exception:
+            # 如果DI容器中没有注册，返回默认实例
+            return UnifiedDataAccessService()
+
+    def get_gap_analysis_service(self) -> GapAnalysisService:
+        """获取GapAnalysisService实例（通过DI）
+
+        Returns:
+            GapAnalysisService实例
+        """
+        try:
+            # 优先通过DI容器获取
+            from services.gap_analysis_service import GapAnalysisService
+
+            return self._container.resolve(GapAnalysisService)
+        except Exception as e:
+            logger.warning(f"通过DI获取GapAnalysisService失败，回退到直接实例化: {e}")
+
+            # 回退到直接实例化
+            from services.gap_analysis_service import GapAnalysisService
+
+            return GapAnalysisService()
+
+    @property
+    def container(self) -> ServiceContainer:
+        """获取DI容器实例"""
+        return self._container
+
+    @property
+    def is_di_enabled(self) -> bool:
+        """检查DI模式是否启用"""
+        return self._di_enabled
+
+    @property
+    def is_catalog_di_enabled(self) -> bool:
+        """检查Catalog服务DI是否启用"""
+        return self._catalog_di_enabled
+
     def _register_config_manager(self, config: dict) -> None:
         """注册配置管理器"""
-        self._container.register_instance(IConfigManager, ConfigManager())
+        self._container.register_instance(IConfigManager, UnifiedConfigManagerV2())
         logger.debug("已注册配置管理器")
 
     def _register_cache_managers(self, config: dict) -> None:
@@ -271,7 +420,11 @@ class AppConfig:
                     try:
                         catalog_service = container.resolve(CatalogService)
                     except Exception:
-                        catalog_service = CatalogService()
+                        from core.di.bootstrap import get_initialized_container
+                        from core.interfaces.data_catalog_service import IDataCatalogService
+
+                        di_container = get_initialized_container()
+                        catalog_service = di_container.get(IDataCatalogService)
 
                 # 获取Gap分析服务
                 try:

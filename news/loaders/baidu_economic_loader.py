@@ -42,7 +42,8 @@ class BaiduEconomicLoader:
             标准化的经济热点数据列表，包含政策、经济数据等信息
         """
         try:
-            # Akshare's baidu interface doesn't seem to have date filters, so we fetch and then filter.
+            # Akshare's baidu interface doesn't seem to have date filters,
+            # so we fetch and then filter.
             economic_df = ak.news_economic_baidu()
             if economic_df.empty:
                 logger.warning("百度经济热点接口未返回任何数据，使用备选方案")

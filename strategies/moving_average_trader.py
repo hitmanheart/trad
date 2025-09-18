@@ -85,7 +85,8 @@ class MovingAverageTrader(BaseTrader):
 
             if len(symbol_data["klines"]) < self.long_window:
                 logger.warning(
-                    "Not enough data for symbol '%s' to calculate long window MA. Required: %s, Available: %s",
+                    "Not enough data for symbol '%s' to calculate long window MA. "
+                    "Required: %s, Available: %s",
                     symbol,
                     self.long_window,
                     len(symbol_data["klines"]),
@@ -155,7 +156,8 @@ class MovingAverageTrader(BaseTrader):
                         or pd.isna(history["long_ma"].iloc[-2])
                     ):
                         logger.info(
-                            f"Not enough valid MA data points for {symbol} to detect crossover, skipping."
+                            f"Not enough valid MA data points for {symbol} "
+                            f"to detect crossover, skipping."
                         )
                         continue
 
@@ -240,7 +242,8 @@ class MovingAverageTrader(BaseTrader):
                 if target_position is not None:
                     signals[symbol] = {"action": "rebalance", "target_position": target_position}
                     logger.info(
-                        f"Simple decision for {symbol}: target_position {target_position} at price {current_price}"
+                        f"Simple decision for {symbol}: target_position {target_position} "
+                        f"at price {current_price}"
                     )
 
         return {"action": "rebalance", "signals": signals}
@@ -378,7 +381,8 @@ class MovingAverageTrader(BaseTrader):
         # 信号强度过低时，减少仓位
         if signal_strength < min_signal_strength:
             logger.info(
-                f"Signal strength {signal_strength} below threshold {min_signal_strength} for {symbol}"
+                f"Signal strength {signal_strength} below threshold "
+                f"{min_signal_strength} for {symbol}"
             )
             return 0.0
 

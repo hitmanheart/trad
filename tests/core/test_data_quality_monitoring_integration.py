@@ -292,7 +292,9 @@ class MockQualityMonitor:
                             "rule_name": rule.name,
                             "issue_type": "quality_violation",
                             "severity": self._calculate_severity(metric),
-                            "description": f"{rule.name} failed: {metric.value} < {metric.threshold}",
+                            "description": (
+                                f"{rule.name} failed: " f"{metric.value} < {metric.threshold}"
+                            ),
                             "details": metric.details,
                         }
                     )

@@ -187,7 +187,7 @@ class DynamicParameterAdjuster:
             if "parameter_adjustments" in rule:
                 adjustments = rule["parameter_adjustments"]
                 for key, value in adjustments.copy().items():
-                    if not isinstance(value, (int, float)):
+                    if not isinstance(value, int | float):
                         continue
 
                     if "window" in key and trend == "over_reacting":

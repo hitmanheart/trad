@@ -13,8 +13,8 @@ class TraderEvaluator:
         Initializes the TraderEvaluator.
 
         Args:
-            reward_mechanism: An object with a `calculate_reward` method that takes a performance dictionary
-                              and returns a numerical reward score.
+            reward_mechanism: An object with a `calculate_reward` method that
+                takes a performance dictionary and returns a numerical reward score.
         """
         self.reward_mechanism = reward_mechanism
         self.metrics_history: dict[str, list[dict[str, Any]]] = {}
@@ -27,12 +27,12 @@ class TraderEvaluator:
 
         Args:
             trader_id (str): The unique identifier for the trader.
-            performance_history (List[Dict[str, Any]]): A list of dictionaries, where each dictionary
-                                                     represents a performance record for a single period.
+            performance_history (List[Dict[str, Any]]): A list of dictionaries,
+                where each dictionary represents a performance record for a single period.
 
         Returns:
-            Dict[str, Any]: A dictionary containing aggregated evaluation metrics. Returns an empty dict
-                            if the performance history is empty.
+            Dict[str, Any]: A dictionary containing aggregated evaluation metrics.
+            Returns an empty dict if the performance history is empty.
         """
         if not performance_history:
             return {}

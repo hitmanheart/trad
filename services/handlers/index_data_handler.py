@@ -17,6 +17,7 @@ import pandas as pd
 from core.data.data_validation_framework import DataValidationFramework, ValidationLevel
 from core.data_manager_factory import get_loader
 from services.gap_analysis_service import GapAnalysisService
+from services.unified_data_download_service import DataCoverageStatus
 from services.universe_resolver import UniverseResolver
 from trad_data.data_type_definitions import DataType as GapDataType
 
@@ -281,7 +282,7 @@ class IndexDataHandler:
             self.logger.error(f"获取指数覆盖状态失败: {e}")
             return {}
 
-    def get_data_summary(self) -> dict[str, Any]:
+    def get_data_overview(self) -> dict[str, Any]:
         """获取指数数据概要
 
         Returns:
@@ -323,49 +324,6 @@ class IndexDataHandler:
             self.logger.error(f"获取支持的指数列表失败: {e}")
             return ["000001.SH", "399001.SZ", "000300.SH", "399006.SZ", "000905.SH"]
 
-    def validate_data_format(self, data: pd.DataFrame) -> dict[str, Any]:
-        """验证指数数据格式
-
-        Args:
-            data: 指数数据DataFrame
-
-        Returns:
-            Dict[str, Any]: 验证结果
-        """
-        try:
-            validation_result = {"is_valid": True, "errors": [], "warnings": []}
-
-            # 检查必需字段
-            missing_fields = self.required_fields - set(data.columns)
-            if missing_fields:
-                validation_result["is_valid"] = False
-                validation_result["errors"].append(f"缺少必需字段: {missing_fields}")
-
-            # 检查数据类型
-            numeric_fields = {"open", "high", "low", "close", "volume"}
-            for field in numeric_fields.intersection(data.columns):
-                if not pd.api.types.is_numeric_dtype(data[field]):
-                    validation_result["warnings"].append(f"字段 {field} 不是数值类型")
-
-            # 检查数据完整性
-            if data.empty:
-                validation_result["is_valid"] = False
-                validation_result["errors"].append("数据为空")
-
-            # 检查价格逻辑
-            if "high" in data.columns and "low" in data.columns:
-                invalid_price = data["high"] < data["low"]
-                if invalid_price.any():
-                    validation_result["warnings"].append(
-                        f"发现 {invalid_price.sum()} 条最高价小于最低价的记录"
-                    )
-
-            return validation_result
-
-        except Exception as e:
-            self.logger.error(f"验证指数数据格式失败: {e}")
-            return {"is_valid": False, "errors": [str(e)], "warnings": []}
-
     def _get_data_file_path(self, symbol: str) -> str:
         """获取指数数据文件路径
 
@@ -380,7 +338,7 @@ class IndexDataHandler:
         file_path = f"{self.data_dir}/index/{symbol}/{symbol_clean}_daily.csv"
         return file_path
 
-    def get_coverage_status(
+    def get_single_coverage_status(
         self, symbol: str, start_date: datetime, end_date: datetime
     ) -> dict[str, Any]:
         """获取单个指数数据覆盖状态
@@ -464,6 +422,49 @@ class IndexDataHandler:
                 "error": str(e),
             }
 
+    def validate_data_format(self, data: pd.DataFrame) -> dict[str, Any]:
+        """验证指数数据格式
+
+        Args:
+            data: 指数数据DataFrame
+
+        Returns:
+            Dict[str, Any]: 验证结果
+        """
+        try:
+            validation_result = {"is_valid": True, "errors": [], "warnings": []}
+
+            # 检查必需字段
+            missing_fields = self.required_fields - set(data.columns)
+            if missing_fields:
+                validation_result["is_valid"] = False
+                validation_result["errors"].append(f"缺少必需字段: {missing_fields}")
+
+            # 检查数据类型
+            numeric_fields = {"open", "high", "low", "close", "volume"}
+            for field in numeric_fields.intersection(data.columns):
+                if not pd.api.types.is_numeric_dtype(data[field]):
+                    validation_result["warnings"].append(f"字段 {field} 不是数值类型")
+
+            # 检查数据完整性
+            if data.empty:
+                validation_result["is_valid"] = False
+                validation_result["errors"].append("数据为空")
+
+            # 检查价格逻辑
+            if "high" in data.columns and "low" in data.columns:
+                invalid_price = data["high"] < data["low"]
+                if invalid_price.any():
+                    validation_result["warnings"].append(
+                        f"发现 {invalid_price.sum()} 条最高价小于最低价的记录"
+                    )
+
+            return validation_result
+
+        except Exception as e:
+            self.logger.error(f"验证指数数据格式失败: {e}")
+            return {"is_valid": False, "errors": [str(e)], "warnings": []}
+
     def save_data(self, symbol: str, data: pd.DataFrame) -> dict[str, Any]:
         """保存指数数据到文件
 
@@ -539,3 +540,39 @@ class IndexDataHandler:
         except Exception as e:
             self.logger.error(f"获取指数数据概要失败 {symbol}: {e}")
             return {"has_data": False, "total_records": 0, "date_range": None, "error": str(e)}
+
+    def get_data_coverage_status(
+        self, symbols: list[str], start_date: datetime, end_date: datetime, **kwargs
+    ) -> DataCoverageStatus:
+        """获取指数数据覆盖状态（标准化返回）"""
+
+        existing_status = self.get_coverage_status(symbols, start_date, end_date, **kwargs)
+
+        total_symbols = len(symbols)
+        covered_symbols = total_symbols  # 假设指数总是部分覆盖，需调整
+        coverage_percentage = (
+            sum(s["coverage_rate"] for s in existing_status.values()) / total_symbols * 100
+            if total_symbols > 0
+            else 0.0
+        )
+        gaps = []  # 聚合
+        for s in existing_status:
+            gaps.extend(s.get("gaps", []))  # 假设gaps是tuple list
+
+        status = (
+            "complete"
+            if coverage_percentage == 100
+            else "partial"
+            if coverage_percentage > 0
+            else "missing"
+        )
+        last_updated = datetime.now()
+
+        return DataCoverageStatus(
+            coverage_percentage=coverage_percentage,
+            gaps=gaps,
+            status=status,
+            total_symbols=total_symbols,
+            covered_symbols=covered_symbols,
+            last_updated=last_updated,
+        )

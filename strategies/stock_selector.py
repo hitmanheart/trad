@@ -317,7 +317,8 @@ class StockSelector:
         )
 
         logger.info(
-            f"保守型选股完成，共选出 {len(selected_stocks)} 只股票，其中低估股票 {valuation_df['is_undervalued'].sum()} 只"
+            f"保守型选股完成，共选出 {len(selected_stocks)} 只股票，"
+            f"其中低估股票 {valuation_df['is_undervalued'].sum()} 只"
         )
         return selected_stocks
 
@@ -330,7 +331,8 @@ class StockSelector:
         # This requires processing market data for all stocks in the pool
         # which can be computationally expensive. Simplify for now.
         logger.warning(
-            "Trend stock selection based on technical data for all stocks is complex. Using default selection."
+            "Trend stock selection based on technical data for all stocks is complex. "
+            "Using default selection."
         )
         limit = self.selector_config.get("trend_stocks_limit", 20)
         return self.stock_pool["symbol"].head(limit).tolist()
@@ -343,7 +345,8 @@ class StockSelector:
             return []
         # This requires getting event data for all stocks.
         logger.warning(
-            "Opportunistic stock selection based on event data is not fully implemented. Using default selection."
+            "Opportunistic stock selection based on event data is not fully implemented. "
+            "Using default selection."
         )
         limit = self.selector_config.get("opportunistic_stocks_limit", 10)
         return self.stock_pool["symbol"].sample(n=limit).tolist()

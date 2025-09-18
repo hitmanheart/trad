@@ -342,7 +342,7 @@ class TestFundamentalIntegration(unittest.TestCase):
 
         # 验证step方法正常工作
         state, reward, done, truncated, info = env.step(0)  # 持有
-        assert isinstance(reward, (int, float))
+        assert isinstance(reward, int | float)
 
     def test_fundamental_cache_mechanism(self):
         """测试基本面数据缓存机制"""
@@ -395,7 +395,7 @@ class TestFundamentalIntegration(unittest.TestCase):
 
         # 验证step方法在基本面出错时仍能正常工作
         state, reward, done, truncated, info = env.step(1)
-        assert isinstance(reward, (int, float))
+        assert isinstance(reward, int | float)
 
 
 if __name__ == "__main__":

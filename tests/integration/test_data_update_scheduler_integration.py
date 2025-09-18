@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import pytest
 
-from config.config_manager import ConfigManager
+from config import UnifiedConfigManagerV2
 from core.data.data_update_scheduler import (
     DataUpdateScheduler,
     DataUpdateSchedulerConfig,
@@ -38,7 +38,7 @@ class TestDataUpdateSchedulerIntegration:
         self.config_file = os.path.join(self.temp_dir, "test_config.json")
 
         # 初始化配置管理器
-        self.config_manager = ConfigManager(self.config_file)
+        self.config_manager = UnifiedConfigManagerV2()
 
         # 初始化系统状态
         self.system_status = SystemStatus()
@@ -314,7 +314,7 @@ class TestDataUpdateSchedulerIntegration:
         """测试优雅关闭"""
         # 不启动调度器，只测试基本功能
         # 添加一些任务到队列
-        for i in range(3):
+        for _i in range(3):
             self.scheduler.trigger_manual_update(DataUpdateTaskType.SHARE_CAPITAL)
 
         # 验证任务已添加到队列

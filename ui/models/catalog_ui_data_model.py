@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import Enum
 
-from services.gap_analysis_service import GapAnalysisResult, GapInfo
+from services.gap_analysis_service import GapInfo, UnifiedGapAnalysisResult
 from trad_data.data_type_definitions import DataType
 
 
@@ -324,7 +324,7 @@ class CatalogUIDataModel:
     detailed_coverage: dict[DataType, list[DataCoverageInfo]] = field(default_factory=dict)
 
     # Gap分析汇总
-    gap_analysis_summary: GapAnalysisResult | None = None
+    gap_analysis_summary: UnifiedGapAnalysisResult | None = None
 
     # 下载任务状态（如果有正在进行的下载）
     active_download_tasks: list[str] = field(default_factory=list)

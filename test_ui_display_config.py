@@ -11,10 +11,12 @@ if __name__ == "__main__":
         print("=== UI显示配置重构验证 ===")
 
         # 初始化依赖服务
-        from core.data.catalog_service import CatalogService
+        from core.di.bootstrap import get_initialized_container
+        from core.interfaces.data_catalog_service import IDataCatalogService
         from services.gap_analysis_service import GapAnalysisService
 
-        catalog_service = CatalogService()
+        container = get_initialized_container()
+        catalog_service = container.get(IDataCatalogService)
         gap_analysis_service = GapAnalysisService()
 
         # 初始化UI数据服务

@@ -66,7 +66,8 @@ def test_enhanced_gap_calculation():
             print("\n详细缺口信息:")
             for i, gap in enumerate(result.gaps[:5]):  # 只显示前5个缺口
                 print(
-                    f"  缺口{i + 1}: {gap.symbol} - {gap.start_date} ~ {gap.end_date} ({gap.gap_days}天)"
+                    f"  缺口{i + 1}: {gap.symbol} - {gap.start_date} ~ "
+                    f"{gap.end_date} ({gap.gap_days}天)"
                 )
                 if gap.metadata:
                     print(f"    元数据: {gap.metadata}")

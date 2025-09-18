@@ -23,8 +23,8 @@ from services.unified_data_status_service import (
     DataGapInfo,
     DataStatusInfo,
     DataStatusLevel,
-    GapAnalysisResult,
     UnifiedDataStatusService,
+    UnifiedGapAnalysisResult,
 )
 from ui.components.data_status_display import DataStatusDisplay
 
@@ -184,7 +184,7 @@ class TestDataStatusDisplay:
         status_info.recommended_action = "请检查数据源"
 
         # 执行测试
-        analysis_result = GapAnalysisResult(
+        analysis_result = UnifiedGapAnalysisResult(
             gaps=[gap.__dict__ for gap in gaps],
             status_info=status_info,
             analysis_time=datetime.now(),
@@ -231,7 +231,7 @@ class TestDataStatusDisplay:
         status_info.recommended_action = None
 
         # 执行测试
-        analysis_result = GapAnalysisResult(
+        analysis_result = UnifiedGapAnalysisResult(
             gaps=[],
             status_info=status_info,
             analysis_time=datetime.now(),
@@ -397,7 +397,7 @@ class TestDataStatusDisplay:
         status_info = None
 
         # 执行测试
-        analysis_result = GapAnalysisResult(
+        analysis_result = UnifiedGapAnalysisResult(
             gaps=[],
             status_info=status_info,
             analysis_time=datetime.now(),
@@ -455,8 +455,8 @@ class TestDataStatusDisplay:
         status_info.last_check_time = datetime.now()
         status_info.recommended_action = None
 
-        # 创建GapAnalysisResult，total_gaps=10但gaps列表只有前5个
-        analysis_result = GapAnalysisResult(
+        # 创建UnifiedGapAnalysisResult，total_gaps=10但gaps列表只有前5个
+        analysis_result = UnifiedGapAnalysisResult(
             gaps=gaps[:5],  # 只传入前5个作为详情
             status_info=status_info,
             analysis_time=datetime.now(),

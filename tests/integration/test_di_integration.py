@@ -253,10 +253,10 @@ class TestDIIntegration(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "Service creation failed"):
             container.get(failing_service)
 
-        # 验证未注册服务返回None
+        # 验证未注册服务抛出异常
         non_existent_service = StringService("non_existent_service")
-        result = container.get(non_existent_service)
-        self.assertIsNone(result)
+        with self.assertRaises(ValueError):
+            container.get(non_existent_service)
 
     def test_container_isolation(self):
         """测试容器隔离性"""

@@ -262,7 +262,10 @@ class TestExceptionRefactorSuggester:
             file_path="test.py",
             line_start=10,
             line_end=13,
-            code_snippet="try:\n    self.connection = create_connection()\nexcept ConnectionError:\n    self.connection = None",
+            code_snippet=(
+                "try:\n    self.connection = create_connection()\nexcept "
+                "ConnectionError:\n    self.connection = None"
+            ),
             exception_types=["ConnectionError"],
             operation="connection_init",
             suggested_handler="data",  # 修正为匹配_generate_refactor_code的逻辑
@@ -285,7 +288,9 @@ class TestExceptionRefactorSuggester:
             file_path="test.py",
             line_start=5,
             line_end=8,
-            code_snippet="try:\n    data = json.load(f)\nexcept json.JSONDecodeError:\n    data = {}",
+            code_snippet=(
+                "try:\n    data = json.load(f)\nexcept json.JSONDecodeError:\n    " "data = {}"
+            ),
             exception_types=["JSONDecodeError"],
             operation="data_load",
             suggested_handler="data",  # 修正为匹配_generate_refactor_code的逻辑
@@ -308,7 +313,10 @@ class TestExceptionRefactorSuggester:
             file_path="test.py",
             line_start=8,
             line_end=11,
-            code_snippet="try:\n    response = requests.get(url)\nexcept requests.RequestException:\n    response = None",
+            code_snippet=(
+                "try:\n    response = requests.get(url)\nexcept "
+                "requests.RequestException:\n    response = None"
+            ),
             exception_types=["RequestException"],
             operation="api_call",
             suggested_handler="api",  # 修正为匹配_generate_refactor_code的逻辑

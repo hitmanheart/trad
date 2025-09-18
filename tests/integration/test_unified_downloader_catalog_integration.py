@@ -22,9 +22,9 @@ import pytest
 project_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(project_root))
 
-from config.path_manager import PathManager
-from core.data.catalog_service import CatalogService, CatalogSnapshot
-from services.unified_data_downloader import UnifiedDataDownloader
+from config.path_manager import PathManager  # noqa: E402
+from core.data.catalog_service import CatalogService, CatalogSnapshot  # noqa: E402
+from services.unified_data_downloader import UnifiedDataDownloader  # noqa: E402
 
 
 class TestUnifiedDownloaderCatalogIntegration:
@@ -231,8 +231,6 @@ class TestUnifiedDownloaderCatalogIntegration:
         entry = entries[0]
         assert entry.records == len(sample_stock_data)
         # 将字符串日期转换为date对象进行比较
-        from datetime import datetime
-
         expected_date = date(2024, 1, 2)
         actual_date = datetime.strptime(entry.date_end, "%Y-%m-%d").date()
         assert actual_date == expected_date
@@ -267,7 +265,7 @@ class TestUnifiedDownloaderCatalogIntegration:
             base_price = 10.0 + (hash(symbol) % 50)  # 不同symbol有不同基础价格
             prices = []
             current_price = base_price
-            for i in range(10):
+            for _i in range(10):
                 # 随机波动，但保持合理范围
                 change = random.uniform(-0.5, 0.5)
                 current_price = max(1.0, current_price + change)  # 确保价格不为负
@@ -393,7 +391,7 @@ class TestUnifiedDownloaderCatalogIntegration:
                 random.seed(42)  # 固定随机种子确保测试可重复
                 base_price = 10.0
                 close_prices = []
-                for i in range(result["records"]):
+                for _i in range(result["records"]):
                     # 生成基于随机波动的价格
                     volatility = random.uniform(-0.05, 0.05)  # ±5%波动
                     price = base_price * (1 + volatility)

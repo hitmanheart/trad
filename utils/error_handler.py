@@ -47,7 +47,9 @@ def error_handler(func: F) -> F:
             except Exception:
                 # 非Streamlit环境或提示失败，降级到打印
                 print(
-                    f"[UI-ERROR] trace_id={trace_id} func={getattr(func, '__name__', str(func))} error={e}"
+                    f"[UI-ERROR] trace_id={trace_id} "
+                    f"func={getattr(func, '__name__', str(func))} "
+                    f"error={e}"
                 )
             return None
 

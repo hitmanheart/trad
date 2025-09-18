@@ -79,9 +79,9 @@ class TestRefactoredDataManagementPage:
     def test_perform_detailed_analysis_success(self):
         """测试详细分析成功"""
         # 模拟分析结果
-        from services.unified_data_status_service import GapAnalysisResult
+        from services.unified_data_status_service import UnifiedGapAnalysisResult
 
-        mock_result = Mock(spec=GapAnalysisResult)
+        mock_result = Mock(spec=UnifiedGapAnalysisResult)
         mock_result.analysis_time = datetime.now()
 
         # 执行测试

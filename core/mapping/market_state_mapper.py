@@ -78,7 +78,7 @@ class MarketStateMapper:
 
         except Exception as e:
             logger.error(f"映射市场状态失败: {e}")
-            raise MappingError(f"映射市场状态失败: {e}", source=market)
+            raise MappingError(f"映射市场状态失败: {e}", source=market) from e
 
     def _extract_state_from_dict(self, state_dict: dict[str, Any]) -> str:
         """从字典中提取状态信息
@@ -140,7 +140,7 @@ class MarketStateMapper:
         for standard_state, keywords in keywords_mapping.items():
             if any(keyword in state_key_lower for keyword in keywords):
                 # 在映射中查找对应的标准状态
-                for key, value in mapping.items():
+                for _key, value in mapping.items():
                     if standard_state in value:
                         return value
 

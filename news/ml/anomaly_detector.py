@@ -258,7 +258,9 @@ if __name__ == "__main__":
     print(f"检测到 {len(anomalies)} 个异常")
     for anomaly in anomalies[:5]:
         print(
-            f"类型: {anomaly['anomaly_type']}, 严重程度: {anomaly['severity']}, 分数: {anomaly['anomaly_score']:.3f}"
+            f"类型: {anomaly['anomaly_type']}, "
+            f"严重程度: {anomaly['severity']}, "
+            f"分数: {anomaly['anomaly_score']:.3f}"
         )
 
     # 测试实时监控系统

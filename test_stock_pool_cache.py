@@ -14,9 +14,8 @@ import sys
 import time
 from pathlib import Path
 
-from config.app_config import AppConfig
-
 from cache.stock.stock_pool_cache import StockPoolFileCache
+from config.app_config import AppConfig
 from services.data_baseline_service import DataBaselineService, DataType
 from trad_data.stock_pool_factory import StockPoolManagerFactory
 

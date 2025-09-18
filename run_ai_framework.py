@@ -83,7 +83,9 @@ def main():
         # 5. 实例化AI进化框架
         logger.info("🤖 实例化 AI 核心组件...")
         backtest_engine = BacktestEngine(config)
-        hyperparameter_optimizer = HyperparameterOptimizer(backtest_engine, ssot_evaluator)
+        hyperparameter_optimizer = HyperparameterOptimizer(
+            backtest_engine=backtest_engine, evaluator=ssot_evaluator
+        )
         ai_framework = AIEvolutionaryFramework(
             backtest_engine=backtest_engine,
             evaluator=ssot_evaluator,

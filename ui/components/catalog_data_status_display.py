@@ -85,7 +85,8 @@ class CatalogDataStatusDisplay:
 
         with col2:
             st.markdown(
-                f"**系统状态**: <span style='color: {status_color}'>{overall_status.value.upper()}</span>",
+                f"**系统状态**: <span style='color: {status_color}'>"
+                f"{overall_status.value.upper()}</span>",
                 unsafe_allow_html=True,
             )
             st.caption(f"更新时间: {ui_data.generated_at.strftime('%Y-%m-%d %H:%M:%S')}")
@@ -137,7 +138,8 @@ class CatalogDataStatusDisplay:
         status_color = self.config.status_colors[stock_stats.overall_status]
 
         st.markdown(
-            f"{status_icon} <span style='color: {status_color}'>**{stock_stats.overall_status.value.upper()}**</span>",
+            f"{status_icon} <span style='color: {status_color}'>"
+            f"**{stock_stats.overall_status.value.upper()}**</span>",
             unsafe_allow_html=True,
         )
 
@@ -172,7 +174,8 @@ class CatalogDataStatusDisplay:
         status_color = self.config.status_colors[overall_status]
 
         st.markdown(
-            f"{status_icon} <span style='color: {status_color}'>**{overall_status.value.upper()}**</span>",
+            f"{status_icon} <span style='color: {status_color}'>"
+            f"**{overall_status.value.upper()}**</span>",
             unsafe_allow_html=True,
         )
 
@@ -192,7 +195,8 @@ class CatalogDataStatusDisplay:
         status_color = self.config.status_colors[fund_data_stats.overall_status]
 
         st.markdown(
-            f"{status_icon} <span style='color: {status_color}'>**{fund_data_stats.overall_status.value.upper()}**</span>",
+            f"{status_icon} <span style='color: {status_color}'>"
+            f"**{fund_data_stats.overall_status.value.upper()}**</span>",
             unsafe_allow_html=True,
         )
 
@@ -231,7 +235,8 @@ class CatalogDataStatusDisplay:
         status_color = self.config.status_colors[index_stats.overall_status]
 
         st.markdown(
-            f"{status_icon} <span style='color: {status_color}'>**{index_stats.overall_status.value.upper()}**</span>",
+            f"{status_icon} <span style='color: {status_color}'>"
+            f"**{index_stats.overall_status.value.upper()}**</span>",
             unsafe_allow_html=True,
         )
 
@@ -260,7 +265,7 @@ class CatalogDataStatusDisplay:
         """渲染Gap分析结果区域"""
         st.subheader("🔍 数据缺口分析")
 
-        # 这里需要根据GapAnalysisResult的实际结构来实现
+        # 这里需要根据UnifiedGapAnalysisResult的实际结构来实现
         # 暂时提供一个基本框架
 
         if hasattr(gap_analysis, "total_gaps") and gap_analysis.total_gaps > 0:

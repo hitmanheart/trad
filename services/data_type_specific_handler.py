@@ -691,8 +691,8 @@ class IndexDataTypeHandler(BaseDataTypeHandler):
 class DataTypeSpecificHandler(UnifiedBaseManager):
     """数据类型特殊处理逻辑统一管理器"""
 
-    def __init__(self):
-        super().__init__()
+    def _initialize(self, **kwargs) -> None:
+        """初始化数据类型特殊处理器"""
         self.logger = logging.getLogger(__name__)
 
         # 初始化各类型处理器

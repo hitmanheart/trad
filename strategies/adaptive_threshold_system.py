@@ -156,7 +156,8 @@ class AdaptiveThresholdSystem:
                 state_data = merged_data[merged_data["market_state"] == state]
                 if len(state_data) < 20:
                     logger.warning(
-                        f"Not enough data for state {state} (found {len(state_data)} samples), skipping training."
+                        f"Not enough data for state {state} "
+                        f"(found {len(state_data)} samples), skipping training."
                     )
                     continue
 
@@ -264,5 +265,6 @@ class AdaptiveThresholdSystem:
             self.train_model(market_data, risk_metrics, threshold_data)
         else:
             logger.info(
-                f"No update needed. Current count: {self.update_count}/{self.config['update_frequency']}"
+                f"No update needed. Current count: "
+                f"{self.update_count}/{self.config['update_frequency']}"
             )

@@ -13,7 +13,6 @@ sys.path.insert(0, "/app")
 
 from config.path_manager import PathManager
 from core.config.data_type_config_manager import data_type_config_manager
-from core.data.catalog_service import CatalogService
 
 
 def test_data_type_configs():
@@ -101,7 +100,11 @@ def test_catalog_service_scan():
     print("\n=== 测试4: CatalogService扫描功能测试 ===")
 
     try:
-        catalog_service = CatalogService()
+        from core.di.bootstrap import get_initialized_container
+        from core.interfaces.data_catalog_service import IDataCatalogService
+
+        container = get_initialized_container()
+        catalog_service = container.get(IDataCatalogService)
         print("CatalogService初始化成功")
 
         # 测试不同数据类型的扫描

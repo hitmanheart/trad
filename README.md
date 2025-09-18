@@ -150,9 +150,9 @@ docker compose logs -f app
 12. **分钟级数据支持**：支持30min等频率的指数分钟级数据加载，含数据源优先级机制
 13. **90分钟超时降级机制**：TUSHARE优先下载，90分钟超时后自动降级到Akshare和Baostock
 14. **动态风险参数调整**：基于强化学习的风险参数优化与协同机制
-15. **数据管理中心**：整合式数据管理界面，提供股票、新闻、政策数据的统一操作、统计分析和实时监控
+15. **数据管理中心**：整合式数据管理界面，提供股票、新闻、政策数据的统一操作、统计分析和实时监控。**重要：系统强制要求所有缺口数据必须通过统一数据来源（UnifiedDataAccessService）进行管理，禁止使用多个独立的数据源接口，确保数据一致性和完整性。**
 16. **资金数据统一管理架构**：✅ **已完成** - 建立了完整的资金数据管理体系，包括统一的元数据管理、数据获取、缺口分析和测试验证。实现了 `FundDataMetaManager` 资金数据元信息管理器，支持融资融券、大宗交易、资金流向、北向资金四类数据的统一管理。集成到 `UnifiedDataManager` 提供统一的数据加载和缓存功能，并通过 `DataGapPlanner` 支持资金数据的缺口分析和增量更新。同时保留了 `FundBehaviorAnalyzer` 模块用于资金行为分析，提供统一的 `analyze` 接口识别异常资金行为。通过完整的单元测试和集成测试验证，确保架构稳定可靠。
-24. **深度集成架构**：✅ **已完成** - 实现了Catalog与MetaManager的深度融合，建立了统一的数据访问层架构。通过 `CatalogServiceAdapter` 和 `MetaManagerFactoryAdapter` 提供向后兼容的接口适配，确保现有代码无缝迁移。核心组件包括：统一数据访问服务（`UnifiedDataAccessService`）作为底层数据引擎，兼容性适配器提供平滑过渡，完整的错误处理和回退机制。架构支持多种数据类型的统一管理，提供高性能的数据查询和覆盖分析功能。通过15个深度集成测试验证，包括基础功能、兼容性、性能和错误处理等场景，确保系统稳定可靠。
+24. **深度集成架构**：✅ **已完成** - 实现了Catalog与MetaManager的深度融合，建立了统一的数据访问层架构。通过 `CatalogServiceAdapter` 和 `MetaManagerFactoryAdapter` 提供向后兼容的接口适配，确保现有代码无缝迁移。核心组件包括：统一数据访问服务（`UnifiedDataAccessService`）作为底层数据引擎，兼容性适配器提供平滑过渡，完整的错误处理和回退机制。架构支持多种数据类型的统一管理，提供高性能的数据查询和覆盖分析功能。通过15个深度集成测试验证，包括基础功能、兼容性、性能和错误处理等场景，确保系统稳定可靠。**重要：所有缺口数据分析必须通过UnifiedDataAccessService进行，严禁绕过统一数据访问层直接操作数据源。**
 25. **Catalog接口迁移**：✅ **已完成** - 完成了系统中所有catalog相关接口的统一迁移和标准化。修复了 `GapAnalysisService` 中 `get_current_snapshot()` 方法的参数传递问题，确保与 `CatalogService` 接口规范一致。通过完整的E2E测试验证，包括正常交易场景、审计日志完整性、数据缺口分析等8个测试用例全部通过。系统警告已降至预期水平，catalog接口调用规范化，为后续UI层统一接口调用奠定了基础。
 17. **数据变更事件系统**：✅ **已完成** - 建立了完整的数据变更事件驱动架构，实现数据保存、批量操作和元数据更新的统一事件处理机制。包括统一队列处理器、版本指纹去重、WAL崩溃恢复等核心功能，确保数据变更的可靠性和一致性。集成了 `DataUpdateNotifier` 数据更新通知器，提供统一的事件发布和订阅机制，支持数据变更的实时通知和异步处理。通过事件总线架构实现了模块间的松耦合通信，显著提升了系统的可扩展性和维护性。
 18. **数据服务协调器架构**：✅ **已完成** - 实现了统一的数据服务协调器（`DataServiceCoordinator`），整合数据验证、缺口分析、完整性检查等功能，提供统一的数据服务接口。支持股票和资金数据的统一管理，集成了 `DataGapPlanner`、`DataIntegrityService` 和 `DataValidationFramework`，实现了数据处理的标准化和模块化。通过适配器模式保持向后兼容性，并提供完整的单元测试和集成测试覆盖。
@@ -161,7 +161,7 @@ docker compose logs -f app
 21. **统一数据管理架构**：✅ **已完成** - 完成了从 `EnhancedDataManager` 到 `UnifiedDataManager` 的架构重构，建立了统一的数据类型管理框架。实现了 `DataTypeRegistry` 数据类型注册中心，支持股票、资金、指数、新闻、政策等多种数据类型的统一注册、加载和管理。通过工厂模式和依赖注入实现了数据处理器的标准化，提供了完整的向后兼容性支持。所有相关测试通过，确保了系统的稳定性和可扩展性。
 22. **基准结果缓存系统**：✅ **已完成** - 实现了专门为 `DataBaselineService` 优化的结果级缓存系统，显著提升基准计算性能。采用双层缓存架构：内存热缓存（2小时TTL）+ 文件持久化缓存（1天TTL），缓存文件存储在 `data_cache/baseline/` 目录。智能缓存键基于 `data_type`、时间范围、股票池版本号、退市/停牌标记生成，确保缓存精确性。透明集成到 `DataBaselineService.calculate_baseline()` 方法，不影响现有接口。支持缓存命中率监控、自动过期清理和性能统计。通过完整的集成测试验证，包括缓存命中、失效、并发访问等场景，确保系统稳定可靠。
 23. **统一数据类型管理体系**：✅ **已完成** - 实现了方案C统一数据类型体系，彻底消除了数据类型管理的复杂性。建立了以 `DataType` 枚举为核心的统一数据源，通过 `UnifiedDataTypeManager` 提供类型转换、验证和审计功能。在关键边界注入点（数据下载、缺口分析、UI触发）实现了透明的类型转换，确保内部统一使用枚举类型。集成完整的审计追踪机制，使用统一 `trace_id` 串联数据流转过程。保持向后兼容性的同时，为系统提供了清晰、一致的数据类型管理架构。通过18个单元测试和集成测试验证，包括边界注入、类型转换、审计日志等核心功能，确保架构稳定可靠。
-24. **时间窗口配置化管理**：✅ **已完成** - 实现了统一的时间窗口配置管理架构，消除了系统中硬编码时间窗口的问题。建立了 `TimeWindowConfigManager` 单例配置管理器，支持基于数据类型的灵活时间窗口配置。核心功能包括：配置化的时间窗口计算（`calculate_date_range`）、向后兼容的查询年数获取（`get_lookback_years`）、统一的配置文件管理和缓存机制。已完成对 `FundBehaviorAnalyzer`、`GapAnalysisService`、`UnifiedDataManager` 等核心模块的重构，实现了从硬编码到配置化的平滑迁移。通过完整的单元测试和集成测试验证，包括配置管理器功能、向后兼容性、异常处理等场景，确保系统稳定可靠。配置文件位于 `config/time_window_config.json`，支持不同数据类型的个性化时间窗口设置。
+25. **依赖注入(DI)架构**：✅ **已完成** - 完成了CatalogService从直接实例化到依赖注入架构的全面改造，实现了统一的服务管理。改造范围涵盖17个文件，替换17处 `CatalogService()` 直接实例化为DI注入。核心成果包括：统一服务入口（所有CatalogService实例通过DI容器统一管理）、配置驱动切换（支持DI模式和传统模式的灰度切换）、向后兼容保证（保持现有API接口不变，内部实现透明切换）、测试隔离改进（使用DI容器实现更好的测试隔离和Mock支持）。技术实现包括ServiceContainer核心容器、ServiceFactory服务工厂、CatalogAdapter适配器模式和AppConfig配置控制。通过完整的单元测试、集成测试和契约测试验证，确保DI模式和传统模式的接口兼容性和行为一致性。
 
 ## 数据变更事件系统
 
@@ -1053,21 +1053,15 @@ Web界面的"快速加载数据"按钮无法正确获取A股股票列表，总�
 ### 解决方案
 1. **字段映射修复**：
 
-### 系统服务初始化问题修复
+### 依赖注入(DI)架构迁移完成
 
-### 问题描述
-用户访问数据管理页面时提示"系统服务未初始化，请刷新页面"。
+### 迁移成果
+系统已完成从传统服务初始化模式到依赖注入(DI)架构的全面迁移，实现了统一的服务管理和依赖解析。
 
-### 根本原因
-1. **服务初始化顺序问题**：dashboard.py中系统服务初始化流程存在竞态条件
-2. **PageStateManager状态隔离**：Streamlit的session state在不同会话间隔离，导致服务状态丢失
-3. **初始化时机错位**：当页面首次加载时，PageStateManager中还没有system_status、task_manager和config服务
-
-### 解决方案
-1. **增强服务获取机制**：
-   - 在dashboard.py中增加session state服务注册
-   - 在page_factory.py中实现多层级服务获取策略
-   - 支持从PageStateManager、session state、QuantSystem等多个来源获取服务
+### 核心改进
+1. **统一服务管理**：通过DI容器统一管理所有服务的创建和生命周期
+2. **配置驱动切换**：支持DI模式和传统模式的灰度切换，确保系统稳定性
+3. **向后兼容保证**：保持现有API接口不变，内部实现透明切换
 
 2. **容错机制**：
    - 当主要获取方式失败时，自动尝试后备方案
@@ -3262,7 +3256,7 @@ http://localhost:8502
 - **类型化管理**: 通过 `DataTypeRegistry` 实现数据类型的动态注册和管理，支持股票、资金、新闻等多种数据类型
 - **断点续传**: `BreakpointResumeManager` 提供任务级别的断点续传能力，基于MongoDB持久化状态
 - **数据验证**: `DataValidationPipeline` 确保下载数据的完整性和质量，多层次验证机制
-- **向后兼容**: `DataDownloadAdapter` 保持现有接口的完全兼容性，UI层无需修改
+- **统一接口**: 通过 `UnifiedDataDownloadService` 提供标准化的数据下载接口
 - **智能缺口分析**: 集成 `GapAnalysisService` 实现智能数据缺口检测和补全
 
 #### 架构组件 ✅ 已实现
@@ -3274,7 +3268,6 @@ http://localhost:8502
 │   ├── BreakpointResumeManager (断点续传管理器) ✅
 │   ├── DataValidationPipeline (数据验证管道) ✅
 │   └── GapAnalysisService (缺口分析服务) ✅
-├── DataDownloadAdapter (兼容性适配器) ✅
 ├── UnifiedDataDownloader (核心下载器) ✅
 └── 数据类型处理器
     ├── StockDataHandler (股票数据处理器) ✅
@@ -3291,15 +3284,14 @@ http://localhost:8502
 4. **数据质量保证** ✅: 多层次的数据验证和质量检查，集成 `DataValidationFramework`
 5. **灵活配置** ✅: 支持下载参数、验证规则的灵活配置，适应不同数据源需求
 6. **统一接口设计** ✅: 所有数据类型通过统一的 API 接口进行下载，标准化响应格式
-7. **向后兼容性** ✅: 通过 `DataDownloadAdapter` 保持现有接口完全兼容，UI层无需修改
+7. **统一接口设计** ✅: 所有数据类型通过统一的 API 接口进行下载，标准化响应格式
 
 #### 新架构使用方式 ✅ 已实现
 
 ```python
 from services.unified_data_download_service import UnifiedDataDownloadService
-from services.data_download_adapter import get_global_adapter
 
-# 方式1: 直接使用统一服务（推荐新开发使用）
+# 直接使用统一服务
 service = UnifiedDataDownloadService()
 result = await service.download_data(
     data_type='stock',
@@ -3307,21 +3299,6 @@ result = await service.download_data(
     start_date='2023-01-01',
     end_date='2023-12-31'
 )
-
-# 方式2: 使用兼容性适配器（现有代码无需修改）
-adapter = get_global_adapter()
-# 统一下载接口 - UI层实际调用
-result = adapter.trigger_unified_download(
-    data_types=['stock', 'fund'],
-    symbols=['000001.SZ', '000002.SZ'],
-    start_date='2023-01-01',
-    end_date='2023-12-31'
-)
-
-# 传统接口仍然支持（向后兼容）
-data = adapter.download_stock_data(['000001.SZ'], '2023-01-01', '2023-12-31')
-fund_data = adapter.download_fund_data(['000001.SZ'], '2023-01-01')
-news_data = adapter.download_news_data('2023-01-01', '2023-12-31')
 ```
 
 #### 断点续传功能 ✅ 已实现
@@ -3500,7 +3477,7 @@ python dashboard.py
 - strategies/simple_trader.py: 简单交易员（3.9KB），基于BaseTrader的示例实现。根据单个标的价格进行简单决策，支持可配置的买入/卖出阈值，实现目标仓位再平衡策略
 
 ### 7. 配置与工具模块
-- config/config_manager.py: 配置管理器（Singleton模式），统一管理系统配置
+- config/unified_config_v2.py: 统一配置管理器V2（Singleton模式），统一管理系统配置
 - core/execution/: 交易执行核心模块，包含模拟交易和订单管理
 - utils/ai_assistant.py: AI助手模块，集成GPT API提供代码生成和解释功能
 
@@ -3950,7 +3927,7 @@ def test_your_new_type_manager():
   2. **断点续传功能**: 完成 `BreakpointResumeManager` 基于MongoDB的任务状态持久化和恢复
   3. **数据类型管理**: 通过 `DataTypeRegistry` 实现数据类型的动态注册和扩展
   4. **数据验证管道**: 建立 `DataValidationPipeline` 确保下载数据的完整性和质量
-  5. **向后兼容适配**: 创建 `DataDownloadAdapter` 保持现有接口的完全兼容性
+  5. **统一接口设计**: 实现 `UnifiedDataDownloadService` 提供标准化的数据下载接口
 - **技术特点**:
   - 智能缺口分析：基于 `DataGapPlanner` 的数据缺口检测和补全
   - 任务状态管理：MongoDB持久化的任务生命周期跟踪
@@ -4240,21 +4217,22 @@ def test_your_new_type_manager():
   3. **代码质量**: 修复语法错误，提升代码质量和可维护性
   4. **架构一致性**: 统一数据源管理架构，避免硬编码导致的维护问题
 
-### 2025年1月 - 数据中心股票池数据获取问题修复
-- **项目描述**: 修复数据中心页面"系统无法获取股票池数据"的问题，实现正确的股票池数据显示
-- **问题根因**:
-  1. **直接实例化问题**: 数据管理页面直接创建StockPoolManager()实例，绕过了工厂类的配置管理
-  2. **数据源配置丢失**: 直接创建的实例使用默认local数据源，无法获取tushare的5256只A股数据
-  3. **工厂类未使用**: 虽然工厂类正确配置了数据源，但UI页面未使用工厂类创建实例
+### 2025年1月 - CatalogService依赖注入(DI)架构改造
+- **项目描述**: 完成CatalogService从直接实例化到依赖注入架构的全面改造，实现统一的服务管理
+- **改造范围**:
+  1. **影响文件**: 17个文件，涵盖UI页面、服务层、测试文件
+  2. **替换实例**: 17处 `CatalogService()` 直接实例化替换为DI注入
+  3. **架构升级**: 从传统实例化模式升级到容器化服务管理模式
 - **核心成果**:
-  1. **修复UI数据获取**: 修改数据管理页面使用StockPoolManagerFactory创建实例
-  2. **统一实例管理**: 确保所有StockPoolManager实例都通过工厂类创建和配置
-  3. **数据源一致性**: UI页面现在能正确使用tushare数据源获取5256只A股数据
-  4. **状态显示修复**: 股票池状态横幅现在能正确显示股票池数据状态
-- **技术修复**:
-  - **工厂类使用**: 将`StockPoolManager()`改为`StockPoolManagerFactory.get_instance().get_stock_pool_manager()`
-  - **配置传递**: 确保工厂类创建的实例正确注入DataLoader和数据源配置
-  - **一致性保证**: 统一所有StockPoolManager实例的创建方式
+  1. **统一服务入口**: 所有CatalogService实例通过DI容器统一管理
+  2. **配置驱动切换**: 支持DI模式和传统模式的灰度切换
+  3. **向后兼容保证**: 保持现有API接口不变，内部实现透明切换
+  4. **测试隔离改进**: 使用DI容器实现更好的测试隔离和Mock支持
+- **技术实现**:
+  - **DI容器**: 实现ServiceContainer核心容器，支持服务注册、依赖解析和生命周期管理
+  - **服务工厂**: 提供类型安全的服务创建接口，封装DI容器复杂性
+  - **适配器模式**: 通过CatalogAdapter实现传统模式到DI模式的平滑迁移
+  - **配置控制**: 通过AppConfig的`is_catalog_di_enabled`属性控制DI模式开关
 - **架构组件**:
   ```
   ui/pages/

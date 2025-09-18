@@ -88,7 +88,10 @@ class TestCatalogService:
         """测试文件处理"""
         # 创建测试文件
         test_file = temp_dir / "000001.csv"
-        test_content = "date,symbol,close\n2024-01-01,000001,10.5\n2024-01-02,000001,10.8\n2024-01-03,000001,11.0\n"
+        test_content = (
+            "date,symbol,close\n2024-01-01,000001,10.5\n"
+            "2024-01-02,000001,10.8\n2024-01-03,000001,11.0\n"
+        )
         test_file.write_text(test_content, encoding="utf-8")
 
     @patch("core.data.catalog_service.audit_logger")

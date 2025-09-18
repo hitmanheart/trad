@@ -11,7 +11,7 @@ def test_page_factory_registers_dashboard():
     assert "dashboard" in pages_meta
 
     render = pf.get_page("dashboard")
-    assert isinstance(render, (types.FunctionType, types.BuiltinFunctionType))
+    assert isinstance(render, types.FunctionType | types.BuiltinFunctionType)
 
 
 def test_optional_pages_placeholder_registration():

@@ -13,6 +13,7 @@ import pytest
 
 from core.app_config import AppConfig, get_app_config, initialize_app, reset_app
 from core.di import Container, get_container, reset_container
+from core.di.exceptions import DependencyResolutionError
 from core.interfaces import ICacheManager, IConfigManager, IDataManager, IIndicatorCalculator
 
 
@@ -277,7 +278,7 @@ class TestAppConfigErrorHandling:
         app_config = AppConfig()
 
         # 尝试解析未注册的服务
-        with pytest.raises(Exception):  # 应该抛出依赖解析异常
+        with pytest.raises(DependencyResolutionError):  # 应该抛出依赖解析异常
             app_config.get_container().resolve(type("IUnknownService", (), {}))
 
     @patch("core.app_config.ConfigManager", side_effect=Exception("配置管理器初始化失败"))
@@ -286,7 +287,7 @@ class TestAppConfigErrorHandling:
         app_config = AppConfig()
 
         # 配置依赖时应该处理初始化失败
-        with pytest.raises(Exception):
+        with pytest.raises(DependencyResolutionError):
             app_config.initialize()
 
     def test_container_state_consistency(self):

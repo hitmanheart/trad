@@ -58,7 +58,8 @@ class PerformanceRetriever:
             end_date: 结束日期 (可选)。
 
         Returns:
-            pd.DataFrame: 包含每日收益率、波动率等指标的DataFrame，如果找不到数据则返回空的DataFrame。
+            pd.DataFrame: 包含每日收益率、波动率等指标的DataFrame，"
+            "如果找不到数据则返回空的DataFrame。
         """
         if not self.client or self.collection is None:
             logger.error("数据库未连接，无法获取性能数据。")

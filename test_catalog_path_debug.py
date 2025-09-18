@@ -7,7 +7,6 @@
 
 from pathlib import Path
 
-from core.data.catalog_service import CatalogService
 from trad_data.metadata.metadata_config import DATA_TYPE_CONFIGS, get_data_type_config
 
 
@@ -51,7 +50,11 @@ def test_path_configuration():
     # 3. 测试CatalogService扫描
     print("\n3. 测试CatalogService扫描:")
     try:
-        catalog_service = CatalogService()
+        from core.di.bootstrap import get_initialized_container
+        from core.interfaces.data_catalog_service import IDataCatalogService
+
+        container = get_initialized_container()
+        catalog_service = container.get(IDataCatalogService)
         entries = catalog_service.scan_data_directory("stock_daily")
         print(f"  CatalogService扫描到的条目数: {len(entries)}")
 

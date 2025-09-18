@@ -53,7 +53,10 @@ class GPTAssistant:
         """内部方法，用于调用OpenAI API并处理重试逻辑"""
         if self.mock_mode or not OPENAI_AVAILABLE:
             logger.warning("GPT助手处于模拟模式，返回示例响应")
-            return "# 模拟GPT-5响应\n这是一个模拟的响应结果。在实际使用中，这里将显示真实的GPT-5生成内容。"
+            return (
+                "# 模拟GPT-5响应\n这是一个模拟的响应结果。"
+                "在实际使用中，这里将显示真实的GPT-5生成内容。"
+            )
 
         retries = 0
         while retries < self.max_retries:
@@ -149,7 +152,10 @@ class GPTAssistant:
             if not system_prompt:
                 logger.error("无法加载Bug修复的提示")
                 return None
-            user_prompt = f"请修复以下 {language} 代码中的错误。\n错误信息: {error_message}\n代码:\n```\n{code}\n```"
+            user_prompt = (
+                f"请修复以下 {language} 代码中的错误。\n错误信息: {error_message}"
+                f"\n代码:\n```\n{code}\n```"
+            )
             response = self._call_api(
                 [
                     {"role": "system", "content": system_prompt},

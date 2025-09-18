@@ -11,7 +11,7 @@ from typing import Any
 
 from config.path_manager import PathManager
 
-from .config_manager import ConfigManager
+from .unified_config_v2 import UnifiedConfigManagerV2
 
 # 默认数据配置
 DEFAULT_DATA_CONFIG = {
@@ -100,13 +100,13 @@ class DataConfigManager:
         self._config = None
         self._config_manager = None
 
-    def _get_config_manager(self) -> ConfigManager:
+    def _get_config_manager(self) -> UnifiedConfigManagerV2:
         """获取配置管理器实例"""
         if self._config_manager is None:
             try:
-                self._config_manager = ConfigManager()
+                self._config_manager = UnifiedConfigManagerV2()
             except Exception:
-                # 如果无法获取ConfigManager，使用默认配置
+                # 如果无法获取UnifiedConfigManagerV2，使用默认配置
                 self._config_manager = None
         return self._config_manager
 

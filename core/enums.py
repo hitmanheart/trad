@@ -34,7 +34,10 @@ class HealthStatus:
         return status
 
     def __repr__(self) -> str:
-        return f"HealthStatus(healthy={self.healthy}, message='{self.message}', details={self.details})"
+        return (
+            f"HealthStatus(healthy={self.healthy}, "
+            f"message='{self.message}', details={self.details})"
+        )
 
     # 预定义的常用状态
     @classmethod

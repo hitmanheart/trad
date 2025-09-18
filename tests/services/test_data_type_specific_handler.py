@@ -397,7 +397,7 @@ class TestDataTypeSpecificHandler:
         scores = self.handler.calculate_priority_scores(DataType.STOCK, self.sample_gaps)
 
         assert len(scores) == len(self.sample_gaps)
-        for symbol, score in scores.items():
+        for __symbol, score in scores.items():
             assert isinstance(score, float)
             assert score > 0
 

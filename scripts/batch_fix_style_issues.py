@@ -11,7 +11,8 @@ from pathlib import Path
 # 说明：
 # 本脚本用于三类任务：
 # 1) 统计：按文件与规则分类统计 Ruff 报告与语法解析（py_compile）错误分布；输出汇总与报告文件
-# 2) 批量最小修复：针对"Expected an indented block"类错误（函数/类/if/for/while/try/with 后缺少缩进块），安全插入 pass
+# 2) 批量最小修复：针对"Expected an indented block"类错误
+#    （函数/类/if/for/while/try/with 后缺少缩进块），安全插入 pass
 #    修复前自动在 backups/auto/<timestamp>/ 下按相对路径创建备份文件
 # 3) Ruff 自动修复：针对指定的 Ruff 规则代码（如 E701）执行自动修复，支持 --fix 操作
 # 注意：
@@ -165,7 +166,8 @@ def stats_syntax(files: Iterable[Path]) -> dict[str, list[dict]]:
             oks.append(str(p))
         except py_compile.PyCompileError as e:
             # e.msg 包含人类可读信息，如：
-            # "Sorry: IndentationError: expected an indented block after function definition on line 9 "
+            # "Sorry: IndentationError: expected an indented block "
+            # "after function definition on line 9 "
             # "(main.py, line 10)"
             msg = getattr(e, "msg", "") or ""
             msg_lower = msg.lower()

@@ -199,7 +199,8 @@ class ApplicationBootstrap:
                     service = container.resolve(service_type)
                     if hasattr(service, "health_check"):
                         health_result = service.health_check()
-                        # 检查健康状态，支持多种格式：HealthStatus对象、{'healthy': True} 或 {'status': 'healthy'}
+                        # 检查健康状态，支持多种格式：HealthStatus对象、
+                        # {'healthy': True} 或 {'status': 'healthy'}
                         if hasattr(health_result, "healthy"):
                             # HealthStatus对象
                             is_healthy = health_result.healthy

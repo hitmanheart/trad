@@ -57,7 +57,7 @@ class TestStrategyGenerationIntegration(unittest.TestCase):
         self.mock_ai_framework_class.return_value = self.mock_ai_framework_instance
 
         # Mock HyperparameterOptimizer to avoid dependency on actual config files
-        self.hpo_patch = patch("strategies.hyperparameter_optimizer.HyperparameterOptimizer")
+        self.hpo_patch = patch("services.strategy_generation_service.HyperparameterOptimizer")
         self.mock_hpo_class = self.hpo_patch.start()
         self.mock_hpo_instance = MagicMock()
         self.mock_hpo_instance.run_optimization.return_value = (
@@ -132,8 +132,22 @@ class TestStrategyGenerationIntegration(unittest.TestCase):
         generation_service.ai_framework = self.mock_ai_framework_instance
 
         # 2. Run the generation cycle with required arguments
-        generation_service.run_generation_cycle(
+        report = generation_service.run_generation_cycle(
             strategy_config_name="base_strategy", evo_generations=5, hpo_trials_per_individual=10
+        )
+
+        # 2.1. Verify that run_generation_cycle returns a non-None report
+        self.assertIsNotNone(report, "run_generation_cycle should return a non-None report")
+        self.assertIsInstance(report, dict, "Report should be a dictionary")
+
+        # 验证报告包含预期字段（根据实际返回的字段调整）
+        self.assertIn("best_individual", report, "Report should contain best_individual")
+
+        # 验证最佳个体信息
+        best_individual = report["best_individual"]
+        self.assertIn("id", best_individual, "Best individual should have an id")
+        self.assertIn(
+            "performance", best_individual, "Best individual should have performance metrics"
         )
 
         # 3. Verify the results

@@ -132,7 +132,8 @@ class TrialRunEngine:
             print(f"  - 总记录数: {len(combined_data):,}")
             print(f"  - 股票数量: {combined_data['symbol'].nunique()}")
             print(
-                f"  - 时间范围: {self.results['data_stats']['date_range']['start']} 到 {self.results['data_stats']['date_range']['end']}"
+                f"  - 时间范围: {self.results['data_stats']['date_range']['start']} 到 "
+                f"{self.results['data_stats']['date_range']['end']}"
             )
 
             return combined_data
@@ -225,7 +226,8 @@ class TrialRunEngine:
             print(f"✓ 股票筛选完成，选中 {len(selected_stocks)} 只股票")
             for i, stock_info in enumerate(self.results["selected_stocks"][:5], 1):
                 print(
-                    f"  {i}. {stock_info['symbol']}: 评分={stock_info['score']:.3f}, 趋势={stock_info['price_trend']:.4f}"
+                    f"  {i}. {stock_info['symbol']}: "
+                    f"评分={stock_info['score']:.3f}, 趋势={stock_info['price_trend']:.4f}"
                 )
 
             return selected_stocks
@@ -394,7 +396,8 @@ class TrialRunEngine:
                     actual_total_amount += actual_amount
 
                     print(
-                        f"  ✓ {strategy['symbol']}: ¥{actual_amount:,.0f} ({actual_amount / self.config['initial_cash']:.1%}) - {shares}股"
+                        f"  ✓ {strategy['symbol']}: ¥{actual_amount:,.0f} "
+                        f"({actual_amount / self.config['initial_cash']:.1%}) - {shares}股"
                     )
                 else:
                     print(f"  ✗ {strategy['symbol']}: 金额过小，跳过 (¥{actual_amount:,.0f})")
@@ -411,7 +414,9 @@ class TrialRunEngine:
             }
 
             print(
-                f"\n✓ C4规模校准完成：{len(scaled_strategies)}只股票，总金额¥{actual_total_amount:,.0f} ({actual_total_amount / self.config['initial_cash']:.1%})"
+                f"\n✓ C4规模校准完成：{len(scaled_strategies)}只股票，"
+                f"总金额¥{actual_total_amount:,.0f} "
+                f"({actual_total_amount / self.config['initial_cash']:.1%})"
             )
 
             # 更新原策略列表中的买入策略
@@ -464,7 +469,9 @@ class TrialRunEngine:
                         # C5前兜底：检查最小成交额
                         if trade_value < self.config["min_trade_amount"]:
                             print(
-                                f"  ✗ {strategy['symbol']}: 成交额过小 (¥{trade_value:.0f} < ¥{self.config['min_trade_amount']})，风控拒单"
+                                f"  ✗ {strategy['symbol']}: 成交额过小 "
+                                f"(¥{trade_value:.0f} < "
+                                f"¥{self.config['min_trade_amount']})，风控拒单"
                             )
                             risk_rejected += 1
                             continue
@@ -517,7 +524,9 @@ class TrialRunEngine:
                                 del self.account_baseline["positions"][strategy["symbol"]]
 
                         print(
-                            f"  ✓ {trade['trade_id']}: {strategy['signal']} {trade['symbol']} {quantity}股 @ ¥{strategy['current_price']:.2f} (¥{trade_value:,.0f})"
+                            f"  ✓ {trade['trade_id']}: {strategy['signal']} "
+                            f"{trade['symbol']} {quantity}股 @ "
+                            f"¥{strategy['current_price']:.2f} (¥{trade_value:,.0f})"
                         )
 
             self.results["trades"] = trades
@@ -863,8 +872,10 @@ class TrialRunEngine:
 ## 📊 核心指标概览
 
 ### C4 融合调度规模校准
-- **目标总仓规模**: ¥{c4_scaling.get("target_gross_amount", 0):,.0f} ({c4_scaling.get("target_gross_ratio", 0) * 100:.1f}%)
-- **实际总仓规模**: ¥{c4_scaling.get("actual_gross_amount", 0):,.0f} ({c4_scaling.get("actual_gross_ratio", 0) * 100:.1f}%)
+- **目标总仓规模**: ¥{c4_scaling.get("target_gross_amount", 0):,.0f} "
+"({c4_scaling.get("target_gross_ratio", 0) * 100:.1f}%)
+- **实际总仓规模**: ¥{c4_scaling.get("actual_gross_amount", 0):,.0f} "
+"({c4_scaling.get("actual_gross_ratio", 0) * 100:.1f}%)
 - **持仓数量**: {c4_scaling.get("holdings_count", 0)} 只股票
 - **地板权重**: {c4_scaling.get("floor_weight_applied", 0) * 100:.1f}%
 
@@ -893,9 +904,12 @@ class TrialRunEngine:
 ### ✅ 验收标准达成情况
 | 指标 | 标准 | 实际结果 | 状态 |
 |------|------|----------|------|
-| 执行订单数 | >0 | {c5_risk.get("executed_orders", 0)} | {"✅ 达标" if c5_risk.get("executed_orders", 0) > 0 else "❌ 未达标"} |
-| 资金利用率 | >0% | {execution.get("fund_utilization_rate", 0) * 100:.1f}% | {"✅ 达标" if execution.get("fund_utilization_rate", 0) > 0 else "❌ 未达标"} |
-| 风控拒单率 | ≤20% | {c5_risk.get("risk_rejection_rate", 0) * 100:.1f}% | {"✅ 达标" if c5_risk.get("risk_rejection_rate", 0) <= 0.2 else "❌ 超标"} |
+| 执行订单数 | >0 | {c5_risk.get("executed_orders", 0)} | "
+"{"✅ 达标" if c5_risk.get("executed_orders", 0) > 0 else "❌ 未达标"} |
+| 资金利用率 | >0% | {execution.get("fund_utilization_rate", 0) * 100:.1f}% | "
+"{"✅ 达标" if execution.get("fund_utilization_rate", 0) > 0 else "❌ 未达标"} |
+| 风控拒单率 | ≤20% | {c5_risk.get("risk_rejection_rate", 0) * 100:.1f}% | "
+"{"✅ 达标" if c5_risk.get("risk_rejection_rate", 0) <= 0.2 else "❌ 超标"} |
 
 ### 🔧 技术改进亮点
 1. **C4融合调度增强**: 实现目标总仓规模校准，避免过度集中风险
@@ -905,7 +919,9 @@ class TrialRunEngine:
 
 ## 📈 运行表现评估
 
-**综合评分**: {"🟢 优秀" if c5_risk.get("risk_rejection_rate", 0) == 0 and execution.get("fund_utilization_rate", 0) > 0.2 else "🟡 良好" if execution.get("fund_utilization_rate", 0) > 0.1 else "🔴 待改进"}
+**综合评分**: "🟢 优秀" if c5_risk.get("risk_rejection_rate", 0) == 0 "
+"and execution.get("fund_utilization_rate", 0) > 0.2 else ("🟡 良好" "
+"if execution.get("fund_utilization_rate", 0) > 0.1 else "🔴 待改进")
 
 **主要优势**:
 - 风控拒单率控制在{c5_risk.get("risk_rejection_rate", 0) * 100:.1f}%，远低于20%标准

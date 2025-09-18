@@ -380,9 +380,8 @@ class TestCatalogRefreshE2E:
 
             # 检查是否检测到变更
             metrics = refresh_service.get_metrics()
-            print(
-                f"当前指标: files_updated={metrics.files_updated}, files_added={metrics.files_added}"
-            )
+            print(f"当前指标: files_updated={metrics.files_updated}")
+            print(f"当前指标: files_added={metrics.files_added}")
 
             # 检查新快照中的文件信息
             new_snapshot = refresh_service.catalog_service.get_current_snapshot()

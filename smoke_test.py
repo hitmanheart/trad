@@ -117,7 +117,8 @@ def main():
 
     try:
         print(
-            f"\n测试数据：{len(test_gaps)} 个缺口，总计 {sum(gap.gap_days for gap in test_gaps)} 个交易日"
+            f"\n测试数据：{len(test_gaps)} 个缺口，"
+            f"总计 {sum(gap.gap_days for gap in test_gaps)} 个交易日"
         )
 
         # 1. 测试 UnifiedDataDownloader 估算逻辑 (v1)
@@ -169,7 +170,8 @@ def main():
                 print(f"  - 时间估算差异过大: {diff:.3f} 分钟 (阈值: 0.1分钟)")
             if not volume_consistent:
                 print(
-                    f"  - 数据量估算不一致: {v1_metrics['estimated_volume']} vs {v2_metrics['estimated_volume']} MB"
+                    f"  - 数据量估算不一致: "
+                    f"{v1_metrics['estimated_volume']} vs {v2_metrics['estimated_volume']} MB"
                 )
 
             print("\n🔍 可能原因分析:")

@@ -105,9 +105,16 @@ def test_unified_stock_data_download_button():
         patch("streamlit.spinner"),
         patch("streamlit.error"),
         patch("streamlit.info"),
-        patch("services.data_download_adapter.DataDownloadAdapter") as mock_adapter_class,
+        patch(
+            "services.unified_data_download_service.UnifiedDataDownloadService"
+        ) as _mock_service_class,
     ):
-        # 创建模拟的适配器实例
+        # 创建模拟的服务实例
+        mock_service = MagicMock()
+        _mock_service_class.return_value = mock_service
+
+        # 创建模拟的适配器类和实例
+        mock_adapter_class = MagicMock()
         mock_adapter = MagicMock()
         mock_adapter_class.return_value = mock_adapter
 
@@ -146,7 +153,7 @@ def test_unified_stock_data_download_button():
             from services.unified_data_status_service import (
                 DataStatusInfo,
                 DataStatusLevel,
-                GapAnalysisResult,
+                UnifiedGapAnalysisResult,
             )
 
             # 创建模拟的返回结果
@@ -167,7 +174,7 @@ def test_unified_stock_data_download_button():
                 symbol="000001.SZ", start_date="2024-01-01", end_date="2024-01-02", missing_days=2
             )
 
-            mock_result = GapAnalysisResult(
+            mock_result = UnifiedGapAnalysisResult(
                 status_info=mock_status_info,
                 gaps=[mock_gap],  # 添加一个缺口，使total_gaps > 0
                 analysis_time=datetime.now(),
@@ -211,9 +218,12 @@ def test_start_incremental_update():
         patch("streamlit.info"),
         patch("streamlit.columns", return_value=[MagicMock(), MagicMock()]),
         patch("streamlit.write"),
-        patch("services.data_download_adapter.DataDownloadAdapter") as mock_adapter_class,
+        patch(
+            "services.unified_data_download_service.UnifiedDataDownloadService"
+        ) as _mock_service_class,
     ):
-        # 创建模拟的适配器实例
+        # 创建模拟的适配器类和实例
+        mock_adapter_class = MagicMock()
         mock_adapter = MagicMock()
         mock_adapter_class.return_value = mock_adapter
         mock_adapter.get_task_status.return_value = {"status": "idle"}
@@ -235,7 +245,7 @@ def test_start_incremental_update():
             from services.unified_data_status_service import (
                 DataStatusInfo,
                 DataStatusLevel,
-                GapAnalysisResult,
+                UnifiedGapAnalysisResult,
             )
 
             # 创建模拟的返回结果 - 无需下载
@@ -256,7 +266,7 @@ def test_start_incremental_update():
                 symbol="000001.SZ", start_date="2024-01-01", end_date="2024-01-02", missing_days=2
             )
 
-            mock_result = GapAnalysisResult(
+            mock_result = UnifiedGapAnalysisResult(
                 status_info=mock_status_info,
                 gaps=[mock_gap],  # 添加一个缺口，使total_gaps > 0
                 analysis_time=datetime.now(),
@@ -293,6 +303,9 @@ def test_start_incremental_update():
 # 测试增量更新任务执行
 def test_run_incremental_update_task():
     """测试增量更新任务的执行逻辑"""
+    # 创建模拟的适配器类
+    mock_adapter_class = MagicMock()
+
     with (
         patch("streamlit.spinner"),
         patch("streamlit.success"),
@@ -301,7 +314,9 @@ def test_run_incremental_update_task():
         patch("streamlit.columns", return_value=[MagicMock(), MagicMock(), MagicMock()]),
         patch("streamlit.write"),
         patch("streamlit.button", return_value=False),
-        patch("services.data_download_adapter.DataDownloadAdapter") as mock_adapter_class,
+        patch(
+            "services.unified_data_download_service.UnifiedDataDownloadService"
+        ) as _mock_service_class,
     ):
         # 创建模拟的适配器实例
         mock_adapter = MagicMock()
@@ -326,7 +341,7 @@ def test_run_incremental_update_task():
                 DataGapInfo,
                 DataStatusInfo,
                 DataStatusLevel,
-                GapAnalysisResult,
+                UnifiedGapAnalysisResult,
             )
 
             # 创建一个模拟的缺口对象
@@ -345,7 +360,7 @@ def test_run_incremental_update_task():
                 last_check_time=datetime.now(),
             )
 
-            mock_result = GapAnalysisResult(
+            mock_result = UnifiedGapAnalysisResult(
                 status_info=mock_status_info,
                 gaps=[mock_gap],  # 添加一个缺口，使total_gaps > 0
                 analysis_time=datetime.now(),
@@ -499,7 +514,9 @@ def test_render_batch_update():
 # 测试获取近3年股票按钮功能
 def test_trigger_full_load_async():
     """测试获取近3年股票按钮功能（基于新的统一下载接口）"""
-    # 创建模拟的DataDownloadAdapter
+    # 创建模拟的UnifiedDataDownloadService
+    mock_data_service = MagicMock()
+    # 创建模拟的数据适配器
     mock_data_adapter = MagicMock()
 
     # 模拟所有可能的初始化依赖
@@ -510,7 +527,10 @@ def test_trigger_full_load_async():
         ),
         patch.object(DataManagementPage, "_init_downloader"),
         patch.object(DataManagementPage, "_initialize_meta_managers", return_value={}),
-        patch("services.data_download_adapter.DataDownloadAdapter", return_value=mock_data_adapter),
+        patch(
+            "services.unified_data_download_service.UnifiedDataDownloadService",
+            return_value=mock_data_service,
+        ),
     ):
         # 创建页面实例
         page = DataManagementPage()

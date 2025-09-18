@@ -25,7 +25,7 @@ from typing import Any, Callable, Dict, List, Optional
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from config.config_manager import ConfigManager
+from config import UnifiedConfigManagerV2
 from core.audit import audit_logger, generate_trace_id
 from core.system_status import SystemStatus
 
@@ -156,7 +156,7 @@ class DataUpdateScheduler:
         self.lock = threading.Lock()
 
         # 配置管理器
-        self.config_manager = ConfigManager()
+        self.config_manager = UnifiedConfigManagerV2()
 
         # 系统状态
         self.system_status = None  # 将在需要时注入

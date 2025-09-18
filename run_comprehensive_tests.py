@@ -229,7 +229,8 @@ class TestRunner:
         for suite in self.test_results["test_suites"]:
             status = "✓" if suite["success"] else "✗"
             print(
-                f"  {status} {suite['file']} - {suite['tests_run']}个测试 ({suite['duration']:.2f}s)"
+                f"  {status} {suite['file']} - "
+                f"{suite['tests_run']}个测试 ({suite['duration']:.2f}s)"
             )
 
             if suite["failures"] > 0 or suite["errors"] > 0:
@@ -326,7 +327,8 @@ class TestRunner:
                 status = "PASS" if suite["success"] else "FAIL"
                 f.write(f"  [{status}] {suite['file']}\n")
                 f.write(
-                    f"    测试数: {suite['tests_run']}, 失败: {suite['failures']}, 错误: {suite['errors']}\n"
+                    f"    测试数: {suite['tests_run']}, "
+                    f"失败: {suite['failures']}, 错误: {suite['errors']}\n"
                 )
 
                 if suite["details"]:

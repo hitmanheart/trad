@@ -463,32 +463,41 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         configs: list[dict[str, Any]],
         start_date: str | None = None,
         end_date: str | None = None,
+        batch_size: int = 10,  # 新增批量处理大小
     ) -> None:
-        """预热缓存
+        """预热缓存（优化版本）
 
         Args:
             symbols: 股票代码列表
             configs: 指标配置列表
             start_date: 开始日期
             end_date: 结束日期
+            batch_size: 批量处理大小，避免内存过载
         """
         if not self.data_manager:
-            print("预热缓存需要设置数据管理器")
+            self.logger.warning("预热缓存需要设置数据管理器")
             return
 
-        print(f"开始预热缓存: {len(symbols)} 个标的, {len(configs)} 个指标")
+        self.logger.info(
+            f"开始预热缓存: {len(symbols)} 个标的, {len(configs)} 个指标, 批量大小: {batch_size}"
+        )
 
-        for symbol in symbols:
-            try:
-                data = self.data_manager.get_stock_data(
-                    symbol=symbol, start_date=start_date, end_date=end_date
-                )
+        # 分批处理，避免内存过载
+        for i in range(0, len(symbols), batch_size):
+            batch_symbols = symbols[i : i + batch_size]
+            self.logger.debug(f"处理批次 {i // batch_size + 1}: {len(batch_symbols)} 个标的")
 
-                if data is not None and not data.empty:
-                    for config in configs:
-                        self.calculate_single_indicator(data, config)
+            for symbol in batch_symbols:
+                try:
+                    data = self.data_manager.get_stock_data(
+                        symbol=symbol, start_date=start_date, end_date=end_date
+                    )
 
-            except Exception as e:
-                print(f"预热 {symbol} 缓存失败: {e}")
+                    if data is not None and not data.empty:
+                        for config in configs:
+                            self.calculate_single_indicator(data, config)
 
-        print("缓存预热完成")
+                except Exception as e:
+                    self.logger.error(f"预热 {symbol} 缓存失败: {e}")
+
+        self.logger.info("缓存预热完成")

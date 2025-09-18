@@ -104,7 +104,7 @@ class BakFileCleanup:
 
         deleted_count = 0
 
-        for symbol, files in stock_bak_files.items():
+        for _symbol, files in stock_bak_files.items():
             # 按修改时间排序（最新的在前）
             files.sort(key=lambda f: f.stat().st_mtime, reverse=True)
 

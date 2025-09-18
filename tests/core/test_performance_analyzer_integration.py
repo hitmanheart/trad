@@ -183,8 +183,8 @@ class TestPerformanceAnalyzer:
         assert set(analysis_result.keys()) == expected_keys
 
         # 验证所有指标都是数值类型
-        for key, value in analysis_result.items():
-            assert isinstance(value, (int, float))
+        for _key, value in analysis_result.items():
+            assert isinstance(value, int | float)
             assert not np.isnan(value)
 
         # 验证指标值在合理范围内
@@ -251,7 +251,7 @@ class TestPerformanceAnalyzer:
 
         # 验证短期分析结果
         short_analysis = short_analyzer.run_analysis()
-        assert all(isinstance(v, (int, float)) and not np.isnan(v) for v in short_analysis.values())
+        assert all(isinstance(v, int | float) and not np.isnan(v) for v in short_analysis.values())
 
     def test_extreme_market_conditions(self):
         """测试极端市场条件"""
@@ -282,7 +282,7 @@ class TestPerformanceAnalyzer:
 
         extreme_analysis = extreme_analyzer.run_analysis()
         assert all(
-            isinstance(v, (int, float)) and not np.isnan(v) for v in extreme_analysis.values()
+            isinstance(v, int | float) and not np.isnan(v) for v in extreme_analysis.values()
         )
 
 

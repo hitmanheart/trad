@@ -25,6 +25,9 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
+# FileLoader和LoadPerformanceMonitor需要从实际模块导入或创建适配器
+from unittest.mock import MagicMock
+
 import pandas as pd
 import pytest
 
@@ -34,7 +37,11 @@ from core.audit import AuditLogger, generate_trace_id
 # 或者创建适配器类来提供这些功能
 from trad_data.loader.data_loader import DataLoader as DatabaseLoader
 
-# FileLoader和LoadPerformanceMonitor需要从实际模块导入或创建适配器
+# 创建FileLoader的模拟类
+FileLoader = MagicMock
+
+# 创建LoadPerformanceMonitor的模拟类
+LoadPerformanceMonitor = MagicMock
 
 
 class LoadTargetType(Enum):

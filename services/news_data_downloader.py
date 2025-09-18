@@ -601,7 +601,8 @@ class NewsDataDownloader(INewsDataService):
 
             if successful_downloads > 0:
                 print(
-                    f"✅ 成功完成 {successful_downloads} 个数据源的新闻下载，共获取 {total_news_count} 条新闻"
+                    f"✅ 成功完成 {successful_downloads} 个数据源的新闻下载，"
+                    f"共获取 {total_news_count} 条新闻"
                 )
                 if failed_downloads > 0:
                     print(f"⚠️ {failed_downloads} 个数据源下载失败")

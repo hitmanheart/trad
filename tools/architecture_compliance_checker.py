@@ -50,11 +50,13 @@ class ArchitectureGuidanceChecker:
                     content = f.read()
                     if "redis" not in content.lower():
                         suggestions.append(
-                            "💡 建议: trad_data/data_cache.py 可以集成 Redis 来提升缓存效率，实现更灵活的过期策略。"
+                            "💡 建议: trad_data/data_cache.py 可以集成 Redis 来提升缓存效率，"
+                            "实现更灵活的过期策略。"
                         )
                     if "mongo" not in content.lower():
                         suggestions.append(
-                            "🔎 建议: trad_data/data_cache.py 可进一步利用 MongoDB 作为持久层，支持复杂查询与增量管理。"
+                            "🔎 建议: trad_data/data_cache.py 可进一步利用 MongoDB 作为持久层，"
+                            "支持复杂查询与增量管理。"
                         )
             except Exception as e:
                 suggestions.append(f"⚠️ 无法分析 trad_data/data_cache.py: {e}")

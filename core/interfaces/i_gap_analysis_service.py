@@ -43,8 +43,8 @@ class GapInfo:
 
 
 @dataclass
-class GapAnalysisResult:
-    """标准化的缺口分析结果"""
+class UnifiedGapAnalysisResult:
+    """统一的缺口分析结果 - 标准化接口"""
 
     data_type: str
     total_symbols: int
@@ -58,6 +58,8 @@ class GapAnalysisResult:
     trace_id: str
     analysis_timestamp: str
     cache_hit: bool = False
+    source_service: str = "gap_analysis_service"  # 数据来源服务
+    raw_result: Any = None  # 原始结果对象，用于向后兼容
 
 
 class IGapAnalysisService(ABC):
@@ -81,7 +83,7 @@ class IGapAnalysisService(ABC):
         trace_id: str | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
-    ) -> GapAnalysisResult:
+    ) -> UnifiedGapAnalysisResult:
         """统一的缺口分析接口
 
         Args:
@@ -135,7 +137,9 @@ class IGapAnalysisService(ABC):
         pass
 
     @abstractmethod
-    def apply_gate_strategy(self, analysis_result: GapAnalysisResult) -> GapAnalysisResult:
+    def apply_gate_strategy(
+        self, analysis_result: UnifiedGapAnalysisResult
+    ) -> UnifiedGapAnalysisResult:
         """应用Gate策略
 
         Args:

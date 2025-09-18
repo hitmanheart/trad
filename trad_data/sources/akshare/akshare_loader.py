@@ -93,7 +93,8 @@ class AkshareLoader(BaseDataLoader):
                 return pd.DataFrame()
 
             logger.info(
-                f"Successfully fetched {len(df)} rows of daily stock data for {stock_code} from Akshare."
+                f"Successfully fetched {len(df)} rows of "
+                f"daily stock data for {stock_code} from Akshare."
             )
             return df
         except Exception as e:
@@ -124,7 +125,8 @@ class AkshareLoader(BaseDataLoader):
                 return pd.DataFrame()
 
             logger.info(
-                f"Successfully fetched {len(df)} rows of {period}-minute stock data for {stock_code} from Akshare."
+                f"Successfully fetched {len(df)} rows of "
+                f"{period}-minute stock data for {stock_code} from Akshare."
             )
             return df
         except Exception as e:
@@ -158,7 +160,8 @@ class AkshareLoader(BaseDataLoader):
                 df = ak.stock_zh_index_daily(symbol=normalized_code)
             except Exception:
                 logger.warning(
-                    f"Failed to fetch index data with 'stock_zh_index_daily' for {normalized_code}, "
+                    f"Failed to fetch index data with "
+                    f"'stock_zh_index_daily' for {normalized_code}, "
                     f"trying 'index_zh_a_hist'..."
                 )
                 df = ak.index_zh_a_hist(
@@ -176,7 +179,8 @@ class AkshareLoader(BaseDataLoader):
                 return pd.DataFrame()
 
             logger.info(
-                f"Successfully fetched {len(df)} rows of daily index data for {index_code} from Akshare."
+                f"Successfully fetched {len(df)} rows of "
+                f"daily index data for {index_code} from Akshare."
             )
             return df
         except Exception as e:
@@ -281,7 +285,7 @@ class AkshareLoader(BaseDataLoader):
 
         result = {}
 
-        # 获取融资融券数据 <mcreference link="https://akshare.akfamily.xyz/data/stock/stock.html#id506" index="1">1</mcreference>
+        # 获取融资融券数据 (参考: Akshare文档)
         if "margin" in data_types:
             try:
                 logger.info("Fetching margin data from Akshare...")
@@ -342,7 +346,7 @@ class AkshareLoader(BaseDataLoader):
                     ]
                 )
 
-        # 获取大宗交易数据 <mcreference link="https://blog.csdn.net/weixin_44799217/article/details/131071633" index="2">2</mcreference>
+        # 获取大宗交易数据 (参考: 大宗交易API)
         if "block_trade" in data_types:
             try:
                 logger.info("Fetching block trade data from Akshare...")
@@ -362,7 +366,8 @@ class AkshareLoader(BaseDataLoader):
                     )
                     result["block_trade"] = block_df
                     logger.info(
-                        f"Successfully fetched {len(block_df)} rows of block trade data from Akshare"
+                        f"Successfully fetched {len(block_df)} rows of "
+                        "block trade data from Akshare"
                     )
                 else:
                     result["block_trade"] = pd.DataFrame(

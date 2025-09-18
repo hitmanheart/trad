@@ -47,7 +47,7 @@ class NBSNewsLoader:
                 return []
 
             news_list = []
-            for i, (index, row) in enumerate(news_df.head(limit).iterrows()):
+            for i, (_index, row) in enumerate(news_df.head(limit).iterrows()):
                 news_item = {
                     "date": row.get("date", datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
                     "title": row.get("title", "无标题"),
@@ -80,7 +80,7 @@ class NBSNewsLoader:
                 return []
 
             announcement_list = []
-            for i, (index, row) in enumerate(news_df.head(limit).iterrows()):
+            for i, (_index, row) in enumerate(news_df.head(limit).iterrows()):
                 announcement = {
                     "date": row.get("date", datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
                     "title": row.get("title", "无标题"),

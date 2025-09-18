@@ -136,7 +136,8 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
 
         logger.info(f"初始化资金数据训练引擎: {self.trader_id}")
         logger.info(
-            f"评估目标: 信息比率最低{self.base_info_ratio}，追求>{self.target_info_ratio}, 胜率>{self.base_win_rate}"
+            f"评估目标: 信息比率最低{self.base_info_ratio}，"
+            f"追求>{self.target_info_ratio}, 胜率>{self.base_win_rate}"
         )
         logger.info("支持动态IR评估：根据市场环境、策略成熟度、仓位体量动态调整目标")
 
@@ -463,7 +464,8 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
 
             if (epoch + 1) % 10 == 0:
                 logger.info(
-                    f"Epoch {epoch + 1}/{self.config.epochs}: Train Acc: {train_acc:.4f}, Val Acc: {val_acc:.4f}"
+                    f"Epoch {epoch + 1}/{self.config.epochs}: "
+                    f"Train Acc: {train_acc:.4f}, Val Acc: {val_acc:.4f}"
                 )
 
         # 评估最终性能

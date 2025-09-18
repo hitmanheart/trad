@@ -30,12 +30,12 @@ class StrategyGenerationService(IStrategyService):
             config_manager: 配置管理器实例（可选，支持依赖注入）
             strategy_manager: 策略管理器实例（可选，用于依赖注入）
         """
-        # 支持依赖注入，如果没有提供config_manager则使用默认配置
+        # 支持依赖注入，如果没有提供config_manager则从DI容器获取
         if config_manager is None:
-            from core.app_config import get_app_config
+            from core.app_config import get_service
+            from core.interfaces import IConfigManager
 
-            app_config = get_app_config()
-            self.config_manager = app_config  # 使用应用配置作为默认配置
+            self.config_manager = get_service(IConfigManager)
         else:
             self.config_manager = config_manager
 
@@ -53,6 +53,13 @@ class StrategyGenerationService(IStrategyService):
     def _setup_ai_framework(self):
         """延迟初始化AI进化框架及其依赖组件"""
         try:
+            # 验证配置管理器是否可用
+            if self.config_manager is None:
+                raise ValueError(
+                    "配置管理器未初始化。请确保通过依赖注入提供 IConfigManager 实例，"
+                    "或确保应用程序已正确初始化依赖注入容器。"
+                )
+
             # 初始化BacktestEngine（如果尚未初始化）
             # config_manager现在直接是配置对象，不需要调用get_config
             backtest_engine = BacktestEngine(self.config_manager)
@@ -69,18 +76,36 @@ class StrategyGenerationService(IStrategyService):
             # 初始化SSOTEvaluator
             evaluator = SSOTEvaluator(reward_mechanism=reward_mechanism)
 
-            # 初始化HyperparameterOptimizer
-            hpo = HyperparameterOptimizer(backtest_engine, evaluator)
+            # 初始化HyperparameterOptimizer - 使用新的BacktestEngine模式
+            hpo = HyperparameterOptimizer(backtest_engine=backtest_engine, evaluator=evaluator)
 
-            # 初始化EvolutionaryOptimizer
-            # 在实际使用中需要提供env_creator, strategy_creator, param_space参数
-            # 在测试中这些参数会被mock，所以这里传递None或空值
-            evo_optimizer = ParameterOptimizer(None, None, {})
+            # 创建环境和策略创建器包装器
+            def env_creator():
+                return backtest_engine
+
+            def strategy_creator(params):
+                return self.strategy_manager.create_strategy_with_params(params)
+
+            # 定义基础参数空间
+            param_space = {
+                "lookback_period": (5, 50),
+                "threshold": (0.01, 0.1),
+                "risk_factor": (0.1, 0.5),
+            }
+
+            # 初始化ParameterOptimizer - 提供真实的创建器和参数空间
+            evo_optimizer = ParameterOptimizer(
+                env_creator=env_creator, strategy_creator=strategy_creator, param_space=param_space
+            )
 
             # 初始化AIEvolutionaryFramework
             self.ai_framework = AIEvolutionaryFramework(
                 backtest_engine, evaluator, hpo, evo_optimizer
             )
+        except ValueError as e:
+            # 配置管理器相关的错误，提供更明确的错误信息
+            logger.error(f"AI进化框架初始化失败 - 配置错误: {e}")
+            raise
         except Exception as e:
             logger.error(f"AI进化框架初始化失败: {e}", exc_info=True)
             raise
@@ -110,18 +135,13 @@ class StrategyGenerationService(IStrategyService):
                 return
 
             # 调用AI进化框架执行策略优化
-            # 注意：run_evolutionary_cycle 的参数需要与定义匹配
-            report = self.ai_framework.run_evolutionary_cycle(
-                strategy_config_name=strategy_config_name,
-                hpo_config_name="default",
-                evo_generations=evo_generations,
-                hpo_trials_per_individual=hpo_trials_per_individual,
-            )
+            report = self.ai_framework.run_evolutionary_cycle(generations=evo_generations)
 
             # 处理最佳策略
             self._process_best_strategy(report, strategy_config_name)
 
             logger.info("Strategy generation cycle completed successfully.")
+            return report
 
         except Exception as e:
             logger.error(f"Strategy generation cycle failed: {e}", exc_info=True)
@@ -202,7 +222,7 @@ class StrategyGenerationService(IStrategyService):
             evo_generations = parameters.get("evo_generations", 10)
             hpo_trials = parameters.get("hpo_trials_per_individual", 20)
 
-            result = self.run_generation_cycle(
+            report = self.run_generation_cycle(
                 strategy_config_name=strategy_config_name,
                 evo_generations=evo_generations,
                 hpo_trials_per_individual=hpo_trials,
@@ -211,7 +231,7 @@ class StrategyGenerationService(IStrategyService):
             return {
                 "success": True,
                 "strategy_type": strategy_type.value,
-                "result": result,
+                "report": report,
                 "symbols": symbols or [],
             }
         except Exception as e:
@@ -318,13 +338,13 @@ class StrategyGenerationService(IStrategyService):
             logger.info(f"开始运行策略生成服务，配置: {self.strategy_config_name}")
 
             # 运行策略生成周期
-            result = self.run_generation_cycle(
+            report = self.run_generation_cycle(
                 strategy_config_name=self.strategy_config_name,
                 evo_generations=self.population_size,  # 使用population_size作为进化代数
                 hpo_trials_per_individual=20,
             )
 
-            logger.info(f"策略生成服务运行完成，结果: {result}")
+            logger.info(f"策略生成服务运行完成，报告: {report}")
 
         except Exception as e:
             logger.error(f"策略生成服务运行失败: {e}")

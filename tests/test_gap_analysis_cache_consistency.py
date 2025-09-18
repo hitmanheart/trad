@@ -15,10 +15,10 @@ from datetime import datetime as dt
 from unittest.mock import Mock, patch
 
 from services.gap_analysis_service import (
-    GapAnalysisResult,
     GapAnalysisService,
     GapInfo,
     GateDecision,
+    UnifiedGapAnalysisResult,
 )
 from trad_data.data_type_definitions import DataType
 
@@ -148,7 +148,7 @@ class TestGapAnalysisCacheConsistency(unittest.TestCase):
             self.service, "_generate_baseline_summary_hash", return_value="test_hash_123"
         ):
             # 准备缓存数据
-            cached_result = GapAnalysisResult(
+            cached_result = UnifiedGapAnalysisResult(
                 data_type="stock",
                 total_symbols=10,
                 total_gaps=2,

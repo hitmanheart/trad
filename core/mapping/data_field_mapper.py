@@ -68,7 +68,7 @@ class DataFieldMapper:
 
         except Exception as e:
             logger.error(f"映射 {source} 字段失败: {e}")
-            raise MappingError(f"映射 {source} 字段失败: {e}", source=source)
+            raise MappingError(f"映射 {source} 字段失败: {e}", source=source) from e
 
     def _get_mapping_dict(self, source: str, mapping_type: str) -> dict[str, str]:
         """获取映射字典

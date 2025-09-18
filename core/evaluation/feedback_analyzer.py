@@ -112,7 +112,8 @@ class FeedbackAnalyzer:
             trace_id (str, optional): 用于筛选特定周期的 trace_id。如果提供，只返回该ID的事件。
 
         Returns:
-            Dict[str, List[Dict[str, Any]]]: 以 trace_id 为键，包含该追踪ID下所有门控决策事件的列表。
+            Dict[str, List[Dict[str, Any]]]: 以 trace_id 为键，包含该追踪ID下
+            所有门控决策事件的列表。
         """
         if logs is None:
             logs = self.load_logs()

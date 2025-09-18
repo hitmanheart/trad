@@ -628,7 +628,8 @@ class UnifiedTrainingEvaluator:
             self._save_evaluation_result(result, config)
 
         logger.info(
-            f"评估完成，总收益: {result.metrics.total_return:.4f}，夏普比率: {result.metrics.sharpe_ratio:.4f}"
+            f"评估完成，总收益: {result.metrics.total_return:.4f}，"
+            f"夏普比率: {result.metrics.sharpe_ratio:.4f}"
         )
         return result
 

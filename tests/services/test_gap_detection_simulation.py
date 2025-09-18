@@ -24,7 +24,7 @@ from services.data_baseline_service import (
     StockLifecycle,
     StockStatus,
 )
-from services.gap_analysis_service import GapAnalysisResult, GapAnalysisService
+from services.gap_analysis_service import GapAnalysisService, UnifiedGapAnalysisResult
 from trad_data.data_type_definitions import DataType
 
 
@@ -240,7 +240,7 @@ class TestGapDetectionSimulation:
         gaps = gap_service.analyze_gaps(symbols=symbols, data_type=DataType.STOCK)
 
         # 验证检测结果
-        assert isinstance(gaps, GapAnalysisResult)
+        assert isinstance(gaps, UnifiedGapAnalysisResult)
         assert gaps.total_gaps == 1
         gap = gaps.gaps[0]
         assert gap.symbol == "000001.SZ"
@@ -272,7 +272,7 @@ class TestGapDetectionSimulation:
         gaps = gap_service.analyze_gaps(symbols=symbols, data_type=DataType.STOCK)
 
         # 验证连续缺口被正确识别
-        assert isinstance(gaps, GapAnalysisResult)
+        assert isinstance(gaps, UnifiedGapAnalysisResult)
         assert gaps.total_gaps == 1
         gap = gaps.gaps[0]
         assert gap.gap_days == 3
@@ -306,7 +306,7 @@ class TestGapDetectionSimulation:
         gaps = gap_service.analyze_gaps(symbols=symbols, data_type=DataType.STOCK)
 
         # 验证分散缺口被正确识别为3个独立缺口
-        assert isinstance(gaps, GapAnalysisResult)
+        assert isinstance(gaps, UnifiedGapAnalysisResult)
         assert gaps.total_gaps == 3  # 3个分散的单日缺口
         # 验证每个缺口都是单日缺口
         for gap in gaps.gaps:
@@ -461,7 +461,7 @@ class TestGapDetectionSimulation:
         gaps = gap_service.analyze_gaps(symbols=fund_symbols, data_type=DataType.FUND_DATA)
 
         # 验证资金数据缺口检测
-        assert isinstance(gaps, GapAnalysisResult)
+        assert isinstance(gaps, UnifiedGapAnalysisResult)
         assert gaps.total_gaps == 3  # cash_flow(1个缺口) + margin_trading(2个缺口)
 
         cash_flow_gaps = [g for g in gaps.gaps if g.symbol == "cash_flow"]
@@ -597,7 +597,7 @@ class TestGapDetectionSimulation:
         )
 
         # 验证指标数据缺口检测
-        assert isinstance(gaps, GapAnalysisResult)
+        assert isinstance(gaps, UnifiedGapAnalysisResult)
         assert gaps.total_gaps == 2  # technical(1) + fundamental(1)
 
         # 验证每个缺口的详细信息
@@ -626,7 +626,7 @@ class TestGapDetectionSimulation:
         gaps = gap_service.analyze_gaps(symbols=symbols, data_type=DataType.STOCK)
 
         # 验证无缺口时返回空结果
-        assert isinstance(gaps, GapAnalysisResult)
+        assert isinstance(gaps, UnifiedGapAnalysisResult)
         assert gaps.total_gaps == 0
         assert len(gaps.gaps) == 0
 
@@ -636,7 +636,7 @@ class TestGapDetectionSimulation:
         result = gap_service.analyze_gaps(symbols=[], data_type=DataType.STOCK)
 
         # 验证返回空结果
-        assert isinstance(result, GapAnalysisResult)
+        assert isinstance(result, UnifiedGapAnalysisResult)
         assert result.total_symbols == 0
         assert result.total_gaps == 0
         assert len(result.gaps) == 0
@@ -693,7 +693,7 @@ class TestGapDetectionSimulation:
         gaps = gap_service.analyze_gaps(symbols=symbols, data_type=DataType.STOCK)
 
         # 验证优先级计算
-        assert isinstance(gaps, GapAnalysisResult)
+        assert isinstance(gaps, UnifiedGapAnalysisResult)
         assert gaps.total_gaps == 2
 
         gap_000001 = next(g for g in gaps.gaps if g.symbol == "000001.SZ")
@@ -745,7 +745,7 @@ class TestGapDetectionSimulation:
         gaps = gap_service.analyze_gaps(symbols=symbols, data_type=DataType.STOCK)
 
         # 验证结果
-        assert isinstance(gaps, GapAnalysisResult)
+        assert isinstance(gaps, UnifiedGapAnalysisResult)
         assert gaps.total_symbols == 3
         assert gaps.total_gaps == 2  # 000001.SZ和000002.SZ各有1个缺口
 

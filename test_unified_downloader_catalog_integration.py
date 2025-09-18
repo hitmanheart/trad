@@ -8,16 +8,18 @@ import os
 import sys
 from pathlib import Path
 
+from config import UnifiedConfigManagerV2
+
 # 添加项目根目录到Python路径
 project_root = Path(__file__).parent
 sys.path.insert(0, str(project_root))
 
 # 修复导入路径
 try:
-    from config.config_manager import ConfigManager
+    from config import UnifiedConfigManagerV2
 except ImportError:
     sys.path.append(os.path.join(project_root, "config"))
-    from config_manager import ConfigManager
+    from config.unified_config_v2 import UnifiedConfigManagerV2
 
 try:
     from services.unified_data_downloader import UnifiedDataDownloader
@@ -43,7 +45,7 @@ def test_catalog_integration():
     try:
         # 1. 初始化配置管理器
         print("\n1️⃣ 初始化配置管理器...")
-        config_manager = ConfigManager()
+        config_manager = UnifiedConfigManagerV2()
         print("✅ 配置管理器初始化成功")
 
         # 2. 初始化UnifiedDataDownloader
@@ -135,7 +137,7 @@ def test_catalog_update_method():
 
     try:
         # 初始化组件
-        config_manager = ConfigManager()
+        config_manager = UnifiedConfigManagerV2()
         downloader = UnifiedDataDownloader(config_manager)
 
         # 测试空的验证结果

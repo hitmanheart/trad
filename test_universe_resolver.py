@@ -60,7 +60,8 @@ def test_universe_resolver():
                 try:
                     basic_data = resolver.stock_pool_manager.data_loader.get_stock_basic()
                     print(
-                        f"   DataLoader.get_stock_basic()返回数据行数: {len(basic_data) if basic_data is not None else 0}"
+                        f"   DataLoader.get_stock_basic()返回数据行数: "
+                        f"{len(basic_data) if basic_data is not None else 0}"
                     )
                 except Exception as e:
                     print(f"   DataLoader.get_stock_basic()执行失败: {e}")

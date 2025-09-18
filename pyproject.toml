@@ -12,7 +12,7 @@ exclude = [
 [tool.ruff.lint]
 # 先聚焦核心规则，避免一次性报出上百条
 select = ["E", "F", "B", "I", "UP"]
-ignore = ["E501"]  # 长行先不阻断（由 formatter 处理）
+ignore = ["E501", "F821"]  # 长行先不阻断（由 formatter 处理），忽略类型注解中的前向引用
 
 [tool.ruff.lint.isort]
 # import 排序策略

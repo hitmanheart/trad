@@ -304,7 +304,7 @@ class UIExceptionHandler(BaseExceptionHandler):
             return exception
 
         # 根据异常类型选择合适的错误码
-        if isinstance(exception, (ValueError, TypeError)):
+        if isinstance(exception, ValueError | TypeError):
             error_code = 400  # 客户端错误
         elif isinstance(exception, PermissionError):
             error_code = 403  # 权限错误
@@ -346,7 +346,7 @@ class ServiceExceptionHandler(BaseExceptionHandler):
             error_code = 503  # 服务不可用
         elif isinstance(exception, TimeoutError):
             error_code = 504  # 网关超时
-        elif isinstance(exception, (ValueError, TypeError)):
+        elif isinstance(exception, ValueError | TypeError):
             error_code = 422  # 不可处理的实体
         else:
             error_code = 500  # 服务器内部错误
@@ -461,7 +461,7 @@ def exception_handler(
                             time.sleep(retry_delay)
                         else:
                             # 最后一次尝试失败，抛出异常
-                            raise handler._convert_exception(e, context)
+                            raise handler._convert_exception(e, context) from e
 
                 # 不应该到达这里
                 if last_exception:

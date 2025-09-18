@@ -1317,7 +1317,9 @@ class TestDistributedSystemIntegration:
             },
             "locks": {
                 "total_locks": len(all_locks),
-                "active_locks": len([l for l in all_locks if l.status == LockStatus.ACQUIRED]),
+                "active_locks": len([
+                    lock for lock in all_locks if lock.status == LockStatus.ACQUIRED
+                ]),
             },
         }
 

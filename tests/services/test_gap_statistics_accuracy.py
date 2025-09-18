@@ -17,10 +17,10 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, "/app")
 
 from services.gap_analysis_service import (
-    GapAnalysisResult,
     GapAnalysisService,
     GapInfo,
     GateDecision,
+    UnifiedGapAnalysisResult,
 )
 from services.unified_data_status_service import UnifiedDataStatusService
 from trad_data.data_type_definitions import DataType
@@ -181,7 +181,7 @@ class TestGapStatisticsAccuracy(unittest.TestCase):
             ),
         ]
 
-        mock_result = GapAnalysisResult(
+        mock_result = UnifiedGapAnalysisResult(
             data_type=DataType.STOCK.value,
             total_symbols=3,
             total_gaps=len(mock_gaps),

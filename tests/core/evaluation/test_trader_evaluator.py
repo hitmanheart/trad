@@ -22,7 +22,8 @@ class DummyRewardMechanism:
 
 @unittest.skipIf(
     not TRADEREVALUATOR_AVAILABLE,
-    f"跳过：无法导入 TraderEvaluator. 原因: {TRADEREVALUATOR_IMPORT_ERROR if not TRADEREVALUATOR_AVAILABLE else ''}",
+    f"跳过：无法导入 TraderEvaluator. 原因: "
+    f"{TRADEREVALUATOR_IMPORT_ERROR if not TRADEREVALUATOR_AVAILABLE else ''}",
 )
 class TestTraderEvaluator(unittest.TestCase):
     def setUp(self):

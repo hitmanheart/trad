@@ -21,8 +21,10 @@ sys.path.insert(0, "/app")
 
 from core.audit import audit_logger, generate_trace_id
 from core.base.unified_base_manager import UnifiedBaseManager
+from core.interfaces.i_gap_analysis_service import (
+    UnifiedGapAnalysisResult,
+)
 from services.gap_analysis_service import (
-    GapAnalysisResult,
     GapAnalysisService,
     GapInfo,
     GateDecision,
@@ -124,7 +126,7 @@ class EnhancedGapAnalysisService(UnifiedBaseManager):
         use_full_market: bool = False,
         force_refresh: bool = False,
         trace_id: str | None = None,
-    ) -> GapAnalysisResult:
+    ) -> UnifiedGapAnalysisResult:
         """增强的缺口分析接口
 
         Args:
@@ -220,7 +222,7 @@ class EnhancedGapAnalysisService(UnifiedBaseManager):
             )
 
             # 返回错误状态的结果
-            return GapAnalysisResult(
+            return UnifiedGapAnalysisResult(
                 data_type=data_type.value,
                 total_symbols=len(symbols),
                 total_gaps=0,
@@ -251,7 +253,7 @@ class EnhancedGapAnalysisService(UnifiedBaseManager):
         use_full_market: bool,
         force_refresh: bool,
         trace_id: str,
-    ) -> GapAnalysisResult:
+    ) -> UnifiedGapAnalysisResult:
         """使用增强逻辑进行缺口分析"""
         gaps = []
 
@@ -308,7 +310,7 @@ class EnhancedGapAnalysisService(UnifiedBaseManager):
             symbols, gaps, data_type, status_groups, use_full_market
         )
 
-        return GapAnalysisResult(
+        return UnifiedGapAnalysisResult(
             data_type=data_type.value,
             total_symbols=len(symbols),
             total_gaps=len(gaps),

@@ -315,7 +315,8 @@ class NewsPolicyAnalyzer:
                     logger.warning(f"Skipping malformed news item: {item}")
 
             logger.info(
-                f"Successfully fetched {len(formatted_list)} news items via {self.news_loader.__class__.__name__}."
+                f"Successfully fetched {len(formatted_list)} news items "
+                f"via {self.news_loader.__class__.__name__}."
             )
             return formatted_list
         except Exception as e:

@@ -1055,7 +1055,7 @@ class TestBackupRecoveryBasic:
         assert gzip_compression.compressed_size < no_compression.compressed_size
 
         # 验证所有备份都成功
-        for compression_type, metadata in backup_results.items():
+        for _compression_type, metadata in backup_results.items():
             assert metadata.status == BackupStatus.COMPLETED
             verification_result = backup_engine.verify_backup(metadata.backup_id)
             assert verification_result.is_valid

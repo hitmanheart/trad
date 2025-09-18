@@ -18,7 +18,7 @@ from unittest.mock import Mock, patch
 import pytest
 import streamlit as st
 
-from config.config_manager import ConfigManager
+from config import UnifiedConfigManagerV2
 
 # 导入核心组件
 from core.data.catalog_service import CatalogService
@@ -89,7 +89,7 @@ class TestUICatalogIntegrationE2E:
             ui_display = CatalogDataStatusDisplay()
 
             # 模拟配置管理器
-            mock_config_manager = Mock(spec=ConfigManager)
+            mock_config_manager = Mock(spec=UnifiedConfigManagerV2)
             mock_config_manager.get_config.return_value = {
                 "data_sources": {"primary": "tushare", "fallback": ["akshare"]},
                 "download": {"batch_size": 10, "retry_count": 3},
@@ -159,9 +159,10 @@ class TestUICatalogIntegrationE2E:
                     assert isinstance(
                         data_type_stat.overall_status, DataStatusLevel
                     ), "状态级别类型错误"
-                    print(
-                        f"  - {data_type_stat.data_type.value}: {data_type_stat.overall_status.value}"
-                    )
+                    data_type = data_type_stat.data_type.value
+                    status = data_type_stat.overall_status.value
+                    status_info = f"{data_type}: {status}"
+                    print(f"  - {status_info}")
 
                 print("✅ 数据管理页面加载测试完成")
 

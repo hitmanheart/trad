@@ -49,15 +49,15 @@ from .i_data_service_registry import (
 from .i_data_validation_framework import IDataValidationFramework
 from .i_dependency_container import IDependencyContainer
 from .i_gap_analysis_service import (
-    GapAnalysisResult,
     GapDataType,
     GapInfo,
     GateDecision,
     IGapAnalysisService,
+    UnifiedGapAnalysisResult,
 )
 from .i_indicator_calculator import IIndicatorCalculator
-from .i_news_data_service import INewsDataService, NewsType, TaskStatus
-from .i_service_adapter import IServiceAdapter, ServiceHealthStatus, ServiceLifecycleState
+from .i_news_data_service import INewsDataService, NewsType
+from .i_service_adapter import IServiceAdapter, ServiceHealthStatus
 from .i_strategy_service import IStrategyService, StrategyType
 from .i_unified_data_downloader import IUnifiedDataDownloader
 
@@ -80,7 +80,7 @@ __all__ = [
     "GateDecision",
     "GapDataType",
     "GapInfo",
-    "GapAnalysisResult",
+    "UnifiedGapAnalysisResult",
     "IDataOrchestrationService",
     "OrchestrationMode",
     "ExecutionStatus",

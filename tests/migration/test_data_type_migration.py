@@ -22,7 +22,6 @@ from core.config.data_type_compatibility import (
     set_migration_mode,
     validate_data_type_usage,
 )
-from core.data.catalog_service import CatalogService
 from services.gap_analysis_service import GapAnalysisService
 from trad_data.data_type_definitions import DataType
 from trad_data.metadata import SUPPORTED_DATA_TYPES, get_meta_manager
@@ -220,7 +219,11 @@ class TestIntegrationWithServices:
         with patch("core.data.catalog_service.get_compatibility_manager") as mock_compat:
             mock_compat.return_value.normalize_key.return_value = "fund_data"
 
-            catalog_service = CatalogService()
+            from core.di.bootstrap import get_initialized_container
+            from core.interfaces.data_catalog_service import IDataCatalogService
+
+            container = get_initialized_container()
+            catalog_service = container.get(IDataCatalogService)
 
             # 测试使用旧键名构建快照
             with patch.object(catalog_service, "scan_data_directory") as mock_scan:

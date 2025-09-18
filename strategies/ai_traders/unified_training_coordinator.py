@@ -507,7 +507,7 @@ class UnifiedTrainingCoordinator:
         # 尝试从队列中移除
         with self.lock:
             for queue in self.task_queues.values():
-                for i, task in enumerate(queue):
+                for _i, task in enumerate(queue):
                     if task.task_id == task_id:
                         task.status = TaskStatus.CANCELLED
                         queue.remove(task)

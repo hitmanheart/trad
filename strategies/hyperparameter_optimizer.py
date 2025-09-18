@@ -16,19 +16,32 @@ class HyperparameterOptimizer:
 
     def __init__(
         self,
-        env_creator: Callable[[], any],
-        strategy_creator: Callable[[any], any],
-        param_space: dict[str, Any],
+        env_creator: Callable[[], any] = None,
+        strategy_creator: Callable[[any], any] = None,
+        param_space: dict[str, Any] = None,
         market_judge: MarketEnvJudge = None,
         objective_type: str = "sharpe",
+        # 新增：支持BacktestEngine/SSOTEvaluator模式
+        backtest_engine=None,
+        evaluator=None,
     ):
+        # 传统模式参数
         self.env_creator = env_creator
         self.strategy_creator = strategy_creator
-        self.param_space = param_space
+        self.param_space = param_space or {}
         self.market_judge = market_judge
         self.objective_type = objective_type
+
+        # 新模式参数
+        self.backtest_engine = backtest_engine
+        self.evaluator = evaluator
+
+        # 共同属性
         self.study = None
         self.optimization_history = []
+
+        # 检查初始化模式
+        self._is_backtest_mode = backtest_engine is not None and evaluator is not None
 
     def _objective(self, trial: optuna.Trial) -> float:
         """默认目标函数"""
@@ -53,22 +66,54 @@ class HyperparameterOptimizer:
                 params[name] = trial.suggest_categorical(name, config["choices"])
         return params
 
-    def _evaluate_params(self, params: dict[str, Any]) -> float:
-        """评估单组参数的表现"""
-        env = self.env_creator()
-        strategy = self.strategy_creator(env, **params)
+    def _evaluate_params(self, params: dict[str, Any], parameter_overrides: dict = None) -> float:
+        """评估参数组合的性能"""
+        # 合并参数覆盖
+        final_params = params.copy()
+        if parameter_overrides:
+            final_params.update(parameter_overrides)
 
-        # 假设 env 有一个 run 方法来执行回测
-        # 实际需要根据项目结构调整
-        if hasattr(env, "run"):
-            env.run(strategy)
+        if self._is_backtest_mode:
+            # 使用BacktestEngine/SSOTEvaluator模式
+            return self._evaluate_with_backtest_engine(final_params)
         else:
-            raise NotImplementedError("Evaluation without env.run() is not implemented.")
+            # 传统模式
+            return self._evaluate_with_env_creator(final_params)
 
-        # 如果env.run()直接返回性能指标
-        if self.objective_type == "sharpe":
-            return env.sharpe_ratio
-        return env.total_return
+    def _evaluate_with_backtest_engine(self, params: dict[str, Any]) -> float:
+        """使用BacktestEngine和SSOTEvaluator评估参数"""
+        try:
+            # 通过回测引擎运行策略
+            backtest_result = self.backtest_engine.run_backtest(params)
+
+            # 使用评估器计算得分
+            score = self.evaluator.evaluate(backtest_result)
+
+            return score
+        except Exception as e:
+            logger.warning(f"参数评估失败: {e}")
+            return -np.inf
+
+    def _evaluate_with_env_creator(self, params: dict[str, Any]) -> float:
+        """使用传统env_creator模式评估参数"""
+        try:
+            env = self.env_creator()
+            strategy = self.strategy_creator(env, **params)
+
+            # 假设 env 有一个 run 方法来执行回测
+            # 实际需要根据项目结构调整
+            if hasattr(env, "run"):
+                env.run(strategy)
+            else:
+                raise NotImplementedError("Evaluation without env.run() is not implemented.")
+
+            # 如果env.run()直接返回性能指标
+            if self.objective_type == "sharpe":
+                return env.sharpe_ratio
+            return env.total_return
+        except Exception as e:
+            logger.warning(f"参数评估失败: {e}")
+            return -np.inf
 
     def _save_trial_history(self, trial: optuna.Trial, params: dict[str, Any], score: float):
         """保存单次试验的记录"""
@@ -92,6 +137,38 @@ class HyperparameterOptimizer:
         logger.info(f"Best params: {self.study.best_trial.params}")
 
         return self.study.best_trial.params
+
+    def run_optimization(
+        self, parameter_overrides: dict = None, n_trials: int = 100
+    ) -> tuple[dict, float]:
+        """
+        运行超参数优化并返回最佳参数和得分
+
+        Args:
+            parameter_overrides: 参数覆盖字典
+            n_trials: 优化试验次数
+
+        Returns:
+            tuple: (最佳参数, 最佳得分)
+        """
+
+        # 创建临时目标函数以支持参数覆盖
+        def objective_with_overrides(trial):
+            params = self._sample_params(trial)
+            score = self._evaluate_params(params, parameter_overrides)
+            self._save_trial_history(trial, params, score)
+            return score
+
+        # 执行优化
+        self.study = optuna.create_study(direction="maximize")
+        self.study.optimize(objective_with_overrides, n_trials=n_trials, timeout=600)
+
+        best_params = self.study.best_trial.params
+        best_score = self.study.best_trial.value
+
+        logger.info(f"优化完成 - 最佳得分: {best_score}, 最佳参数: {best_params}")
+
+        return best_params, best_score
 
 
 class MarketAwareHyperparameterOptimizer(HyperparameterOptimizer):
@@ -138,7 +215,8 @@ class MarketAwareHyperparameterOptimizer(HyperparameterOptimizer):
                     env.set_market_state(env_type)
                 else:
                     logger.warning(
-                        f"Env does not support set_market_state. Running with default state for env_type {env_type}"
+                        f"Env does not support set_market_state. "
+                        f"Running with default state for env_type {env_type}"
                     )
 
                 # 评估策略

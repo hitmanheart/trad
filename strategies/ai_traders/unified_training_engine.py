@@ -343,7 +343,10 @@ class UnifiedTrainingEngine(ABC):
         logger.info(f"训练引擎 {self.trader_id} 已重置")
 
     def __str__(self) -> str:
-        return f"UnifiedTrainingEngine(trader_id={self.trader_id}, mode={self.config.mode.value}, trained={self.is_trained})"
+        return (
+            f"UnifiedTrainingEngine(trader_id={self.trader_id}, "
+            f"mode={self.config.mode.value}, trained={self.is_trained})"
+        )
 
     def __repr__(self) -> str:
         return self.__str__()

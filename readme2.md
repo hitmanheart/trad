@@ -348,6 +348,224 @@ manager.register_legacy_service(
 - **性能监控**: 监控服务注册表的性能指标
 - **日志记录**: 完整的操作日志记录，便于问题排查
 
+# 依赖注入(DI)架构设计
+
+## 架构概述
+
+依赖注入(DI)架构是系统的核心基础设施，采用容器化管理模式实现服务的统一创建、依赖解析和生命周期控制。该架构通过控制反转(IoC)原则，将服务依赖关系的管理从业务代码中分离，提供松耦合、可测试、可扩展的系统架构。
+
+## 核心设计理念
+
+### 1. 容器化服务管理
+- **ServiceContainer**: 核心DI容器，负责服务注册、依赖解析和实例管理
+- **ServiceFactory**: 服务工厂，提供类型安全的服务创建接口
+- **Bootstrap**: 系统启动器，负责DI容器初始化和服务预注册
+
+### 2. 配置驱动的DI模式
+- **AppConfig**: 应用配置类，通过 `is_di_enabled` 和 `is_catalog_di_enabled` 属性控制DI模式
+- **灰度切换**: 支持DI模式和传统模式的平滑切换，确保系统稳定性
+- **向后兼容**: 保持现有API接口不变，内部实现透明切换
+
+### 3. Anti-Split设计原则
+- **统一服务入口**: 所有服务通过DI容器统一管理，避免多处实例化
+- **依赖关系显式化**: 服务依赖通过构造函数注入，依赖关系清晰可见
+- **单一职责**: 每个服务专注单一职责，通过组合实现复杂功能
+
+## 核心组件架构
+
+### 1. ServiceContainer (DI容器)
+- **文件**: `core/di/container.py`
+- **职责**: 核心DI容器实现，管理服务注册、依赖解析和实例生命周期
+- **核心功能**:
+  - 服务注册与注销 (`register_service`, `unregister_service`)
+  - 依赖解析与注入 (`resolve`, `get_service`)
+  - 单例模式管理 (`singleton` 装饰器支持)
+  - 循环依赖检测与处理
+  - 线程安全的服务管理
+  - 服务生命周期控制
+
+### 2. ServiceFactory (服务工厂)
+- **文件**: `core/di/service_factory.py`
+- **职责**: 提供类型安全的服务创建接口，封装DI容器复杂性
+- **核心功能**:
+  - `create_catalog_service()`: 创建CatalogService实例
+  - `create_unified_data_access_service()`: 创建数据访问服务
+  - `create_gap_analysis_service()`: 创建缺口分析服务
+  - 自动依赖注入和配置管理
+  - 错误处理和降级策略
+
+### 3. Bootstrap (启动器)
+- **文件**: `core/di/bootstrap.py`
+- **职责**: 系统启动时的DI容器初始化和服务预注册
+- **核心功能**:
+  - `initialize_services()`: 初始化DI容器和核心服务
+  - `get_initialized_container()`: 获取已初始化的容器实例
+  - 服务依赖关系配置
+  - 启动时健康检查
+
+### 4. CatalogAdapter (目录适配器)
+- **文件**: `core/di/catalog_adapter.py`
+- **职责**: CatalogService的DI适配器，实现传统模式到DI模式的平滑迁移
+- **核心功能**:
+  - 透明的DI模式切换
+  - 向后兼容性保证
+  - 配置驱动的模式选择
+  - 错误处理和降级
+
+## CatalogService DI改造实现
+
+### 1. 改造范围
+- **影响文件**: 17个文件，涵盖UI页面、服务层、测试文件
+- **替换实例**: 17处 `CatalogService()` 直接实例化替换为DI注入
+- **核心改造**:
+  - UI页面: 通过 `get_catalog_service()` 获取服务实例
+  - 服务层: 构造函数注入CatalogService依赖
+  - 测试文件: 使用DI容器进行测试隔离
+
+### 2. Contract-First设计
+
+#### 服务接口定义
+```python
+# CatalogService核心接口
+class CatalogService:
+    def scan_data_directory(self, data_type: str) -> List[DataEntry]
+    def get_data_summary(self) -> Dict[str, Any]
+    def validate_data_integrity(self) -> ValidationResult
+```
+
+#### DI注入接口
+```python
+# 服务工厂接口
+def create_catalog_service() -> CatalogService
+def get_catalog_service() -> CatalogService
+
+# 容器解析接口  
+container.resolve(CatalogService)
+container.get_service("catalog_service")
+```
+
+#### I/O对齐矩阵
+| 调用方式 | 输入参数 | 输出类型 | DI模式 | 传统模式 |
+|---------|---------|---------|--------|----------|
+| `get_catalog_service()` | 无 | CatalogService | ✓ | ✓ |
+| `CatalogService()` | 无 | CatalogService | ✗ | ✓ |
+| `container.resolve()` | Type[CatalogService] | CatalogService | ✓ | ✗ |
+
+### 3. 集成设计
+
+#### 文件变更清单
+- **UI层**: `ui/pages/data_management_page.py`, `ui/pages/data_status_display.py` 等
+- **服务层**: `services/unified_data_downloader.py`, `services/gap_analysis_service.py`
+- **测试层**: `test_*.py` 文件中的服务实例化
+
+#### 依赖注入配置
+```python
+# AppConfig配置
+is_di_enabled: bool = True          # 全局DI开关
+is_catalog_di_enabled: bool = True  # CatalogService DI开关
+
+# 容器注册
+container.register_service("catalog_service", CatalogService, singleton=True)
+container.register_service("path_manager", PathManager, singleton=True)
+```
+
+#### 灰度开关策略
+- **配置文件控制**: 通过 `config/config.json` 控制DI模式开关
+- **环境变量支持**: `ENABLE_DI_MODE=true/false`
+- **运行时切换**: 支持不重启应用的模式切换
+
+#### 回滚路径
+1. **配置回滚**: 设置 `is_catalog_di_enabled=false`
+2. **代码回滚**: 保留传统实例化代码路径
+3. **数据回滚**: DI模式不影响数据存储，无需数据回滚
+
+### 4. 可观测性设计
+
+#### 日志字段
+- **stage**: `catalog_service_di_injection`
+- **trace_id**: 请求追踪标识
+- **service_type**: `catalog_service`
+- **injection_mode**: `di_enabled` / `traditional`
+- **resolution_time**: 服务解析耗时
+
+#### 指标监控
+- **服务解析成功率**: DI容器服务解析成功/失败比例
+- **服务创建耗时**: 服务实例创建时间分布
+- **依赖解析深度**: 依赖链深度统计
+- **容器健康状态**: 容器服务注册数量和状态
+
+#### 审计字段
+- **before**: 改造前的实例化方式
+- **after**: 改造后的DI注入方式
+- **compatibility_mode**: 兼容模式状态
+- **rollback_available**: 回滚可用性状态
+
+## 测试策略
+
+### 1. 单元测试
+- **DI容器测试**: 服务注册、解析、生命周期管理
+- **服务工厂测试**: 类型安全的服务创建
+- **适配器测试**: 模式切换和兼容性
+
+### 2. 集成测试
+- **端到端DI流程**: 从服务注册到依赖注入的完整流程
+- **多服务依赖**: 复杂依赖关系的解析测试
+- **并发安全**: 多线程环境下的DI容器安全性
+
+### 3. 契约测试
+- **接口兼容性**: DI模式和传统模式的接口一致性
+- **行为一致性**: 相同输入下的输出结果一致性
+- **性能对比**: DI模式和传统模式的性能差异
+
+## 最佳实践
+
+### 1. 服务设计原则
+- **构造函数注入**: 优先使用构造函数注入依赖
+- **接口依赖**: 依赖抽象接口而非具体实现
+- **单例管理**: 合理使用单例模式，避免状态污染
+
+### 2. 配置管理
+- **环境隔离**: 不同环境使用不同的DI配置
+- **灰度发布**: 通过配置控制DI功能的逐步启用
+- **监控告警**: 对DI相关指标设置监控告警
+
+### 3. 错误处理
+- **优雅降级**: DI失败时自动降级到传统模式
+- **详细日志**: 记录DI过程中的详细信息
+- **快速恢复**: 提供快速的问题定位和恢复机制
+
+## 关键实现要点 - 防止脑裂开发
+
+### 1. DI模式强制约束
+- **禁止直接实例化**: 严禁在代码中使用 `CatalogService()` 直接实例化
+- **统一服务入口**: 必须通过 `get_catalog_service()` 或 `container.resolve()` 获取服务实例
+- **配置驱动**: 所有DI行为必须通过 `AppConfig.is_catalog_di_enabled` 配置控制
+
+### 2. 向后兼容原则
+- **API接口不变**: 保持现有公共API接口签名不变
+- **渐进式迁移**: 支持DI模式和传统模式并存，通过配置切换
+- **降级策略**: DI失败时自动降级到传统实例化模式
+
+### 3. 测试隔离要求
+- **容器隔离**: 每个测试用例使用独立的DI容器实例
+- **Mock支持**: 通过DI容器注册Mock服务，实现测试隔离
+- **状态清理**: 测试结束后清理容器状态，避免测试间相互影响
+
+### 4. 错误处理策略
+- **优雅降级**: DI解析失败时记录日志并降级到传统模式
+- **详细日志**: 记录DI过程的详细信息，包括服务类型、解析时间、错误原因
+- **监控告警**: 对DI相关指标设置监控，及时发现问题
+
+### 5. 性能考虑
+- **单例管理**: 合理使用单例模式，避免重复创建服务实例
+- **延迟加载**: 服务实例按需创建，避免启动时的性能开销
+- **循环依赖检测**: 在服务注册时检测循环依赖，避免运行时错误
+
+### 6. 代码规范
+- **构造函数注入**: 优先使用构造函数注入依赖，明确依赖关系
+- **接口依赖**: 依赖抽象接口而非具体实现，提高可测试性
+- **服务生命周期**: 明确定义服务的生命周期，避免状态污染
+
 # 数据采集与预处理
 
 ## 概述

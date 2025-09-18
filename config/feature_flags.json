@@ -1,0 +1,16 @@
+{
+  "data_processing": {
+    "ALLOW_UNKNOWN_DATA_TYPE_FALLBACK": false,
+    "ENABLE_DATA_VALIDATION": true,
+    "ENABLE_CACHE": true
+  },
+  "gap_analysis": {
+    "STRICT_DATA_TYPE_MAPPING": true,
+    "ENABLE_SKIP_STRATEGY": true,
+    "ENABLE_AUDIT_LOGGING": true
+  },
+  "ui": {
+    "SHOW_SKIPPED_ITEMS": true,
+    "ENABLE_DETAILED_STATUS": true
+  }
+}

@@ -31,7 +31,6 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-import psutil
 import pytest
 
 
@@ -707,7 +706,10 @@ class MockCachePerformanceMonitor:
 
         elif metric_name == "response_time" and value > self.thresholds["response_time_max"]:
             alert_triggered = True
-            message = f"Response time {value:.3f}s above threshold {self.thresholds['response_time_max']}s"
+            message = (
+                f"Response time {value:.3f}s above threshold "
+                f"{self.thresholds['response_time_max']}s"
+            )
 
         elif metric_name == "memory_usage" and value > self.thresholds["memory_usage_max"]:
             alert_triggered = True
@@ -1125,8 +1127,8 @@ class TestCachePerformance:
 
     def test_memory_usage_optimization(self, memory_cache):
         """测试内存使用优化"""
-        # 记录初始内存使用
-        initial_memory = psutil.Process().memory_info().rss
+        # 记录初始内存使用（移除未使用的变量）
+        # initial_memory = psutil.Process().memory_info().rss
 
         # 添加大量数据
         large_data_size = 1000

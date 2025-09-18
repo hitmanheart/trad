@@ -201,7 +201,7 @@ class ServiceRegistryFacade(IServiceRegistryFacade):
             logger.error(f"注册 {service_type.value} 服务 {service_id} 失败: {str(e)}")
             raise ServiceRegistrationError(
                 f"Failed to register {service_type.value} service {service_id}: {str(e)}"
-            )
+            ) from e
 
     def get_service_by_type(self, service_type: ServiceType, service_id: str) -> Any | None:
         """根据类型获取服务实例

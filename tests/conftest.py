@@ -253,12 +253,14 @@ def mock_file_system(temp_dir):
     test_files = {
         stock_dir
         / "000001"
-        / "2024-01-15.csv": "date,open,high,low,close,volume\n2024-01-15,10.5,11.2,10.3,10.8,1000000",
+        / "2024-01-15.csv": "date,open,high,low,close,volume\n2024-01-15,10.5,11.2,10.3,10.8,"
+        "1000000",
         stock_dir / "000002" / "2024-01-15.csv": "",  # 空文件模拟损坏
         fund_dir / "110001" / "2024-01-15.csv": "date,nav,accumulated_nav\n2024-01-15,1.25,2.15",
         index_dir
         / "000300"
-        / "2024-01-15.csv": "date,open,high,low,close,volume\n2024-01-15,3500.5,3580.2,3490.3,3550.8,50000000",
+        / "2024-01-15.csv": "date,open,high,low,close,volume\n2024-01-15,3500.5,3580.2,3490.3,"
+        "3550.8,50000000",
     }
 
     for file_path, content in test_files.items():

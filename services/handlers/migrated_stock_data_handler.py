@@ -205,7 +205,8 @@ class MigratedStockDataHandler:
             summary = self.adapter.get_data_summary()
 
             self.logger.info(
-                f"股票数据概要获取完成: {summary.get('total_files', 0)} 个文件, {summary.get('data_size_mb', 0)} MB"
+                f"股票数据概要获取完成: {summary.get('total_files', 0)} 个文件, "
+                f"{summary.get('data_size_mb', 0)} MB"
             )
             return summary
 

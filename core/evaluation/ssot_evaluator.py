@@ -25,8 +25,10 @@ class SSOTEvaluator:
 
         Args:
             reward_mechanism (RewardMechanism): The reward mechanism to use for evaluation.
-            feedback_analyzer (Optional[FeedbackAnalyzer]): An instance of FeedbackAnalyzer.
-            performance_analyzer (Optional[PerformanceAnalyzer]): An instance of PerformanceAnalyzer.
+            feedback_analyzer (Optional[FeedbackAnalyzer]): An instance of
+                FeedbackAnalyzer.
+            performance_analyzer (Optional[PerformanceAnalyzer]): An instance of
+                PerformanceAnalyzer.
         """
         self.reward_mechanism = reward_mechanism
         self.feedback_analyzer = feedback_analyzer
@@ -42,7 +44,8 @@ class SSOTEvaluator:
             trace_id (str): The unique identifier for a decision cycle.
 
         Returns:
-            Dict[str, Any]: A dictionary containing the decision data and the correlated performance metrics.
+            Dict[str, Any]: A dictionary containing the decision data and the
+            correlated performance metrics.
         """
         if not self.feedback_analyzer or not self.performance_analyzer:
             return {"error": "FeedbackAnalyzer or PerformanceAnalyzer not initialized."}

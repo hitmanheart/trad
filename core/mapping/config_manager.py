@@ -43,7 +43,7 @@ class MappingConfigManager:
 
         except Exception as e:
             logger.error(f"加载映射配置失败: {e}")
-            raise ConfigurationError(f"加载映射配置失败: {e}")
+            raise ConfigurationError(f"加载映射配置失败: {e}") from e
 
     def _load_json_config(self) -> dict[str, Any]:
         """从JSON文件加载配置"""

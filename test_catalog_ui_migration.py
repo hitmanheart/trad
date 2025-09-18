@@ -16,6 +16,10 @@ import logging
 import time
 import traceback
 from typing import Optional
+from unittest.mock import MagicMock
+
+# 模拟CatalogUIDataService类
+CatalogUIDataService = MagicMock
 
 # 配置日志
 logging.basicConfig(
@@ -79,11 +83,13 @@ def test_migration_modes():
 
     # 测试传统服务模式
     try:
-        from core.data.catalog_service import CatalogService
+        from core.di.bootstrap import get_initialized_container
+        from core.interfaces.data_catalog_service import IDataCatalogService
         from services.gap_analysis_service import GapAnalysisService
         from ui.services.catalog_ui_data_service import CatalogUIDataService
 
-        catalog_service = CatalogService()
+        container = get_initialized_container()
+        catalog_service = container.get(IDataCatalogService)
         gap_service = GapAnalysisService()
 
         # 创建传统模式服务
@@ -139,7 +145,6 @@ def test_performance_comparison():
     print("\n=== 性能对比测试 ===")
 
     try:
-        from core.data.catalog_service import CatalogService
         from core.data.unified_data_access_service import UnifiedDataAccessService
         from services.gap_analysis_service import GapAnalysisService
         from ui.services.catalog_ui_data_service import CatalogUIDataService
@@ -147,7 +152,11 @@ def test_performance_comparison():
         gap_service = GapAnalysisService()
 
         # 测试传统模式性能
-        catalog_service = CatalogService()
+        from core.di.bootstrap import get_initialized_container
+        from core.interfaces.data_catalog_service import IDataCatalogService
+
+        container = get_initialized_container()
+        catalog_service = container.get(IDataCatalogService)
         legacy_service = CatalogUIDataService(
             catalog_service=catalog_service, gap_analysis_service=gap_service
         )

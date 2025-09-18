@@ -272,7 +272,8 @@ def run_ml_pipeline_test():
     print("=== 情感分析结果 ===")
     for item in analyzed_news:
         print(
-            f"ID: {item['id']}, Sentiment: {item['bert_sentiment']:.2f}, Conf: {item['sentiment_confidence']:.2f}"
+            f"ID: {item['id']}, Sentiment: {item['bert_sentiment']:.2f}, "
+            f"Conf: {item['sentiment_confidence']:.2f}"
         )
 
     # 2. 政策影响预测测试
@@ -322,7 +323,7 @@ if __name__ == "__main__":
     with open("news_ml_test_results.json", "w", encoding="utf-8") as f:
         # 自定义JSON序列化
         def default_serializer(o):
-            if isinstance(o, (datetime, np.ndarray)):
+            if isinstance(o, datetime | np.ndarray):
                 return str(o)
             raise TypeError(f"Object of type {o.__class__.__name__} is not JSON serializable")
 

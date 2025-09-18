@@ -292,7 +292,10 @@ class ExceptionCoverageChecker:
         file_path = pattern.file_path.lower()
 
         if "data" in file_path or "cache" in file_path:
-            return '@data_exception_handler("operation_name", strategy=ExceptionHandlingStrategy.FALLBACK)'
+            return (
+                '@data_exception_handler("operation_name", '
+                "strategy=ExceptionHandlingStrategy.FALLBACK)"
+            )
         elif "api" in file_path or "service" in file_path:
             return '@api_exception_handler("operation_name", max_retries=3)'
         elif "ui" in file_path or "page" in file_path:

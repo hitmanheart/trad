@@ -11,8 +11,8 @@ import streamlit as st
 from services.unified_data_status_service import (
     DataStatusInfo,
     DataStatusLevel,
-    GapAnalysisResult,
     UnifiedDataStatusService,
+    UnifiedGapAnalysisResult as GapAnalysisResult,
 )
 
 
@@ -57,7 +57,8 @@ class DataStatusDisplay:
                 # 状态标签
                 st.markdown(
                     f'<span style="background-color: {color}; color: white; '
-                    f'padding: 4px 8px; border-radius: 4px; font-size: 12px;">{status_info.status_level.value.upper()}</span>',
+                    f'padding: 4px 8px; border-radius: 4px; font-size: 12px;">'
+                    f"{status_info.status_level.value.upper()}</span>",
                     unsafe_allow_html=True,
                 )
 
@@ -240,7 +241,8 @@ class DataStatusDisplay:
                 st.markdown(f"**{icon} 状态**")
                 st.markdown(
                     f'<div style="background-color: {color}; color: white; '
-                    f'padding: 8px; border-radius: 4px; text-align: center;">{status_info.status_level.value.upper()}</div>',
+                    f'padding: 8px; border-radius: 4px; text-align: center;">'
+                    f"{status_info.status_level.value.upper()}</div>",
                     unsafe_allow_html=True,
                 )
 
@@ -435,7 +437,8 @@ class DataStatusDisplay:
         st.markdown("---")
         st.markdown(
             f"**{overall_icon} 综合状态:** "
-            f'<span style="color: {overall_color}; font-weight: bold;">{overall_level.value.upper()}</span>',
+            f'<span style="color: {overall_color}; font-weight: bold;">'
+            f"{overall_level.value.upper()}</span>",
             unsafe_allow_html=True,
         )
 

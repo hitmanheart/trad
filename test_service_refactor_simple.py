@@ -172,13 +172,13 @@ def main():
 
     logger.info("\n=== 测试结果 ===")
     logger.info(f"通过: {passed}/{total}")
-    logger.info(f"成功率: {passed/total*100:.1f}%")
+    logger.info(f"成功率: {passed / total * 100:.1f}%")
 
     if passed == total:
         logger.info("🎉 所有测试通过！服务层重构成功")
         return 0
     else:
-        logger.warning(f"⚠️  {total-passed}个测试失败，需要进一步检查")
+        logger.warning(f"⚠️  {total - passed}个测试失败，需要进一步检查")
         return 1
 
 

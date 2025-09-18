@@ -95,7 +95,8 @@ class UnifiedDataTypeManager:
             (DataType.STOCK_BASIC, "股票基本信息", "stock_basic", True),
             # 基金类型 - 统一为fund_data
             (DataType.FUND_DATA, "基金数据", "fund_data", True),
-            # 注释：原有的基金细分类型（FUND_BASIC、FUND_DAILY、FUND_NAV、FUND_PORTFOLIO等）已统一为FUND_DATA
+            # 注释：原有的基金细分类型（FUND_BASIC、FUND_DAILY、FUND_NAV、
+            # FUND_PORTFOLIO等）已统一为FUND_DATA
             # 注释：原有的指数细分类型已合并到INDEX_DAILY
             # 原INDEX等已统一为INDEX_DAILY
             (DataType.INDEX_DAILY, "指数日线", "index_daily", False),  # 合并到INDEX
@@ -268,7 +269,8 @@ class UnifiedDataTypeManager:
             if info.is_primary:
                 if info.storage_key in storage_keys:
                     issues.append(
-                        f"存储键冲突: {info.storage_key} 被 {storage_keys[info.storage_key]} 和 {dt} 使用"
+                        f"存储键冲突: {info.storage_key} 被 "
+                        f"{storage_keys[info.storage_key]} 和 {dt} 使用"
                     )
                 else:
                     storage_keys[info.storage_key] = dt

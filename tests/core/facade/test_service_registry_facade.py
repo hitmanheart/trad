@@ -204,7 +204,7 @@ class TestServiceRegistryFacade(unittest.TestCase):
             ),
         ]
 
-        for service_id, service_type, register_func in services_data:
+        for service_id, _service_type, register_func in services_data:
             register_func(
                 service_id=service_id, service_instance=Mock(), metadata=self.test_metadata
             )

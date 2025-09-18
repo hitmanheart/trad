@@ -154,7 +154,8 @@ class EnvironmentThresholdMapper:
         smoothed_single_name_scaler = np.mean(self.history_single_name_scalers)
 
         self.logger.info(
-            f"Generated scaling factors: VaR={smoothed_var_scaler:.2f}, SingleName={smoothed_single_name_scaler:.2f}"
+            f"Generated scaling factors: VaR={smoothed_var_scaler:.2f}, "
+            f"SingleName={smoothed_single_name_scaler:.2f}"
         )
         return smoothed_var_scaler, smoothed_single_name_scaler
 

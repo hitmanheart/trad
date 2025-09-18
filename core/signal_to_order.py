@@ -211,7 +211,7 @@ class SignalConverter:
             return None
 
         price = market_data.get(self.price_field)
-        if isinstance(price, (int, float)) and price > 0:
+        if isinstance(price, int | float) and price > 0:
             return float(price)
 
         fallback_fields = ["close", "price", "last_price", "open"]
@@ -219,7 +219,7 @@ class SignalConverter:
             if field == self.price_field:
                 continue
             price = market_data.get(field)
-            if isinstance(price, (int, float)) and price > 0:
+            if isinstance(price, int | float) and price > 0:
                 return float(price)
 
         return None

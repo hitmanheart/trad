@@ -78,7 +78,8 @@ class RebalancePolicy:
             if abs(current_weight - target_weight) > self.max_deviation:
                 if asset_class in self.target_allocation:
                     logger.info(
-                        f"资产类别 {asset_class} 偏离目标配置过多: 当前{current_weight:.2f}, 目标{target_weight:.2f}"
+                        f"资产类别 {asset_class} 偏离目标配置过多: "
+                        f"当前{current_weight:.2f}, 目标{target_weight:.2f}"
                     )
                     return True
 

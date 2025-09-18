@@ -180,7 +180,8 @@ class BaseEnvTrader(ABC):
 
             self.is_trained = True
             logger.info(
-                f"交易者 {self.trader_id} 模型加载成功: {load_id} (训练器: {model_metadata.trainer_id})"
+                f"交易者 {self.trader_id} 模型加载成功: {load_id} "
+                f"(训练器: {model_metadata.trainer_id})"
             )
             return True
 
@@ -445,7 +446,8 @@ class BaseEnvTrader(ABC):
             use_cache: 是否使用缓存
 
         Returns:
-            Optional[Dict[str, float]]: 估值指标字典（包含PE、PB、PS等），如果未启用基本面分析或获取失败则返回None
+            Optional[Dict[str, float]]: 估值指标字典（包含PE、PB、PS等），
+            如果未启用基本面分析或获取失败则返回None
         """
         if not self.enable_fundamental or not self.fundamental_analyzer:
             return None

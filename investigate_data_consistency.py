@@ -96,7 +96,7 @@ def investigate_data_ground_truth():
         total_size = 0
         file_types = {}
 
-        for root, dirs, files in os.walk(data_root):
+        for root, _dirs, files in os.walk(data_root):
             for file in files:
                 file_path = os.path.join(root, file)
                 if os.path.exists(file_path):
@@ -122,7 +122,7 @@ def investigate_data_ground_truth():
                 type_files = 0
                 type_size = 0
 
-                for root, dirs, files in os.walk(type_dir):
+                for root, _dirs, files in os.walk(type_dir):
                     for file in files:
                         file_path = os.path.join(root, file)
                         if os.path.exists(file_path):
@@ -210,7 +210,9 @@ def investigate_system_vs_ground_truth():
             print("\n系统检测的缺口详情:")
             for i, gap in enumerate(system_status.gaps[:3]):
                 print(
-                    f"  缺口{i + 1}: {gap.get('symbol')} ({gap.get('start_date')} - {gap.get('end_date')}, {gap.get('missing_days')}天)"
+                    f"  缺口{i + 1}: {gap.get('symbol')} ("
+                    f"{gap.get('start_date')} - {gap.get('end_date')}, "
+                    f"{gap.get('missing_days')}天)"
                 )
 
         # 2. 地面真值验证

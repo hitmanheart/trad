@@ -136,7 +136,8 @@ class TestGapAnalysisE2E(unittest.TestCase):
                 is_trading = 0
 
             cursor.execute(
-                "INSERT INTO trading_calendar (trade_date, is_trading_day, exchange) VALUES (?, ?, ?)",
+                "INSERT INTO trading_calendar "
+                "(trade_date, is_trading_day, exchange) VALUES (?, ?, ?)",
                 (current_date, is_trading, "SSE"),
             )
 
@@ -158,7 +159,9 @@ class TestGapAnalysisE2E(unittest.TestCase):
 
         for stock in stocks:
             cursor.execute(
-                "INSERT INTO stock_basic (symbol, name, exchange, list_date, delist_date, is_active) VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO stock_basic "
+                "(symbol, name, exchange, list_date, delist_date, is_active) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
                 stock,
             )
 
@@ -216,7 +219,8 @@ class TestGapAnalysisE2E(unittest.TestCase):
                     cursor.execute(
                         """
                         INSERT INTO stock_daily
-                        (symbol, trade_date, open_price, high_price, low_price, close_price, volume, amount)
+                        (symbol, trade_date, open_price, high_price, low_price,
+                         close_price, volume, amount)
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                         (
@@ -241,7 +245,8 @@ class TestGapAnalysisE2E(unittest.TestCase):
                 cursor.execute(
                     """
                     INSERT INTO stock_daily
-                    (symbol, trade_date, open_price, high_price, low_price, close_price, volume, amount)
+                    (symbol, trade_date, open_price, high_price, low_price,
+                     close_price, volume, amount)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                     (symbol, trade_date, 10.0, 10.5, 9.5, 10.0, 100000, 1000000),

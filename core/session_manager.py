@@ -52,3 +52,17 @@ class SessionManager:
     def get_all_sessions(self) -> dict[str, TradingSession]:
         """Returns all active and completed sessions."""
         return self._sessions
+
+
+# 创建全局单例实例
+session_manager = SessionManager()
+
+
+def get_session_manager() -> SessionManager:
+    """
+    获取全局SessionManager实例的辅助函数
+
+    Returns:
+        全局SessionManager单例实例
+    """
+    return session_manager

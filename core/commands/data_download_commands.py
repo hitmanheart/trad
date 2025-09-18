@@ -49,7 +49,8 @@ class UnifiedDownloadCommand(Command):
 class FundGapDownloadCommand(Command):
     """基金缺口数据下载命令
 
-    封装基金缺口数据下载操作的参数，对应 UnifiedDataDownloader.trigger_fund_gap_based_download 方法。
+    封装基金缺口数据下载操作的参数，对应
+    UnifiedDataDownloader.trigger_fund_gap_based_download 方法。
     """
 
     gaps: dict

@@ -28,7 +28,8 @@ class RealisticFeeModel(IFeeModel):
         """
         按成交计算总费用。
         Args:
-            trade: 成交对象（需包含 executed_quantity 与 executed_price，及 order.asset_id / order.side）
+            trade: 成交对象（需包含 executed_quantity 与 executed_price，
+                及 order.asset_id / order.side）
         Returns:
             费用合计（float）
         """

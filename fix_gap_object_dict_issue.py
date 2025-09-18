@@ -177,7 +177,8 @@ def convert_gaps_to_ui_format(gaps):
         else:
             # 未知类型，尝试提取基本属性
             gap_dict = {}
-            for attr in ['symbol', 'start_date', 'end_date', 'missing_days', 'priority', 'data_type']:
+            for attr in ['symbol', 'start_date', 'end_date', 'missing_days',
+                         'priority', 'data_type']:
                 if hasattr(gap, attr):
                     value = getattr(gap, attr)
                     if attr in ['start_date', 'end_date']:
@@ -185,7 +186,8 @@ def convert_gaps_to_ui_format(gaps):
                     else:
                         gap_dict[attr] = value
                 else:
-                    gap_dict[attr] = 'N/A' if attr in ['symbol', 'start_date', 'end_date', 'priority', 'data_type'] else 0
+                    gap_dict[attr] = 'N/A' if attr in ['symbol', 'start_date',
+                                                         'end_date', 'priority', 'data_type'] else 0
             converted_gaps.append(gap_dict)
 
     return converted_gaps

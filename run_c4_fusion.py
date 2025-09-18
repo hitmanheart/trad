@@ -92,7 +92,10 @@ def calculate_fusion_weights(strategies: dict[str, pd.DataFrame]) -> pd.DataFram
         if hold_signals > 0:
             rationale_parts.append(f"{hold_signals}个持有信号")
 
-        rationale = f"融合决策: {', '.join(rationale_parts)}，平均置信度{symbol_strategies['confidence'].mean():.2f}"
+        rationale = (
+            f"融合决策: {', '.join(rationale_parts)}，"
+            f"平均置信度{symbol_strategies['confidence'].mean():.2f}"
+        )
 
         fusion_plan.append(
             {

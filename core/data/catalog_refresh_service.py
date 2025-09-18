@@ -98,6 +98,20 @@ class CatalogRefreshService:
     4. 自动的协调修复机制
     """
 
+    def _get_catalog_service_with_di(self) -> CatalogService:
+        """通过DI获取CatalogService实例，回退到直接实例化"""
+        try:
+            from core.app_config import get_service
+            app_config = get_service()
+            if app_config and app_config.is_catalog_di_enabled():
+                return app_config.get_catalog_service()
+        except Exception:
+            pass
+        from core.di.bootstrap import get_initialized_container
+        from core.interfaces.data_catalog_service import IDataCatalogService
+        di_container = get_initialized_container()
+        return di_container.get(IDataCatalogService)
+
     def __init__(self, catalog_service: CatalogService = None, path_manager: PathManager = None):
         """初始化Catalog刷新服务
 
@@ -105,7 +119,7 @@ class CatalogRefreshService:
             catalog_service: Catalog服务实例
             path_manager: 路径管理器实例
         """
-        self.catalog_service = catalog_service or CatalogService()
+        self.catalog_service = catalog_service or self._get_catalog_service_with_di()
         self.path_manager = path_manager or PathManager()
 
         # 加载配置

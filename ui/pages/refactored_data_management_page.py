@@ -13,7 +13,7 @@ from datetime import datetime
 import streamlit as st
 
 from core.audit import audit_logger, generate_trace_id
-from services.data_download_adapter import DataDownloadAdapter
+from services.unified_data_download_service import UnifiedDataDownloadService
 from services.unified_data_status_service import DataStatusLevel, unified_data_status_service
 from ui.base_page import BasePage
 from ui.components.data_status_display import create_status_display
@@ -56,9 +56,9 @@ class RefactoredDataManagementPage(BasePage):
     def _init_adapter(self):
         """初始化数据下载适配器"""
         try:
-            self.data_adapter = DataDownloadAdapter()
+            self.data_adapter = UnifiedDataDownloadService()
         except Exception as e:
-            st.error(f"初始化数据下载适配器失败: {e}")
+            st.error(f"初始化数据下载服务失败: {e}")
             self.data_adapter = None
 
     def _init_session_state(self):

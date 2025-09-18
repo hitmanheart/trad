@@ -166,7 +166,7 @@ class TestIndexListCache(unittest.TestCase):
     def test_multiple_cache_entries_cleanup(self):
         """测试多个缓存条目的清理"""
         # 创建多个缓存条目（模拟不同时间的缓存）
-        for i in range(10):
+        for _i in range(10):
             # 修改缓存TTL以便快速测试
             original_ttl = self.cache.cache_ttl_hours
             self.cache.cache_ttl_hours = 1  # 1小时TTL

@@ -254,7 +254,10 @@ class TushareExplorer:
         # Deduplicate
         apis_to_explore = sorted(list(set(apis_to_explore)))
 
-        log_msg = f"Starting to explore {len(apis_to_explore)} API interfaces (common free interfaces + custom interfaces"
+        log_msg = (
+            f"Starting to explore {len(apis_to_explore)} API interfaces "
+            "(common free interfaces + custom interfaces"
+        )
         if self.discovery_mode and use_discovered_apis and self.all_apis:
             log_msg += "+ discovered interfaces"
         log_msg += ")..."

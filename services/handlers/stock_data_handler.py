@@ -12,6 +12,7 @@ from typing import Any
 
 from core.data.data_validation_framework import DataValidationFramework, ValidationLevel
 from services.gap_analysis_service import GapAnalysisService, GateDecision
+from services.unified_data_download_service import DataCoverageStatus
 from services.unified_data_downloader import UnifiedDataDownloader
 from trad_data.data_type_definitions import DataType as GapDataType
 
@@ -336,3 +337,44 @@ class StockDataHandler:
                 "status": "error",
                 "error": str(e),
             }
+
+    def get_data_coverage_status(
+        self, symbols: list[str], start_date: datetime, end_date: datetime, **kwargs
+    ) -> DataCoverageStatus:
+        """获取股票数据覆盖状态（标准化返回）"""
+
+        existing_status = self.get_coverage_status(symbols, start_date, end_date)
+
+        # 标准化计算
+        total_symbols = len(symbols)
+        covered_symbols = sum(1 for s in existing_status if existing_status[s]["has_data"])
+        coverage_percentage = (covered_symbols / total_symbols * 100) if total_symbols > 0 else 0.0
+        gaps = []  # 聚合所有gaps，简化示例
+        for s in existing_status:
+            gaps.extend(
+                [
+                    (
+                        datetime.strptime(g["start"], "%Y-%m-%d"),
+                        datetime.strptime(g["end"], "%Y-%m-%d"),
+                    )
+                    for g in existing_status[s].get("gaps", [])
+                ]
+            )
+
+        status = (
+            "complete"
+            if coverage_percentage == 100
+            else "partial"
+            if coverage_percentage > 0
+            else "missing"
+        )
+        last_updated = datetime.now()
+
+        return DataCoverageStatus(
+            coverage_percentage=coverage_percentage,
+            gaps=gaps,
+            status=status,
+            total_symbols=total_symbols,
+            covered_symbols=covered_symbols,
+            last_updated=last_updated,
+        )

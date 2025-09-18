@@ -302,7 +302,7 @@ class ServiceOrchestrator(IServiceOrchestrator):
             in_degree[service] = 0
 
         for service, deps in self._dependency_graph.items():
-            for dep in deps:
+            for _dep in deps:
                 in_degree[service] += 1
 
         # 拓扑排序
@@ -864,7 +864,7 @@ class ServiceOrchestrator(IServiceOrchestrator):
         timeout_tasks = []
 
         with self._lock:
-            for task_id, task in list(self._running_tasks.items()):
+            for _task_id, task in list(self._running_tasks.items()):
                 # 检查任务是否超时
                 if task.start_time and current_time - task.start_time > timedelta(
                     seconds=task.timeout

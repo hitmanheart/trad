@@ -232,7 +232,9 @@ class MigrationDashboard:
             **今日统计**:
             - 弃用警告: {warnings_today:.0f} 次
             - 兼容性错误: {errors_today:.0f} 次
-            - 成功操作: {self.monitor.get_rate_per_minute("migration.operations_success", 1440):.0f} 次
+            - 成功操作: {self.monitor.get_rate_per_minute(
+                "migration.operations_success", 1440
+            ):.0f} 次
 
             **预计完成**: 基于当前进度，预计还需 {self._estimate_completion_time(progress)} 完成迁移
             """)

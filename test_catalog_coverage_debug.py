@@ -10,16 +10,17 @@ import sys
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 
-from core.data.catalog_service import CatalogService
-
-
 def test_catalog_coverage():
     """测试CatalogService的数据覆盖检查功能"""
     print("=== CatalogService数据覆盖调试测试 ===")
 
     try:
         # 初始化CatalogService
-        catalog_service = CatalogService()
+        from core.di.bootstrap import get_initialized_container
+        from core.interfaces.data_catalog_service import IDataCatalogService
+
+        container = get_initialized_container()
+        catalog_service = container.get(IDataCatalogService)
         print("CatalogService初始化成功")
 
         # 测试1: 检查catalog中有多少条目
@@ -52,7 +53,7 @@ def test_catalog_coverage():
             unique_symbols = list(set(entry.symbol for entry in stock_entries[:20]))
             print(f"   前20个条目涉及的唯一股票数: {len(unique_symbols)}")
 
-            for i, symbol in enumerate(unique_symbols[:5]):
+            for _i, symbol in enumerate(unique_symbols[:5]):
                 print(f"\n   股票 {symbol} 的覆盖信息:")
                 coverage = catalog_service.get_symbol_coverage(
                     symbol=symbol,

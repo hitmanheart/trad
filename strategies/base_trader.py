@@ -131,7 +131,8 @@ class BaseTrader:
 
         if self.status not in [TraderStatus.INITIALIZED, TraderStatus.RUNNING]:
             self.logger.warning(
-                f"Trader {self.name} is not in a runnable state (current: {self.status.name}). Aborting decision."
+                f"Trader {self.name} is not in a runnable state "
+                f"(current: {self.status.name}). Aborting decision."
             )
             return self.generate_empty_decision("Not in runnable state")
 

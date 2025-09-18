@@ -22,9 +22,10 @@ import pytest
 project_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(project_root))
 
-from config.config_manager import ConfigManager
-from core.audit import AuditLogger
-from services.data_operation_service import DataOperationService
+# 在sys.path.insert之后立即导入
+from config import UnifiedConfigManagerV2  # noqa: E402
+from core.audit import AuditLogger  # noqa: E402
+from services.data_operation_service import DataOperationService  # noqa: E402
 
 
 class TestUIButtonCronEquivalence:
@@ -40,7 +41,7 @@ class TestUIButtonCronEquivalence:
     @pytest.fixture
     def mock_config_manager(self, temp_data_dir):
         """模拟配置管理器"""
-        mock_config = Mock(spec=ConfigManager)
+        mock_config = Mock(spec=UnifiedConfigManagerV2)
         mock_config.get_config.return_value = {
             "data_dir": str(temp_data_dir),
             "unified_data_dir": str(temp_data_dir / "unified"),

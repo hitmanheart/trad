@@ -143,7 +143,7 @@ class UnifiedDataTypeManager:
 
             return True
         except Exception as e:
-            raise DataTypeException(f"Configuration validation failed: {e}")
+            raise DataTypeException(f"Configuration validation failed: {e}") from e
 
     def update_config(self, data_type: DataTypeEnum, **kwargs) -> None:
         """更新数据类型配置"""
@@ -209,7 +209,7 @@ class UnifiedDataTypeManager:
                 self.register_data_type(config)
 
             except Exception as e:
-                raise ConfigurationException(f"Failed to import config for {type_name}: {e}")
+                raise ConfigurationException(f"Failed to import config for {type_name}: {e}") from e
 
 
 class DataTypeRegistry:

@@ -533,9 +533,11 @@ class MockSagaOrchestrator:
                 event_data={"amount": event.event_data.get("amount", 100)},
                 correlation_id=saga["correlation_id"],
             )
-            print(
-                f"Saga publishing PAYMENT_INITIATED event with correlation_id: {next_event.correlation_id}"
+            correlation_info = (
+                f"Saga publishing PAYMENT_INITIATED event with correlation_id: "
+                f"{next_event.correlation_id}"
             )
+            print(correlation_info)
             self.event_bus.publish(next_event)
 
         elif event.event_type == EventType.PAYMENT_COMPLETED:
@@ -603,7 +605,7 @@ class MockSagaOrchestrator:
             return
 
         # 根据correlation_id找到对应的Saga
-        for saga_id, saga in list(self.active_sagas.items()):
+        for _saga_id, saga in list(self.active_sagas.items()):
             if saga["correlation_id"] == event.correlation_id:
                 self._process_saga_step(saga, event)
                 break
@@ -1414,9 +1416,11 @@ class TestEventDrivenMessagingIntegration:
         processed_events = set()
 
         def failing_event_handler(event: Event):
-            print(
-                f"Failing event handler called with event: {event.event_type}, correlation_id: {event.correlation_id}"
+            event_info = (
+                f"Failing event handler called with event: {event.event_type}, "
+                f"correlation_id: {event.correlation_id}"
             )
+            print(event_info)
 
             # 避免重复处理同一个事件
             event_key = f"{event.event_type.value}_{event.correlation_id}"
@@ -1435,16 +1439,20 @@ class TestEventDrivenMessagingIntegration:
                     event_data={"error": "insufficient_funds", "amount": 100.00},
                     correlation_id=event.correlation_id,
                 )
-                print(
-                    f"Publishing PAYMENT_FAILED event with correlation_id: {payment_failure.correlation_id}"
+                payment_info = (
+                    f"Publishing PAYMENT_FAILED event with correlation_id: "
+                    f"{payment_failure.correlation_id}"
                 )
+                print(payment_info)
                 event_bus.publish(payment_failure)
 
         # 添加库存处理器
         def inventory_handler(event: Event):
-            print(
-                f"Inventory handler called with event: {event.event_type}, correlation_id: {event.correlation_id}"
+            inventory_info = (
+                f"Inventory handler called with event: {event.event_type}, "
+                f"correlation_id: {event.correlation_id}"
             )
+            print(inventory_info)
             # 库存处理成功，不需要额外操作，Saga会自动处理
             pass
 
@@ -1551,7 +1559,7 @@ class TestEventDrivenMessagingIntegration:
         assert total_processed == total_messages
 
         # 验证每个主题都处理了预期数量的消息
-        for topic, count in processed_counts.items():
+        for _topic, count in processed_counts.items():
             assert count == messages_per_topic
 
         # 验证处理性能

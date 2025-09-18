@@ -475,8 +475,9 @@ class TradingEnv(gym.Env):
                 self.shares_held += shares_to_buy
                 self.purchase_dates.append((current_date, shares_to_buy))
                 logger.info(
-                    f"买入: {shares_to_buy:.2f}股, 价格: {current_price:.2f}, 余额: {self.balance:.2f}, "
-                    f"日期: {current_date}, 板块加成: {sector_boost:.2f}"
+                    f"买入: {shares_to_buy:.2f}股, 价格: {current_price:.2f}, "
+                    f"余额: {self.balance:.2f}, 日期: {current_date}, "
+                    f"板块加成: {sector_boost:.2f}"
                 )
             else:
                 logger.info("风险控制: 超过最大仓位限制，无法买入")
@@ -510,7 +511,8 @@ class TradingEnv(gym.Env):
                     reward -= 0.1
             else:
                 logger.info(
-                    f"T+1规则限制: 无法卖出，最早买入日期: {earliest_purchase_date}, 当前日期: {current_date}"
+                    f"T+1规则限制: 无法卖出，最早买入日期: "
+                    f"{earliest_purchase_date}, 当前日期: {current_date}"
                 )
                 reward -= 1
 
@@ -562,7 +564,8 @@ class TradingEnv(gym.Env):
                     # 记录基本面奖励（用于调试）
                     if abs(fundamental_reward) > 0.01:  # 只记录显著的基本面奖励
                         logger.debug(
-                            f"基本面奖励: {fundamental_reward:.4f}, 基本面评分: {fundamental_score:.2f}, 动作: {action}"
+                            f"基本面奖励: {fundamental_reward:.4f}, "
+                            f"基本面评分: {fundamental_score:.2f}, 动作: {action}"
                         )
 
             except Exception as e:
@@ -571,10 +574,16 @@ class TradingEnv(gym.Env):
 
         # Update risk manager
         if self.current_step % 10 == 0:
-            # self.risk_manager.learn_from_performance(self.trader_id, reward)  # 方法不存在，暂时注释
-            # risk_report = self.risk_manager.check_drawdown(self.trader_id, pd.Series(self.performance_history))  # 方法不存在，暂时注释
+            # self.risk_manager.learn_from_performance(
+            #     self.trader_id, reward
+            # )  # 方法不存在，暂时注释
+            # risk_report = self.risk_manager.check_drawdown(
+            #     self.trader_id, pd.Series(self.performance_history)
+            # )  # 方法不存在，暂时注释
             # if risk_report.get("status") == "breached":
-            #     logger.warning(f"风险控制: 超过最大回撤限制，当前回撤: {risk_report['drawdown']:.2%}")
+            #     logger.warning(
+            #         f"风险控制: 超过最大回撤限制，当前回撤: {risk_report['drawdown']:.2%}"
+            #     )
             #     reward -= 10  # Heavy penalty for breaching max drawdown
             pass  # 暂时跳过风险管理更新
 
@@ -920,7 +929,8 @@ class StableTrader(BaseEnvTrader):
         # 记录训练完成信息
         if enable_fundamental:
             self.logger.info(
-                f"基本面增强的StableTrader训练完成，最佳模型平均奖励: {max(ppo_mean_reward, ppo2_mean_reward):.2f}"
+                f"基本面增强的StableTrader训练完成，"
+                f"最佳模型平均奖励: {max(ppo_mean_reward, ppo2_mean_reward):.2f}"
             )
 
         self.is_trained = True

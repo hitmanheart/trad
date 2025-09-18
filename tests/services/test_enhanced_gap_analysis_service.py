@@ -27,7 +27,7 @@ from services.enhanced_gap_analysis_service import (
     EnhancedGapInfo,
     get_enhanced_gap_analysis_service,
 )
-from services.gap_analysis_service import GapAnalysisResult, GateDecision
+from services.gap_analysis_service import GateDecision, UnifiedGapAnalysisResult
 from trad_data.data_type_definitions import DataType
 from trad_data.metadata.unified_data_meta_manager import (
     CoverageMetrics,
@@ -129,7 +129,7 @@ class TestEnhancedGapAnalysisService:
         )
 
         # 验证结果
-        assert isinstance(result, GapAnalysisResult)
+        assert isinstance(result, UnifiedGapAnalysisResult)
         assert result.data_type == self.test_data_type.value
         assert result.total_symbols == len(self.test_symbols)
         assert result.gate_decision in [GateDecision.PASS, GateDecision.WARN]
@@ -143,7 +143,7 @@ class TestEnhancedGapAnalysisService:
 
         # 模拟降级服务
         with patch.object(self.service, "fallback_service") as mock_fallback:
-            mock_fallback.analyze_gaps.return_value = GapAnalysisResult(
+            mock_fallback.analyze_gaps.return_value = UnifiedGapAnalysisResult(
                 data_type=self.test_data_type.value,
                 total_symbols=len(self.test_symbols),
                 total_gaps=5,
@@ -776,7 +776,7 @@ class TestIntegrationScenarios:
         result = self.service.analyze_gaps_enhanced(symbols=symbols, data_type=DataType.STOCK)
 
         # 验证结果
-        assert isinstance(result, GapAnalysisResult)
+        assert isinstance(result, UnifiedGapAnalysisResult)
         assert result.total_symbols == 4
         assert result.total_gaps >= 2  # 至少无数据和部分数据会产生缺口
 

@@ -24,6 +24,9 @@ from pymongo import MongoClient
 
 from core.base.unified_base_manager import UnifiedBaseManager
 from core.data.data_validation_framework import DataValidationFramework, ValidationLevel
+from core.interfaces import IDataManager
+from core.interfaces.i_config_manager import IConfigManager
+from core.interfaces.i_data_download_service import DataTypeEnum
 from services.gap_analysis_service import GapAnalysisService
 from trad_data.data_type_definitions import DataType
 
@@ -261,6 +264,15 @@ class BreakpointResumeManager:
             return []
 
 
+class DataCoverageStatus:
+    coverage_percentage: float
+    gaps: list[tuple[datetime, datetime]]
+    status: str
+    total_symbols: int
+    covered_symbols: int
+    last_updated: datetime
+
+
 class UnifiedDataDownloadService(UnifiedBaseManager):
     """统一数据下载服务
 
@@ -279,8 +291,18 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
         mongo_uri = mongodb_config.get("uri", "mongodb://mongo:27017")
         self.mongo_client = MongoClient(mongo_uri)
 
-        # 初始化断点续传管理器
-        self.breakpoint_manager = BreakpointResumeManager(self.mongo_client)
+        # 从配置中读取数据库参数
+        db_name = self.get_config_value("mongodb.db_name", "trading_data")
+        collection_name = self.get_config_value("mongodb.collection_name", "download_tasks")
+
+        # 初始化断点续传管理器，传入配置的数据库参数
+        self.breakpoint_manager = BreakpointResumeManager(
+            self.mongo_client, db_name=db_name, collection_name=collection_name
+        )
+
+        self.logger.info(
+            f"断点续传管理器初始化完成，使用数据库: {db_name}, " f"集合: {collection_name}"
+        )
 
         # 下载监控功能已集成到统一服务中
 
@@ -490,7 +512,9 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
             duration = (datetime.now() - start_time).total_seconds()
             _ = "completed" if not failed_symbols else "failed"
             self.logger.info(
-                f"下载完成，耗时: {duration:.2f}秒，成功: {len(symbols_to_download) - len(failed_symbols)}, 失败: {len(failed_symbols)}"
+                f"下载完成，耗时: {duration:.2f}秒，"
+                f"成功: {len(symbols_to_download) - len(failed_symbols)}, "
+                f"失败: {len(failed_symbols)}"
             )
 
             # 更新任务状态
@@ -712,10 +736,6 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
             self.logger.error(f"清理任务失败: {e}")
             return 0
 
-    def get_supported_data_types(self) -> list[DataType]:
-        """获取支持的数据类型"""
-        return self.data_type_registry.get_supported_types()
-
     async def get_resumable_tasks(self) -> list[DownloadTask]:
         """获取可恢复的任务列表"""
         return await self.breakpoint_manager.get_resumable_tasks()
@@ -768,3 +788,45 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.close()
+
+    def get_data_coverage_status(
+        self,
+        data_type: DataTypeEnum,
+        symbols: list[str],
+        start_date: datetime,
+        end_date: datetime,
+    ) -> DataCoverageStatus:
+        """获取数据覆盖状态"""
+        handler = self.data_type_registry.get_handler(data_type)
+        if not handler:
+            raise ValueError(f"未注册的数据类型: {data_type}")
+
+        # 调用处理器的get_data_coverage_status
+        return handler.get_data_coverage_status(symbols, start_date, end_date)
+
+    def _get_manager_config_from_cm(
+        self, config_manager: IConfigManager, data_manager: IDataManager = None
+    ) -> dict[str, Any]:
+        """从配置管理器获取管理器特定的配置
+
+        重写父类方法，直接返回完整配置，因为UnifiedDataDownloadService
+        需要访问mongodb等顶级配置项
+
+        Returns:
+            配置字典
+        """
+        full_config = config_manager.get_config()
+        if not isinstance(full_config, dict):
+            return {}
+        return full_config
+
+    def _get_default_config(self) -> dict[str, Any]:
+        """获取默认配置"""
+        return {
+            "mongodb": {
+                "uri": "mongodb://mongo:27017",
+                "db_name": "trading_data",
+                "collection_name": "download_tasks",
+            },
+            "data_dir": "/app/data",
+        }

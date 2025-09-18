@@ -5,11 +5,17 @@
 实现方案B深度重构整合的核心组件，融合Catalog和MetaManager功能，
 提供统一的数据访问接口和管理能力。
 
+【重要】缺口数据统一来源强制要求：
+- 系统中所有缺口数据分析必须通过本服务进行
+- 严禁绕过UnifiedDataAccessService直接操作数据源
+- 确保数据一致性和完整性的唯一入口
+
 主要功能：
 1. 统一数据查询接口
 2. 集成数据管理功能
 3. 统一缓存策略
 4. 向后兼容支持
+5. 缺口数据统一管理
 
 Author: AI Assistant
 Date: 2024-12-19
@@ -18,13 +24,12 @@ Date: 2024-12-19
 import hashlib
 import json
 import logging
-
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Lock
-from typing import Any, Dict, List, Optional, Set
+from typing import Any
 
 from core.audit import AuditLogger
 from core.data.cache_strategy_manager import cache_strategy_manager
@@ -43,22 +48,22 @@ class UnifiedDataEntry:
     file_path: str
 
     # 时间信息
-    date_start: Optional[str] = None
-    date_end: Optional[str] = None
-    last_modified: Optional[datetime] = None
+    date_start: str | None = None
+    date_end: str | None = None
+    last_modified: datetime | None = None
 
     # 文件信息
     file_size: int = 0
-    records_count: Optional[int] = None
+    records_count: int | None = None
     fingerprint: str = ""
 
     # 质量信息
     quality_score: float = 0.0
-    quality_issues: List[str] = field(default_factory=list)
+    quality_issues: list[str] = field(default_factory=list)
     is_mock_data: bool = False
 
     # 元数据信息
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_catalog_entry(self) -> CatalogEntry:
         """转换为CatalogEntry格式（兼容性）"""
@@ -83,10 +88,10 @@ class DataCoverageInfo:
     total_symbols: int
     total_files: int
     total_size: int
-    date_range_start: Optional[str]
-    date_range_end: Optional[str]
-    symbol_coverage: Dict[str, Dict[str, Any]]
-    quality_summary: Dict[str, Any]
+    date_range_start: str | None
+    date_range_end: str | None
+    symbol_coverage: dict[str, dict[str, Any]]
+    quality_summary: dict[str, Any]
     last_updated: datetime
 
 
@@ -98,12 +103,12 @@ class SymbolDataStatus:
     data_type: str
     has_data: bool
     file_count: int
-    date_range_start: Optional[str]
-    date_range_end: Optional[str]
+    date_range_start: str | None
+    date_range_end: str | None
     total_size: int
     quality_score: float
     last_updated: datetime
-    gaps: List[Dict[str, str]] = field(default_factory=list)
+    gaps: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -123,12 +128,12 @@ class RefreshResult:
     """刷新结果"""
 
     success: bool
-    data_types_refreshed: List[str]
+    data_types_refreshed: list[str]
     total_entries_processed: int
     new_entries_found: int
     updated_entries: int
     removed_entries: int
-    errors: List[str]
+    errors: list[str]
     duration_seconds: float
     timestamp: datetime
 
@@ -141,7 +146,7 @@ class ValidationResult:
     total_files: int
     valid_files: int
     invalid_files: int
-    issues: List[Dict[str, Any]]
+    issues: list[dict[str, Any]]
     overall_score: float
     timestamp: datetime
 
@@ -163,7 +168,7 @@ class UnifiedCacheManager:
     """统一缓存管理器"""
 
     def __init__(self, cache_dir: str = "cache/unified", ttl_seconds: int = 3600):
-        self.memory_cache: Dict[str, Dict[str, Any]] = {}
+        self.memory_cache: dict[str, dict[str, Any]] = {}
         self.disk_cache_dir = Path(cache_dir)
         self.disk_cache_dir.mkdir(parents=True, exist_ok=True)
         self.cache_ttl = ttl_seconds
@@ -173,7 +178,7 @@ class UnifiedCacheManager:
 
         self.logger = logging.getLogger(self.__class__.__name__)
 
-    def get_cached_data(self, cache_key: str) -> Optional[Any]:
+    def get_cached_data(self, cache_key: str) -> Any | None:
         """获取缓存数据"""
         with self.lock:
             # 1. 检查内存缓存
@@ -245,7 +250,7 @@ class UnifiedCacheManager:
                 last_cleanup=datetime.now(),
             )
 
-    def _is_expired(self, entry: Dict[str, Any]) -> bool:
+    def _is_expired(self, entry: dict[str, Any]) -> bool:
         """检查缓存是否过期"""
         if "timestamp" not in entry or "ttl" not in entry:
             return True
@@ -253,7 +258,7 @@ class UnifiedCacheManager:
         age = (datetime.now() - entry["timestamp"]).total_seconds()
         return age > entry["ttl"]
 
-    def _load_from_disk(self, cache_key: str) -> Optional[Dict[str, Any]]:
+    def _load_from_disk(self, cache_key: str) -> dict[str, Any] | None:
         """从磁盘加载缓存"""
         cache_file = self.disk_cache_dir / f"{self._safe_filename(cache_key)}.json"
         if not cache_file.exists():
@@ -268,7 +273,7 @@ class UnifiedCacheManager:
             self.logger.warning(f"加载磁盘缓存失败 {cache_file}: {e}")
             return None
 
-    def _save_to_disk(self, cache_key: str, entry: Dict[str, Any]) -> None:
+    def _save_to_disk(self, cache_key: str, entry: dict[str, Any]) -> None:
         """保存到磁盘缓存"""
         cache_file = self.disk_cache_dir / f"{self._safe_filename(cache_key)}.json"
 
@@ -314,11 +319,19 @@ class UnifiedCacheManager:
                 class_name = obj["__dataclass__"]
                 if class_name == "SymbolDataStatus":
                     # 移除特殊标记字段
-                    data = {k: self._deserialize_from_json(v) for k, v in obj.items() if k != "__dataclass__"}
+                    data = {
+                        k: self._deserialize_from_json(v)
+                        for k, v in obj.items()
+                        if k != "__dataclass__"
+                    }
                     return SymbolDataStatus(**data)
                 else:
                     # 对于其他dataclass，返回字典形式
-                    return {k: self._deserialize_from_json(v) for k, v in obj.items() if k != "__dataclass__"}
+                    return {
+                        k: self._deserialize_from_json(v)
+                        for k, v in obj.items()
+                        if k != "__dataclass__"
+                    }
             else:
                 return {key: self._deserialize_from_json(value) for key, value in obj.items()}
         elif isinstance(obj, list):
@@ -333,7 +346,7 @@ class UnifiedDataAccessService:
     融合Catalog和MetaManager功能，提供统一的数据访问接口。
     """
 
-    def __init__(self, config: Dict[str, Any] = None):
+    def __init__(self, config: dict[str, Any] = None, catalog_service: CatalogService = None):
         self.config = config or {}
         self.logger = logging.getLogger(self.__class__.__name__)
         self.audit_logger = AuditLogger()
@@ -347,7 +360,12 @@ class UnifiedDataAccessService:
 
         # 如果仍然为None，创建一个简单的内存缓存管理器
         if self.cache_manager is None:
-            from core.data.cache_strategy_manager import CacheStrategy, CacheLevel, CachePriority, UnifiedCacheManager
+            from core.data.cache_strategy_manager import (
+                CacheLevel,
+                CachePriority,
+                CacheStrategy,
+                UnifiedCacheManager,
+            )
             default_strategy = CacheStrategy(
                 name="data_access_fallback",
                 ttl_seconds=1800,  # 30分钟
@@ -358,23 +376,42 @@ class UnifiedDataAccessService:
             )
             self.cache_manager = UnifiedCacheManager(default_strategy)
 
-        # 兼容性组件（渐进式迁移）
-        self.catalog_service = CatalogService()
+        # 兼容性组件（渐进式迁移）- 支持DI注入
+        if catalog_service is not None:
+            self.catalog_service = catalog_service
+        else:
+            # 尝试从AppConfig获取DI实例，回退到直接实例化
+            try:
+                from core.app_config import get_service
+                app_config = get_service()
+                if app_config and app_config.is_catalog_di_enabled():
+                    self.catalog_service = app_config.get_catalog_service()
+                else:
+                    from core.di.bootstrap import get_initialized_container
+                    from core.interfaces.data_catalog_service import IDataCatalogService
+                    di_container = get_initialized_container()
+                    self.catalog_service = di_container.get(IDataCatalogService)
+            except Exception:
+                from core.di.bootstrap import get_initialized_container
+                from core.interfaces.data_catalog_service import IDataCatalogService
+                di_container = get_initialized_container()
+                self.catalog_service = di_container.get(IDataCatalogService)
+
         self.meta_manager_factory = MetaManagerFactory()
 
         # 内部状态
-        self._unified_index: Dict[str, List[UnifiedDataEntry]] = {}
-        self._last_refresh: Dict[str, datetime] = {}
+        self._unified_index: dict[str, list[UnifiedDataEntry]] = {}
+        self._last_refresh: dict[str, datetime] = {}
         self._refresh_lock = Lock()
 
         # 数据类型注册表
-        self._registered_data_types: Dict[str, Dict[str, Any]] = {}
+        self._registered_data_types: dict[str, dict[str, Any]] = {}
 
         self.logger.info("统一数据访问服务初始化完成")
 
     # ==================== 数据类型管理接口 ====================
 
-    def register_data_type(self, data_type: str, config: Dict[str, Any]) -> None:
+    def register_data_type(self, data_type: str, config: dict[str, Any]) -> None:
         """注册数据类型
 
         Args:
@@ -386,7 +423,9 @@ class UnifiedDataAccessService:
 
             # 审计日志
             self.audit_logger.log(
-                stage="unified_data_access", event="register_data_type", data={"data_type": data_type, "config": config}
+                stage="unified_data_access",
+                event="register_data_type",
+                data={"data_type": data_type, "config": config}
             )
 
             self.logger.info(f"数据类型 {data_type} 注册成功")
@@ -395,11 +434,11 @@ class UnifiedDataAccessService:
             self.logger.error(f"注册数据类型 {data_type} 失败: {e}")
             raise
 
-    def get_registered_data_types(self) -> List[str]:
+    def get_registered_data_types(self) -> list[str]:
         """获取已注册的数据类型列表"""
         return list(self._registered_data_types.keys())
 
-    def get_data_type_config(self, data_type: str) -> Dict[str, Any]:
+    def get_data_type_config(self, data_type: str) -> dict[str, Any]:
         """获取数据类型配置
 
         Args:
@@ -426,7 +465,7 @@ class UnifiedDataAccessService:
         """
         return self.refresh_data_index(data_type=None, force=force)
 
-    def get_supported_data_types(self) -> List[str]:
+    def get_supported_data_types(self) -> list[str]:
         """获取支持的数据类型列表
 
         Returns:
@@ -434,7 +473,7 @@ class UnifiedDataAccessService:
         """
         return self.get_registered_data_types()
 
-    def get_entries_by_symbol(self, symbol: str) -> List["CatalogEntry"]:
+    def get_entries_by_symbol(self, symbol: str) -> list["CatalogEntry"]:
         """根据symbol获取条目
 
         Args:
@@ -461,7 +500,7 @@ class UnifiedDataAccessService:
 
         return catalog_entries
 
-    def get_entries_by_data_type(self, data_type: str) -> List["CatalogEntry"]:
+    def get_entries_by_data_type(self, data_type: str) -> list["CatalogEntry"]:
         """根据数据类型获取条目
 
         Args:
@@ -481,7 +520,7 @@ class UnifiedDataAccessService:
 
         return catalog_entries
 
-    def get_symbols_by_data_type(self, data_type: str) -> Set[str]:
+    def get_symbols_by_data_type(self, data_type: str) -> set[str]:
         """根据数据类型获取所有symbol
 
         Args:
@@ -501,7 +540,7 @@ class UnifiedDataAccessService:
 
     # ==================== 数据查询接口 ====================
 
-    def get_data_coverage(self, data_type: str, symbols: List[str] = None) -> DataCoverageInfo:
+    def get_data_coverage(self, data_type: str, symbols: list[str] = None) -> DataCoverageInfo:
         """获取数据覆盖信息
 
         Args:
@@ -612,7 +651,7 @@ class UnifiedDataAccessService:
 
         return status
 
-    def get_data_gaps(self, data_type: str, date_range: tuple = None) -> List[DataGap]:
+    def get_data_gaps(self, data_type: str, date_range: tuple = None) -> list[DataGap]:
         """获取数据缺口列表
 
         Args:
@@ -637,7 +676,9 @@ class UnifiedDataAccessService:
 
         # 检测每个标的的缺口
         for symbol, symbol_entries_list in symbol_entries.items():
-            symbol_gaps = self._detect_symbol_gaps(symbol, data_type, symbol_entries_list, date_range)
+            symbol_gaps = self._detect_symbol_gaps(
+                symbol, data_type, symbol_entries_list, date_range
+            )
             gaps.extend(symbol_gaps)
 
         # 按优先级排序
@@ -761,7 +802,8 @@ class UnifiedDataAccessService:
 
                 # 移除旧条目（如果存在）
                 self._unified_index[data_type] = [
-                    e for e in self._unified_index[data_type] if not (e.symbol == symbol and e.file_path == file_path)
+                    e for e in self._unified_index[data_type]
+                    if not (e.symbol == symbol and e.file_path == file_path)
                 ]
 
                 # 添加新条目
@@ -814,9 +856,12 @@ class UnifiedDataAccessService:
             # 检查文件是否存在
             if not file_path.exists():
                 invalid_files += 1
-                issues.append(
-                    {"type": "file_not_found", "symbol": entry.symbol, "file_path": entry.file_path, "severity": "high"}
-                )
+                issues.append({
+                    "type": "file_not_found",
+                    "symbol": entry.symbol,
+                    "file_path": entry.file_path,
+                    "severity": "high"
+                })
                 continue
 
             # 检查文件大小
@@ -888,7 +933,11 @@ class UnifiedDataAccessService:
         """
         self.cache_manager.clear(data_type)
 
-        self.audit_logger.log(stage="unified_data_access", event="clear_cache", data={"data_type": data_type or "all"})
+        self.audit_logger.log(
+            stage="unified_data_access",
+            event="clear_cache",
+            data={"data_type": data_type or "all"}
+        )
 
         self.logger.info(f"已清理缓存: {data_type or '全部'}")
 
@@ -910,7 +959,7 @@ class UnifiedDataAccessService:
         if not last_refresh or datetime.now() - last_refresh > refresh_interval:
             self._refresh_single_data_type(data_type, force=False)
 
-    def _refresh_single_data_type(self, data_type: str, force: bool) -> Dict[str, Any]:
+    def _refresh_single_data_type(self, data_type: str, force: bool) -> dict[str, Any]:
         """刷新单个数据类型的索引"""
         # 获取数据类型配置
         if data_type not in self._registered_data_types:
@@ -926,7 +975,10 @@ class UnifiedDataAccessService:
         # 并行处理文件
         new_entries = []
         with ThreadPoolExecutor(max_workers=4) as executor:
-            futures = [executor.submit(self._process_single_file, file_path, data_type) for file_path in files]
+            futures = [
+                executor.submit(self._process_single_file, file_path, data_type)
+                for file_path in files
+            ]
 
             for future in as_completed(futures):
                 try:
@@ -949,9 +1001,15 @@ class UnifiedDataAccessService:
         removed = len(old_paths - new_paths)
         updated = len(new_paths & old_paths)  # 简化：假设相同路径的文件都是更新
 
-        return {"processed": len(new_entries), "new": new_found, "updated": updated, "removed": removed, "errors": []}
+        return {
+            "processed": len(new_entries),
+            "new": new_found,
+            "updated": updated,
+            "removed": removed,
+            "errors": []
+        }
 
-    def _process_single_file(self, file_path: Path, data_type: str) -> Optional[UnifiedDataEntry]:
+    def _process_single_file(self, file_path: Path, data_type: str) -> UnifiedDataEntry | None:
         """处理单个文件，提取完整元数据"""
         try:
             # 获取数据类型配置
@@ -998,7 +1056,9 @@ class UnifiedDataAccessService:
             self.logger.warning(f"处理文件失败 {file_path}: {e}")
             return None
 
-    def _build_coverage_info(self, data_type: str, entries: List[UnifiedDataEntry]) -> DataCoverageInfo:
+    def _build_coverage_info(
+        self, data_type: str, entries: list[UnifiedDataEntry]
+    ) -> DataCoverageInfo:
         """构建数据覆盖信息"""
         if not entries:
             return DataCoverageInfo(
@@ -1073,7 +1133,7 @@ class UnifiedDataAccessService:
             last_updated=datetime.now(),
         )
 
-    def _detect_data_gaps(self, entries: List[UnifiedDataEntry]) -> List[Dict[str, str]]:
+    def _detect_data_gaps(self, entries: list[UnifiedDataEntry]) -> list[dict[str, str]]:
         """检测数据缺口（简化实现）"""
         # 这里是简化实现，实际应该根据数据类型的特点来检测缺口
         gaps = []
@@ -1093,13 +1153,17 @@ class UnifiedDataAccessService:
             if current_end and next_start:
                 # 简单的日期比较（实际应该考虑工作日等）
                 if current_end < next_start:
-                    gaps.append({"gap_start": current_end, "gap_end": next_start, "type": "date_gap"})
+                    gaps.append({
+                        "gap_start": current_end,
+                        "gap_end": next_start,
+                        "type": "date_gap"
+                    })
 
         return gaps
 
     def _detect_symbol_gaps(
-        self, symbol: str, data_type: str, entries: List[UnifiedDataEntry], date_range: tuple = None
-    ) -> List[DataGap]:
+        self, symbol: str, data_type: str, entries: list[UnifiedDataEntry], date_range: tuple = None
+    ) -> list[DataGap]:
         """检测单个标的的数据缺口"""
         gaps = []
 
@@ -1146,7 +1210,10 @@ class UnifiedDataAccessService:
         filename = file_path.name.lower()
 
         # 排除的文件类型
-        excluded_patterns = ["metadata.json", ".bak", ".tmp", ".temp", ".log", ".lock", "thumbs.db", ".ds_store"]
+        excluded_patterns = [
+            "metadata.json", ".bak", ".tmp", ".temp", ".log",
+            ".lock", "thumbs.db", ".ds_store"
+        ]
 
         # 检查是否匹配排除模式
         for pattern in excluded_patterns:
@@ -1160,7 +1227,7 @@ class UnifiedDataAccessService:
 
         return True
 
-    def _extract_symbol_from_path(self, file_path: Path, data_type: str) -> Optional[str]:
+    def _extract_symbol_from_path(self, file_path: Path, data_type: str) -> str | None:
         """从文件路径提取标的代码"""
         try:
             # 通用提取逻辑：从文件名提取
@@ -1171,7 +1238,7 @@ class UnifiedDataAccessService:
         except Exception:
             return None
 
-    def _extract_date_range_from_file(self, file_path: Path, data_type: str) -> Optional[tuple]:
+    def _extract_date_range_from_file(self, file_path: Path, data_type: str) -> tuple | None:
         """从文件提取日期范围"""
         try:
             # 通用日期提取逻辑：从文件内容或文件名提取
@@ -1189,7 +1256,7 @@ class UnifiedDataAccessService:
         except Exception:
             return ""
 
-    def _assess_file_quality(self, file_path: Path, data_type: str) -> Dict[str, Any]:
+    def _assess_file_quality(self, file_path: Path, data_type: str) -> dict[str, Any]:
         """评估文件质量"""
         try:
             # 基础质量检查
@@ -1221,7 +1288,7 @@ class UnifiedDataAccessService:
         except Exception as e:
             return {"score": 0.0, "issues": [f"质量评估失败: {str(e)}"], "is_mock": False}
 
-    def _count_file_records(self, file_path: Path, data_type: str) -> Optional[int]:
+    def _count_file_records(self, file_path: Path, data_type: str) -> int | None:
         """统计文件记录数"""
         try:
             if file_path.suffix.lower() == ".csv":
@@ -1232,7 +1299,7 @@ class UnifiedDataAccessService:
         except Exception:
             return None
 
-    def _extract_file_metadata(self, file_path: Path, data_type: str) -> Dict[str, Any]:
+    def _extract_file_metadata(self, file_path: Path, data_type: str) -> dict[str, Any]:
         """提取文件元数据"""
         try:
             stat = file_path.stat()

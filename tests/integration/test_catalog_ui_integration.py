@@ -22,8 +22,8 @@ import pytest
 project_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(project_root))
 
-from config.path_manager import PathManager
-from core.data.catalog_service import CatalogService
+from config.path_manager import PathManager  # noqa: E402
+from core.data.catalog_service import CatalogService  # noqa: E402
 
 
 class TestCatalogUIIntegration:

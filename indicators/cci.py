@@ -28,7 +28,8 @@ class CCI(BaseIndicator):
         Calculates the Commodity Channel Index (CCI).
 
         Args:
-            data (pd.DataFrame): DataFrame with price data, must contain 'high', 'low', and 'close' columns.
+            data (pd.DataFrame): DataFrame with price data, must contain
+                                 'high', 'low', and 'close' columns.
 
         Returns:
             pd.DataFrame: DataFrame with CCI column added.

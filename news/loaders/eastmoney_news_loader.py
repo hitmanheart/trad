@@ -54,7 +54,8 @@ class EastMoneyNewsLoader:
                 start_date = (datetime.now() - timedelta(days=3)).strftime("%Y-%m-%d")
 
             logger.info(
-                f"从{self.source_name}获取新闻: symbol={symbol}, date_range=[{start_date}, {end_date}], limit={limit}"
+                f"从{self.source_name}获取新闻: symbol={symbol}, "
+                f"date_range=[{start_date}, {end_date}], limit={limit}"
             )
 
             if symbol == "all":

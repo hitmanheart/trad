@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import Any, Optional
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -1068,8 +1069,14 @@ class TestUIInteractionIntegration:
 
         # 为每种设备类型创建会话并测试适配
         for device_type, adaptations in device_adaptations.items():
+            # 创建模拟的UI适配器
+            ui_adapter = MagicMock()
+            ui_adapter.apply_device_adaptations.return_value = MagicMock()
+
             # 注释掉未使用的变量session
-            # session = session_manager.create_session(f"responsive_user_{device_type.value}", device_type)
+            # session = session_manager.create_session(
+            #     f"responsive_user_{device_type.value}", device_type
+            # )
 
             # 应用设备特定的UI适配
             adapted_ui = ui_adapter.apply_device_adaptations(device_type, adaptations)

@@ -1,43 +1,36 @@
 #!/usr/bin/env python3
 """
-简化版CatalogUIDataService迁移测试
+简单迁移测试脚本
 
-不依赖外部库，专注测试核心迁移逻辑：
-1. 类导入和初始化
-2. 迁移模式检测
-3. 基本功能验证
-
-Author: AI Assistant
-Date: 2025-01-15
+测试基本的导入和初始化功能
 """
 
-import os
-import sys
+import importlib
+import importlib.util
+import logging
 import traceback
 
-# 添加项目根目录到Python路径
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# 配置日志
+logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+)
+logger = logging.getLogger(__name__)
 
 
-def test_imports():
-    """测试核心模块导入"""
-    print("\n=== 测试模块导入 ===")
+def test_basic_imports():
+    """测试基本导入"""
+    print("\n=== 测试基本导入 ===")
 
     try:
         # 测试CatalogUIDataService导入
-        from ui.services.catalog_ui_data_service import CatalogUIDataService
+        importlib.util.find_spec("ui.services.catalog_ui_data_service")
 
         print("✅ CatalogUIDataService导入成功")
 
         # 测试数据模型导入（仅验证导入能力，不实际使用）
         try:
-            from ui.models.catalog_ui_data_model import (
-                CatalogUIDataModel,
-                FundStatistics,
-                IndexStatistics,
-                StockStatistics,
-            )
-
+            # 仅导入用于验证，不实际使用
+            importlib.util.find_spec("ui.models.catalog_ui_data_model")
             print("✅ UI数据模型导入成功")
         except ImportError as e:
             print(f"❌ UI数据模型导入失败: {e}")
@@ -60,7 +53,7 @@ def test_service_initialization():
 
         # 测试无参数初始化（应该失败）
         try:
-            service = CatalogUIDataService()
+            CatalogUIDataService()
             print("❌ 无参数初始化应该失败但成功了")
         except (TypeError, ValueError) as e:
             print(f"✅ 无参数初始化正确失败: {type(e).__name__}")
@@ -226,7 +219,7 @@ def main():
     print("🚀 开始CatalogUIDataService简化迁移测试")
 
     # 1. 测试模块导入
-    if not test_imports():
+    if not test_basic_imports():
         print("\n❌ 模块导入失败，终止测试")
         return
 

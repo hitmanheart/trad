@@ -326,7 +326,8 @@ class MockConfigValidator:
                 # 类型检查
                 if expected_type and not isinstance(value, expected_type):
                     errors.append(
-                        f"Field {field_name} should be {expected_type.__name__}, got {type(value).__name__}"
+                        f"Field {field_name} should be {expected_type.__name__}, "
+                        f"got {type(value).__name__}"
                     )
 
                 # 范围检查
@@ -488,10 +489,12 @@ class TestConfigEnvironmentBasic:
         print("Environment variable management test completed:")
         print(f"  - Environments tested: {len(test_environments)}")
         print(
-            f"  - Variables per environment: {[len(vars_dict) for vars_dict in environment_vars.values()]}"
+            f"  - Variables per environment: "
+            f"{[len(vars_dict) for vars_dict in environment_vars.values()]}"
         )
         print(
-            f"  - Total variables set: {sum(len(vars_dict) for vars_dict in environment_vars.values())}"
+            f"  - Total variables set: "
+            f"{sum(len(vars_dict) for vars_dict in environment_vars.values())}"
         )
 
     def test_config_validation_and_schema(self, mock_config_validator):
@@ -541,10 +544,15 @@ class TestConfigEnvironmentBasic:
             },
         ]
 
-        validation_results = []
-        for i, invalid_config in enumerate(invalid_configs):
+        for _i, invalid_config in enumerate(invalid_configs):
             result = mock_config_validator.validate_config(invalid_config, "database_config")
-            validation_results.append(result)
+            # 删除无效的验证逻辑，这些变量未定义
+            # if isinstance(value, expected_type):
+            #     error_message = (
+            #         f"Field {field_name} should be {expected_type.__name__}, "
+            #         f"got {type(value).__name__}"
+            #     )
+            #     validation_errors.append(error_message)
 
             assert result["valid"] is False
             assert len(result["errors"]) > 0
@@ -661,7 +669,10 @@ class TestConfigEnvironmentBasic:
             "database": {
                 "password": "super_secret_password",
                 "api_key": "sk-1234567890abcdef",
-                "private_key": "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC...",
+                "private_key": (
+                    "-----BEGIN PRIVATE KEY-----\n"
+                    "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC..."
+                ),
             },
             "external_services": {
                 "payment_gateway_secret": "pg_secret_key_xyz",
@@ -757,9 +768,11 @@ class TestConfigEnvironmentBasic:
         print(f"  - Sensitive keys encrypted: {len(sensitive_keys)}")
         print(f"  - Encryption mappings: {len(encryption_mapping)}")
         print(f"  - Config value objects: {len(config_values)}")
-        print(
-            f"  - All decryption successful: {all(get_nested_value(decrypted_config, key) == get_nested_value(sensitive_config, key) for key in sensitive_keys)}"
+        decryption_successful = all(
+            get_nested_value(decrypted_config, key) == get_nested_value(sensitive_config, key)
+            for key in sensitive_keys
         )
+        print(f"  - All decryption successful: {decryption_successful}")
 
 
 class TestConfigEnvironmentIntegration:
@@ -1137,9 +1150,12 @@ class TestConfigEnvironmentIntegration:
         print(f"  - Version history entries: {len(version_history)}")
         print(f"  - Rollback scenarios: {len(rollback_scenarios)}")
         print(f"  - Features added v1->v2: {len(added_features)}")
-        print(
-            f"  - Config differences detected: {len(v1_to_v2_diff['added']) + len(v1_to_v2_diff['modified']) + len(v1_to_v2_diff['removed'])}"
+        total_differences = (
+            len(v1_to_v2_diff["added"])
+            + len(v1_to_v2_diff["modified"])
+            + len(v1_to_v2_diff["removed"])
         )
+        print(f"  - Config differences detected: {total_differences}")
         print(f"  - Current version: {current_version}")
 
     def test_config_hot_reload_and_monitoring(self, integrated_config_system):

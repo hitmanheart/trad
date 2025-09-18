@@ -66,7 +66,8 @@ def test_end_to_end_gap_analysis():
             print("  - 缺口详情:")
             for i, gap in enumerate(gap_result.gaps):
                 print(
-                    f"    - 缺口{i + 1}: {gap.symbol} {gap.start_date} ~ {gap.end_date} ({gap.gap_days}天)"
+                    f"    - 缺口{i + 1}: {gap.symbol} {gap.start_date} ~ "
+                    f"{gap.end_date} ({gap.gap_days}天)"
                 )
                 print(f"      - 优先级: {gap.priority}")
                 print(f"      - 数据类型: {gap.data_type}")
@@ -94,7 +95,8 @@ def test_end_to_end_gap_analysis():
                 # 执行增量下载
                 for i, request in enumerate(download_requests):
                     print(
-                        f"  - 执行下载请求 {i + 1}: {request['symbol']} {request['start_date']} ~ {request['end_date']}"
+                        f"  - 执行下载请求 {i + 1}: {request['symbol']} "
+                        f"{request['start_date']} ~ {request['end_date']}"
                     )
 
                     try:

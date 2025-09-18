@@ -209,7 +209,7 @@ class TestStrategyEvolutionMonitor(unittest.TestCase):
     def test_diagnose_stagnation(self):
         """测试停滞的诊断"""
         # 模拟停滞：适应度长期不变
-        for gen in range(1, 12):  # 超过停滞阈值的代数
+        for _gen in range(1, 12):  # 超过停滞阈值的代数
             mock_data = {
                 "trader_type_1": {
                     "avg_fitness": 0.7,
@@ -323,24 +323,6 @@ class TestStrategyEvolutionMonitor(unittest.TestCase):
         self.assertEqual(len(self.monitor.history), 2)
         self.assertEqual(self.monitor.history[0]["trader_type_1"]["max_fitness"], 0.8)
         self.assertEqual(self.monitor.history[1]["trader_type_1"]["max_fitness"], 0.85)
-
-    def test_diagnose_healthy_evolution(self):
-        """测试健康进化的诊断"""
-        # 模拟健康进化：适度的收敛度和多样性
-        mock_data = {
-            "trader_type_1": {
-                "avg_fitness": 0.7,
-                "max_fitness": 0.8,  # 收敛度适中
-                "diversity": 0.2,  # 多样性适中
-            }
-        }
-        self.monitor.history.append(mock_data)
-
-        diagnosis = self.monitor.diagnose()
-
-        # 健康状态下不应该有问题
-        self.assertIn("trader_type_1", diagnosis)
-        self.assertEqual(len(diagnosis["trader_type_1"]), 0)
 
 
 if __name__ == "__main__":

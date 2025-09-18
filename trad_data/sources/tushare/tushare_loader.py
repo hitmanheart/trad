@@ -54,8 +54,10 @@ class TushareLoader(BaseDataLoader):
         self.max_retry_delay = 120  # 最大重试延迟（秒）
 
         logger.info(
-            f"TushareLoader initialized with global {1 / _GLOBAL_CALL_INTERVAL:.1f} calls/minute limit "
-            f"and exponential backoff retry (base={self.base_retry_delay}s, max={self.max_retry_delay}s)"
+            f"TushareLoader initialized with global "
+            f"{1 / _GLOBAL_CALL_INTERVAL:.1f} calls/minute limit "
+            f"and exponential backoff retry "
+            f"(base={self.base_retry_delay}s, max={self.max_retry_delay}s)"
         )
 
     def _load_from_source(
@@ -171,7 +173,8 @@ class TushareLoader(BaseDataLoader):
         for attempt in range(max_attempts):
             try:
                 logger.info(
-                    f"Fetching daily stock data for {ts_code} from Tushare... (Attempt {attempt + 1}/{max_attempts})"
+                    f"Fetching daily stock data for {ts_code} from Tushare... "
+                    f"(Attempt {attempt + 1}/{max_attempts})"
                 )
                 logger.debug(f"Requesting data range: {start_date} to {end_date}")
                 self._wait_rate_limit()
@@ -179,7 +182,8 @@ class TushareLoader(BaseDataLoader):
 
                 if df.empty:
                     logger.warning(
-                        f"No daily stock data returned from Tushare for {ts_code} in range {start_date}-{end_date}."
+                        f"No daily stock data returned from Tushare for {ts_code} "
+                        f"in range {start_date}-{end_date}."
                     )
                     # 尝试获取最近30天的数据
                     logger.info("Attempting to fetch recent data to check availability.")
@@ -208,7 +212,8 @@ class TushareLoader(BaseDataLoader):
                     return pd.DataFrame()
 
                 logger.info(
-                    f"Successfully fetched {len(df)} rows of daily stock data for {ts_code} from Tushare."
+                    f"Successfully fetched {len(df)} rows of "
+                    f"daily stock data for {ts_code} from Tushare."
                 )
                 return df
             except Exception as e:
@@ -248,7 +253,8 @@ class TushareLoader(BaseDataLoader):
         for attempt in range(max_attempts):
             try:
                 logger.info(
-                    f"Fetching {freq} stock data for {ts_code} from Tushare... (Attempt {attempt + 1}/{max_attempts})"
+                    f"Fetching {freq} stock data for {ts_code} from Tushare... "
+                    f"(Attempt {attempt + 1}/{max_attempts})"
                 )
                 self._wait_rate_limit()
                 df = ts.pro_bar(
@@ -272,7 +278,8 @@ class TushareLoader(BaseDataLoader):
                     return pd.DataFrame()
 
                 logger.info(
-                    f"Successfully fetched {len(df)} rows of {freq} stock data for {ts_code} from Tushare."
+                    f"Successfully fetched {len(df)} rows of "
+                    f"{freq} stock data for {ts_code} from Tushare."
                 )
                 return df
             except Exception as e:
@@ -310,7 +317,8 @@ class TushareLoader(BaseDataLoader):
         for attempt in range(max_attempts):
             try:
                 logger.info(
-                    f"Fetching daily index data for {ts_code} from Tushare... (Attempt {attempt + 1}/{max_attempts})"
+                    f"Fetching daily index data for {ts_code} from Tushare... "
+                    f"(Attempt {attempt + 1}/{max_attempts})"
                 )
                 self._wait_rate_limit()
                 df = self.pro.index_daily(ts_code=ts_code, start_date=start_date, end_date=end_date)
@@ -330,7 +338,8 @@ class TushareLoader(BaseDataLoader):
                     return pd.DataFrame()
 
                 logger.info(
-                    f"Successfully fetched {len(df)} rows of daily index data for {ts_code} from Tushare."
+                    f"Successfully fetched {len(df)} rows of "
+                    f"daily index data for {ts_code} from Tushare."
                 )
                 return df
             except Exception as e:
@@ -357,7 +366,8 @@ class TushareLoader(BaseDataLoader):
         for attempt in range(max_attempts):
             try:
                 logger.info(
-                    f"Fetching A-share stock basic info from Tushare... (Attempt {attempt + 1}/{max_attempts})"
+                    f"Fetching A-share stock basic info from Tushare... "
+                    f"(Attempt {attempt + 1}/{max_attempts})"
                 )
                 self._wait_rate_limit()
                 df = self.pro.stock_basic(exchange=exchange, list_status="L", fields=fields)
@@ -435,7 +445,8 @@ class TushareLoader(BaseDataLoader):
             for attempt in range(max_attempts):
                 try:
                     logger.info(
-                        f"Fetching margin data from Tushare... (Attempt {attempt + 1}/{max_attempts})"
+                        f"Fetching margin data from Tushare... "
+                        f"(Attempt {attempt + 1}/{max_attempts})"
                     )
                     self._wait_rate_limit()
                     margin_df = self.pro.margin(start_date=start_date, end_date=end_date)
@@ -454,7 +465,8 @@ class TushareLoader(BaseDataLoader):
                         )
                         result["margin"] = margin_df
                         logger.info(
-                            f"Successfully fetched {len(margin_df)} rows of margin data from Tushare"
+                            f"Successfully fetched {len(margin_df)} rows of "
+                            "margin data from Tushare"
                         )
                     else:
                         # 即使是空数据也要设置到结果中
@@ -476,12 +488,13 @@ class TushareLoader(BaseDataLoader):
                         result["margin"] = pd.DataFrame()
                         break
 
-        # 获取大宗交易数据 <mcreference link="https://www.nowcoder.com/discuss/580390905417322496" index="3">3</mcreference>
+        # 获取大宗交易数据 (参考: Tushare文档)
         if "block_trade" in data_types:
             for attempt in range(max_attempts):
                 try:
                     logger.info(
-                        f"Fetching block trade data from Tushare... (Attempt {attempt + 1}/{max_attempts})"
+                        f"Fetching block trade data from Tushare... "
+                        f"(Attempt {attempt + 1}/{max_attempts})"
                     )
                     self._wait_rate_limit()
                     block_df = self.pro.block_trade(start_date=start_date, end_date=end_date)
@@ -499,7 +512,8 @@ class TushareLoader(BaseDataLoader):
                         )
                         result["block_trade"] = block_df
                         logger.info(
-                            f"Successfully fetched {len(block_df)} rows of block trade data from Tushare"
+                            f"Successfully fetched {len(block_df)} rows of "
+                            "block trade data from Tushare"
                         )
                     break
                 except Exception as e:
@@ -508,12 +522,13 @@ class TushareLoader(BaseDataLoader):
                         result["block_trade"] = pd.DataFrame()
                         break
 
-        # 获取资金流向数据 <mcreference link="https://zhuanlan.zhihu.com/p/629474667" index="2">2</mcreference>
+        # 获取资金流向数据 (参考: 资金流向API)
         if "moneyflow" in data_types:
             for attempt in range(max_attempts):
                 try:
                     logger.info(
-                        f"Fetching money flow data from Tushare... (Attempt {attempt + 1}/{max_attempts})"
+                        f"Fetching money flow data from Tushare... "
+                        f"(Attempt {attempt + 1}/{max_attempts})"
                     )
                     self._wait_rate_limit()
                     flow_df = self.pro.moneyflow(start_date=start_date, end_date=end_date)
@@ -536,7 +551,8 @@ class TushareLoader(BaseDataLoader):
                         )
                         result["moneyflow"] = flow_df
                         logger.info(
-                            f"Successfully fetched {len(flow_df)} rows of money flow data from Tushare"
+                            f"Successfully fetched {len(flow_df)} rows of "
+                            "money flow data from Tushare"
                         )
                     break
                 except Exception as e:
@@ -550,7 +566,8 @@ class TushareLoader(BaseDataLoader):
             for attempt in range(max_attempts):
                 try:
                     logger.info(
-                        f"Fetching HSGT flow data from Tushare... (Attempt {attempt + 1}/{max_attempts})"
+                        f"Fetching HSGT flow data from Tushare... "
+                        f"(Attempt {attempt + 1}/{max_attempts})"
                     )
                     self._wait_rate_limit()
                     hsgt_df = self.pro.hsgt_top10(start_date=start_date, end_date=end_date)
@@ -568,7 +585,8 @@ class TushareLoader(BaseDataLoader):
                         )
                         result["hsgt_flow"] = hsgt_df
                         logger.info(
-                            f"Successfully fetched {len(hsgt_df)} rows of HSGT flow data from Tushare"
+                            f"Successfully fetched {len(hsgt_df)} rows of "
+                            "HSGT flow data from Tushare"
                         )
                     break
                 except Exception as e:
@@ -617,7 +635,8 @@ class TushareLoader(BaseDataLoader):
             for attempt in range(max_attempts):
                 try:
                     logger.info(
-                        f"Fetching daily basic data from Tushare... (Attempt {attempt + 1}/{max_attempts})"
+                        f"Fetching daily basic data from Tushare... "
+                        f"(Attempt {attempt + 1}/{max_attempts})"
                     )
                     self._wait_rate_limit()
 
@@ -663,7 +682,8 @@ class TushareLoader(BaseDataLoader):
                         )
                         result["daily_basic"] = basic_df
                         logger.info(
-                            f"Successfully fetched {len(basic_df)} rows of daily basic data from Tushare"
+                            f"Successfully fetched {len(basic_df)} rows of "
+                            "daily basic data from Tushare"
                         )
                     else:
                         result["daily_basic"] = pd.DataFrame()
@@ -680,7 +700,8 @@ class TushareLoader(BaseDataLoader):
             for attempt in range(max_attempts):
                 try:
                     logger.info(
-                        f"Fetching share float data from Tushare... (Attempt {attempt + 1}/{max_attempts})"
+                        f"Fetching share float data from Tushare... "
+                        f"(Attempt {attempt + 1}/{max_attempts})"
                     )
                     self._wait_rate_limit()
 
@@ -719,7 +740,8 @@ class TushareLoader(BaseDataLoader):
                         )
                         result["share_float"] = float_df
                         logger.info(
-                            f"Successfully fetched {len(float_df)} rows of share float data from Tushare"
+                            f"Successfully fetched {len(float_df)} rows of "
+                            "share float data from Tushare"
                         )
                     else:
                         result["share_float"] = pd.DataFrame()

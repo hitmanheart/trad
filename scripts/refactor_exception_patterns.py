@@ -153,7 +153,8 @@ class ExceptionPatternRefactor:
         # 生成新的代码
         indent = self._get_line_indent(lines[start_line])
         new_code = [
-            f'{indent}with exception_context("generic_operation", "{self._get_module_name(pattern.file_path)}", "default") as ctx:',
+            f'{indent}with exception_context("generic_operation", '
+            f'"{self._get_module_name(pattern.file_path)}", "default") as ctx:',
             f'{indent}    ctx.add_context("operation", "initialization")',
         ]
 
@@ -173,7 +174,10 @@ class ExceptionPatternRefactor:
 
         # 添加装饰器
         indent = self._get_line_indent(lines[func_start])
-        decorator = f'{indent}@data_exception_handler("data_operation", strategy=ExceptionHandlingStrategy.FALLBACK, fallback_value=None)'
+        decorator = (
+            f'{indent}@data_exception_handler("data_operation", '
+            f"strategy=ExceptionHandlingStrategy.FALLBACK, fallback_value=None)"
+        )
 
         # 移除try-except块，保留业务逻辑
         new_lines = lines.copy()
@@ -190,7 +194,10 @@ class ExceptionPatternRefactor:
 
         # 添加装饰器
         indent = self._get_line_indent(lines[func_start])
-        decorator = f'{indent}@strategy_exception_handler("strategy_operation", strategy=ExceptionHandlingStrategy.FALLBACK)'
+        decorator = (
+            f'{indent}@strategy_exception_handler("strategy_operation", '
+            f"strategy=ExceptionHandlingStrategy.FALLBACK)"
+        )
 
         # 移除try-except块，保留业务逻辑
         new_lines = lines.copy()

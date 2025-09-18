@@ -72,7 +72,8 @@ class DataValidator:
 
         if df.empty:
             logger.warning(
-                f"[DataValidator] Input DataFrame for '{self.data_type}' is empty. Skipping validation."
+                f"[DataValidator] Input DataFrame for '{self.data_type}' "
+                f"is empty. Skipping validation."
             )
             self.report.record_initial_state(df)
             self.report.record_final_state(df)
@@ -94,7 +95,8 @@ class DataValidator:
                     )
             except Exception as e:
                 logger.error(
-                    f"[DataValidator] Error during missing value handling for '{self.data_type}': {e}",
+                    f"[DataValidator] Error during missing value "
+                    f"handling for '{self.data_type}': {e}",
                     exc_info=True,
                 )
 

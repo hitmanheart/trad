@@ -672,7 +672,7 @@ class TestServiceRegistryIntegration(unittest.TestCase):
             sum(len(services) for services in all_services.values())
             # 应该没有残留的测试服务
             remaining_test_services = 0
-            for service_type, services in all_services.items():
+            for _service_type, services in all_services.items():
                 for service_reg in services:
                     if "memory_test_service" in service_reg.service_id:
                         remaining_test_services += 1

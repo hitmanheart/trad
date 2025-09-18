@@ -157,7 +157,8 @@ class AdaptiveNewsWeightEngine:
             # Anomaly detection
             if abs(final_weight - old_weight) > self.config["anomaly_threshold"]:
                 logger.warning(
-                    f"来源 '{source}' 的权重变化异常: {old_weight:.3f} -> {final_weight:.3f}。将限制本次更新幅度。"
+                    f"来源 '{source}' 的权重变化异常: "
+                    f"{old_weight:.3f} -> {final_weight:.3f}。将限制本次更新幅度。"
                 )
                 final_weight = (
                     old_weight

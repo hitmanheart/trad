@@ -59,7 +59,8 @@ def test_tushare_basic_connection():
         if stock_basic is not None and not stock_basic.empty:
             logger.info(f"✅ 成功获取股票基本信息: {len(stock_basic)} 只股票")
             logger.info(
-                f"前3只股票: {stock_basic.head(3)[['symbol', 'name', 'exchange']].to_dict('records')}"
+                f"前3只股票: "
+                f"{stock_basic.head(3)[['symbol', 'name', 'exchange']].to_dict('records')}"
             )
             return True, stock_basic
         else:
@@ -169,7 +170,8 @@ def main():
         logger.info("2. 访问数据管理页面进行批量数据下载")
         logger.info("3. 选择股票池和日期范围，开始下载近3年数据")
         logger.info(
-            f"4. 系统将下载约 {len(stock_basic) if stock_basic is not None else '未知'} 只股票的历史数据"
+            f"4. 系统将下载约 "
+            f"{len(stock_basic) if stock_basic is not None else '未知'} 只股票的历史数据"
         )
         logger.info("5. 下载完成后，缺口分析将显示实际的数据覆盖情况")
     else:

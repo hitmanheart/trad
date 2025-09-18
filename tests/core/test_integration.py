@@ -18,6 +18,7 @@ from core.app_config import AppConfig
 from core.bootstrap import is_application_running, shutdown_application, start_application
 from core.data.data_types import HealthStatus, IndicatorConfig, IndicatorResult, StockData
 from core.di import get_container
+from core.exceptions import TradingSystemError
 from core.interfaces import ICacheManager, IConfigManager, IDataManager, IIndicatorCalculator
 
 
@@ -382,7 +383,7 @@ class TestArchitectureIntegration:
         mock_data_instance.get_stock_data.side_effect = Exception("服务暂时不可用")
 
         # 尝试使用服务（应该处理异常）
-        with pytest.raises(Exception):
+        with pytest.raises(TradingSystemError):
             mock_data_instance.get_stock_data(
                 symbol="000001", start_date=datetime(2023, 1, 1), end_date=datetime(2023, 2, 28)
             )

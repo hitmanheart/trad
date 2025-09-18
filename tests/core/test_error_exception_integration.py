@@ -885,7 +885,7 @@ class TestErrorExceptionBasic:
 
         # 连续失败直到断路器打开
         failure_count = 0
-        for i in range(10):
+        for _i in range(10):
             try:
                 circuit_breaker.call(unreliable_function, True)
             except Exception:
@@ -1450,9 +1450,9 @@ class TestErrorExceptionIntegration:
         # 内存应该有所释放
         assert memory_after_cleanup < memory_increase * 1.2, "可能存在内存泄漏"
 
-        print(
-            f"错误处理性能测试通过: {errors_per_second:.2f} errors/sec, 内存增长: {memory_increase / 1024 / 1024:.2f}MB"
-        )
+        errors_per_sec = f"{errors_per_second:.2f}"
+        memory_growth_mb = f"{memory_increase / 1024 / 1024:.2f}"
+        print(f"错误处理性能测试通过: {errors_per_sec} errors/sec, 内存增长: {memory_growth_mb}MB")
 
     def test_distributed_error_handling(self, integrated_error_system):
         """测试分布式错误处理"""

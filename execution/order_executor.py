@@ -69,7 +69,7 @@ class OrderExecutor:
                 logger.error(f"订单缺少必要字段: {field}")
                 return False
 
-        if not isinstance(order["quantity"], (int, float)) or not (
+        if not isinstance(order["quantity"], int | float) or not (
             self.min_order_size <= order["quantity"] <= self.max_order_size
         ):
             logger.error(f"订单数量无效: {order['quantity']}")
@@ -155,7 +155,8 @@ class OrderExecutor:
         """模拟执行单个订单"""
         try:
             logger.info(
-                f"执行订单: {order['ticker']}, 操作: {order['action']}, 数量: {quantity}, 价格: {price}"
+                f"执行订单: {order['ticker']}, 操作: {order['action']}, "
+                f"数量: {quantity}, 价格: {price}"
             )
             # 实际应连接交易接口
             success = True  # 模拟成功

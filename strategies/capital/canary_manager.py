@@ -46,7 +46,8 @@ class CanaryManager(UnifiedBaseManager):
     """
     The CanaryManager is a grayscale decision engine responsible for evaluating the
     performance of a challenger strategy (Canary) against a champion strategy.
-    It decides whether to promote, roll back, or maintain the current strategy based on a defined policy.
+    It decides whether to promote, roll back, or maintain the current strategy
+    based on a defined policy.
     """
 
     def _get_default_config(self) -> dict[str, Any]:
@@ -106,8 +107,10 @@ class CanaryManager(UnifiedBaseManager):
         Runs the complete evaluation and decision-making process.
 
         Args:
-            champion_performance (pd.DataFrame): Historical performance data for the champion strategy.
-            challenger_performance (pd.DataFrame): Historical performance data for the challenger strategy.
+            champion_performance (pd.DataFrame): Historical performance data
+                for the champion strategy.
+            challenger_performance (pd.DataFrame): Historical performance data
+                for the challenger strategy.
 
         Returns:
             Dict[str, Any]: A dictionary containing the decision and its rationale.

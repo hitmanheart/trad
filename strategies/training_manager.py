@@ -135,9 +135,11 @@ class TrainingManager:
                 self.use_distributed = True
                 self.rank = torch.distributed.get_rank()
                 self.world_size = torch.distributed.get_world_size()
-                logger.info(
-                    f"Distributed training enabled. Rank: {self.rank}, World Size: {self.world_size}"
-                )
+                if self.distributed_training:
+                    logger.info(
+                        f"Distributed training enabled. Rank: {self.rank}, "
+                        f"World Size: {self.world_size}"
+                    )
             else:
                 logger.info("Distributed training not enabled.")
         except Exception as e:
@@ -244,7 +246,8 @@ class TrainingManager:
 
         if self.rank == 0:
             logger.info(
-                f"Starting stage two training for {training_rounds} rounds using data from the last {recent_days} days."
+                f"Starting stage two training for {training_rounds} rounds "
+                f"using data from the last {recent_days} days."
             )
 
         with self.status_lock:

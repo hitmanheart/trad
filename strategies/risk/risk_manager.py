@@ -78,8 +78,8 @@ class RiskManager:
             for key, value in params.items():
                 target_key = alias_map.get(key, key)
                 if target_key in self.config:
-                    if isinstance(self.config[target_key], (int, float)) and not isinstance(
-                        value, (int, float)
+                    if isinstance(self.config[target_key], int | float) and not isinstance(
+                        value, int | float
                     ):
                         raise RiskException(f"参数 {target_key} 必须是数字", 4001)
                     self.config[target_key] = value
@@ -411,12 +411,14 @@ class RiskManager:
 
             if price_change <= -stop_loss_threshold:
                 self.logger.info(
-                    f"资产 {asset_id} 触发止损: 入场价 {entry_price}, 当前价 {current_price}, 变动 {price_change:.4f}"
+                    f"资产 {asset_id} 触发止损: "
+                    f"入场价 {entry_price}, 当前价 {current_price}, 变动 {price_change:.4f}"
                 )
                 return "stop_loss", current_price
             elif price_change >= take_profit_threshold:
                 self.logger.info(
-                    f"资产 {asset_id} 触发止盈: 入场价 {entry_price}, 当前价 {current_price}, 变动 {price_change:.4f}"
+                    f"资产 {asset_id} 触发止盈: "
+                    f"入场价 {entry_price}, 当前价 {current_price}, 变动 {price_change:.4f}"
                 )
                 return "take_profit", current_price
 
@@ -490,7 +492,7 @@ class RiskManager:
         设置资产预期收益
         """
         try:
-            if not isinstance(expected_return, (int, float)):
+            if not isinstance(expected_return, int | float):
                 raise RiskException("预期收益必须是数字", 4013)
 
             if asset_id not in self.asset_specific_risk:

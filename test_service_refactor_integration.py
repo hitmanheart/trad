@@ -118,17 +118,17 @@ class TestServiceRefactorIntegration:
         assert downloader is not None
         assert gap_service is not None
 
-        # 验证使用了适配器
-        from core.data.catalog_service_adapter import CatalogServiceAdapter
+        # 验证使用了统一适配器（实际使用的是UnifiedCatalogAdapter）
+        from core.data.unified_catalog_adapter import UnifiedCatalogAdapter
 
-        assert isinstance(downloader.catalog_service, CatalogServiceAdapter)
-        assert isinstance(gap_service.catalog_service, CatalogServiceAdapter)
+        assert isinstance(downloader.catalog_service, UnifiedCatalogAdapter)
+        assert isinstance(gap_service.catalog_service, UnifiedCatalogAdapter)
 
     def test_migration_mode_configuration(self):
         """测试迁移模式配置"""
         # 测试不同的迁移模式配置
         with patch.object(
-            create_unified_data_downloader().__class__, "get_config_value", return_value=True
+            create_unified_data_downloader().__class__, "get_config_value", return_value="enabled"
         ):
             downloader = create_unified_data_downloader()
             # 在迁移模式下应该使用统一数据访问服务
@@ -142,7 +142,7 @@ class TestServiceRefactorIntegration:
             side_effect=Exception("Service creation failed"),
         ):
             # 应该能够优雅地处理错误
-            downloader = create_unified_data_downloader()
+            create_unified_data_downloader()
             # 可能会使用fallback服务或返回None
             # 具体行为取决于实现
 

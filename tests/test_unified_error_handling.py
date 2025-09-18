@@ -14,7 +14,7 @@ project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
 # 导入必须在sys.path.insert之后立即进行
-from core.error_response import (
+from core.error_response import (  # noqa: E402
     ErrorCategory,
     ErrorCode,
     ErrorResponse,
@@ -23,13 +23,13 @@ from core.error_response import (
     create_system_error,
     create_validation_error,
 )
-from core.exception_handlers import (
+from core.exception_handlers import (  # noqa: E402
     BaseExceptionHandler,
     ExceptionContext,
     ExceptionHandlingStrategy,
 )
-from core.exceptions import ConfigError, DataError
-from core.trace_context import (
+from core.exceptions import ConfigError, DataError  # noqa: E402
+from core.trace_context import (  # noqa: E402
     TraceableOperation,
     TraceContext,
     ensure_trace_id,

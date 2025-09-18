@@ -18,7 +18,7 @@ from core.audit import generate_trace_id
 
 # 导入相关服务
 from services.data_operation_service import DataOperationService
-from services.gap_analysis_service import GapAnalysisResult, GapInfo, GateDecision
+from services.gap_analysis_service import GapInfo, GateDecision, UnifiedGapAnalysisResult
 from services.unified_data_downloader import UnifiedDataDownloader
 from services.unified_data_status_service import unified_data_status_service
 
@@ -51,7 +51,7 @@ class TestDataConsistencyVerification:
             )
         ]
 
-        mock_result = GapAnalysisResult(
+        mock_result = UnifiedGapAnalysisResult(
             data_type="stock",
             total_symbols=len(self.test_symbols),
             total_gaps=len(mock_gaps),
@@ -123,7 +123,7 @@ class TestDataConsistencyVerification:
             )
         ]
 
-        mock_result = GapAnalysisResult(
+        mock_result = UnifiedGapAnalysisResult(
             data_type="stock",
             total_symbols=len(self.test_symbols),
             total_gaps=len(mock_gaps),
@@ -238,9 +238,9 @@ class TestDataConsistencyVerification:
 
         # 验证调用参数中包含了正确的数据类型
         called_data_types = [call[1]["data_type"] for call in calls if "data_type" in call[1]]
-        assert stock_type in called_data_types or "stock" in called_data_types
-        assert fund_type in called_data_types or "fund" in called_data_types
-        assert index_type in called_data_types or "index" in called_data_types
+        assert stock_type in called_data_types or "stock_daily" in called_data_types
+        assert fund_type in called_data_types or "fund_data" in called_data_types
+        assert index_type in called_data_types or "index_daily" in called_data_types
 
     @patch("core.audit.audit_logger")
     def test_audit_trace_consistency(self, mock_audit_logger):

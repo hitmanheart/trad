@@ -73,7 +73,7 @@ class ThresholdMapper:
 
         except Exception as e:
             logger.error(f"映射环境指标到阈值失败: {e}")
-            raise MappingError(f"映射环境指标到阈值失败: {e}", source=strategy)
+            raise MappingError(f"映射环境指标到阈值失败: {e}", source=strategy) from e
 
     def _apply_mapping_rule(
         self, env_indicators: dict[str, float], rule: dict[str, Any], threshold_name: str

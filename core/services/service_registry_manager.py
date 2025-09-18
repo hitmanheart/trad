@@ -93,7 +93,7 @@ class ServiceRegistryManager:
             logger.error(f"服务注册表管理器初始化失败: {str(e)}")
             raise ServiceRegistrationError(
                 f"Failed to initialize service registry manager: {str(e)}"
-            )
+            ) from e
 
     def _initialize_adapters(self) -> None:
         """初始化各种适配器"""
@@ -219,7 +219,7 @@ class ServiceRegistryManager:
 
         except Exception as e:
             logger.error(f"注册服务失败 {service_type.value}:{service_id}: {str(e)}")
-            raise ServiceRegistrationError(f"Failed to register service: {str(e)}")
+            raise ServiceRegistrationError(f"Failed to register service: {str(e)}") from e
 
     def get_service(self, service_id: str, service_type: ServiceType | None = None) -> Any | None:
         """获取服务实例
@@ -273,7 +273,8 @@ class ServiceRegistryManager:
             service_type: 可选的服务类型过滤条件
 
         Returns:
-            Union[List[ServiceRegistration], Dict[ServiceType, List[ServiceRegistration]]]: 服务列表或按类型分组的服务字典
+            Union[List[ServiceRegistration], Dict[ServiceType, List[ServiceRegistration]]]:
+            服务列表或按类型分组的服务字典
         """
         if self._facade is None:
             raise ServiceRegistrationError("Service registry manager not initialized")

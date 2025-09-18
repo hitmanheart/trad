@@ -5,7 +5,8 @@ try:
     from pydantic import BaseModel, Field, ValidationError
 except ImportError as e:
     raise RuntimeError(
-        "pydantic 未安装或版本不兼容，请先在项目虚拟环境中安装依赖：pip install 'pydantic>=1.10,<2.0'"
+        "pydantic 未安装或版本不兼容，请先在项目虚拟环境中"
+        "安装依赖：pip install 'pydantic>=1.10,<2.0'"
     ) from e
 
 from config.unified_config import UnifiedConfigManager

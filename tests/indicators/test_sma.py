@@ -177,7 +177,7 @@ class TestSMA:
         sma = SMA(period=3)
 
         # 应该抛出异常（talib无法处理非数值数据）
-        with pytest.raises(Exception):
+        with pytest.raises(ValueError):
             sma.calculate(data.copy())
 
     def test_column_name_generation(self):

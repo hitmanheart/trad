@@ -20,17 +20,17 @@ import pytest
 sys.path.insert(0, "/app")
 
 from services.gap_analysis_service import (
-    GapAnalysisResult as GapServiceResult,
-    GapAnalysisService,
     GapInfo,
     GateDecision,
+    UnifiedGapAnalysisResult as GapServiceResult,
+    get_gap_analysis_service,
 )
 from services.unified_data_status_service import (
     DataGapInfo,
     DataStatusInfo,
     DataStatusLevel,
-    GapAnalysisResult,
     UnifiedDataStatusService,
+    UnifiedGapAnalysisResult as GapAnalysisResult,
 )
 from trad_data.data_type_definitions import DataType
 
@@ -41,7 +41,7 @@ class TestUnifiedDataStatusService:
     def setup_method(self):
         """测试前准备"""
         # 创建模拟的GapAnalysisService
-        self.mock_gap_service = Mock(spec=GapAnalysisService)
+        self.mock_gap_service = Mock(spec=get_gap_analysis_service())
 
         # 创建服务实例
         self.service = UnifiedDataStatusService()
@@ -377,13 +377,13 @@ class TestUnifiedDataStatusService:
         )
 
         # 验证错误处理 - 使用更简单的断言方式
-        assert isinstance(result, GapAnalysisResult), (
-            f"Expected GapAnalysisResult, got {type(result)}"
-        )
+        assert isinstance(
+            result, GapAnalysisResult
+        ), f"Expected GapAnalysisResult, got {type(result)}"
         assert hasattr(result, "status_info"), "Result should have status_info attribute"
-        assert isinstance(result.status_info, DataStatusInfo), (
-            f"Expected DataStatusInfo, got {type(result.status_info)}"
-        )
+        assert isinstance(
+            result.status_info, DataStatusInfo
+        ), f"Expected DataStatusInfo, got {type(result.status_info)}"
 
         # 验证状态级别
         status_level = result.status_info.status_level
@@ -468,7 +468,7 @@ class TestUnifiedDataStatusService:
         self.mock_gap_service.analyze_gaps.return_value = mock_result
 
         # 执行操作
-        self.service.analyze_data_status_and_gaps(
+        result = self.service.analyze_data_status_and_gaps(
             symbols=symbols, window_start="2024-01-01", window_end="2024-01-31"
         )
 
@@ -478,6 +478,109 @@ class TestUnifiedDataStatusService:
         # 验证日志内容包含关键信息
         log_calls = mock_audit_logger.log.call_args_list
         assert any("rebalance_signals" in str(call) for call in log_calls)
+
+        # 验证审计日志包含before/after结构
+        found_before_after = False
+        for call in log_calls:
+            args, kwargs = call
+            data = kwargs.get("data", {})
+            if "before" in data and "after" in data:
+                found_before_after = True
+                # 验证before字段
+                before = data["before"]
+                assert "total_symbols" in before
+                assert "data_type" in before
+                assert "window_start" in before
+                assert "window_end" in before
+
+                # 验证after字段
+                after = data["after"]
+                assert "gaps_found" in after
+                assert "status_level" in after
+                assert "symbols_with_gaps" in after
+                assert "total_missing_days" in after
+                break
+
+        assert found_before_after, "审计日志应包含before/after结构"
+
+        # 验证trace_id传递
+        assert result.trace_id is not None
+
+    @patch("services.unified_data_status_service.audit_logger")
+    def test_download_gap_analysis_audit_logging(self, mock_audit_logger):
+        """测试下载缺口分析的审计日志记录"""
+        symbols = ["000001", "000002"]
+
+        mock_result = GapServiceResult(
+            data_type=DataType.STOCK.value,
+            total_symbols=2,
+            total_gaps=1,
+            gaps=[
+                GapInfo(
+                    symbol="000001",
+                    data_type=DataType.STOCK,
+                    start_date="2024-01-15",
+                    end_date="2024-01-20",
+                    gap_days=4,
+                    priority="high",
+                )
+            ],
+            estimated_time_minutes=2.0,
+            estimated_volume_mb=50,
+            gate_decision=GateDecision.PASS,
+            gate_message="下载分析测试",
+            diagnosis={},
+            trace_id="download-test-trace-id",
+            analysis_timestamp=datetime.now().isoformat(),
+        )
+        self.mock_gap_service.analyze_gaps.return_value = mock_result
+
+        # 执行下载缺口分析
+        result = self.service.analyze_gaps_for_download(
+            symbols=symbols, data_type="stock", use_full_market=False
+        )
+
+        # 验证审计日志被调用
+        assert mock_audit_logger.log.called
+
+        # 验证下载分析特定的审计日志
+        log_calls = mock_audit_logger.log.call_args_list
+        download_log_found = False
+
+        for call in log_calls:
+            args, kwargs = call
+
+            # 检查是否是下载分析的审计日志
+            event = kwargs.get("event", "")
+            if "download_gap_analysis_completed" in event:
+                download_log_found = True
+
+                # 验证stage统一为rebalance_signals
+                assert kwargs.get("stage") == "rebalance_signals"
+
+                # 验证数据结构
+                data = kwargs.get("data", {})
+                assert "before" in data
+                assert "after" in data
+
+                # 验证before字段
+                before = data["before"]
+                assert "symbols_count" in before
+                assert "data_type" in before
+                assert "use_full_market" in before
+
+                # 验证after字段
+                after = data["after"]
+                assert "gaps_found" in after
+                assert "status_level" in after
+                assert "cache_key" in after
+
+                # 验证trace_id
+                assert kwargs.get("trace_id") is not None
+                break
+
+        assert download_log_found, "应找到下载分析的审计日志"
+        assert isinstance(result, GapAnalysisResult)
 
 
 class TestDataStatusInfo:

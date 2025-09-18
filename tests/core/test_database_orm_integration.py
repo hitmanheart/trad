@@ -462,7 +462,14 @@ class MockQuery:
 
     def first(self) -> Any | None:
         """获取第一个结果"""
-        results = self.limit(1).all()
+        # 创建一个新的查询副本，避免修改原查询
+        temp_query = MockQuery(self.session, self.model_class)
+        temp_query.filters = self.filters.copy()
+        temp_query.order_by_clauses = self.order_by_clauses.copy()
+        temp_query.limit_value = 1  # 只获取第一个结果
+        temp_query.offset_value = self.offset_value
+
+        results = temp_query.all()
         return results[0] if results else None
 
     def count(self) -> int:
@@ -481,11 +488,14 @@ class MockQuery:
         if self.order_by_clauses:
             sql += " ORDER BY " + ", ".join(self.order_by_clauses)
 
+        # 确保LIMIT在OFFSET之前，符合标准SQL语法
         if self.limit_value:
             sql += f" LIMIT {self.limit_value}"
-
-        if self.offset_value:
-            sql += f" OFFSET {self.offset_value}"
+            if self.offset_value:
+                sql += f" OFFSET {self.offset_value}"
+        elif self.offset_value:
+            # 如果只有OFFSET没有LIMIT，需要添加一个大的LIMIT值
+            sql += f" LIMIT 999999 OFFSET {self.offset_value}"
 
         return sql
 
@@ -566,7 +576,7 @@ class TestDatabaseOrmBasic:
         """测试连接池管理"""
         # 测试连接获取
         connections = []
-        for i in range(3):
+        for _i in range(3):
             conn_id = connection_pool.get_connection()
             connections.append(conn_id)
             assert conn_id is not None
@@ -873,7 +883,7 @@ class TestDatabaseOrmIntegration:
             TransactionIsolation.SERIALIZABLE,
         ]
 
-        for i, (conn_id, isolation) in enumerate(zip(connections, isolation_levels, strict=False)):
+        for _i, (conn_id, isolation) in enumerate(zip(connections, isolation_levels, strict=False)):
             txn_id = database.begin_transaction(conn_id, isolation)
             transactions.append((conn_id, txn_id, isolation))
 
@@ -882,11 +892,13 @@ class TestDatabaseOrmIntegration:
 
         transaction_operations = []
 
-        for i, (conn_id, txn_id, isolation) in enumerate(transactions):
+        for _i, (_conn_id, _txn_id, _isolation) in enumerate(transactions):
             operations = [
                 "SELECT balance FROM accounts WHERE id = 1",  # 读取余额
-                f"UPDATE accounts SET balance = balance - {test_data['transfer_amount']} WHERE id = 1",  # 扣款
-                f"INSERT INTO transactions (from_account, amount) VALUES (1, {test_data['transfer_amount']})",  # 记录交易
+                f"UPDATE accounts SET balance = balance - "
+                f"{test_data['transfer_amount']} WHERE id = 1",  # 扣款
+                f"INSERT INTO transactions (from_account, amount) "
+                f"VALUES (1, {test_data['transfer_amount']})",  # 记录交易
                 "SELECT balance FROM accounts WHERE id = 1",  # 再次读取余额
             ]
 
@@ -902,19 +914,19 @@ class TestDatabaseOrmIntegration:
 
         # 模拟并发提交/回滚
         commit_results = []
-        for i, (conn_id, txn_id, isolation) in enumerate(transactions):
+        for _i, (_conn_id, _txn_id, _isolation) in enumerate(transactions):
             try:
-                if i == 0:  # 第一个事务提交
-                    database.commit_transaction(txn_id)
-                    commit_results.append(("committed", txn_id))
-                elif i == 1:  # 第二个事务回滚
-                    database.rollback_transaction(txn_id)
-                    commit_results.append(("rolled_back", txn_id))
+                if _i == 0:  # 第一个事务提交
+                    database.commit_transaction(_txn_id)
+                    commit_results.append(("committed", _txn_id))
+                elif _i == 1:  # 第二个事务回滚
+                    database.rollback_transaction(_txn_id)
+                    commit_results.append(("rolled_back", _txn_id))
                 else:  # 第三个事务提交
-                    database.commit_transaction(txn_id)
-                    commit_results.append(("committed", txn_id))
+                    database.commit_transaction(_txn_id)
+                    commit_results.append(("committed", _txn_id))
             except Exception:
-                commit_results.append(("failed", txn_id))
+                commit_results.append(("failed", _txn_id))
 
         # 验证事务状态
         committed_count = sum(1 for result, _ in commit_results if result == "committed")
@@ -1093,9 +1105,11 @@ class TestDatabaseOrmIntegration:
                     if query_type == "SELECT":
                         sql = f"SELECT * FROM test_table WHERE id = {i} AND worker_id = {worker_id}"
                     elif query_type == "INSERT":
-                        sql = f"INSERT INTO test_table (worker_id, data) VALUES ({worker_id}, 'data_{i}')"
+                        sql = "INSERT INTO test_table (worker_id, data) "
+                        f"VALUES ({worker_id}, 'data_{i}')"
                     elif query_type == "UPDATE":
-                        sql = f"UPDATE test_table SET data = 'updated_{i}' WHERE worker_id = {worker_id}"
+                        sql = f"UPDATE test_table SET data = 'updated_{i}' "
+                        f"WHERE worker_id = {worker_id}"
                     else:  # DELETE
                         sql = f"DELETE FROM test_table WHERE worker_id = {worker_id} AND id = {i}"
 
@@ -1175,9 +1189,9 @@ class TestDatabaseOrmIntegration:
         print(f"  - Failed operations: {performance_stats['failed_operations']}")
         print(f"  - Operations per second: {performance_stats['operations_per_second']:.2f}")
         print(f"  - Average execution time: {avg_execution_time * 1000:.2f}ms")
-        print(
-            f"  - Execution time range: {performance_stats['min_execution_time'] * 1000:.2f}ms - {performance_stats['max_execution_time'] * 1000:.2f}ms"
-        )
+        min_time_ms = performance_stats["min_execution_time"] * 1000
+        max_time_ms = performance_stats["max_execution_time"] * 1000
+        print(f"  - Execution time range: {min_time_ms:.2f}ms - {max_time_ms:.2f}ms")
 
         # 打印各查询类型统计
         for query_type, stats in performance_stats["query_type_stats"].items():
@@ -1278,7 +1292,8 @@ class TestDatabaseOrmIntegration:
                         result = database.execute_query(conn_id, select_sql)
 
                         # 更新余额
-                        update_sql = f"UPDATE accounts SET balance = balance + {amount} WHERE account_id = '{account_id}'"
+                        update_sql = f"UPDATE accounts SET balance = balance + {amount} "
+                        f"WHERE account_id = '{account_id}'"
                         database.execute_query(conn_id, update_sql)
 
                         database.commit_transaction(txn_id)
@@ -1294,8 +1309,11 @@ class TestDatabaseOrmIntegration:
                 # 并发执行更新
                 threads = []
                 for account_id, amount in operations:
+                    # 使用默认参数绑定循环变量，避免B023错误
                     thread = threading.Thread(
-                        target=lambda: operation_results.append(update_balance(account_id, amount))
+                        target=lambda acc_id=account_id,
+                        amt=amount,
+                        results=operation_results: results.append(update_balance(acc_id, amt))
                     )
                     threads.append(thread)
                     thread.start()
@@ -1314,11 +1332,13 @@ class TestDatabaseOrmIntegration:
                             )
 
                             # 扣款
-                            debit_sql = f"UPDATE accounts SET balance = balance - {amount} WHERE account_id = '{from_acc}'"
+                            debit_sql = f"UPDATE accounts SET balance = balance - {amount} "
+                            f"WHERE account_id = '{from_acc}'"
                             database.execute_query(conn_id, debit_sql)
 
                             # 入账
-                            credit_sql = f"UPDATE accounts SET balance = balance + {amount} WHERE account_id = '{to_acc}'"
+                            credit_sql = f"UPDATE accounts SET balance = balance + {amount} "
+                            f"WHERE account_id = '{to_acc}'"
                             database.execute_query(conn_id, credit_sql)
 
                             # 记录交易
@@ -1371,9 +1391,8 @@ class TestDatabaseOrmIntegration:
         print("Data consistency and integrity test completed:")
         for test_name, result in test_results.items():
             print(f"  - {test_name}:")
-            print(
-                f"    - Successful operations: {result['successful_operations']}/{result['total_operations']}"
-            )
+            success_ratio = f"{result['successful_operations']}/{result['total_operations']}"
+            print(f"    - Successful operations: {success_ratio}")
             print(f"    - Balance changes: {result['balance_changes']}")
 
         session.close()

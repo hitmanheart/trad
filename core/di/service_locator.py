@@ -3,7 +3,6 @@
 提供简化的服务访问接口，封装依赖注入容器的复杂性。
 """
 
-from functools import lru_cache
 from typing import TypeVar
 
 from .container import Container
@@ -58,11 +57,11 @@ class ServiceLocator:
         """
         return self._container.is_registered(service_type, name)
 
-    @lru_cache(maxsize=128)
     def get_cached(self, service_type: type[T], name: str | None = None) -> T:
         """获取缓存的服务实例
 
         注意：只适用于单例服务，会缓存第一次获取的实例。
+        警告：已移除lru_cache装饰器以避免内存泄漏风险。
 
         Args:
             service_type: 服务类型
@@ -75,7 +74,6 @@ class ServiceLocator:
 
     def clear_cache(self) -> None:
         """清除缓存"""
-        self.get_cached.cache_clear()
         self._cache.clear()
 
 

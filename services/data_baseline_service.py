@@ -622,14 +622,6 @@ def get_data_baseline_service() -> DataBaselineService:
     return _data_baseline_service
 
 
-def get_data_baseline_service() -> DataBaselineService:
-    """获取DataBaselineService单例实例"""
-    global _data_baseline_service
-    if _data_baseline_service is None:
-        _data_baseline_service = DataBaselineService()
-    return _data_baseline_service
-
-
 def set_data_baseline_service(service: DataBaselineService):
     """设置数据基准服务实例（用于测试）"""
     global _data_baseline_service

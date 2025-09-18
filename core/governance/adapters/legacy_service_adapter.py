@@ -546,7 +546,7 @@ class LegacyServiceAdapter(IServiceAdapter):
 
             # 如果是字典，正常处理
             if isinstance(legacy_services, dict):
-                for legacy_id, service_info in legacy_services.items():
+                for legacy_id, _service_info in legacy_services.items():
                     # 生成新框架服务ID（保持向后兼容）
                     service_id = f"legacy_{legacy_id}"
 

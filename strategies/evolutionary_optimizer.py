@@ -68,9 +68,9 @@ def evaluate_policy(model, env, n_eval_episodes=10):
 
                 step_out = env.step(action)
 
-                if isinstance(step_out, (list, tuple)) and len(step_out) == 4:
+                if isinstance(step_out, list | tuple) and len(step_out) == 4:
                     obs, reward, done, _ = step_out
-                elif isinstance(step_out, (list, tuple)) and len(step_out) == 5:
+                elif isinstance(step_out, list | tuple) and len(step_out) == 5:
                     obs, reward, terminated, truncated, _ = step_out
                     done = terminated or truncated
                 else:
@@ -265,7 +265,8 @@ class ParameterOptimizer:
                 self.best_params = current_best_params
                 self.no_improvement_count = 0
                 logger.info(
-                    f"Generation {generation}: New best score {self.best_score:.4f} with params {self.best_params}"
+                    f"Generation {generation}: New best score {self.best_score:.4f} "
+                    f"with params {self.best_params}"
                 )
             else:
                 self.no_improvement_count += 1

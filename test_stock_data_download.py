@@ -11,7 +11,7 @@ sys.path.insert(0, "/app")
 
 from datetime import datetime, timedelta
 
-from config.config_manager import ConfigManager
+from config import UnifiedConfigManagerV2
 from services.unified_data_downloader import UnifiedDataDownloader
 
 
@@ -21,7 +21,7 @@ def test_stock_data_download():
 
     try:
         # 初始化配置管理器和下载器
-        config_manager = ConfigManager()
+        config_manager = UnifiedConfigManagerV2()
         downloader = UnifiedDataDownloader(config_manager)
 
         # 测试股票代码
@@ -65,7 +65,7 @@ def test_specific_date_download():
     print("\n=== 指定日期范围下载测试 ===")
 
     try:
-        config_manager = ConfigManager()
+        config_manager = UnifiedConfigManagerV2()
         downloader = UnifiedDataDownloader(config_manager)
 
         # 测试股票代码

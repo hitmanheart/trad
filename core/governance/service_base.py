@@ -361,6 +361,7 @@ class ServiceGovernanceBase(ABC):
             self.audit_exception(operation="service_shutdown", exception=e)
             raise
 
+    @abstractmethod
     def _perform_shutdown(self):
         """
         执行具体的关闭逻辑

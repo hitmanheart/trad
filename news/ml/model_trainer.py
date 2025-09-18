@@ -37,7 +37,7 @@ class ModelTrainer:
         """
         self.model.train()
         total_loss = 0.0
-        for batch_idx, (data, target) in enumerate(train_loader):
+        for _batch_idx, (data, target) in enumerate(train_loader):
             data, target = data.to(self.device), target.to(self.device)
             optimizer.zero_grad()
             output = self.model(data)

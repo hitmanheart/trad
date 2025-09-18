@@ -24,7 +24,7 @@ def count_actual_files(data_dir: str, pattern: str = "*.csv") -> dict:
         return result
 
     # 扫描所有CSV文件
-    for root, dirs, files in os.walk(data_dir):
+    for _root, _dirs, files in os.walk(data_dir):
         for file in files:
             if file.endswith(".csv"):
                 result["total_files"] += 1
@@ -92,7 +92,7 @@ def test_metadata_accuracy():
         # 4. 显示部分股票统计
         if actual_stats["by_symbol"]:
             print("前5个股票的文件数:")
-            for i, (symbol, count) in enumerate(list(actual_stats["by_symbol"].items())[:5]):
+            for _i, (symbol, count) in enumerate(list(actual_stats["by_symbol"].items())[:5]):
                 print(f"  {symbol}: {count} 个文件")
 
     print("\n=== 缺口分析测试 ===")

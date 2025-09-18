@@ -203,7 +203,15 @@ class ErrorResponseBuilder:
             details.update(error_dict.get("details", {}))
 
             # 根据错误码确定分类
-            http_code = error_dict.get("error_code", 500)
+            error_code_raw = error_dict.get("error_code", 500)
+            # 尝试将error_code转换为整数，如果失败则使用默认值500
+            try:
+                http_code = (
+                    int(error_code_raw) if isinstance(error_code_raw, str) else error_code_raw
+                )
+            except (ValueError, TypeError):
+                http_code = 500
+
             if http_code >= 500:
                 category = ErrorCategory.SYSTEM
                 default_code = ErrorCode.SYSTEM_INTERNAL_ERROR

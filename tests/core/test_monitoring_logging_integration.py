@@ -2495,7 +2495,7 @@ class TestMonitoringLoggingIntegration:
         assert dashboard_data["log_summary"]["total_logs"] > 0
 
         # 验证服务状态评估
-        for service_name, service_data in dashboard_data["services"].items():
+        for _service_name, service_data in dashboard_data["services"].items():
             assert service_data["status"] in ["healthy", "degraded", "critical"]
             assert service_data["request_count"] > 0
             assert 0 <= service_data["error_rate"] <= 100

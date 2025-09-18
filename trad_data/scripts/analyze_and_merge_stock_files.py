@@ -153,13 +153,15 @@ class StockFileAnalyzer:
         if stats:
             if new_multi_file_count < stats["multi_file_symbols_count"]:
                 logger.info(
-                    f"合并成功，减少了 {stats['multi_file_symbols_count'] - new_multi_file_count} 只多文件股票"
+                    f"合并成功，减少了 "
+                    f"{stats['multi_file_symbols_count'] - new_multi_file_count} 只多文件股票"
                 )
             elif new_multi_file_count == stats["multi_file_symbols_count"]:
                 logger.info("没有新增多文件股票，合并结果保持稳定")
             else:
                 logger.warning(
-                    f"发现了 {new_multi_file_count - stats['multi_file_symbols_count']} 只新的多文件股票"
+                    f"发现了 "
+                    f"{new_multi_file_count - stats['multi_file_symbols_count']} 只新的多文件股票"
                 )
 
         if new_multi_file_count == 0:

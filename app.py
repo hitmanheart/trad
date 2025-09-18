@@ -49,25 +49,35 @@ def start_web_interface():
 def start_cli_mode(args):
     """启动CLI模式"""
     logger.info("正在启动CLI模式...")
+    success = False  # 初始化success标志
+    session = None  # 初始化session变量
+
     try:
         from core.session_manager import session_manager
-        from quant_cli import main as quant_cli_main
+        from quant_cli import run_cli
 
         # 创建新的交易会话
         session = session_manager.create_session(
             session_type="cli", description=f"CLI模式 - {args.mode}"
         )
+
         try:
-            # 调用CLI主函数
-            success = quant_cli_main(args, session)
+            # 调用CLI核心函数
+            success = run_cli(args, session)
             return 0 if success else 1
         except Exception as e:
             logger.error(f"CLI模式运行失败: {e}")
-            session.add_log(f"Error: {e}")
+            if session:
+                session.add_log(f"Error: {e}")
             return 1
         finally:
-            session.complete(success=success)
-            logger.info(f"CLI会话 {session.session_id} 已结束")
+            # 健壮的finally块：即使执行失败也能正确完成会话
+            if session:
+                try:
+                    session.complete(success=success)
+                    logger.info(f"CLI会话 {session.session_id} 已结束")
+                except Exception as e:
+                    logger.error(f"完成会话时出错: {e}")
     except Exception as e:
         logger.error(f"启动CLI模式失败: {e}")
         return 1

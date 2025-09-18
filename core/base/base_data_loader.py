@@ -357,4 +357,7 @@ class BaseDataLoader(EnhancedBaseManager, ABC):
     def __repr__(self) -> str:
         """返回数据加载器的字符串表示"""
         stats = self.get_cache_stats()
-        return f"{self.__class__.__name__}(hit_rate={stats['hit_rate']:.2%}, total_requests={stats['total_requests']})"
+        return (
+            f"{self.__class__.__name__}(hit_rate={stats['hit_rate']:.2%}, "
+            f"total_requests={stats['total_requests']})"
+        )

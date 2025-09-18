@@ -44,7 +44,8 @@ class TrainingEvaluatorSelector:
 
         self.evaluator = SSOTEvaluator(reward_mechanism=self.reward_mechanism)
 
-        # Mock dependencies for AIEvolutionaryFramework, as they are not used in the selector directly
+        # Mock dependencies for AIEvolutionaryFramework, as they are not used
+        # in the selector directly
         mock_backtest_engine = MagicMock()
         mock_hyperparameter_optimizer = MagicMock()
         mock_evolutionary_optimizer = MagicMock()

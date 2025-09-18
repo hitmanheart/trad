@@ -167,7 +167,8 @@ class ModelTrainerAdapter:
             val_loss = self.validate_epoch(val_loader, epoch)
 
             logger.info(
-                f"Epoch {epoch + 1}/{num_epochs} - Train Loss: {train_loss:.6f}, Val Loss: {val_loss:.6f}"
+                f"Epoch {epoch + 1}/{num_epochs} - "
+                f"Train Loss: {train_loss:.6f}, Val Loss: {val_loss:.6f}"
             )
 
             # 检查是否为最佳模型
@@ -216,7 +217,8 @@ class ModelTrainerAdapter:
         }
 
         logger.info(
-            f"训练完成: {self.trainer_id}, 最佳验证损失: {best_val_loss:.6f} (epoch {best_epoch + 1})"
+            f"训练完成: {self.trainer_id}, "
+            f"最佳验证损失: {best_val_loss:.6f} (epoch {best_epoch + 1})"
         )
         return training_result
 

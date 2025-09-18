@@ -73,7 +73,7 @@ def validate_and_resolve_conflicts(
 
             if values:
                 # 如果是数值类型，计算加权平均
-                if all(isinstance(v, (int, float)) for v in values):
+                if all(isinstance(v, int | float) for v in values):
                     weighted_avg = np.average(values, weights=weights)
                     result_df.loc[date, col] = weighted_avg
                 else:  # 非数值类型，使用权重最高的源的值
@@ -102,7 +102,8 @@ def validate_and_resolve_conflicts(
                 max_val, min_val = max(values), min(values)
                 if min_val != 0 and (max_val - min_val) / min_val > 0.05:  # 5% 阈值
                     logger.warning(
-                        f"Data conflict on {date} for {col}: values={values}, sources={sources_with_data}"
+                        f"Data conflict on {date} for {col}: "
+                        f"values={values}, sources={sources_with_data}"
                     )
 
     return result_df

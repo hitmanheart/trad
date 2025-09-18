@@ -108,9 +108,9 @@ class TestGapInfoCompatibility:
             expected_gap = gap_dicts[i].copy()
             if "gap_days" in expected_gap:
                 expected_gap["missing_days"] = expected_gap.pop("gap_days")
-            assert gap == expected_gap, (
-                "字典格式数据转换后应该保持不变（gap_days转换为missing_days）"
-            )
+            assert (
+                gap == expected_gap
+            ), "字典格式数据转换后应该保持不变（gap_days转换为missing_days）"
 
     def test_convert_gaps_to_ui_format_mixed_formats(self):
         """测试convert_gaps_to_ui_format方法处理混合格式"""

@@ -87,7 +87,11 @@ class DataQualityReport:
         report_path = self.config.get("path", "reports/data_quality")
         report_format = self.config.get("format", "json")
         os.makedirs(report_path, exist_ok=True)
-        filename = f"{self.report['metadata']['data_type']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.{report_format}"
+        filename = (
+            f"{self.report['metadata']['data_type']}_"
+            f"{datetime.now().strftime('%Y%m%d_%H%M%S')}."
+            f"{report_format}"
+        )
         filepath = os.path.join(report_path, filename)
         try:
             with open(filepath, "w", encoding="utf-8") as f:

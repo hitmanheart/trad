@@ -631,7 +631,7 @@ class TestDatabaseConnectionTransactionBasic:
         connections = []
 
         # 获取超过初始连接数的连接
-        for i in range(pool_config.max_connections):
+        for _i in range(pool_config.max_connections):
             conn = connection_pool.get_connection()
             connections.append(conn)
 
@@ -651,7 +651,7 @@ class TestDatabaseConnectionTransactionBasic:
         """测试连接超时"""
         # 获取所有可用连接
         connections = []
-        for i in range(pool_config.max_connections):
+        for _i in range(pool_config.max_connections):
             conn = connection_pool.get_connection()
             connections.append(conn)
 
@@ -1026,7 +1026,7 @@ class TestDatabaseConnectionTransactionIntegration:
 
         # 获取一些连接并模拟故障
         connections = []
-        for i in range(3):
+        for _i in range(3):
             conn = pool.get_connection()
             connections.append(conn)
 
@@ -1040,7 +1040,7 @@ class TestDatabaseConnectionTransactionIntegration:
 
         # 验证连接池能够创建新的健康连接
         healthy_connections = []
-        for i in range(3):
+        for _i in range(3):
             conn = pool.get_connection()
             assert conn.is_healthy()
             healthy_connections.append(conn)

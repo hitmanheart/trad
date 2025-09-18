@@ -89,7 +89,8 @@ class CanaryAnalysisService(UnifiedBaseManager):
 
             if action == "PROMOTE":
                 self.logger.info(
-                    f"评估决策: {decision['action']}. 原因: {decision.get('reason')}. 正在提升挑战者 {challenger_id}..."
+                    f"评估决策: {decision['action']}. 原因: {decision.get('reason')}. "
+                    f"正在提升挑战者 {challenger_id}..."
                 )
                 self.strategy_manager.promote_challenger_to_champion(challenger_id, env)
             elif action == "ROLLBACK":

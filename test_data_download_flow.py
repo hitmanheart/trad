@@ -12,7 +12,6 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from datetime import datetime, timedelta
 
-from core.data.catalog_service import CatalogService
 from core.logging.log_config import get_logger
 from services.gap_analysis_service import GapAnalysisService
 from services.unified_data_download_service import UnifiedDataDownloadService
@@ -29,7 +28,12 @@ async def test_data_download_flow():
         # 1. 初始化服务
         print("\n1. 初始化服务:")
         download_service = UnifiedDataDownloadService()
-        catalog_service = CatalogService()
+
+        from core.di.bootstrap import get_initialized_container
+        from core.interfaces.data_catalog_service import IDataCatalogService
+
+        container = get_initialized_container()
+        catalog_service = container.get(IDataCatalogService)
         gap_service = GapAnalysisService()
         print("   ✅ 所有服务初始化成功")
 

@@ -1578,8 +1578,10 @@ class UnifiedDataManager(UnifiedBaseManager):
                 current_hash = get_git_commit_hash()
                 if cached_hash != current_hash:
                     self.logger.warning(
-                        f"数据版本不一致: 缓存版本 ({cached_hash[:7] if cached_hash else 'unknown'}) "
-                        f"与当前代码版本 ({current_hash[:7] if current_hash else 'unknown'}) 不同。"
+                        f"数据版本不一致: 缓存版本 "
+                        f"({cached_hash[:7] if cached_hash else 'unknown'}) "
+                        f"与当前代码版本 "
+                        f"({current_hash[:7] if current_hash else 'unknown'}) 不同。"
                     )
 
                 return pd.read_csv(cache_path, index_col="date", parse_dates=["date"])

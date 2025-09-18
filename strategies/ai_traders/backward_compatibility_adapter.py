@@ -190,7 +190,8 @@ class LegacyTrainingCoordinatorAdapter:
     ) -> str:
         """添加训练任务（兼容原有接口）"""
         warnings.warn(
-            "TrainingCoordinator.add_training_task() 接口已更新，建议使用新的 UnifiedTrainingCoordinator",
+            "TrainingCoordinator.add_training_task() 接口已更新，"
+            "建议使用新的 UnifiedTrainingCoordinator",
             DeprecationWarning,
             stacklevel=2,
         )

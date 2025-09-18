@@ -201,7 +201,7 @@ class TimeWindowConfig:
 
         if end_date is None:
             end_date_str = datetime.now().strftime("%Y-%m-%d")
-        elif isinstance(end_date, (datetime, date)):
+        elif isinstance(end_date, datetime | date):
             end_date_str = end_date.strftime("%Y-%m-%d")
         else:
             end_date_str = str(end_date)
@@ -525,7 +525,8 @@ class TimeWindowConfigManager:
             )
 
             self.logger.info(
-                f"数据状态判定审计记录完成: {data_state} -> {decision_result} [trace_id: {trace_id}]"
+                f"数据状态判定审计记录完成: {data_state} -> {decision_result} "
+                f"[trace_id: {trace_id}]"
             )
 
         except Exception as e:
@@ -666,7 +667,8 @@ class TimeWindowConfigManager:
         # 检查默认窗口变更
         if old_config.default_window.days != new_config.default_window.days:
             changes.append(
-                f"default_window_days: {old_config.default_window.days} -> {new_config.default_window.days}"
+                f"default_window_days: {old_config.default_window.days} -> "
+                f"{new_config.default_window.days}"
             )
 
         # 检查窗口类型变更

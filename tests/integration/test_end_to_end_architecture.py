@@ -233,14 +233,17 @@ class TestEndToEndArchitecture:
             },
         }
 
-        for env, config in configs.items():
+        for _env, config in configs.items():
             # 重置容器
             reset_container()
             container = Container()
 
             # 设置配置管理器
             mock_config = Mock()
-            mock_config.get.side_effect = lambda key, default=None: config.get(key, default)
+            # 使用默认参数绑定循环变量，避免B023错误
+            mock_config.get.side_effect = lambda key, default=None, cfg=config: cfg.get(
+                key, default
+            )
 
             # 设置适应配置的数据管理器
             class ConfigurableDataManager:
@@ -281,8 +284,9 @@ class TestEndToEndArchitecture:
             mock_cache.get.return_value = None
             mock_cache.set.return_value = True
 
-            container.register(IConfigManager, lambda: mock_config)
-            container.register(ICacheManager, lambda: mock_cache)
+            # 使用默认参数绑定循环变量，避免B023错误
+            container.register(IConfigManager, lambda cfg=mock_config: cfg)
+            container.register(ICacheManager, lambda cache=mock_cache: cache)
             container.register(IDataManager, ConfigurableDataManager)
 
             # 解析并测试

@@ -79,7 +79,10 @@ class TestNewsPolicyAnalyzer(unittest.TestCase):
         self.assertIsInstance(sentiment_pos, float)
         self.assertGreater(sentiment_pos, 0.1)
 
-        text_neg = "Regulators have launched an investigation into the company, causing the stock price to plummet."
+        text_neg = (
+            "Regulators have launched an investigation into the company, "
+            "causing the stock price to plummet."
+        )
         sentiment_neg = self.analyzer.analyze_sentiment(text_neg)
         self.assertIsInstance(sentiment_neg, float)
         # Relaxed assertion to accommodate model variability

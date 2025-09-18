@@ -12,15 +12,18 @@
 4. 清晰分离：与断点续传功能明确分离
 """
 
+import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
+from pathlib import Path
 from typing import Any
 
 from config.data_validation_config import get_validation_config
 from core.audit import audit_logger, generate_trace_id
 from core.data.cache_strategy_manager import cache_strategy_manager
+from core.exceptions import UnknownGapDataTypeError
 from services.gap_analysis_service import get_gap_analysis_service
 from trad_data.metadata.manager_factory import MetaManagerFactory
 
@@ -56,6 +59,25 @@ class DataGapInfo:
 
 
 @dataclass
+class SkipItem:
+    """跳过项信息"""
+
+    data_type: str
+    reason: str
+    timestamp: datetime
+    trace_id: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        """转换为字典格式"""
+        return {
+            "data_type": self.data_type,
+            "reason": self.reason,
+            "timestamp": self.timestamp.isoformat(),
+            "trace_id": self.trace_id,
+        }
+
+
+@dataclass
 class DataStatusInfo:
     """数据状态信息"""
 
@@ -67,11 +89,19 @@ class DataStatusInfo:
     total_missing_days: int = 0
     last_check_time: datetime | None = None
     recommended_action: str | None = None  # 推荐操作
+    skipped_items: list[SkipItem] = None  # 跳过的项目
 
     def __post_init__(self):
         """初始化后处理"""
         if self.gaps is None:
             self.gaps = []
+        if self.skipped_items is None:
+            self.skipped_items = []
+
+    @property
+    def skipped_count(self) -> int:
+        """跳过项数量"""
+        return len(self.skipped_items)
 
     def to_dict(self) -> dict[str, Any]:
         """转换为字典格式"""
@@ -84,6 +114,8 @@ class DataStatusInfo:
             "total_missing_days": self.total_missing_days,
             "last_check_time": self.last_check_time.isoformat() if self.last_check_time else None,
             "recommended_action": self.recommended_action,
+            "skipped_items": [item.to_dict() for item in self.skipped_items],
+            "skipped_count": self.skipped_count,
         }
 
 
@@ -118,14 +150,18 @@ class GapBucketStats:
 
 
 @dataclass
-class GapAnalysisResult:
-    """缺口分析结果"""
+class UnifiedGapAnalysisResult:
+    """统一的缺口分析结果 - 避免与gap_analysis_service重复定义"""
 
-    gaps: list[dict[str, Any]]  # 缺口列表
+    gaps: list[dict[str, Any]]  # UI兼容的字典格式缺口列表
     status_info: DataStatusInfo  # 状态信息
     analysis_time: datetime
     trace_id: str
     bucket_stats: GapBucketStats | None = None  # 分桶统计信息
+
+    # 来源服务信息
+    source_service: str = "gap_analysis_service"
+    raw_result: Any = None  # 原始结果备份，用于调试和降级
 
     # 向后兼容属性，支持旧UI代码访问
     @property
@@ -160,6 +196,7 @@ class GapAnalysisResult:
             "status_info": self.status_info.to_dict(),
             "analysis_time": self.analysis_time.isoformat(),
             "trace_id": self.trace_id,
+            "source_service": self.source_service,
         }
         if self.bucket_stats:
             result["bucket_stats"] = self.bucket_stats.to_dict()
@@ -171,17 +208,32 @@ logger = logging.getLogger(__name__)
 
 
 class UnifiedDataStatusService:
-    """统一数据状态服务
-
-    整合DataGapPlanner和DataStatusChecker的功能，提供统一的数据状态检测接口。
+    """统一数据状态服务 - 基于GapAnalysisService的适配器
 
     设计原则：
-    1. 统一接口：提供一致的数据状态查询接口
-    2. 缓存优化：支持缓存以提高查询性能
-    3. 灵活配置：支持不同的数据类型和时间窗口
-    4. 审计追踪：记录所有状态查询操作
-    5. UI兼容性：确保返回的gaps数据为字典格式，兼容UI层调用
+    1. 适配器模式：将gap_analysis_service的结果适配为UI层需要的格式
+    2. 统一接口：提供一致的数据状态查询接口，保持向后兼容
+    3. 缓存优化：支持缓存以提高查询性能
+    4. 灵活配置：支持不同的数据类型和时间窗口
+    5. 审计追踪：记录所有状态查询操作
+    6. UI兼容性：确保返回的gaps数据为字典格式，兼容UI层调用
+
+    重构说明：
+    - 移除重复的缺口计算逻辑，统一使用gap_analysis_service
+    - 保持UI层接口不变，确保向后兼容
+    - 增强错误处理和降级机制
     """
+
+    # 数据类型映射表
+    DATA_TYPE_MAPPING = {
+        "stock_daily": "STOCK_DAILY",
+        "stock": "STOCK_DAILY",
+        "stock_minute": "STOCK_MINUTE",
+        "fund_data": "FUND_DATA",
+        "fund": "FUND_DATA",
+        "index_daily": "INDEX_DAILY",
+        "index": "INDEX_DAILY",
+    }
 
     @staticmethod
     def convert_gaps_to_ui_format(gaps):
@@ -248,16 +300,223 @@ class UnifiedDataStatusService:
 
         return converted_gaps
 
-    def __init__(self, gap_analysis_service=None):
-        self.logger = logging.getLogger(__name__)
+    @staticmethod
+    def convert_gaps_to_download_format(gaps) -> list[DataGapInfo]:
+        """
+        将缺口数据转换为增量下载服务兼容的DataGapInfo对象列表
+
+        Args:
+            gaps: 各种格式的缺口数据
+
+        Returns:
+            List[DataGapInfo]: 增量下载服务兼容的对象列表
+        """
+        if not gaps:
+            return []
+
+        converted_gaps = []
+        for gap in gaps:
+            if isinstance(gap, DataGapInfo):
+                # 已经是DataGapInfo对象
+                converted_gaps.append(gap)
+            elif isinstance(gap, dict):
+                # 字典格式，转换为DataGapInfo对象
+                converted_gaps.append(
+                    DataGapInfo(
+                        symbol=gap.get("symbol", "N/A"),
+                        start_date=str(gap.get("start_date", "N/A")),
+                        end_date=str(gap.get("end_date", "N/A")),
+                        missing_days=gap.get("missing_days", gap.get("gap_days", 0)),
+                        priority=gap.get("priority", "medium"),
+                    )
+                )
+            elif hasattr(gap, "symbol") and hasattr(gap, "start_date"):
+                # GapInfo对象，转换为DataGapInfo
+                converted_gaps.append(
+                    DataGapInfo(
+                        symbol=getattr(gap, "symbol", "N/A"),
+                        start_date=str(getattr(gap, "start_date", "N/A")),
+                        end_date=str(getattr(gap, "end_date", "N/A")),
+                        missing_days=getattr(gap, "gap_days", getattr(gap, "missing_days", 0)),
+                        priority=getattr(gap, "priority", "medium"),
+                    )
+                )
+            else:
+                # 未知类型，创建默认DataGapInfo
+                converted_gaps.append(
+                    DataGapInfo(
+                        symbol="N/A",
+                        start_date="N/A",
+                        end_date="N/A",
+                        missing_days=0,
+                        priority="medium",
+                    )
+                )
+
+        return converted_gaps
+
+    def __init__(self, gap_analysis_service=None, cache_manager=None, config_manager=None):
+        """初始化统一数据状态服务
+
+        Args:
+            gap_analysis_service: 缺口分析服务实例，可选
+            cache_manager: 缓存管理器，可选
+            config_manager: 配置管理器，可选
+        """
+        self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
+
+        # 初始化状态缓存
+        self._status_cache = {}
 
         # 使用传入的GapAnalysisService或获取全局实例
         self.gap_analysis_service = gap_analysis_service or get_gap_analysis_service()
 
         # 使用统一缓存策略管理器
-        self.cache_manager = cache_strategy_manager.get_cache_manager("data_status")
+        self.cache_manager = cache_manager or cache_strategy_manager.get_cache_manager(
+            "data_status"
+        )
+
+        self.meta_manager_factory = MetaManagerFactory()
+
+        # 加载feature flags
+        self._load_feature_flags()
+
+        # 加载配置化映射表（如果存在）
+        self._load_configurable_mappings()
 
         self.logger.info("统一数据状态服务初始化完成")
+
+    def _load_feature_flags(self):
+        """加载feature flags配置"""
+        try:
+            config_path = Path("config/feature_flags.json")
+            if config_path.exists():
+                with open(config_path, encoding="utf-8") as f:
+                    flags = json.load(f)
+                    self.allow_unknown_fallback = flags.get("data_processing", {}).get(
+                        "ALLOW_UNKNOWN_DATA_TYPE_FALLBACK", False
+                    )
+                    self.strict_mapping = flags.get("gap_analysis", {}).get(
+                        "STRICT_DATA_TYPE_MAPPING", True
+                    )
+                    self.enable_skip_strategy = flags.get("gap_analysis", {}).get(
+                        "ENABLE_SKIP_STRATEGY", True
+                    )
+                    self.enable_audit_logging = flags.get("gap_analysis", {}).get(
+                        "ENABLE_AUDIT_LOGGING", True
+                    )
+            else:
+                # 默认值
+                self.allow_unknown_fallback = False
+                self.strict_mapping = True
+                self.enable_skip_strategy = True
+                self.enable_audit_logging = True
+
+            self.logger.info(
+                f"Feature flags loaded: strict_mapping={self.strict_mapping}, "
+                f"allow_fallback={self.allow_unknown_fallback}"
+            )
+        except Exception as e:
+            self.logger.warning(f"加载feature flags失败，使用默认值: {e}")
+            self.allow_unknown_fallback = False
+            self.strict_mapping = True
+            self.enable_skip_strategy = True
+            self.enable_audit_logging = True
+
+    def _load_configurable_mappings(self):
+        """加载配置化映射表"""
+        try:
+            config_path = Path("config/data_type_mappings.json")
+            if config_path.exists():
+                with open(config_path, encoding="utf-8") as f:
+                    custom_mappings = json.load(f)
+                    # 合并自定义映射到默认映射
+                    self.DATA_TYPE_MAPPING.update(custom_mappings.get("gap_data_type_mapping", {}))
+                    self.logger.info(
+                        f"加载自定义映射表: "
+                        f"{len(custom_mappings.get('gap_data_type_mapping', {}))} 项"
+                    )
+        except Exception as e:
+            self.logger.warning(f"加载配置化映射表失败，使用默认映射: {e}")
+
+    def _map_data_type_to_gap_type(
+        self, data_type: str, caller: str = None, storage_key: str = None, trace_id: str = None
+    ) -> str:
+        """将数据类型映射为GapDataType枚举值
+
+        Args:
+            data_type: 输入的数据类型字符串
+            caller: 调用方标识
+            storage_key: 存储键
+            trace_id: 追踪ID
+
+        Returns:
+            str: 映射后的GapDataType枚举值名称
+
+        Raises:
+            UnknownGapDataTypeError: 当数据类型未知且严格模式时
+        """
+        # 标准化输入
+        normalized_type = data_type.lower().strip()
+
+        # 查找映射
+        if normalized_type in self.DATA_TYPE_MAPPING:
+            mapped_type = self.DATA_TYPE_MAPPING[normalized_type]
+            if self.enable_audit_logging:
+                audit_logger.log(
+                    stage="data_type_mapping",
+                    event="数据类型映射成功",
+                    data={
+                        "before": data_type,
+                        "after": mapped_type,
+                        "caller": caller,
+                        "storage_key": storage_key,
+                    },
+                    trace_id=trace_id,
+                )
+            return mapped_type
+
+        # 未知类型处理
+        available_types = list(self.DATA_TYPE_MAPPING.keys())
+
+        if self.enable_audit_logging:
+            audit_logger.log(
+                stage="data_type_mapping",
+                event="未知数据类型",
+                data={
+                    "unknown_type": data_type,
+                    "available_types": available_types,
+                    "caller": caller,
+                    "storage_key": storage_key,
+                    "strict_mode": self.strict_mapping,
+                    "allow_fallback": self.allow_unknown_fallback,
+                },
+                trace_id=trace_id,
+            )
+
+        if self.strict_mapping and not self.allow_unknown_fallback:
+            # 严格模式：抛出异常
+            raise UnknownGapDataTypeError(data_type=data_type, available_types=available_types)
+        elif self.allow_unknown_fallback:
+            # 兼容模式：记录并跳过
+            self.logger.warning(f"未知数据类型 '{data_type}' 将被跳过（兼容模式）")
+            return "SKIP"  # 特殊标记，表示跳过
+        else:
+            # 不应该到达这里，但提供默认行为
+            self.logger.error(
+                f"数据类型映射配置错误: strict={self.strict_mapping}, "
+                f"fallback={self.allow_unknown_fallback}"
+            )
+            return "SKIP"
+
+    def _create_skip_item(self, data_type: str, reason: str, trace_id: str = None) -> SkipItem:
+        """创建跳过项"""
+        return SkipItem(
+            data_type=data_type,
+            reason=reason,
+            timestamp=datetime.now(),
+            trace_id=trace_id,
+        )
 
     def analyze_data_status_and_gaps(
         self,
@@ -268,7 +527,9 @@ class UnifiedDataStatusService:
         enable_integrity_check: bool = True,
         trace_id: str = None,
         use_cache: bool = True,
-    ) -> GapAnalysisResult:
+        caller: str = None,
+        storage_key: str = None,
+    ) -> UnifiedGapAnalysisResult:
         """统一的数据状态分析和缺口检测
 
         Args:
@@ -281,7 +542,7 @@ class UnifiedDataStatusService:
             use_cache: 是否使用缓存
 
         Returns:
-            GapAnalysisResult: 包含缺口和状态信息的完整分析结果
+            UnifiedGapAnalysisResult: 包含缺口和状态信息的完整分析结果
         """
         if trace_id is None:
             trace_id = generate_trace_id()
@@ -290,7 +551,7 @@ class UnifiedDataStatusService:
         if not symbols or len(symbols) == 0:
             error_msg = "无效的符号列表：符号列表不能为空"
             self.logger.error(f"数据状态分析失败: {error_msg}")
-            return GapAnalysisResult(
+            return UnifiedGapAnalysisResult(
                 gaps=[],
                 status_info=DataStatusInfo(
                     status_level=DataStatusLevel.ERROR,
@@ -313,7 +574,7 @@ class UnifiedDataStatusService:
                 if start_date >= end_date:
                     error_msg = "开始日期必须早于结束日期"
                     self.logger.error(f"数据状态分析失败: {error_msg}")
-                    return GapAnalysisResult(
+                    return UnifiedGapAnalysisResult(
                         gaps=[],
                         status_info=DataStatusInfo(
                             status_level=DataStatusLevel.ERROR,
@@ -330,7 +591,7 @@ class UnifiedDataStatusService:
             except ValueError as e:
                 error_msg = f"日期格式无效: {str(e)}"
                 self.logger.error(f"数据状态分析失败: {error_msg}")
-                return GapAnalysisResult(
+                return UnifiedGapAnalysisResult(
                     gaps=[],
                     status_info=DataStatusInfo(
                         status_level=DataStatusLevel.ERROR,
@@ -351,10 +612,10 @@ class UnifiedDataStatusService:
             if stock_pool_status["should_stop"]:
                 error_msg = f"股票池状态异常，停止数据分析: {stock_pool_status['message']}"
                 self.logger.error(error_msg)
-                return GapAnalysisResult(
+                return UnifiedGapAnalysisResult(
                     gaps=[],
                     status_info=DataStatusInfo(
-                        status_level=DataStatusLevel.CRITICAL,
+                        status_level=DataStatusLevel.ERROR,
                         message=error_msg,
                         gaps=[],
                         total_symbols=len(symbols),
@@ -367,28 +628,36 @@ class UnifiedDataStatusService:
                 )
 
         # 生成缓存键
-        cache_key = f"{data_type}_{hash(tuple(sorted(symbols)))}_{window_start}_{window_end}_{enable_integrity_check}"
+        cache_key = (
+            f"{data_type}_{hash(tuple(sorted(symbols)))}_"
+            f"{window_start}_{window_end}_{enable_integrity_check}"
+        )
 
         # 检查缓存
         if use_cache:
             cached_result = self.cache_manager.get(cache_key)
             if cached_result is not None:
                 self.logger.debug(f"使用缓存的分析结果: {data_type}")
-                # 返回缓存的状态信息，但创建新的GapAnalysisResult
+                # 返回缓存的状态信息，但创建新的UnifiedGapAnalysisResult
                 # 将DataGapInfo对象转换为字典格式
                 gaps_dict = []
                 for gap_info in cached_result.gaps:
-                    gaps_dict.append(
-                        {
-                            "symbol": gap_info.symbol,
-                            "start_date": gap_info.start_date,
-                            "end_date": gap_info.end_date,
-                            "missing_days": gap_info.missing_days,
-                            "priority": gap_info.priority,
-                        }
-                    )
+                    if hasattr(gap_info, "symbol"):
+                        # DataGapInfo对象
+                        gaps_dict.append(
+                            {
+                                "symbol": gap_info.symbol,
+                                "start_date": gap_info.start_date,
+                                "end_date": gap_info.end_date,
+                                "missing_days": gap_info.missing_days,
+                                "priority": gap_info.priority,
+                            }
+                        )
+                    else:
+                        # 已经是字典格式
+                        gaps_dict.append(gap_info)
 
-                return GapAnalysisResult(
+                return UnifiedGapAnalysisResult(
                     gaps=gaps_dict,
                     status_info=cached_result,
                     analysis_time=cached_result.last_check_time,
@@ -411,7 +680,7 @@ class UnifiedDataStatusService:
                 trace_id=trace_id,
             )
 
-            # 提取缺口数据 - GapAnalysisResult.gaps是List[GapInfo]
+            # 提取缺口数据 - UnifiedGapAnalysisResult.gaps是List[GapInfo]
             gaps = gap_result.gaps if gap_result else []
 
             # 2. 生成分桶统计信息
@@ -474,12 +743,13 @@ class UnifiedDataStatusService:
             if use_cache:
                 self.cache_manager.set(cache_key, status_info)
 
-            return GapAnalysisResult(
+            return UnifiedGapAnalysisResult(
                 gaps=gaps_dict,
                 status_info=status_info,
                 analysis_time=analysis_time,
                 trace_id=trace_id,
                 bucket_stats=bucket_stats,
+                raw_result=gap_result,
             )
 
         except Exception as e:
@@ -493,12 +763,18 @@ class UnifiedDataStatusService:
                 last_check_time=analysis_time,
             )
 
-            return GapAnalysisResult(
+            return UnifiedGapAnalysisResult(
                 gaps=[], status_info=error_status, analysis_time=analysis_time, trace_id=trace_id
             )
 
     def get_quick_status(
-        self, symbols: list[str], data_type: str = "stock_daily", use_cache: bool = True
+        self,
+        symbols: list[str],
+        data_type: str = "stock_daily",
+        use_cache: bool = True,
+        caller: str = None,
+        storage_key: str = None,
+        trace_id: str = None,
     ) -> DataStatusInfo:
         """快速获取数据状态（仅状态信息，不进行缺口分析）
 
@@ -506,9 +782,12 @@ class UnifiedDataStatusService:
             symbols: 股票代码列表
             data_type: 数据类型
             use_cache: 是否使用缓存
+            caller: 调用方标识
+            storage_key: 存储键
+            trace_id: 追踪ID
 
         Returns:
-            DataStatusInfo: 数据状态信息
+            DataStatusInfo: 数据状态信息，包含跳过项
         """
         cache_key = f"{data_type}_{hash(tuple(sorted(symbols)))}"
 
@@ -520,21 +799,38 @@ class UnifiedDataStatusService:
                 return cached_status
 
         try:
-            # 使用缺口分析器进行快速检查（较短时间窗口）
-            # end_date = datetime.now()
-            # start_date = end_date - timedelta(days=365 * 3)  # 3年窗口
+            # 映射数据类型
+            gap_data_type_str = self._map_data_type_to_gap_type(
+                data_type, caller=caller, storage_key=storage_key, trace_id=trace_id
+            )
+
+            # 检查是否需要跳过
+            if gap_data_type_str == "SKIP":
+                skip_item = self._create_skip_item(
+                    data_type=data_type,
+                    reason="未知数据类型，已跳过快速状态检查",
+                    trace_id=trace_id,
+                )
+                return DataStatusInfo(
+                    status_level=DataStatusLevel.WARNING,
+                    message=f"数据类型 '{data_type}' 未知，已跳过快速状态检查",
+                    gaps=[],
+                    skipped_items=[skip_item],
+                    total_symbols=len(symbols),
+                    last_check_time=datetime.now(),
+                )
 
             # 使用新的GapAnalysisService进行快速缺口分析
             from trad_data.data_type_definitions import DataType as GapDataType
 
             # 转换数据类型
-            gap_data_type = GapDataType.FUND_DATA if data_type == "fund_data" else GapDataType.STOCK
+            gap_data_type = GapDataType[gap_data_type_str]
 
             gap_result = self.gap_analysis_service.analyze_gaps(
                 symbols=symbols, data_type=gap_data_type, use_full_market=False
             )
 
-            # 提取缺口数据 - GapAnalysisResult.gaps是List[GapInfo]
+            # 提取缺口数据 - UnifiedGapAnalysisResult.gaps是List[GapInfo]
             gaps = gap_result.gaps if gap_result else []
 
             # 基于缺口生成状态信息
@@ -550,18 +846,41 @@ class UnifiedDataStatusService:
             if status_info.gaps:
                 status_info.gaps = self.convert_gaps_to_ui_format(status_info.gaps)
 
+            # 确保skipped_items字段存在
+            if not hasattr(status_info, "skipped_items") or status_info.skipped_items is None:
+                status_info.skipped_items = []
+
             # 更新缓存
             if use_cache:
                 self.cache_manager.set(cache_key, status_info)
 
             return status_info
 
+        except UnknownGapDataTypeError:
+            # 重新抛出业务异常
+            raise
         except Exception as e:
             self.logger.error(f"快速状态检查失败: {e}")
+
+            # 审计记录错误
+            if self.enable_audit_logging:
+                audit_logger.error(
+                    "快速状态检查失败",
+                    extra={
+                        "stage": "get_quick_status",
+                        "error": str(e),
+                        "data_type": data_type,
+                        "caller": caller,
+                        "storage_key": storage_key,
+                        "trace_id": trace_id,
+                    },
+                )
+
             return DataStatusInfo(
                 status_level=DataStatusLevel.ERROR,
                 message=f"状态检查失败: {str(e)}",
                 total_symbols=len(symbols),
+                skipped_items=[],
                 last_check_time=datetime.now(),
             )
 
@@ -576,7 +895,7 @@ class UnifiedDataStatusService:
         """基于缺口分析结果生成状态信息
 
         Args:
-            gaps: 缺口列表
+            gaps: 缺口列表（可能是GapInfo对象或字典）
             symbols: 股票代码列表
             data_type: 数据类型
             analysis_time: 分析时间
@@ -589,8 +908,13 @@ class UnifiedDataStatusService:
             # 处理Mock对象或其他无法计算长度的情况
             total_symbols = 0
 
-        # 计算有缺口的股票数量 - gaps现在是List[GapInfo]对象
-        symbols_with_gaps = len(set(gap.symbol for gap in gaps))
+        # 计算有缺口的股票数量 - 兼容处理GapInfo对象和字典格式
+        symbols_with_gaps = len(
+            set(
+                gap.symbol if hasattr(gap, "symbol") else gap.get("symbol", "unknown")
+                for gap in gaps
+            )
+        )
 
         # 尝试获取最新日期
         latest_date = self._get_latest_date_from_data(data_type)
@@ -615,7 +939,17 @@ class UnifiedDataStatusService:
                 recommended_action = None
         else:
             # 检查是否有严重缺口（优先级为critical或缺失天数超过20天）
-            has_critical_gaps = any(gap.priority == "critical" or gap.gap_days > 20 for gap in gaps)
+            has_critical_gaps = any(
+                (gap.priority if hasattr(gap, "priority") else gap.get("priority", "medium"))
+                == "critical"
+                or (
+                    gap.gap_days
+                    if hasattr(gap, "gap_days")
+                    else gap.get("gap_days", gap.get("missing_days", 0))
+                )
+                > 20
+                for gap in gaps
+            )
 
             if has_critical_gaps or gaps_count > 10:
                 level = DataStatusLevel.ERROR
@@ -646,17 +980,40 @@ class UnifiedDataStatusService:
             except Exception:
                 pass
 
-        # 转换缺口数据为DataGapInfo对象 - 从GapInfo转换
+        # 转换缺口数据为DataGapInfo对象 - 兼容处理GapInfo对象和字典格式
         gap_infos = []
         for gap in gaps:
-            gap_info = DataGapInfo(
-                symbol=gap.symbol,
-                start_date=gap.start_date,
-                end_date=gap.end_date,
-                missing_days=gap.gap_days,
-                priority="high" if gap.gap_days > 30 else "medium",
-            )
+            if hasattr(gap, "symbol"):
+                # GapInfo对象
+                gap_info = DataGapInfo(
+                    symbol=gap.symbol,
+                    start_date=str(gap.start_date),
+                    end_date=str(gap.end_date),
+                    missing_days=getattr(gap, "gap_days", getattr(gap, "missing_days", 0)),
+                    priority="high"
+                    if getattr(gap, "gap_days", getattr(gap, "missing_days", 0)) > 30
+                    else "medium",
+                )
+            else:
+                # 字典格式
+                gap_info = DataGapInfo(
+                    symbol=gap.get("symbol", "unknown"),
+                    start_date=str(gap.get("start_date", "")),
+                    end_date=str(gap.get("end_date", "")),
+                    missing_days=gap.get("missing_days", gap.get("gap_days", 0)),
+                    priority="high"
+                    if gap.get("missing_days", gap.get("gap_days", 0)) > 30
+                    else "medium",
+                )
             gap_infos.append(gap_info)
+
+        # 计算总缺失天数
+        total_missing_days = sum(
+            gap.gap_days
+            if hasattr(gap, "gap_days")
+            else gap.get("gap_days", gap.get("missing_days", 0))
+            for gap in gaps
+        )
 
         return DataStatusInfo(
             status_level=level,
@@ -664,7 +1021,7 @@ class UnifiedDataStatusService:
             gaps=gap_infos,
             total_symbols=total_symbols,
             symbols_with_gaps=symbols_with_gaps,
-            total_missing_days=sum(gap.gap_days for gap in gaps),
+            total_missing_days=total_missing_days,
             last_check_time=analysis_time,
             recommended_action=recommended_action,
         )

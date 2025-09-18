@@ -336,7 +336,7 @@ class MigrationMonitor:
 
                 with self._lock:
                     # 清理过期指标数据
-                    for metric_name, points in self.metrics.items():
+                    for _metric_name, points in self.metrics.items():
                         while points and points[0].timestamp < cutoff_time:
                             points.popleft()
 

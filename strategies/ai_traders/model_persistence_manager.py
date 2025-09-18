@@ -403,7 +403,8 @@ class ModelPersistenceManager:
 
             if len(trainer_models) <= keep_count:
                 logger.info(
-                    f"训练器 {trainer_id} 的模型数量 ({len(trainer_models)}) 未超过保留数量 ({keep_count})"
+                    f"训练器 {trainer_id} 的模型数量 "
+                    f"({len(trainer_models)}) 未超过保留数量 ({keep_count})"
                 )
                 return 0
 

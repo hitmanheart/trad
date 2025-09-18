@@ -240,7 +240,7 @@ class TestContainerBasicFunctionality:
         logger2 = self.container.resolve(ILogger)
 
         # 验证覆盖生效
-        assert type(logger1) != type(logger2), "服务应该被覆盖"
+        assert type(logger1) is not type(logger2), "服务应该被覆盖"
         assert isinstance(logger2, AnotherLogger), "应该是新注册的服务类型"
 
 

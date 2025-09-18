@@ -81,7 +81,7 @@ class TestBaseExceptionHandler:
         test_exception = ValueError("test error")
         ctx = ExceptionContext("test_op", "test_module")
 
-        with pytest.raises(Exception):  # 会被转换为TradingSystemError
+        with pytest.raises(TradingSystemError):  # 会被转换为TradingSystemError
             handler.handle(test_exception, ctx)
 
         # 验证审计日志被调用
@@ -297,7 +297,7 @@ class TestRetryMechanism:
         def always_fail_operation():
             raise ValueError("persistent error")
 
-        with pytest.raises(Exception):  # 会被转换为系统异常
+        with pytest.raises(TradingSystemError):  # 会被转换为系统异常
             always_fail_operation()
 
         # 应该记录重试和最终失败日志

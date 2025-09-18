@@ -46,7 +46,7 @@ class ConfigValidator:
 
                 # 类型与取值范围
                 if "initial_capital" in backtest and not isinstance(
-                    backtest["initial_capital"], (int, float)
+                    backtest["initial_capital"], int | float
                 ):
                     errors.append("initial_capital 必须为数值类型")
                 if "commission_rate" in backtest and not (0 <= backtest["commission_rate"] < 1):

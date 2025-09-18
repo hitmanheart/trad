@@ -64,7 +64,8 @@ class IndexManager(UnifiedBaseManager):
                 with self.alias_file_path.open("r", encoding="utf-8") as f:
                     self._alias_to_canonical = json.load(f)
                 self.logger.info(
-                    f"Loaded {len(self._alias_to_canonical)} symbol aliases from {self.alias_file_path}"
+                    f"Loaded {len(self._alias_to_canonical)} symbol "
+                    f"aliases from {self.alias_file_path}"
                 )
         except Exception as e:
             self.logger.warning(f"Could not load symbol aliases from {self.alias_file_path}: {e}")
@@ -83,7 +84,8 @@ class IndexManager(UnifiedBaseManager):
                         )
                 else:
                     self.logger.warning(
-                        f"Index file not found at {self.index_file_path}. Starting with an empty index."
+                        f"Index file not found at {self.index_file_path}. "
+                        f"Starting with an empty index."
                     )
                     self.index_cache = {}
             except (OSError, json.JSONDecodeError) as e:
@@ -323,7 +325,8 @@ class IndexManager(UnifiedBaseManager):
 
             self.save_index()
             self.logger.info(
-                f"Batch update complete. Processed {processed_count} files into {len(aggregations)} index entries."
+                f"Batch update complete. Processed {processed_count} "
+                f"files into {len(aggregations)} index entries."
             )
 
     def get_symbol_coverage_map(self, data_type: str = "daily") -> dict[str, dict[str, Any]]:

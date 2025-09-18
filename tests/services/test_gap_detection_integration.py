@@ -72,7 +72,7 @@ class TestGapDetectionIntegration:
 
                 # 验证日期格式
                 for date_range in gap["missing_date_ranges"]:
-                    assert isinstance(date_range, (str, dict))
+                    assert isinstance(date_range, str | dict)
 
             print(f"真实股票数据缺口检测完成，发现 {len(gaps)} 个缺口")
 
@@ -140,8 +140,9 @@ class TestGapDetectionIntegration:
                 execution_time < 30
             ), f"性能测试失败：执行时间 {execution_time:.2f}秒 超过30秒限制"
 
+            symbol_count = len(large_symbol_list)
             print(
-                f"大数据集性能测试完成：{len(large_symbol_list)}只股票，执行时间 {execution_time:.2f}秒"
+                f"大数据集性能测试完成：{symbol_count}只股票，" f"执行时间 {execution_time:.2f}秒"
             )
 
         except Exception as e:
@@ -195,7 +196,7 @@ class TestGapDetectionIntegration:
         assert len(results) > 0, "所有数据类型测试都失败了"
 
         print("多数据类型分析结果:")
-        for data_type, result in results.items():
+        for _data_type, result in results.items():
             print(f"  {result['description']}: {result['gaps_count']} 个缺口")
 
     @pytest.mark.integration

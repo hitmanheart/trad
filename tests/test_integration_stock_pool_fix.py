@@ -15,7 +15,7 @@ import pandas as pd
 # 添加项目根目录到路径
 sys.path.insert(0, "/app")
 
-from services.gap_analysis_service import GapAnalysisResult, GapInfo, GateDecision
+from services.gap_analysis_service import GapInfo, GateDecision, UnifiedGapAnalysisResult
 from services.unified_data_downloader import UnifiedDataDownloader
 from trad_data.stock_pool_manager import StockPoolManager
 
@@ -191,7 +191,7 @@ class TestIntegrationStockPoolFix(unittest.TestCase):
                     gap_days=2,
                 )
             ]
-            mock_result = GapAnalysisResult(
+            mock_result = UnifiedGapAnalysisResult(
                 data_type="stock",
                 total_symbols=2,
                 total_gaps=1,

@@ -86,7 +86,7 @@ class ConvLSTMFeatureExtractor(BaseFeaturesExtractor):
 
         Args:
             observations (torch.Tensor): The input observations from the environment.
-                                         Shape: (batch_size, window_size, feature_dim) or (window_size, feature_dim)
+                Shape: (batch_size, window_size, feature_dim) or (window_size, feature_dim)
 
         Returns:
             torch.Tensor: The extracted features. Shape: (batch_size, features_dim)
@@ -337,7 +337,7 @@ class TrendTrader(BaseEnvTrader):
         # 将动作转换为信号
         action_value = actions if np.isscalar(actions) else actions[0] if len(actions) > 0 else 0
 
-        for i, stock_code in enumerate(stock_codes):
+        for _i, stock_code in enumerate(stock_codes):
             target_position = 0.0
             if action_value == 1:  # Buy signal
                 target_position = 1.0

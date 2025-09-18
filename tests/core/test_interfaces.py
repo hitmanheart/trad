@@ -427,7 +427,9 @@ class TestIDependencyContainerInterface:
         assert result == self.mock_container
 
         # 测试工厂注册
-        factory = lambda container: implementation_type()
+        def factory(container):
+            return implementation_type()
+
         result = self.mock_container.register_factory(interface_type, factory)
         assert result == self.mock_container
 

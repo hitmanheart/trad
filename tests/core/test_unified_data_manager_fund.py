@@ -15,7 +15,7 @@ from unittest.mock import Mock, patch
 import pandas as pd
 import pytest
 
-from config.config_manager import ConfigManager
+from config import UnifiedConfigManagerV2
 from core.unified_data_manager import EnhancedDataManager
 
 
@@ -25,7 +25,7 @@ class TestEnhancedDataManagerFund:
     @pytest.fixture
     def mock_config_manager(self):
         """模拟配置管理器"""
-        config_manager = Mock(spec=ConfigManager)
+        config_manager = Mock(spec=UnifiedConfigManagerV2)
         config_manager.get_config.return_value = {
             "base_data_path": "/tmp/test_data",
             "cache_dir": "/tmp/test_cache",

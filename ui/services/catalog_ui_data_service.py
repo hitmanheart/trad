@@ -19,7 +19,7 @@ from core.config.unified_data_type_manager import unified_data_type_manager
 from core.data.catalog_service import CatalogService
 from core.data.unified_data_access_service import UnifiedDataAccessService
 from core.logging.log_config import get_logger
-from services.gap_analysis_service import GapAnalysisResult, GapAnalysisService
+from services.gap_analysis_service import GapAnalysisService, UnifiedGapAnalysisResult
 from trad_data.data_type_definitions import DataType
 from ui.models.catalog_ui_data_model import (
     CatalogUIDataModel,
@@ -122,7 +122,8 @@ class CatalogUIDataService:
             }
 
             self.logger.info(
-                f"成功构建UI数据模型，包含详细覆盖: {include_detailed_coverage}, 构建耗时: {build_duration:.2f}秒"
+                f"成功构建UI数据模型，包含详细覆盖: {include_detailed_coverage}, "
+                f"构建耗时: {build_duration:.2f}秒"
             )
             return model
 
@@ -421,13 +422,9 @@ class CatalogUIDataService:
             self.logger.error(f"构建指数统计失败: {e}", exc_info=True)
             return DataTypeStatistics(data_type=DataType.INDEX_DAILY)
 
-        except Exception as e:
-            self.logger.error(f"构建指数统计失败: {e}", exc_info=True)
-            return DataTypeStatistics(data_type=DataType.INDEX_DAILY)
-
     def _get_gap_analysis_summary(
         self, data_types: list[DataType] | None = None
-    ) -> GapAnalysisResult | None:
+    ) -> UnifiedGapAnalysisResult | None:
         """获取Gap分析汇总
 
         Args:
@@ -452,7 +449,7 @@ class CatalogUIDataService:
                 data_types=data_types, use_full_market=True, force_refresh=False
             )
 
-            # analyze_all_data_types返回Dict[str, GapAnalysisResult]
+            # analyze_all_data_types返回Dict[str, UnifiedGapAnalysisResult]
             # 这里需要合并多个结果或选择主要结果
             if results and len(results) > 0:
                 # 返回第一个结果作为汇总，或者可以实现更复杂的合并逻辑

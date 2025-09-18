@@ -71,7 +71,8 @@ class PathManager:
 
     def _get_trad_data_root(self) -> Path:
         """获取规范的数据根目录（基于环境配置 TRAD_DATA_ROOT）
-        - A阶段：若在Docker且 TRAD_DATA_ROOT=/app/trad_data，则为旧根创建兼容别名 /app/data/trad_data -> /app/trad_data
+        - A阶段：若在Docker且 TRAD_DATA_ROOT=/app/trad_data，则为旧根创建兼容别名
+          /app/data/trad_data -> /app/trad_data
         """
         env_root = get_env_path("TRAD_DATA_ROOT")
         if env_root:
@@ -89,7 +90,8 @@ class PathManager:
                     legacy.parent.mkdir(parents=True, exist_ok=True)
                     legacy.symlink_to(base, target_is_directory=True)
                     logger.warning(
-                        "[Deprecation] 创建兼容别名: /app/data/trad_data -> /app/trad_data (A阶段临时，B阶段将移除)"
+                        "[Deprecation] 创建兼容别名: /app/data/trad_data -> "
+                        "/app/trad_data (A阶段临时，B阶段将移除)"
                     )
             except Exception as e:
                 logger.warning(f"[Deprecation] 兼容别名创建失败: {e!s}")

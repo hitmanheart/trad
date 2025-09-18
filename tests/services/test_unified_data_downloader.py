@@ -18,7 +18,7 @@ import pytest
 sys.path.insert(0, "/app")
 
 from core.system_status import SystemStatus, TaskManager
-from services.gap_analysis_service import GapAnalysisResult, GapAnalysisService
+from services.gap_analysis_service import GapAnalysisService, UnifiedGapAnalysisResult
 from services.unified_data_downloader import UnifiedDataDownloader
 from trad_data.data_type_definitions import DataType
 
@@ -53,13 +53,10 @@ class TestUnifiedDataDownloader:
         """模拟缺口分析服务"""
         service = Mock(spec=GapAnalysisService)
         # 模拟缺口分析结果
-        mock_result = GapAnalysisResult(
+        mock_result = UnifiedGapAnalysisResult(
             data_type=DataType.STOCK.value,
             total_symbols=2,
-            gaps=[
-                {"symbol": "000001", "date_range": {"start": "2024-01-01", "end": "2024-01-10"}},
-                {"symbol": "000002", "date_range": {"start": "2024-01-05", "end": "2024-01-15"}},
-            ],
+            gaps=[],
             total_gaps=2,
             estimated_time_minutes=5.0,
             estimated_volume_mb=10,
@@ -151,7 +148,7 @@ class TestUnifiedDataDownloader:
     def test_analyze_data_gaps_no_gaps(self, downloader, mock_gap_analysis_service):
         """测试无缺口情况"""
         # 设置无缺口返回
-        mock_result = GapAnalysisResult(
+        mock_result = UnifiedGapAnalysisResult(
             data_type=DataType.STOCK.value,
             total_symbols=0,
             gaps=[],

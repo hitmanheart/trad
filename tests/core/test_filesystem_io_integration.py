@@ -865,7 +865,7 @@ class MockFileSynchronizer:
         """全量同步"""
         try:
             # 简化实现：复制所有文件
-            for root, dirs, files in os.walk(config.source_path):
+            for root, _dirs, files in os.walk(config.source_path):
                 for file in files:
                     source_file = os.path.join(root, file)
                     relative_path = os.path.relpath(source_file, config.source_path)
@@ -889,7 +889,7 @@ class MockFileSynchronizer:
         """增量同步"""
         try:
             # 简化实现：只同步修改时间较新的文件
-            for root, dirs, files in os.walk(config.source_path):
+            for root, _dirs, files in os.walk(config.source_path):
                 for file in files:
                     source_file = os.path.join(root, file)
                     relative_path = os.path.relpath(source_file, config.source_path)
@@ -920,7 +920,7 @@ class MockFileSynchronizer:
 
             # 删除目标目录中多余的文件
             if config.delete_extra and not config.dry_run:
-                for root, dirs, files in os.walk(config.target_path):
+                for root, _dirs, files in os.walk(config.target_path):
                     for file in files:
                         target_file = os.path.join(root, file)
                         relative_path = os.path.relpath(target_file, config.target_path)

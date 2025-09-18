@@ -174,7 +174,7 @@ class RefactoredRedisCache(CacheOperationTemplate[Any]):
 
     def _set_impl(self, key: str, value: Any, ttl: int | None = None) -> bool:
         """设置实现 - 无重复的JSON序列化和TTL处理代码"""
-        if not isinstance(value, (str, bytes, int, float)):
+        if not isinstance(value, str | bytes | int | float):
             value_to_set = json.dumps(value)
         else:
             value_to_set = value

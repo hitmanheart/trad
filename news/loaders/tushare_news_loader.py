@@ -40,9 +40,9 @@ class TushareNewsLoader(BaseNewsLoader):
                 if not self.token:
                     raise ValueError("配置文件中未找到tushare token")
             except FileNotFoundError:
-                raise ValueError(f"配置文件 {config_path} 不存在")
+                raise ValueError(f"配置文件 {config_path} 不存在") from None
             except KeyError as e:
-                raise ValueError(f"配置文件中缺少必要的键: {e}")
+                raise ValueError(f"配置文件中缺少必要的键: {e}") from e
 
         self.pro = None
         self._initialize_api()

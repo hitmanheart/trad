@@ -19,10 +19,10 @@ import pytest
 sys.path.insert(0, "/app")
 
 from services.gap_analysis_service import (
-    GapAnalysisResult,
     GapAnalysisService,
     GapInfo,
     GateDecision,
+    UnifiedGapAnalysisResult,
 )
 from services.unified_data_downloader import UnifiedDataDownloader
 from trad_data.data_type_definitions import DataType
@@ -65,7 +65,7 @@ class TestIncrementalDownloadIntegration:
                 gap_days=9,
             ),
         ]
-        stock_result = GapAnalysisResult(
+        stock_result = UnifiedGapAnalysisResult(
             data_type="stock",
             total_symbols=2,
             total_gaps=2,
@@ -88,7 +88,7 @@ class TestIncrementalDownloadIntegration:
                 gap_days=4,
             )
         ]
-        fund_result = GapAnalysisResult(
+        fund_result = UnifiedGapAnalysisResult(
             data_type="fund",
             total_symbols=1,
             total_gaps=1,
@@ -208,7 +208,7 @@ class TestIncrementalDownloadIntegration:
         # 创建无缺口的模拟规划器
         no_gap_planner = Mock(spec=GapAnalysisService)
         # 创建空的分析结果
-        empty_result = GapAnalysisResult(
+        empty_result = UnifiedGapAnalysisResult(
             data_type="stock",
             total_symbols=0,
             total_gaps=0,
@@ -275,7 +275,7 @@ class TestIncrementalDownloadIntegration:
                 "config.unified_config.UnifiedConfigManager.get_config",
                 return_value={"data_dir": "/app/data"},
             ),
-            patch("services.data_download_adapter.DataDownloadAdapter") as mock_adapter_class,
+            patch("services.unified_data_download_service.UnifiedDataDownloadService"),
             patch(
                 "services.unified_data_status_service.unified_data_status_service"
             ) as mock_status_service,
@@ -284,7 +284,8 @@ class TestIncrementalDownloadIntegration:
             patch("streamlit.rerun"),
             patch("time.sleep"),
         ):
-            # 创建模拟适配器
+            # 创建模拟适配器类和实例
+            mock_adapter_class = MagicMock()
             mock_adapter = MagicMock()
             mock_adapter_class.return_value = mock_adapter
             mock_adapter.get_task_status.return_value = {"status": "idle"}
@@ -337,7 +338,7 @@ class TestIncrementalDownloadIntegration:
                 "config.unified_config.UnifiedConfigManager.get_config",
                 return_value={"data_dir": "/app/data"},
             ),
-            patch("services.data_download_adapter.DataDownloadAdapter") as mock_adapter_class,
+            patch("services.unified_data_download_service.UnifiedDataDownloadService"),
             patch(
                 "services.unified_data_status_service.unified_data_status_service"
             ) as mock_status_service,
@@ -347,7 +348,8 @@ class TestIncrementalDownloadIntegration:
             patch("streamlit.write"),
             patch("streamlit.success"),
         ):
-            # 创建模拟适配器
+            # 创建模拟适配器类和实例
+            mock_adapter_class = MagicMock()
             mock_adapter = MagicMock()
             mock_adapter_class.return_value = mock_adapter
             mock_adapter.get_task_status.return_value = {"status": "idle"}

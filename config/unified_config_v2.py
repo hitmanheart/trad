@@ -680,9 +680,68 @@ class LegacyConfigAdapter:
             "initial_capital": backtest_config.initial_capital,
         }
 
-    def get_config(self, key_path: str, default: Any = None) -> Any:
+    def get_config(self, key_path: str = None, default: Any = None) -> Any:
         """通用配置获取方法"""
+        if key_path is None:
+            return self.unified_manager._config_to_dict()
         return self.unified_manager.get_value(key_path, default)
+
+    # === ConfigManager兼容方法 ===
+    def reload_config(self) -> None:
+        """重新加载配置（兼容ConfigManager.reload_config）"""
+        self.unified_manager.reload_config()
+
+    def save_config(self) -> None:
+        """保存配置（兼容ConfigManager.save_config）"""
+        # 注意：UnifiedConfigManagerV2不支持保存，这里提供空实现保持兼容
+        pass
+
+    def validate_config(self) -> bool:
+        """验证配置（兼容ConfigManager.validate_config）"""
+        try:
+            # 尝试获取配置来验证其有效性
+            self.unified_manager.get_config()
+            return True
+        except Exception:
+            return False
+
+    def get_all_keys(self) -> list[str]:
+        """获取所有配置键（兼容ConfigManager.get_all_keys）"""
+        config_dict = self.unified_manager._config_to_dict()
+        return self._flatten_keys(config_dict)
+
+    def _flatten_keys(self, d: dict, parent_key: str = "", sep: str = ".") -> list[str]:
+        """递归展开嵌套字典的键"""
+        keys = []
+        for k, v in d.items():
+            new_key = f"{parent_key}{sep}{k}" if parent_key else k
+            if isinstance(v, dict):
+                keys.extend(self._flatten_keys(v, new_key, sep))
+            else:
+                keys.append(new_key)
+        return keys
+
+    def has_config(self, key: str) -> bool:
+        """检查配置键是否存在（兼容ConfigManager.has_config）"""
+        try:
+            self.unified_manager.get_value(key)
+            return True
+        except (KeyError, AttributeError):
+            return False
+
+    def update_config(self, config_dict: dict[str, Any]) -> None:
+        """更新配置（兼容ConfigManager.update_config）"""
+        # 注意：UnifiedConfigManagerV2不支持运行时更新，这里提供空实现保持兼容
+        pass
+
+    def get_config_section(self, section: str) -> dict[str, Any]:
+        """获取配置段（兼容ConfigManager.get_config_section）"""
+        return self.get_config(section, {})
+
+    def stop(self) -> None:
+        """停止配置管理器（兼容ConfigManager.stop）"""
+        # 提供空实现保持兼容
+        pass
 
 
 # 全局遗留适配器实例

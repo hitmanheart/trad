@@ -63,7 +63,8 @@ class ModelTester:
                         or test_data[code].index.name != "date"
                     ):
                         logger.warning(
-                            f"股票 {code} 数据的索引名称不是'date'，而是: {test_data[code].index.name}"
+                            f"股票 {code} 数据的索引名称不是'date'，而是: "
+                            f"{test_data[code].index.name}"
                         )
                         # 检查数据的前几行
                         logger.info(
