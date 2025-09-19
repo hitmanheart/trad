@@ -304,7 +304,10 @@ class DataLoader(EnhancedDataLoader):
 
     def get_stock_basic(self, source: str | None = None, **kwargs: Any) -> Any:
         """
-        获取股票基本信息
+        获取股票基本信息（已弃用）
+
+        注意：此方法已迁移到StockBasicInfoService，建议使用新服务：
+        from core.services.stock_basic_info_service import StockBasicInfoService
 
         Args:
             source: 数据源
@@ -313,6 +316,14 @@ class DataLoader(EnhancedDataLoader):
         Returns:
             股票基本信息DataFrame
         """
+        import warnings
+
+        warnings.warn(
+            "DataLoader.get_stock_basic已弃用，请使用StockBasicInfoService",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+
         loader = self._get_loader(source or self._default_source)
         return loader.get_stock_basic(**kwargs)
 

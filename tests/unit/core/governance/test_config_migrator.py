@@ -115,7 +115,7 @@ class TestConfigMigrator:
         assert custom_service["auto_start"] is False
         assert "data_update_scheduler" in custom_service["dependencies"]
 
-    @patch("core.data.data_service_registry.DataServiceRegistry")
+    @patch("core.governance.migration.config_migrator.DataServiceRegistry")
     def test_migrate_data_services(self, mock_registry_class):
         """测试迁移数据服务配置"""
         # 模拟数据服务注册表

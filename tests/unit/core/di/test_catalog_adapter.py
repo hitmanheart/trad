@@ -130,9 +130,9 @@ class UnifiedDataAccessServiceAdapter:
             标准元数据格式
         """
         return {
-            "symbol": symbol_info.get("code", symbol_info.get("symbol", "")),
-            "name": symbol_info.get("name", symbol_info.get("company_name", "")),
-            "exchange": symbol_info.get("exchange", symbol_info.get("market", "")),
+            "symbol": symbol_info.get("symbol", symbol_info.get("code", "")),
+            "name": symbol_info.get("company_name", symbol_info.get("name", "")),
+            "exchange": symbol_info.get("market", symbol_info.get("exchange", "")),
             "sector": symbol_info.get("sector", symbol_info.get("industry", "")),
             "currency": symbol_info.get("currency", "USD"),
             "last_updated": symbol_info.get("updated_at", symbol_info.get("last_update", "")),
@@ -333,32 +333,29 @@ class TestCatalogAdapter(unittest.TestCase):
 
     def test_unified_adapter_data_format_conversion(self):
         """测试统一适配器数据格式转换"""
-        # 测试不同的输入格式
-        test_cases = [
-            {
-                "input": {"symbol": "AAPL", "company_name": "Apple", "market": "NASDAQ"},
-                "expected_symbol": "AAPL",
-                "expected_name": "Apple",
-                "expected_exchange": "NASDAQ",
-            },
-            {
-                "input": {"code": "GOOGL", "name": "Alphabet", "exchange": "NASDAQ"},
-                "expected_symbol": "GOOGL",
-                "expected_name": "Alphabet",
-                "expected_exchange": "NASDAQ",
-            },
-        ]
-
         adapter = UnifiedDataAccessServiceAdapter(self.mock_unified_service)
 
-        for case in test_cases:
-            self.mock_unified_service.get_symbol_info.return_value = case["input"]
+        # 测试用例1：使用symbol, company_name, market字段
+        self.mock_unified_service.get_symbol_info.return_value = {
+            "symbol": "AAPL",
+            "company_name": "Apple",
+            "market": "NASDAQ",
+        }
+        metadata = adapter.get_metadata("AAPL")
+        self.assertEqual(metadata["symbol"], "AAPL")
+        self.assertEqual(metadata["name"], "Apple")
+        self.assertEqual(metadata["exchange"], "NASDAQ")
 
-            metadata = adapter.get_metadata("TEST")
-
-            self.assertEqual(metadata["symbol"], case["expected_symbol"])
-            self.assertEqual(metadata["name"], case["expected_name"])
-            self.assertEqual(metadata["exchange"], case["expected_exchange"])
+        # 测试用例2：使用code, name, exchange字段
+        self.mock_unified_service.get_symbol_info.return_value = {
+            "code": "GOOGL",
+            "name": "Alphabet",
+            "exchange": "NASDAQ",
+        }
+        metadata = adapter.get_metadata("GOOGL")
+        self.assertEqual(metadata["symbol"], "GOOGL")
+        self.assertEqual(metadata["name"], "Alphabet")
+        self.assertEqual(metadata["exchange"], "NASDAQ")
 
     def test_legacy_adapter_initialization(self):
         """测试传统适配器初始化"""
@@ -368,42 +365,81 @@ class TestCatalogAdapter(unittest.TestCase):
 
     def test_legacy_adapter_get_metadata_various_methods(self):
         """测试传统适配器适配不同的方法名"""
-        test_cases = ["get_stock_metadata", "get_symbol_data", "fetch_metadata", "get_metadata"]
-
         expected_metadata = {"symbol": "AAPL", "name": "Apple Inc."}
 
-        for method_name in test_cases:
-            # 重置模拟服务
-            mock_service = Mock()
-            setattr(mock_service, method_name, Mock(return_value=expected_metadata))
+        # 测试 get_stock_metadata 方法
+        mock_service1 = Mock()
+        mock_service1.get_stock_metadata.return_value = expected_metadata
+        adapter1 = LegacyCatalogServiceAdapter(mock_service1)
+        metadata1 = adapter1.get_metadata("AAPL")
+        self.assertEqual(metadata1, expected_metadata)
+        mock_service1.get_stock_metadata.assert_called_once_with("AAPL")
 
-            adapter = LegacyCatalogServiceAdapter(mock_service)
+        # 测试 get_symbol_data 方法
+        mock_service2 = Mock()
+        # 确保没有 get_stock_metadata 方法
+        del mock_service2.get_stock_metadata
+        mock_service2.get_symbol_data.return_value = expected_metadata
+        adapter2 = LegacyCatalogServiceAdapter(mock_service2)
+        metadata2 = adapter2.get_metadata("AAPL")
+        self.assertEqual(metadata2, expected_metadata)
+        mock_service2.get_symbol_data.assert_called_once_with("AAPL")
 
-            # 获取元数据
-            metadata = adapter.get_metadata("AAPL")
+        # 测试 fetch_metadata 方法
+        mock_service3 = Mock()
+        # 确保没有前两个方法
+        del mock_service3.get_stock_metadata
+        del mock_service3.get_symbol_data
+        mock_service3.fetch_metadata.return_value = expected_metadata
+        adapter3 = LegacyCatalogServiceAdapter(mock_service3)
+        metadata3 = adapter3.get_metadata("AAPL")
+        self.assertEqual(metadata3, expected_metadata)
+        mock_service3.fetch_metadata.assert_called_once_with("AAPL")
 
-            # 验证结果
-            self.assertEqual(metadata, expected_metadata)
-            getattr(mock_service, method_name).assert_called_once_with("AAPL")
+        # 测试 get_metadata 方法（默认情况）
+        mock_service4 = Mock()
+        # 确保没有前三个方法
+        del mock_service4.get_stock_metadata
+        del mock_service4.get_symbol_data
+        del mock_service4.fetch_metadata
+        mock_service4.get_metadata.return_value = expected_metadata
+        adapter4 = LegacyCatalogServiceAdapter(mock_service4)
+        metadata4 = adapter4.get_metadata("AAPL")
+        self.assertEqual(metadata4, expected_metadata)
+        mock_service4.get_metadata.assert_called_once_with("AAPL")
 
     def test_legacy_adapter_list_symbols_various_methods(self):
         """测试传统适配器列出股票代码的不同方法"""
-        test_cases = ["get_all_symbols", "list_available_symbols", "list_symbols"]
-
         expected_symbols = ["AAPL", "GOOGL"]
 
-        for method_name in test_cases:
-            mock_service = Mock()
-            setattr(mock_service, method_name, Mock(return_value=expected_symbols))
+        # 测试 get_all_symbols 方法
+        mock_service1 = Mock()
+        mock_service1.get_all_symbols.return_value = expected_symbols
+        adapter1 = LegacyCatalogServiceAdapter(mock_service1)
+        symbols1 = adapter1.list_symbols()
+        self.assertEqual(symbols1, expected_symbols)
+        mock_service1.get_all_symbols.assert_called_once()
 
-            adapter = LegacyCatalogServiceAdapter(mock_service)
+        # 测试 list_available_symbols 方法
+        mock_service2 = Mock()
+        # 确保没有 get_all_symbols 方法
+        del mock_service2.get_all_symbols
+        mock_service2.list_available_symbols.return_value = expected_symbols
+        adapter2 = LegacyCatalogServiceAdapter(mock_service2)
+        symbols2 = adapter2.list_symbols()
+        self.assertEqual(symbols2, expected_symbols)
+        mock_service2.list_available_symbols.assert_called_once()
 
-            # 获取股票列表
-            symbols = adapter.list_symbols()
-
-            # 验证结果
-            self.assertEqual(symbols, expected_symbols)
-            getattr(mock_service, method_name).assert_called_once()
+        # 测试 list_symbols 方法（默认情况）
+        mock_service3 = Mock()
+        # 确保没有前两个方法
+        del mock_service3.get_all_symbols
+        del mock_service3.list_available_symbols
+        mock_service3.list_symbols.return_value = expected_symbols
+        adapter3 = LegacyCatalogServiceAdapter(mock_service3)
+        symbols3 = adapter3.list_symbols()
+        self.assertEqual(symbols3, expected_symbols)
+        mock_service3.list_symbols.assert_called_once()
 
     def test_legacy_adapter_check_availability_various_methods(self):
         """测试传统适配器检查可用性的不同方法"""
@@ -419,6 +455,8 @@ class TestCatalogAdapter(unittest.TestCase):
 
         # 测试 check_symbol 方法
         mock_service2 = Mock()
+        # 确保没有 is_symbol_available 方法
+        del mock_service2.is_symbol_available
         mock_service2.check_symbol.return_value = False
 
         adapter2 = LegacyCatalogServiceAdapter(mock_service2)
@@ -430,7 +468,13 @@ class TestCatalogAdapter(unittest.TestCase):
     def test_legacy_adapter_fallback_to_metadata_check(self):
         """测试传统适配器回退到元数据检查"""
         mock_service = Mock()
-        # 没有专门的可用性检查方法
+        # 确保没有专门的可用性检查方法
+        del mock_service.is_symbol_available
+        del mock_service.check_symbol
+        # 确保没有前三个元数据方法，只有默认的get_metadata
+        del mock_service.get_stock_metadata
+        del mock_service.get_symbol_data
+        del mock_service.fetch_metadata
         mock_service.get_metadata.return_value = {"symbol": "AAPL", "available": True}
 
         adapter = LegacyCatalogServiceAdapter(mock_service)

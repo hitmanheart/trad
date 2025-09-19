@@ -127,6 +127,13 @@ class ErrorStatusHandler(UnifiedBaseManager):
 
     def __init__(self):
         super().__init__()
+
+    def _initialize(self, **kwargs) -> None:
+        """初始化ERROR状态处理服务
+
+        Args:
+            **kwargs: 其他初始化参数
+        """
         self.logger = logging.getLogger(__name__)
         self.meta_factory = MetaManagerFactory()
         self._error_cache: dict[str, list[ErrorInfo]] = {}

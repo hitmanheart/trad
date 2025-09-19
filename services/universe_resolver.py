@@ -79,6 +79,11 @@ class UniverseResolver(UnifiedBaseManager):
         self.stock_pool_manager = stock_pool_manager
         self.index_list_cache = None
 
+        # 添加UniverseResolver级别的缓存
+        self._stocks_cache = None
+        self._stocks_cache_timestamp = None
+        self._stocks_cache_ttl = 300  # 5分钟缓存
+
         # 调用父类初始化，会触发_initialize方法
         super().__init__()
 
@@ -125,7 +130,7 @@ class UniverseResolver(UnifiedBaseManager):
     def get_all_stocks(
         self, include_st: bool = True, include_delisted: bool = True
     ) -> list[AssetInfo]:
-        """获取全市场A股列表
+        """获取全市场A股列表（带缓存）
 
         Args:
             include_st: 是否包含ST股票
@@ -139,6 +144,12 @@ class UniverseResolver(UnifiedBaseManager):
             return []
 
         try:
+            # 检查缓存是否有效
+            cache_key = f"stocks_{include_st}_{include_delisted}"
+            if self._is_stocks_cache_valid(cache_key):
+                self.logger.debug("使用UniverseResolver缓存的股票数据")
+                return self._stocks_cache[cache_key]
+
             # 获取全市场股票数据
             all_stocks_df = self.stock_pool_manager.get_all_stocks_full()
 
@@ -211,6 +222,9 @@ class UniverseResolver(UnifiedBaseManager):
                 )
 
                 stock_assets.append(asset_info)
+
+            # 保存到缓存
+            self._save_stocks_to_cache(cache_key, stock_assets)
 
             self.logger.info(f"获取到{len(stock_assets)}只A股标的")
             return stock_assets
@@ -467,5 +481,40 @@ class UniverseResolver(UnifiedBaseManager):
                 "total_assets": len(stocks) + len(indices),
             }
         except Exception as e:
-            self.logger.error(f"获取资产数量汇总失败: {e}")
+            self.logger.info(f"获取资产数量汇总失败: {e}")
             return {}
+
+    def _is_stocks_cache_valid(self, cache_key: str) -> bool:
+        """检查股票缓存是否有效"""
+        if self._stocks_cache is None or cache_key not in self._stocks_cache:
+            return False
+
+        if self._stocks_cache_timestamp is None or cache_key not in self._stocks_cache_timestamp:
+            return False
+
+        import time
+
+        current_time = time.time()
+        cache_time = self._stocks_cache_timestamp[cache_key]
+
+        return (current_time - cache_time) < self._stocks_cache_ttl
+
+    def _save_stocks_to_cache(self, cache_key: str, stock_assets: list[AssetInfo]):
+        """保存股票数据到缓存"""
+        if self._stocks_cache is None:
+            self._stocks_cache = {}
+        if self._stocks_cache_timestamp is None:
+            self._stocks_cache_timestamp = {}
+
+        import time
+
+        self._stocks_cache[cache_key] = stock_assets
+        self._stocks_cache_timestamp[cache_key] = time.time()
+
+        self.logger.debug(f"股票数据已保存到缓存，键: {cache_key}")
+
+    def clear_stocks_cache(self):
+        """清空股票缓存"""
+        self._stocks_cache = None
+        self._stocks_cache_timestamp = None
+        self.logger.info("UniverseResolver股票缓存已清空")

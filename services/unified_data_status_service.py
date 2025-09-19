@@ -1131,7 +1131,7 @@ class UnifiedDataStatusService:
 
             manager = MetaManagerFactory.get_manager(data_type)
             if not manager:
-                return {"is_valid": True, "message": f"无法获取{data_type}数据管理器，跳过验证"}
+                return {"is_valid": False, "message": f"无法获取{data_type}数据管理器"}
 
             # 检查文件数量覆盖率
             file_count = manager.get_file_count()
@@ -1166,7 +1166,7 @@ class UnifiedDataStatusService:
 
         except Exception as e:
             logger.warning(f"数据覆盖率验证失败: {e}，跳过验证")
-            return {"is_valid": True, "message": f"验证过程出错，跳过验证: {str(e)}"}
+            return {"is_valid": False, "message": f"验证过程出错: {str(e)}"}
 
     def _quick_status_check(self, symbols: list[str], data_type: str) -> DataStatusInfo:
         """快速状态检查（不进行完整缺口分析）"""

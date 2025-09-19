@@ -913,50 +913,8 @@ class UnifiedDataManager(UnifiedBaseManager):
             return False
 
     # ==================== 股票基础信息管理方法 ====================
-
-    def get_stock_basic(self, **kwargs) -> pd.DataFrame | None:
-        """
-        获取股票基本信息
-
-        Args:
-            **kwargs: 其他参数
-
-        Returns:
-            股票基本信息DataFrame，失败时返回None
-        """
-        try:
-            if not self.data_loader:
-                self.logger.error("DataLoader未初始化，无法获取股票基本信息")
-                return None
-
-            self.logger.debug("获取股票基本信息")
-
-            # 直接创建Tushare加载器实例并调用load_stock_basic方法
-            try:
-                from config.env_loader import config
-                from trad_data.sources.tushare.tushare_config import TushareConfig
-                from trad_data.sources.tushare.tushare_loader import TushareLoader
-
-                # 从配置文件中读取Tushare配置
-                data_sources_config = config.get("data_sources", {})
-                tushare_config = TushareConfig.from_unified_config(data_sources_config)
-                tushare_loader = TushareLoader(tushare_config)
-
-                stock_basic = tushare_loader.load_stock_basic(**kwargs)
-            except Exception as import_error:
-                self.logger.error(f"无法创建Tushare加载器: {import_error}")
-                return None
-
-            if stock_basic is None or (isinstance(stock_basic, pd.DataFrame) and stock_basic.empty):
-                self.logger.warning("未能获取股票基本信息")
-                return None
-
-            self.logger.info(f"成功获取股票基本信息，共{len(stock_basic)}只股票")
-            return stock_basic
-
-        except Exception as e:
-            self.logger.error(f"获取股票基本信息失败: {e}")
-            return None
+    # 注意：get_stock_basic方法已迁移到StockBasicInfoService
+    # 请使用 from core.services.stock_basic_info_service import StockBasicInfoService
 
     def save_stock_data(self, symbol: str, data: pd.DataFrame, update_index: bool = True) -> bool:
         """

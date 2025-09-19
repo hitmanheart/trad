@@ -346,28 +346,27 @@ class DataBaselineService:
             raise
 
     def _get_all_stocks_with_lifecycle(self) -> dict[str, StockLifecycle]:
-        """获取全量股票及其生命周期信息（带文件缓存优化）"""
+        """获取全量股票及其生命周期信息（使用新的StockBasicInfoService）"""
         try:
-            # 优先尝试从文件缓存获取股票池数据
-            stocks_df = self._stock_pool_file_cache.get_cached_stock_pool()
+            # 使用新的统一股票基础信息服务
+            from core.services.stock_basic_info_service import StockBasicInfoService
+
+            stock_service = StockBasicInfoService()
+            self.logger.info("使用StockBasicInfoService获取股票池数据")
+
+            # 获取全量股票数据（包含所有状态）
+            stocks_df = stock_service.get_all_stocks(
+                exchange="",  # 所有交易所
+                list_status="",  # 所有状态（上市、退市、暂停）
+                use_cache=True,  # 使用缓存
+                force_refresh=False,  # 不强制刷新
+            )
 
             if stocks_df is None or stocks_df.empty:
-                self.logger.info("文件缓存无效，从网络获取股票池数据")
+                self.logger.warning("StockBasicInfoService未获取到股票信息")
+                return {}
 
-                # 从网络获取全量股票数据
-                stocks_df = self.stock_pool_manager.get_all_stocks_full()
-                if stocks_df is None or stocks_df.empty:
-                    self.logger.warning("未获取到股票信息")
-                    return {}
-
-                # 保存到文件缓存
-                cache_saved = self._stock_pool_file_cache.save_stock_pool_to_cache(stocks_df)
-                if cache_saved:
-                    self.logger.info("股票池数据已保存到文件缓存")
-                else:
-                    self.logger.warning("保存股票池数据到文件缓存失败")
-            else:
-                self.logger.info(f"从文件缓存加载股票池数据: {len(stocks_df)} 只股票")
+            self.logger.info(f"从StockBasicInfoService获取股票池数据: {len(stocks_df)} 只股票")
 
             stocks_dict = {}
             for _, row in stocks_df.iterrows():
@@ -398,7 +397,7 @@ class DataBaselineService:
             return stocks_dict
 
         except Exception as e:
-            self.logger.error(f"获取股票生命周期信息失败: {e}")
+            self.logger.error(f"获取股票生命周期信息失败: {str(e)}")
             return {}
 
     def get_stock_pool_cache_stats(self) -> dict[str, Any]:

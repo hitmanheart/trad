@@ -54,6 +54,12 @@ class TradingSystemError(Exception):
             "details": self.details,
         }
 
+
+class DataSourceError(TradingSystemError):
+    """数据源相关错误"""
+
+    pass
+
     def to_json(self) -> str:
         """Convert exception to JSON string."""
         return json.dumps(self.to_dict(), ensure_ascii=False, indent=2)

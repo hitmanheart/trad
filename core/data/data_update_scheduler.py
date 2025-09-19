@@ -95,7 +95,7 @@ class DataUpdateSchedulerConfig:
     max_concurrent_tasks: int = 3
     history_dir: str = "data_cache/data_update_history"
     schedule_config: Dict[str, str] = None
-    queue_check_interval: int = 10
+    queue_check_interval: int = 300  # 调整为5分钟，减少频繁检查
     task_timeout: int = 1800  # 30分钟超时
     enable_retry: bool = True
     retry_delay: int = 300  # 重试延迟5分钟
@@ -206,9 +206,16 @@ class DataUpdateScheduler:
         return task_id
 
     def _queue_task(self, task: DataUpdateTask):
-        """将任务添加到队列"""
+        """将任务添加到队列（带去重检查）"""
         try:
             with self.lock:
+                # 检查是否已有相同类型的任务在运行或队列中
+                if self._is_duplicate_task(task):
+                    logger.info(
+                        f"任务 {task.task_id} ({task.task_type.value}) 被跳过，已有相同类型任务在处理中"
+                    )
+                    return
+
                 self.task_queues[task.priority].append(task)
                 logger.info(
                     f"数据更新任务 {task.task_id} ({task.task_type.value}) 已添加到 {task.priority.value} 优先级队列"
@@ -217,8 +224,25 @@ class DataUpdateScheduler:
             logger.error(f"添加任务到队列时出错: {e}")
             raise
 
+    def _is_duplicate_task(self, new_task: DataUpdateTask) -> bool:
+        """检查是否为重复任务"""
+        # 检查运行中的任务
+        for running_task in self.running_tasks.values():
+            if running_task.task_type == new_task.task_type:
+                logger.debug(f"发现运行中的相同类型任务: {running_task.task_id}")
+                return True
+
+        # 检查队列中的任务
+        for priority_queue in self.task_queues.values():
+            for queued_task in priority_queue:
+                if queued_task.task_type == new_task.task_type:
+                    logger.debug(f"发现队列中的相同类型任务: {queued_task.task_id}")
+                    return True
+
+        return False
+
     def _process_queues(self):
-        """处理任务队列"""
+        """处理任务队列（带状态检查）"""
         try:
             with self.lock:
                 if len(self.running_tasks) >= self.config.max_concurrent_tasks:
@@ -228,6 +252,25 @@ class DataUpdateScheduler:
                 task = None
                 for priority in [TaskPriority.EMERGENCY, TaskPriority.HIGH, TaskPriority.NORMAL, TaskPriority.LOW]:
                     if self.task_queues[priority]:
+                        # 获取队列中的第一个任务
+                        candidate_task = self.task_queues[priority][0]
+
+                        # 再次检查是否有相同类型的任务正在运行
+                        has_running_same_type = any(
+                            running_task.task_type == candidate_task.task_type
+                            for running_task in self.running_tasks.values()
+                        )
+
+                        if has_running_same_type:
+                            logger.info(
+                                f"跳过任务 {candidate_task.task_id} ({candidate_task.task_type.value})，"
+                                f"已有相同类型任务正在运行"
+                            )
+                            # 移除这个任务，避免重复执行
+                            self.task_queues[priority].popleft()
+                            continue
+
+                        # 如果没有相同类型任务在运行，则取出执行
                         task = self.task_queues[priority].popleft()
                         break
 

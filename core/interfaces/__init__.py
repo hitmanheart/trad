@@ -108,6 +108,4 @@ __all__ = [
     "ServiceRegistrationInfo",
     "IServiceAdapter",
     "ServiceHealthStatus",
-    "ServiceLifecycleState",
-    "TaskStatus",
 ]

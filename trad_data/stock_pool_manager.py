@@ -60,6 +60,13 @@ class StockPoolManager(UnifiedBaseManager):
             full_config = self.config_manager.get_config() if self.config_manager else {}
             self.cache = DataCache.get_instance(config=full_config)
 
+        # 实例级缓存：避免频繁调用StockBasicInfoService
+        self._instance_cache: dict[str, Any] = {}
+        self._instance_cache_timestamp: dict[str, datetime] = {}
+        self._instance_cache_ttl = timedelta(
+            minutes=stock_pool_config.get("instance_cache_ttl_minutes", 30)
+        )
+
         self.stock_pool = pd.DataFrame()
         self.last_update_date = None
 
@@ -108,27 +115,38 @@ class StockPoolManager(UnifiedBaseManager):
     def get_all_stocks(self) -> pd.DataFrame:
         """
         获取所有A股股票基本信息
-        优先使用DataLoader，失败时尝试LocalLoader作为备用方案
+        使用新的StockBasicInfoService统一服务
         当天3次失败后自动使用历史数据
+        增加实例级缓存，避免频繁调用StockBasicInfoService
         :return: 股票基本信息DataFrame
         """
+        # 检查实例级缓存
+        cache_key = "all_stocks_basic"
+        if self._is_instance_cache_valid(cache_key):
+            self.logger.debug("使用实例级缓存获取股票基础信息")
+            return self._instance_cache[cache_key]
+
         # 检查是否应该直接使用历史数据（当天已达到最大重试次数）
         if self._should_use_fallback_data():
             return self._get_fallback_data()
 
-        if not self.data_loader:
-            error_msg = "DataLoader未初始化，无法获取股票基本信息"
-            self.logger.error(error_msg)
-            self._record_error(error_msg)
-            return self._try_local_fallback()
-
         try:
-            self.logger.info("获取所有A股股票基本信息")
-            stock_basic = self.data_loader.get_stock_basic()
+            # 使用新的统一股票基础信息服务
+            from core.services.stock_basic_info_service import StockBasicInfoService
+
+            stock_service = StockBasicInfoService()
+            self.logger.info("使用StockBasicInfoService获取所有A股股票基本信息")
+
+            stock_basic = stock_service.get_all_stocks(
+                exchange="",  # 所有交易所
+                list_status="L",  # 上市状态
+                use_cache=True,  # 使用缓存
+                force_refresh=False,  # 不强制刷新
+            )
 
             # 检查返回结果是否有效
             if stock_basic is None or (isinstance(stock_basic, pd.DataFrame) and stock_basic.empty):
-                error_msg = "DataLoader返回空数据"
+                error_msg = "StockBasicInfoService返回空数据"
                 self.logger.warning(f"{error_msg}，尝试使用本地文件备用方案")
                 self._record_error(error_msg)
                 return self._try_local_fallback()
@@ -136,9 +154,14 @@ class StockPoolManager(UnifiedBaseManager):
             # 成功获取数据，缓存当前数据并记录成功状态
             self._cache_current_data(stock_basic)
             self._record_success()
+
+            # 保存到实例级缓存
+            self._save_to_instance_cache(cache_key, stock_basic)
+
             return stock_basic
+
         except Exception as e:
-            error_msg = f"获取股票基本信息失败: {e}"
+            error_msg = f"StockBasicInfoService获取股票基本信息失败: {e}"
             self.logger.error(f"{error_msg}，尝试使用本地文件备用方案")
             self._record_error(error_msg)
             return self._try_local_fallback()
@@ -857,3 +880,39 @@ class StockPoolManager(UnifiedBaseManager):
             return "INFO"  # 信息
         else:
             return "NORMAL"  # 正常
+
+    def _is_instance_cache_valid(self, cache_key: str) -> bool:
+        """
+        检查实例级缓存是否有效
+        :param cache_key: 缓存键
+        :return: 是否有效
+        """
+        if cache_key not in self._instance_cache:
+            return False
+
+        cache_time = self._instance_cache_timestamp.get(cache_key)
+        if not cache_time:
+            return False
+
+        return datetime.now() - cache_time < self._instance_cache_ttl
+
+    def _save_to_instance_cache(self, cache_key: str, data: pd.DataFrame) -> None:
+        """
+        保存数据到实例级缓存
+        :param cache_key: 缓存键
+        :param data: 数据
+        """
+        try:
+            self._instance_cache[cache_key] = data.copy()
+            self._instance_cache_timestamp[cache_key] = datetime.now()
+            self.logger.debug(f"数据已保存到实例级缓存: {cache_key}, 记录数: {len(data)}")
+        except Exception as e:
+            self.logger.error(f"保存实例级缓存失败 {cache_key}: {e}")
+
+    def clear_instance_cache(self) -> None:
+        """
+        清空实例级缓存
+        """
+        self._instance_cache.clear()
+        self._instance_cache_timestamp.clear()
+        self.logger.info("实例级缓存已清空")

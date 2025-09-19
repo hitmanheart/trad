@@ -197,8 +197,9 @@ class AppConfig:
         try:
             di_container = get_initialized_container()
             return di_container.get(CatalogService)
-        except Exception:
+        except Exception as e:
             # 如果DI容器中没有注册，返回默认实例
+            logger.warning(f"从DI容器获取CatalogService失败，回退到直接实例化: {e}")
             return CatalogService()
 
     def get_unified_data_access_service(self) -> UnifiedDataAccessService:

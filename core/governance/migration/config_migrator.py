@@ -98,6 +98,15 @@ class ConfigMigrator:
                 migrated_config = self._fix_config_errors(migrated_config, errors)
                 self.logger.debug(f"修复后的配置结构: {list(migrated_config.keys())}")
 
+                # 再次验证修复后的配置
+                is_valid, errors = validate_service_governance_config(
+                    migrated_config["service_governance"]
+                )
+                if is_valid:
+                    self.logger.info("配置修复成功，验证通过")
+                else:
+                    self.logger.error(f"配置修复后仍然验证失败: {errors}")
+
             # 记录迁移审计
             self.audit_logger.log(
                 stage="config_migration",
@@ -470,9 +479,10 @@ class ConfigMigrator:
             self.logger.info(f"迁移后的配置已保存到: {output_file}")
 
             # 记录审计
-            self.audit_logger.log_event(
-                event_type="config_saved",
-                details={
+            self.audit_logger.log(
+                stage="config_save",
+                event="config_saved",
+                data={
                     "output_file": str(output_file),
                     "config_size": len(json.dumps(config)),
                     "timestamp": datetime.now().isoformat(),

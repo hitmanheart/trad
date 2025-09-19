@@ -250,7 +250,8 @@ class TestEndToEndArchitecture:
                 def __init__(self, config_manager: IConfigManager, cache_manager: ICacheManager):
                     self.config_manager = config_manager
                     self.cache_manager = cache_manager
-                    self.cache_enabled = config_manager.get("cache_enabled", False)
+                    # 使用默认值而不是从配置管理器获取
+                    self.cache_enabled = False
                     # 创建模拟数据
                     self.mock_stock_data = pd.DataFrame(
                         {

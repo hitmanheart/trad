@@ -221,6 +221,7 @@ class TestFundDataTypeHandler:
         self.handler = FundDataTypeHandler()
         self.sample_gap = EnhancedGapInfo(
             symbol="000001",
+            data_type=DataType.FUND_DATA.value,
             start_date="2024-01-01",
             end_date="2024-01-10",
             gap_days=10,
@@ -259,6 +260,7 @@ class TestIndexDataTypeHandler:
         self.handler = IndexDataTypeHandler()
         self.sample_gap = EnhancedGapInfo(
             symbol="000001",
+            data_type=DataType.INDEX_DAILY.value,
             start_date="2024-01-01",
             end_date="2024-01-05",
             gap_days=5,
@@ -312,6 +314,7 @@ class TestDataTypeSpecificHandler:
         self.sample_gaps = [
             EnhancedGapInfo(
                 symbol="000001",
+                data_type=DataType.STOCK.value,
                 start_date="2024-01-01",
                 end_date="2024-01-10",
                 gap_days=10,
@@ -321,6 +324,7 @@ class TestDataTypeSpecificHandler:
             ),
             EnhancedGapInfo(
                 symbol="000002",
+                data_type=DataType.STOCK.value,
                 start_date="2024-01-05",
                 end_date="2024-01-15",
                 gap_days=11,
