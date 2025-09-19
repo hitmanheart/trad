@@ -156,9 +156,18 @@ class TestUnifiedDataStatusService:
 
         self.mock_gap_service.analyze_gaps.return_value = mock_result
 
-        result = self.service.analyze_data_status_and_gaps(
-            symbols=symbols, window_start="2024-01-01", window_end="2024-01-31"
-        )
+        # 模拟MetaManager以支持覆盖率检查
+        with patch(
+            "trad_data.metadata.manager_factory.MetaManagerFactory.get_manager"
+        ) as mock_get_manager:
+            mock_manager = Mock()
+            mock_manager.get_file_count.return_value = 2  # 与symbols数量匹配，覆盖率100%
+            mock_manager.get_latest_data_date.return_value = datetime.now().date()  # 最新数据
+            mock_get_manager.return_value = mock_manager
+
+            result = self.service.analyze_data_status_and_gaps(
+                symbols=symbols, window_start="2024-01-01", window_end="2024-01-31"
+            )
 
         # 验证结果
         assert isinstance(result, GapAnalysisResult)

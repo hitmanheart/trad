@@ -23,6 +23,8 @@ class GapDataType(Enum):
 
     STOCK_DAILY = "stock_daily"  # 股票日线数据
     STOCK_MINUTE = "stock_minute"  # 股票分钟数据
+    STOCK_TECHNICAL = "stock_technical"  # 股票技术指标数据
+    STOCK_FUNDAMENTAL = "stock_fundamental"  # 股票基本面数据
     FUND_DATA = "fund_data"  # 资金数据
     INDEX_DAILY = "index_daily"  # 指数日线数据
     NEWS_DATA = "news_data"  # 新闻数据（预留）

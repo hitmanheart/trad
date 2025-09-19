@@ -19,9 +19,13 @@ from typing import Any
 
 from config.unified_config import UnifiedConfigManager
 from core.audit import audit_logger, generate_trace_id
-from core.governance.adapters.data_operation_service_adapter import DataOperationServiceAdapter
+from core.governance.adapters.concrete_data_operation_service_adapter import (
+    ConcreteDataOperationServiceAdapter,
+)
+from core.governance.adapters.concrete_unified_data_downloader_adapter import (
+    ConcreteUnifiedDataDownloaderAdapter,
+)
 from core.governance.adapters.data_orchestrator_adapter import DataOrchestratorAdapter
-from core.governance.adapters.unified_data_downloader_adapter import UnifiedDataDownloaderAdapter
 from core.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
 
 
@@ -385,7 +389,7 @@ class ServiceGovernanceFactory:
         service_name: str = "unified_data_downloader",
         service_config: dict[str, Any] | None = None,
         auto_register: bool = True,
-    ) -> UnifiedDataDownloaderAdapter:
+    ) -> ConcreteUnifiedDataDownloaderAdapter:
         """
         创建统一数据下载器适配器
 
@@ -398,7 +402,7 @@ class ServiceGovernanceFactory:
             统一数据下载器适配器实例
         """
         return self.create_service(
-            service_class=UnifiedDataDownloaderAdapter,
+            service_class=ConcreteUnifiedDataDownloaderAdapter,
             service_name=service_name,
             service_config=service_config,
             auto_register=auto_register,
@@ -409,7 +413,7 @@ class ServiceGovernanceFactory:
         service_name: str = "data_operation_service",
         service_config: dict[str, Any] | None = None,
         auto_register: bool = True,
-    ) -> DataOperationServiceAdapter:
+    ) -> ConcreteDataOperationServiceAdapter:
         """
         创建数据操作服务适配器
 
@@ -422,7 +426,7 @@ class ServiceGovernanceFactory:
             数据操作服务适配器实例
         """
         return self.create_service(
-            service_class=DataOperationServiceAdapter,
+            service_class=ConcreteDataOperationServiceAdapter,
             service_name=service_name,
             service_config=service_config,
             auto_register=auto_register,

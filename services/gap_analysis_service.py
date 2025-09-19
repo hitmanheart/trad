@@ -281,7 +281,11 @@ class GapAnalysisService(UnifiedBaseManager, IGapAnalysisService):
 
             try:
                 # 为缓存键生成获取基准摘要哈希
-                if data_type in [GapDataType.STOCK, GapDataType.FUND_DATA, GapDataType.INDEX_DAILY]:
+                if data_type in [
+                    GapDataType.STOCK_DAILY,
+                    GapDataType.FUND_DATA,
+                    GapDataType.INDEX_DAILY,
+                ]:
                     baseline_data_type_str = self._convert_to_baseline_data_type(
                         data_type, trace_id
                     )
@@ -546,7 +550,7 @@ class GapAnalysisService(UnifiedBaseManager, IGapAnalysisService):
 
         try:
             # 根据数据类型获取标的列表
-            if data_type == GapDataType.STOCK:
+            if data_type == GapDataType.STOCK_DAILY:
                 # 股票数据：根据use_full_market参数决定范围
                 if use_full_market:
                     # 全市场A股（含ST、退市整理期）
@@ -622,7 +626,7 @@ class GapAnalysisService(UnifiedBaseManager, IGapAnalysisService):
         except Exception as e:
             self.logger.error(f"解析目标标的列表失败: {e}")
             # 其他异常：降级到通过DataBaselineService获取股票池数据
-            if data_type in [GapDataType.STOCK, GapDataType.FUND_DATA]:
+            if data_type in [GapDataType.STOCK_DAILY, GapDataType.FUND_DATA]:
                 try:
                     # 使用DataBaselineService获取股票池数据，避免重复获取
                     # 生成新的trace_id用于审计日志
@@ -803,7 +807,7 @@ class GapAnalysisService(UnifiedBaseManager, IGapAnalysisService):
             self.logger.warning(f"数据口径管理器转换失败，降级到原有逻辑: {e}")
 
             mapping = {
-                GapDataType.STOCK: "stock",
+                GapDataType.STOCK_DAILY: "stock",
                 GapDataType.STOCK_DAILY: "stock_daily",
                 GapDataType.FUND_DATA: "fund_data",
                 GapDataType.INDEX_DAILY: "index_daily",
@@ -1642,7 +1646,7 @@ class GapAnalysisService(UnifiedBaseManager, IGapAnalysisService):
                 ]
             )
 
-        if not use_full_market and data_type == GapDataType.STOCK:
+        if not use_full_market and data_type == GapDataType.STOCK_DAILY:
             diagnosis["suggestions"].append("4. 尝试使用'全量市场数据'选项，避免过滤条件影响")
 
         return diagnosis
@@ -1838,7 +1842,7 @@ class GapAnalysisService(UnifiedBaseManager, IGapAnalysisService):
 
         # 默认分析的数据类型
         if data_types is None:
-            data_types = [GapDataType.STOCK, GapDataType.FUND_DATA, GapDataType.INDEX_DAILY]
+            data_types = [GapDataType.STOCK_DAILY, GapDataType.FUND_DATA, GapDataType.INDEX_DAILY]
 
         results = {}
 
@@ -2171,8 +2175,8 @@ class GapAnalysisService(UnifiedBaseManager, IGapAnalysisService):
         """
         # 标准化映射
         type_mapping = {
-            "stock_daily": GapDataType.STOCK,
-            "stock": GapDataType.STOCK,
+            "stock_daily": GapDataType.STOCK_DAILY,
+            "stock": GapDataType.STOCK_DAILY,
             "fund_data": GapDataType.FUND_DATA,
             "fund": GapDataType.FUND_DATA,
             "index_daily": GapDataType.INDEX_DAILY,
@@ -2185,7 +2189,7 @@ class GapAnalysisService(UnifiedBaseManager, IGapAnalysisService):
 
         # 默认返回股票类型
         self.logger.warning(f"未识别的数据类型: {data_type_str}，使用默认股票类型")
-        return GapDataType.STOCK
+        return GapDataType.STOCK_DAILY
 
     # === 实现IGapAnalysisService接口的抽象方法 ===
 

@@ -59,7 +59,6 @@ class EnhancedGapInfo(GapInfo):
     error_details: dict[str, Any] | None = None
 
     def __post_init__(self):
-        super().__post_init__()
         if self.metadata is None:
             self.metadata = {}
         self.metadata.update(

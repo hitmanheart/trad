@@ -21,6 +21,7 @@ import pytest
 sys.path.insert(0, "/app")
 
 from core.data.cache_strategy_manager import cache_strategy_manager
+from core.interfaces.i_gap_analysis_service import GapDataType
 from services.data_operation_service import DataOperationService
 from services.gap_analysis_service import get_gap_analysis_service
 from services.unified_data_status_service import (
@@ -63,13 +64,13 @@ class TestUnifiedGapAnalysisIntegration:
         # 模拟正常的缺口分析场景
         with patch.object(self.unified_service, "gap_analysis_service") as mock_gap_service:
             # 模拟少量缺口
+            from core.interfaces.i_gap_analysis_service import GapDataType
             from services.gap_analysis_service import GapInfo, UnifiedGapAnalysisResult
-            from trad_data.data_type_definitions import DataType
 
             mock_gaps = [
                 GapInfo(
                     symbol="000001",
-                    data_type=DataType.STOCK_DAILY,
+                    data_type=GapDataType.STOCK_DAILY,
                     start_date="2024-01-15",
                     end_date="2024-01-16",
                     gap_days=1,
@@ -78,7 +79,17 @@ class TestUnifiedGapAnalysisIntegration:
             ]
 
             mock_result = UnifiedGapAnalysisResult(
-                gaps=mock_gaps, total_gaps=1, analysis_timestamp=datetime.now().isoformat()
+                data_type="stock_daily",
+                total_symbols=1,
+                total_gaps=1,
+                gaps=mock_gaps,
+                estimated_time_minutes=2.5,
+                estimated_volume_mb=10,
+                gate_decision="PROCEED",
+                gate_message="数据缺口在可接受范围内",
+                diagnosis={"status": "normal", "risk_level": "low"},
+                trace_id="test-trace-id",
+                analysis_timestamp=datetime.now().isoformat(),
             )
             mock_gap_service.analyze_gaps.return_value = mock_result
 
@@ -167,7 +178,7 @@ class TestUnifiedGapAnalysisIntegration:
         )
 
         # 验证边界场景处理
-        from services.gap_analysis_service import UnifiedGapAnalysisResult
+        from core.interfaces.i_gap_analysis_service import UnifiedGapAnalysisResult
 
         assert isinstance(ui_result, UnifiedGapAnalysisResult)
         assert isinstance(download_result, UnifiedGapAnalysisResult)
@@ -178,10 +189,20 @@ class TestUnifiedGapAnalysisIntegration:
         large_symbols = [f"00000{i:02d}" for i in range(1, 101)]  # 100个符号
 
         with patch.object(self.unified_service, "gap_analysis_service") as mock_gap_service:
-            from services.gap_analysis_service import UnifiedGapAnalysisResult
+            from core.interfaces.i_gap_analysis_service import UnifiedGapAnalysisResult
 
             mock_result = UnifiedGapAnalysisResult(
-                gaps=[], total_gaps=0, analysis_timestamp=datetime.now().isoformat()
+                data_type="stock_daily",
+                total_symbols=100,  # 修复：匹配large_symbols的长度
+                total_gaps=0,
+                gaps=[],
+                estimated_time_minutes=0.5,
+                estimated_volume_mb=5,
+                gate_decision="PROCEED",
+                gate_message="无数据缺口",
+                diagnosis={"status": "normal", "risk_level": "low"},
+                trace_id="test-performance-trace-id",
+                analysis_timestamp=datetime.now().isoformat(),
             )
             mock_gap_service.analyze_gaps.return_value = mock_result
 
@@ -205,12 +226,11 @@ class TestUnifiedGapAnalysisIntegration:
         with patch.object(self.unified_service, "gap_analysis_service") as mock_gap_service:
             # 模拟复杂的缺口场景
             from services.gap_analysis_service import GapInfo, UnifiedGapAnalysisResult
-            from trad_data.data_type_definitions import DataType
 
             mock_gaps = [
                 GapInfo(
                     symbol="000001",
-                    data_type=DataType.STOCK_DAILY,
+                    data_type=GapDataType.STOCK_DAILY,
                     start_date="2024-01-15",
                     end_date="2024-01-20",
                     gap_days=4,
@@ -218,7 +238,7 @@ class TestUnifiedGapAnalysisIntegration:
                 ),
                 GapInfo(
                     symbol="000002",
-                    data_type=DataType.STOCK_DAILY,
+                    data_type=GapDataType.STOCK_DAILY,
                     start_date="2024-01-25",
                     end_date="2024-01-26",
                     gap_days=1,
@@ -227,7 +247,17 @@ class TestUnifiedGapAnalysisIntegration:
             ]
 
             mock_result = UnifiedGapAnalysisResult(
-                gaps=mock_gaps, total_gaps=2, analysis_timestamp=datetime.now().isoformat()
+                data_type="stock_daily",
+                total_symbols=2,
+                total_gaps=2,
+                gaps=mock_gaps,
+                estimated_time_minutes=0.2,
+                estimated_volume_mb=2,
+                gate_decision="PROCEED",
+                gate_message="发现2个数据缺口",
+                diagnosis={"status": "normal", "risk_level": "medium"},
+                trace_id="test-e2e-trace-id",
+                analysis_timestamp=datetime.now().isoformat(),
             )
             mock_gap_service.analyze_gaps.return_value = mock_result
 
@@ -269,13 +299,13 @@ class TestUnifiedGapAnalysisIntegration:
         symbols = ["000001", "000002"]
 
         with patch.object(self.unified_service, "gap_analysis_service") as mock_gap_service:
-            from services.gap_analysis_service import GapInfo, UnifiedGapAnalysisResult
-            from trad_data.data_type_definitions import DataType
+            from core.interfaces.i_gap_analysis_service import UnifiedGapAnalysisResult
+            from services.gap_analysis_service import GapInfo
 
             mock_gaps = [
                 GapInfo(
                     symbol="000001",
-                    data_type=DataType.STOCK_DAILY,
+                    data_type=GapDataType.STOCK_DAILY,
                     start_date="2024-01-15",
                     end_date="2024-01-20",
                     gap_days=4,
@@ -284,7 +314,17 @@ class TestUnifiedGapAnalysisIntegration:
             ]
 
             mock_result = UnifiedGapAnalysisResult(
-                gaps=mock_gaps, total_gaps=1, analysis_timestamp=datetime.now().isoformat()
+                data_type="stock_daily",
+                total_symbols=2,
+                total_gaps=1,
+                gaps=mock_gaps,
+                estimated_time_minutes=0.1,
+                estimated_volume_mb=1,
+                gate_decision="PROCEED",
+                gate_message="发现1个数据缺口",
+                diagnosis={"status": "normal", "risk_level": "low"},
+                trace_id="test-cache-trace-id",
+                analysis_timestamp=datetime.now().isoformat(),
             )
             mock_gap_service.analyze_gaps.return_value = mock_result
 
@@ -332,13 +372,13 @@ class TestUnifiedGapAnalysisIntegration:
         symbols = ["000001", "000002"]
 
         with patch.object(self.unified_service, "gap_analysis_service") as mock_gap_service:
+            from core.interfaces.i_gap_analysis_service import GapDataType
             from services.gap_analysis_service import GapInfo, UnifiedGapAnalysisResult
-            from trad_data.data_type_definitions import DataType
 
             mock_gaps = [
                 GapInfo(
                     symbol="000001",
-                    data_type=DataType.STOCK_DAILY,
+                    data_type=GapDataType.STOCK_DAILY,
                     start_date="2024-01-15",
                     end_date="2024-01-20",
                     gap_days=4,
@@ -347,7 +387,17 @@ class TestUnifiedGapAnalysisIntegration:
             ]
 
             mock_result = UnifiedGapAnalysisResult(
-                gaps=mock_gaps, total_gaps=1, analysis_timestamp=datetime.now().isoformat()
+                data_type="stock_daily",
+                total_symbols=2,
+                total_gaps=1,
+                gaps=mock_gaps,
+                estimated_time_minutes=0.1,
+                estimated_volume_mb=1,
+                gate_decision="PROCEED",
+                gate_message="发现1个数据缺口",
+                diagnosis={"status": "normal", "risk_level": "high"},
+                trace_id="test-audit-trace-id",
+                analysis_timestamp=datetime.now().isoformat(),
             )
             mock_gap_service.analyze_gaps.return_value = mock_result
 
@@ -405,8 +455,10 @@ class TestUnifiedGapAnalysisIntegration:
         symbols = ["000001", "000002"]
 
         # 模拟数据操作服务调用统一缺口分析
-        with patch.object(
-            self.data_operation_service, "unified_data_status_service"
+        # 注意：DataOperationService没有unified_data_status_service属性，
+        # 它直接导入并使用unified_data_status_service实例
+        with patch(
+            "services.unified_data_status_service.unified_data_status_service"
         ) as mock_unified_service:
             # 模拟统一服务返回结果
             mock_result = UnifiedGapAnalysisResult(
@@ -438,7 +490,7 @@ class TestUnifiedGapAnalysisIntegration:
                 self.data_operation_service, "orchestrate_unified_data_analysis_and_download"
             ):
                 result = self.data_operation_service.orchestrate_unified_data_analysis_and_download(
-                    symbols=symbols, data_types=["stock_daily"]
+                    stock_symbols=symbols, index_symbols=[]
                 )
 
                 # 验证集成调用成功
@@ -457,10 +509,21 @@ class TestUnifiedGapAnalysisIntegration:
         ]
 
         with patch.object(self.unified_service, "gap_analysis_service") as mock_gap_service:
+            from core.interfaces.i_gap_analysis_service import GateDecision
             from services.gap_analysis_service import UnifiedGapAnalysisResult
 
             mock_result = UnifiedGapAnalysisResult(
-                gaps=[], total_gaps=0, analysis_timestamp=datetime.now().isoformat()
+                data_type="stock_daily",
+                total_symbols=20,
+                total_gaps=0,
+                gaps=[],
+                estimated_time_minutes=0.0,
+                estimated_volume_mb=0,
+                gate_decision=GateDecision.PASS,
+                gate_message="无数据缺口",
+                diagnosis={"status": "normal", "risk_level": "low"},
+                trace_id="test-performance-trace-id",
+                analysis_timestamp=datetime.now().isoformat(),
             )
             mock_gap_service.analyze_gaps.return_value = mock_result
 
@@ -490,6 +553,8 @@ class TestUnifiedGapAnalysisIntegration:
             assert len(results) == len(symbols_batches)
 
             for ui_result, ui_result_copy in results:
+                from core.interfaces.i_gap_analysis_service import UnifiedGapAnalysisResult
+
                 assert isinstance(ui_result, UnifiedGapAnalysisResult)
                 assert isinstance(ui_result_copy, UnifiedGapAnalysisResult)
                 assert ui_result.trace_id is not None

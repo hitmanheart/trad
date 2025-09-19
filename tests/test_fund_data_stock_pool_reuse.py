@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, "/app")
 
+from core.interfaces.i_gap_analysis_service import GapDataType
 from services.data_baseline_service import (
     DataBaseline,
     DataBaselineService,
@@ -20,7 +21,6 @@ from services.data_baseline_service import (
 )
 from services.gap_analysis_service import GapAnalysisService
 from services.universe_resolver import AssetType, UniverseResolver
-from trad_data.data_type_definitions import DataType
 
 
 class TestFundDataStockPoolReuse(unittest.TestCase):
@@ -55,7 +55,7 @@ class TestFundDataStockPoolReuse(unittest.TestCase):
 
         # 调用_resolve_target_symbols方法
         result_symbols = self.gap_service._resolve_target_symbols(
-            symbols=None, data_type=DataType.FUND_DATA, use_full_market=True
+            symbols=None, data_type=GapDataType.FUND_DATA, use_full_market=True
         )
 
         # 验证结果
@@ -88,7 +88,7 @@ class TestFundDataStockPoolReuse(unittest.TestCase):
 
         # 调用_resolve_target_symbols方法
         result_symbols = self.gap_service._resolve_target_symbols(
-            symbols=None, data_type=DataType.FUND_DATA, use_full_market=True
+            symbols=None, data_type=GapDataType.FUND_DATA, use_full_market=True
         )
 
         # 验证结果使用了降级数据
@@ -115,7 +115,7 @@ class TestFundDataStockPoolReuse(unittest.TestCase):
 
         # 调用_resolve_target_symbols方法
         result_symbols = self.gap_service._resolve_target_symbols(
-            symbols=None, data_type=DataType.FUND_DATA, use_full_market=True
+            symbols=None, data_type=GapDataType.FUND_DATA, use_full_market=True
         )
 
         # 验证结果使用了降级数据
@@ -141,7 +141,7 @@ class TestFundDataStockPoolReuse(unittest.TestCase):
 
         # 调用方法
         self.gap_service._resolve_target_symbols(
-            symbols=None, data_type=DataType.FUND_DATA, use_full_market=True
+            symbols=None, data_type=GapDataType.FUND_DATA, use_full_market=True
         )
 
         # 验证调用参数
@@ -175,7 +175,7 @@ class TestFundDataStockPoolReuse(unittest.TestCase):
 
         # 调用股票数据类型
         result_symbols = self.gap_service._resolve_target_symbols(
-            symbols=None, data_type=DataType.STOCK, use_full_market=True
+            symbols=None, data_type=GapDataType.STOCK_DAILY, use_full_market=True
         )
 
         # 验证结果

@@ -148,8 +148,11 @@ class TestGapAnalysisCompatibility:
     def test_convert_string_to_gap_data_type(self, mock_gap_service):
         """测试数据类型转换方法"""
         # 测试已知类型
-        assert mock_gap_service._convert_string_to_gap_data_type("stock_daily") == GapDataType.STOCK
-        assert mock_gap_service._convert_string_to_gap_data_type("stock") == GapDataType.STOCK
+        assert (
+            mock_gap_service._convert_string_to_gap_data_type("stock_daily")
+            == GapDataType.STOCK_DAILY
+        )
+        assert mock_gap_service._convert_string_to_gap_data_type("stock") == GapDataType.STOCK_DAILY
         assert (
             mock_gap_service._convert_string_to_gap_data_type("fund_data") == GapDataType.FUND_DATA
         )
@@ -161,12 +164,16 @@ class TestGapAnalysisCompatibility:
         assert mock_gap_service._convert_string_to_gap_data_type("index") == GapDataType.INDEX_DAILY
 
         # 测试大小写不敏感
-        assert mock_gap_service._convert_string_to_gap_data_type("STOCK_DAILY") == GapDataType.STOCK
-        assert mock_gap_service._convert_string_to_gap_data_type("Stock") == GapDataType.STOCK
+        assert (
+            mock_gap_service._convert_string_to_gap_data_type("STOCK_DAILY")
+            == GapDataType.STOCK_DAILY
+        )
+        assert mock_gap_service._convert_string_to_gap_data_type("Stock") == GapDataType.STOCK_DAILY
 
         # 测试未知类型（应返回默认股票类型）
         assert (
-            mock_gap_service._convert_string_to_gap_data_type("unknown_type") == GapDataType.STOCK
+            mock_gap_service._convert_string_to_gap_data_type("unknown_type")
+            == GapDataType.STOCK_DAILY
         )
 
     def test_compatibility_interface_integration(self, mock_gap_service):

@@ -18,6 +18,7 @@ import pytest
 # 添加项目根目录到路径
 sys.path.insert(0, "/app")
 
+from core.interfaces.i_gap_analysis_service import GapDataType
 from services.gap_analysis_service import (
     GapAnalysisService,
     GapInfo,
@@ -25,7 +26,6 @@ from services.gap_analysis_service import (
     UnifiedGapAnalysisResult,
 )
 from services.unified_data_downloader import UnifiedDataDownloader
-from trad_data.data_type_definitions import DataType
 from ui.pages.data_management_page import DataManagementPage
 
 
@@ -104,8 +104,8 @@ class TestIncrementalDownloadIntegration:
 
         # 根据data_type参数返回不同结果
         def mock_analyze_gaps(*args, **kwargs):
-            data_type = kwargs.get("data_type", DataType.STOCK)
-            if data_type == DataType.FUND_DATA or (
+            data_type = kwargs.get("data_type", GapDataType.STOCK_DAILY)
+            if data_type == GapDataType.FUND_DATA or (
                 hasattr(data_type, "value") and data_type.value == "fund_data"
             ):
                 return fund_result

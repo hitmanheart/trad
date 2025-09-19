@@ -11,8 +11,8 @@ import unittest
 from datetime import date, datetime, timedelta
 
 from core.data.data_service_coordinator import DataServiceCoordinator
+from core.interfaces.i_gap_analysis_service import GapDataType
 from services.gap_analysis_service import GapAnalysisService, GateDecision
-from trad_data.data_type_definitions import DataType
 
 
 class TestGapAnalysisIntegration(unittest.TestCase):
@@ -138,7 +138,7 @@ class TestGapAnalysisIntegration(unittest.TestCase):
         """测试与真实数据服务的集成"""
         symbols = ["000001.SZ", "000002.SZ"]
 
-        result = self.gap_service.analyze_gaps(symbols=symbols, data_type=DataType.STOCK)
+        result = self.gap_service.analyze_gaps(symbols=symbols, data_type=GapDataType.STOCK_DAILY)
 
         # 验证结果结构
         self.assertIsNotNone(result)
@@ -157,7 +157,7 @@ class TestGapAnalysisIntegration(unittest.TestCase):
         """测试与真实交易日历服务的集成"""
         symbols = ["000001.SZ"]
 
-        result = self.gap_service.analyze_gaps(symbols=symbols, data_type=DataType.STOCK)
+        result = self.gap_service.analyze_gaps(symbols=symbols, data_type=GapDataType.STOCK_DAILY)
 
         # 验证交易日历服务正确过滤了非交易日
         self.assertIsNotNone(result)
@@ -170,7 +170,7 @@ class TestGapAnalysisIntegration(unittest.TestCase):
         """测试与审计服务的集成"""
         symbols = ["000001.SZ", "000002.SZ"]
 
-        result = self.gap_service.analyze_gaps(symbols=symbols, data_type=DataType.STOCK)
+        result = self.gap_service.analyze_gaps(symbols=symbols, data_type=GapDataType.STOCK_DAILY)
 
         # 验证结果包含审计追踪信息
         self.assertIsNotNone(result.trace_id)
@@ -187,7 +187,7 @@ class TestGapAnalysisIntegration(unittest.TestCase):
         symbols = ["000001.SZ", "000002.SZ", "000003.SZ", "600000.SH", "600001.SH"]
 
         # 执行缺口分析
-        result = self.gap_service.analyze_gaps(symbols=symbols, data_type=DataType.STOCK)
+        result = self.gap_service.analyze_gaps(symbols=symbols, data_type=GapDataType.STOCK_DAILY)
 
         # 验证结果完整性
         self.assertIsNotNone(result)
@@ -221,7 +221,7 @@ class TestGapAnalysisIntegration(unittest.TestCase):
         # GapAnalysisService对空符号列表有特殊处理，返回空结果而不是抛出异常
         result = self.gap_service.analyze_gaps(
             symbols=[],  # 空符号列表
-            data_type=DataType.STOCK,
+            data_type=GapDataType.STOCK_DAILY,
         )
 
         # 验证空符号列表的处理结果
@@ -237,12 +237,12 @@ class TestGapAnalysisIntegration(unittest.TestCase):
 
         # 第一次调用
         start_time = datetime.now()
-        result1 = self.gap_service.analyze_gaps(symbols=symbols, data_type=DataType.STOCK)
+        result1 = self.gap_service.analyze_gaps(symbols=symbols, data_type=GapDataType.STOCK_DAILY)
         first_call_duration = (datetime.now() - start_time).total_seconds()
 
         # 第二次调用（应该使用缓存）
         start_time = datetime.now()
-        result2 = self.gap_service.analyze_gaps(symbols=symbols, data_type=DataType.STOCK)
+        result2 = self.gap_service.analyze_gaps(symbols=symbols, data_type=GapDataType.STOCK_DAILY)
         second_call_duration = (datetime.now() - start_time).total_seconds()
 
         # 验证结果一致性
@@ -263,7 +263,9 @@ class TestGapAnalysisIntegration(unittest.TestCase):
 
         def worker():
             try:
-                result = self.gap_service.analyze_gaps(symbols=symbols, data_type=DataType.STOCK)
+                result = self.gap_service.analyze_gaps(
+                    symbols=symbols, data_type=GapDataType.STOCK_DAILY
+                )
                 results.append(result)
             except Exception as e:
                 errors.append(e)

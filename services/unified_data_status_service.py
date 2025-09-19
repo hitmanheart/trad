@@ -14,6 +14,8 @@
 
 import json
 import logging
+import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -24,7 +26,9 @@ from config.data_validation_config import get_validation_config
 from core.audit import audit_logger, generate_trace_id
 from core.data.cache_strategy_manager import cache_strategy_manager
 from core.exceptions import UnknownGapDataTypeError
+from core.interfaces.i_gap_analysis_service import GapDataType
 from services.gap_analysis_service import get_gap_analysis_service
+from trad_data.metadata.data_meta_manager import DataMetaManager
 from trad_data.metadata.manager_factory import MetaManagerFactory
 
 
@@ -357,13 +361,37 @@ class UnifiedDataStatusService:
 
         return converted_gaps
 
-    def __init__(self, gap_analysis_service=None, cache_manager=None, config_manager=None):
+    @dataclass
+    class MetaManagerDependency:
+        """元数据管理器依赖注入配置"""
+
+        manager_instance: DataMetaManager | None = None
+        factory_override: Callable[[str], DataMetaManager] | None = None
+        enable_caching: bool = True
+
+    @dataclass
+    class DataValidationContext:
+        """数据验证上下文"""
+
+        data_type: str
+        symbols: list[str] | None = None
+        date_range: tuple[datetime, datetime] | None = None
+        validation_config: dict[str, Any] | None = None
+
+    def __init__(
+        self,
+        gap_analysis_service=None,
+        cache_manager=None,
+        config_manager=None,
+        meta_manager_dependency: MetaManagerDependency | None = None,
+    ):
         """初始化统一数据状态服务
 
         Args:
             gap_analysis_service: 缺口分析服务实例，可选
             cache_manager: 缓存管理器，可选
             config_manager: 配置管理器，可选
+            meta_manager_dependency: 元数据管理器依赖注入配置，可选
         """
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
 
@@ -378,6 +406,14 @@ class UnifiedDataStatusService:
             "data_status"
         )
 
+        # 依赖注入配置
+        self._meta_manager_dependency = meta_manager_dependency
+        self._use_injected_manager = meta_manager_dependency is not None
+
+        # 灰度开关：通过环境变量控制是否启用新的依赖注入机制
+        self._enable_di = os.getenv("ENABLE_DI_REFACTOR", "true").lower() == "true"
+
+        # 保持向后兼容的工厂实例
         self.meta_manager_factory = MetaManagerFactory()
 
         # 加载feature flags
@@ -386,7 +422,10 @@ class UnifiedDataStatusService:
         # 加载配置化映射表（如果存在）
         self._load_configurable_mappings()
 
-        self.logger.info("统一数据状态服务初始化完成")
+        self.logger.info(
+            f"统一数据状态服务初始化完成 - DI启用: {self._enable_di}, "
+            f"使用注入管理器: {self._use_injected_manager}"
+        )
 
     def _load_feature_flags(self):
         """加载feature flags配置"""
@@ -1300,6 +1339,231 @@ class UnifiedDataStatusService:
             else:
                 return {}
         return {}
+
+    def analyze_gaps_for_download(
+        self,
+        symbols: list[str],
+        data_type: str = "stock",
+        use_full_market: bool = False,
+        trace_id: str | None = None,
+    ) -> UnifiedGapAnalysisResult:
+        """缺口分析适配器方法 - 专为下载服务设计
+
+        这是一个适配器方法，将调用转发到GapAnalysisService.analyze_gaps，
+        并将结果转换为与测试代码兼容的格式。
+
+        Args:
+            symbols: 股票代码列表
+            data_type: 数据类型，默认"stock"
+            use_full_market: 是否使用全市场数据，默认False
+            trace_id: 追踪ID，用于审计日志贯通
+
+        Returns:
+            UnifiedGapAnalysisResult: 包含缺口和状态信息的完整分析结果
+
+        Note:
+            此方法是为了保持与现有测试代码的兼容性而设计的适配器。
+            实际的缺口分析逻辑由GapAnalysisService.analyze_gaps执行。
+        """
+        if trace_id is None:
+            trace_id = generate_trace_id()
+
+        try:
+            # 1. 参数转换：将字符串data_type转换为GapDataType枚举
+            # 使用现有的映射逻辑
+            mapped_type_str = self._map_data_type_to_gap_type(
+                data_type, caller="analyze_gaps_for_download", trace_id=trace_id
+            )
+
+            if mapped_type_str == "SKIP":
+                # 数据类型不支持，返回空结果
+                return UnifiedGapAnalysisResult(
+                    gaps=[],
+                    status_info=DataStatusInfo(
+                        status_level=DataStatusLevel.WARNING,
+                        message=f"不支持的数据类型: {data_type}",
+                        gaps=[],
+                        total_symbols=len(symbols),
+                        symbols_with_gaps=0,
+                        total_missing_days=0,
+                        last_check_time=datetime.now(),
+                        recommended_action="请检查数据类型参数",
+                    ),
+                    analysis_time=datetime.now(),
+                    trace_id=trace_id,
+                    source_service="unified_data_status_service_adapter",
+                )
+
+            # 转换为枚举类型
+            gap_data_type = GapDataType[mapped_type_str]
+
+            # 2. 调用GapAnalysisService.analyze_gaps
+            gap_result = self.gap_analysis_service.analyze_gaps(
+                symbols=symbols,
+                data_type=gap_data_type,
+                use_full_market=use_full_market,
+                trace_id=trace_id,
+            )
+
+            # 3. 转换返回值格式以兼容测试期望
+            return self._convert_gap_result_to_unified_format(gap_result, trace_id)
+
+        except Exception as e:
+            self.logger.error(f"缺口分析适配器调用失败: {e}")
+
+            # 记录错误审计日志
+            if self.enable_audit_logging:
+                audit_logger.log(
+                    stage="rebalance_signals",
+                    event="gap_analysis_adapter_error",
+                    data={
+                        "error": str(e),
+                        "error_type": type(e).__name__,
+                        "symbols_count": len(symbols) if symbols else 0,
+                        "data_type": data_type,
+                        "use_full_market": use_full_market,
+                    },
+                    trace_id=trace_id,
+                )
+
+            # 返回错误状态的结果
+            return UnifiedGapAnalysisResult(
+                gaps=[],
+                status_info=DataStatusInfo(
+                    status_level=DataStatusLevel.ERROR,
+                    message=f"缺口分析失败: {str(e)}",
+                    gaps=[],
+                    total_symbols=len(symbols) if symbols else 0,
+                    symbols_with_gaps=0,
+                    total_missing_days=0,
+                    last_check_time=datetime.now(),
+                    recommended_action="请检查系统日志并联系技术支持",
+                ),
+                analysis_time=datetime.now(),
+                trace_id=trace_id,
+                source_service="unified_data_status_service_adapter",
+            )
+
+    def _convert_gap_result_to_unified_format(
+        self, gap_result, trace_id: str | None = None
+    ) -> UnifiedGapAnalysisResult:
+        """将GapAnalysisService的结果转换为UnifiedGapAnalysisResult格式
+
+        Args:
+            gap_result: GapAnalysisService.analyze_gaps的返回结果
+            trace_id: 追踪ID
+
+        Returns:
+            UnifiedGapAnalysisResult: 转换后的统一格式结果
+        """
+        try:
+            # 转换缺口数据为UI兼容的字典格式
+            gaps_ui_format = self.convert_gaps_to_ui_format(gap_result.gaps)
+
+            # 映射状态级别：GateDecision → DataStatusLevel
+            status_level_mapping = {
+                "PASS": DataStatusLevel.GOOD,
+                "WARNING": DataStatusLevel.WARNING,
+                "BLOCK": DataStatusLevel.ERROR,
+            }
+
+            status_level = status_level_mapping.get(
+                gap_result.gate_decision.value
+                if hasattr(gap_result.gate_decision, "value")
+                else str(gap_result.gate_decision),
+                DataStatusLevel.UNKNOWN,
+            )
+
+            # 构建状态信息
+            status_info = DataStatusInfo(
+                status_level=status_level,
+                message=gap_result.gate_message or "缺口分析完成",
+                gaps=self.convert_gaps_to_download_format(gap_result.gaps),
+                total_symbols=gap_result.total_symbols,
+                symbols_with_gaps=len([gap for gap in gap_result.gaps if gap]),
+                total_missing_days=sum(
+                    getattr(gap, "gap_days", getattr(gap, "missing_days", 0))
+                    for gap in gap_result.gaps
+                ),
+                last_check_time=datetime.now(),
+                recommended_action=self._generate_recommended_action(gap_result),
+            )
+
+            # 添加数据一致性信息（测试期望的字段）
+            status_info.data_consistency = {
+                "analysis_timestamp": gap_result.analysis_timestamp,
+                "cache_hit": gap_result.cache_hit,
+                "diagnosis": gap_result.diagnosis,
+                "estimated_time_minutes": gap_result.estimated_time_minutes,
+                "estimated_volume_mb": gap_result.estimated_volume_mb,
+            }
+
+            # 记录成功的审计日志
+            if self.enable_audit_logging:
+                audit_logger.log(
+                    stage="rebalance_signals",
+                    event="gap_analysis_adapter_success",
+                    data={
+                        "total_symbols": gap_result.total_symbols,
+                        "total_gaps": gap_result.total_gaps,
+                        "status_level": status_level.value,
+                        "gate_decision": str(gap_result.gate_decision),
+                        "cache_hit": gap_result.cache_hit,
+                    },
+                    trace_id=trace_id,
+                )
+
+            return UnifiedGapAnalysisResult(
+                gaps=gaps_ui_format,
+                status_info=status_info,
+                analysis_time=datetime.fromisoformat(
+                    gap_result.analysis_timestamp.replace("Z", "+00:00")
+                )
+                if isinstance(gap_result.analysis_timestamp, str)
+                else datetime.now(),
+                trace_id=gap_result.trace_id,
+                source_service="gap_analysis_service_via_adapter",
+                raw_result=gap_result,  # 保留原始结果用于调试
+            )
+
+        except Exception as e:
+            self.logger.error(f"缺口结果转换失败: {e}")
+
+            # 降级处理：返回基本格式的结果
+            return UnifiedGapAnalysisResult(
+                gaps=[],
+                status_info=DataStatusInfo(
+                    status_level=DataStatusLevel.ERROR,
+                    message=f"结果转换失败: {str(e)}",
+                    gaps=[],
+                    total_symbols=0,
+                    symbols_with_gaps=0,
+                    total_missing_days=0,
+                    last_check_time=datetime.now(),
+                ),
+                analysis_time=datetime.now(),
+                trace_id=trace_id or generate_trace_id(),
+                source_service="unified_data_status_service_adapter_fallback",
+            )
+
+    def _generate_recommended_action(self, gap_result) -> str:
+        """根据缺口分析结果生成推荐操作
+
+        Args:
+            gap_result: GapAnalysisService的分析结果
+
+        Returns:
+            str: 推荐操作描述
+        """
+        if not gap_result.gaps:
+            return "数据完整，无需额外操作"
+
+        if gap_result.total_gaps <= 5:
+            return "发现少量缺口，建议进行增量下载"
+        elif gap_result.total_gaps <= 20:
+            return "发现中等数量缺口，建议分批下载"
+        else:
+            return "发现大量缺口，建议检查数据源并考虑全量重新下载"
 
     def _check_stock_pool_status(self) -> dict[str, Any]:
         """

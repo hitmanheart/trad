@@ -18,9 +18,9 @@ from datetime import datetime
 from unittest.mock import patch
 
 from cache.baseline.baseline_result_cache import BaselineResultCache
+from core.interfaces.i_gap_analysis_service import GapDataType as DataType
 from services.data_baseline_service import (
     DataBaselineService,
-    DataType,
     StockLifecycle,
     StockStatus,
 )

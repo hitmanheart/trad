@@ -203,16 +203,10 @@ def compatible_data_access(func):
         finally:
             # 记录操作到监控系统
             _, _, record_migration_operation = _lazy_import_monitoring()
-            migration_mode = (
-                manager.migration_mode
-                if "_compatibility_manager" in globals() and _compatibility_manager
-                else "unknown"
-            )
             record_migration_operation(
                 func.__name__,
                 time.time() - start_time,
                 success,
-                {"migration_mode": migration_mode},
             )
 
     return wrapper

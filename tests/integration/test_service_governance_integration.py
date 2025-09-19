@@ -15,9 +15,13 @@
 import pytest
 
 from config.unified_config import UnifiedConfigManager
-from core.governance.adapters.data_operation_service_adapter import DataOperationServiceAdapter
+from core.governance.adapters.concrete_data_operation_service_adapter import (
+    ConcreteDataOperationServiceAdapter,
+)
+from core.governance.adapters.concrete_unified_data_downloader_adapter import (
+    ConcreteUnifiedDataDownloaderAdapter,
+)
 from core.governance.adapters.data_orchestrator_adapter import DataOrchestratorAdapter
-from core.governance.adapters.unified_data_downloader_adapter import UnifiedDataDownloaderAdapter
 from core.governance.service_factory import ServiceGovernanceFactory, get_service_factory
 from core.governance.service_orchestrator import ServiceOrchestrator
 
@@ -65,7 +69,7 @@ class TestServiceGovernanceIntegration:
             service_name="test_data_downloader", auto_register=True
         )
 
-        assert isinstance(data_downloader, UnifiedDataDownloaderAdapter)
+        assert isinstance(data_downloader, ConcreteUnifiedDataDownloaderAdapter)
         assert data_downloader is not None
 
         # 测试创建数据操作服务适配器
@@ -73,7 +77,7 @@ class TestServiceGovernanceIntegration:
             service_name="test_data_operation", auto_register=True
         )
 
-        assert isinstance(data_operation, DataOperationServiceAdapter)
+        assert isinstance(data_operation, ConcreteDataOperationServiceAdapter)
         assert data_operation is not None
 
         # 验证服务已注册

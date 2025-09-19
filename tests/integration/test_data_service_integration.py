@@ -17,7 +17,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from core.data.data_service_adapter import FundDataServiceAdapter, StockDataServiceAdapter
-from core.data.data_service_coordinator import DataServiceCoordinator, DataType
+from core.data.data_service_coordinator import DataServiceCoordinator
+from core.interfaces.i_gap_analysis_service import GapDataType as DataType
 from services.handlers.migrated_fund_data_handler import (
     MigratedFundDataHandler,
     create_migrated_fund_handler,
@@ -82,7 +83,7 @@ class TestDataServiceIntegration:
         # 股票适配器
         assert stock_adapter is not None
         assert stock_adapter.coordinator is not None
-        assert stock_adapter.data_type == DataType.STOCK
+        assert stock_adapter.data_type == DataType.STOCK_DAILY
 
         # 基金适配器
         assert fund_adapter is not None
@@ -94,7 +95,7 @@ class TestDataServiceIntegration:
         # 股票处理器
         assert isinstance(stock_handler, MigratedStockDataHandler)
         assert stock_handler.adapter is not None
-        assert stock_handler.adapter.data_type == DataType.STOCK
+        assert stock_handler.adapter.data_type == DataType.STOCK_DAILY
 
         # 基金处理器
         assert isinstance(fund_handler, MigratedFundDataHandler)
@@ -122,7 +123,7 @@ class TestDataServiceIntegration:
         # 验证适配器类型正确
         assert stock_handler.adapter is not None
         assert fund_handler.adapter is not None
-        assert stock_handler.adapter.data_type == DataType.STOCK
+        assert stock_handler.adapter.data_type == DataType.STOCK_DAILY
         assert fund_handler.adapter.data_type == DataType.FUND_DATA
 
     @pytest.mark.asyncio
@@ -395,11 +396,11 @@ class TestDataServiceIntegration:
         # 验证协调器可以注册数据类型
         from core.data.data_service_coordinator import DataServiceConfig
 
-        config = DataServiceConfig(data_type=DataType.STOCK, data_dir=Path("/tmp/test"))
+        config = DataServiceConfig(data_type=DataType.STOCK_DAILY, data_dir=Path("/tmp/test"))
 
         # 测试注册功能不会出错
         try:
-            coordinator.register_data_type(DataType.STOCK, config)
+            coordinator.register_data_type(DataType.STOCK_DAILY, config)
             registration_success = True
         except Exception:
             registration_success = False

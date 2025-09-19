@@ -206,12 +206,12 @@ class TestDataConsistencyVerification:
     def test_data_type_consistency(self, mock_status_service):
         """测试数据类型定义的一致性"""
         from core.config.unified_data_type_manager import unified_data_type_manager
-        from trad_data.data_type_definitions import DataType
+        from core.interfaces.i_gap_analysis_service import GapDataType
 
         # 获取标准化的数据类型字符串
-        stock_type = unified_data_type_manager.get_storage_key(DataType.STOCK)
-        fund_type = unified_data_type_manager.get_storage_key(DataType.FUND_DATA)
-        index_type = unified_data_type_manager.get_storage_key(DataType.INDEX_DAILY)
+        stock_type = unified_data_type_manager.get_storage_key(GapDataType.STOCK_DAILY)
+        fund_type = unified_data_type_manager.get_storage_key(GapDataType.FUND_DATA)
+        index_type = unified_data_type_manager.get_storage_key(GapDataType.INDEX_DAILY)
 
         # 验证数据类型定义不为空
         assert stock_type is not None and len(stock_type) > 0

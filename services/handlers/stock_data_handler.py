@@ -152,7 +152,7 @@ class StockDataHandler:
 
             # 使用GapAnalysisService分析缺口
             gap_result = self.gap_analysis_service.analyze_gaps(
-                symbols=symbols, data_type=GapDataType.STOCK
+                symbols=symbols, data_type=GapDataType.STOCK_DAILY
             )
 
             # 转换为标准格式
@@ -198,7 +198,7 @@ class StockDataHandler:
                 try:
                     # 使用GapAnalysisService检查覆盖状态
                     gap_result = self.gap_analysis_service.analyze_gaps(
-                        symbols=[symbol], data_type=GapDataType.STOCK
+                        symbols=[symbol], data_type=GapDataType.STOCK_DAILY
                     )
 
                     # 从缺口分析结果计算覆盖状态
