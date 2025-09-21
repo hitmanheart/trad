@@ -1,32 +1,1 @@
-from datetime import datetime
-from typing import Any
-
-from pydantic import BaseModel, Field
-
-
-class Strategy(BaseModel):
-    """定义单个策略的结构"""
-
-    strategy_id: str = Field(..., description="策略的唯一标识符")
-    code: str = Field(..., description="策略的Python代码")
-    fitness: float = Field(..., description="策略的适应度分数")
-    metrics: dict[str, Any] = Field(..., description="策略的性能指标")
-
-
-class Generation(BaseModel):
-    """定义一代（Generation）的结构，包含多个策略"""
-
-    generation_id: str = Field(..., description="代的唯一标识符")
-    run_id: str = Field(..., description="所属进化运行的ID")
-    generation_number: int = Field(..., description="代号")
-    strategies: list[Strategy] = Field(..., description="该代中的策略列表")
-
-
-class EvolutionRun(BaseModel):
-    """定义一次完整的进化运行（Evolution Run）的结构"""
-
-    run_id: str = Field(..., description="进化运行的唯一标识符")
-    start_time: datetime = Field(..., description="运行开始时间")
-    end_time: datetime | None = Field(None, description="运行结束时间")
-    status: str = Field("completed", description="运行状态 (e.g., running, completed)")
-    generations: list[Generation] = Field(default_factory=list, description="该运行中的所有代")
+from datetime import datetimefrom typing import Anyfrom pydantic import BaseModel, Fieldclass Strategy(BaseModel):    """Definition of a single strategy's structure"""    strategy_id: str = Field(..., description="Unique identifier of the strategy")    code: str = Field(..., description="Python code of the strategy")    fitness: float = Field(..., description="Fitness score of the strategy")    metrics: dict[str, Any] = Field(..., description="Performance metrics of the strategy")class Generation(BaseModel):    """Definition of a generation's structure, containing multiple strategies"""    generation_id: str = Field(..., description="Unique identifier of the generation")    run_id: str = Field(..., description="ID of the evolution run it belongs to")    generation_number: int = Field(..., description="Generation number")    strategies: list[Strategy] = Field(..., description="List of strategies in this generation")class EvolutionRun(BaseModel):    """Definition of a complete evolution run structure"""    run_id: str = Field(..., description="Unique identifier of the evolution run")    start_time: datetime = Field(..., description="Run start time")    end_time: datetime | None = Field(None, description="Run end time")    status: str = Field("completed", description="Run status (e.g., running, completed)")    generations: list[Generation] = Field(        default_factory=list, description="All generations in this run"    )

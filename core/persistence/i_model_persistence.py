@@ -1,6 +1,6 @@
 """模型持久化接口定义
 
-提供统一的模型持久化抽象接口，支持多种后端实现。
+提供统一的模型持久化抽象接口, 支持多种后端实现.
 """
 
 from abc import ABC, abstractmethod
@@ -10,8 +10,8 @@ from typing import Any
 class IModelPersistence(ABC):
     """模型持久化接口
 
-    定义模型保存、加载、元数据管理的标准接口。
-    支持多种后端实现（文件系统、数据库等）。
+    定义模型保存、加载、元数据管理的标准接口.
+    支持多种后端实现（文件系统、数据库等）.
     """
 
     @abstractmethod

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-修复版测试运行器 - 能够正确运行所有测试
+统一测试执行器 - 负责运行所有单元测试和集成测试
 """
 
 import os
@@ -9,32 +9,29 @@ import time
 import traceback
 import unittest
 
-# 在导入任何其他模块之前，优先初始化配置
-# 这确保了所有在模块级别依赖配置的代码都能正确工作
-
 
 def initialize_config_for_testing():
     """
-    为测试环境设置和初始化配置。
-    可以根据需要在这里覆盖特定的测试配置。
+    为测试环境初始化配置。
+    确保必要的测试数据目录存在。
     """
-    # 使用一个字典来设置测试特定的配置
-    # 例如，我们可以指向一个测试专用的数据目录
+    # 使用绝对路径设置测试环境
+    # 确保测试所需的临时数据目录存在
     project_root = os.path.dirname(os.path.abspath(__file__))
     test_data_dir = os.path.join(project_root, "trad_data", "test_unified")
 
-    # 确保测试数据目录存在
+    # 创建测试数据目录
     os.makedirs(test_data_dir, exist_ok=True)
 
-    # 注意：新配置系统不支持动态更新，测试配置需要通过环境变量或配置文件设置
-    # 测试数据目录可以通过其他方式应用，如环境变量
+    # 注意：测试配置的设置可能需要根据具体需求调整
+    # 测试数据目录可以用于存储临时测试文件，避免污染正式数据
 
 
 def run_all_tests():
     """
-    发现并运行所有单元测试。
+    查找并运行所有测试。
     """
-    # 初始化配置
+    # 初始化测试环境
     initialize_config_for_testing()
 
     # 确保当前目录在Python路径中
@@ -42,19 +39,19 @@ def run_all_tests():
     if current_dir not in sys.path:
         sys.path.insert(0, current_dir)
 
-    print("开始运行所有测试...")
+    print("开始运行测试...")
     start_time = time.time()
 
     try:
-        # 从 'tests' 目录开始发现测试
+        # 创建测试加载器
         loader = unittest.TestLoader()
         start_dir = os.path.join(current_dir, "tests")
 
-        # 只发现以test_开头的.py文件，排除备份文件
-        print(f"正在发现测试: {start_dir}")
+        # 只查找test_开头的.py文件
+        print(f"查找测试: {start_dir}")
         suite = loader.discover(start_dir=start_dir, pattern="test_*.py", top_level_dir=current_dir)
 
-        print(f"发现测试套件，测试数量: {suite.countTestCases()}")
+        print(f"发现测试用例: {suite.countTestCases()}")
 
         # 运行测试
         runner = unittest.TextTestRunner(verbosity=2)
@@ -63,19 +60,19 @@ def run_all_tests():
         end_time = time.time()
         elapsed_time = end_time - start_time
 
-        # 打印测试结果摘要
+        # 显示测试结果
         print(f"\n{'=' * 50}")
-        print("测试结果摘要:")
+        print("测试结果:")
         print(f"运行测试数: {result.testsRun}")
         print(f"失败数: {len(result.failures)}")
         print(f"错误数: {len(result.errors)}")
         print(f"运行时间: {elapsed_time:.2f}秒")
         print(f"{'=' * 50}")
 
-        # 根据测试结果返回退出码，以便CI/CD集成
+        # 根据测试结果，提供CI/CD集成支持
         if not result.wasSuccessful():
             print("测试失败!")
-            # 打印失败详情
+            # 显示失败详情
             if result.failures:
                 print("\n失败的测试:")
                 for test, traceback_info in result.failures:
@@ -94,7 +91,7 @@ def run_all_tests():
     except Exception as e:
         end_time = time.time()
         elapsed_time = end_time - start_time
-        print(f"运行测试时发生错误: {e}")
+        print(f"运行测试时发生异常: {e}")
         print(f"运行时间: {elapsed_time:.2f}秒")
         traceback.print_exc()
         return False
@@ -108,6 +105,6 @@ if __name__ == "__main__":
         print("\n测试被用户中断")
         exit(1)
     except Exception as e:
-        print(f"运行测试时发生未预期的错误: {e}")
+        print(f"运行测试时发生未知异常: {e}")
         traceback.print_exc()
         exit(1)

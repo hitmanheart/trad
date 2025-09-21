@@ -7,14 +7,14 @@ import sys
 
 import pytest
 
-# 添加项目根目录到Python路径
+# æ·»å é¹ç®æ ¹ç®å½å°Pythonè·¯å¾
 project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
 
 def test_imports():
-    """测试基本导入"""
+    "测试åºæ¬å¯¼å¥"
     try:
         from core.audit import audit_logger
         from indicators.atr import ATR
@@ -24,8 +24,8 @@ def test_imports():
         assert ATR is not None
         assert Router is not None
 
-        print("✅ 所有导入测试通过")
+        print("â?ææå¯¼å¥测试éè")
         assert True
     except ImportError as e:
-        print(f"❌ 导入测试失败: {e}")
+        print(f"â?å¯¼å¥测试å¤±è´¥: {e}")
         pytest.fail(f"Import failed: {e}")

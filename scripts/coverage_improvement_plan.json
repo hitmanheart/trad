@@ -1,0 +1,117 @@
+{
+  "overview": {
+    "current_coverage": 17.75697234813246,
+    "target_coverage": 85.0,
+    "total_modules_to_improve": 20,
+    "estimated_new_tests": 15
+  },
+  "phases": [
+    {
+      "phase": 1,
+      "name": "核心模块覆盖",
+      "target_coverage": 60,
+      "modules": [
+        {
+          "name": "core/__init__.py",
+          "current_coverage": 0,
+          "target_coverage": 40,
+          "estimated_tests": 3,
+          "priority": "high",
+          "complexity": "simple"
+        },
+        {
+          "name": "core/config/config_validator.py",
+          "current_coverage": 0,
+          "target_coverage": 40,
+          "estimated_tests": 3,
+          "priority": "high",
+          "complexity": "simple"
+        },
+        {
+          "name": "core/governance/__init__.py",
+          "current_coverage": 0,
+          "target_coverage": 40,
+          "estimated_tests": 3,
+          "priority": "high",
+          "complexity": "simple"
+        },
+        {
+          "name": "strategies/generated_strategy.py",
+          "current_coverage": 0,
+          "target_coverage": 40,
+          "estimated_tests": 3,
+          "priority": "high",
+          "complexity": "simple"
+        },
+        {
+          "name": "strategies/gating_network.py",
+          "current_coverage": 0.0,
+          "target_coverage": 40.0,
+          "estimated_tests": 3,
+          "priority": "high",
+          "complexity": "simple"
+        }
+      ],
+      "estimated_duration": "3-5天",
+      "estimated_tests": 15
+    },
+    {
+      "phase": 2,
+      "name": "重要服务覆盖",
+      "target_coverage": 75,
+      "modules": [],
+      "estimated_duration": "2-3天",
+      "estimated_tests": 0
+    },
+    {
+      "phase": 3,
+      "name": "补充模块覆盖",
+      "target_coverage": 85,
+      "modules": [],
+      "estimated_duration": "3-4天",
+      "estimated_tests": 0
+    }
+  ],
+  "modules": [
+    {
+      "name": "core/__init__.py",
+      "current_coverage": 0,
+      "target_coverage": 40,
+      "estimated_tests": 3,
+      "priority": "high",
+      "complexity": "simple"
+    },
+    {
+      "name": "core/config/config_validator.py",
+      "current_coverage": 0,
+      "target_coverage": 40,
+      "estimated_tests": 3,
+      "priority": "high",
+      "complexity": "simple"
+    },
+    {
+      "name": "core/governance/__init__.py",
+      "current_coverage": 0,
+      "target_coverage": 40,
+      "estimated_tests": 3,
+      "priority": "high",
+      "complexity": "simple"
+    },
+    {
+      "name": "strategies/generated_strategy.py",
+      "current_coverage": 0,
+      "target_coverage": 40,
+      "estimated_tests": 3,
+      "priority": "high",
+      "complexity": "simple"
+    },
+    {
+      "name": "strategies/gating_network.py",
+      "current_coverage": 0.0,
+      "target_coverage": 40.0,
+      "estimated_tests": 3,
+      "priority": "high",
+      "complexity": "simple"
+    }
+  ]
+}

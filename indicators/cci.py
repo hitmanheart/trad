@@ -28,8 +28,8 @@ class CCI(BaseIndicator):
         Calculates the Commodity Channel Index (CCI).
 
         Args:
-            data (pd.DataFrame): DataFrame with price data, must contain
-                                 'high', 'low', and 'close' columns.
+            data (pd.DataFrame): DataFrame with price data,
+                               must contain 'high', 'low', and 'close' columns.
 
         Returns:
             pd.DataFrame: DataFrame with CCI column added.
@@ -37,7 +37,9 @@ class CCI(BaseIndicator):
         if not all(col in data.columns for col in ["high", "low", "close"]):
             raise ValueError("Data must contain 'high', 'low', and 'close' columns.")
 
-        logger.info(f"CCI: Calculating with period {self.period}. In columns: {list(data.columns)}")
+        logger.info(
+            f"CCI: Calculating with period {self.period}. " f"In columns: {list(data.columns)}"
+        )
 
         typical_price = (data["high"] + data["low"] + data["close"]) / 3
         mean_deviation = typical_price.rolling(window=self.period).apply(

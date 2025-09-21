@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-C6 模拟撮合脚本
-处理风控后的交易计划，进行模拟撮合、滑点、费用计算和对账
-生成成交记录、投资组合快照和资金权益曲线
+C6 模拟执行引擎
+处理风险调整后的交易计划，包括模拟执行、滑点、费用计算和对账
+生成模拟交易记录、投资组合快照和权益曲线
 """
 
 import json
@@ -20,28 +20,27 @@ logger = logging.getLogger(__name__)
 
 
 class PaperExecutionEngine:
-    """模拟撮合引擎"""
+    """模拟执行引擎"""
 
     def __init__(self, config: dict | None = None):
         self.config = config or {}
-        self.commission_rate = self.config.get("commission_rate", 0.00025)  # 万2.5手续费
+        self.commission_rate = self.config.get("commission_rate", 0.00025)  # 万2.5佣金率
         self.slippage_rate = self.config.get("slippage_rate", 0.0005)  # 万5滑点
-        self.min_commission = self.config.get("min_commission", 5.0)  # 最低5元手续费
+        self.min_commission = self.config.get("min_commission", 5.0)  # 最低5元佣金
 
         # 交易规则
         self.lot_size = 100  # A股最小交易单位
         self.price_tick = 0.01  # 最小价格变动单位
-
-        # 模拟市场数据（简化处理）
+        # 模拟价格数据
         self.market_prices = {}
 
     def load_market_data(self, symbols: list[str]) -> None:
-        """加载市场数据（模拟）"""
-        logger.info(f"加载市场数据，标的数量: {len(symbols)}")
+        """加载市场数据，模拟"""
+        logger.info(f"加载市场数据，模拟? {len(symbols)}")
 
         # 模拟价格数据
         for symbol in symbols:
-            # 生成随机价格（实际应从数据源获取）
+            # 生成随机价格，实际应从数据源获取
             base_price = np.random.uniform(10, 50)
             self.market_prices[symbol] = {
                 "price": round(base_price, 2),
@@ -50,7 +49,7 @@ class PaperExecutionEngine:
                 "volume": np.random.randint(1000, 10000),
             }
 
-        logger.info(f"市场数据加载完成，覆盖{len(self.market_prices)}只标的")
+        logger.info(f"市场数据加载完成，共{len(self.market_prices)}只股票?")
 
     def calculate_slippage(self, symbol: str, side: str, quantity: int) -> float:
         """计算滑点"""
@@ -60,7 +59,7 @@ class PaperExecutionEngine:
         market_data = self.market_prices[symbol]
         base_price = market_data["price"]
 
-        # 简化滑点模型：基于交易量和方向
+        # 计算滑点影响，基于交易方向
         volume_impact = min(quantity / market_data["volume"], 0.1)  # 最大10%冲击
         direction_multiplier = 1 if side == "BUY" else -1
 
@@ -68,18 +67,18 @@ class PaperExecutionEngine:
         return round(slippage, 4)
 
     def calculate_commission(self, symbol: str, quantity: int, price: float) -> float:
-        """计算手续费"""
+        """计算佣金"""
         trade_value = quantity * price
         commission = trade_value * self.commission_rate
         return max(commission, self.min_commission)
 
-    def execute_order(self, order: dict) -> dict:
+    def execute_order(self, order: dict) -> dict | None:
         """执行单个订单"""
         symbol = order["symbol"]
         action = order["action"]
         target_weight = order["target_weight"]
 
-        # 模拟计算交易数量（简化处理）
+        # 模拟计算交易金额，简化处理
         portfolio_value = 1000000  # 假设100万组合
         target_value = portfolio_value * target_weight
 
@@ -90,7 +89,7 @@ class PaperExecutionEngine:
         market_data = self.market_prices[symbol]
         price = market_data["price"]
 
-        # 计算交易数量（向下取整到手数）
+        # 计算交易数量，取整到最小单位
         if action in ["BUY", "INCREASE"]:
             quantity = int(target_value / price / self.lot_size) * self.lot_size
             side = "BUY"
@@ -104,12 +103,12 @@ class PaperExecutionEngine:
         if quantity == 0:
             return None
 
-        # 计算滑点和手续费
+        # 计算滑点和佣金
         slippage = self.calculate_slippage(symbol, side, quantity)
         execution_price = price + slippage
         commission = self.calculate_commission(symbol, quantity, execution_price)
 
-        # 生成成交记录
+        # 生成交易记录
         fill = {
             "fill_id": str(uuid.uuid4()),
             "symbol": symbol,
@@ -124,12 +123,12 @@ class PaperExecutionEngine:
             "status": "FILLED",
         }
 
-        logger.info(f"执行订单: {symbol} {side} {quantity}股 @{execution_price:.2f}")
+        logger.info(f"执行订单: {symbol} {side} {quantity}股@{execution_price:.2f}")
         return fill
 
     def execute_trading_plan(self, plan_df: pd.DataFrame) -> tuple[list[dict], dict]:
         """执行交易计划"""
-        logger.info(f"开始执行交易计划，订单数量: {len(plan_df)}")
+        logger.info(f"执行交易计划，订单数量: {len(plan_df)}")
 
         # 加载市场数据
         symbols = plan_df["symbol"].unique().tolist()
@@ -158,7 +157,7 @@ class PaperExecutionEngine:
             else:
                 execution_stats["skipped_orders"] += 1
 
-        logger.info(f"交易计划执行完成，成交{execution_stats['executed_orders']}笔")
+        logger.info(f"交易计划执行完成，共执行{execution_stats['executed_orders']}单?")
         return fills, execution_stats
 
 
@@ -172,8 +171,8 @@ class PortfolioTracker:
         self.snapshots = []
 
     def update_from_fills(self, fills: list[dict]) -> None:
-        """根据成交记录更新投资组合"""
-        logger.info(f"更新投资组合，成交记录数量: {len(fills)}")
+        """根据交易记录更新投资组合"""
+        logger.info(f"根据交易记录更新投资组合，交易记录数量? {len(fills)}")
 
         for fill in fills:
             symbol = fill["symbol"]
@@ -193,19 +192,17 @@ class PortfolioTracker:
                 self.positions[symbol] -= quantity
                 self.cash += trade_value - commission
 
-        # 清理零持仓
-        self.positions = {k: v for k, v in self.positions.items() if v != 0}
+        # 清理零持仓        self.positions = {k: v for k, v in self.positions.items() if v != 0}
 
         logger.info(
-            f"投资组合更新完成，持仓标的数: {len(self.positions)}, 剩余现金: {self.cash:.2f}"
+            f"根据交易记录更新投资组合完成，持仓股票数量: {len(self.positions)}, 现金余额: {self.cash:.2f}"
         )
 
     def create_snapshot(self, market_prices: dict) -> dict:
-        """创建投资组合快照"""
+        "创建投资组合快照"
         timestamp = datetime.now()
 
-        # 计算持仓市值
-        position_values = {}
+        # 计算持仓价值        position_values = {}
         total_position_value = 0.0
 
         for symbol, quantity in self.positions.items():
@@ -232,8 +229,8 @@ class PortfolioTracker:
 
 
 def main():
-    """主函数"""
-    logger.info("开始C6模拟撮合任务")
+    "主函数"
+    logger.info("开始C6模拟执行引擎")
 
     # 设置路径
     base_dir = Path("/app")
@@ -242,16 +239,16 @@ def main():
     c6_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        # 1. 加载风控后的交易计划
+        # 1. 加载风险调整后的交易计划
         plan_file = c5_dir / "plan_after_risk.parquet"
         if not plan_file.exists():
-            logger.error(f"风控后交易计划文件不存在: {plan_file}")
+            logger.error(f"风险调整后的交易计划文件不存在: {plan_file}")
             return
 
         plan_df = pd.read_parquet(plan_file)
-        logger.info(f"加载风控后交易计划: {len(plan_df)}条记录")
+        logger.info(f"加载风险调整后的交易计划? {len(plan_df)}条记录")
 
-        # 2. 初始化执行引擎
+        # 2. 配置执行参数
         execution_config = {
             "commission_rate": 0.00025,
             "slippage_rate": 0.0005,
@@ -264,24 +261,24 @@ def main():
         fills, execution_stats = engine.execute_trading_plan(plan_df)
 
         # 4. 更新投资组合
-        portfolio = PortfolioTracker(initial_cash=850000.0)  # 使用C5的现金数据
-        portfolio.update_from_fills(fills)
+        portfolio = PortfolioTracker(
+            initial_cash=850000.0
+        )  # C5的现金余额作为初始现金?        portfolio.update_from_fills(fills)
 
         # 5. 创建投资组合快照
         snapshot = portfolio.create_snapshot(engine.market_prices)
 
         # 6. 保存结果
-        # 保存成交记录
+        # 保存交易记录
         if fills:
             fills_df = pd.DataFrame(fills)
             fills_file = c6_dir / "fills.parquet"
             fills_df.to_parquet(fills_file, index=False)
-            logger.info(f"成交记录已保存: {fills_file}")
+            logger.info(f"交易记录已保存? {fills_file}")
 
-        # 保存投资组合快照（处理空positions结构）
-        snapshot_for_save = snapshot.copy()
+        # 保存投资组合快照，如果positions为空，则添加占位符?        snapshot_for_save = snapshot.copy()
         if not snapshot_for_save["positions"]:
-            # 如果positions为空，添加占位符避免Parquet保存错误
+            # 如果positions为空，则添加占位符
             snapshot_for_save["positions"] = {
                 "_placeholder": {"quantity": 0, "price": 0.0, "value": 0.0}
             }
@@ -290,14 +287,14 @@ def main():
         snapshot_for_save["positions_json"] = json.dumps(
             snapshot_for_save["positions"], ensure_ascii=False
         )
-        del snapshot_for_save["positions"]  # 删除原始positions字段
+        del snapshot_for_save["positions"]  # 删除positions字段
 
         snapshots_df = pd.DataFrame([snapshot_for_save])
         snapshots_file = c6_dir / "portfolio_snapshots.parquet"
         snapshots_df.to_parquet(snapshots_file, index=False)
-        logger.info(f"投资组合快照已保存: {snapshots_file}")
+        logger.info(f"投资组合快照已保存? {snapshots_file}")
 
-        # 保存资金权益曲线（简化版）
+        # 保存权益曲线
         equity_curve = pd.DataFrame(
             [
                 {
@@ -311,30 +308,30 @@ def main():
         )
         equity_file = c6_dir / "cash_equity_curve.parquet"
         equity_curve.to_parquet(equity_file, index=False)
-        logger.info(f"资金权益曲线已保存: {equity_file}")
+        logger.info(f"权益曲线已保存? {equity_file}")
 
         # 保存执行统计
         stats_file = c6_dir / "execution_stats.json"
         with open(stats_file, "w", encoding="utf-8") as f:
             json.dump(execution_stats, f, indent=2, ensure_ascii=False)
-        logger.info(f"执行统计已保存: {stats_file}")
+        logger.info(f"执行统计已保存? {stats_file}")
 
-        # 7. 输出摘要
-        logger.info("\n=== C6模拟撮合结果摘要 ===")
-        logger.info(f"总订单数: {execution_stats['total_orders']}")
-        logger.info(f"成交订单数: {execution_stats['executed_orders']}")
-        logger.info(f"跳过订单数: {execution_stats['skipped_orders']}")
+        # 7. 结束
+        logger.info("\n=== C6模拟执行引擎结束 ===")
+        logger.info(f"总订单数量: {execution_stats['total_orders']}")
+        logger.info(f"执行订单数量: {execution_stats['executed_orders']}")
+        logger.info(f"跳过订单数量: {execution_stats['skipped_orders']}")
         logger.info(f"总交易金额: {execution_stats['total_trade_value']:,.2f}元")
-        logger.info(f"总手续费: {execution_stats['total_commission']:,.2f}元")
-        logger.info(f"总滑点成本: {execution_stats['total_slippage']:,.4f}元")
-        logger.info(f"投资组合总值: {snapshot['total_value']:,.2f}元")
+        logger.info(f"总佣金: {execution_stats['total_commission']:,.2f}元")
+        logger.info(f"总滑点: {execution_stats['total_slippage']:,.4f}元")
+        logger.info(f"最终组合价值: {snapshot['total_value']:,.2f}元")
         logger.info(f"收益率: {snapshot['return_rate']:.2%}")
-        logger.info(f"持仓标的数: {snapshot['position_count']}")
+        logger.info(f"持仓股票数量: {snapshot['position_count']}")
 
-        logger.info("C6模拟撮合任务完成")
+        logger.info("C6模拟执行引擎结束")
 
     except Exception as e:
-        logger.error(f"C6模拟撮合任务失败: {e}")
+        logger.error(f"C6模拟执行引擎执行失败: {e}")
         raise
 
 

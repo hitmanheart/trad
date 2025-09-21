@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 class OrderExecutor:
     """
-    订单执行器类，负责15分钟成交率监控与分批下单
+    订单执行器类，负责15分钟批量交易的执行与管理
     """
 
     def __init__(self, trader_id, config=None):
@@ -22,10 +22,10 @@ class OrderExecutor:
         self.execution_thread = None  # 执行线程
         self.market_open_time = datetime.strptime("09:30", "%H:%M").time()
         self.market_close_time = datetime.strptime("15:00", "%H:%M").time()
-        self.batch_interval = self.config.get("batch_interval_minutes", 15)  # 分批下单间隔（分钟）
+        self.batch_interval = self.config.get("batch_interval_minutes", 15)  # 批量交易间隔，分钟
         self.last_execution_time = None
-        self.min_order_size = self.config.get("min_order_size", 100)  # 最小下单数量
-        self.max_order_size = self.config.get("max_order_size", 10000)  # 最大下单数量
+        self.min_order_size = self.config.get("min_order_size", 100)  # 最小交易数量
+        self.max_order_size = self.config.get("max_order_size", 10000)  # 最大交易数量
         self.order_book = {}
 
     def start(self):
@@ -69,7 +69,7 @@ class OrderExecutor:
                 logger.error(f"订单缺少必要字段: {field}")
                 return False
 
-        if not isinstance(order["quantity"], int | float) or not (
+        if not isinstance(order["quantity"], (int, float)) or not (
             self.min_order_size <= order["quantity"] <= self.max_order_size
         ):
             logger.error(f"订单数量无效: {order['quantity']}")
@@ -106,12 +106,12 @@ class OrderExecutor:
             time.sleep(10)  # 等待10秒后再次检查
 
     def _execute_batch_orders(self, current_date, current_time):
-        """执行一批订单"""
+        """执行批量订单"""
         if not self.order_queue:
             logger.info("没有待执行的订单")
             return
 
-        logger.info(f"开始执行一批订单，共 {len(self.order_queue)} 个订单")
+        logger.info(f"开始执行批量订单，共 {len(self.order_queue)} 个订单")
 
         # 按股票代码分组订单
         orders_by_ticker = defaultdict(list)
@@ -121,10 +121,10 @@ class OrderExecutor:
         executed_count = 0
         failed_count = 0
 
-        # 模拟获取数据和执行
+        # 模拟获取数据并执行
         for _, orders in orders_by_ticker.items():
             # 模拟获取流动性
-            liquidity_score = 0.8  # 假设流动性良好
+            liquidity_score = 0.8  # 假设流动性评分
             # 模拟获取价格
             price = orders[0].get("price", 10.0)  # 使用订单价格或模拟市价
 
@@ -158,11 +158,11 @@ class OrderExecutor:
                 f"执行订单: {order['ticker']}, 操作: {order['action']}, "
                 f"数量: {quantity}, 价格: {price}"
             )
-            # 实际应连接交易接口
+            # 实际应该接入交易接口
             success = True  # 模拟成功
             executed_price = price  # 模拟成交价
 
-            # 更新订单簿（简化模拟）
+            # 更新订单簿（简单模拟）
             if order["ticker"] not in self.order_book:
                 self.order_book[order["ticker"]] = []
 
@@ -195,6 +195,7 @@ if __name__ == "__main__":
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
     )
+
     # 创建订单执行器
     executor = OrderExecutor(trader_id="test_trader")
 

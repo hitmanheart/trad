@@ -1,7 +1,7 @@
 """向后兼容性适配器
 
-为现有BaseEnvTrader子类和news/ml模块提供适配器，
-确保现有代码无需修改即可使用新的统一训练引擎。
+为现有BaseEnvTrader子类和news/ml推理提供适配器，
+简化现有代码无需大幅修改即可使用新的统一训练引擎。
 """
 
 import datetime
@@ -20,15 +20,13 @@ logger = logging.getLogger(__name__)
 
 class LegacyTrainingManagerAdapter:
     """传统训练管理器适配器
-
     为strategies/training_manager.py提供向后兼容的接口。
     """
 
     def __init__(self, config_path: str = None):
         """初始化适配器
-
         Args:
-            config_path: 配置文件路径（保持向后兼容）
+            config_path: 配置文件路径，可选向后兼容
         """
         self.config_path = config_path
         self.unified_coordinator = UnifiedTrainingCoordinator()
@@ -46,7 +44,7 @@ class LegacyTrainingManagerAdapter:
         logger.info("传统训练管理器适配器初始化完成")
 
     def setup(self, config: dict[str, Any] = None):
-        """设置训练环境（兼容原有接口）"""
+        """设置训练环境，向后兼容接口"""
         warnings.warn(
             "TrainingManager.setup() 已废弃，请使用 UnifiedTrainingCoordinator",
             DeprecationWarning,
@@ -61,7 +59,7 @@ class LegacyTrainingManagerAdapter:
         logger.info("传统训练管理器设置完成")
 
     def stage_one_training(self, **kwargs) -> dict[str, Any]:
-        """第一阶段训练（兼容原有接口）"""
+        """第一阶段训练，向后兼容接口"""
         warnings.warn(
             "TrainingManager.stage_one_training() 已废弃，请使用 UnifiedTrainingEngine.train()",
             DeprecationWarning,
@@ -92,7 +90,7 @@ class LegacyTrainingManagerAdapter:
             }
         )
 
-        # 转换结果格式以保持兼容性
+        # 转换结果格式以保持向后兼容
         return {
             "success": result.success,
             "final_reward": result.final_metrics.get("reward", 0),
@@ -102,7 +100,7 @@ class LegacyTrainingManagerAdapter:
         }
 
     def stage_two_training(self, **kwargs) -> dict[str, Any]:
-        """第二阶段训练（兼容原有接口）"""
+        """第二阶段训练，向后兼容接口"""
         warnings.warn(
             "TrainingManager.stage_two_training() 已废弃，请使用 UnifiedTrainingEngine.train()",
             DeprecationWarning,
@@ -142,16 +140,16 @@ class LegacyTrainingManagerAdapter:
         }
 
     def load_training_status(self) -> dict[str, Any]:
-        """加载训练状态（兼容原有接口）"""
+        """加载训练状态，向后兼容接口"""
         return self.training_status.copy()
 
     def save_training_status(self, status: dict[str, Any]):
-        """保存训练状态（兼容原有接口）"""
+        """保存训练状态，向后兼容接口"""
         self.training_status.update(status)
         self.training_status["last_update"] = datetime.datetime.now()
 
     def get_training_status(self) -> dict[str, Any]:
-        """获取训练状态（兼容原有接口）"""
+        """获取训练状态，向后兼容接口"""
         return self.training_status.copy()
 
     def _convert_legacy_config(self, config: dict[str, Any]) -> TrainingConfig:
@@ -174,7 +172,6 @@ class LegacyTrainingManagerAdapter:
 
 class LegacyTrainingCoordinatorAdapter:
     """传统训练协调器适配器
-
     为news/training_coordinator.py提供向后兼容的接口。
     """
 
@@ -188,7 +185,7 @@ class LegacyTrainingCoordinatorAdapter:
     def add_training_task(
         self, task_type: str, model_name: str, data_source: str, priority: str = "normal", **kwargs
     ) -> str:
-        """添加训练任务（兼容原有接口）"""
+        """添加训练任务，向后兼容接口"""
         warnings.warn(
             "TrainingCoordinator.add_training_task() 接口已更新，"
             "建议使用新的 UnifiedTrainingCoordinator",
@@ -219,7 +216,7 @@ class LegacyTrainingCoordinatorAdapter:
         return self.unified_coordinator.add_task(task)
 
     def trigger_emergency_training(self, model_name: str, reason: str, **kwargs) -> str:
-        """触发紧急训练（兼容原有接口）"""
+        """触发紧急训练，向后兼容接口"""
         warnings.warn(
             "TrainingCoordinator.trigger_emergency_training() 接口已更新",
             DeprecationWarning,
@@ -240,23 +237,27 @@ class LegacyTrainingCoordinatorAdapter:
         return self.unified_coordinator.add_task(task)
 
     def start_scheduler(self):
-        """启动调度器（兼容原有接口）"""
+        """启动调度器，向后兼容接口"""
         warnings.warn(
-            "TrainingCoordinator.start_scheduler() 接口保持兼容", DeprecationWarning, stacklevel=2
+            "TrainingCoordinator.start_scheduler() 接口保持向后兼容",
+            DeprecationWarning,
+            stacklevel=2,
         )
 
         self.unified_coordinator.start()
 
     def stop_scheduler(self):
-        """停止调度器（兼容原有接口）"""
+        """停止调度器，向后兼容接口"""
         warnings.warn(
-            "TrainingCoordinator.stop_scheduler() 接口保持兼容", DeprecationWarning, stacklevel=2
+            "TrainingCoordinator.stop_scheduler() 接口保持向后兼容",
+            DeprecationWarning,
+            stacklevel=2,
         )
 
         self.unified_coordinator.stop()
 
     def get_status(self) -> dict[str, Any]:
-        """获取状态（兼容原有接口）"""
+        """获取状态，向后兼容接口"""
         status = self.unified_coordinator.get_status()
 
         # 转换为传统格式
@@ -270,7 +271,7 @@ class LegacyTrainingCoordinatorAdapter:
         }
 
     def get_task_history(self, limit: int = 100) -> list[dict[str, Any]]:
-        """获取任务历史（兼容原有接口）"""
+        """获取任务历史，向后兼容接口"""
         history = self.unified_coordinator.get_task_history(limit)
 
         # 转换为传统格式
@@ -293,13 +294,11 @@ class LegacyTrainingCoordinatorAdapter:
 
 class BaseEnvTraderAdapter:
     """BaseEnvTrader适配器
-
     为现有BaseEnvTrader子类提供统一训练引擎的适配。
     """
 
     def __init__(self, trader_instance: Any):
         """初始化适配器
-
         Args:
             trader_instance: BaseEnvTrader实例
         """
@@ -367,9 +366,8 @@ class BaseEnvTraderAdapter:
 
 
 class NewsMLAdapter:
-    """News ML模块适配器
-
-    为news/ml模块提供统一训练引擎的适配。
+    """News ML推理适配器
+    为news/ml推理提供统一训练引擎的适配。
     """
 
     def __init__(self):
@@ -396,7 +394,7 @@ class AdaptedModelTrainer:
         self.trainer = trainer_instance
         self.adapter = adapter
 
-        # 保持原有接口
+        # 代理原有接口
         for attr_name in dir(trainer_instance):
             if not attr_name.startswith("_") and not hasattr(self, attr_name):
                 setattr(self, attr_name, getattr(trainer_instance, attr_name))
@@ -457,7 +455,7 @@ class AdaptedAnomalyDetector:
         self.detector = detector_instance
         self.adapter = adapter
 
-        # 保持原有接口
+        # 代理原有接口
         for attr_name in dir(detector_instance):
             if not attr_name.startswith("_") and not hasattr(self, attr_name):
                 setattr(self, attr_name, getattr(detector_instance, attr_name))
@@ -492,7 +490,7 @@ class AdaptedAnomalyDetector:
 class BackwardCompatibilityManager:
     """向后兼容性管理器
 
-    统一管理所有适配器，提供便捷的兼容性接口。
+    统一管理所有适配器，提供便捷的向后兼容性接口。
     """
 
     def __init__(self):
@@ -530,7 +528,7 @@ class BackwardCompatibilityManager:
         return self.news_ml_adapter.adapt_anomaly_detector(detector_instance)
 
     def check_compatibility(self, instance: Any) -> dict[str, Any]:
-        """检查实例的兼容性"""
+        """检查实例的向后兼容性"""
         compatibility_info = {
             "instance_type": type(instance).__name__,
             "is_compatible": False,
@@ -539,7 +537,7 @@ class BackwardCompatibilityManager:
             "recommendations": [],
         }
 
-        # 检查BaseEnvTrader兼容性
+        # 检查BaseEnvTrader向后兼容性
         trader_methods = ["train", "predict", "save_model", "load_model"]
         if all(hasattr(instance, method) for method in trader_methods):
             compatibility_info["is_compatible"] = True
@@ -548,13 +546,13 @@ class BackwardCompatibilityManager:
             missing = [m for m in trader_methods if not hasattr(instance, m)]
             compatibility_info["missing_methods"].extend(missing)
 
-        # 检查ModelTrainer兼容性
+        # 检查ModelTrainer向后兼容性
         trainer_methods = ["train", "predict", "save_model"]
         if all(hasattr(instance, method) for method in trainer_methods):
             compatibility_info["is_compatible"] = True
             compatibility_info["available_adapters"].append("AdaptedModelTrainer")
 
-        # 检查AnomalyDetector兼容性
+        # 检查AnomalyDetector向后兼容性
         detector_methods = ["fit", "predict"]
         if all(hasattr(instance, method) for method in detector_methods):
             compatibility_info["is_compatible"] = True
@@ -572,52 +570,8 @@ class BackwardCompatibilityManager:
 
         return compatibility_info
 
-    def migrate_legacy_code(self, code_path: str) -> dict[str, Any]:
-        """分析并提供传统代码迁移建议"""
-        migration_info = {
-            "file_path": code_path,
-            "legacy_patterns": [],
-            "migration_suggestions": [],
-            "estimated_effort": "low",
-        }
 
-        try:
-            with open(code_path, encoding="utf-8") as f:
-                content = f.read()
-
-            # 检查传统模式
-            legacy_patterns = [
-                (
-                    "from strategies.training_manager import TrainingManager",
-                    "使用 LegacyTrainingManagerAdapter 或迁移到 UnifiedTrainingCoordinator",
-                ),
-                (
-                    "from news.training_coordinator import TrainingCoordinator",
-                    "使用 LegacyTrainingCoordinatorAdapter 或迁移到 UnifiedTrainingCoordinator",
-                ),
-                ("BaseEnvTrader", "考虑使用 BaseEnvTraderAdapter 包装现有实例"),
-                ("ModelTrainer", "考虑使用 AdaptedModelTrainer 包装现有实例"),
-            ]
-
-            for pattern, suggestion in legacy_patterns:
-                if pattern in content:
-                    migration_info["legacy_patterns"].append(pattern)
-                    migration_info["migration_suggestions"].append(suggestion)
-
-            # 估算迁移工作量
-            if len(migration_info["legacy_patterns"]) > 5:
-                migration_info["estimated_effort"] = "high"
-            elif len(migration_info["legacy_patterns"]) > 2:
-                migration_info["estimated_effort"] = "medium"
-
-        except Exception as e:
-            logger.error(f"分析文件失败: {e}")
-            migration_info["error"] = str(e)
-
-        return migration_info
-
-
-# 全局兼容性管理器实例
+# 全局向后兼容性管理器实例
 compatibility_manager = BackwardCompatibilityManager()
 
 
@@ -638,5 +592,5 @@ def adapt_anomaly_detector(detector_instance: Any) -> AdaptedAnomalyDetector:
 
 
 def check_compatibility(instance: Any) -> dict[str, Any]:
-    """检查实例兼容性的便捷函数"""
+    """检查实例向后兼容性的便捷函数"""
     return compatibility_manager.check_compatibility(instance)

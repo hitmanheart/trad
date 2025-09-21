@@ -1,8 +1,8 @@
 """
 事件队列实现
 
-提供线程安全的事件队列，用于事件驱动回测框架中的事件存储和分发。
-基于 backtest_engine.py 中的使用模式设计。
+提供线程安全的事件队列, 用于事件驱动回测框架中的事件存储和分发.
+基于 backtest_engine.py 中的使用模式设计.
 """
 
 import queue
@@ -14,8 +14,8 @@ class EventQueue:
     """
     事件队列类
 
-    提供线程安全的事件队列机制，支持事件的存储、获取和分发。
-    用于事件驱动回测框架中协调不同组件之间的通信。
+    提供线程安全的事件队列机制, 支持事件的存储、获取和分发.
+    用于事件驱动回测框架中协调不同组件之间的通信.
     """
 
     def __init__(self, maxsize: int = 0):
@@ -23,7 +23,7 @@ class EventQueue:
         初始化事件队列
 
         Args:
-            maxsize: 队列最大大小，0表示无限制
+            maxsize: 队列最大大小, 0表示无限制
         """
         self._queue = queue.Queue(maxsize=maxsize)
 

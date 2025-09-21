@@ -57,8 +57,8 @@ class DataCleaner:
         """
         统一缺失值处理：
         config: {
-        'default_strategy': 'mean'|'median'|'mode'|'ffill'|'bfill'|"
-        "{'method':'constant','value':X}|'drop',
+        'default_strategy': 'mean'|'median'|'mode'|'ffill'|'bfill'|
+                            {'method':'constant','value':X}|'drop',
         'per_field_strategy': {col: same as default_strategy}
         }
         """

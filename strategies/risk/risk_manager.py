@@ -12,7 +12,7 @@ from strategies.risk.optimizer import RiskParameterOptimizer
 
 class RiskManager:
     """
-    风险管理类，负责监控和控制交易风险
+    风险管理类，负责监控和控制交易风险。
     支持动态风险参数调整、多级风险评估等功能
     """
 
@@ -524,8 +524,8 @@ class RiskManager:
         self.current_cvar = metrics.get("mean_cvar", self.current_cvar)
 
         self.logger.info(
-            f"RiskManager 已通过评估指标更新: 夏普率={self.current_sharpe_ratio}, "
-            f"最大回撤={self.current_max_drawdown}, CVaR={self.current_cvar}"
+            f"RiskManager 已通过评估指标更新: 夏普率 {self.current_sharpe_ratio}, "
+            f"最大回撤 {self.current_max_drawdown}, CVaR={self.current_cvar}"
         )
 
     def size_positions(

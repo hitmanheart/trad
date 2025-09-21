@@ -1,6 +1,6 @@
 """日期工具类
 
-提供统一的日期处理功能，包括日期解析、格式化、范围计算等。
+提供统一的日期处理功能, 包括日期解析、格式化、范围计算等.
 """
 
 import re
@@ -92,18 +92,18 @@ class DateUtils:
         Returns:
             (开始日期, 结束日期) 或 None
         """
-        # 常见的日期格式模式
+        # 常见的日期格式模式（按优先级排序，更具体的模式在前）
         date_patterns = [
+            # 日期范围格式: YYYYMMDD_YYYYMMDD
+            r"(\d{8})_(\d{8})",
+            # 日期范围格式: YYYY-MM-DD_YYYY-MM-DD
+            r"(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})",
             # YYYYMMDD格式
             r"(\d{8})",
             # YYYY-MM-DD格式
             r"(\d{4}-\d{2}-\d{2})",
             # YYYY_MM_DD格式
             r"(\d{4}_\d{2}_\d{2})",
-            # 日期范围格式：YYYYMMDD_YYYYMMDD
-            r"(\d{8})_(\d{8})",
-            # 日期范围格式：YYYY-MM-DD_YYYY-MM-DD
-            r"(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})",
         ]
 
         for pattern in date_patterns:
@@ -178,7 +178,7 @@ class DateUtils:
 
     @classmethod
     def get_trading_days_count(cls, start_date: datetime, end_date: datetime) -> int:
-        """获取交易日天数（简单估算，不考虑节假日）
+        """获取交易日天数（简单估算, 不考虑节假日）
 
         Args:
             start_date: 开始日期
@@ -191,7 +191,7 @@ class DateUtils:
             return 0
 
         total_days = (end_date - start_date).days + 1
-        # 简单估算：去掉周末（约占2/7）
+        # 简单估算: 去掉周末（约占2/7）
         return int(total_days * 5 / 7)
 
     @classmethod

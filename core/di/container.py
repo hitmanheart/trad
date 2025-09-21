@@ -1,30 +1,22 @@
 """依赖注入容器实现
 
-提供轻量级的依赖注入容器，支持组件注册、解析和生命周期管理。
-"""
+提供服务注册、解析和依赖管理功能。"""
 
 import inspect
-import logging
 import threading
 from collections.abc import Callable
-from typing import Any, TypeVar, Union
-
-from core.exceptions import ServiceNotFoundException
-from core.interfaces.i_dependency_container import (
-    CircularDependencyError,
-    DependencyResolutionError,
-    IDependencyContainer,
-    IDependencyScope,
-    LifecycleScope,
-)
-
-# Backward compatibility alias
-LifecycleType = LifecycleScope
+from enum import Enum
+from typing import Any, TypeVar
 
 T = TypeVar("T")
 
-# 创建logger实例
-logger = logging.getLogger(__name__)
+
+class LifecycleScope(Enum):
+    """生命周期作用域"""
+
+    TRANSIENT = "transient"
+    SINGLETON = "singleton"
+    SCOPED = "scoped"
 
 
 class ComponentRegistration:
@@ -33,175 +25,156 @@ class ComponentRegistration:
     def __init__(
         self,
         interface: type,
-        implementation: type | Callable,
-        scope: LifecycleScope,
+        implementation: type | Callable | None = None,
+        scope: LifecycleScope = LifecycleScope.TRANSIENT,
         name: str | None = None,
-        factory: Callable | None = None,
         instance: Any = None,
+        factory: Callable[["Container"], Any] | None = None,
     ):
         self.interface = interface
         self.implementation = implementation
         self.scope = scope
         self.name = name
-        self.factory = factory
         self.instance = instance
+        self.factory = factory
         self.is_instance = instance is not None
 
 
-class Container(IDependencyContainer):
-    """依赖注入容器实现"""
+class CircularDependencyError(Exception):
+    """循环依赖异常"""
+
+    pass
+
+
+class DependencyResolutionError(Exception):
+    """依赖解析异常"""
+
+    pass
+
+
+class IDependencyScope:
+    """依赖作用域接口"""
+
+    def resolve(self, interface: type[T], name: str | None = None) -> T:
+        """解析组件"""
+        raise NotImplementedError
+
+    def dispose(self) -> None:
+        """释放资源"""
+        raise NotImplementedError
+
+    def __enter__(self) -> "IDependencyScope":
+        raise NotImplementedError
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        raise NotImplementedError
+
+
+class Container:
+    """依赖注入容器"""
+
+    _instance = None
+    _instance_lock = threading.Lock()
 
     def __init__(self):
         self._registrations: dict[str, ComponentRegistration] = {}
         self._singletons: dict[str, Any] = {}
+        self._resolution_stack: list[str] = []  # 用于检测循环依赖
         self._lock = threading.RLock()
-        self._resolution_stack: list[str] = []
-        self._services: dict[str, ComponentRegistration] = {}
-        self._instances: dict[str, Any] = {}
+
+    @classmethod
+    def get_instance(cls) -> "Container":
+        """获取单例实例"""
+        if cls._instance is None:
+            with cls._instance_lock:
+                if cls._instance is None:
+                    cls._instance = cls()
+        return cls._instance
+
+    def clear_instance(self) -> None:
+        """清除单例实例"""
+        with self._instance_lock:
+            if self._instance is not None:
+                self._instance.clear()
+                self._instance = None
 
     def _get_key(self, interface: type, name: str | None = None) -> str:
-        """生成注册键"""
-        if isinstance(interface, str):
-            base_key = interface
-        else:
-            # 简化键生成逻辑，优先使用__name__属性
-            if hasattr(interface, "__name__"):
-                base_key = interface.__name__
-            else:
-                base_key = str(interface)
-        return f"{base_key}#{name}" if name else base_key
+        """获取注册键"""
+        return f"{interface.__module__}.{interface.__qualname__}:{name or ''}"
 
     def register(
         self,
-        interface: type[T],
-        implementation: type[T] | Callable[[], T],
-        scope: Union[LifecycleScope, "LifecycleType"] = LifecycleScope.SINGLETON,
+        interface: type,
+        implementation: type | Callable | None = None,
+        scope: LifecycleScope = LifecycleScope.TRANSIENT,
         name: str | None = None,
-    ) -> "Container":
+        instance: Any = None,
+        factory: Callable[["Container"], Any] | None = None,
+    ) -> None:
         """注册组件"""
-        key = self._get_key(interface, name)
-
         with self._lock:
+            key = self._get_key(interface, name)
+
+            # 检查是否已注册
+            if key in self._registrations:
+                raise ValueError(f"组件 {interface.__name__} 已注册")
+
+            # 创建注册信息
             registration = ComponentRegistration(
-                interface=interface, implementation=implementation, scope=scope, name=name
+                interface, implementation, scope, name, instance, factory
             )
             self._registrations[key] = registration
 
-        return self
-
-    def register_instance(
-        self, interface: type[T], instance: T, name: str | None = None
-    ) -> "Container":
-        """注册实例"""
-        key = self._get_key(interface, name)
-
-        with self._lock:
-            registration = ComponentRegistration(
-                interface=interface,
-                implementation=type(instance),
-                scope=LifecycleScope.SINGLETON,
-                name=name,
-                instance=instance,
-            )
-            self._registrations[key] = registration
-            self._singletons[key] = instance
-
-        return self
-
-    def register_factory(
-        self,
-        interface: type[T],
-        factory: Callable[["Container"], T],
-        scope: Union[LifecycleScope, "LifecycleType"] = LifecycleScope.SINGLETON,
-        name: str | None = None,
-    ) -> "Container":
-        """注册工厂函数"""
-        key = self._get_key(interface, name)
-
-        with self._lock:
-            registration = ComponentRegistration(
-                interface=interface, implementation=None, scope=scope, name=name, factory=factory
-            )
-            self._registrations[key] = registration
-
-        return self
+            # 如果是单例实例, 直接缓存
+            if scope == LifecycleScope.SINGLETON and instance is not None:
+                self._singletons[key] = instance
 
     def resolve(self, interface: type[T], name: str | None = None) -> T:
         """解析组件"""
-        # 处理Optional类型，提取实际类型
-        actual_interface = self._extract_actual_type_from_optional(interface)
-
-        # 处理字符串前向引用
-        resolved_interface = actual_interface
-        if isinstance(actual_interface, str):
-            # 尝试在调用栈中找到合适的模块来解析字符串引用
-            import sys
-
-            frame = sys._getframe(1)
-            while frame:
-                if "self" in frame.f_locals and hasattr(frame.f_locals["self"], "__class__"):
-                    module = inspect.getmodule(frame.f_locals["self"].__class__)
-                    if module and hasattr(module, actual_interface):
-                        resolved_interface = getattr(module, actual_interface)
-                        break
-                frame = frame.f_back
-
-            # 如果还没找到，尝试在所有已加载的模块中查找
-            if resolved_interface == actual_interface:
-                for _, module_obj in sys.modules.items():
-                    if module_obj and hasattr(module_obj, actual_interface):
-                        resolved_interface = getattr(module_obj, actual_interface)
-                        break
-
-        key = self._get_key(resolved_interface, name)
+        key = self._get_key(interface, name)
 
         # 检查循环依赖
         if key in self._resolution_stack:
-            cycle = " -> ".join(self._resolution_stack + [key])
-            raise CircularDependencyError(f"检测到循环依赖: {cycle}")
+            chain = " -> ".join(self._resolution_stack)
+            raise CircularDependencyError(f"检测到循环依赖: {chain} -> {interface.__name__}")
 
         with self._lock:
+            # 检查注册
             if key not in self._registrations:
-                # 处理不同类型的interface
-                if isinstance(interface, str):
-                    interface_name = interface
-                elif isinstance(resolved_interface, str):
-                    interface_name = resolved_interface
-                elif hasattr(resolved_interface, "__name__"):
-                    interface_name = resolved_interface.__name__
+                # 尝试按类型解析
+                for reg_key, registration in self._registrations.items():
+                    if registration.interface == interface and registration.name is None:
+                        key = reg_key
+                        break
                 else:
-                    interface_name = str(resolved_interface)
-                raise ServiceNotFoundException(f"Service not registered: {interface_name}")
+                    raise DependencyResolutionError(f"未注册的组件: {interface.__name__}")
 
             registration = self._registrations[key]
 
-            # 如果是已注册的实例，直接返回
+            # 处理实例
             if registration.is_instance:
                 return registration.instance
 
-            # 单例模式检查
-            if registration.scope == LifecycleScope.SINGLETON and key in self._singletons:
-                return self._singletons[key]
+            # 检查单例
+            if registration.scope == LifecycleScope.SINGLETON:
+                if key in self._singletons:
+                    return self._singletons[key]
 
-            # 创建实例
+            # 添加到解析栈
             self._resolution_stack.append(key)
+
             try:
+                # 创建实例
                 instance = self._create_instance(registration)
 
-                # 单例缓存
+                # 缓存单例
                 if registration.scope == LifecycleScope.SINGLETON:
                     self._singletons[key] = instance
 
                 return instance
             finally:
-                self._resolution_stack.pop()
-
-    def try_resolve(self, interface: type[T], name: str | None = None) -> T | None:
-        """尝试解析组件"""
-        try:
-            return self.resolve(interface, name)
-        except DependencyResolutionError:
-            return None
+                # 从解析栈移除
+                self._resolution_stack.remove(key)
 
     def is_registered(self, interface: type, name: str | None = None) -> bool:
         """检查组件是否已注册"""
@@ -214,27 +187,17 @@ class Container(IDependencyContainer):
 
         for _key, reg in self._registrations.items():
             if interface is None or reg.interface == interface:
-                # 处理interface和implementation可能是UnionType的情况
-                interface_name = (
-                    reg.interface.__name__
-                    if hasattr(reg.interface, "__name__")
-                    else str(reg.interface)
+                registrations.append(
+                    {
+                        "interface": reg.interface.__name__,
+                        "implementation": reg.implementation.__name__
+                        if reg.implementation
+                        else "Factory",
+                        "scope": reg.scope.value,
+                        "name": reg.name,
+                        "is_instance": reg.is_instance,
+                    }
                 )
-                implementation_name = (
-                    reg.implementation.__name__
-                    if hasattr(reg.implementation, "__name__")
-                    else str(reg.implementation)
-                )
-
-                registration_dict = {
-                    "interface": interface_name,
-                    "implementation": implementation_name,
-                    "scope": reg.scope.value if hasattr(reg.scope, "value") else str(reg.scope),
-                    "name": reg.name,
-                    "is_instance": reg.is_instance,
-                    "has_factory": reg.factory is not None,
-                }
-                registrations.append(registration_dict)
 
         return registrations
 
@@ -267,21 +230,18 @@ class Container(IDependencyContainer):
                                 if module and hasattr(module, annotation):
                                     annotation = getattr(module, annotation)
                                 else:
-                                    # 如果无法解析，使用字符串作为键
+                                    # 如果无法解析, 使用字符串作为键
                                     param_key = annotation
                                     if (
                                         param_key not in self._registrations
                                         and param.default == inspect.Parameter.empty
                                     ):
-                                        # 处理interface可能是UnionType的情况
-                                        interface_name = (
-                                            registration.interface.__name__
-                                            if hasattr(registration.interface, "__name__")
-                                            else str(registration.interface)
+                                        # 修复行过长问题
+                                        error_msg = (
+                                            f"组件 {registration.interface.__name__} 的依赖 "
+                                            f"{annotation} 未注册"
                                         )
-                                        errors.append(
-                                            f"组件 {interface_name} 的依赖 {annotation} 未注册"
-                                        )
+                                        errors.append(error_msg)
                                     continue
 
                             param_key = self._get_key(annotation)
@@ -289,29 +249,20 @@ class Container(IDependencyContainer):
                                 param_key not in self._registrations
                                 and param.default == inspect.Parameter.empty
                             ):
-                                # 处理不同类型的annotation
-                                if isinstance(param.annotation, str):
-                                    param_name = annotation
-                                elif hasattr(annotation, "__name__"):
-                                    param_name = annotation.__name__
-                                else:
-                                    # 处理UnionType等没有__name__属性的类型
-                                    param_name = str(annotation)
-                                # 处理interface可能是UnionType的情况
-                                interface_name = (
-                                    registration.interface.__name__
-                                    if hasattr(registration.interface, "__name__")
-                                    else str(registration.interface)
+                                param_name = (
+                                    annotation
+                                    if isinstance(param.annotation, str)
+                                    else getattr(annotation, "__name__", str(annotation))
                                 )
-                                errors.append(f"组件 {interface_name} 的依赖 {param_name} 未注册")
+                                # 修复行过长问题
+                                error_msg = (
+                                    f"组件 {registration.interface.__name__} 的依赖 "
+                                    f"{param_name} 未注册"
+                                )
+                                errors.append(error_msg)
             except Exception as e:
-                # 处理interface可能是UnionType的情况
-                interface_name = (
-                    registration.interface.__name__
-                    if hasattr(registration.interface, "__name__")
-                    else str(registration.interface)
-                )
-                errors.append(f"验证组件 {interface_name} 时出错: {str(e)}")
+                error_msg = f"验证组件 {registration.interface.__name__} 时出错: {str(e)}"
+                errors.append(error_msg)
 
         return errors
 
@@ -322,86 +273,13 @@ class Container(IDependencyContainer):
             self._singletons.clear()
             self._resolution_stack.clear()
 
-    def _is_optional_type(self, annotation: Any) -> bool:
-        """检查类型是否为Optional类型"""
-        import typing
-
-        # 处理Python 3.10+的Union语法
-        if hasattr(typing, "get_origin") and hasattr(typing, "get_args"):
-            origin = typing.get_origin(annotation)
-            if origin is Union or origin is typing.Union:
-                args = typing.get_args(annotation)
-                # Optional[T] 等价于 Union[T, None]
-                return len(args) == 2 and type(None) in args
-
-        # 处理字符串形式的类型注解
-        if isinstance(annotation, str):
-            return annotation.startswith("Optional[") or "None" in annotation
-
-        # 处理旧版本Python的Union类型
-        if hasattr(annotation, "__origin__"):
-            if annotation.__origin__ is Union:
-                return type(None) in annotation.__args__
-
-        return False
-
-    def _extract_actual_type_from_optional(self, annotation: Any) -> Any:
-        """从Optional类型中提取实际类型"""
-        import typing
-
-        # 处理Python 3.10+的Union语法
-        if hasattr(typing, "get_origin") and hasattr(typing, "get_args"):
-            origin = typing.get_origin(annotation)
-            if origin is Union or origin is typing.Union:
-                args = typing.get_args(annotation)
-                # Optional[T] 等价于 Union[T, None]
-                if len(args) == 2 and type(None) in args:
-                    return args[0] if args[1] is type(None) else args[1]
-                # 对于复杂的Union类型，如Union[dict, str, None]，返回第一个非None类型
-                elif len(args) > 2 and type(None) in args:
-                    non_none_args = [arg for arg in args if arg is not type(None)]
-                    if non_none_args:
-                        return non_none_args[0]  # 返回第一个非None类型
-
-        # 处理字符串形式的类型注解
-        if isinstance(annotation, str):
-            if annotation.startswith("Optional[") and annotation.endswith("]"):
-                return annotation[9:-1]  # 提取Optional[T]中的T
-            # 处理复杂的Union字符串，如"dict[str, typing.Any] | str | None"
-            if "|" in annotation and "None" in annotation:
-                parts = [part.strip() for part in annotation.split("|")]
-                non_none_parts = [part for part in parts if part != "None"]
-                if non_none_parts:
-                    # 对于复杂的Union类型，尝试解析为具体类型
-                    first_type = non_none_parts[0]
-                    # 如果是dict类型，尝试解析为dict
-                    if first_type.startswith("dict["):
-                        return dict
-                    # 如果是str类型，返回str
-                    elif first_type == "str":
-                        return str
-                    # 否则返回字符串形式
-                    return first_type
-
-        # 处理旧版本Python的Union类型
-        if hasattr(annotation, "__origin__"):
-            if annotation.__origin__ is Union and type(None) in annotation.__args__:
-                non_none_args = [arg for arg in annotation.__args__ if arg is not type(None)]
-                if len(non_none_args) == 1:
-                    return non_none_args[0]
-                elif len(non_none_args) > 1:
-                    return non_none_args[0]  # 返回第一个非None类型
-
-        # 如果不是Optional类型，直接返回原类型
-        return annotation
-
     def _create_instance(self, registration: ComponentRegistration) -> Any:
         """创建组件实例"""
         if registration.factory:
             return registration.factory(self)
 
         if not inspect.isclass(registration.implementation):
-            # 如果是函数，直接调用
+            # 如果是函数, 直接调用
             return registration.implementation()
 
         # 获取构造函数参数
@@ -421,7 +299,7 @@ class Container(IDependencyContainer):
                     if module and hasattr(module, annotation):
                         annotation = getattr(module, annotation)
                     else:
-                        # 如果在当前模块找不到，尝试在全局命名空间中查找
+                        # 如果在当前模块找不到, 尝试在全局命名空间中查找
                         import sys
 
                         for _module_name, module_obj in sys.modules.items():
@@ -436,34 +314,20 @@ class Container(IDependencyContainer):
                 except CircularDependencyError:
                     # 循环依赖错误应该直接向上传播
                     raise
-                except (DependencyResolutionError, ServiceNotFoundException) as err:
-                    # 检查是否为Optional类型
-                    is_optional = self._is_optional_type(param.annotation)
-
-                    if param.default == inspect.Parameter.empty and not is_optional:
-                        # 处理不同类型的annotation
-                        if isinstance(param.annotation, str):
-                            param_name = param.annotation
-                        elif hasattr(param.annotation, "__name__"):
-                            param_name = param.annotation.__name__
-                        else:
-                            param_name = str(param.annotation)
-
-                        # 处理interface可能是UnionType的情况
-                        interface_name = (
-                            registration.interface.__name__
-                            if hasattr(registration.interface, "__name__")
-                            else str(registration.interface)
+                except DependencyResolutionError:
+                    if param.default == inspect.Parameter.empty:
+                        param_name = (
+                            param.annotation
+                            if isinstance(param.annotation, str)
+                            else getattr(param.annotation, "__name__", str(param.annotation))
                         )
-                        raise DependencyResolutionError(
-                            f"无法解析组件 {interface_name} 的依赖 {param_name}"
-                        ) from err
-                    elif is_optional:
-                        # 对于Optional类型，传入None
-                        kwargs[param_name] = None
-                    elif param.default != inspect.Parameter.empty:
-                        # 如果有默认值，使用默认值
-                        kwargs[param_name] = param.default
+                        # 修复行过长问题
+                        error_msg = (
+                            f"无法解析组件 {registration.interface.__name__} 的依赖 "
+                            f"{param_name}"
+                        )
+                        # 修复B904异常处理问题
+                        raise DependencyResolutionError(error_msg) from None
 
         return registration.implementation(**kwargs)
 

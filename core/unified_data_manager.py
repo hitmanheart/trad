@@ -1,6 +1,6 @@
 """统一数据管理器
 
-整合UnifiedDataManager和BacktestDataManager的功能，提供：
+整合UnifiedDataManager和BacktestDataManager的功能, 提供:
 1. 统一的数据加载和保存接口
 2. 智能缓存管理
 3. 技术指标集成
@@ -27,14 +27,14 @@ from core.utils import get_git_commit_hash
 class UnifiedDataManager(UnifiedBaseManager):
     """统一数据管理器
 
-    整合所有数据类型的统一管理，包括：
+    整合所有数据类型的统一管理, 包括:
     - 股票数据（日线、分钟线、基础信息）
     - 资金数据（ETF、基金）
     - 指数数据（市场指数、行业指数）
     - 新闻和政策数据（未来扩展）
     """
 
-    # 类属性，用于测试时覆盖数据路径
+    # 类属性, 用于测试时覆盖数据路径
     BASE_DATA_PATH = None
 
     def _get_default_config(self) -> dict[str, Any]:
@@ -77,16 +77,16 @@ class UnifiedDataManager(UnifiedBaseManager):
             from core.data_manager_factory import get_loader
             from core.data_source_helper import get_preferred_data_source
 
-            # 从配置中获取首选数据源，避免硬编码
+            # 从配置中获取首选数据, 避免硬编码
             preferred_source = get_preferred_data_source("stock_basic")
             self.data_loader = get_loader(singleton=True, source=preferred_source)
-            self.logger.info(f"UnifiedDataManager使用数据源: {preferred_source}")
+            self.logger.info(f"UnifiedDataManager使用数据: {preferred_source}")
         else:
             self.data_loader = data_loader
 
         # 初始化技术指标管理器
         self.technical_indicators = get_technical_indicators()
-        # 为了兼容性，也提供indicators属性
+        # 为了兼容性, 也提供indicators属性
         self.indicators = self.technical_indicators
 
         # 缓存管理
@@ -108,7 +108,7 @@ class UnifiedDataManager(UnifiedBaseManager):
         self.data_loader = data_loader
 
     def get_source_priority(self):
-        """获取数据源优先级（向后兼容性方法）"""
+        """获取数据优先级（向后兼容性方法）"""
         return ["unified_source"]
 
     def get_loader(self, source=None):
@@ -147,7 +147,8 @@ class UnifiedDataManager(UnifiedBaseManager):
             )
 
             if data is None or data.empty:
-                return None
+                self.logger.warning(f"股票数据为空, 跳过保存: {symbol}")
+                return False
 
             # 数据预处理
             data = self._preprocess_data(data)
@@ -284,7 +285,7 @@ class UnifiedDataManager(UnifiedBaseManager):
             **kwargs: 其他参数
 
         Returns:
-            资金数据字典，键为数据类型，值为对应的DataFrame
+            资金数据字典, 键为数据类型, 值为对应的DataFrame
         """
         try:
             # 调用get_fund_data方法获取数据
@@ -300,7 +301,7 @@ class UnifiedDataManager(UnifiedBaseManager):
             if fund_data is None:
                 return None
 
-            # 如果指定了数据类型，则过滤结果
+            # 如果指定了数据类型, 则过滤结果
             if data_types is not None:
                 filtered_data = {}
                 for data_type in data_types:
@@ -329,15 +330,15 @@ class UnifiedDataManager(UnifiedBaseManager):
 
         Args:
             symbol: 股票代码
-            start_date: 开始日期，默认为当前日期往前推3年
-            end_date: 结束日期，默认为当前日期
-            source: 数据源，默认使用配置的数据源
+            start_date: 开始日期, 默认为当前日期往前推3年
+            end_date: 结束日期, 默认为当前日期
+            source: 数据, 默认使用配置的数据
             use_cache: 是否使用缓存
             force_refresh: 是否强制刷新缓存
             **kwargs: 其他参数
 
         Returns:
-            资金数据字典，包含各类型资金数据，失败时返回None
+            资金数据字典, 包含各类型资金数据, 失败时返回None
         """
         try:
             # 导入datetime模块和时间窗口配置
@@ -356,8 +357,8 @@ class UnifiedDataManager(UnifiedBaseManager):
                     start_date = start_dt.strftime("%Y-%m-%d")
                     self.logger.debug(f"使用配置化时间窗口: {start_date} - {end_date}")
                 except Exception as e:
-                    # 向后兼容：如果配置加载失败，使用默认值
-                    self.logger.warning(f"时间窗口配置加载失败，使用默认值: {e}")
+                    # 向后兼容: 如果配置加载失败, 使用默认值
+                    self.logger.warning(f"时间窗口配置加载失败, 使用默认值: {e}")
                     end_dt = datetime.strptime(end_date, "%Y-%m-%d")
                     years = get_lookback_years("fund_behavior")
                     start_dt = end_dt - timedelta(days=years * 365)
@@ -395,8 +396,8 @@ class UnifiedDataManager(UnifiedBaseManager):
                 self.logger.error(f"创建Tushare加载器失败: {loader_error}")
                 return None
 
-            # 注意：Tushare的资金数据API主要提供市场整体数据，不是特定股票的数据
-            # 如果需要特定股票的资金数据，可以在这里进行过滤
+            # 注意: Tushare的资金数据API主要提供市场整体数据, 不是特定股票的数据
+            # 如果需要特定股票的资金数据, 可以在这里进行过滤
 
             if fund_data is None:
                 self.logger.warning(f"未能获取资金数据: {symbol}")
@@ -451,15 +452,15 @@ class UnifiedDataManager(UnifiedBaseManager):
 
         Args:
             symbols: 股票代码列表
-            start_date: 开始日期，默认为当前日期往前推3年
-            end_date: 结束日期，默认为当前日期
-            source: 数据源，默认使用配置的数据源
+            start_date: 开始日期, 默认为当前日期往前推3年
+            end_date: 结束日期, 默认为当前日期
+            source: 数据, 默认使用配置的数据
             use_cache: 是否使用缓存
             force_refresh: 是否强制刷新缓存
             **kwargs: 其他参数
 
         Returns:
-            资金数据字典，键为股票代码，值为对应的资金数据
+            资金数据字典, 键为股票代码, 值为对应的资金数据
         """
         results = {}
 
@@ -507,11 +508,11 @@ class UnifiedDataManager(UnifiedBaseManager):
             **kwargs: 其他参数
 
         Returns:
-            资金数据字典，键为股票代码，值为对应的资金数据字典
+            资金数据字典, 键为股票代码, 值为对应的资金数据字典
         """
         results = {}
 
-        # 目前使用串行处理，未来可以考虑并行处理
+        # 目前使用串行处理, 未来可以考虑并行处理
         for symbol in symbols:
             try:
                 fund_data = self.load_fund_data(
@@ -540,7 +541,7 @@ class UnifiedDataManager(UnifiedBaseManager):
         Args:
             fund_data: 资金数据字典
             symbol: 股票代码
-            data_types: 要保存的数据类型列表，None表示保存所有类型
+            data_types: 要保存的数据类型列表, None表示保存所有类型
 
         Returns:
             是否保存成功
@@ -609,16 +610,16 @@ class UnifiedDataManager(UnifiedBaseManager):
         加载指数数据（统一接口风格）
 
         Args:
-            symbol: 指数代码（如：000001.SH, 399001.SZ）
+            symbol: 指数代码（如: 000001.SH, 399001.SZ）
             start_date: 开始日期
             end_date: 结束日期
-            data_types: 要加载的数据类型列表，默认为['daily']
+            data_types: 要加载的数据类型列表, 默认为['daily']
             use_cache: 是否使用缓存
             force_refresh: 是否强制刷新
             **kwargs: 其他参数
 
         Returns:
-            指数数据字典，键为数据类型，值为对应的DataFrame
+            指数数据字典, 键为数据类型, 值为对应的DataFrame
         """
         try:
             # 调用get_index_data方法获取数据
@@ -634,7 +635,7 @@ class UnifiedDataManager(UnifiedBaseManager):
             if index_data is None:
                 return None
 
-            # 如果指定了数据类型，则过滤结果
+            # 如果指定了数据类型, 则过滤结果
             if data_types is not None:
                 filtered_data = {}
                 for data_type in data_types:
@@ -662,21 +663,21 @@ class UnifiedDataManager(UnifiedBaseManager):
         获取指数数据（日线数据、基础信息等）
 
         Args:
-            symbol: 指数代码（如：000001.SH, 399001.SZ）
-            start_date: 开始日期，默认为当前日期往前推3年
-            end_date: 结束日期，默认为当前日期
-            source: 数据源，默认使用配置的数据源
+            symbol: 指数代码（如: 000001.SH, 399001.SZ）
+            start_date: 开始日期, 默认为当前日期往前推3年
+            end_date: 结束日期, 默认为当前日期
+            source: 数据, 默认使用配置的数据
             use_cache: 是否使用缓存
             force_refresh: 是否强制刷新缓存
             **kwargs: 其他参数
 
         Returns:
-            指数数据字典，包含各类型指数数据，失败时返回None
+            指数数据字典, 包含各类型指数数据, 失败时返回None
         """
         try:
             # 导入datetime模块
             from datetime import datetime, timedelta
-            # 已在上方导入，移除重复导入
+            # 已在上方导入, 移除重复导入
 
             # 处理默认日期
             if end_date is None:
@@ -691,11 +692,11 @@ class UnifiedDataManager(UnifiedBaseManager):
                     )
                     self.logger.info(f"使用配置化时间窗口获取指数数据: {start_date} to {end_date}")
                 except Exception as e:
-                    # 向后兼容：配置加载失败时使用默认值
+                    # 向后兼容: 配置加载失败时使用默认值
                     end_dt = datetime.strptime(end_date, "%Y-%m-%d")
                     start_dt = end_dt - timedelta(days=3 * 365)  # 3年约1095天
                     start_date = start_dt.strftime("%Y-%m-%d")
-                    self.logger.warning(f"配置化时间窗口加载失败，使用默认3年窗口: {e}")
+                    self.logger.warning(f"配置化时间窗口加载失败, 使用默认3年窗口: {e}")
 
             # 生成缓存键
             cache_key = f"index_data_{symbol}_{start_date}_{end_date}_{source or 'default'}"
@@ -709,7 +710,7 @@ class UnifiedDataManager(UnifiedBaseManager):
 
             # 使用数据加载器获取指数数据
             if not self.data_loader:
-                self.logger.error("DataLoader未初始化，无法获取指数数据")
+                self.logger.error("DataLoader未初始化, 无法获取指数数据")
                 return None
 
             # 调用数据加载器的get_index_data方法
@@ -770,15 +771,15 @@ class UnifiedDataManager(UnifiedBaseManager):
 
         Args:
             symbols: 指数代码列表
-            start_date: 开始日期，默认为当前日期往前推3年
-            end_date: 结束日期，默认为当前日期
-            source: 数据源，默认使用配置的数据源
+            start_date: 开始日期, 默认为当前日期往前推3年
+            end_date: 结束日期, 默认为当前日期
+            source: 数据, 默认使用配置的数据
             use_cache: 是否使用缓存
             force_refresh: 是否强制刷新缓存
             **kwargs: 其他参数
 
         Returns:
-            指数数据字典，键为指数代码，值为对应的指数数据
+            指数数据字典, 键为指数代码, 值为对应的指数数据
         """
         results = {}
 
@@ -826,11 +827,11 @@ class UnifiedDataManager(UnifiedBaseManager):
             **kwargs: 其他参数
 
         Returns:
-            指数数据字典，键为指数代码，值为对应的指数数据字典
+            指数数据字典, 键为指数代码, 值为对应的指数数据字典
         """
         results = {}
 
-        # 目前使用串行处理，未来可以考虑并行处理
+        # 目前使用串行处理, 未来可以考虑并行处理
         for symbol in symbols:
             try:
                 index_data = self.load_index_data(
@@ -859,7 +860,7 @@ class UnifiedDataManager(UnifiedBaseManager):
         Args:
             index_data: 指数数据字典
             symbol: 指数代码
-            data_types: 要保存的数据类型列表，None表示保存所有类型
+            data_types: 要保存的数据类型列表, None表示保存所有类型
 
         Returns:
             是否保存成功
@@ -913,8 +914,50 @@ class UnifiedDataManager(UnifiedBaseManager):
             return False
 
     # ==================== 股票基础信息管理方法 ====================
-    # 注意：get_stock_basic方法已迁移到StockBasicInfoService
-    # 请使用 from core.services.stock_basic_info_service import StockBasicInfoService
+
+    def get_stock_basic(self, **kwargs) -> pd.DataFrame | None:
+        """
+        获取股票基本信息
+
+        Args:
+            **kwargs: 其他参数
+
+        Returns:
+            股票基本信息DataFrame, 失败时返回None
+        """
+        try:
+            if not self.data_loader:
+                self.logger.error("DataLoader未初始化, 无法获取股票基本信息")
+                return None
+
+            self.logger.debug("获取股票基本信息")
+
+            # 直接创建Tushare加载器实例并调用load_stock_basic方法
+            try:
+                from config.env_loader import config
+                from trad_data.sources.tushare.tushare_config import TushareConfig
+                from trad_data.sources.tushare.tushare_loader import TushareLoader
+
+                # 从配置文件中读取Tushare配置
+                data_sources_config = config.get("data_sources", {})
+                tushare_config = TushareConfig.from_unified_config(data_sources_config)
+                tushare_loader = TushareLoader(tushare_config)
+
+                stock_basic = tushare_loader.load_stock_basic(**kwargs)
+            except Exception as import_error:
+                self.logger.error(f"无法创建Tushare加载器: {import_error}")
+                return None
+
+            if stock_basic is None or (isinstance(stock_basic, pd.DataFrame) and stock_basic.empty):
+                self.logger.warning("未能获取股票基本信息")
+                return None
+
+            self.logger.info(f"成功获取股票基本信息, 共{len(stock_basic)}只股票")
+            return stock_basic
+
+        except Exception as e:
+            self.logger.error(f"获取股票基本信息失败: {e}")
+            return None
 
     def save_stock_data(self, symbol: str, data: pd.DataFrame, update_index: bool = True) -> bool:
         """
@@ -925,7 +968,7 @@ class UnifiedDataManager(UnifiedBaseManager):
 
         Args:
             symbol: 股票代码
-            data: 股票数据DataFrame，必须包含日期列
+            data: 股票数据DataFrame, 必须包含日期列
             update_index: 是否更新索引（暂未使用）
 
         Returns:
@@ -933,16 +976,16 @@ class UnifiedDataManager(UnifiedBaseManager):
         """
         try:
             if data is None or data.empty:
-                self.logger.warning(f"股票数据为空，跳过保存: {symbol}")
+                self.logger.warning(f"股票数据为空, 跳过保存: {symbol}")
                 return False
 
-            # 构建存储目录路径：/app/trad_data/unified/raw/stock/daily/ (平铺模式)
+            # 构建存储目录路径: /app/trad_data/unified/raw/stock/daily/ (平铺模式)
             base_data_dir = "/app/trad_data/unified/raw/stock/daily"
 
             # 确保目录存在
             os.makedirs(base_data_dir, exist_ok=True)
 
-            # 构建文件路径 - 平铺存储，不创建子目录
+            # 构建文件路径 - 平铺存储, 不创建子目录
             file_path = os.path.join(base_data_dir, f"{symbol}_daily.csv")
 
             # 使用原子写入机制保存数据到CSV文件
@@ -981,24 +1024,24 @@ class UnifiedDataManager(UnifiedBaseManager):
         """
         保存新闻数据到统一数据目录
 
-        基于内容智能分类存储，支持去重和数据验证
+        基于内容智能分类存储, 支持去重和数据验证
         存储路径: /app/trad_data/unified/raw/news/{category}/
         文件命名: {source}_{date}_{category}_{hash}.csv
 
         Args:
-            data: 新闻数据DataFrame，必须包含以下字段：
+            data: 新闻数据DataFrame, 必须包含以下字段:
                 - title: 新闻标题
                 - content: 新闻内容
                 - date: 发布日期
-                - source: 数据源
-                - category: 新闻分类（可选，会自动推断）
+                - source: 数据
+                - category: 新闻分类（可选, 会自动推断）
 
         Returns:
             是否保存成功
         """
         try:
             if data is None or data.empty:
-                print("⚠️ 新闻数据为空，跳过保存")
+                print("⚠️ 新闻数据为空, 跳过保存")
                 return True
 
             # 数据验证
@@ -1011,7 +1054,7 @@ class UnifiedDataManager(UnifiedBaseManager):
             # 数据清洗和标准化
             cleaned_data = self._clean_news_data(data.copy())
             if cleaned_data.empty:
-                print("⚠️ 数据清洗后为空，跳过保存")
+                print("⚠️ 数据清洗后为空, 跳过保存")
                 return True
 
             # 按分类分组保存
@@ -1038,7 +1081,7 @@ class UnifiedDataManager(UnifiedBaseManager):
                     continue
 
             if saved_count > 0:
-                print(f"✅ 新闻数据保存完成，共保存 {saved_count}/{total_count} 条")
+                print(f"✅ 新闻数据保存完成, 共保存 {saved_count}/{total_count} 条")
                 return True
             else:
                 print("⚠️ 没有新的新闻数据需要保存")
@@ -1110,7 +1153,7 @@ class UnifiedDataManager(UnifiedBaseManager):
         """
         title = str(row["title"]).lower()
         content = str(row["content"]).lower()
-        _ = str(row["source"]).lower()  # source变量未使用，但保留以避免破坏逻辑
+        _ = str(row["source"]).lower()  # source变量未使用, 但保留以避免破坏逻辑
 
         # 政策类关键词
         policy_keywords = [
@@ -1157,7 +1200,7 @@ class UnifiedDataManager(UnifiedBaseManager):
             "风口",
             "赛道",
             "产业链",
-            "新能源",
+            "新能",
             "芯片",
             "医药",
             "地产",
@@ -1233,7 +1276,7 @@ class UnifiedDataManager(UnifiedBaseManager):
         title = str(row["title"])
         content = str(row["content"])
 
-        # 数据源权重
+        # 数据权重
         source_weights = {
             "国家统计局": 0.95,
             "新华社": 0.9,
@@ -1250,7 +1293,7 @@ class UnifiedDataManager(UnifiedBaseManager):
             "akshare": 0.5,
         }
 
-        # 根据数据源调整分数
+        # 根据数据调整分数
         for source_name, weight in source_weights.items():
             if source_name in source:
                 score = weight
@@ -1317,7 +1360,7 @@ class UnifiedDataManager(UnifiedBaseManager):
 
             existing_hashes = set()
 
-            # 扫描现有文件，提取哈希
+            # 扫描现有文件, 提取哈希
             for file_path in glob.glob(f"{category_dir}/*.csv"):
                 try:
                     filename = os.path.basename(file_path)
@@ -1353,7 +1396,7 @@ class UnifiedDataManager(UnifiedBaseManager):
             category_dir = f"/app/trad_data/unified/raw/news/{category}"
             os.makedirs(category_dir, exist_ok=True)
 
-            # 按日期和数据源分组保存
+            # 按日期和数据分组保存
             for (date, source), group in data.groupby([data["date"].dt.date, "source"]):
                 try:
                     # 生成文件名
@@ -1418,7 +1461,7 @@ class UnifiedDataManager(UnifiedBaseManager):
         summary = {}
         file_counts = {}
 
-        # 扫描数据目录结构，先统计文件数
+        # 扫描数据目录结构, 先统计文件数
         for root, _, files in os.walk(base_path):
             root_path = Path(root)
             relative_path = root_path.relative_to(base_path)
@@ -1438,7 +1481,7 @@ class UnifiedDataManager(UnifiedBaseManager):
                     file_counts[key] = 0
                 file_counts[key] += len(files)
 
-        # 构建摘要，只包含有文件的目录或空目录（根据测试需求）
+        # 构建摘要, 只包含有文件的目录或空目录（根据测试需求）
         for key, count in file_counts.items():
             category, subcategory = key.split("/")
 
@@ -1461,7 +1504,7 @@ class UnifiedDataManager(UnifiedBaseManager):
             file_path: 文件路径（Path对象或字符串）
 
         Returns:
-            股票代码，如果无法提取则返回None
+            股票代码, 如果无法提取则返回None
         """
         from pathlib import Path
 
@@ -1520,7 +1563,7 @@ class UnifiedDataManager(UnifiedBaseManager):
             end_date: 结束日期
             use_cache: 是否使用缓存
             force_refresh: 是否强制刷新缓存
-            data_config: 数据源配置
+            data_config: 数据配置
 
         Returns:
             处理后的DataFrame
@@ -1538,8 +1581,7 @@ class UnifiedDataManager(UnifiedBaseManager):
                     self.logger.warning(
                         f"数据版本不一致: 缓存版本 "
                         f"({cached_hash[:7] if cached_hash else 'unknown'}) "
-                        f"与当前代码版本 "
-                        f"({current_hash[:7] if current_hash else 'unknown'}) 不同。"
+                        f"与当前代码版本 ({current_hash[:7] if current_hash else 'unknown'}) 不同. "
                     )
 
                 return pd.read_csv(cache_path, index_col="date", parse_dates=["date"])
@@ -1596,7 +1638,7 @@ class UnifiedDataManager(UnifiedBaseManager):
                 result["date"] = pd.to_datetime(result["date"])
                 result.set_index("date", inplace=True)
             else:
-                self.logger.warning("数据没有date列且索引不是日期类型，无法处理")
+                self.logger.warning("数据没有date列且索引不是日期类型, 无法处理")
                 return result
 
         # 排序数据
@@ -1665,7 +1707,7 @@ class UnifiedDataManager(UnifiedBaseManager):
         清除缓存
 
         Args:
-            symbol: 指定清除的股票代码，None表示清除所有缓存
+            symbol: 指定清除的股票代码, None表示清除所有缓存
         """
         # 清除数据缓存（直接实现）
         # 这里可以根据实际需求实现缓存清理逻辑
@@ -1754,7 +1796,7 @@ class UnifiedDataManager(UnifiedBaseManager):
                 result["date"] = pd.to_datetime(result["date"])
                 result.set_index("date", inplace=True)
             else:
-                print("警告：数据没有date列且索引不是日期类型")
+                print("警告: 数据没有date列且索引不是日期类型")
                 return result
 
         # 排序数据
@@ -1839,7 +1881,7 @@ def get_enhanced_data_manager(**kwargs) -> UnifiedDataManager:
     """
     获取全局数据管理器实例（向后兼容性函数）
 
-    注意：此函数已废弃，请使用 get_unified_data_manager()
+    注意: 此函数已废弃, 请使用 get_unified_data_manager()
 
     Args:
         **kwargs: 初始化参数
@@ -1850,7 +1892,7 @@ def get_enhanced_data_manager(**kwargs) -> UnifiedDataManager:
     import warnings
 
     warnings.warn(
-        "get_enhanced_data_manager() 已废弃，请使用 get_unified_data_manager()",
+        "get_enhanced_data_manager() 已废弃, 请使用 get_unified_data_manager()",
         DeprecationWarning,
         stacklevel=2,
     )

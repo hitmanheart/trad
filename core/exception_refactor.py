@@ -1,6 +1,6 @@
 """异常处理模式重构工具
 
-用于识别和替换项目中重复的try-except模式，提供：
+用于识别和替换项目中重复的try-except模式, 提供:
 1. 常见异常处理模式的识别
 2. 自动重构建议
 3. 代码模式替换工具
@@ -22,7 +22,7 @@ from core.exception_handlers import (
 class ExceptionPattern:
     """异常处理模式数据类"""
 
-    pattern_type: str  # 模式类型：init, data_access, config_load等
+    pattern_type: str  # 模式类型: init, data_access, config_load等
     file_path: str
     line_start: int
     line_end: int
@@ -109,7 +109,7 @@ class ExceptionPatternAnalyzer:
             tree = ast.parse(content)
             patterns.extend(self._analyze_ast(tree, lines, file_path))
         except SyntaxError:
-            # 如果AST解析失败，使用正则表达式分析
+            # 如果AST解析失败, 使用正则表达式分析
             patterns.extend(self._analyze_with_regex(content, file_path))
 
         return patterns
@@ -251,7 +251,7 @@ class ExceptionPatternAnalyzer:
             # 处理多个异常类型
             for exc_type in exc_str.split(","):
                 exc_type = exc_type.strip().split()[0]  # 取第一个词作为异常类型
-                if exc_type:  # 移除对Exception的过滤，所有异常类型都应该被计入
+                if exc_type:  # 移除对Exception的过滤, 所有异常类型都应该被计入
                     exception_types.add(exc_type)
 
         return exception_types
@@ -351,7 +351,7 @@ class ExceptionRefactorSuggester:
         """分析整个项目的异常处理模式"""
         patterns_by_type = {}
 
-        # 如果是单个文件，直接分析该文件
+        # 如果是单个文件, 直接分析该文件
         if project_root.is_file() and project_root.suffix == ".py":
             patterns = self.analyzer.analyze_file(project_root)
             for pattern in patterns:
@@ -383,7 +383,7 @@ class ExceptionRefactorSuggester:
         suggestions = []
 
         for pattern_type, patterns in patterns_by_type.items():
-            if len(patterns) < 2:  # 只有一个实例，不需要重构
+            if len(patterns) < 2:  # 只有一个实例, 不需要重构
                 continue
 
             suggestions.append(f"\n## {pattern_type} 重构建议 ({len(patterns)}个实例)")
@@ -409,7 +409,7 @@ class ExceptionRefactorSuggester:
                     refactor_code = self._generate_refactor_code(pattern)
                     if refactor_code:
                         suggestions.append("\n**重构建议:**")
-                        suggestions.append(f"```python\n{refactor_code}\n```")
+                        suggestions.append(f"``python\n{refactor_code}\n```")
 
         return suggestions
 
@@ -439,7 +439,7 @@ class ExceptionRefactorSuggester:
         elif pattern.suggested_strategy == ExceptionHandlingStrategy.LOG_AND_CONTINUE:
             return "记录异常信息但继续执行"
         elif pattern.suggested_strategy == ExceptionHandlingStrategy.SILENT:
-            return "静默处理异常，仅记录日志"
+            return "静默处理异常, 仅记录日志"
         else:
             return "使用统一的异常处理策略"
 
@@ -452,7 +452,7 @@ class ExceptionRefactorSuggester:
         if handler_type == "cache":
             return f"""@cache_exception_handler("{operation}", fallback_value=None)
 def your_function():
-    # 原有的业务逻辑，移除try-except块
+    # 原有的业务逻辑, 移除try-except块
     pass"""
         elif handler_type == "data":
             fallback = "pd.DataFrame()" if "dataframe" in pattern.code_snippet.lower() else "None"
@@ -460,24 +460,24 @@ def your_function():
                         strategy=ExceptionHandlingStrategy.{strategy.name},
                         fallback_value={fallback})
 def your_function():
-    # 原有的业务逻辑，移除try-except块
+    # 原有的业务逻辑, 移除try-except块
     pass"""
         elif handler_type == "strategy":
             return f"""@strategy_exception_handler("{operation}",
                            strategy=ExceptionHandlingStrategy.{strategy.name})
 def your_function():
-    # 原有的业务逻辑，移除try-except块
+    # 原有的业务逻辑, 移除try-except块
     pass"""
         elif handler_type == "api":
             return f"""@api_exception_handler("{operation}", max_retries=3, retry_delay=2.0)
 def your_function():
-    # 原有的业务逻辑，移除try-except块
+    # 原有的业务逻辑, 移除try-except块
     pass"""
         else:
             return f"""# 使用上下文管理器
 with exception_context("{operation}", "your_module", "{handler_type}") as ctx:
     ctx.add_context("key", "value")
-    # 原有的业务逻辑，移除try-except块
+    # 原有的业务逻辑, 移除try-except块
     pass"""
 
 

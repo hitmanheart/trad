@@ -17,7 +17,7 @@ class PerformanceRetriever:
 
         Args:
             db_config (dict): 包含数据库连接信息的字典，例如 host, port, database, collection。
-                              如果为 None，则该检索器将处于禁用状态。
+            如果为 None，则该检索器将处于禁用状态。
         """
         self.db_config = db_config
         self.client: MongoClient | None = None
@@ -58,8 +58,8 @@ class PerformanceRetriever:
             end_date: 结束日期 (可选)。
 
         Returns:
-            pd.DataFrame: 包含每日收益率、波动率等指标的DataFrame，"
-            "如果找不到数据则返回空的DataFrame。
+            pd.DataFrame: 包含每日收益率、波动率等指标的DataFrame，
+            如果找不到数据则返回空的DataFrame。
         """
         if not self.client or self.collection is None:
             logger.error("数据库未连接，无法获取性能数据。")

@@ -2,10 +2,10 @@
 """
 服务注册表管理器
 
-本模块提供了全局的服务注册表管理功能，作为应用层的统一入口。
-管理器负责协调各种服务注册表实现，提供统一的服务发现和管理接口。
+本模块提供了全局的服务注册表管理功能, 作为应用层的统一入口.
+管理器负责协调各种服务注册表实现, 提供统一的服务发现和管理接口.
 
-核心功能：
+核心功能:
 1. 全局服务注册表实例管理
 2. 服务注册表的初始化和配置
 3. 服务的统一注册、发现和管理
@@ -41,8 +41,8 @@ logger = logging.getLogger(__name__)
 class ServiceRegistryManager:
     """服务注册表管理器
 
-    全局单例管理器，负责协调和管理所有类型的服务注册表。
-    提供统一的服务注册、发现和管理接口。
+    全局单例管理器, 负责协调和管理所有类型的服务注册表.
+    提供统一的服务注册、发现和管理接口.
     """
 
     _instance = None
@@ -75,7 +75,7 @@ class ServiceRegistryManager:
         """初始化管理器
 
         Args:
-            migration_mode: 是否启用迁移模式，启用时会同时支持新旧接口
+            migration_mode: 是否启用迁移模式, 启用时会同时支持新旧接口
         """
         try:
             self._migration_mode = migration_mode
@@ -83,7 +83,7 @@ class ServiceRegistryManager:
             # 初始化服务注册表门面
             self._facade = ServiceRegistryFacade()
 
-            # 如果启用迁移模式，初始化适配器
+            # 如果启用迁移模式, 初始化适配器
             if migration_mode:
                 self._initialize_adapters()
 
@@ -122,7 +122,7 @@ class ServiceRegistryManager:
 
                 legacy_registry = get_data_service_registry()
             except ImportError:
-                # 如果没有全局实例，创建新的
+                # 如果没有全局实例, 创建新的
                 legacy_registry = DataServiceRegistry()
 
             # 创建适配器
@@ -133,7 +133,7 @@ class ServiceRegistryManager:
             logger.info("数据服务适配器初始化成功")
 
         except ImportError as e:
-            logger.warning(f"数据服务注册表不存在，跳过适配器初始化: {str(e)}")
+            logger.warning(f"数据服务注册表不存在, 跳过适配器初始化: {str(e)}")
         except Exception as e:
             logger.error(f"数据服务适配器初始化失败: {str(e)}")
 
@@ -152,7 +152,7 @@ class ServiceRegistryManager:
             logger.info("UI服务适配器初始化成功")
 
         except ImportError as e:
-            logger.warning(f"UI服务注册表不存在，跳过适配器初始化: {str(e)}")
+            logger.warning(f"UI服务注册表不存在, 跳过适配器初始化: {str(e)}")
         except Exception as e:
             logger.error(f"UI服务适配器初始化失败: {str(e)}")
 
@@ -173,7 +173,7 @@ class ServiceRegistryManager:
             logger.info("策略服务适配器初始化成功")
 
         except ImportError as e:
-            logger.warning(f"策略注册表不存在，跳过适配器初始化: {str(e)}")
+            logger.warning(f"策略注册表不存在, 跳过适配器初始化: {str(e)}")
         except Exception as e:
             logger.error(f"策略服务适配器初始化失败: {str(e)}")
 
@@ -226,10 +226,10 @@ class ServiceRegistryManager:
 
         Args:
             service_id: 服务ID
-            service_type: 可选的服务类型，如果指定则只在该类型中搜索
+            service_type: 可选的服务类型, 如果指定则只在该类型中搜索
 
         Returns:
-            Optional[Any]: 服务实例，不存在时返回None
+            Optional[Any]: 服务实例, 不存在时返回None
         """
         if self._facade is None:
             raise ServiceRegistrationError("Service registry manager not initialized")
@@ -274,7 +274,7 @@ class ServiceRegistryManager:
 
         Returns:
             Union[List[ServiceRegistration], Dict[ServiceType, List[ServiceRegistration]]]:
-            服务列表或按类型分组的服务字典
+                服务列表或按类型分组的服务字典
         """
         if self._facade is None:
             raise ServiceRegistrationError("Service registry manager not initialized")
@@ -406,7 +406,7 @@ class ServiceRegistryManager:
     def shutdown(self) -> None:
         """关闭服务注册表管理器"""
         try:
-            # 清理资源
+            # 清理资
             if self._facade is not None:
                 if hasattr(self._facade, "clear_cache"):
                     self._facade.clear_cache()

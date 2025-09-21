@@ -1,7 +1,7 @@
 """数据下载命令定义
 
-定义数据下载相关的命令类，封装下载操作的参数和载荷。
-命令参数与 UnifiedDataDownloader 的方法签名保持一致。
+定义数据下载相关的命令类, 封装下载操作的参数和载荷.
+命令参数与 UnifiedDataDownloader 的方法签名保持一致.
 """
 
 from dataclasses import dataclass
@@ -17,7 +17,7 @@ COMMAND_FUND_GAP_DOWNLOAD = "fund_gap_download"
 class UnifiedDownloadCommand(Command):
     """统一数据下载命令
 
-    封装统一数据下载操作的参数，对应 UnifiedDataDownloader.trigger_unified_download 方法。
+    封装统一数据下载操作的参数, 对应 UnifiedDataDownloader.trigger_unified_download 方法.
     """
 
     symbols: list[str] | None = None
@@ -31,7 +31,7 @@ class UnifiedDownloadCommand(Command):
         return COMMAND_UNIFIED_DOWNLOAD
 
     def __post_init__(self):
-        """初始化后处理，确保参数有效性"""
+        """初始化后处理, 确保参数有效性"""
         if self.symbols is not None and not isinstance(self.symbols, list):
             raise ValueError("symbols 必须是列表类型或 None")
 
@@ -49,8 +49,7 @@ class UnifiedDownloadCommand(Command):
 class FundGapDownloadCommand(Command):
     """基金缺口数据下载命令
 
-    封装基金缺口数据下载操作的参数，对应
-    UnifiedDataDownloader.trigger_fund_gap_based_download 方法。
+    封装基金缺口数据下载操作的参数, 对应 UnifiedDataDownloader.trigger_fund_gap_based_download 方法.
     """
 
     gaps: dict
@@ -61,7 +60,7 @@ class FundGapDownloadCommand(Command):
         return COMMAND_FUND_GAP_DOWNLOAD
 
     def __post_init__(self):
-        """初始化后处理，确保参数有效性"""
+        """初始化后处理, 确保参数有效性"""
         if not isinstance(self.gaps, dict):
             raise ValueError("gaps 必须是字典类型")
 

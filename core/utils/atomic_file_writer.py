@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 原子文件写入工具
-提供统一的原子写入防护机制，临时文件→原子重命名
+提供统一的原子写入防护机制, 临时文件→原子重命名
 """
 
 import os
@@ -14,8 +14,8 @@ from pathlib import Path
 class AtomicFileWriter:
     """原子文件写入器
 
-    使用临时文件写入，然后原子性重命名到目标文件，
-    确保写入过程中不会产生损坏的文件。
+    使用临时文件写入, 然后原子性重命名到目标文件,
+    确保写入过程中不会产生损坏的文件.
     """
 
     def __init__(
@@ -29,7 +29,7 @@ class AtomicFileWriter:
 
         Args:
             target_path: 目标文件路径
-            temp_dir: 临时文件目录，默认使用目标文件同目录
+            temp_dir: 临时文件目录, 默认使用目标文件同目录
             backup: 是否创建备份文件
         """
         self.target_path = Path(target_path)
@@ -62,17 +62,17 @@ class AtomicFileWriter:
         self.temp_file = Path(temp_path)
 
         try:
-            # 关闭文件描述符，使用Python的open
+            # 关闭文件描述符, 使用Python的open
             os.close(temp_fd)
 
             with open(self.temp_file, mode, encoding=encoding, **kwargs) as f:
                 yield f
 
-            # 写入成功，执行原子重命名
+            # 写入成功, 执行原子重命名
             self._atomic_commit()
 
         except Exception:
-            # 写入失败，清理临时文件
+            # 写入失败, 清理临时文件
             self._cleanup_temp()
             raise
 
@@ -95,7 +95,7 @@ class AtomicFileWriter:
                 self.temp_file.rename(self.target_path)
 
         except Exception as e:
-            # 提交失败，恢复备份
+            # 提交失败, 恢复备份
             self._restore_backup()
             raise RuntimeError(f"原子提交失败: {e}") from e
 
@@ -156,7 +156,7 @@ class AtomicFileWriter:
             **kwargs: 传递给to_csv的参数
         """
         writer = AtomicFileWriter(file_path, backup=backup)
-        # 修复未使用的变量f，使用下划线表示未使用
+        # 修复未使用的变量f, 使用下划线表示未使用
         with writer.open("w", encoding="utf-8") as _:
             # 设置默认参数
             csv_kwargs = {"index": False, "encoding": "utf-8"}

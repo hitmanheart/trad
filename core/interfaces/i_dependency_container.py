@@ -1,7 +1,7 @@
 """依赖注入容器接口定义
 
-定义统一的依赖注入抽象接口，支持组件生命周期管理和依赖解析。
-通过依赖注入实现控制反转，消除循环依赖问题。
+定义统一的依赖注入抽象接口, 支持组件生命周期管理和依赖解析.
+通过依赖注入实现控制反转, 消除循环依赖问题.
 """
 
 from abc import ABC, abstractmethod
@@ -23,7 +23,7 @@ class LifecycleScope(Enum):
 class IDependencyContainer(ABC):
     """依赖注入容器接口
 
-    定义统一的依赖注入抽象，支持：
+    定义统一的依赖注入抽象, 支持:
     - 组件注册与解析
     - 生命周期管理
     - 循环依赖检测
@@ -44,10 +44,10 @@ class IDependencyContainer(ABC):
             interface: 接口类型
             implementation: 实现类型或工厂函数
             scope: 生命周期范围
-            name: 组件名称，用于多实现区分
+            name: 组件名称, 用于多实现区分
 
         Returns:
-            容器实例，支持链式调用
+            容器实例, 支持链式调用
         """
         pass
 
@@ -63,7 +63,7 @@ class IDependencyContainer(ABC):
             name: 组件名称
 
         Returns:
-            容器实例，支持链式调用
+            容器实例, 支持链式调用
         """
         pass
 
@@ -79,12 +79,12 @@ class IDependencyContainer(ABC):
 
         Args:
             interface: 接口类型
-            factory: 工厂函数，接受容器参数
+            factory: 工厂函数, 接受容器参数
             scope: 生命周期范围
             name: 组件名称
 
         Returns:
-            容器实例，支持链式调用
+            容器实例, 支持链式调用
         """
         pass
 
@@ -113,7 +113,7 @@ class IDependencyContainer(ABC):
             name: 组件名称
 
         Returns:
-            组件实例，失败返回None
+            组件实例, 失败返回None
         """
         pass
 
@@ -135,7 +135,7 @@ class IDependencyContainer(ABC):
         """获取注册信息
 
         Args:
-            interface: 接口类型，None表示获取所有
+            interface: 接口类型, None表示获取所有
 
         Returns:
             注册信息列表
@@ -156,7 +156,7 @@ class IDependencyContainer(ABC):
         """验证依赖关系
 
         Returns:
-            错误信息列表，空列表表示验证通过
+            错误信息列表, 空列表表示验证通过
         """
         pass
 
@@ -169,7 +169,7 @@ class IDependencyContainer(ABC):
 class IDependencyScope(ABC):
     """依赖作用域接口
 
-    定义作用域内的依赖管理，支持作用域生命周期。
+    定义作用域内的依赖管理, 支持作用域生命周期.
     """
 
     @abstractmethod
@@ -187,7 +187,7 @@ class IDependencyScope(ABC):
 
     @abstractmethod
     def dispose(self) -> None:
-        """释放作用域资源"""
+        """释放作用域资"""
         pass
 
     @abstractmethod

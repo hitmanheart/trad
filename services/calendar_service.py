@@ -2,9 +2,9 @@
 """
 交易日历服务
 
-提供统一的交易日历管理，支持多数据源和缓存机制：
+提供统一的交易日历管理, 支持多数据和缓存机制:
 - 优先使用本地缓存的真实交易日历
-- Tushare作为备用数据源
+- Tushare作为备用数据
 - 降级到工作日近似
 """
 
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 
 class CalendarSource(Enum):
-    """交易日历数据源枚举"""
+    """交易日历数据枚举"""
 
     LOCAL_CACHE = "local_cache"
     TUSHARE = "tushare"
@@ -44,14 +44,14 @@ class CalendarResult:
 class TradingCalendarService:
     """交易日历服务
 
-    提供统一的交易日历管理，支持多级数据源和缓存机制。
+    提供统一的交易日历管理, 支持多级数据和缓存机制.
     """
 
     def __init__(self, cache_dir: str | None = None):
         """初始化交易日历服务
 
         Args:
-            cache_dir: 缓存目录路径，默认使用系统配置
+            cache_dir: 缓存目录路径, 默认使用系统配置
         """
         if cache_dir:
             self.cache_dir = Path(cache_dir)
@@ -73,7 +73,7 @@ class TradingCalendarService:
         # Tushare相关
         self._tushare_pro = None
 
-        logger.info(f"交易日历服务初始化完成，缓存目录: {self.cache_dir}")
+        logger.info(f"交易日历服务初始化完成, 缓存目录: {self.cache_dir}")
 
     def get_trading_days(
         self, start_date: str, end_date: str, force_refresh: bool = False
@@ -136,7 +136,7 @@ class TradingCalendarService:
                 trading_days=workday_fallback,
                 source=CalendarSource.WORKDAY_FALLBACK,
                 cache_hit=False,
-                error_message="使用工作日近似，可能不准确",
+                error_message="使用工作日近似, 可能不准确",
             )
 
         except Exception as e:
@@ -148,7 +148,7 @@ class TradingCalendarService:
                 trading_days=emergency_days,
                 source=CalendarSource.WORKDAY_FALLBACK,
                 cache_hit=False,
-                error_message=f"服务异常，使用工作日近似: {str(e)}",
+                error_message=f"服务异常, 使用工作日近似: {str(e)}",
             )
 
     def is_trading_day(self, check_date: str) -> bool:
@@ -341,7 +341,7 @@ class TradingCalendarService:
                 self._tushare_pro = ts.pro_api()
                 logger.info("Tushare API初始化成功")
             else:
-                logger.warning("未配置Tushare token，跳过Tushare数据源")
+                logger.warning("未配置Tushare token, 跳过Tushare数据")
         except Exception as e:
             logger.error(f"Tushare初始化失败: {e}")
             self._tushare_pro = None
@@ -411,7 +411,7 @@ def get_calendar_service() -> TradingCalendarService:
     return _calendar_service_instance
 
 
-# 兼容性函数，供现有代码使用
+# 兼容性函数, 供现有代码使用
 def get_trading_days(start_date: str, end_date: str) -> list[str]:
     """获取交易日列表（兼容性函数）
 

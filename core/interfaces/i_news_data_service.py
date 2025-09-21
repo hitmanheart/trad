@@ -2,7 +2,7 @@
 """
 新闻数据服务接口定义
 
-定义新闻数据服务的抽象接口，支持：
+定义新闻数据服务的抽象接口, 支持:
 - 新闻数据下载
 - 干运行分析
 - 下载状态查询
@@ -38,8 +38,8 @@ class TaskStatus(Enum):
 class INewsDataService(ABC):
     """新闻数据服务接口
 
-    定义统一的新闻数据服务抽象，支持：
-    - 多源新闻数据下载
+    定义统一的新闻数据服务抽象, 支持:
+    - 多新闻数据下载
     - 干运行分析
     - 任务状态管理
     - 新闻类型配置
@@ -81,7 +81,7 @@ class INewsDataService(ABC):
         """获取下载状态
 
         Returns:
-            状态信息字典，包含：
+            状态信息字典, 包含:
             - status: TaskStatus 任务状态
             - progress: int 进度百分比
             - current_task: str 当前任务

@@ -1,4 +1,4 @@
-"""新闻策略训练仪表盘"""
+"""新闻政策训练仪表板 - 提供新闻政策数据的训练和监控功能"""
 
 from datetime import datetime
 
@@ -66,7 +66,7 @@ def render_news_policy_training():
                     "time_window": time_window,
                     "risk_threshold": risk_threshold,
                 }
-                st.success("配置已保存！")
+                st.success("配置已保存!")
                 st.json(config)
 
     with tab3:

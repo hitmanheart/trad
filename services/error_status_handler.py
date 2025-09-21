@@ -2,7 +2,7 @@
 """
 ERROR状态数据处理服务
 
-统一处理系统中ERROR状态数据的识别、统计、展示和修复建议：
+统一处理系统中ERROR状态数据的识别、统计、展示和修复建议:
 1. 统一ERROR状态识别标准
 2. 提供ERROR状态统计和分析
 3. 生成修复建议和自动修复选项
@@ -31,11 +31,11 @@ from trad_data.metadata.unified_data_meta_manager import UnifiedDataMetaManager
 class ErrorSeverity(Enum):
     """错误严重程度枚举"""
 
-    CRITICAL = "critical"  # 关键错误，影响核心功能
-    HIGH = "high"  # 高级错误，影响重要功能
-    MEDIUM = "medium"  # 中级错误，影响部分功能
-    LOW = "low"  # 低级错误，影响较小
-    INFO = "info"  # 信息级别，仅提示
+    CRITICAL = "critical"  # 关键错误, 影响核心功能
+    HIGH = "high"  # 高级错误, 影响重要功能
+    MEDIUM = "medium"  # 中级错误, 影响部分功能
+    LOW = "low"  # 低级错误, 影响较小
+    INFO = "info"  # 信息级别, 仅提示
 
 
 class ErrorCategory(Enum):
@@ -127,13 +127,6 @@ class ErrorStatusHandler(UnifiedBaseManager):
 
     def __init__(self):
         super().__init__()
-
-    def _initialize(self, **kwargs) -> None:
-        """初始化ERROR状态处理服务
-
-        Args:
-            **kwargs: 其他初始化参数
-        """
         self.logger = logging.getLogger(__name__)
         self.meta_factory = MetaManagerFactory()
         self._error_cache: dict[str, list[ErrorInfo]] = {}
@@ -179,7 +172,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
             suggestion_id="repair_file_corruption",
             error_category=ErrorCategory.FILE_CORRUPTION,
             title="修复文件损坏问题",
-            description="检测到数据文件损坏，建议重新下载或从备份恢复",
+            description="检测到数据文件损坏, 建议重新下载或从备份恢复",
             action_steps=[
                 "1. 备份当前损坏的文件",
                 "2. 删除损坏的文件",
@@ -195,10 +188,10 @@ class ErrorStatusHandler(UnifiedBaseManager):
             suggestion_id="repair_missing_files",
             error_category=ErrorCategory.MISSING_FILES,
             title="补充缺失文件",
-            description="检测到数据文件缺失，建议下载缺失的文件",
+            description="检测到数据文件缺失, 建议下载缺失的文件",
             action_steps=[
                 "1. 识别缺失的文件列表",
-                "2. 检查数据源可用性",
+                "2. 检查数据可用性",
                 "3. 下载缺失的文件",
                 "4. 验证下载文件的完整性",
             ],
@@ -211,7 +204,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
             suggestion_id="repair_format_error",
             error_category=ErrorCategory.DATA_FORMAT_ERROR,
             title="修复数据格式错误",
-            description="检测到数据格式错误，可能需要更新解析逻辑",
+            description="检测到数据格式错误, 可能需要更新解析逻辑",
             action_steps=[
                 "1. 分析数据格式变更",
                 "2. 更新数据解析逻辑",
@@ -235,8 +228,8 @@ class ErrorStatusHandler(UnifiedBaseManager):
         """分析ERROR状态
 
         Args:
-            data_types: 要分析的数据类型列表，None表示所有类型
-            symbols: 要分析的标的列表，None表示所有标的
+            data_types: 要分析的数据类型列表, None表示所有类型
+            symbols: 要分析的标的列表, None表示所有标的
             force_refresh: 是否强制刷新缓存
             trace_id: 追踪ID
 
@@ -444,7 +437,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
             if error.auto_fixable:
                 stats.auto_fixable_count += 1
 
-        # 最近错误（按时间排序，取前10个）
+        # 最近错误（按时间排序, 取前10个）
         stats.recent_errors = sorted(errors, key=lambda x: x.timestamp, reverse=True)[:10]
 
         return stats

@@ -1,6 +1,5 @@
 """
-百度经济热点加载器 - 基于真实可用数据源
-使用AkShare的news_economic_baidu接口获取宏观经济和政策新闻
+百度经济热点加载器 - 基于真实可用数据源，使用AkShare的news_economic_baidu接口获取实观经济和政策新闻
 """
 
 from datetime import datetime
@@ -17,9 +16,8 @@ logger = get_logger(__name__)
 class BaiduEconomicLoader:
     """
     百度经济热点加载器
-
-    基于AkShare的news_economic_baidu接口，获取真实的宏观经济和政策相关新闻。
-    专注于政策解读、经济数据发布、央行政策等宏观层面的信息。
+    基于AkShare的news_economic_baidu接口，获取真实的实观经济和政策相关新闻。
+    专注于政策解读、经济数据发布、央行政策等实观层面的信息。
     """
 
     def __init__(self):
@@ -34,7 +32,7 @@ class BaiduEconomicLoader:
         获取百度经济热点数据
 
         Args:
-            start_date: 开始日期 (YYYY-MM-DD格式)
+            start_date: 开始日期(YYYY-MM-DD格式)
             end_date: 结束日期 (YYYY-MM-DD格式)
             limit: 返回数据数量限制
 
@@ -46,7 +44,7 @@ class BaiduEconomicLoader:
             # so we fetch and then filter.
             economic_df = ak.news_economic_baidu()
             if economic_df.empty:
-                logger.warning("百度经济热点接口未返回任何数据，使用备选方案")
+                logger.warning("百度经济热点接口未返回任何数据,使用备用方案")
                 return self._fetch_backup_economic_data(limit)
 
             # 数据清洗和格式化
@@ -111,7 +109,7 @@ class BaiduEconomicLoader:
         if importance and importance != "nan":
             content_parts.append(f"重要性级别: {importance}")
 
-        content_parts.append("该数据可能对A股市场产生重要影响，建议关注相关板块动向。")
+        content_parts.append("该数据可能对A股市场产生重要影响,建议关注相关政策动向。")
         return "；".join(content_parts)
 
     def _calculate_importance(self, row: pd.Series) -> int:
@@ -124,7 +122,7 @@ class BaiduEconomicLoader:
         return 3  # 默认中等重要性
 
     def _fetch_backup_economic_data(self, limit: int) -> list[dict[str, Any]]:
-        """备选方案：生成基础的经济新闻数据"""
+        """备选方案,生成基础的经济新闻数据"""
         logger.info("使用备选方案生成基础经济热点数据")
         news_list = []
         current_date = datetime.now().strftime("%Y-%m-%d")
@@ -141,8 +139,8 @@ class BaiduEconomicLoader:
             news_item = {
                 "title": f"{topic} - {current_date}",
                 "content": (
-                    f"【{topic}】最新经济数据发布，建议关注对市场的影响。"
-                    f"该指标反映经济运行状况，可能对A股相关板块产生影响。"
+                    f"【{topic}】最新经济数据发布,建议关注对市场的影响。"
+                    f"该指标反映经济运行状况,可能对A股相关板块产生影响。"
                 ),
                 "date": current_date,
                 "source": self.source_name,
@@ -158,7 +156,6 @@ class BaiduEconomicLoader:
     def fetch_policy_news(self, limit: int = 30) -> list[dict[str, Any]]:
         """
         获取政策新闻的快捷方法
-
         Args:
             limit: 新闻数量限制
 

@@ -2,15 +2,15 @@
 """
 服务注册表门面实现
 
-本模块实现了服务注册表门面接口，为应用层提供统一的服务注册表访问入口。
-门面模式屏蔽了底层多个服务注册表的复杂性，提供简化的统一接口。
+本模块实现了服务注册表门面接口, 为应用层提供统一的服务注册表访问入口.
+门面模式屏蔽了底层多个服务注册表的复杂性, 提供简化的统一接口.
 
-设计特点：
-1. 统一接口：为不同类型的服务提供统一的注册和访问方法
-2. 类型路由：根据服务类型自动路由到对应的注册表
-3. 跨服务操作：支持跨服务类型的批量操作
-4. 向后兼容：保持与现有代码的兼容性
-5. 性能优化：缓存常用查询结果
+设计特点:
+1. 统一接口: 为不同类型的服务提供统一的注册和访问方法
+2. 类型路由: 根据服务类型自动路由到对应的注册表
+3. 跨服务操作: 支持跨服务类型的批量操作
+4. 向后兼容: 保持与现有代码的兼容性
+5. 性能优化: 缓存常用查询结果
 
 Author: AI Assistant
 Date: 2024-12-19
@@ -35,8 +35,8 @@ logger = logging.getLogger(__name__)
 class ServiceRegistryFacade(IServiceRegistryFacade):
     """服务注册表门面实现
 
-    为应用层提供统一的服务注册表访问入口，内部管理多个特定类型的服务注册表。
-    通过类型路由机制，将不同类型的服务请求分发到对应的注册表。
+    为应用层提供统一的服务注册表访问入口, 内部管理多个特定类型的服务注册表.
+    通过类型路由机制, 将不同类型的服务请求分发到对应的注册表.
     """
 
     def __init__(self):
@@ -211,7 +211,7 @@ class ServiceRegistryFacade(IServiceRegistryFacade):
             service_id: 服务ID
 
         Returns:
-            Optional[Any]: 服务实例，不存在时返回None
+            Optional[Any]: 服务实例, 不存在时返回None
         """
         try:
             # 先检查缓存
@@ -248,7 +248,7 @@ class ServiceRegistryFacade(IServiceRegistryFacade):
             service_id: 服务ID
 
         Returns:
-            Optional[Any]: 服务实例，不存在时返回None
+            Optional[Any]: 服务实例, 不存在时返回None
         """
         for service_type in ServiceType:
             service = self.get_service_by_type(service_type, service_id)
@@ -261,7 +261,7 @@ class ServiceRegistryFacade(IServiceRegistryFacade):
 
         Args:
             service_id: 服务ID
-            service_type: 可选的服务类型，如果不指定则在所有类型中搜索
+            service_type: 可选的服务类型, 如果不指定则在所有类型中搜索
 
         Returns:
             bool: 注销是否成功
@@ -289,7 +289,7 @@ class ServiceRegistryFacade(IServiceRegistryFacade):
         if success:
             logger.info(f"成功注销服务: {service_id}")
         else:
-            logger.warning(f"注销服务失败，服务不存在: {service_id}")
+            logger.warning(f"注销服务失败, 服务不存在: {service_id}")
 
         return success
 

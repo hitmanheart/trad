@@ -2,10 +2,10 @@
 """
 服务编排器
 
-统一管理服务的生命周期、依赖关系和编排逻辑。
-提供服务启动、停止、重启、依赖检查等核心编排功能。
+统一管理服务的生命周期、依赖关系和编排逻辑.
+提供服务启动、停止、重启、依赖检查等核心编排功能.
 
-核心功能：
+核心功能:
 1. 服务依赖关系管理
 2. 服务生命周期编排
 3. 批量服务操作
@@ -92,8 +92,8 @@ class ServiceOrchestrator(IServiceOrchestrator):
     """
     服务编排器
 
-    负责管理服务的生命周期、依赖关系和编排逻辑。
-    提供统一的服务管理接口和自动化编排能力。
+    负责管理服务的生命周期、依赖关系和编排逻辑.
+    提供统一的服务管理接口和自动化编排能力.
     """
 
     def __init__(
@@ -302,8 +302,9 @@ class ServiceOrchestrator(IServiceOrchestrator):
             in_degree[service] = 0
 
         for service, deps in self._dependency_graph.items():
-            for _dep in deps:
+            for dep in deps:
                 in_degree[service] += 1
+                self.logger.debug(f"Service {service} depends on {dep}")
 
         # 拓扑排序
         queue = deque([service for service in all_services if in_degree[service] == 0])
@@ -474,7 +475,7 @@ class ServiceOrchestrator(IServiceOrchestrator):
 
         task_ids = []
 
-        # 如果没有依赖关系，直接启动所有已注册的服务
+        # 如果没有依赖关系, 直接启动所有已注册的服务
         services_to_start = (
             self._service_start_order
             if self._service_start_order
@@ -496,7 +497,7 @@ class ServiceOrchestrator(IServiceOrchestrator):
             trace_id=self._orchestrator_trace_id,
         )
 
-        self.logger.info(f"请求启动所有服务，生成 {len(task_ids)} 个任务")
+        self.logger.info(f"请求启动所有服务, 生成 {len(task_ids)} 个任务")
         return task_ids
 
     def stop_all_services(self, timeout: int = None) -> list[str]:
@@ -525,7 +526,7 @@ class ServiceOrchestrator(IServiceOrchestrator):
             trace_id=self._orchestrator_trace_id,
         )
 
-        self.logger.info(f"请求停止所有服务，生成 {len(task_ids)} 个任务")
+        self.logger.info(f"请求停止所有服务, 生成 {len(task_ids)} 个任务")
         return task_ids
 
     def _orchestration_loop(self):
@@ -864,12 +865,13 @@ class ServiceOrchestrator(IServiceOrchestrator):
         timeout_tasks = []
 
         with self._lock:
-            for _task_id, task in list(self._running_tasks.items()):
+            for task_id, task in list(self._running_tasks.items()):
                 # 检查任务是否超时
                 if task.start_time and current_time - task.start_time > timedelta(
                     seconds=task.timeout
                 ):
                     timeout_tasks.append(task)
+                    self.logger.debug(f"Task {task_id} has timed out")
 
         # 处理超时任务
         for task in timeout_tasks:
@@ -907,7 +909,7 @@ class ServiceOrchestrator(IServiceOrchestrator):
 
         for service_name in services:
             try:
-                # 如果服务已被明确停止，不要覆盖其状态
+                # 如果服务已被明确停止, 不要覆盖其状态
                 current_state = self._service_states.get(service_name)
                 if current_state == ServiceState.STOPPED:
                     continue

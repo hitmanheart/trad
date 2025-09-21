@@ -1,388 +1,288 @@
+#!/usr/bin/env python3
 """
-This module defines the TrendTrader, an AI-based trading agent that uses trend-following
-strategies powered by reinforcement learning models (PPO or SAC).
+趋势交易者策略模块
 """
 
 import logging
-import os
 from typing import Any
 
-import numpy as np
 import pandas as pd
-import torch
-import torch.nn as nn
-from stable_baselines3 import PPO, SAC
-from stable_baselines3.common.base_class import BaseAlgorithm
-from stable_baselines3.common.env_util import make_vec_env
-from stable_baselines3.common.evaluation import evaluate_policy
-from stable_baselines3.common.torch_layers import BaseFeaturesExtractor
 
-# Local application imports, assuming they exist in the project structure.
-# To make this file runnable standalone, mock implementations are provided in the __main__ block.
-try:
-    from core.governance.version_control import get_git_commit_hash
-    from strategies.ai_traders.ai_base_trader import BaseEnvTrader
-    from strategies.ai_traders.trader_stable import TradingEnv
-    from trad_data.loader.data_loader import DataLoader
-except ImportError:
-    # Mock classes for standalone execution and testing
-    TradingEnv = object
-    BaseEnvTrader = object
-    DataLoader = object
-
-    def get_git_commit_hash():
-        return "mock_git_hash"
-
-
-# Configure logger
 logger = logging.getLogger(__name__)
 
 
-class ConvLSTMFeatureExtractor(BaseFeaturesExtractor):
-    """
-    A feature extractor for time-series data that combines a 1D Convolutional layer
-    with an LSTM layer to capture both local patterns and temporal dependencies.
+class TraderTrend:
+    """趋势交易者策略类"""
 
-    Args:
-        observation_space (gym.Space): The observation space of the environment.
-        features_dim (int): The number of features to extract.
-    """
-
-    def __init__(self, observation_space, features_dim: int = 128):
-        super().__init__(observation_space, features_dim)
-        self.observation_space = observation_space  # 保存引用以便在forward中使用
-
-        # 处理不同维度的observation_space
-        if len(observation_space.shape) == 1:
-            # 1维observation_space: (feature_dim,) - 直接使用全连接层
-            feature_size = observation_space.shape[0]
-            _window_size = 1  # 设置默认窗口大小
-            # 对于1维输入，只需要全连接层
-            self.fc = nn.Linear(feature_size, features_dim)
-        elif len(observation_space.shape) == 2:
-            # 2维observation_space: (window_size, feature_dim)
-            _window_size, feature_size = observation_space.shape[0], observation_space.shape[1]
-            # 设置Conv1d和LSTM层
-            self.conv1 = nn.Conv1d(
-                in_channels=feature_size, out_channels=32, kernel_size=3, padding=1
-            )
-            self.relu = nn.ReLU()
-            self.lstm = nn.LSTM(input_size=32, hidden_size=64, num_layers=2, batch_first=True)
-            self.fc = nn.Linear(64, features_dim)
-        else:
-            # 3维observation_space: (batch_size, window_size, feature_dim)
-            _window_size, feature_size = observation_space.shape[1], observation_space.shape[2]
-            # 设置Conv1d和LSTM层
-            self.conv1 = nn.Conv1d(
-                in_channels=feature_size, out_channels=32, kernel_size=3, padding=1
-            )
-            self.relu = nn.ReLU()
-            self.lstm = nn.LSTM(input_size=32, hidden_size=64, num_layers=2, batch_first=True)
-            self.fc = nn.Linear(64, features_dim)
-
-    def forward(self, observations: torch.Tensor) -> torch.Tensor:
+    def __init__(self, config: dict[str, Any] | None = None):
         """
-        Forward pass of the feature extractor.
+        初始化趋势交易者策略
 
         Args:
-            observations (torch.Tensor): The input observations from the environment.
-                Shape: (batch_size, window_size, feature_dim) or (window_size, feature_dim)
+            config: 配置参数
+        """
+        self.config = config or {}
+        self.trend_window = self.config.get("trend_window", 20)
+        self.momentum_threshold = self.config.get("momentum_threshold", 0.02)
+        self.position_size = self.config.get("position_size", 0.15)
+
+        logger.info(f"趋势交易者策略初始化完成，趋势窗口: {self.trend_window}天")
+
+    def generate_signals(self, data: pd.DataFrame) -> dict[str, Any]:
+        """
+        生成交易信号
+
+        Args:
+            data: 市场数据
 
         Returns:
-            torch.Tensor: The extracted features. Shape: (batch_size, features_dim)
+            交易信号字典
         """
-        # 处理不同维度的输入
-        if len(self.observation_space.shape) == 1:
-            # 1维observation_space: 直接使用全连接层
-            if observations.dim() == 1:
-                observations = observations.unsqueeze(0)  # 添加batch维度
-            return self.fc(observations)
-
-        # 对于2维或3维observation_space，使用Conv1d + LSTM
-        # 确保输入是3维的 (batch_size, window_size, feature_dim)
-        if observations.dim() == 2:
-            observations = observations.unsqueeze(0)  # 添加batch维度
-
-        # Permute to (batch_size, feature_dim, window_size) for Conv1d
-        x = observations.permute(0, 2, 1)
-        x = self.relu(self.conv1(x))
-
-        # Permute back to (batch_size, window_size, conv_out_channels) for LSTM
-        x = x.permute(0, 2, 1)
-        lstm_out, _ = self.lstm(x)
-
-        # Take the output of the last time step
-        last_step_out = lstm_out[:, -1, :]
-        features = self.fc(last_step_out)
-        return features
-
-
-class TrendTrader(BaseEnvTrader):
-    """
-    An AI-based trend-following trader that uses PPO or SAC models from stable-baselines3.
-    It operates within a custom trading environment and handles its own data preparation,
-    training, signal generation, and model persistence.
-    """
-
-    SUPPORTED_MODELS: dict[str, type[BaseAlgorithm]] = {"PPO": PPO, "SAC": SAC}
-
-    def __init__(self, config: dict[str, Any]):
-        """
-        Initializes the TrendTrader.
-
-        Args:
-            config (Dict[str, Any]): Configuration dictionary for the trader.
-        """
-        super().__init__(config)
-        self.model: BaseAlgorithm | None = None
-        self.is_trained: bool = False
-        self.data: pd.DataFrame | None = None
-        self.env: TradingEnv | None = None
-
-    def prepare_data(self, stock_code: str, start_date: str, end_date: str) -> pd.DataFrame:
-        """
-        Prepares training data by fetching stock data and calculating technical indicators.
-
-        Args:
-            stock_code (str): The stock code to fetch data for.
-            start_date (str): The start date for the data range.
-            end_date (str): The end date for the data range.
-
-        Returns:
-            pd.DataFrame: A DataFrame with historical data and calculated indicators.
-
-        Raises:
-            ValueError: If data cannot be fetched or if talib is not installed.
-        """
-        logger.info(f"Preparing data for {stock_code} from {start_date} to {end_date}")
-        # This part should be adapted to use a proper data loader from the project
-        # For this example, we assume a function `load_data` exists.
         try:
-            df = DataLoader.get_instance().load_stock_data(
-                symbol=stock_code, start_date=start_date, end_date=end_date
-            )
+            if data.empty or len(data) < self.trend_window:
+                return {"action": "hold", "position": 0.0, "confidence": 0.0}
+
+            # 计算趋势指标
+            trend_signals = self._calculate_trend_signals(data)
+
+            # 计算动量指标
+            momentum_signals = self._calculate_momentum_signals(data)
+
+            # 生成最终信号
+            final_signal = self._combine_signals(trend_signals, momentum_signals)
+
+            return final_signal
+
         except Exception as e:
-            logger.error(f"Could not load data for {stock_code}: {e}")
-            raise ValueError(f"Failed to acquire data for {stock_code}") from e
+            logger.error(f"生成交易信号时发生错误: {e}")
+            return {"action": "hold", "position": 0.0, "confidence": 0.0}
 
-        try:
-            import talib as ta
-        except ImportError:
-            logger.error("TA-Lib is not installed. Please install it to use this trader.")
-            raise
-
-        df["ma5"] = ta.SMA(df["close"], timeperiod=5)
-        df["ma10"] = ta.SMA(df["close"], timeperiod=10)
-        df["ma20"] = ta.SMA(df["close"], timeperiod=20)
-        df["ma60"] = ta.SMA(df["close"], timeperiod=60)
-        df["macd"], df["macdsignal"], df["macdhist"] = ta.MACD(
-            df["close"], fastperiod=12, slowperiod=26, signalperiod=9
-        )
-        df["rsi14"] = ta.RSI(df["close"], timeperiod=14)
-
-        self.data = df.dropna()
-        logger.info(f"Data preparation complete. {len(self.data)} records available.")
-        return self.data
-
-    def create_environment(self, data: pd.DataFrame, **kwargs) -> TradingEnv:
-        """
-        Creates the trading environment based on the prepared data.
-
-        Args:
-            data (pd.DataFrame): The data to be used by the environment.
-            **kwargs: Additional arguments for the environment constructor.
-
-        Returns:
-            TradingEnv: An instance of the trading environment.
-        """
-        self.data = data
-        env_config = self.config.get("environment", {})
-        env_config.update(kwargs)
-
-        # 获取基本面分析配置
-        enable_fundamental = self.config.get(
-            "enable_fundamental", False
-        )  # TrendTrader默认不启用基本面
-        fundamental_weight = self.config.get("fundamental_weight", 0.10)  # TrendTrader默认权重0.10
-
-        # 添加基本面分析支持到环境参数
-        if enable_fundamental and hasattr(self, "fundamental_analyzer"):
-            env_config.update(
-                {
-                    "enable_fundamental": enable_fundamental,
-                    "fundamental_analyzer": self.fundamental_analyzer,
-                    "fundamental_weight": fundamental_weight,
-                }
-            )
-
-        self.env = TradingEnv(df=self.data, **env_config)
-        return self.env
-
-    def train_model(self, data: pd.DataFrame, **kwargs) -> BaseAlgorithm | None:
-        """
-        Trains the reinforcement learning model.
-
-        Args:
-            data (pd.DataFrame): The training data.
-            **kwargs: Additional arguments for the training process.
-
-        Returns:
-            Optional[BaseAlgorithm]: The trained model, or None if training fails.
-        """
-        self.data = data
-        self.train(**kwargs)
-        return self.model
-
-    def train(self, **kwargs):
-        """
-        Internal method to handle the model training lifecycle.
-        """
-        model_type = self.config.get("models", {}).get("default_model_type", "PPO")
-        model_config = self.config.get("models", {}).get(model_type, {})
-        total_timesteps = kwargs.get("total_timesteps", 2048)
-
-        self.env = self.create_environment(self.data)
-        vec_env = make_vec_env(lambda: self.env, n_envs=1)
-
-        policy_kwargs = model_config.get("policy_kwargs", {})
-        if (
-            "features_extractor_class" in policy_kwargs
-            and policy_kwargs["features_extractor_class"] == "ConvLSTMFeatureExtractor"
-        ):
-            policy_kwargs["features_extractor_class"] = ConvLSTMFeatureExtractor
-
-        model_class = self.SUPPORTED_MODELS.get(model_type)
-        if not model_class:
-            raise ValueError(f"Unsupported model type: {model_type}")
-
-        self.model = model_class(
-            policy=model_config.get("policy", "MlpPolicy"),
-            env=vec_env,
-            policy_kwargs=policy_kwargs,
-            verbose=model_config.get("verbose", 0),
-        )
-
-        logger.info(f"Starting training for {model_type} model...")
-        self.model.learn(total_timesteps=total_timesteps)
-        self.is_trained = True
-        logger.info("Model training complete.")
-
-    def predict(
-        self, obs: np.ndarray, deterministic: bool = True
-    ) -> tuple[np.ndarray, np.ndarray | None]:
-        """
-        Makes a prediction using the trained model.
-
-        Args:
-            obs (np.ndarray): The observation from the environment.
-            deterministic (bool): Whether to use deterministic actions.
-
-        Returns:
-            A tuple containing the action and the next state.
-
-        Raises:
-            RuntimeError: If the model is not trained yet.
-        """
-        if not self.is_trained or not self.model:
-            raise RuntimeError("Model is not trained. Cannot make predictions.")
-        return self.model.predict(obs, deterministic=deterministic)
-
-    def generate_trading_signals(self, data: pd.DataFrame) -> dict:
-        """
-        生成交易信号。
-
-        Args:
-            data (pd.DataFrame): 最新的市场数据。
-
-        Returns:
-            dict: 包含交易信号的字典。
-        """
-        if not self.is_trained:
-            try:
-                self.load_model()
-            except Exception as e:
-                logger.info(f"未找到预训练模型，将开始新的训练: {e}")
-                # 准备数据并训练
-                prepared_data = self.prepare_data(data=data)
-                self.train_model(prepared_data)
-
-        if not self.model:
-            logger.error("模型未能成功加载或训练，无法生成信号。")
-            return {}
-
-        # 创建环境并获取观察
-        env = self.create_environment(data)
-        obs = env.reset()
-
-        # 使用模型预测
-        actions, _ = self.predict(obs)
-        signals = self._actions_to_signals(actions, data)
-        return signals
-
-    def _actions_to_signals(self, actions: np.ndarray, data: pd.DataFrame) -> dict:
-        """
-        将模型输出的动作转换为标准化的交易信号。
-        """
+    def _calculate_trend_signals(self, data: pd.DataFrame) -> dict[str, float]:
+        """计算趋势信号"""
         signals = {}
 
-        # 获取股票代码列表
-        if hasattr(data, "columns") and len(data.columns) > 0:
-            stock_codes = data.columns.tolist()[:10]  # 限制前10只股票
-        else:
-            stock_codes = [
-                f"stock_{i}"
-                for i in range(min(10, len(actions) if hasattr(actions, "__len__") else 1))
-            ]
+        try:
+            # 移动平均线趋势
+            if len(data) >= self.trend_window:
+                ma_short = data["close"].rolling(window=self.trend_window // 2).mean()
+                ma_long = data["close"].rolling(window=self.trend_window).mean()
 
-        # 将动作转换为信号
-        action_value = actions if np.isscalar(actions) else actions[0] if len(actions) > 0 else 0
+                current_short = ma_short.iloc[-1]
+                current_long = ma_long.iloc[-1]
+                prev_short = ma_short.iloc[-2] if len(ma_short) > 1 else current_short
+                prev_long = ma_long.iloc[-2] if len(ma_long) > 1 else current_long
 
-        for _i, stock_code in enumerate(stock_codes):
-            target_position = 0.0
-            if action_value == 1:  # Buy signal
-                target_position = 1.0
-            elif action_value == 2:  # Sell signal
-                target_position = -1.0
+                # 趋势方向
+                if current_short > current_long and prev_short <= prev_long:
+                    signals["ma_trend"] = 1.0  # 上升趋势开始
+                elif current_short < current_long and prev_short >= prev_long:
+                    signals["ma_trend"] = -1.0  # 下降趋势开始
+                elif current_short > current_long:
+                    signals["ma_trend"] = 0.5  # 持续上升趋势
+                elif current_short < current_long:
+                    signals["ma_trend"] = -0.5  # 持续下降趋势
+                else:
+                    signals["ma_trend"] = 0.0  # 无明确趋势
 
-            if target_position != 0.0:
-                signals[stock_code] = {"target_position": target_position}
+            # 价格趋势强度
+            if len(data) >= 5:
+                price_changes = data["close"].pct_change().dropna()
+                recent_changes = price_changes.tail(5)
+
+                positive_days = (recent_changes > 0).sum()
+                negative_days = (recent_changes < 0).sum()
+
+                if positive_days >= 4:
+                    signals["price_trend"] = 1.0  # 强上升趋势
+                elif negative_days >= 4:
+                    signals["price_trend"] = -1.0  # 强下降趋势
+                elif positive_days > negative_days:
+                    signals["price_trend"] = 0.5  # 弱上升趋势
+                elif negative_days > positive_days:
+                    signals["price_trend"] = -0.5  # 弱下降趋势
+                else:
+                    signals["price_trend"] = 0.0  # 震荡
+
+        except Exception as e:
+            logger.error(f"计算趋势信号时发生错误: {e}")
+            signals = {"ma_trend": 0.0, "price_trend": 0.0}
 
         return signals
 
-    def _get_model_path(self) -> str:
-        """Constructs the file path for saving or loading the model."""
-        save_dir = self.config.get("model_save_dir", "models/traders")
-        os.makedirs(save_dir, exist_ok=True)
-        return os.path.join(save_dir, f"{self.trader_id}_{self.version}.zip")
+    def _calculate_momentum_signals(self, data: pd.DataFrame) -> dict[str, float]:
+        """计算动量信号"""
+        signals = {}
 
-    # 注意：save_model 方法已迁移到 BaseEnvTrader
-    # 使用统一的持久化接口：self.save_model(model_id, metadata)
+        try:
+            # 价格动量
+            if len(data) >= 10:
+                current_price = data["close"].iloc[-1]
+                prev_price = data["close"].iloc[-10]
+                momentum = (current_price - prev_price) / prev_price
 
-    # 注意：load_model 方法已迁移到 BaseEnvTrader
-    # 使用统一的持久化接口：self.load_model(model_id, model_cls)
+                if momentum > self.momentum_threshold:
+                    signals["price_momentum"] = 1.0  # 强正动量
+                elif momentum < -self.momentum_threshold:
+                    signals["price_momentum"] = -1.0  # 强负动量
+                elif momentum > 0:
+                    signals["price_momentum"] = 0.5  # 弱正动量
+                elif momentum < 0:
+                    signals["price_momentum"] = -0.5  # 弱负动量
+                else:
+                    signals["price_momentum"] = 0.0
 
-    def evaluate_model(
-        self, test_env: TradingEnv, n_eval_episodes: int = 10
-    ) -> tuple[float, float]:
-        """
-        Evaluates the model's performance on a test environment.
+            # 成交量动量
+            if len(data) >= 10:
+                volume_ma = data["volume"].rolling(window=10).mean()
+                current_volume = data["volume"].iloc[-1]
+                volume_ratio = (
+                    current_volume / volume_ma.iloc[-1] if volume_ma.iloc[-1] > 0 else 1.0
+                )
 
-        Args:
-            test_env (TradingEnv): The environment to evaluate on.
-            n_eval_episodes (int): The number of episodes to run for evaluation.
+                if volume_ratio > 2.0:
+                    signals["volume_momentum"] = 1.0  # 成交量大幅放大
+                elif volume_ratio > 1.5:
+                    signals["volume_momentum"] = 0.5  # 成交量适度放大
+                elif volume_ratio < 0.5:
+                    signals["volume_momentum"] = -0.5  # 成交量萎缩
+                else:
+                    signals["volume_momentum"] = 0.0
 
-        Returns:
-            A tuple containing the mean reward and standard deviation of the reward.
+            # MACD动量
+            if len(data) >= 26:
+                macd_line, macd_signal = self._calculate_macd(data["close"])
+                if len(macd_line) > 1 and len(macd_signal) > 1:
+                    current_macd = macd_line.iloc[-1]
+                    current_signal = macd_signal.iloc[-1]
+                    prev_macd = macd_line.iloc[-2]
+                    prev_signal = macd_signal.iloc[-2]
 
-        Raises:
-            RuntimeError: If the model is not trained.
-        """
-        if not self.is_trained or not self.model:
-            raise RuntimeError("Model is not trained. Cannot evaluate.")
+                    # MACD金叉死叉
+                    if current_macd > current_signal and prev_macd <= prev_signal:
+                        signals["macd_momentum"] = 1.0  # 金叉
+                    elif current_macd < current_signal and prev_macd >= prev_signal:
+                        signals["macd_momentum"] = -1.0  # 死叉
+                    elif current_macd > current_signal:
+                        signals["macd_momentum"] = 0.5  # MACD在信号线上方
+                    elif current_macd < current_signal:
+                        signals["macd_momentum"] = -0.5  # MACD在信号线下方
+                    else:
+                        signals["macd_momentum"] = 0.0
 
-        vec_test_env = make_vec_env(lambda: test_env, n_envs=1)
-        mean_reward, std_reward = evaluate_policy(
-            self.model, vec_test_env, n_eval_episodes=n_eval_episodes
-        )
-        logger.info(f"Evaluation result: Mean Reward = {mean_reward:.2f} +/- {std_reward:.2f}")
-        return mean_reward, std_reward
+        except Exception as e:
+            logger.error(f"计算动量信号时发生错误: {e}")
+            signals = {"price_momentum": 0.0, "volume_momentum": 0.0, "macd_momentum": 0.0}
+
+        return signals
+
+    def _calculate_macd(
+        self, prices: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9
+    ) -> tuple:
+        """计算MACD指标"""
+        try:
+            ema_fast = prices.ewm(span=fast).mean()
+            ema_slow = prices.ewm(span=slow).mean()
+            macd_line = ema_fast - ema_slow
+            macd_signal = macd_line.ewm(span=signal).mean()
+
+            return macd_line, macd_signal
+
+        except Exception as e:
+            logger.error(f"计算MACD时发生错误: {e}")
+            return pd.Series(dtype=float), pd.Series(dtype=float)
+
+    def _combine_signals(
+        self, trend_signals: dict[str, float], momentum_signals: dict[str, float]
+    ) -> dict[str, Any]:
+        """组合信号生成最终决策"""
+        try:
+            # 计算趋势强度
+            trend_strength = 0.0
+            trend_count = 0
+
+            for _, signal_value in trend_signals.items():
+                trend_strength += signal_value
+                trend_count += 1
+
+            avg_trend = trend_strength / trend_count if trend_count > 0 else 0.0
+
+            # 计算动量强度
+            momentum_strength = 0.0
+            momentum_count = 0
+
+            for signal_name, signal_value in momentum_signals.items():
+                if signal_name == "volume_momentum":
+                    momentum_strength += signal_value * 0.3  # 成交量动量权重较低
+                else:
+                    momentum_strength += signal_value
+                    momentum_count += 1
+
+            avg_momentum = momentum_strength / momentum_count if momentum_count > 0 else 0.0
+
+            # 组合信号 (趋势权重70%, 动量权重30%)
+            combined_signal = avg_trend * 0.7 + avg_momentum * 0.3
+
+            # 生成最终决策
+            if combined_signal > 0.4:
+                action = "buy"
+                position = min(self.position_size * abs(combined_signal), self.position_size)
+            elif combined_signal < -0.4:
+                action = "sell"
+                position = -min(self.position_size * abs(combined_signal), self.position_size)
+            else:
+                action = "hold"
+                position = 0.0
+
+            # 计算信心度
+            confidence = min(abs(combined_signal), 1.0)
+
+            return {
+                "action": action,
+                "position": position,
+                "confidence": confidence,
+                "trend_strength": avg_trend,
+                "momentum_strength": avg_momentum,
+                "combined_signal": combined_signal,
+                "trend_signals": trend_signals,
+                "momentum_signals": momentum_signals,
+            }
+
+        except Exception as e:
+            logger.error(f"组合信号时发生错误: {e}")
+            return {"action": "hold", "position": 0.0, "confidence": 0.0}
+
+    def update_config(self, new_config: dict[str, Any]):
+        """更新配置参数"""
+        self.config.update(new_config)
+        self.trend_window = self.config.get("trend_window", self.trend_window)
+        self.momentum_threshold = self.config.get("momentum_threshold", self.momentum_threshold)
+        self.position_size = self.config.get("position_size", self.position_size)
+
+        logger.info(f"配置已更新: {new_config}")
+
+    def get_status(self) -> dict[str, Any]:
+        """获取策略状态"""
+        return {
+            "strategy_name": "TraderTrend",
+            "config": self.config,
+            "trend_window": self.trend_window,
+            "momentum_threshold": self.momentum_threshold,
+            "position_size": self.position_size,
+        }
+
+
+def create_trader_trend(config: dict[str, Any] | None = None) -> TraderTrend:
+    """
+    创建趋势交易者策略实例
+
+    Args:
+        config: 配置参数
+
+    Returns:
+        TraderTrend实例
+    """
+    return TraderTrend(config)
+
+
+# 向后兼容性别名
+TrendTrader = TraderTrend

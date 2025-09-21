@@ -1,7 +1,7 @@
 """数据操作服务接口定义
 
-定义统一的数据操作抽象接口，支持数据获取、更新、状态检查等核心功能。
-通过接口抽象实现操作层与业务层的解耦，解决循环依赖问题。
+定义统一的数据操作抽象接口, 支持数据获取、更新、状态检查等核心功能.
+通过接口抽象实现操作层与业务层的解耦, 解决循环依赖问题.
 """
 
 from abc import ABC, abstractmethod
@@ -31,7 +31,7 @@ class TaskStatus(Enum):
 class IDataOperationService(ABC):
     """数据操作服务接口
 
-    定义统一的数据操作抽象，支持：
+    定义统一的数据操作抽象, 支持:
     - 数据状态检查
     - 批量数据获取和更新
     - 任务管理和进度跟踪
@@ -44,7 +44,7 @@ class IDataOperationService(ABC):
         """检查数据状态
 
         Returns:
-            数据状态信息字典，包含各类数据的完整性、最新日期等
+            数据状态信息字典, 包含各类数据的完整性、最新日期等
         """
         pass
 
@@ -80,7 +80,7 @@ class IDataOperationService(ABC):
         """异步触发增量数据更新
 
         Args:
-            data_status: 数据状态信息，None时自动检查
+            data_status: 数据状态信息, None时自动检查
             trace_id: 追踪ID
 
         Returns:
@@ -131,7 +131,7 @@ class IDataOperationService(ABC):
         """检查任务状态
 
         Args:
-            task_id: 任务ID，None时返回当前活跃任务状态
+            task_id: 任务ID, None时返回当前活跃任务状态
 
         Returns:
             任务状态信息字典
@@ -143,7 +143,7 @@ class IDataOperationService(ABC):
         """停止任务
 
         Args:
-            task_id: 任务ID，None时停止当前活跃任务
+            task_id: 任务ID, None时停止当前活跃任务
 
         Returns:
             是否成功停止
@@ -157,7 +157,7 @@ class IDataOperationService(ABC):
         """获取操作历史
 
         Args:
-            operation_type: 操作类型过滤，None时返回所有类型
+            operation_type: 操作类型过滤, None时返回所有类型
             limit: 返回记录数限制
 
         Returns:
@@ -176,6 +176,6 @@ class IDataOperationService(ABC):
             parameters: 参数字典
 
         Returns:
-            验证结果字典，包含is_valid和error_messages
+            验证结果字典, 包含is_valid和error_messages
         """
         pass

@@ -11,19 +11,19 @@ class SystemStatus:
     def __init__(self):
         self.is_running = False
         self.active_strategy = "trader_stable"  # 默认策略
-        # 增强的数据加载状态，支持更细粒度的进度跟踪
+        # 增强的数据加载状态, 支持更细粒度的进度跟踪
         self.data_loading_status = {
             "status": "idle",  # idle, running, completed, failed, paused
             "progress": 0,  # 总体进度百分比 (0-100)
             "message": "",  # 状态消息
-            # 新增：细粒度进度跟踪
+            # 新增: 细粒度进度跟踪
             "total_stocks": 0,  # 总股票数
             "completed_stocks": 0,  # 已完成股票数
             "current_stock": "",  # 当前处理的股票
             "total_trading_days": 0,  # 总交易日数
             "completed_trading_days": 0,  # 已完成交易日数
             "current_date": "",  # 当前处理日期
-            "data_type": "",  # 数据类型：historical/incremental
+            "data_type": "",  # 数据类型: historical/incremental
             "start_date": "",  # 开始日期
             "end_date": "",  # 结束日期
             "estimated_time_remaining": 0,  # 预估剩余时间（秒）
@@ -93,7 +93,10 @@ class SystemStatus:
             updates["total_trading_days"] = max(0, total_trading_days)
         if completed_trading_days is not None:
             updates["completed_trading_days"] = min(
-                max(completed_trading_days, self.data_loading_status["completed_trading_days"]),
+                max(
+                    completed_trading_days,
+                    self.data_loading_status["completed_trading_days"],
+                ),
                 self.data_loading_status["total_trading_days"],
             )
         if current_date is not None:
@@ -106,9 +109,11 @@ class SystemStatus:
             updates["error_count"] = error_count
         if last_error is not None:
             updates["last_error"] = last_error
+
         if (total_stocks := self.data_loading_status["total_stocks"]) > 0:
             progress = (self.data_loading_status["completed_stocks"] / total_stocks) * 100
             updates["progress"] = min(max(progress, self.data_loading_status["progress"]), 100)
+
         self.data_loading_status.update(updates)
         self.update()
         logger.debug(f"数据加载进度更新: {updates}")
@@ -139,17 +144,15 @@ class SystemStatus:
 
     def get_status(self, status_key: str):
         """通用状态获取方法
-
         Args:
-            status_key: 状态键名，支持:
+            status_key: 状态键名, 支持:
                 - 'data_loading_progress' 或 'data_loading': 数据加载状态
                 - 'backtest_progress' 或 'backtest': 回测状态
                 - 'trading_progress' 或 'trading': 交易状态
                 - 'model_training_progress' 或 'model_training': 模型训练状态
                 - 'news_loading_progress': 新闻加载状态（兼容）
-
         Returns:
-            对应的状态字典副本，如果键名不存在返回None
+            对应的状态字典副本, 如果键名不存在返回None
         """
         status_map = {
             "data_loading_progress": self.data_loading_status,
@@ -163,7 +166,6 @@ class SystemStatus:
             # 兼容新闻下载状态查询（返回数据加载状态）
             "news_loading_progress": self.data_loading_status,
         }
-
         status = status_map.get(status_key)
         return status.copy() if status else None
 
@@ -205,19 +207,22 @@ class SystemStatus:
         logger.info(f"交易状态更新为: {status}, 持仓数量: {active_positions}, 消息: {message}")
 
     def set_model_training_status(self, status, progress=0, message=""):
-        self.model_training_status = {"status": status, "progress": progress, "message": message}
+        self.model_training_status = {
+            "status": status,
+            "progress": progress,
+            "message": message,
+        }
         self.update()
         logger.info(f"模型训练状态更新为: {status}, 进度: {progress}%, 消息: {message}")
 
     def update_status(self, status_type: str, status_data=None, **kwargs):
         """通用状态更新方法
-
         Args:
-            status_type: 状态类型，如 'data_loading', 'trading', 'backtest' 等
+            status_type: 状态类型, 如 'data_loading', 'trading', 'backtest' 等
             status_data: 状态数据字典（可选）
             **kwargs: 状态相关的参数（当status_data为None时使用）
         """
-        # 如果传递了status_data字典，使用它；否则使用kwargs
+        # 如果传递了status_data字典, 使用它; 否则使用kwargs
         if status_data is not None:
             data = status_data
         else:
@@ -225,7 +230,9 @@ class SystemStatus:
 
         if status_type == "data_loading":
             self.set_data_loading_status(
-                data.get("status", "unknown"), data.get("progress", 0.0), data.get("message", "")
+                data.get("status", "unknown"),
+                data.get("progress", 0.0),
+                data.get("message", ""),
             )
         elif status_type == "trading":
             self.set_trading_status(
@@ -235,14 +242,18 @@ class SystemStatus:
             )
         elif status_type == "backtest":
             self.set_backtest_status(
-                data.get("status", "unknown"), data.get("progress", 0.0), data.get("message", "")
+                data.get("status", "unknown"),
+                data.get("progress", 0.0),
+                data.get("message", ""),
             )
         elif status_type == "model_training":
             self.set_model_training_status(
-                data.get("status", "unknown"), data.get("progress", 0.0), data.get("message", "")
+                data.get("status", "unknown"),
+                data.get("progress", 0.0),
+                data.get("message", ""),
             )
         else:
-            # 对于未知状态类型，创建通用状态字典
+            # 对于未知状态类型, 创建通用状态字典
             status_dict = {
                 "status": data.get("status", "unknown"),
                 "progress": data.get("progress", 0.0),
@@ -269,31 +280,37 @@ class TaskManager:
     def start(self):
         with self._lock:
             if self._started:
-                logger.info("TaskManager已启动，跳过重复启动请求")
+                logger.info("TaskManager已启动, 跳过重复启动请求")
                 return
+
             if self._stop_event.is_set():
                 self._stop_event = threading.Event()
+
             self.worker_threads = [t for t in self.worker_threads if t.is_alive()]
             if self.worker_threads:
-                logger.warning(f"发现仍存活的工作线程 {len(self.worker_threads)} 个，将继续复用")
+                logger.warning(f"发现仍存活的工作线程 {len(self.worker_threads)} 个, 将继续复用")
+
             for _ in range(self.max_workers - len(self.worker_threads)):
                 worker = threading.Thread(target=self._worker)
                 worker.daemon = True
                 worker.start()
                 self.worker_threads.append(worker)
+
             self._started = True
-            logger.info(f"任务管理器已启动，共 {len(self.worker_threads)} 个工作线程")
+            logger.info(f"任务管理器已启动, 共 {len(self.worker_threads)} 个工作线程")
 
     def stop(self):
         logger.info("开始停止所有工作线程")
         with self._lock:
             if not self._started and not self.worker_threads:
-                logger.info("TaskManager未启动或无活动线程，跳过停止")
+                logger.info("TaskManager未启动或无活动线程, 跳过停止")
                 return
+
             self._stop_event.set()
             for worker in self.worker_threads:
                 with contextlib.suppress(Exception):
                     worker.join(timeout=5)
+
             self.worker_threads = []
             self._started = False
             self._stop_event = threading.Event()
@@ -318,7 +335,6 @@ class TaskManager:
     def execute_task(self, task_type, **kwargs):
         """执行具体的任务逻辑"""
         logger.info(f"Executing task: {task_type} with args: {kwargs}")
-
         try:
             if task_type == "batch_data_loading":
                 # 批量数据加载任务
@@ -358,7 +374,7 @@ class TaskManager:
 
         # 定义进度回调函数
         def progress_callback(completed_count, total_count, current_symbol):
-            """进度回调函数，更新系统状态"""
+            """进度回调函数, 更新系统状态"""
             progress = (completed_count / total_count) * 100 if total_count > 0 else 0
             self.system_status.update_data_loading_progress(
                 completed_stocks=completed_count, current_stock=current_symbol
@@ -372,8 +388,7 @@ class TaskManager:
         try:
             # 初始化数据加载器
             data_loader = DataLoader.get_instance()
-
-            # 执行批量加载，传递进度回调
+            # 执行批量加载, 传递进度回调
             results = data_loader.batch_load_stock_data(
                 symbols=symbols,
                 start_date=start_date,
@@ -389,11 +404,11 @@ class TaskManager:
                 "completed",
                 progress=100,
                 message=(
-                    f"批量加载完成: {results['success_count']}/{results['total_symbols']} 只股票 "
+                    f"批量加载完成: {results['success_count']}/"
+                    f"{results['total_symbols']} 只股票 "
                     f"(成功率: {success_rate:.1f}%)"
                 ),
             )
-
             logger.info(f"批量数据加载任务完成: {results}")
 
         except Exception as e:
@@ -410,15 +425,13 @@ class TaskManager:
 
 
 # 服务初始化函数
-
-
 def initialize_services(service_container=None, skip_services=None):
     from config import get_config
+    from core.services.incremental_update_service import IncrementalUpdateService
 
-    # DataSourceManager已废弃，使用统一数据管理器
+    # DataSourceManager已废弃, 使用统一数据管理器
     # from trad_data.loader.data_source_manager import DataSourceManager
     from core.unified_data_manager import get_unified_data_manager
-    from services.incremental_update_service import IncrementalUpdateService
     from trad_data.data_cache import DataCache
 
     if skip_services is None:
@@ -428,7 +441,7 @@ def initialize_services(service_container=None, skip_services=None):
         # 使用单例模式获取 ConfigManager 实例
         config = get_config()
 
-        # 优先从服务容器获取已存在的服务实例，避免重复创建
+        # 优先从服务容器获取已存在的服务实例, 避免重复创建
         if service_container and service_container.has("system_status"):
             system_status = service_container._services["system_status"]
         else:
@@ -442,7 +455,7 @@ def initialize_services(service_container=None, skip_services=None):
         if service_container and service_container.has("data_cache"):
             data_cache = service_container._services["data_cache"]
         else:
-            # 正确初始化 DataCache，传入 config 而不是 data_cache_config
+            # 正确初始化 DataCache, 传入 config 而不是 data_cache_config
             data_cache = DataCache(config=config)
 
         incremental_update_service = None
@@ -462,8 +475,8 @@ def initialize_services(service_container=None, skip_services=None):
             task_manager = TaskManager(system_status, incremental_update_service)
 
         if service_container:
-            # 注册服务到容器，移除 overwrite 参数
-            # ConfigManager已废弃，不再注册
+            # 注册服务到容器, 移除 overwrite 参数
+            # ConfigManager已废弃, 不再注册
             # if not service_container.has("config_manager"):
             #     service_container.register("config_manager", cm)
             if not service_container.has("config"):
@@ -474,22 +487,15 @@ def initialize_services(service_container=None, skip_services=None):
                 service_container.register("data_source_manager", data_source_manager)
             if not service_container.has("data_cache"):
                 service_container.register("data_cache", data_cache)
-            if (
-                "incremental_update_service" not in skip_services
-                and incremental_update_service is not None
+            if incremental_update_service and not service_container.has(
+                "incremental_update_service"
             ):
-                if not service_container.has("incremental_update_service"):
-                    service_container.register(
-                        "incremental_update_service", incremental_update_service
-                    )
+                service_container.register("incremental_update_service", incremental_update_service)
             if not service_container.has("task_manager"):
                 service_container.register("task_manager", task_manager)
 
-        task_manager.start()
-
+        logger.info("服务初始化完成")
         return {
-            # ConfigManager已废弃，不再返回
-            # "config_manager": cm,
             "config": config,
             "system_status": system_status,
             "data_source_manager": data_source_manager,

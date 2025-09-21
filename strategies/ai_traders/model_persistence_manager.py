@@ -124,7 +124,6 @@ class ModelMetadata:
 class ModelPersistenceManager:
     """
     统一的模型持久化管理器。
-
     整合BaseEnvTrader和news/ml/ModelTrainer的模型保存/加载逻辑，
     提供统一的模型文件管理、元数据管理和版本控制功能。
     """
@@ -132,7 +131,6 @@ class ModelPersistenceManager:
     def __init__(self, persistence: IModelPersistence | None = None):
         """
         初始化模型持久化管理器。
-
         Args:
             persistence: 持久化接口实例，如果为None则使用默认实例
         """
@@ -157,7 +155,6 @@ class ModelPersistenceManager:
     ) -> str:
         """
         保存模型及其完整元数据。
-
         Args:
             model: 要保存的模型对象
             model_id: 模型唯一标识符
@@ -231,11 +228,10 @@ class ModelPersistenceManager:
     ) -> tuple[BaseAlgorithm | nn.Module | Any, ModelMetadata]:
         """
         加载模型及其元数据。
-
         Args:
             model_id: 模型ID
-            model_class: 模型类（用于类型检查）
-            device: 设备（用于PyTorch模型）
+            model_class: 模型类，用于类型检查
+            device: 设备，用于PyTorch模型
 
         Returns:
             Tuple[模型对象, 模型元数据]
@@ -276,7 +272,6 @@ class ModelPersistenceManager:
     ) -> dict[str, ModelMetadata]:
         """
         列出符合条件的模型。
-
         Args:
             trainer_id: 训练器ID过滤
             trainer_class: 训练器类过滤
@@ -329,7 +324,6 @@ class ModelPersistenceManager:
     def delete_model(self, model_id: str) -> bool:
         """
         删除模型。
-
         Args:
             model_id: 模型ID
 
@@ -350,7 +344,6 @@ class ModelPersistenceManager:
     def update_metadata(self, model_id: str, updates: dict[str, Any]) -> bool:
         """
         更新模型元数据。
-
         Args:
             model_id: 模型ID
             updates: 要更新的字段
@@ -388,7 +381,6 @@ class ModelPersistenceManager:
     ) -> int:
         """
         清理指定训练器的旧模型。
-
         Args:
             trainer_id: 训练器ID
             keep_count: 保留的模型数量
@@ -450,7 +442,6 @@ class ModelPersistenceManager:
     def get_model_info(self, model_id: str) -> ModelMetadata | None:
         """
         获取模型详细信息。
-
         Args:
             model_id: 模型ID
 
@@ -471,7 +462,6 @@ class ModelPersistenceManager:
     def _detect_model_format(self, model: Any) -> ModelFormat:
         """
         检测模型格式。
-
         Args:
             model: 模型对象
 
@@ -490,7 +480,6 @@ class ModelPersistenceManager:
     def _get_dependencies(self) -> dict[str, str]:
         """
         获取当前环境的依赖版本信息。
-
         Returns:
             Dict[str, str]: 依赖名称到版本的映射
         """
@@ -534,7 +523,6 @@ _global_persistence_manager: ModelPersistenceManager | None = None
 def get_model_persistence_manager() -> ModelPersistenceManager:
     """
     获取全局模型持久化管理器实例。
-
     Returns:
         ModelPersistenceManager: 全局实例
     """
@@ -547,7 +535,6 @@ def get_model_persistence_manager() -> ModelPersistenceManager:
 def set_model_persistence_manager(manager: ModelPersistenceManager) -> None:
     """
     设置全局模型持久化管理器实例。
-
     Args:
         manager: 管理器实例
     """

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-数据类型键名迁移工具
-用于将 "fund" 键名统一迁移到 "fund_data"
+数据类型迁移工具
+用于将"fund" 类型迁移至"fund_data"
 
-使用方式:
+使用方法:
     python scripts/data_type_migration.py --validate  # 验证模式
     python scripts/data_type_migration.py --migrate   # 迁移模式
     python scripts/data_type_migration.py --rollback  # 回滚模式
@@ -18,7 +18,7 @@ from pathlib import Path
 
 
 class DataTypeMigrationTool:
-    """数据类型键名迁移工具"""
+    """数据类型迁移工具"""
 
     def __init__(self, project_root: str):
         self.project_root = Path(project_root)
@@ -46,7 +46,7 @@ class DataTypeMigrationTool:
 
     def validate_migration(self) -> dict[str, list[str]]:
         """验证迁移影响范围"""
-        print("🔍 开始验证迁移影响范围...")
+        print("📊 开始验证迁移影响...")
 
         results = {
             "fund_usage": [],
@@ -63,12 +63,12 @@ class DataTypeMigrationTool:
                 try:
                     content = file_path.read_text(encoding="utf-8")
 
-                    # 检查 "fund" 使用情况
+                    # 检查"fund" 单词使用
                     fund_matches = re.findall(r'["\']fund["\'][^_a-zA-Z]', content)
                     if fund_matches:
                         results["fund_usage"].append(str(file_path))
 
-                    # 检查 "fund_data" 使用情况
+                    # 检查"fund_data" 单词使用
                     fund_data_matches = re.findall(r"fund_data", content)
                     if fund_data_matches:
                         results["fund_data_usage"].append(str(file_path))
@@ -87,7 +87,7 @@ class DataTypeMigrationTool:
 
     def migrate_files(self, dry_run: bool = False) -> bool:
         """执行迁移"""
-        print(f"🚀 开始迁移 (dry_run={dry_run})...")
+        print(f"📊 开始迁移(dry_run={dry_run})...")
 
         if not dry_run:
             self.backup_dir.mkdir(parents=True, exist_ok=True)
@@ -127,28 +127,30 @@ class DataTypeMigrationTool:
                 # Python 文件中的字符串替换
                 content = re.sub(r'(["\'])fund(["\'])([^_a-zA-Z])', r"\1fund_data\2\3", content)
             elif file_path.suffix in [".json", ".yaml", ".yml"]:
-                # 配置文件中的键名替换
+                # 配置文件中的类型替换
                 content = re.sub(r'(["\'])fund(["\'])\s*:', r"\1fund_data\2:", content)
 
+            # 初始化备份路径变量
+            backup_path = None
             if content != original_content:
                 if not dry_run:
-                    # 备份原文件
+                    # 备份文件
                     backup_path = self.backup_dir / file_path.relative_to(self.project_root)
                     backup_path.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(file_path, backup_path)
 
-                    # 写入新内容
+                    # 保存新内容
                     file_path.write_text(content, encoding="utf-8")
 
                 self.migration_log.append(
                     {
                         "file": str(file_path),
                         "timestamp": datetime.now().isoformat(),
-                        "backup": str(backup_path) if not dry_run else None,
+                        "backup": str(backup_path) if backup_path and not dry_run else None,
                     }
                 )
 
-                print(f"✅ {'[DRY-RUN] ' if dry_run else ''}迁移: {file_path}")
+                print(f"✅{'[DRY-RUN] ' if dry_run else ''}迁移: {file_path}")
                 return True
 
             return True
@@ -159,7 +161,7 @@ class DataTypeMigrationTool:
 
     def rollback_migration(self, migration_log_path: str | None = None) -> bool:
         """回滚迁移"""
-        print("🔄 开始回滚迁移...")
+        print("📊 开始回滚迁移...")
 
         if migration_log_path:
             log_path = Path(migration_log_path)
@@ -187,7 +189,7 @@ class DataTypeMigrationTool:
                     success_count += 1
                     print(f"✅ 回滚: {original_path}")
                 else:
-                    print(f"⚠️  备份文件不存在: {backup_path}")
+                    print(f"⚠️  备份文件不存在 {backup_path}")
 
             print(f"\n✅ 回滚完成: {success_count} 个文件")
             return True
@@ -212,13 +214,13 @@ class DataTypeMigrationTool:
     def _print_validation_results(self, results: dict[str, list[str]]):
         """打印验证结果"""
         print("\n📊 验证结果:")
-        print(f"  使用 'fund' 键名的文件: {len(results['fund_usage'])} 个")
-        print(f"  使用 'fund_data' 键名的文件: {len(results['fund_data_usage'])} 个")
+        print(f"  使用 'fund' 类型的文件: {len(results['fund_usage'])} 个")
+        print(f"  使用 'fund_data' 类型的文件: {len(results['fund_data_usage'])} 个")
         print(f"  存在潜在冲突的文件: {len(results['potential_conflicts'])} 个")
         print(f"  可安全迁移的文件: {len(results['safe_to_migrate'])} 个")
 
         if results["potential_conflicts"]:
-            print("\n⚠️  需要手动处理的冲突文件:")
+            print("\n⚠️  需要额外检查的冲突文件:")
             for file_path in results["potential_conflicts"][:10]:  # 只显示前10个
                 print(f"    {file_path}")
             if len(results["potential_conflicts"]) > 10:
@@ -229,11 +231,11 @@ class DataTypeMigrationTool:
         log_path = self.backup_dir / "migration_log.json"
         with open(log_path, "w", encoding="utf-8") as f:
             json.dump(self.migration_log, f, indent=2, ensure_ascii=False)
-        print(f"📝 迁移日志已保存: {log_path}")
+        print(f"📊 迁移日志已保存至 {log_path}")
 
 
 def main():
-    parser = argparse.ArgumentParser(description="数据类型键名迁移工具")
+    parser = argparse.ArgumentParser(description="数据类型迁移工具")
     parser.add_argument("--validate", action="store_true", help="验证迁移影响范围")
     parser.add_argument("--migrate", action="store_true", help="执行迁移")
     parser.add_argument("--rollback", action="store_true", help="回滚迁移")

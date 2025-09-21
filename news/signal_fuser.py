@@ -48,29 +48,27 @@ class SignalFuser:
         fallback_regime: str = "choppy",
     ) -> str:
         """
-        自动获取当前市场状态
-
+        自动获取市场状态
         Args:
             index_data: 指数数据
             concept_data: 概念板块数据
             macro_data: 宏观经济数据
             industry_data: 行业数据
-            fallback_regime: 回退市场状态
-
+            fallback_regime: 默认市场状态
         Returns:
-            str: 新闻模块格式的市场状态
+            str: 推断得出的市场状态
         """
         if self.market_state_provider is None:
-            logger.warning("未设置市场状态提供器，使用回退状态: %s", fallback_regime)
+            logger.warning("未设置市场状态提供器，使用默认状态 %s", fallback_regime)
             return fallback_regime
 
         if index_data is None or index_data.empty:
-            logger.warning("未提供市场数据，使用回退状态: %s", fallback_regime)
+            logger.warning("未提供市场数据，使用默认状态 %s", fallback_regime)
             return fallback_regime
 
         try:
             # 使用统一市场状态提供器获取状态
-            # 注意：这里的参数需要根据 MarketStateProvider 的实际接口进行调整
+            # 注意：需要根据MarketStateProvider 的实际接口来调整
             market_state = self.market_state_provider.get_market_state(
                 index_data=index_data,
                 concept_data=concept_data,
@@ -88,7 +86,7 @@ class SignalFuser:
             with open(config_path, encoding="utf-8") as f:
                 config = json.load(f)
 
-            # 确保关键默认值存在
+            # 确保默认值存在
             config.setdefault("news", {"weight": 1.0, "max_contrib_pct_default": 0.06})
             config.setdefault("policy", {"weight": 1.2, "max_contrib_pct_default": 0.08})
             config.setdefault("nda", {"weight": 1.5, "max_contrib_pct_default": 0.10})
@@ -97,7 +95,7 @@ class SignalFuser:
 
             return config
         except Exception as e:
-            logger.error(f"加载信号融合配置失败: {e}")
+            logger.error(f"加载信号配置失败: {e}")
             return {
                 "news": {"weight": 1.0, "max_contrib_pct_default": 0.06},
                 "policy": {"weight": 1.2, "max_contrib_pct_default": 0.08},
@@ -110,7 +108,7 @@ class SignalFuser:
         """
         从缓存中获取融合信号
         :param target_date: 目标日期
-        :return: 融合信号结果
+        :return: 融合结果
         """
         if not self.data_cache:
             return None
@@ -120,7 +118,7 @@ class SignalFuser:
             cached_result = self.data_cache.get_data_from_cache("fused_signal", cache_key)
 
             if cached_result is not None:
-                logger.info(f"为 {target_date} 加载了缓存的融合信号")
+                logger.info(f"从 {target_date} 缓存中加载了融合信号")
                 if isinstance(cached_result, pd.Series):
                     return cached_result.to_dict()
                 return cached_result
@@ -131,21 +129,21 @@ class SignalFuser:
 
     def save_fused_signal_to_cache(self, target_date: date, result: dict[str, Any]):
         """
-        保存融合信号到缓存
+        将融合信号保存到缓存
         :param target_date: 目标日期
-        :param result: 融合信号结果
+        :param result: 融合结果
         """
         if not self.data_cache:
             return
 
         try:
             cache_key = f"fused_signal_{target_date.strftime('%Y%m%d')}"
-            # 使用标准接口替代兼容接口
+            # 使用标准缓存接口
             full_cache_key = f"fused_signal:{cache_key}"
             self.data_cache.set(full_cache_key, result)
             logger.info(f"已将 {target_date} 的融合信号保存到缓存")
         except Exception as e:
-            logger.error(f"保存融合信号到缓存失败: {e}")
+            logger.error(f"将融合信号保存到缓存失败: {e}")
 
     def fuse_signals_auto(
         self,
@@ -159,7 +157,7 @@ class SignalFuser:
         fallback_regime: str = "choppy",
     ) -> dict[str, Any]:
         """
-        自动融合信号（自动获取市场状态）
+        自动融合信号，自动获取市场状态
         """
         market_regime = self._get_market_regime_auto(
             index_data, concept_data, macro_data, industry_data, fallback_regime
@@ -192,7 +190,7 @@ class SignalFuser:
 
         signal_contribution = news_signal * signal_weight
 
-        # 根据贡献上限进行裁剪
+        # 根据市场状态调整贡献
         clipped_contribution = max(min(signal_contribution, max_contrib_pct), -max_contrib_pct)
         was_clipped = signal_contribution != clipped_contribution
 
@@ -230,7 +228,7 @@ class SignalFuser:
         self.audit_logs.clear()
 
     def get_clipping_stats(self) -> dict[str, Any]:
-        """获取限幅统计信息"""
+        """获取剪裁统计信息"""
         if not self.audit_logs:
             return {"total_signals": 0, "clipped_count": 0, "clip_rate": 0.0}
 
@@ -246,18 +244,18 @@ class SignalFuser:
 
     def get_top_source_contributions(self, top_n: int = 5) -> list[dict[str, Any]]:
         """
-        获取来源贡献Top-N (占位符)
+        获取贡献Top-N (占位符)
         """
-        # 实际实现需要从 NewsPolicyAnalyzer 或其他地方获取更详细的来源信息
-        logger.warning("get_top_source_contributions 是一个占位符实现")
+        # 需要实现 NewsPolicyAnalyzer 模块来获取详细的信息
+        logger.warning("get_top_source_contributions 是一个占位符")
         return []
 
     def get_policy_contribution_ratio(self) -> float:
         """
         获取政策类贡献占比 (占位符)
         """
-        # 实际实现需要区分不同类型的信号
-        logger.warning("get_policy_contribution_ratio 是一个占位符实现")
+        # 需要完善与不同类型信号相关的处理
+        logger.warning("get_policy_contribution_ratio 是一个占位符")
         policy_contrib = sum(
             e["clipped_contribution"]
             for e in self.audit_logs

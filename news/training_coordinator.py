@@ -51,7 +51,7 @@ class TrainingCoordinator:
         return os.path.join(self.history_dir, f"{task_id}.json")
 
     def _save_task_result(self, task_id, result):
-        """Saves the result of a completed task to a JSON file."""
+        "Saves the result of a completed task to a JSON file."
         try:
             with open(self._get_task_history_file(task_id), "w", encoding="utf-8") as f:
                 json.dump(result, f, ensure_ascii=False, indent=4)
@@ -60,7 +60,7 @@ class TrainingCoordinator:
             logger.error(f"Failed to save result for task {task_id}: {e}")
 
     def _run_training_task(self, task_id, task_type, params):
-        """Executes a real training task using ModelTrainer."""
+        "Executes a real training task using ModelTrainer."
         import torch
         import torch.nn as nn
         import torch.optim as optim
@@ -72,25 +72,23 @@ class TrainingCoordinator:
         logger.info(f"Starting task {task_id} ({task_type}) with params: {params}")
 
         try:
-            # 创建一个简单的示例模型和数据集用于演示
-            # 在实际应用中，这些应从 params 中加载或配置
-            model = nn.Linear(10, 1)  # 示例模型
+            # åå»ºä¸ä¸ªç®åçç¤ºä¾æ¨ååæ°æ®éç¨äºæ¼ç¤º
+            # å¨å®éåºç¨ä¸­ï¼èäºåºä»?params ä¸­å è½½æéç½®
+            model = nn.Linear(10, 1)  # ç¤ºä¾æ¨å
             criterion = nn.MSELoss()
             optimizer = optim.Adam(model.parameters())
 
-            # 创建示例数据
-            # X: 100 个样本，每个样本 10 个特征
-            # y: 100 个目标值
-            X = torch.randn(100, 10)
+            # åå»ºç¤ºä¾æ°æ®
+            # X: 100 ä¸ªæ ·æ¬ï¼æ¯ä¸ªæ ·æ¬ 10 ä¸ªç¹å¾?            # y: 100 ä¸ªç®æ å?            X = torch.randn(100, 10)
             y = torch.randn(100, 1)
             dataset = TensorDataset(X, y)
             train_loader = DataLoader(dataset, batch_size=10, shuffle=True)
             val_loader = DataLoader(dataset, batch_size=10, shuffle=False)
 
-            # 初始化训练器
+            # åå§åè®­ç»å¨
             trainer = ModelTrainer(model, device="cpu")
 
-            # 执行训练
+            # æ§èè®­ç»
             history = trainer.train(
                 train_loader=train_loader,
                 val_loader=val_loader,
@@ -131,7 +129,7 @@ class TrainingCoordinator:
         return result
 
     def _process_queues(self):
-        """Processes tasks from priority and regular queues."""
+        "Processes tasks from priority and regular queues."
         with self.lock:
             if len(self.running_tasks) >= self.max_concurrent_tasks:
                 return  # All workers are busy
@@ -154,7 +152,7 @@ class TrainingCoordinator:
             logger.info(f"Submitted task {task_id} ({task_type}) for execution.")
 
     def _task_completed(self, task_id, future):
-        """Callback executed when a task finishes."""
+        "Callback executed when a task finishes."
         with self.lock:
             del self.running_tasks[task_id]
         try:
@@ -175,7 +173,7 @@ class TrainingCoordinator:
         self._process_queues()
 
     def add_training_task(self, task_type, params=None, is_emergency=False):
-        """Adds a new training task to the appropriate queue."""
+        "Adds a new training task to the appropriate queue."
         task_id = str(uuid.uuid4())
         task = (task_id, task_type, params or {})
         with self.lock:
@@ -189,12 +187,12 @@ class TrainingCoordinator:
         return task_id
 
     def trigger_emergency_training(self, event_data):
-        """Triggers an emergency training task based on an external event."""
+        "Triggers an emergency training task based on an external event."
         logger.warning(f"Emergency event triggered: {event_data}")
         return self.add_training_task("emergency_training", params=event_data, is_emergency=True)
 
     def start_scheduler(self):
-        """Starts the background scheduler for regular training tasks."""
+        "Starts the background scheduler for regular training tasks."
         self.scheduler.add_job(
             lambda: self.add_training_task("full_training"),
             CronTrigger.from_crontab(self.schedule_config["full_training"]),
@@ -214,14 +212,14 @@ class TrainingCoordinator:
         logger.info("Training scheduler started.")
 
     def stop_scheduler(self):
-        """Stops the scheduler and waits for running tasks to complete."""
+        "Stops the scheduler and waits for running tasks to complete."
         logger.info("Stopping scheduler...")
         self.scheduler.shutdown()
         self.executor.shutdown(wait=True)
         logger.info("All tasks completed. Coordinator stopped.")
 
     def get_status(self):
-        """Returns the current status of the coordinator."""
+        "Returns the current status of the coordinator."
         with self.lock:
             return {
                 "running_tasks": list(self.running_tasks.keys()),
@@ -231,7 +229,7 @@ class TrainingCoordinator:
             }
 
     def get_task_history(self, limit=20):
-        """Retrieves the history of the most recent tasks."""
+        "Retrieves the history of the most recent tasks."
         history_files = [os.path.join(self.history_dir, f) for f in os.listdir(self.history_dir)]
         history_files.sort(key=os.path.getmtime, reverse=True)
 
@@ -246,7 +244,7 @@ class TrainingCoordinator:
 
 
 def demo_training_coordinator():
-    """Demonstrates the functionality of the TrainingCoordinator."""
+    "Demonstrates the functionality of the TrainingCoordinator."
     logger.info("--- Starting Training Coordinator Demo ---")
     coordinator = TrainingCoordinator()
 

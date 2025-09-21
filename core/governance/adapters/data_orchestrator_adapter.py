@@ -2,14 +2,14 @@
 """
 数据编排器治理适配器
 
-将DataOrchestrator包装为符合ServiceGovernanceBase标准的服务，
-提供统一的配置管理、审计日志、健康检查等治理能力。
+将DataOrchestrator包装为符合ServiceGovernanceBase标准的服务,
+提供统一的配置管理、审计日志、健康检查等治理能力.
 
-设计原则：
-1. 最小入侵：不修改原有DataOrchestrator实现
-2. 向后兼容：保持原有接口不变
-3. 统一治理：提供标准化的服务治理能力
-4. 职责分离：适配器只负责治理功能，不改变业务逻辑
+设计原则:
+1. 最小入侵: 不修改原有DataOrchestrator实现
+2. 向后兼容: 保持原有接口不变
+3. 统一治理: 提供标准化的服务治理能力
+4. 职责分离: 适配器只负责治理功能, 不改变业务逻辑
 """
 
 from datetime import date
@@ -27,7 +27,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
     """
     数据编排器治理适配器
 
-    将DataOrchestrator包装为标准的治理服务，提供：
+    将DataOrchestrator包装为标准的治理服务, 提供:
     1. 统一配置管理
     2. 审计日志记录
     3. 健康状态检查
@@ -37,7 +37,6 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
 
     def __init__(
         self,
-        service_name: str = "data_orchestrator",
         config_manager: UnifiedConfigManager | None = None,
         service_config: dict[str, Any] | None = None,
     ):
@@ -45,17 +44,14 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
         初始化数据编排器适配器
 
         Args:
-            service_name: 服务名称，用于日志和审计标识
             config_manager: 统一配置管理器
             service_config: 服务特定配置
         """
         super().__init__(
-            service_name=service_name,
+            service_name="data_orchestrator",
             config_manager=config_manager,
+            service_config=service_config or {},
         )
-
-        # 存储服务配置
-        self.service_config = service_config or {}
 
         self._orchestrator: DataOrchestrator | None = None
         self._initialization_error: str | None = None
@@ -70,7 +66,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             **self.service_config,
         }
 
-        # 如果启用自动初始化，则立即初始化
+        # 如果启用自动初始化, 则立即初始化
         if self._config.get("auto_initialize", True):
             self._initialize_orchestrator()
 
@@ -84,30 +80,28 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
         trace_id = generate_trace_id()
 
         try:
-            audit_logger.log(
-                stage="initialization",
-                event="start",
-                data={
+            audit_logger.info(
+                "开始初始化数据编排器",
+                extra={
                     "service_name": self.service_name,
                     "trace_id": trace_id,
+                    "stage": "initialization",
                     "action": "start",
                 },
-                trace_id=trace_id,
             )
 
             # 创建数据编排器实例
             self._orchestrator = DataOrchestrator(registry=data_service_registry)
             self._initialization_error = None
 
-            audit_logger.log(
-                stage="initialization",
-                event="success",
-                data={
+            audit_logger.info(
+                "数据编排器初始化成功",
+                extra={
                     "service_name": self.service_name,
                     "trace_id": trace_id,
+                    "stage": "initialization",
                     "action": "success",
                 },
-                trace_id=trace_id,
             )
 
             return True
@@ -117,17 +111,15 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             self._initialization_error = error_msg
             self.logger.error(error_msg, exc_info=True)
 
-            audit_logger.log(
-                stage="initialization",
-                event="error",
-                data={
+            audit_logger.error(
+                error_msg,
+                extra={
                     "service_name": self.service_name,
                     "trace_id": trace_id,
+                    "stage": "initialization",
                     "action": "error",
                     "error": str(e),
                 },
-                trace_id=trace_id,
-                level="ERROR",
             )
 
             return False
@@ -164,7 +156,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
         获取数据编排器实例
 
         Returns:
-            Optional[DataOrchestrator]: 数据编排器实例，如果未初始化则返回None
+            Optional[DataOrchestrator]: 数据编排器实例, 如果未初始化则返回None
         """
         if self._orchestrator is None and self._config.get("auto_initialize", True):
             self._initialize_orchestrator()
@@ -195,19 +187,18 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
         trace_id = generate_trace_id()
 
         # 审计日志记录开始
-        audit_logger.log(
-            stage="data_download",
-            event="start",
-            data={
+        audit_logger.info(
+            "开始数据下载编排",
+            extra={
                 "service_name": self.service_name,
                 "trace_id": trace_id,
+                "stage": "data_download",
                 "action": "start",
                 "data_types": [dt.value for dt in data_types],
                 "symbols_count": len(symbols) if symbols else 0,
                 "start_date": start_date.isoformat() if start_date else None,
                 "end_date": end_date.isoformat() if end_date else None,
             },
-            trace_id=trace_id,
         )
 
         try:
@@ -225,18 +216,17 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             )
 
             # 审计日志记录结果
-            audit_logger.log(
-                stage="data_download",
-                event="success",
-                data={
+            audit_logger.info(
+                "数据下载编排完成",
+                extra={
                     "service_name": self.service_name,
                     "trace_id": trace_id,
+                    "stage": "data_download",
                     "action": "success",
                     "success": result.get("success", False),
                     "errors_count": len(result.get("errors", [])),
                     "download_results_count": len(result.get("download_results", {})),
                 },
-                trace_id=trace_id,
             )
 
             return result
@@ -246,17 +236,15 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             self.logger.error(error_msg, exc_info=True)
 
             # 审计日志记录错误
-            audit_logger.log(
-                stage="data_download",
-                event="error",
-                data={
+            audit_logger.error(
+                error_msg,
+                extra={
                     "service_name": self.service_name,
                     "trace_id": trace_id,
+                    "stage": "data_download",
                     "action": "error",
                     "error": str(e),
                 },
-                trace_id=trace_id,
-                level="ERROR",
             )
 
             return {
@@ -331,7 +319,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             # 更新服务特定配置
             self._config.update(self.service_config)
 
-            # 如果配置发生变化，可能需要重新初始化编排器
+            # 如果配置发生变化, 可能需要重新初始化编排器
             if self._config.get("auto_initialize", True) and self._orchestrator is None:
                 return self._initialize_orchestrator()
 
@@ -341,27 +329,6 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             self.logger.error(f"重新加载配置失败: {e}", exc_info=True)
             return False
 
-    def _perform_shutdown(self) -> None:
-        """
-        执行具体的关闭逻辑
-
-        实现ServiceGovernanceBase的抽象方法，清理数据编排器资源
-        """
-        try:
-            # 清理数据编排器实例
-            if self._orchestrator:
-                # 如果编排器有特定的关闭方法，可以在这里调用
-                self._orchestrator = None
-
-            # 清理初始化错误状态
-            self._initialization_error = None
-
-            self.logger.info("数据编排器适配器关闭完成")
-
-        except Exception as e:
-            self.logger.error(f"数据编排器适配器关闭时发生错误: {e}", exc_info=True)
-            # 不重新抛出异常，确保关闭过程能够完成
-
     def stop(self) -> bool:
         """
         停止服务
@@ -370,16 +337,12 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             bool: 停止是否成功
         """
         try:
-            audit_logger.log(
-                stage="shutdown",
-                event="start",
-                data={
-                    "service_name": self.service_name,
-                    "action": "shutdown",
-                },
+            audit_logger.info(
+                "停止数据编排器服务",
+                extra={"service_name": self.service_name, "stage": "shutdown", "action": "start"},
             )
 
-            # 清理资源
+            # 清理资
             self._orchestrator = None
             self._initialization_error = None
 

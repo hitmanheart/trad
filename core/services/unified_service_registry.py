@@ -2,15 +2,15 @@
 """
 统一服务注册表基础实现
 
-本模块提供了统一服务注册表接口的基础实现，作为基础设施层的核心组件。
-实现了线程安全的服务注册、注销、查询等基本功能。
+本模块提供了统一服务注册表接口的基础实现, 作为基础设施层的核心组件.
+实现了线程安全的服务注册、注销、查询等基本功能.
 
-特性：
-1. 线程安全：使用读写锁保证并发访问安全
-2. 类型安全：支持泛型，确保类型一致性
-3. 生命周期管理：完整的服务状态跟踪
-4. 健康检查：支持自定义健康检查逻辑
-5. 事件通知：服务状态变更时发送事件
+特性:
+1. 线程安全: 使用读写锁保证并发访问安全
+2. 类型安全: 支持泛型, 确保类型一致性
+3. 生命周期管理: 完整的服务状态跟踪
+4. 健康检查: 支持自定义健康检查逻辑
+5. 事件通知: 服务状态变更时发送事件
 
 Author: AI Assistant
 Date: 2024-12-19
@@ -36,15 +36,15 @@ logger = logging.getLogger(__name__)
 class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
     """统一服务注册表基础实现
 
-    提供线程安全的服务注册表功能，支持服务的注册、注销、查询和状态管理。
-    使用读写锁机制保证并发访问的安全性。
+    提供线程安全的服务注册表功能, 支持服务的注册、注销、查询和状态管理.
+    使用读写锁机制保证并发访问的安全性.
     """
 
     def __init__(self, registry_name: str = "default"):
         """初始化服务注册表
 
         Args:
-            registry_name: 注册表名称，用于日志和调试
+            registry_name: 注册表名称, 用于日志和调试
         """
         self._registry_name = registry_name
         self._services: dict[str, ServiceRegistration[Any]] = {}
@@ -72,7 +72,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
             with self._acquire_write_lock():
                 # 检查服务是否已存在
                 if service_id in self._services:
-                    logger.warning(f"服务 {service_id} 已存在，将覆盖原有注册信息")
+                    logger.warning(f"服务 {service_id} 已存在, 将覆盖原有注册信息")
 
                 # 更新注册时间
                 registration.metadata.updated_at = datetime.now()
@@ -140,7 +140,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
             service_id: 服务ID
 
         Returns:
-            Optional[ServiceRegistration[Any]]: 服务注册信息，不存在时返回None
+            Optional[ServiceRegistration[Any]]: 服务注册信息, 不存在时返回None
         """
         with self._acquire_read_lock():
             return self._services.get(service_id)
@@ -272,7 +272,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
         """添加事件监听器
 
         Args:
-            listener: 事件监听器函数，参数为 (service_id, event_type, state)
+            listener: 事件监听器函数, 参数为 (service_id, event_type, state)
         """
         self._event_listeners.append(listener)
 

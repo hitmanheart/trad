@@ -2,8 +2,8 @@
 """
 迁移后的基金数据处理器
 
-使用DataServiceCoordinator重构的基金数据处理器，保持向后兼容的接口。
-这是从旧FundDataHandler到新架构的过渡版本。
+使用DataServiceCoordinator重构的基金数据处理器, 保持向后兼容的接口.
+这是从旧FundDataHandler到新架构的过渡版本.
 """
 
 import logging
@@ -12,14 +12,14 @@ from typing import Any
 
 from core.data.data_integrity_service import IntegrityLevel
 from core.data.data_service_adapter import FundDataServiceAdapter
-from core.data.data_validation_framework import ValidationLevel
+from infra.persistence.data_validation_framework import ValidationLevel
 
 
 class MigratedFundDataHandler:
     """迁移后的基金数据处理器
 
-    使用DataServiceCoordinator架构重构，但保持与原FundDataHandler相同的接口。
-    这是一个过渡版本，用于逐步迁移现有代码。
+    使用DataServiceCoordinator架构重构, 但保持与原FundDataHandler相同的接口.
+    这是一个过渡版本, 用于逐步迁移现有代码.
     """
 
     def __init__(
@@ -40,7 +40,7 @@ class MigratedFundDataHandler:
             validation_level=validation_level, integrity_level=integrity_level
         )
 
-        # 保持与原版本相同的属性名，便于兼容
+        # 保持与原版本相同的属性名, 便于兼容
         self.fund_data_dir = self.adapter.data_dir
 
         # 支持的资金数据类型（保持与原版本一致）
@@ -62,7 +62,7 @@ class MigratedFundDataHandler:
             symbols: 股票代码列表
             start_date: 开始日期
             end_date: 结束日期
-            **kwargs: 其他参数，包括 fund_types (资金数据类型列表)
+            **kwargs: 其他参数, 包括 fund_types (资金数据类型列表)
 
         Returns:
             Dict[str, Any]: 下载结果
@@ -72,8 +72,7 @@ class MigratedFundDataHandler:
             fund_types = kwargs.get("fund_types", list(self.fund_data_types.keys()))
 
             self.logger.info(
-                f"开始下载基金数据: {len(symbols)} 只股票, {len(fund_types)} 种类型, "
-                f"{start_date} 到 {end_date}"
+                f"开始下载基金数据: {len(symbols)} 只股票, {len(fund_types)} 种类型, {start_date} 到 {end_date}"
             )
 
             # 使用适配器的下载方法
@@ -90,7 +89,7 @@ class MigratedFundDataHandler:
         """验证基金数据
 
         Args:
-            data_path: 数据路径（可选，默认使用配置的路径）
+            data_path: 数据路径（可选, 默认使用配置的路径）
 
         Returns:
             Dict[str, Any]: 验证结果
@@ -145,7 +144,7 @@ class MigratedFundDataHandler:
         try:
             self.logger.info(f"开始分析基金数据缺口: {len(symbols)} 只股票")
 
-            # 使用适配器获取缺口，然后转换格式
+            # 使用适配器获取缺口, 然后转换格式
             gap_plans = self.adapter.get_data_gaps(symbols, start_date, end_date)
 
             # 转换为原版本的格式
@@ -166,7 +165,7 @@ class MigratedFundDataHandler:
 
         except Exception as e:
             self.logger.error(f"基金数据缺口分析失败: {e}")
-            # 返回空缺口，表示无法分析
+            # 返回空缺口, 表示无法分析
             return {symbol: [] for symbol in symbols}
 
     def get_coverage_status(
@@ -240,8 +239,7 @@ class MigratedFundDataHandler:
                     }
 
             self.logger.info(
-                f"基金数据概要获取完成: {summary.get('total_files', 0)} 个文件, "
-                f"{summary.get('data_size_mb', 0)} MB"
+                f"基金数据概要获取完成: {summary.get('total_files', 0)} 个文件, {summary.get('data_size_mb', 0)} MB"
             )
             return summary
 
@@ -270,21 +268,21 @@ class MigratedFundDataHandler:
         """
         return self.fund_data_types.copy()
 
-    # 为了完全兼容，提供原版本的别名方法
+    # 为了完全兼容, 提供原版本的别名方法
     async def download_fund_data(
         self, symbols: list[str], start_date: datetime, end_date: datetime, **kwargs
     ) -> dict[str, Any]:
-        """下载基金数据 - 别名方法，保持向后兼容"""
+        """下载基金数据 - 别名方法, 保持向后兼容"""
         return await self.download_data(symbols, start_date, end_date, **kwargs)
 
     def validate_fund_data(self, data_path: str = "") -> dict[str, Any]:
-        """验证基金数据 - 别名方法，保持向后兼容"""
+        """验证基金数据 - 别名方法, 保持向后兼容"""
         return self.validate_data(data_path)
 
     def analyze_fund_gaps(
         self, symbols: list[str], start_date: datetime, end_date: datetime
     ) -> dict[str, list[tuple]]:
-        """分析基金数据缺口 - 别名方法，保持向后兼容"""
+        """分析基金数据缺口 - 别名方法, 保持向后兼容"""
         return self.get_data_gaps(symbols, start_date, end_date)
 
     def get_fund_coverage_status(
@@ -294,14 +292,14 @@ class MigratedFundDataHandler:
         end_date: datetime,
         fund_type: str = "moneyflow",
     ) -> dict[str, dict[str, Any]]:
-        """获取基金覆盖状态 - 别名方法，保持向后兼容"""
+        """获取基金覆盖状态 - 别名方法, 保持向后兼容"""
         return self.get_coverage_status(symbols, start_date, end_date, fund_type)
 
     def get_fund_data_summary(self) -> dict[str, Any]:
-        """获取基金数据概要 - 别名方法，保持向后兼容"""
+        """获取基金数据概要 - 别名方法, 保持向后兼容"""
         return self.get_data_summary()
 
-    # 提供访问底层组件的方法，便于高级用户使用
+    # 提供访问底层组件的方法, 便于高级用户使用
     def get_adapter(self) -> FundDataServiceAdapter:
         """获取底层的数据服务适配器
 
@@ -319,7 +317,7 @@ class MigratedFundDataHandler:
         return self.adapter.coordinator
 
 
-# 为了便于迁移，提供工厂函数
+# 为了便于迁移, 提供工厂函数
 def create_migrated_fund_handler(
     validation_level: ValidationLevel = ValidationLevel.NORMAL,
     integrity_level: IntegrityLevel = IntegrityLevel.STANDARD,
@@ -338,45 +336,45 @@ def create_migrated_fund_handler(
 
 # 迁移指南注释
 """
-迁移指南：
+迁移指南:
 
-1. 替换现有的FundDataHandler：
+1. 替换现有的FundDataHandler:
 
    # 旧代码
-   from services.handlers.fund_data_handler import FundDataHandler
+   from core.services.handlers.fund_data_handler import FundDataHandler
    handler = FundDataHandler()
 
    # 迁移代码
-   from services.handlers.migrated_fund_data_handler import MigratedFundDataHandler
+   from core.services.handlers.migrated_fund_data_handler import MigratedFundDataHandler
    handler = MigratedFundDataHandler()
 
    # 或者使用工厂函数
-   from services.handlers.migrated_fund_data_handler import create_migrated_fund_handler
+   from core.services.handlers.migrated_fund_data_handler import create_migrated_fund_handler
    handler = create_migrated_fund_handler()
 
-2. 接口完全兼容：
+2. 接口完全兼容:
    - 所有原有方法保持不变
    - 参数和返回值格式完全一致
    - 错误处理方式保持一致
    - 保持fund_data_types属性和get_supported_fund_types方法
 
-3. 性能提升：
+3. 性能提升:
    - 统一的缓存机制
-   - 更好的资源管理
+   - 更好的资管理
    - 减少重复的组件初始化
 
-4. 扩展功能：
+4. 扩展功能:
    - 通过get_adapter()访问更多功能
    - 通过get_coordinator()访问底层协调器
    - 支持更灵活的配置选项
 
-5. 逐步迁移策略：
-   - 第一阶段：使用MigratedFundDataHandler替换FundDataHandler
-   - 第二阶段：逐步使用适配器的新功能
-   - 第三阶段：直接使用DataServiceCoordinator
-   - 第四阶段：移除旧的Handler类
+5. 逐步迁移策略:
+   - 第一阶段: 使用MigratedFundDataHandler替换FundDataHandler
+   - 第二阶段: 逐步使用适配器的新功能
+   - 第三阶段: 直接使用DataServiceCoordinator
+   - 第四阶段: 移除旧的Handler类
 
-6. 基金数据特有功能：
+6. 基金数据特有功能:
    - 保持fund_types参数支持
    - 保持get_supported_fund_types()方法
    - 保持fund_type参数在覆盖状态检查中的使用

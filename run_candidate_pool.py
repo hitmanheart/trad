@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-候选池生成脚本 - 用于试运行方案的C2候选池生成
+Candidate Pool Generator - Generates a test candidate pool for C2 candidates
 """
 
 import datetime
@@ -14,102 +14,102 @@ from trad_data.stock_pool_manager import StockPoolManager
 
 
 def main():
-    """执行候选池生成"""
+    """Main function to generate candidate pool"""
 
-    # 获取运行目录
+    # Create run directory
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M")
     run_dir = Path(f"/app/runs/test_run_{timestamp}")
     candidates_dir = run_dir / "C2_candidates"
     candidates_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"候选池生成目录: {candidates_dir}")
+    print(f"Candidate pool directory: {candidates_dir}")
 
     try:
-        # 初始化股票池管理器
-        print("初始化股票池管理器...")
+        # Initialize stock pool manager
+        print("Initializing stock pool manager...")
         pool_manager = StockPoolManager()
 
-        # 初始化数据加载器
+        # Initialize data loader
         data_loader = DataLoader()
         pool_manager.set_data_loader(data_loader)
 
-        # 获取全市场股票
-        print("获取全市场股票数据...")
+        # Load all stocks
+        print("Loading all stocks...")
         all_stocks = pool_manager.get_all_stocks()
-        print(f"全市场股票数量: {len(all_stocks)}")
+        print(f"Loaded {len(all_stocks)} stocks")
 
-        # 过滤垃圾股
-        print("过滤垃圾股...")
+        # Filter junk stocks
+        print("Filtering junk stocks...")
         filtered_stocks = pool_manager.filter_junk_stocks(all_stocks)
-        print(f"过滤后股票数量: {len(filtered_stocks)}")
+        print(f"Filtered stocks count: {len(filtered_stocks)}")
 
-        # 进一步筛选到目标范围 (150-400)
+        # Further adjust the pool size (150-400)
         target_count = min(400, max(150, len(filtered_stocks)))
         if len(filtered_stocks) > target_count:
-            # 按市值和流动性排序，选择前target_count只
+            # Randomly sample to target count
             candidates = filtered_stocks.head(target_count)
         else:
             candidates = filtered_stocks
 
-        print(f"最终候选池数量: {len(candidates)}")
+        print(f"Final candidate pool size: {len(candidates)}")
 
-        # 添加标签信息
+        # Add tag information
         candidates_with_tags = candidates.copy()
 
-        # 模拟添加行业标签
+        # Add industry tags
         industries = [
-            "银行",
-            "房地产",
-            "医药生物",
-            "电子",
-            "计算机",
-            "机械设备",
-            "化工",
-            "电力设备",
-            "食品饮料",
-            "汽车",
+            "Banking",
+            "Real Estate",
+            "Technology",
+            "Media",
+            "Computer",
+            "Machinery",
+            "Chemical",
+            "Electrical",
+            "Food & Beverage",
+            "Automotive",
         ]
         candidates_with_tags["industry"] = pd.Series(
             industries * (len(candidates) // len(industries) + 1)
         )[: len(candidates)]
 
-        # 模拟添加概念标签
+        # Add concept tags
         concepts = [
-            "新能源",
-            "人工智能",
+            "New Energy",
+            "AI",
             "5G",
-            "芯片",
-            "新材料",
-            "生物医药",
-            "军工",
-            "环保",
-            "消费",
-            "金融科技",
+            "Chip",
+            "Biotech",
+            "Cybersecurity",
+            "Chemical",
+            "Battery",
+            "Consumer",
+            "Robotics",
         ]
         candidates_with_tags["concept"] = pd.Series(
             concepts * (len(candidates) // len(concepts) + 1)
         )[: len(candidates)]
 
-        # 添加市值分类
+        # Add market cap category
         candidates_with_tags["market_cap_category"] = pd.cut(
             candidates_with_tags.get("market_cap", pd.Series(range(len(candidates)))),
             bins=3,
-            labels=["小盘", "中盘", "大盘"],
+            labels=["Small Cap", "Mid Cap", "Large Cap"],
         )
 
-        # 添加流动性标签
+        # Add liquidity level tags
         candidates_with_tags["liquidity_level"] = pd.cut(
             candidates_with_tags.get("avg_turnover", pd.Series(range(len(candidates)))),
             bins=3,
-            labels=["低流动性", "中流动性", "高流动性"],
+            labels=["Low Liquidity", "Medium Liquidity", "High Liquidity"],
         )
 
-        # 保存候选池
+        # Save candidates
         candidates_file = candidates_dir / "candidates.parquet"
         candidates_with_tags.to_parquet(candidates_file, index=False)
-        print(f"候选池保存至: {candidates_file}")
+        print(f"Candidates saved to {candidates_file}")
 
-        # 生成标签覆盖报告
+        # Generate tag coverage report
         tag_coverage = {
             "timestamp": datetime.datetime.now().isoformat(),
             "total_candidates": len(candidates_with_tags),
@@ -139,18 +139,18 @@ def main():
             },
         }
 
-        # 保存标签覆盖报告
+        # Save tag coverage report
         coverage_file = candidates_dir / "tag_coverage.json"
         with open(coverage_file, "w", encoding="utf-8") as f:
             json.dump(tag_coverage, f, indent=2, ensure_ascii=False, default=str)
 
-        print(f"标签覆盖报告保存至: {coverage_file}")
-        print("候选池质量评估:")
-        print(f"  - 数量: {tag_coverage['quality_metrics']['actual_count']} (目标: 150-400)")
-        print(f"  - 符合目标: {tag_coverage['quality_metrics']['meets_target']}")
-        print(f"  - 多样性评分: {tag_coverage['quality_metrics']['diversity_score']:.2f}")
-        print(f"  - 行业覆盖: {tag_coverage['industry_coverage']['total_industries']}个")
-        print(f"  - 概念覆盖: {tag_coverage['concept_coverage']['total_concepts']}个")
+        print(f"Tag coverage report saved to {coverage_file}")
+        print("Candidate pool quality assessment:")
+        print(f"  - Count: {tag_coverage['quality_metrics']['actual_count']} (Target: 150-400)")
+        print(f"  - Meets target: {tag_coverage['quality_metrics']['meets_target']}")
+        print(f"  - Diversity score: {tag_coverage['quality_metrics']['diversity_score']:.2f}")
+        print(f"  - Industry tags: {tag_coverage['industry_coverage']['total_industries']} types")
+        print(f"  - Concept tags: {tag_coverage['concept_coverage']['total_concepts']} types")
 
         return {
             "success": True,
@@ -160,32 +160,36 @@ def main():
         }
 
     except Exception as e:
-        print(f"候选池生成失败: {e}")
+        print(f"Candidate pool generation failed: {e}")
         import traceback
 
         traceback.print_exc()
 
-        # 生成模拟候选池作为备选方案
-        print("生成模拟候选池...")
+        # Generate mock candidate pool as fallback
+        print("Generating mock candidate pool...")
         mock_candidates = pd.DataFrame(
             {
                 "symbol": [
                     f"{str(i).zfill(6)}.SZ" if i % 2 == 0 else f"{str(i).zfill(6)}.SH"
                     for i in range(1, 301)
                 ],
-                "name": [f"股票{i}" for i in range(1, 301)],
-                "industry": pd.Series(["银行", "房地产", "医药生物", "电子", "计算机"] * 60),
-                "concept": pd.Series(["新能源", "人工智能", "5G", "芯片", "新材料"] * 60),
-                "market_cap": pd.Series(range(100, 400)) * 1000000,  # 模拟市值
-                "market_cap_category": pd.Series(["小盘", "中盘", "大盘"] * 100),
-                "liquidity_level": pd.Series(["低流动性", "中流动性", "高流动性"] * 100),
+                "name": [f"Stock{i}" for i in range(1, 301)],
+                "industry": pd.Series(
+                    ["Banking", "Real Estate", "Technology", "Media", "Computer"] * 60
+                ),
+                "concept": pd.Series(["New Energy", "AI", "5G", "Chip", "Biotech"] * 60),
+                "market_cap": pd.Series(range(100, 400)) * 1000000,
+                "market_cap_category": pd.Series(["Small Cap", "Mid Cap", "Large Cap"] * 100),
+                "liquidity_level": pd.Series(
+                    ["Low Liquidity", "Medium Liquidity", "High Liquidity"] * 100
+                ),
             }
         )
 
         candidates_file = candidates_dir / "candidates.parquet"
         mock_candidates.to_parquet(candidates_file, index=False)
 
-        # 生成模拟标签覆盖报告
+        # Generate mock tag coverage report
         mock_coverage = {
             "timestamp": datetime.datetime.now().isoformat(),
             "total_candidates": len(mock_candidates),
@@ -202,7 +206,7 @@ def main():
                 "actual_count": len(mock_candidates),
                 "meets_target": True,
                 "diversity_score": 0.8,
-                "note": "使用模拟数据生成",
+                "note": "Using mock data",
             },
         }
 
@@ -210,17 +214,17 @@ def main():
         with open(coverage_file, "w", encoding="utf-8") as f:
             json.dump(mock_coverage, f, indent=2, ensure_ascii=False, default=str)
 
-        print(f"模拟候选池生成完成: {len(mock_candidates)}只股票")
+        print(f"Mock candidate pool generated: {len(mock_candidates)} stocks")
 
         return {
             "success": True,
             "candidates_count": len(mock_candidates),
             "meets_target": True,
             "diversity_score": 0.8,
-            "note": "使用模拟数据",
+            "note": "Using mock data",
         }
 
 
 if __name__ == "__main__":
     result = main()
-    print(f"\n候选池生成结果: {result}")
+    print(f"\nCandidate pool generation result: {result}")

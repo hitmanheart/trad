@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """
 统一数据下载服务
-统一的数据下载和管理服务，支持股票、资金等多种数据类型的下载
+统一的数据下载和管理服务, 支持股票、资金等多种数据类型的下载
 
-主要功能：
-- 多数据类型支持：股票数据、资金数据等
-- 批量数据获取：调用数据源API（Tushare/Akshare/Baostock）
-- 并发控制：多线程并行处理，避免API限流
-- 断点续传：支持任务中断后从断点恢复
-- 进度跟踪：实时更新SystemStatus中的加载进度
-- 错误处理：失败重试机制和错误日志记录
-- 数据存储：清洗后的数据存储到本地文件系统
-- 智能决策：根据数据状态自动选择全量/增量更新
+主要功能:
+- 多数据类型支持: 股票数据、资金数据等
+- 批量数据获取: 调用数据API（Tushare/Akshare/Baostock）
+- 并发控制: 多线程并行处理, 避免API限流
+- 断点续传: 支持任务中断后从断点恢复
+- 进度跟踪: 实时更新SystemStatus中的加载进度
+- 错误处理: 失败重试机制和错误日志记录
+- 数据存储: 清洗后的数据存储到本地文件系统
+- 智能决策: 根据数据状态自动选择全量/增量更新
 - 完整的状态检查和反馈
 - 支持dry-run模式
 """
@@ -23,23 +23,23 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 
 if TYPE_CHECKING:
-    from services.task_manager import TaskManager
+    from core.services.task_manager import TaskManager
 
 # 确保项目根目录在 sys.path 中
 sys.path.insert(0, "/app")
 
 from core.audit import audit_logger
 from core.base.unified_base_manager import UnifiedBaseManager
-from core.data.catalog_service import CatalogService
-from core.data.data_validation_framework import DataValidationFramework
 from core.data_manager_factory import get_loader
 from core.interfaces import DataTypeEnum, DownloadMode, IDataDownloadService
+from core.services.gap_analysis_service import GapAnalysisService
 from core.system_status import SystemStatus, TaskManager
 
-# DataSourceManager已废弃，使用统一数据管理器
+# DataSourceManager已废弃, 使用统一数据管理器
 # from trad_data.loader.data_source_manager import DataSourceManager
 from core.unified_data_manager import get_unified_data_manager
-from services.gap_analysis_service import GapAnalysisService
+from infra.persistence.catalog_service import CatalogService
+from infra.persistence.data_validation_framework import DataValidationFramework
 from trad_data.data_type_definitions import DataType as GapDataType
 from trad_data.stock_pool_manager import StockPoolManager
 from ui.utils.data_status_checker import DataStatusChecker
@@ -53,10 +53,10 @@ if TYPE_CHECKING:
 class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
     """统一数据下载服务类
 
-    支持多种数据类型的统一下载管理：
+    支持多种数据类型的统一下载管理:
     - stock: 股票数据
     - fund: 资金数据
-    - 未来可扩展：news（新闻）、policy（政策）、financial（财报）等
+    - 未来可扩展: news（新闻）、policy（政策）、financial（财报）等
 
     继承BaseManager以统一配置管理和初始化模式
     """
@@ -90,8 +90,8 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         # 初始化Catalog服务
         self.catalog_service = CatalogService()
 
-        # 双向注入，避免初始化问题
-        # self.dsm延迟初始化，在_get_dsm()方法中处理
+        # 双向注入, 避免初始化问题
+        # self.dsm延迟初始化, 在_get_dsm()方法中处理
         self.spm.set_data_loader(self.data_loader)
 
         # 任务管理器
@@ -132,37 +132,37 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
     def analyze_data_gaps(
         self, symbols: list[str] = None, use_full_market: bool = True, data_type: str = "stock"
     ) -> dict:
-        """分析数据缺口，返回需要下载的股票和日期范围
+        """分析数据缺口, 返回需要下载的股票和日期范围
 
         Args:
-            symbols: 股票代码列表，如果为None则根据use_full_market参数决定使用范围
-            use_full_market: 是否使用全量市场数据，
-            True时获取所有A股（约4000+只），
+            symbols: 股票代码列表, 如果为None则根据use_full_market参数决定使用范围
+            use_full_market: 是否使用全量市场数据,
+            True时获取所有A股（约4000+只）,
             False时使用基础股票池（仅用于选股筛选）
-            data_type: 数据类型，"stock"为股票数据，"fund"为资金数据
+            data_type: 数据类型, "stock"为股票数据, "fund"为资金数据
 
         Returns:
             Dict: {
-                'gaps': List[Dict],  # 缺口列表，每个包含symbol和date_range
+                'gaps': List[Dict],  # 缺口列表, 每个包含symbol和date_range
                 'total_symbols': int,
                 'total_gaps': int,
                 'estimated_time': float,
                 'estimated_volume': int,
-                'diagnosis': Dict  # 诊断信息，包含问题原因和建议
+                'diagnosis': Dict  # 诊断信息, 包含问题原因和建议
             }
         """
         try:
             # 获取股票池
             diagnosis = {"status": "success", "message": "", "suggestions": []}
 
-            # 对于资金数据，始终使用全量市场数据，忽略传入的symbols参数
+            # 对于资金数据, 始终使用全量市场数据, 忽略传入的symbols参数
             if data_type == "fund":
                 all_stocks = self.spm.get_all_stocks_full()
                 symbols = all_stocks["symbol"].tolist() if not all_stocks.empty else []
                 if not symbols:
                     diagnosis = self._diagnose_empty_stock_pool("full_market")
             elif data_type == "index":
-                # 对于指数数据，从缓存获取指数清单
+                # 对于指数数据, 从缓存获取指数清单
                 if symbols is None:
                     from cache.index.index_list_cache import IndexListCache
 
@@ -191,7 +191,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                     symbols = all_stocks["symbol"].tolist() if not all_stocks.empty else []
                     if not symbols:
                         diagnosis = self._diagnose_empty_stock_pool("filtered")
-            # 如果是股票数据且传入了symbols，则直接使用传入的symbols
+            # 如果是股票数据且传入了symbols, 则直接使用传入的symbols
 
             if not symbols:
                 return {
@@ -255,7 +255,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         """诊断股票池为空的原因并提供建议
 
         Args:
-            pool_type: 股票池类型，"full_market"或"filtered"
+            pool_type: 股票池类型, "full_market"或"filtered"
 
         Returns:
             Dict: 包含诊断状态、消息和建议的字典
@@ -264,7 +264,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
 
         diagnosis = {
             "status": "warning",
-            "message": "股票池为空，无法进行数据缺口分析",
+            "message": "股票池为空, 无法进行数据缺口分析",
             "suggestions": [],
         }
 
@@ -277,16 +277,16 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
             has_local_files = len(csv_files) > 0
 
         if not has_local_files:
-            diagnosis["message"] += "。本地股票基本信息文件不存在"
+            diagnosis["message"] += ". 本地股票基本信息文件不存在"
             diagnosis["suggestions"].extend(
                 [
-                    "1. 首先下载股票基本信息：在数据管理页面选择'批量更新'→'股票基本信息'",
-                    "2. 或者使用在线数据源：检查网络连接，确保可以访问Tushare/AKShare等数据源",
-                    "3. 检查DataLoader配置：确认数据源配置正确",
+                    "1. 首先下载股票基本信息: 在数据管理页面选择'批量更新'→'股票基本信息'",
+                    "2. 或者使用在线数据: 检查网络连接, 确保可以访问Tushare/AKShare等数据",
+                    "3. 检查DataLoader配置: 确认数据配置正确",
                 ]
             )
         else:
-            diagnosis["message"] += "。本地文件存在但可能格式不正确或为空"
+            diagnosis["message"] += ". 本地文件存在但可能格式不正确或为空"
             diagnosis["suggestions"].extend(
                 [
                     "1. 检查本地股票基本信息文件格式和内容",
@@ -296,19 +296,19 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
             )
 
         if pool_type == "filtered":
-            diagnosis["suggestions"].append("4. 尝试使用'全量市场数据'选项，避免过滤条件影响")
+            diagnosis["suggestions"].append("4. 尝试使用'全量市场数据'选项, 避免过滤条件影响")
 
         return diagnosis
 
     def dry_run_analysis(
         self, symbols: list[str] = None, use_full_market: bool = True, data_type: str = "stock"
     ) -> dict:
-        """Dry-run模式：分析将要执行的操作但不实际执行
+        """Dry-run模式: 分析将要执行的操作但不实际执行
 
         Args:
-            symbols: 指定股票代码列表，如果为None则根据use_full_market参数决定范围
+            symbols: 指定股票代码列表, 如果为None则根据use_full_market参数决定范围
             use_full_market: 是否使用全量市场数据
-            data_type: 数据类型，"stock"为股票数据，"fund"为资金数据
+            data_type: 数据类型, "stock"为股票数据, "fund"为资金数据
 
         Returns:
             包含分析结果的字典
@@ -359,7 +359,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                 "action": "incremental" if gap_analysis["total_gaps"] > 0 else "noop",
                 "message": f"发现 {gap_analysis['total_gaps']} 个{data_type_desc}缺口"
                 if gap_analysis["total_gaps"] > 0
-                else f"{data_type_desc}完整，无需更新",
+                else f"{data_type_desc}完整, 无需更新",
             }
 
             return result
@@ -370,7 +370,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         """基于缺口数据估算下载时间（分钟）
 
         Args:
-            gaps: 缺口列表，可以是GapInfo对象列表或字典列表
+            gaps: 缺口列表, 可以是GapInfo对象列表或字典列表
         """
         total_seconds = 0
         for gap in gaps:
@@ -410,20 +410,20 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         """基于缺口数据估算数据量（MB）
 
         Args:
-            gaps: 缺口列表，可以是GapInfo对象列表或字典列表
-            data_type: 数据类型，"stock"为股票数据，"fund"为资金数据
+            gaps: 缺口列表, 可以是GapInfo对象列表或字典列表
+            data_type: 数据类型, "stock"为股票数据, "fund"为资金数据
 
-        根据数据类型和历史经验优化估算：
-        - 股票数据：每个交易日约50KB（价格、成交量等基础数据）
-        - 资金数据：每个交易日约200KB（融资融券、大宗交易、资金流向等多维数据）
+        根据数据类型和历史经验优化估算:
+        - 股票数据: 每个交易日约50KB（价格、成交量等基础数据）
+        - 资金数据: 每个交易日约200KB（融资融券、大宗交易、资金流向等多维数据）
         """
         total_mb = 0
 
         # 根据数据类型设置每日数据量估算
         if data_type == "fund":
-            kb_per_day = 200  # 资金数据：融资融券、大宗交易、资金流向等
+            kb_per_day = 200  # 资金数据: 融资融券、大宗交易、资金流向等
         else:
-            kb_per_day = 50  # 股票数据：价格、成交量等基础数据
+            kb_per_day = 50  # 股票数据: 价格、成交量等基础数据
 
         for gap in gaps:
             # 兼容处理GapInfo对象和字典
@@ -462,7 +462,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         """设置错误处理模式
 
         Args:
-            fail_fast: True表示遇到错误立即停止，False表示继续处理其他股票
+            fail_fast: True表示遇到错误立即停止, False表示继续处理其他股票
         """
         self.fail_fast = fail_fast
         print(f"✅ 错误处理模式设置为: {'快速失败' if fail_fast else '容错继续'}")
@@ -486,17 +486,16 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
             print("   📋 错误分析: 缺口数据格式问题")
             print("   🔍 调试建议: 检查数据文件是否存在且格式正确")
             print(
-                f"   📁 数据路径: {self.cm.get_config().get('data_dir', '/app/data')}/"
-                f"stocks/{symbol}.csv"
+                f"   📁 数据路径: {self.cm.get_config().get('data_dir', '/app/data')}/stocks/{symbol}.csv"
             )
             if "date_range={}" in error_str:
-                print("   ⚠️  具体问题: 日期范围为空，可能是数据文件缺少date列或文件为空")
+                print("   ⚠️  具体问题: 日期范围为空, 可能是数据文件缺少date列或文件为空")
         elif "date_range" in error_str:
             print("   📋 错误分析: 日期范围参数问题")
             print("   🔍 调试建议: 检查缺口分析逻辑和数据覆盖状态")
         else:
             print(f"   📋 错误类型: {type(error).__name__}")
-            print("   🔍 调试建议: 检查网络连接、数据源配置或文件权限")
+            print("   🔍 调试建议: 检查网络连接、数据配置或文件权限")
 
         # 记录审计日志
         audit_logger.log(
@@ -511,11 +510,11 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         )
 
         if self.fail_fast:
-            print("⚠️ 快速失败模式：停止处理其他股票，请先解决此问题")
+            print("⚠️ 快速失败模式: 停止处理其他股票, 请先解决此问题")
             print("   💡 提示: 可在配置中设置fail_fast=false以启用容错模式")
             return False
         else:
-            print("⚠️ 容错模式：继续处理其他股票")
+            print("⚠️ 容错模式: 继续处理其他股票")
             return True
 
     @error_handler
@@ -524,7 +523,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
 
         Args:
             gaps: 数据缺口列表（可能是GapInfo对象列表或字典列表）
-            trace_id: 可选的跟踪ID，用于审计日志贯通
+            trace_id: 可选的跟踪ID, 用于审计日志贯通
 
         Returns:
             bool: 是否成功启动
@@ -537,11 +536,11 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                 trace_id = generate_trace_id()
 
             if not gaps:
-                print("✅ 无数据缺口，无需下载")
+                print("✅ 无数据缺口, 无需下载")
                 audit_logger.log(
                     stage="rebalance_signals",
                     event="no_gaps_found",
-                    data={"message": "数据完整，无需下载"},
+                    data={"message": "数据完整, 无需下载"},
                     trace_id=trace_id,
                 )
                 return True
@@ -578,7 +577,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                                 "end_date": gap.get("date_range", {}).get("end"),
                             }
                             for gap in gaps[:10]
-                        ],  # 只记录前10个，避免日志过长
+                        ],  # 只记录前10个, 避免日志过长
                     },
                 },
                 trace_id=trace_id,
@@ -658,13 +657,13 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
     def trigger_full_market_download(self, dry_run: bool = False) -> bool | dict:
         """触发全量市场数据下载
 
-        下载所有A股数据，不进行垃圾股过滤
+        下载所有A股数据, 不进行垃圾股过滤
 
         Args:
-            dry_run: 是否为dry-run模式，只分析不执行
+            dry_run: 是否为dry-run模式, 只分析不执行
 
         Returns:
-            dry_run模式返回分析结果字典，否则返回是否成功的布尔值
+            dry_run模式返回分析结果字典, 否则返回是否成功的布尔值
         """
         return self.trigger_unified_download(symbols=None, dry_run=dry_run, use_full_market=True)
 
@@ -674,14 +673,13 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
     ) -> bool | dict:
         """触发资金数据下载（使用配置化时间窗口）
 
-                Args:
-                    symbols: 指定股票代码列表，如果为None则根据use_full_market参数决定范围
-                    dry_run: 是否为dry-run模式，只分析不执行
-                    use_full_market: 是否使用全量市场数据，True时获取所有A股"
-        "（约4000+只），False时使用基础股票池
+        Args:
+            symbols: 指定股票代码列表, 如果为None则根据use_full_market参数决定范围
+            dry_run: 是否为dry-run模式, 只分析不执行
+            use_full_market: 是否使用全量市场数据, True时获取所有A股（约4000+只）, False时使用基础股票池
 
-                Returns:
-                    dry_run模式返回分析结果字典，否则返回是否成功的布尔值
+        Returns:
+            dry_run模式返回分析结果字典, 否则返回是否成功的布尔值
         """
         try:
             from datetime import datetime, timedelta
@@ -717,7 +715,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                     },
                 )
             except Exception as e:
-                # 向后兼容：配置加载失败时使用默认值
+                # 向后兼容: 配置加载失败时使用默认值
                 end_date = datetime.now()
                 start_date = end_date - timedelta(days=3 * 365)  # 默认近3年
                 audit_logger.log(
@@ -731,7 +729,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                 )
 
             if dry_run:
-                # Dry-run模式：分析将要执行的操作
+                # Dry-run模式: 分析将要执行的操作
                 estimated_time = len(symbols) * 0.5  # 每只股票约0.5分钟
                 estimated_volume = len(symbols) * 2  # 每只股票约2MB
 
@@ -787,7 +785,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                                 print(f"✅ 成功获取并保存 {symbol} 资金数据")
                             except Exception as save_error:
                                 print(f"⚠️ {symbol} 资金数据获取成功但保存失败: {save_error}")
-                                success_count += 1  # 数据获取成功，即使保存失败也算成功
+                                success_count += 1  # 数据获取成功, 即使保存失败也算成功
                         else:
                             failed_count += 1
                             print(f"⚠️ {symbol} 资金数据为空")
@@ -832,20 +830,20 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         use_full_market: bool = True,
         data_type: str = "stock",
     ) -> bool | dict:
-        """统一触发数据下载（新版本，基于缺口分析）
+        """统一触发数据下载（新版本, 基于缺口分析）
 
         根据数据缺口智能决策需要下载的股票和日期范围
 
         Args:
-            symbols: 指定股票代码列表，如果为None则根据use_full_market参数决定范围
-            dry_run: 是否为dry-run模式，只分析不执行
-            use_full_market: 是否使用全量市场数据，
-            True时下载所有A股（约4000+只），
+            symbols: 指定股票代码列表, 如果为None则根据use_full_market参数决定范围
+            dry_run: 是否为dry-run模式, 只分析不执行
+            use_full_market: 是否使用全量市场数据,
+            True时下载所有A股（约4000+只）,
             False时使用基础股票池（仅用于选股筛选）
-            data_type: 数据类型，"stock"为股票数据，"fund"为资金数据
+            data_type: 数据类型, "stock"为股票数据, "fund"为资金数据
 
         Returns:
-            dry_run模式返回分析结果字典，否则返回是否成功的布尔值
+            dry_run模式返回分析结果字典, 否则返回是否成功的布尔值
         """
         if dry_run:
             return self.dry_run_analysis(
@@ -860,7 +858,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
 
             if gap_analysis["total_gaps"] == 0:
                 market_type = "全量市场" if use_full_market else "股票池"
-                print(f"✅ {market_type}数据完整，无需更新")
+                print(f"✅ {market_type}数据完整, 无需更新")
                 return True
 
             market_type = "全量市场" if use_full_market else "股票池"
@@ -889,8 +887,8 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
 
         Args:
             symbols: 股票代码列表
-            start_date: 开始日期，格式YYYY-MM-DD，如果为None则分析缺口
-            end_date: 结束日期，格式YYYY-MM-DD，如果为None则到今天
+            start_date: 开始日期, 格式YYYY-MM-DD, 如果为None则分析缺口
+            end_date: 结束日期, 格式YYYY-MM-DD, 如果为None则到今天
 
         Returns:
             bool: 是否成功启动下载任务
@@ -907,7 +905,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                     for symbol in symbols
                 ]
 
-                print(f"📊 指定下载 {len(symbols)} 只股票，日期范围: {start_date} 到 {end_date}")
+                print(f"📊 指定下载 {len(symbols)} 只股票, 日期范围: {start_date} 到 {end_date}")
                 # 为指定下载生成trace_id
                 from core.audit import generate_trace_id
 
@@ -926,7 +924,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
 
         Args:
             symbol: 股票代码
-            fund_data: 基金数据字典，包含各类型的DataFrame
+            fund_data: 基金数据字典, 包含各类型的DataFrame
         """
         from datetime import datetime
         from pathlib import Path
@@ -957,7 +955,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         """分析资金数据缺口
 
         Args:
-            symbols: 股票代码列表，如果为None则使用股票池
+            symbols: 股票代码列表, 如果为None则使用股票池
 
         Returns:
             缺口分析结果字典
@@ -1022,7 +1020,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
             是否成功
         """
         if not gaps:
-            print("✅ 无资金数据缺口，跳过下载")
+            print("✅ 无资金数据缺口, 跳过下载")
             return True
 
         # 记录开始审计日志
@@ -1179,12 +1177,11 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         for data_type, df in fund_data.items():
             if isinstance(df, pd.DataFrame) and not df.empty:
                 # 构建文件名: {symbol}_{data_type}_{start_date}_{end_date}_{timestamp}.csv
-                filename = f"{symbol}_{data_type}_{start_date.replace('-', '')}_"
-                f"{end_date.replace('-', '')}_{timestamp}.csv"
+                filename = f"{symbol}_{data_type}_{start_date.replace('-', '')}_{end_date.replace('-', '')}_{timestamp}.csv"
                 file_path = symbol_dir / filename
 
                 try:
-                    # 保存为CSV文件，包含索引
+                    # 保存为CSV文件, 包含索引
                     df.to_csv(file_path, index=True, encoding="utf-8")
                     print(f"  📁 保存 {data_type} 数据到: {file_path}")
                 except Exception as e:
@@ -1198,8 +1195,8 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
 
         Args:
             symbols: 股票代码列表
-            start_date: 开始日期，格式YYYY-MM-DD，如果为None则使用缺口分析
-            end_date: 结束日期，格式YYYY-MM-DD，如果为None则到今天
+            start_date: 开始日期, 格式YYYY-MM-DD, 如果为None则使用缺口分析
+            end_date: 结束日期, 格式YYYY-MM-DD, 如果为None则到今天
 
         Returns:
             是否成功
@@ -1217,8 +1214,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                 ]
 
                 print(
-                    f"📊 指定下载 {len(symbols)} 只股票资金数据，"
-                    f"日期范围: {start_date} 到 {end_date}"
+                    f"📊 指定下载 {len(symbols)} 只股票资金数据, 日期范围: {start_date} 到 {end_date}"
                 )
                 return self.trigger_fund_gap_based_download(gaps)
             else:
@@ -1293,7 +1289,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                     "errors": ["股票代码列表为空"],
                 }
 
-            # 如果没有指定日期范围，使用缺口分析
+            # 如果没有指定日期范围, 使用缺口分析
             if start_date is None or end_date is None:
                 result = self._trigger_unified_download_impl(
                     symbols=symbols, dry_run=False, data_type="stock"
@@ -1414,7 +1410,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
             wait_interval = 10  # 每10秒检查一次
             waited_time = 0
 
-            print("🔍 等待下载任务完成，准备进行数据验证...")
+            print("🔍 等待下载任务完成, 准备进行数据验证...")
 
             while waited_time < max_wait_time:
                 task_status = self.get_task_status()
@@ -1424,7 +1420,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                 waited_time += wait_interval
 
             if waited_time >= max_wait_time:
-                print("⚠️ 下载任务超时，跳过数据验证")
+                print("⚠️ 下载任务超时, 跳过数据验证")
                 return
 
             print("📊 开始执行下载后数据验证...")
@@ -1572,7 +1568,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                 "failed_count": results.get("failed_count", 0),
             }
 
-            # 添加问题摘要（只记录消息，不记录对象）
+            # 添加问题摘要（只记录消息, 不记录对象）
             if results.get("issues"):
                 audit_data["issue_messages"] = results["issues"][:10]  # 只记录前10个问题消息
 
@@ -1596,7 +1592,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         """
         try:
             if not hasattr(self, "catalog_service") or not self.catalog_service:
-                print("⚠️ Catalog服务未初始化，跳过元数据更新")
+                print("⚠️ Catalog服务未初始化, 跳过元数据更新")
                 return
 
             # 获取已验证通过的股票列表
@@ -1605,7 +1601,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                 print("ℹ️ 没有需要更新Catalog的股票数据")
                 return
 
-            print(f"\n🔄 开始更新Catalog元数据，共{len(validated_symbols)}个股票...")
+            print(f"\n🔄 开始更新Catalog元数据, 共{len(validated_symbols)}个股票...")
 
             updated_count = 0
             failed_count = 0
@@ -1630,7 +1626,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                     print(f"❌ 更新{symbol}的Catalog元数据失败: {e}")
                     failed_count += 1
 
-            print(f"✅ Catalog元数据更新完成: 成功{updated_count}个，失败{failed_count}个")
+            print(f"✅ Catalog元数据更新完成: 成功{updated_count}个, 失败{failed_count}个")
 
             # 记录审计日志
             audit_logger.log(
@@ -1658,7 +1654,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         """分析指数数据缺口
 
         Args:
-            symbols: 指定指数代码列表，如果为None则获取全部指数
+            symbols: 指定指数代码列表, 如果为None则获取全部指数
             use_full_market: 是否使用全量指数（当前总是True）
 
         Returns:
@@ -1676,7 +1672,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                     symbols = [item["code"] for item in cached_data["data"] if "code" in item]
                     print(f"📊 从缓存获取到 {len(symbols)} 个指数代码")
                 else:
-                    print("⚠️ 无法获取指数清单，使用空列表")
+                    print("⚠️ 无法获取指数清单, 使用空列表")
                     symbols = []
 
             if not symbols:
@@ -1728,17 +1724,17 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         """执行基于缺口的指数数据下载
 
         Args:
-            gaps: 缺口列表，每个缺口包含symbol和date_range信息
+            gaps: 缺口列表, 每个缺口包含symbol和date_range信息
 
         Returns:
             bool: 是否成功
         """
         try:
             if not gaps:
-                print("✅ 无指数数据缺口，跳过下载")
+                print("✅ 无指数数据缺口, 跳过下载")
                 return True
 
-            print(f"🚀 开始基于缺口的指数数据下载，共 {len(gaps)} 个缺口")
+            print(f"🚀 开始基于缺口的指数数据下载, 共 {len(gaps)} 个缺口")
 
             # 记录审计日志
             audit_logger.log(
@@ -1810,7 +1806,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
             return False
 
     def cleanup(self):
-        """清理资源"""
+        """清理资"""
         if self.task_manager:
             self.task_manager.stop()
             self.task_manager = None
@@ -1825,7 +1821,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         dry_run: bool = False,
         **kwargs,
     ) -> bool | dict:
-        """IDataDownloadService接口实现：统一触发数据下载
+        """IDataDownloadService接口实现: 统一触发数据下载
 
         Args:
             symbols: 股票代码列表
@@ -1856,7 +1852,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
     def dry_run_analysis_interface(
         self, symbols: list[str] = None, data_types: list[DataTypeEnum] = None, **kwargs
     ) -> dict:
-        """IDataDownloadService接口实现：Dry-run分析
+        """IDataDownloadService接口实现: Dry-run分析
 
         Args:
             symbols: 股票代码列表
@@ -1885,7 +1881,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         end_date: str = None,
         data_types: list[DataTypeEnum] = None,
     ) -> bool:
-        """IDataDownloadService接口实现：下载指定股票数据
+        """IDataDownloadService接口实现: 下载指定股票数据
 
         Args:
             symbols: 股票代码列表
@@ -1901,7 +1897,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         )
 
     def get_download_status_interface(self) -> dict:
-        """IDataDownloadService接口实现：获取下载状态
+        """IDataDownloadService接口实现: 获取下载状态
 
         Returns:
             状态信息字典
@@ -1920,12 +1916,12 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         }
 
     def cancel_download_interface(self) -> bool:
-        """IDataDownloadService接口实现：取消下载
+        """IDataDownloadService接口实现: 取消下载
 
         Returns:
             是否成功取消
         """
-        # 如果有任务管理器，尝试取消任务
+        # 如果有任务管理器, 尝试取消任务
         if hasattr(self, "task_manager") and self.task_manager:
             try:
                 self.task_manager.cancel_all_tasks()
@@ -1960,7 +1956,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
             下载结果信息字典
         """
         # 调用现有的trigger_unified_download方法（第803行的实现）
-        # 注意：这里需要处理参数类型转换
+        # 注意: 这里需要处理参数类型转换
         data_type_str = (
             data_type.value.lower()
             if isinstance(data_type, DataTypeEnum)
@@ -1976,7 +1972,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                 data_type=data_type_str,
             )
 
-            # 直接返回原始结果，保持与测试期望一致
+            # 直接返回原始结果, 保持与测试期望一致
             return result
         except Exception as e:
             self.logger.error(f"触发统一下载失败: {e}")
@@ -2025,7 +2021,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
             是否成功取消
         """
         try:
-            # 如果有任务管理器，尝试取消任务
+            # 如果有任务管理器, 尝试取消任务
             if hasattr(self, "task_manager") and self.task_manager:
                 if task_id:
                     # 取消特定任务
@@ -2049,7 +2045,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
             data_type: 数据类型
 
         Returns:
-            验证结果字典，包含valid和invalid两个列表
+            验证结果字典, 包含valid和invalid两个列表
         """
         try:
             valid_symbols = []
@@ -2080,7 +2076,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         data_type: DataTypeEnum = DataTypeEnum.STOCK,
         date_range: dict[str, str] = None,
     ) -> dict[str, int | float]:
-        """估算下载资源需求（IDataDownloadService接口实现）
+        """估算下载资需求（IDataDownloadService接口实现）
 
         Args:
             symbols: 标的代码列表
@@ -2088,14 +2084,14 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
             date_range: 日期范围
 
         Returns:
-            资源估算字典
+            资估算字典
         """
         try:
             symbol_count = len(symbols)
 
-            # 简单的资源估算
+            # 简单的资估算
             if data_type == DataTypeEnum.STOCK:
-                # 股票数据估算：每个股票每天约1KB数据
+                # 股票数据估算: 每个股票每天约1KB数据
                 days = 250  # 默认一年交易日
                 if date_range:
                     # 这里可以根据日期范围计算实际天数
@@ -2116,7 +2112,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                 "data_type": data_type.value,
             }
         except Exception as e:
-            self.logger.error(f"估算下载资源失败: {e}")
+            self.logger.error(f"估算下载资失败: {e}")
             return {
                 "symbols_count": len(symbols),
                 "estimated_size_mb": 0,
@@ -2145,7 +2141,7 @@ def trigger_unified_download_legacy(config_manager, task_manager: "TaskManager")
 
 
 # 已废弃的legacy函数已删除
-# 如需向后兼容，请使用 UnifiedDataDownloader 类的相应方法
+# 如需向后兼容, 请使用 UnifiedDataDownloader 类的相应方法
 
 
 # check_task_status_legacy 函数已删除

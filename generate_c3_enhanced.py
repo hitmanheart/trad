@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+
 """
 C3角色策略生成脚本（增强版模拟数据）
 生成满足测试门槛要求的策略信号
@@ -40,7 +41,7 @@ def main():
 
     print("候选池股票数量:", len(candidates_df))
 
-    # 设置随机种子确保可重现性
+    # 设置随机种子确保可重复性
     np.random.seed(42)
 
     # 生成趋势策略信号（覆盖80%的候选池）
@@ -97,7 +98,7 @@ def main():
         }
     )
 
-    # 保存单独的策略文件
+    # 保存独立的策略文件
     trend_file = c3_dir / "strategies_trend.parquet"
     opportunistic_file = c3_dir / "strategies_opportunistic.parquet"
 

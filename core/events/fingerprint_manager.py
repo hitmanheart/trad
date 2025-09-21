@@ -1,7 +1,7 @@
 """文件指纹管理器
 
-提供高效的文件指纹生成、缓存和去重功能。
-支持基于(mtime, size, hash)的多级指纹策略。
+提供高效的文件指纹生成、缓存和去重功能.
+支持基于(mtime, size, hash)的多级指纹策略.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ class FileFingerprint:
 class FingerprintManager:
     """文件指纹管理器
 
-    功能：
+    功能:
     1. 高效生成文件指纹
     2. 智能缓存策略
     3. 去重检测
@@ -70,9 +70,9 @@ class FingerprintManager:
         self.cache_ttl = cache_ttl
         self.max_cache_size = max_cache_size
 
-        # 内存缓存：路径 -> 指纹
+        # 内存缓存: 路径 -> 指纹
         self._cache: dict[str, FileFingerprint] = {}
-        # 已处理的指纹集合：指纹键 -> 处理时间
+        # 已处理的指纹集合: 指纹键 -> 处理时间
         self._processed: dict[str, float] = {}
 
         self._lock = threading.RLock()
@@ -100,7 +100,7 @@ class FingerprintManager:
                 if self._is_cache_valid(cached):
                     return cached
                 else:
-                    # 缓存失效，删除
+                    # 缓存失效, 删除
                     del self._cache[file_path]
 
             # 生成新指纹
@@ -149,7 +149,7 @@ class FingerprintManager:
                             processed_mtime = float(parts[1])
                             processed_size = int(parts[2])
 
-                            # 如果已处理的版本更新，则当前为重复
+                            # 如果已处理的版本更新, 则当前为重复
                             if processed_mtime > fingerprint.mtime:
                                 return True, "已处理过更新版本"
                             elif (
@@ -208,7 +208,7 @@ class FingerprintManager:
             stat = path_obj.stat()
             fingerprint = FileFingerprint(path=file_path, mtime=stat.st_mtime, size=stat.st_size)
 
-            # 可选：计算文件哈希
+            # 可选: 计算文件哈希
             if self.enable_hash and stat.st_size <= self.hash_size_limit and stat.st_size > 0:
                 try:
                     fingerprint.hash_md5 = self._calculate_file_hash(file_path)
@@ -224,7 +224,7 @@ class FingerprintManager:
         """计算文件SHA256哈希"""
         hash_sha256 = hashlib.sha256()
         with open(file_path, "rb") as f:
-            # 分块读取，避免大文件内存问题
+            # 分块读取, 避免大文件内存问题
             for chunk in iter(lambda: f.read(8192), b""):
                 hash_sha256.update(chunk)
         return hash_sha256.hexdigest()
@@ -256,7 +256,7 @@ class FingerprintManager:
         if len(self._cache) <= self.max_cache_size:
             return
 
-        # 按创建时间排序，删除最旧的条目
+        # 按创建时间排序, 删除最旧的条目
         sorted_items = sorted(self._cache.items(), key=lambda x: x[1].created_at)
 
         # 保留最新的条目
@@ -305,7 +305,7 @@ class FingerprintManager:
         return 0
 
     def __del__(self):
-        """析构函数，保存缓存"""
+        """析构函数, 保存缓存"""
         try:
             self.save_cache()
         except Exception:

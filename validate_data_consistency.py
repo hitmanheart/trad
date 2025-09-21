@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 from config.path_manager import get_path_manager
-from services.gap_analysis_service import get_gap_analysis_service
+from core.services.gap_analysis_service import get_gap_analysis_service
 from services.unified_data_status_service import unified_data_status_service
 from trad_data.data_type_definitions import DataType
 
@@ -103,7 +103,7 @@ def validate_stock_data_consistency():
             print("  - 缺口详情:")
             for gap in analysis_result.gaps[:3]:  # 只显示前3个
                 print(
-                    f"    * {gap.get('symbol', 'N/A')}: {gap.get('start_date', 'N/A')} "
+                    f"    * {gap.get('symbol', 'N/A')}: {gap.get('start_date', 'N/A')}"
                     f"~ {gap.get('end_date', 'N/A')} ({gap.get('missing_days', 0)}天)"
                 )
             if len(analysis_result.gaps) > 3:
@@ -116,7 +116,7 @@ def validate_stock_data_consistency():
         )
 
         print(f"  - 缺口总数: {len(gap_result.gaps)}")
-        print(f"  - 状态级别: {gap_result.status_level.name}")
+        print(f"  - Gate决策: {gap_result.gate_decision.name}")
 
         # 对比分析
         print("\n一致性对比:")

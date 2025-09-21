@@ -2,8 +2,8 @@
 """
 数据服务注册表接口
 
-定义服务注册、发现、生命周期管理机制。
-支持服务的动态注册、注销、查找和健康检查。
+定义服务注册、发现、生命周期管理机制.
+支持服务的动态注册、注销、查找和健康检查.
 """
 
 from abc import ABC, abstractmethod
@@ -46,7 +46,7 @@ class ServiceRegistrationInfo:
         self.service_factory = service_factory
         self.config = config or {}
         self.dependencies = dependencies or []
-        self.priority = priority  # 优先级，数字越大优先级越高
+        self.priority = priority  # 优先级, 数字越大优先级越高
         self.state = ServiceLifecycleState.REGISTERED
         self.instance: IDataService | None = None
         self.error_message: str | None = None
@@ -57,8 +57,8 @@ class ServiceRegistrationInfo:
 class IDataServiceRegistry(ABC):
     """数据服务注册表接口
 
-    提供服务的注册、发现、生命周期管理功能。
-    支持依赖注入、健康检查、服务优先级等高级特性。
+    提供服务的注册、发现、生命周期管理功能.
+    支持依赖注入、健康检查、服务优先级等高级特性.
     """
 
     @abstractmethod
@@ -111,11 +111,11 @@ class IDataServiceRegistry(ABC):
 
         Args:
             service_type: 服务类型
-            data_type: 数据类型（可选，用于筛选支持特定数据类型的服务）
-            service_id: 特定服务ID（可选，用于获取特定服务）
+            data_type: 数据类型（可选, 用于筛选支持特定数据类型的服务）
+            service_id: 特定服务ID（可选, 用于获取特定服务）
 
         Returns:
-            服务实例，如果未找到返回None
+            服务实例, 如果未找到返回None
         """
         pass
 
@@ -130,7 +130,7 @@ class IDataServiceRegistry(ABC):
             data_type: 数据类型（可选）
 
         Returns:
-            服务实例列表，按优先级排序
+            服务实例列表, 按优先级排序
         """
         pass
 
@@ -161,7 +161,7 @@ class IDataServiceRegistry(ABC):
             service_id: 服务ID
 
         Returns:
-            服务注册信息，如果未找到返回None
+            服务注册信息, 如果未找到返回None
         """
         pass
 
@@ -208,7 +208,7 @@ class IDataServiceRegistry(ABC):
     def initialize_services(self) -> dict[str, bool]:
         """初始化所有已注册的服务
 
-        按依赖关系顺序初始化服务实例。
+        按依赖关系顺序初始化服务实例.
 
         Returns:
             服务ID到初始化结果的映射
@@ -219,7 +219,7 @@ class IDataServiceRegistry(ABC):
     def shutdown_services(self) -> dict[str, bool]:
         """关闭所有服务
 
-        按依赖关系逆序关闭服务实例。
+        按依赖关系逆序关闭服务实例.
 
         Returns:
             服务ID到关闭结果的映射

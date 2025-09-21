@@ -1,6 +1,6 @@
 """Trace上下文管理
 
-提供trace_id在整个调用链中的传递和管理机制：
+提供trace_id在整个调用链中的传递和管理机制:
 1. 线程本地存储的trace_id管理
 2. 上下文管理器支持
 3. 装饰器支持
@@ -54,7 +54,7 @@ class TraceContext:
         """继承或创建新的trace_id
 
         Args:
-            parent_trace_id: 父级trace_id，如果为None则使用当前线程的trace_id
+            parent_trace_id: 父级trace_id, 如果为None则使用当前线程的trace_id
 
         Returns:
             继承的或新创建的trace_id
@@ -86,7 +86,7 @@ def trace_context(
     """Trace上下文管理器
 
     Args:
-        trace_id: 指定的trace_id，如果为None则自动生成或继承
+        trace_id: 指定的trace_id, 如果为None则自动生成或继承
         inherit_parent: 是否继承父级trace_id
 
     Yields:
@@ -94,7 +94,7 @@ def trace_context(
 
     Example:
         with trace_context() as trace_id:
-            # 在此上下文中，所有操作都会使用相同的trace_id
+            # 在此上下文中, 所有操作都会使用相同的trace_id
             some_operation()
     """
     # 保存原始trace_id
@@ -162,7 +162,7 @@ def with_trace(
 def ensure_trace_id(func: F) -> F:
     """确保函数执行时有trace_id的装饰器
 
-    如果当前没有trace_id，会自动生成一个
+    如果当前没有trace_id, 会自动生成一个
 
     Example:
         @ensure_trace_id
@@ -197,7 +197,7 @@ class TraceableOperation:
 
     def get_trace_id(self) -> str:
         """获取当前操作的trace_id"""
-        # 优先返回当前线程上下文的trace_id，如果没有则返回实例的trace_id
+        # 优先返回当前线程上下文的trace_id, 如果没有则返回实例的trace_id
         current_trace_id = TraceContext.get_trace_id()
         return current_trace_id or self.trace_id
 
@@ -209,8 +209,8 @@ def propagate_trace_id(
     """传播trace_id到目标参数中
 
     Args:
-        source_trace_id: 源trace_id，如果为None则使用当前线程的trace_id
-        target_kwargs: 目标参数字典，会自动添加trace_id参数
+        source_trace_id: trace_id, 如果为None则使用当前线程的trace_id
+        target_kwargs: 目标参数字典, 会自动添加trace_id参数
 
     Returns:
         使用的trace_id
@@ -243,18 +243,18 @@ def create_child_trace_id(parent_trace_id: str | None = None) -> str:
     """创建子trace_id
 
     Args:
-        parent_trace_id: 父级trace_id，如果为None则使用当前线程的trace_id
+        parent_trace_id: 父级trace_id, 如果为None则使用当前线程的trace_id
 
     Returns:
-        新的子trace_id，格式为 parent_trace_id.child_suffix
+        新的子trace_id, 格式为 parent_trace_id.child_suffix
     """
     parent = parent_trace_id or TraceContext.get_trace_id()
     if parent:
-        # 生成子trace_id，添加时间戳后缀
+        # 生成子trace_id, 添加时间戳后缀
         import time
 
         child_suffix = str(int(time.time() * 1000) % 100000)  # 取毫秒时间戳的后5位
         return f"{parent}.{child_suffix}"
     else:
-        # 如果没有父级trace_id，生成新的
+        # 如果没有父级trace_id, 生成新的
         return generate_trace_id()

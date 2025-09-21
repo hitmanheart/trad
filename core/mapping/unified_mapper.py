@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 class UnifiedMapper:
     """统一映射管理器
 
-    提供所有映射功能的统一入口，包括：
+    提供所有映射功能的统一入口, 包括:
     - 数据字段映射
     - 市场状态映射
     - 阈值映射
@@ -60,7 +60,7 @@ class UnifiedMapper:
         """初始化统一映射管理器
 
         Args:
-            config_manager: 配置管理器实例，如果为None则创建新实例
+            config_manager: 配置管理器实例, 如果为None则创建新实例
         """
         self.config_manager = config_manager or MappingConfigManager()
 
@@ -80,7 +80,7 @@ class UnifiedMapper:
 
         Args:
             df: 原始数据DataFrame
-            source: 数据源名称
+            source: 数据名称
             mapping_type: 映射类型
 
         Returns:
@@ -97,8 +97,8 @@ class UnifiedMapper:
         """批量映射数据字段
 
         Args:
-            data_input: 数据输入，可以是元组列表或字典
-            source: 数据源名称（当data_input为字典时使用）
+            data_input: 数据输入, 可以是元组列表或字典
+            source: 数据名称（当data_input为字典时使用）
             mapping_type: 映射类型
 
         Returns:
@@ -107,7 +107,7 @@ class UnifiedMapper:
         if isinstance(data_input, dict):
             # 处理字典输入
             if source is None:
-                raise ValueError("当data_input为字典时，必须指定source参数")
+                raise ValueError("当data_input为字典时, 必须指定source参数")
             results = {}
             for key, df in data_input.items():
                 mapped_df = self.map_data_fields(df, source, mapping_type)
@@ -146,7 +146,7 @@ class UnifiedMapper:
 
         Args:
             df: 原始DataFrame
-            source: 数据源名称
+            source: 数据名称
 
         Returns:
             映射后的DataFrame
@@ -227,7 +227,7 @@ class UnifiedMapper:
     # ==================== 统一配置管理接口 ====================
 
     def get_supported_data_sources(self) -> list[str]:
-        """获取支持的数据源列表"""
+        """获取支持的数据列表"""
         return self.data_field_mapper.get_supported_sources()
 
     def get_supported_markets(self) -> list[str]:
@@ -239,10 +239,10 @@ class UnifiedMapper:
         return self.threshold_mapper.get_supported_strategies()
 
     def get_data_source_mapping(self, source: str) -> dict[str, str]:
-        """获取数据源映射配置
+        """获取数据映射配置
 
         Args:
-            source: 数据源名称
+            source: 数据名称
 
         Returns:
             映射配置字典
@@ -277,7 +277,7 @@ class UnifiedMapper:
         """验证数据字段映射
 
         Args:
-            source: 数据源名称
+            source: 数据名称
             fields: 字段列表
 
         Returns:
@@ -315,7 +315,7 @@ class UnifiedMapper:
         """批量映射数据
 
         Args:
-            data_list: 数据列表，每个元素包含 {'df': DataFrame, 'source': str, 'type': str}
+            data_list: 数据列表, 每个元素包含 {'df': DataFrame, 'source': str, 'type': str}
 
         Returns:
             映射后的DataFrame列表
@@ -342,7 +342,7 @@ class UnifiedMapper:
         """批量映射市场状态
 
         Args:
-            states_list: 状态列表，每个元素包含 {'state': Any, 'market': str}
+            states_list: 状态列表, 每个元素包含 {'state': Any, 'market': str}
 
         Returns:
             映射后的状态列表

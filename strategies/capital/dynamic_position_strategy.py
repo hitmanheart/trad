@@ -1,14 +1,13 @@
 """
-动态仓位管理策略，根据市场环境和风险收益目标，在不同复杂度的策略间切换。
-
-- **Phase 1: Multi-Armed Bandit (MAB)** - 探索期，快速试探不同仓位水平的有效性。
-- **Phase 2: Constrained Optimization** - 稳定期，在满足风险约束（如最大回撤）
+动态仓位管理策略，根据市场环境和风控目标，在不同复杂度的策略间切换。
+- **Phase 1: Multi-Armed Bandit (MAB)** - 探索期，快速试验不同仓位分布的有效性。
+- **Phase 2: Constrained Optimization** - 稳定期，在满足风控限制（如最大回撤）
     的前提下，最大化夏普比率。
-- **Phase 3: Actor-Critic RL** - 进化期，使用强化学习动态调整仓位，适应更复杂的市场模式。
+- **Phase 3: Actor-Critic RL** - 进化期，使用强化学习动态调整仓位，适应复杂市场模型。
 
 核心组件:
-- **DynamicPositionManager**: 策略管理器，负责根据阶段（Phase）切换和调度具体的仓位策略。
-- **RiskHardFence**: 风控硬护栏，提供独立的、基于规则的风险检查，作为所有策略的最后一道防线。
+- **DynamicPositionManager**: 策略管理器，负责根据阶段（Phase）切换和调整仓位策略。
+- **RiskHardFence**: 风控硬标，提供独立的、基于规则的风控检查，作为所有策略的最后一道防线。
 """
 
 import json
@@ -39,7 +38,7 @@ class PositionConfig:
 class MABConfig(PositionConfig):
     """MAB策略配置"""
 
-    n_actions: int = 10  # 仓位划分的档位数
+    n_actions: int = 10  # 仓位划分的样本数
     epsilon: float = 0.1  # Epsilon-greedy策略的探索率
 
 
@@ -63,13 +62,13 @@ class ActorCriticConfig(PositionConfig):
 
 
 # ==============================================================================
-# 风控硬护栏
+# 风控硬标
 # ==============================================================================
 
 
 class RiskHardFence:
     """
-    独立的风控硬护栏，提供基于规则的最终仓位检查。
+    独立的风控硬标，提供基于规则的最终仓位检查。
     """
 
     @staticmethod
@@ -77,25 +76,23 @@ class RiskHardFence:
         position: float, market_data: dict, max_pos: float, min_pos: float
     ) -> float:
         """
-        根据市场极端情况调整仓位。
-
+        根据市场极端情况进行仓位调整。
         Args:
-            position: 策略建议的仓位。
+            position: 策略设计的仓位。
             market_data: 包含'volatility', 'liquidity_ratio'等指标的市场数据。
             max_pos: 最大允许仓位。
             min_pos: 最小允许仓位。
-
         Returns:
             经过风控调整后的仓位。
         """
         # 市场恐慌时，强制降低仓位
         if market_data.get("vix", 1.0) > 30:
-            logger.warning("VIX 指数过高，触发恐慌性市场风控。")
+            logger.warning("VIX 指数过高，触发恐慌性市场风控")
             position = min(position, 0.3)  # 硬顶
 
         # 流动性枯竭时，限制仓位
         if market_data.get("liquidity_ratio", 1.0) < 0.5:
-            logger.warning("市场流动性不足，触发风控。")
+            logger.warning("市场流动性不足，触发风控")
             position = min(position, 0.5)
 
         # 最终确保仓位在允许范围内
@@ -115,7 +112,7 @@ class BasePositionStrategy(ABC):
 
     @abstractmethod
     def get_position(self, market_data: dict) -> float:
-        """根据市场数据计算建议仓位"""
+        """根据市场数据计算设计仓位"""
         pass
 
     @abstractmethod
@@ -131,8 +128,8 @@ class BasePositionStrategy(ABC):
 
 class MABPositionStrategy(BasePositionStrategy):
     """
-    使用Epsilon-Greedy多臂老虎机决定仓位。
-    每个 "臂" 代表一个离散的仓位水平。
+    使用Epsilon-Greedy多臂老虎机算法决定仓位。
+    每个 "臂" 代表一个独立的仓位分布。
     """
 
     def __init__(self, config: MABConfig):
@@ -146,7 +143,7 @@ class MABPositionStrategy(BasePositionStrategy):
         self.last_action_index: int | None = None
 
     def get_position(self, market_data: dict) -> float:
-        """探索或利用以选择最佳仓位"""
+        """探索或利用以选择最优仓位"""
         if np.random.rand() < self.config.epsilon:
             # 探索
             self.last_action_index = np.random.randint(0, self.config.n_actions)
@@ -156,7 +153,7 @@ class MABPositionStrategy(BasePositionStrategy):
         return self.actions[self.last_action_index]
 
     def update(self, reward: float, market_data: dict) -> None:
-        """更新被选中臂的价值估计"""
+        """更新被选中的臂的值估计"""
         if self.last_action_index is None:
             return
         idx = self.last_action_index
@@ -175,8 +172,8 @@ class MABPositionStrategy(BasePositionStrategy):
 
 class ConstrainedPositionStrategy(BasePositionStrategy):
     """
-    在满足风险约束（如夏普比率）的前提下，优化仓位。
-    使用梯度上升法调整仓位以逼近目标夏普比率。
+    在满足风控限制（如夏普比率）的前提下，优化仓位。
+    使用梯度上升法调整仓位以接近目标夏普比率。
     """
 
     def __init__(self, config: ConstrainedConfig):
@@ -235,7 +232,7 @@ class ActorCriticPositionStrategy(BasePositionStrategy):
 
     def _get_state(self, market_data: dict) -> np.ndarray:
         """从市场数据中提取状态特征"""
-        # 标准化或归一化这些特征是很重要的
+        # 标准化或归一化这些特征是非常重要的
         features = [
             market_data.get("expected_return", 0.0),
             market_data.get("trend_strength", 0.5),
@@ -251,7 +248,7 @@ class ActorCriticPositionStrategy(BasePositionStrategy):
         state = self._get_state(market_data)
         # 线性策略，输出为仓位
         action = np.dot(state, self.actor_weights)
-        # 添加随机噪声以鼓励探索
+        # 添加随机噪声以探索
         action += np.random.normal(0, 0.1)
         position = np.clip(action, self.config.min_position, self.config.max_position)
 
@@ -291,7 +288,7 @@ class DynamicPositionManager:
 
     def __init__(self, phase: str = "phase1"):
         self.current_phase = phase
-        self.config: dict[str, PositionConfig] = {
+        self.config: dict[str, MABConfig | ConstrainedConfig | ActorCriticConfig] = {
             "phase1": MABConfig(),
             "phase2": ConstrainedConfig(),
             "phase3": ActorCriticConfig(),
@@ -301,23 +298,23 @@ class DynamicPositionManager:
     def _init_strategy(self) -> BasePositionStrategy:
         """根据当前阶段初始化策略实例"""
         if self.current_phase == "phase1":
-            return MABPositionStrategy(self.config["phase1"])
+            return MABPositionStrategy(self.config["phase1"])  # type: ignore
         elif self.current_phase == "phase2":
-            return ConstrainedPositionStrategy(self.config["phase2"])
+            return ConstrainedPositionStrategy(self.config["phase2"])  # type: ignore
         elif self.current_phase == "phase3":
-            return ActorCriticPositionStrategy(self.config["phase3"])
+            return ActorCriticPositionStrategy(self.config["phase3"])  # type: ignore
         else:
-            raise ValueError(f"无效的策略阶段: {self.current_phase}")
+            raise ValueError(f"无效的策略阶段 {self.current_phase}")
 
     def get_position(self, market_data: dict, environment: str) -> float:
         """
-        获取最终仓位建议。
-        1. 调用当前策略获取建议仓位。
-        2. 应用风控硬护栏进行调整。
+        获取最终仓位设计。
+        1. 调用当前策略获取设计仓位。
+        2. 应用风控硬标进行调整。
         """
         suggested_position = self.strategy.get_position(market_data)
 
-        # 应用风控硬护栏
+        # 应用风控硬标
         final_position = RiskHardFence.validate_position(
             suggested_position,
             market_data,
@@ -326,15 +323,15 @@ class DynamicPositionManager:
         )
 
         logger.info(
-            f"[{self.current_phase.upper()}/{environment}] 建议仓位: {suggested_position:.2f}, "
-            f"风控后仓位: {final_position:.2f}"
+            f"[{self.current_phase.upper()}/{environment}] 设计仓位: {suggested_position:.2f}, "
+            f"风控后仓位 {final_position:.2f}"
         )
         return final_position
 
     def update_strategy(self, reward: float, market_data: dict) -> None:
         """更新当前策略"""
         self.strategy.update(reward, market_data)
-        logger.info(f"策略已根据奖励 {reward:.4f} 更新。")
+        logger.info(f"策略已根据奖励{reward:.4f} 更新。")
 
     def switch_phase(self, phase: str) -> None:
         """切换到新的策略阶段"""
@@ -343,7 +340,7 @@ class DynamicPositionManager:
             self.strategy = self._init_strategy()
             logger.info(f"策略已切换到 {phase} 阶段。")
         else:
-            raise ValueError(f"无效的阶段: {phase}")
+            raise ValueError(f"无效的阶段 {phase}")
 
     def save_state(self, filepath: str) -> None:
         """保存管理器和策略的状态"""
@@ -354,7 +351,7 @@ class DynamicPositionManager:
         }
         with open(filepath, "w") as f:
             json.dump(state, f, indent=2)
-        logger.info(f"策略状态已保存至 {filepath}")
+        logger.info(f"策略状态已保存至{filepath}")
 
     def _get_strategy_state(self) -> dict:
         """获取当前策略的内部状态"""
@@ -382,7 +379,7 @@ class DynamicPositionManager:
         # self.config = ... # 按需恢复配置
         self.strategy = self._init_strategy()
         self._set_strategy_state(state.get("strategy_state", {}))
-        logger.info(f"策略状态已从 {filepath} 加载。")
+        logger.info(f"策略状态已从{filepath} 加载。")
 
     def _set_strategy_state(self, strategy_state: dict) -> None:
         """设置当前策略的内部状态"""
@@ -420,13 +417,13 @@ def get_position_manager() -> DynamicPositionManager:
 
 
 def get_dynamic_position(market_data: dict, environment: str = "live") -> float:
-    """对外简化接口：获取动态仓位建议"""
+    """外部简化接口：获取动态仓位设计"""
     manager = get_position_manager()
     return manager.get_position(market_data, environment)
 
 
 def update_position_strategy(reward: float, market_data: dict) -> None:
-    """对外简化接口：更新仓位策略"""
+    """外部简化接口：更新仓位策略"""
     manager = get_position_manager()
     manager.update_strategy(reward, market_data)
 
@@ -499,8 +496,7 @@ if __name__ == "__main__":
     pos2 = new_manager.get_position(mock_market_data, "test")
     print(f"Position from original manager: {pos1:.4f}")
     print(f"Position from loaded manager: {pos2:.4f}")
-    # 注意：由于AC策略中的随机性，结果可能不完全相同，但权重应已加载
-
+    # 注意：由于AC策略中的随机性，结果可能不完全相同，但权重已加载
     # 清理
     import os
 

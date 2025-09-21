@@ -1,50 +1,45 @@
-#!/usr/bin/env python3
-"""
-DataOperationService 具体实现适配器
+"""具体数据操作服务适配器实现"""
 
-提供DataOperationServiceAdapter的具体实现，解决抽象类实例化问题。
-"""
-
+import logging
 from datetime import datetime
 from typing import Any
 
-from core.governance.adapters.data_operation_service_adapter import DataOperationServiceAdapter
-from services.data_operation_service import DataOperationService
+from core.governance.adapters.base_data_operation_service_adapter import (
+    BaseDataOperationServiceAdapter,
+)
+from core.service_interfaces.data_operation_service import DataOperationService
+from infra.interfaces.i_config_manager import IConfigManager
 
 
-class ConcreteDataOperationServiceAdapter(DataOperationServiceAdapter):
-    """
-    DataOperationService 具体实现适配器
+class ConcreteDataOperationServiceAdapter(BaseDataOperationServiceAdapter):
+    """具体数据操作服务适配器"""
 
-    实现所有抽象方法，提供完整的治理功能。
-    """
+    def __init__(self, config_manager: IConfigManager, service_name: str = "data_operation"):
+        super().__init__(config_manager, service_name)
+        self.logger = logging.getLogger(__name__)
+        self._service: DataOperationService | None = None
+        self._initialization_error: Exception | None = None
 
-    def _perform_health_check(self) -> dict[str, Any]:
-        """执行健康检查"""
+    def _collect_detailed_health_info(self) -> dict[str, Any]:
+        """收集详细的健康信息"""
         try:
-            # 检查服务是否可用
-            if self._service is None:
-                self._ensure_service_initialized()
+            # 尝试获取服务状态
+            if self._service and hasattr(self._service, "get_status"):
+                service_status = self._service.get_status()
+            else:
+                service_status = "unavailable"
 
-            # 基本健康检查
-            health_info = {
-                "status": "healthy",
-                "service_initialized": self._service is not None,
+            return {
+                "service_status": service_status,
+                "initialization_error": (
+                    str(self._initialization_error) if self._initialization_error else None
+                ),
+                "metrics": self._metrics,
                 "last_check": datetime.now().isoformat(),
-                "metrics": self._metrics.copy(),
             }
-
-            # 如果有初始化错误，标记为不健康
-            if self._initialization_error:
-                health_info.update(
-                    {"status": "unhealthy", "error": str(self._initialization_error)}
-                )
-
-            return health_info
-
         except Exception as e:
             return {
-                "status": "unhealthy",
+                "service_status": "error",
                 "error": str(e),
                 "last_check": datetime.now().isoformat(),
             }
@@ -81,7 +76,7 @@ class ConcreteDataOperationServiceAdapter(DataOperationServiceAdapter):
         if self._service is None and self._initialization_error is None:
             try:
                 self._service = DataOperationService(self.config_manager)
-                self.logger.info("DataOperationService初始化成功")
+                self.logger.info("DataOperationService初始化完成")
             except Exception as e:
                 self._initialization_error = e
                 self.logger.error(f"DataOperationService初始化失败: {e}")

@@ -6,6 +6,7 @@
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 from config.environment_config import get_env_path
 from core.logging.log_config import get_logger
@@ -71,30 +72,15 @@ class PathManager:
 
     def _get_trad_data_root(self) -> Path:
         """获取规范的数据根目录（基于环境配置 TRAD_DATA_ROOT）
-        - A阶段：若在Docker且 TRAD_DATA_ROOT=/app/trad_data，则为旧根创建兼容别名
-          /app/data/trad_data -> /app/trad_data
+        - 直接使用trad_data目录，不再创建data目录
         """
         env_root = get_env_path("TRAD_DATA_ROOT")
         if env_root:
             base = Path(env_root)
         else:
-            # 非容器默认仍指向项目本地 data/trad_data
-            base = self._project_root / "data" / "trad_data"
+            # 非容器默认指向项目本地 trad_data（移除data前缀）
+            base = self._project_root / "trad_data"
         base.mkdir(parents=True, exist_ok=True)
-
-        # 兼容旧根：仅限Docker且新根为 /app/trad_data 时创建符号链接（A阶段，合并后移除）
-        if self._in_docker and str(base) == "/app/trad_data":
-            legacy = Path("/app/data/trad_data")
-            try:
-                if not legacy.exists():
-                    legacy.parent.mkdir(parents=True, exist_ok=True)
-                    legacy.symlink_to(base, target_is_directory=True)
-                    logger.warning(
-                        "[Deprecation] 创建兼容别名: /app/data/trad_data -> "
-                        "/app/trad_data (A阶段临时，B阶段将移除)"
-                    )
-            except Exception as e:
-                logger.warning(f"[Deprecation] 兼容别名创建失败: {e!s}")
         return base
 
     def get_data_dir(self, subdir: str | None = None) -> Path:
@@ -222,7 +208,7 @@ class PathManager:
         base.mkdir(parents=True, exist_ok=True)
         return base
 
-    def validate_path_config(self) -> dict[str, any]:
+    def validate_path_config(self) -> dict[str, Any]:
         """验证路径配置的有效性
 
         Returns:
@@ -320,7 +306,7 @@ class PathManager:
 
         return "\n".join(report_lines)
 
-    def get_environment_info(self) -> dict[str, any]:
+    def get_environment_info(self) -> dict[str, Any]:
         """获取环境信息"""
         return {
             "project_root": str(self._project_root),

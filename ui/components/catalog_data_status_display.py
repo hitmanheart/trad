@@ -265,7 +265,7 @@ class CatalogDataStatusDisplay:
         """渲染Gap分析结果区域"""
         st.subheader("🔍 数据缺口分析")
 
-        # 这里需要根据UnifiedGapAnalysisResult的实际结构来实现
+        # 这里需要根据GapAnalysisResult的实际结构来实现
         # 暂时提供一个基本框架
 
         if hasattr(gap_analysis, "total_gaps") and gap_analysis.total_gaps > 0:

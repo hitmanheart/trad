@@ -1,8 +1,8 @@
 {
   "metadata": {
     "data_type": "news",
-    "last_updated": "2025-09-14T12:12:45.990247",
-    "file_count": 6,
+    "last_updated": "2025-09-21T13:50:01.536440",
+    "file_count": 8,
     "total_size_mb": 0.0,
     "date_range": {
       "start_date": "2024-01-01T00:00:00",
@@ -19,6 +19,15 @@
         }
       },
       {
+        "path": "general/来源1_20240101_general_2f90d8a421c6.csv",
+        "size_mb": 0.0,
+        "modified_time": "2025-09-17T15:59:22.774334",
+        "date_range": {
+          "start": "2024-01-01T00:00:00",
+          "end": "2024-01-01T00:00:00"
+        }
+      },
+      {
         "path": "general/来源1_20240101_general_d06061b275fd.csv",
         "size_mb": 0.0,
         "modified_time": "2025-09-09T16:41:03.476723",
@@ -31,6 +40,15 @@
         "path": "general/来源2_20240102_general_834f7ad8180c.csv",
         "size_mb": 0.0,
         "modified_time": "2025-09-09T16:41:03.486291",
+        "date_range": {
+          "start": "2024-01-02T00:00:00",
+          "end": "2024-01-02T00:00:00"
+        }
+      },
+      {
+        "path": "general/来源2_20240102_general_f32e71e2b5ae.csv",
+        "size_mb": 0.0,
+        "modified_time": "2025-09-17T15:59:22.798983",
         "date_range": {
           "start": "2024-01-02T00:00:00",
           "end": "2024-01-02T00:00:00"
@@ -67,11 +85,11 @@
     "quality_issues": [],
     "summary": {
       "status": "healthy",
-      "file_count": 6,
+      "file_count": 8,
       "total_size_mb": 0.0,
       "quality_issues_count": 0,
       "date_range_days": 16
     }
   },
-  "last_update_time": "2025-09-14T12:12:46.040029"
+  "last_update_time": "2025-09-21T13:50:01.593681"
 }

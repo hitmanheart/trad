@@ -2,16 +2,16 @@
 """
 数据类型配置管理器
 
-统一管理数据类型的三层映射：
+统一管理数据类型的三层映射:
 1. 枚举定义层 (DataType枚举)
 2. 字符串配置层 (CatalogService使用的字符串)
 3. UI展示层 (用户界面显示名称)
 
-设计原则：
-1. 单一数据源，避免配置分散
-2. 类型安全，使用枚举作为主键
-3. 向后兼容，支持现有代码
-4. 易于扩展，支持新数据类型
+设计原则:
+1. 单一数据, 避免配置分散
+2. 类型安全, 使用枚举作为主键
+3. 向后兼容, 支持现有代码
+4. 易于扩展, 支持新数据类型
 """
 
 from dataclasses import dataclass
@@ -24,7 +24,7 @@ from trad_data.data_type_definitions import DataType
 class DataTypeMapping:
     """数据类型映射配置（简化版）
 
-    注意：catalog_string现在直接使用DataType.value，无需额外映射
+    注意: catalog_string现在直接使用DataType.value, 无需额外映射
     """
 
     enum_type: DataType
@@ -36,7 +36,7 @@ class DataTypeMapping:
 
     @property
     def catalog_string(self) -> str:
-        """获取catalog字符串，直接使用枚举值"""
+        """获取catalog字符串, 直接使用枚举值"""
         return self.enum_type.value
         if not self.catalog_string:
             raise ValueError(f"catalog_string不能为空: {self.enum_type}")
@@ -47,7 +47,7 @@ class DataTypeMapping:
 class DataTypeConfigManager:
     """数据类型配置管理器
 
-    提供数据类型的统一配置管理，包括：
+    提供数据类型的统一配置管理, 包括:
     - 枚举到字符串的映射
     - 字符串到枚举的反向映射
     - UI显示配置
@@ -185,7 +185,7 @@ class DataTypeConfigManager:
         for mapping in default_mappings:
             self.register_mapping(mapping)
 
-        self.logger.info(f"初始化完成，注册了{len(self._mappings)}个数据类型映射")
+        self.logger.info(f"初始化完成, 注册了{len(self._mappings)}个数据类型映射")
 
     def register_mapping(self, mapping: DataTypeMapping) -> bool:
         """注册数据类型映射
@@ -199,7 +199,7 @@ class DataTypeConfigManager:
         try:
             # 验证映射配置
             if mapping.enum_type in self._mappings:
-                self.logger.warning(f"数据类型{mapping.enum_type}已存在，将覆盖现有配置")
+                self.logger.warning(f"数据类型{mapping.enum_type}已存在, 将覆盖现有配置")
 
             # 注册映射
             self._mappings[mapping.enum_type] = mapping
@@ -219,7 +219,7 @@ class DataTypeConfigManager:
             data_type: DataType枚举
 
         Returns:
-            Optional[str]: Catalog字符串，未找到时返回None
+            Optional[str]: Catalog字符串, 未找到时返回None
         """
         mapping = self._mappings.get(data_type)
         return mapping.catalog_string if mapping else None
@@ -231,7 +231,7 @@ class DataTypeConfigManager:
             catalog_string: Catalog字符串
 
         Returns:
-            Optional[DataType]: DataType枚举，未找到时返回None
+            Optional[DataType]: DataType枚举, 未找到时返回None
         """
         return self._catalog_string_to_enum.get(catalog_string)
 
@@ -242,7 +242,7 @@ class DataTypeConfigManager:
             data_type: DataType枚举
 
         Returns:
-            str: 显示名称，未找到时返回枚举值
+            str: 显示名称, 未找到时返回枚举值
         """
         mapping = self._mappings.get(data_type)
         return mapping.display_name if mapping else data_type.value

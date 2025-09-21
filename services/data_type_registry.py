@@ -2,7 +2,7 @@
 """
 数据类型注册器
 
-用于管理不同数据类型的处理器和配置。
+用于管理不同数据类型的处理器和配置.
 """
 
 import logging
@@ -125,7 +125,7 @@ class DataTypeConfig:
 class DataTypeRegistry:
     """数据类型注册器
 
-    用于管理不同数据类型的处理器和配置。
+    用于管理不同数据类型的处理器和配置.
     """
 
     def __init__(self):
@@ -160,7 +160,7 @@ class DataTypeRegistry:
 
             # 检查是否已注册
             if data_type in self._registry:
-                self.logger.warning(f"数据类型 {data_type.value} 已注册，将覆盖现有配置")
+                self.logger.warning(f"数据类型 {data_type.value} 已注册, 将覆盖现有配置")
 
             # 验证处理器类
             if not issubclass(config.handler_class, DataHandler):
@@ -205,7 +205,7 @@ class DataTypeRegistry:
             data_type: 数据类型
 
         Returns:
-            Optional[DataHandler]: 数据处理器，未注册时返回None
+            Optional[DataHandler]: 数据处理器, 未注册时返回None
         """
         try:
             config = self._registry.get(data_type)
@@ -226,7 +226,7 @@ class DataTypeRegistry:
             data_type: 数据类型
 
         Returns:
-            Optional[DataTypeConfig]: 数据类型配置，未注册时返回None
+            Optional[DataTypeConfig]: 数据类型配置, 未注册时返回None
         """
         return self._registry.get(data_type)
 
@@ -398,8 +398,7 @@ class DataTypeRegistry:
                             )
                         elif not callable(getattr(handler, method_name)):
                             issues.append(
-                                f"处理器 {config.handler_class.__name__} 的 {method_name} "
-                                f"不是可调用对象"
+                                f"处理器 {config.handler_class.__name__} 的 {method_name} 不是可调用对象"
                             )
 
                 except Exception as e:

@@ -2,7 +2,7 @@
 """
 服务编排器接口定义
 
-定义服务编排器的标准接口，用于服务生命周期管理、依赖关系处理和编排逻辑。
+定义服务编排器的标准接口, 用于服务生命周期管理、依赖关系处理和编排逻辑.
 """
 
 from abc import ABC, abstractmethod
@@ -24,7 +24,7 @@ class ServiceState(Enum):
 class IServiceOrchestrator(ABC):
     """服务编排器接口
 
-    定义服务编排器的标准接口，负责管理服务的生命周期、依赖关系和编排逻辑。
+    定义服务编排器的标准接口, 负责管理服务的生命周期、依赖关系和编排逻辑.
     """
 
     @abstractmethod

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-自动更新readme2.md中的项目目录结构
+自动更新readme2.md中的目录结构
 """
 
 import subprocess
@@ -31,24 +31,22 @@ STRUCTURE_END_MARKER = "<!-- DIRECTORY_STRUCTURE_END -->"
 
 def get_directory_structure(root_path: Path, exclude_dirs: set, exclude_files: set) -> str:
     """
-    生成目录结构的字符串表示。
-
+    获取目录结构的字符串表示。
     Args:
         root_path: 要遍历的根路径。
         exclude_dirs: 要排除的目录名称集合。
         exclude_files: 要排除的文件名称集合。
-
     Returns:
-        格式化后的目录树字符串。
+        格式化的目录结构字符串。
     """
     lines = []
 
     def _walk(path: Path, prefix: str = ""):
-        # 获取目录下所有条目，并进行排序
+        # 获取目录下所有项目，并排序
         try:
             items = sorted(list(path.iterdir()), key=lambda p: (p.is_file(), p.name.lower()))
         except PermissionError:
-            lines.append(f"{prefix}└── [权限被拒绝]")
+            lines.append(f"{prefix}├── [访问被拒绝]")
             return
 
         # 过滤掉需要排除的目录和文件
@@ -75,13 +73,11 @@ def get_directory_structure(root_path: Path, exclude_dirs: set, exclude_files: s
 def update_readme_structure(readme_path: Path, structure: str) -> bool:
     """
     更新README文件中的目录结构部分。
-
     Args:
         readme_path: README文件的路径。
         structure: 新的目录结构字符串。
-
     Returns:
-        如果更新成功，返回True，否则返回False。
+        如果更新成功返回True，否则返回False。
     """
     try:
         with open(readme_path, encoding="utf-8") as f:
@@ -94,10 +90,10 @@ def update_readme_structure(readme_path: Path, structure: str) -> bool:
     end_index = content.find(STRUCTURE_END_MARKER)
 
     if start_index == -1:
-        print(f"错误: 在文件中找不到开始标记: {STRUCTURE_START_MARKER}")
+        print(f"错误: 在文件中找不到开始标记 {STRUCTURE_START_MARKER}")
         return False
     if end_index == -1:
-        print(f"错误: 在文件中找不到结束标记: {STRUCTURE_END_MARKER}")
+        print(f"错误: 在文件中找不到结束标记 {STRUCTURE_END_MARKER}")
         return False
 
     new_content = (
@@ -120,10 +116,10 @@ def update_readme_structure(readme_path: Path, structure: str) -> bool:
 
 def setup_cron_job():
     """
-    设置一个cron定时任务来每天运行此脚本（仅适用于Linux/macOS）。
+    设置一个cron定时任务来每天自动执行此脚本，仅适用于Linux/macOS。
     """
     if sys.platform == "win32":
-        print("定时任务设置仅在Linux/macOS上受支持。请在Windows上使用任务计划程序。")
+        print("定时任务设置仅在Linux/macOS上支持。请在Windows上使用任务计划程序。")
         return
 
     try:
@@ -142,7 +138,7 @@ def setup_cron_job():
         print("定时任务已成功设置，每天凌晨2点自动更新目录结构。")
 
     except FileNotFoundError:
-        print("错误: 'crontab' 命令未找到。请确保您在Linux/macOS环境中，并且cron服务已安装。")
+        print("错误: 'crontab' 命令未找到。请确保在Linux/macOS系统中，并且cron服务已安装。")
     except subprocess.CalledProcessError as e:
         print(f"执行crontab命令失败: {e.stderr}")
     except Exception as e:
@@ -157,9 +153,9 @@ def main():
         print("正在设置定时任务...")
         setup_cron_job()
     else:
-        print("正在生成目录结构...")
+        print("正在获取目录结构...")
         structure = get_directory_structure(ROOT_PATH, EXCLUDE_DIRS, EXCLUDE_FILES)
-        print("目录结构生成完毕。")
+        print("目录结构获取完成。")
         print("正在更新 readme2.md...")
         update_readme_structure(README_PATH, structure)
 

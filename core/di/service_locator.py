@@ -1,6 +1,6 @@
 """服务定位器实现
 
-提供简化的服务访问接口，封装依赖注入容器的复杂性。
+提供简化的服务访问接口, 封装依赖注入容器的复杂性.
 """
 
 from typing import TypeVar
@@ -13,8 +13,8 @@ T = TypeVar("T")
 class ServiceLocator:
     """服务定位器
 
-    提供简化的服务访问接口，内部使用依赖注入容器。
-    支持缓存和延迟初始化。
+    提供简化的服务访问接口, 内部使用依赖注入容器.
+    支持缓存和延迟初始化.
     """
 
     def __init__(self, container: Container):
@@ -41,9 +41,12 @@ class ServiceLocator:
             name: 服务名称
 
         Returns:
-            服务实例，失败返回None
+            服务实例, 失败返回None
         """
-        return self._container.try_resolve(service_type, name)
+        try:
+            return self._container.resolve(service_type, name)
+        except Exception:
+            return None
 
     def is_registered(self, service_type: type, name: str | None = None) -> bool:
         """检查服务是否已注册
@@ -60,8 +63,7 @@ class ServiceLocator:
     def get_cached(self, service_type: type[T], name: str | None = None) -> T:
         """获取缓存的服务实例
 
-        注意：只适用于单例服务，会缓存第一次获取的实例。
-        警告：已移除lru_cache装饰器以避免内存泄漏风险。
+        注意: 只适用于单例服务, 会缓存第一次获取的实例.
 
         Args:
             service_type: 服务类型
@@ -70,7 +72,10 @@ class ServiceLocator:
         Returns:
             服务实例
         """
-        return self.get(service_type, name)
+        key = f"{service_type.__module__}.{service_type.__qualname__}:{name or ''}"
+        if key not in self._cache:
+            self._cache[key] = self.get(service_type, name)
+        return self._cache[key]
 
     def clear_cache(self) -> None:
         """清除缓存"""
@@ -125,6 +130,6 @@ def try_get_service(service_type: type[T], name: str | None = None) -> T | None:
         name: 服务名称
 
     Returns:
-        服务实例，失败返回None
+        服务实例, 失败返回None
     """
     return get_service_locator().try_get(service_type, name)

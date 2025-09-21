@@ -1,4 +1,5 @@
-"""Streamlit 主入口：简化且稳健的 Dashboard
+"""Streamlit 入口：简化且稳健的 Dashboard
+
 - 负责渲染导航与当前页面
 - 避免复杂路径与外部依赖导致的启动失败
 - 自动启动后台服务管理器
@@ -48,7 +49,7 @@ def main() -> None:
             success = initialize_services()
             st.session_state.services_initialized = success
             if success:
-                st.success("后台服务启动成功！", icon="✅")
+                st.success("后台服务启动成功", icon="✅")
             else:
                 st.error("后台服务启动失败，部分功能可能不可用", icon="❌")
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-数据验证脚本 - 用于试运行方案的C1数据体检
+数据验证测试 - 用于验证C1数据完整性
 """
 
 import datetime
@@ -20,8 +20,7 @@ def main():
     print(f"创建运行目录: {run_dir}")
 
     # 数据验证配置
-    # 注释掉未使用的变量
-
+    # 注意：这里应该加载实际的配置
     # 执行数据验证
     try:
         print("开始数据验证...")
@@ -50,21 +49,17 @@ def main():
         with open(report_file, "w", encoding="utf-8") as f:
             json.dump(validation_result, f, indent=2, ensure_ascii=False)
 
-        # 生成质量报告
-        quality_report = f"""# 数据质量报告
-
-## 验证时间
-{validation_result["timestamp"]}
-
-## 数据概览
-总文件数: {validation_result["total_files"]}
-        有效文件数: {validation_result["valid_files"]}
-        无效文件数: {validation_result["invalid_files"]}
-        数据完整性: {validation_result["data_completeness"]:.1%}
-        质量评分: {validation_result["quality_score"]:.1%}
-
-## 数据问题
-"""
+        # 质量报告
+        quality_report = "# 数据质量报告\n\n"
+        quality_report += "## 验证时间\n"
+        quality_report += f"{validation_result['timestamp']}\n\n"
+        quality_report += "## 数据概况\n"
+        quality_report += f"总文件数: {validation_result['total_files']}\n"
+        quality_report += f"有效文件数: {validation_result['valid_files']}\n"
+        quality_report += f"无效文件数: {validation_result['invalid_files']}\n"
+        quality_report += f"数据完整性: {validation_result['data_completeness']:.1%}\n"
+        quality_report += f"质量评分: {validation_result['quality_score']:.1%}\n\n"
+        quality_report += "## 数据问题\n"
 
         for issue in validation_result["issues"]:
             quality_report += f"\n### {issue['type']}\n"
@@ -73,10 +68,10 @@ def main():
 
         quality_report += "\n## 建议\n"
         quality_report += (
-            f"- 数据质量评分为 {validation_result['quality_score']:.1%}，符合试运行要求\n"
+            f"- 数据质量评分低于{validation_result['quality_score']:.1%}，建议进行数据清洗\n"
         )
         quality_report += "- 建议关注高严重程度的格式问题\n"
-        quality_report += "- 缺失值比例在可接受范围内\n"
+        quality_report += "- 缺失值可能需要在后续处理中填补\n"
 
         quality_file = sanity_dir / "quality_report.md"
         with open(quality_file, "w", encoding="utf-8") as f:

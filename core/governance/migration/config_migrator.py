@@ -2,8 +2,8 @@
 """
 配置迁移工具
 
-将现有的服务配置格式转换为新的服务治理配置格式。
-支持自动检测、转换和验证配置的完整性。
+将现有的服务配置格式转换为新的服务治理配置格式.
+支持自动检测、转换和验证配置的完整性.
 """
 
 import json
@@ -24,7 +24,7 @@ from core.services.background_service_manager import RestartPolicy, ServiceType
 class ConfigMigrator:
     """配置迁移器
 
-    负责将现有的各种服务配置格式转换为统一的服务治理配置。
+    负责将现有的各种服务配置格式转换为统一的服务治理配置.
     """
 
     def __init__(self, config_dir: str = None):
@@ -60,12 +60,7 @@ class ConfigMigrator:
             self.logger.info("开始迁移所有配置...")
 
             # 创建基础配置结构
-            base_config = create_default_service_governance_config()
-            migrated_config = {"service_governance": {**base_config, "services": {}}}
-            self.logger.debug(f"初始配置结构: {list(migrated_config.keys())}")
-            self.logger.debug(
-                f"service_governance 内容: {list(migrated_config['service_governance'].keys())}"
-            )
+            migrated_config = create_default_service_governance_config()
 
             # 迁移后台服务配置
             background_services = self._migrate_background_services()
@@ -88,30 +83,16 @@ class ConfigMigrator:
                 migrated_config["service_governance"]["health_monitoring"].update(monitoring_config)
 
             # 验证迁移后的配置
-            self.logger.debug(f"验证前的配置结构: {list(migrated_config.keys())}")
-            is_valid, errors = validate_service_governance_config(
-                migrated_config["service_governance"]
-            )
+            is_valid, errors = validate_service_governance_config(migrated_config)
             if not is_valid:
                 self.logger.warning(f"迁移后的配置验证失败: {errors}")
                 # 使用默认配置补充缺失项
                 migrated_config = self._fix_config_errors(migrated_config, errors)
-                self.logger.debug(f"修复后的配置结构: {list(migrated_config.keys())}")
-
-                # 再次验证修复后的配置
-                is_valid, errors = validate_service_governance_config(
-                    migrated_config["service_governance"]
-                )
-                if is_valid:
-                    self.logger.info("配置修复成功，验证通过")
-                else:
-                    self.logger.error(f"配置修复后仍然验证失败: {errors}")
 
             # 记录迁移审计
-            self.audit_logger.log(
-                stage="config_migration",
-                event="migration_completed",
-                data={
+            self.audit_logger.log_event(
+                event_type="config_migration_completed",
+                details={
                     "total_services": len(migrated_config["service_governance"]["services"]),
                     "migration_time": datetime.now().isoformat(),
                     "validation_passed": is_valid,
@@ -120,16 +101,14 @@ class ConfigMigrator:
             )
 
             self.logger.info(
-                f"配置迁移完成，共迁移 "
+                f"配置迁移完成, 共迁移 "
                 f"{len(migrated_config['service_governance']['services'])} 个服务"
             )
             return migrated_config
 
         except Exception as e:
             self.logger.error(f"配置迁移失败: {e}")
-            # 返回包含 service_governance 键的默认配置结构
-            base_config = create_default_service_governance_config()
-            return {"service_governance": {**base_config, "services": {}}}
+            return create_default_service_governance_config()
 
     def _migrate_background_services(self) -> dict[str, dict[str, Any]]:
         """迁移后台服务配置
@@ -270,7 +249,7 @@ class ConfigMigrator:
         try:
             services = {}
 
-            # UI服务通常是轻量级的，提供基本配置模板
+            # UI服务通常是轻量级的, 提供基本配置模板
             ui_service_template = {
                 "service_type": "ui_service",
                 "auto_start": False,
@@ -365,19 +344,8 @@ class ConfigMigrator:
 
             # 重启策略转换
             restart_policy = legacy_config.get("restart_policy")
-            if isinstance(restart_policy, RestartPolicy):
-                # 处理枚举类型
-                converted["restart_policy"] = self.restart_policy_mapping.get(
-                    restart_policy, "on_failure"
-                )
-            elif isinstance(restart_policy, str) and restart_policy in [
-                "never",
-                "always",
-                "on_failure",
-                "unless_stopped",
-            ]:
-                # 处理字符串类型
-                converted["restart_policy"] = restart_policy
+            if restart_policy in self.restart_policy_mapping:
+                converted["restart_policy"] = self.restart_policy_mapping[restart_policy]
             else:
                 converted["restart_policy"] = "on_failure"
 
@@ -394,7 +362,7 @@ class ConfigMigrator:
                 "retries": health_config.get("retries", 3),
             }
 
-            # 资源配置
+            # 资配置
             resources = legacy_config.get("resources", {})
             converted["resources"] = {
                 "cpu_limit": resources.get("cpu", 1.0),
@@ -419,10 +387,9 @@ class ConfigMigrator:
         """
         try:
             # 创建默认配置作为基础
-            base_config = create_default_service_governance_config()
-            default_config = {"service_governance": {**base_config, "services": {}}}
+            default_config = create_default_service_governance_config()
 
-            # 深度合并配置，优先使用迁移的配置，缺失项用默认值补充
+            # 深度合并配置, 优先使用迁移的配置, 缺失项用默认值补充
             fixed_config = self._deep_merge_configs(default_config, config)
 
             self.logger.info(f"修复了 {len(errors)} 个配置错误")
@@ -430,8 +397,7 @@ class ConfigMigrator:
 
         except Exception as e:
             self.logger.error(f"修复配置错误失败: {e}")
-            base_config = create_default_service_governance_config()
-            return {"service_governance": {**base_config, "services": {}}}
+            return create_default_service_governance_config()
 
     def _deep_merge_configs(self, base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
         """深度合并配置
@@ -479,10 +445,9 @@ class ConfigMigrator:
             self.logger.info(f"迁移后的配置已保存到: {output_file}")
 
             # 记录审计
-            self.audit_logger.log(
-                stage="config_save",
-                event="config_saved",
-                data={
+            self.audit_logger.log_event(
+                event_type="config_saved",
+                details={
                     "output_file": str(output_file),
                     "config_size": len(json.dumps(config)),
                     "timestamp": datetime.now().isoformat(),
@@ -509,9 +474,10 @@ class ConfigMigrator:
 
             # 按服务类型统计
             service_types = {}
-            for _service_id, service_config in services.items():
+            for service_id, service_config in services.items():
                 service_type = service_config.get("service_type", "unknown")
                 service_types[service_type] = service_types.get(service_type, 0) + 1
+                self.logger.debug(f"Processing service {service_id} of type {service_type}")
 
             # 统计自动启动服务
             auto_start_count = sum(1 for s in services.values() if s.get("auto_start", False))

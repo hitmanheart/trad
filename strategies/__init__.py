@@ -1,5 +1,5 @@
-# 交易策略包初始化文件
-# 采用惰性加载，避免导入 strategies 包时强制加载重量级依赖（如 TensorFlow、SB3 等）
+# 交易策略核心初始化文件
+# 使用惰性加载，避免导入strategies时强制加载所有依赖库，如TensorFlow、SB3等
 from importlib import import_module
 from typing import Any
 

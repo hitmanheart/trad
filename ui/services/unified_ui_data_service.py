@@ -16,6 +16,7 @@ Author: AI Assistant
 Date: 2024-12-19
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -24,6 +25,7 @@ from typing import Any
 from core.audit import AuditLogger, generate_trace_id
 from core.config.unified_data_type_manager import unified_data_type_manager
 from core.data.unified_data_access_service import UnifiedDataAccessService
+from services.unified_data_download_service import UnifiedDataDownloadService
 from trad_data.data_type_definitions import DataType
 
 
@@ -93,6 +95,9 @@ class UnifiedUIDataService:
 
         # 初始化底层服务
         self.unified_service = UnifiedDataAccessService(config)
+
+        # 初始化统一数据下载服务
+        self.download_service = UnifiedDataDownloadService()
 
         # UI特定配置
         self.cache_ttl = self.config.get("ui_cache_ttl", 300)  # 5分钟
@@ -274,9 +279,62 @@ class UnifiedUIDataService:
                 return operation
 
             # TODO: 实际的异步下载逻辑
-            # 这里需要集成到统一数据下载服务
-            operation.status = "running"
-            operation.message = "下载进行中..."
+            # 集成统一数据下载服务
+            try:
+                # 转换数据类型为字符串列表
+                data_types = [data_type.value]
+
+                # 创建异步任务执行下载
+                async def execute_download():
+                    try:
+                        # 调用统一数据下载服务
+                        download_result = await self.download_service.download_data(
+                            data_types=data_types,
+                            symbols=symbols or [],
+                            start_date=start_date,
+                            end_date=end_date,
+                            trace_id=trace_id,
+                        )
+
+                        # 更新操作状态
+                        if download_result.get("status") == "completed":
+                            operation.status = "completed"
+                            operation.progress = 1.0
+                            operation.message = "下载完成"
+                            operation.completed_at = datetime.now()
+                            operation.results = {
+                                "task_id": download_result.get("task_id"),
+                                "symbols_count": download_result.get("symbols_count", 0),
+                                "completed_count": download_result.get("completed_count", 0),
+                                "errors": download_result.get("errors", []),
+                            }
+                        else:
+                            operation.status = "failed"
+                            error_msg = download_result.get("error", "未知错误")
+                            operation.message = f"下载失败: {error_msg}"
+                            operation.completed_at = datetime.now()
+                            operation.errors = download_result.get("errors", [])
+
+                    except Exception as e:
+                        self.logger.error(f"异步下载执行失败: {e}", exc_info=True)
+                        operation.status = "failed"
+                        operation.message = f"下载执行失败: {str(e)}"
+                        operation.completed_at = datetime.now()
+                        operation.errors = [str(e)]
+
+                # 启动异步下载任务
+                asyncio.create_task(execute_download())
+
+                # 立即返回运行状态
+                operation.status = "running"
+                operation.message = "异步下载已启动..."
+
+            except Exception as e:
+                self.logger.error(f"启动异步下载失败: {e}", exc_info=True)
+                operation.status = "failed"
+                operation.message = f"启动下载失败: {str(e)}"
+                operation.completed_at = datetime.now()
+                operation.errors = [str(e)]
 
             # 审计日志
             self.audit_logger.log(

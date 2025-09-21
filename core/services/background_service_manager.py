@@ -1,11 +1,11 @@
 """后台服务管理器
 
-统一管理所有后台服务的生命周期，包括：
+统一管理所有后台服务的生命周期, 包括:
 - 数据更新调度器
 - 训练调度器
 - 其他后台任务服务
 
-提供服务的启动、停止、重启、状态监控等功能。
+提供服务的启动、停止、重启、状态监控等功能.
 """
 
 import logging
@@ -47,7 +47,7 @@ class RestartPolicy(Enum):
     NEVER = "never"  # 从不重启
     ON_FAILURE = "on_failure"  # 仅失败时重启
     ALWAYS = "always"  # 总是重启
-    UNLESS_STOPPED = "unless_stopped"  # 除非手动停止，否则重启
+    UNLESS_STOPPED = "unless_stopped"  # 除非手动停止, 否则重启
 
 
 class ServiceConfig:
@@ -136,7 +136,7 @@ class ServiceInfo:
 class BackgroundServiceManager:
     """后台服务管理器
 
-    统一管理所有后台服务的生命周期，提供：
+    统一管理所有后台服务的生命周期, 提供:
     1. 服务注册和配置管理
     2. 服务启动、停止、重启控制
     3. 服务状态监控和健康检查
@@ -182,7 +182,7 @@ class BackgroundServiceManager:
             # 从统一配置系统获取后台服务配置
             config = get_config("background_services", {})
 
-            # 如果统一配置中没有，使用默认配置
+            # 如果统一配置中没有, 使用默认配置
             if not config:
                 config = {
                     "auto_start": [],
@@ -202,6 +202,132 @@ class BackgroundServiceManager:
 
         except Exception as e:
             logger.error(f"加载服务配置失败: {e}")
+
+    def save_service_config(self, service_id: str, config_updates: dict[str, Any]) -> bool:
+        """保存单个服务配置
+
+        Args:
+            service_id: 服务ID
+            config_updates: 配置更新项
+
+        Returns:
+            bool: 保存是否成功
+        """
+        try:
+            if service_id not in self._services:
+                logger.error(f"服务不存在: {service_id}")
+                return False
+
+            # 更新服务配置
+            service_info = self._services[service_id]
+            config = service_info.config
+
+            if "auto_start" in config_updates:
+                config.auto_start = bool(config_updates["auto_start"])
+            if "restart_policy" in config_updates:
+                config.restart_policy = RestartPolicy(config_updates["restart_policy"])
+            if "max_restart_attempts" in config_updates:
+                config.max_restart_attempts = int(config_updates["max_restart_attempts"])
+            if "restart_delay" in config_updates:
+                config.restart_delay = int(config_updates["restart_delay"])
+            if "health_check_interval" in config_updates:
+                config.health_check_interval = int(config_updates["health_check_interval"])
+
+            # 保存到统一配置文件
+            return self.save_all_services_config()
+
+        except Exception as e:
+            logger.error(f"保存服务配置失败: {service_id}, 错误: {e}")
+            return False
+
+    def save_all_services_config(self) -> bool:
+        """保存所有服务配置到统一配置文件
+
+        Returns:
+            bool: 保存是否成功
+        """
+        try:
+            from config.unified_config import get_config_manager
+
+            config_manager = get_config_manager()
+            current_config = config_manager.get_config()
+
+            # 构建后台服务配置
+            services_config = {}
+            for service_id, service_info in self._services.items():
+                config = service_info.config
+                services_config[service_id] = {
+                    "auto_start": config.auto_start,
+                    "restart_policy": config.restart_policy.value,
+                    "max_restart_attempts": config.max_restart_attempts,
+                    "restart_delay": config.restart_delay,
+                    "health_check_interval": config.health_check_interval,
+                }
+
+            # 更新配置
+            if "background_services" not in current_config:
+                current_config["background_services"] = {}
+
+            current_config["background_services"]["services"] = services_config
+
+            # 保存配置
+            config_manager.save_config()
+            logger.info("后台服务配置已保存")
+            return True
+
+        except Exception as e:
+            logger.error(f"保存服务配置失败: {e}")
+            return False
+
+    def apply_config_from_data(self, config_data: dict[str, Any]) -> dict[str, bool]:
+        """从配置数据应用服务配置
+
+        Args:
+            config_data: 配置数据
+
+        Returns:
+            dict[str, bool]: 各服务应用结果
+        """
+        results = {}
+
+        try:
+            services_config = config_data.get("services", {})
+
+            for service_id, service_data in services_config.items():
+                if service_id in self._services:
+                    # 提取配置更新项
+                    config_updates = {}
+                    if "auto_start" in service_data:
+                        config_updates["auto_start"] = service_data["auto_start"]
+                    if "restart_policy" in service_data:
+                        config_updates["restart_policy"] = service_data["restart_policy"]
+                    if "max_restart_attempts" in service_data:
+                        config_updates["max_restart_attempts"] = service_data[
+                            "max_restart_attempts"
+                        ]
+                    if "restart_delay" in service_data:
+                        config_updates["restart_delay"] = service_data["restart_delay"]
+                    if "health_check_interval" in service_data:
+                        config_updates["health_check_interval"] = service_data[
+                            "health_check_interval"
+                        ]
+
+                    # 应用配置（不立即保存，批量保存）
+                    self._apply_config_override(service_id, config_updates)
+                    results[service_id] = True
+                    logger.info(f"已应用服务配置: {service_id}")
+                else:
+                    results[service_id] = False
+                    logger.warning(f"服务不存在，跳过配置应用: {service_id}")
+
+            # 批量保存配置
+            if any(results.values()):
+                self.save_all_services_config()
+
+        except Exception as e:
+            logger.error(f"应用配置数据失败: {e}")
+
+        return results
 
     def _register_default_services(self) -> None:
         """注册默认服务"""
@@ -435,7 +561,7 @@ class BackgroundServiceManager:
 
                 if service_info._thread.is_alive() and force:
                     logger.warning(f"强制终止服务线程: {service_id}")
-                    # 注意：Python没有直接终止线程的方法，这里只是标记
+                    # 注意: Python没有直接终止线程的方法, 这里只是标记
 
             service_info.status = ServiceStatus.STOPPED
             service_info.stopped_at = datetime.now()
@@ -464,7 +590,7 @@ class BackgroundServiceManager:
 
         # 先停止服务
         if not self.stop_service(service_id):
-            logger.error(f"停止服务失败，无法重启: {service_id}")
+            logger.error(f"停止服务失败, 无法重启: {service_id}")
             return False
 
         # 等待一段时间
@@ -510,7 +636,7 @@ class BackgroundServiceManager:
             service_id: 服务ID
 
         Returns:
-            Optional[Any]: 服务实例，如果服务不存在或未启动则返回None
+            Optional[Any]: 服务实例, 如果服务不存在或未启动则返回None
         """
         if service_id not in self._services:
             return None
@@ -681,7 +807,7 @@ class BackgroundServiceManager:
             should_restart
             and service_info.restart_count >= service_info.config.max_restart_attempts
         ):
-            logger.error(f"服务重启次数超限，停止重启: {service_id}")
+            logger.error(f"服务重启次数超限, 停止重启: {service_id}")
             should_restart = False
 
         if should_restart:
@@ -750,7 +876,7 @@ class BackgroundServiceManager:
                 service_info.health_status = "healthy" if health_result else "unhealthy"
 
                 if health_result:
-                    # 健康检查成功，更新最后成功执行时间
+                    # 健康检查成功, 更新最后成功执行时间
                     service_info.last_success_time = datetime.now()
                 else:
                     service_info.status = ServiceStatus.ERROR

@@ -2,21 +2,23 @@
 """
 数据基准服务 (DataBaselineService)
 
-提供标准化的数据基准计算功能，支持：
+提供标准化的数据基准计算功能, 支持:
 1. 全量股票获取（基于StockPoolManager）
 2. 股票生命周期管理（上市/退市/停牌状态）
 3. 交易日历集成
 4. 不同数据类型的基准计算
 
-设计目标：
+设计目标:
 - 为缺口分析提供准确的数据基准
 - 支持股票状态过滤和生命周期管理
 - 可扩展的数据类型支持
 - 高性能的批量计算
 """
 
+import hashlib
+import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import datetime
 from enum import Enum
 from typing import Any
@@ -63,7 +65,7 @@ class StockLifecycle:
             if target < list_dt:
                 return False
 
-        # 检查当前状态：如果状态为退市，则不活跃（优先于退市日期）
+        # 检查当前状态: 如果状态为退市, 则不活跃（优先于退市日期）
         if self.status == StockStatus.DELISTED:
             return False
 
@@ -94,7 +96,7 @@ class DataBaseline:
     trading_days: list[str]  # 交易日列表
 
     def get(self, key: str, default=None):
-        """字典兼容接口：获取属性值
+        """字典兼容接口: 获取属性值
 
         Args:
             key: 属性名
@@ -126,7 +128,7 @@ class DataBaseline:
             else None,
             "stock_details": self.stock_details,
             "trading_days": self.trading_days,
-            # 兼容性字段：为了支持旧代码中可能使用的字段名
+            # 兼容性字段: 为了支持旧代码中可能使用的字段名
             "symbols": list(self.stock_details.keys()) if self.stock_details else [],
         }
 
@@ -134,7 +136,7 @@ class DataBaseline:
 class DataBaselineService:
     """数据基准服务
 
-    负责计算各种数据类型的预期基准，考虑股票生命周期和交易日历。
+    负责计算各种数据类型的预期基准, 考虑股票生命周期和交易日历.
     """
 
     def __init__(
@@ -162,6 +164,20 @@ class DataBaselineService:
 
         self.logger.info("DataBaselineService 初始化完成")
 
+    def _generate_config_hash(self, **kwargs) -> str:
+        """生成配置哈希值
+
+        Args:
+            **kwargs: 配置参数
+
+        Returns:
+            str: 配置哈希值
+        """
+        # 按键排序以确保一致性
+        sorted_items = sorted(kwargs.items())
+        config_str = json.dumps(sorted_items, default=str, separators=(",", ":"))
+        return hashlib.md5(config_str.encode("utf-8")).hexdigest()
+
     def calculate_baseline(
         self,
         data_type: DataType,
@@ -186,17 +202,20 @@ class DataBaselineService:
         try:
             # 生成缓存键（包含股票池版本号）
             stock_pool_version = self._get_stock_pool_version()
-            cache_key = self._baseline_cache.generate_cache_key(
-                data_type=data_type,
-                start_date=start_date,
-                end_date=end_date,
-                include_delisted=include_delisted,
-                include_suspended=include_suspended,
-                stock_pool_version=stock_pool_version,
-            )
+            # 生成缓存参数
+            test_name = f"baseline_{data_type.value}"
+            config_params = {
+                "data_type": data_type.value,
+                "start_date": start_date,
+                "end_date": end_date,
+                "include_delisted": include_delisted,
+                "include_suspended": include_suspended,
+                "stock_pool_version": stock_pool_version,
+            }
+            config_hash = self._generate_config_hash(**config_params)
 
             # 检查缓存
-            cached_baseline = self._baseline_cache.get_cached_baseline(cache_key)
+            cached_baseline = self._baseline_cache.get_result(test_name, config_hash)
             if cached_baseline is not None:
                 self.logger.info(f"基准结果缓存命中: {data_type.value}, {start_date} ~ {end_date}")
 
@@ -205,17 +224,30 @@ class DataBaselineService:
                     stage="data_baseline_cache",
                     event="cache_hit",
                     data={
-                        "cache_key": cache_key,
+                        "test_name": test_name,
+                        "config_hash": config_hash,
                         "data_type": data_type.value,
                         "start_date": start_date,
                         "end_date": end_date,
-                        "expected_records": cached_baseline.expected_records,
-                        "active_stocks": cached_baseline.active_stocks,
+                        "expected_records": cached_baseline.get("expected_records", 0),
+                        "active_stocks": cached_baseline.get("active_stocks", 0),
                     },
                     trace_id=trace_id,
                 )
 
-                return cached_baseline
+                # 将字典转换回DataBaseline对象
+                field_names = {field.name for field in fields(DataBaseline)}
+                filtered_data = {k: v for k, v in cached_baseline.items() if k in field_names}
+
+                # 处理特殊字段
+                if "data_type" in filtered_data:
+                    filtered_data["data_type"] = DataType(filtered_data["data_type"])
+                if "calculation_time" in filtered_data and filtered_data["calculation_time"]:
+                    filtered_data["calculation_time"] = datetime.fromisoformat(
+                        filtered_data["calculation_time"]
+                    )
+
+                return DataBaseline(**filtered_data)
 
             self.logger.info(f"开始计算数据基准: {data_type.value}, {start_date} ~ {end_date}")
 
@@ -300,16 +332,18 @@ class DataBaselineService:
             )
 
             # 保存到缓存
-            cache_saved = self._baseline_cache.save_baseline_to_cache(cache_key, baseline)
+            baseline_dict = baseline.to_dict()
+            cache_saved = self._baseline_cache.set_result(test_name, config_hash, baseline_dict)
             if cache_saved:
-                self.logger.debug(f"基准结果已保存到缓存: {cache_key}")
+                self.logger.debug(f"基准结果已保存到缓存: {test_name}, {config_hash}")
 
                 # 记录缓存存储审计日志
                 audit_logger.log(
                     stage="data_baseline_cache",
                     event="cache_store",
                     data={
-                        "cache_key": cache_key,
+                        "test_name": test_name,
+                        "config_hash": config_hash,
                         "data_type": data_type.value,
                         "expected_records": baseline.expected_records,
                         "active_stocks": baseline.active_stocks,
@@ -317,13 +351,17 @@ class DataBaselineService:
                     trace_id=trace_id,
                 )
             else:
-                self.logger.warning(f"基准结果缓存保存失败: {cache_key}")
+                self.logger.warning(f"基准结果缓存保存失败: {test_name}, {config_hash}")
 
                 # 记录缓存存储失败审计日志
                 audit_logger.log(
                     stage="data_baseline_cache",
                     event="cache_store_failed",
-                    data={"cache_key": cache_key, "data_type": data_type.value},
+                    data={
+                        "test_name": test_name,
+                        "config_hash": config_hash,
+                        "data_type": data_type.value,
+                    },
                     trace_id=trace_id,
                 )
 
@@ -346,27 +384,28 @@ class DataBaselineService:
             raise
 
     def _get_all_stocks_with_lifecycle(self) -> dict[str, StockLifecycle]:
-        """获取全量股票及其生命周期信息（使用新的StockBasicInfoService）"""
+        """获取全量股票及其生命周期信息（带文件缓存优化）"""
         try:
-            # 使用新的统一股票基础信息服务
-            from core.services.stock_basic_info_service import StockBasicInfoService
-
-            stock_service = StockBasicInfoService()
-            self.logger.info("使用StockBasicInfoService获取股票池数据")
-
-            # 获取全量股票数据（包含所有状态）
-            stocks_df = stock_service.get_all_stocks(
-                exchange="",  # 所有交易所
-                list_status="",  # 所有状态（上市、退市、暂停）
-                use_cache=True,  # 使用缓存
-                force_refresh=False,  # 不强制刷新
-            )
+            # 优先尝试从文件缓存获取股票池数据
+            stocks_df = self._stock_pool_file_cache.get_cached_stock_pool()
 
             if stocks_df is None or stocks_df.empty:
-                self.logger.warning("StockBasicInfoService未获取到股票信息")
-                return {}
+                self.logger.info("文件缓存无效, 从网络获取股票池数据")
 
-            self.logger.info(f"从StockBasicInfoService获取股票池数据: {len(stocks_df)} 只股票")
+                # 从网络获取全量股票数据
+                stocks_df = self.stock_pool_manager.get_all_stocks_full()
+                if stocks_df is None or stocks_df.empty:
+                    self.logger.warning("未获取到股票信息")
+                    return {}
+
+                # 保存到文件缓存
+                cache_saved = self._stock_pool_file_cache.save_stock_pool_to_cache(stocks_df)
+                if cache_saved:
+                    self.logger.info("股票池数据已保存到文件缓存")
+                else:
+                    self.logger.warning("保存股票池数据到文件缓存失败")
+            else:
+                self.logger.info(f"从文件缓存加载股票池数据: {len(stocks_df)} 只股票")
 
             stocks_dict = {}
             for _, row in stocks_df.iterrows():
@@ -397,7 +436,7 @@ class DataBaselineService:
             return stocks_dict
 
         except Exception as e:
-            self.logger.error(f"获取股票生命周期信息失败: {str(e)}")
+            self.logger.error(f"获取股票生命周期信息失败: {e}")
             return {}
 
     def get_stock_pool_cache_stats(self) -> dict[str, Any]:
@@ -415,7 +454,7 @@ class DataBaselineService:
     def _get_trading_days(self, start_date: str, end_date: str) -> list[str]:
         """获取交易日列表
 
-        使用统一的交易日历服务，支持多级数据源和缓存。
+        使用统一的交易日历服务, 支持多级数据和缓存.
         """
         cache_key = (start_date, end_date)
         if cache_key in self._trading_days_cache:
@@ -423,7 +462,7 @@ class DataBaselineService:
 
         try:
             # 使用统一的交易日历服务
-            from services.calendar_service import get_trading_days
+            from core.services.calendar_service import get_trading_days
 
             result = get_trading_days(start_date, end_date)
             self._trading_days_cache[cache_key] = result
@@ -480,22 +519,22 @@ class DataBaselineService:
             return 0
 
         if data_type == DataType.STOCK_DAILY:
-            # 股票日线数据：每个交易日一条记录
+            # 股票日线数据: 每个交易日一条记录
             return len(active_days)
 
         elif data_type == DataType.FUND_DATA:
-            # 资金数据：根据实际业务逻辑计算
+            # 资金数据: 根据实际业务逻辑计算
             # 假设每个交易日有多种资金类型的数据
             # 这里需要根据实际的资金数据结构调整
             fund_types_per_day = 5  # 假设每天有5种资金类型
             return len(active_days) * fund_types_per_day
 
         elif data_type == DataType.STOCK_BASIC:
-            # 股票基本信息：通常每只股票只有一条记录
+            # 股票基本信息: 通常每只股票只有一条记录
             return 1
 
         elif data_type == DataType.SHARE_CAPITAL:
-            # 股本数据：每个交易日一条记录（如果有更新）
+            # 股本数据: 每个交易日一条记录（如果有更新）
             return len(active_days)
 
         else:
@@ -521,7 +560,7 @@ class DataBaselineService:
                 except ValueError:
                     continue
 
-            # 如果都失败了，记录警告
+            # 如果都失败了, 记录警告
             self.logger.warning(f"无法解析日期格式: {date_value}")
             return None
 
@@ -569,7 +608,7 @@ class DataBaselineService:
                 ]
                 return "_".join(version_components)
 
-            # 如果无法获取缓存统计，使用当前日期作为版本号
+            # 如果无法获取缓存统计, 使用当前日期作为版本号
             return datetime.now().strftime("%Y%m%d")
 
         except Exception as e:

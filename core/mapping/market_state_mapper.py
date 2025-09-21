@@ -21,7 +21,7 @@ class MarketStateMapper:
         """初始化市场状态映射器
 
         Args:
-            config_manager: 配置管理器实例，如果为None则创建新实例
+            config_manager: 配置管理器实例, 如果为None则创建新实例
         """
         self.config_manager = config_manager or MappingConfigManager()
         self._market_config = self.config_manager.get_config("market_state")
@@ -69,10 +69,10 @@ class MarketStateMapper:
                 )
                 return fuzzy_match
 
-            # 找不到映射，返回默认状态
+            # 找不到映射, 返回默认状态
             default_state = self._market_config[market].get("default_state", "未知")
             logger.warning(
-                f"未找到市场状态映射: {state_key}，使用默认状态: {default_state} (市场: {market})"
+                f"未找到市场状态映射: {state_key}, 使用默认状态: {default_state} (市场: {market})"
             )
             return default_state
 
@@ -104,7 +104,7 @@ class MarketStateMapper:
             if field in state_dict:
                 return str(state_dict[field]).strip()
 
-        # 如果没有找到标准字段，尝试使用第一个值
+        # 如果没有找到标准字段, 尝试使用第一个值
         if state_dict:
             first_value = next(iter(state_dict.values()))
             return str(first_value).strip()
@@ -119,7 +119,7 @@ class MarketStateMapper:
             mapping: 映射字典
 
         Returns:
-            匹配到的状态，如果没有匹配则返回None
+            匹配到的状态, 如果没有匹配则返回None
         """
         state_key_lower = state_key.lower()
 
@@ -140,8 +140,9 @@ class MarketStateMapper:
         for standard_state, keywords in keywords_mapping.items():
             if any(keyword in state_key_lower for keyword in keywords):
                 # 在映射中查找对应的标准状态
-                for _key, value in mapping.items():
+                for key, value in mapping.items():
                     if standard_state in value:
+                        logger.debug(f"Found mapping for key {key}: {value}")
                         return value
 
         return None
@@ -180,7 +181,7 @@ class MarketStateMapper:
                     )
                     return session_name
 
-            # 不在任何交易时段内，返回CLOSED
+            # 不在任何交易时段内, 返回CLOSED
             return "CLOSED"
 
         except Exception as e:
@@ -256,7 +257,7 @@ class MarketStateMapper:
         """检查状态转换是否允许
 
         Args:
-            from_state: 源状态
+            from_state: 状态
             to_state: 目标状态
             market: 市场类型
 
@@ -267,7 +268,7 @@ class MarketStateMapper:
             transitions = self.get_state_transitions(market)
 
             if from_state not in transitions:
-                # 如果没有定义转换规则，默认允许
+                # 如果没有定义转换规则, 默认允许
                 return True
 
             return to_state in transitions[from_state]

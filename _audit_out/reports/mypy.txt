@@ -1,2 +1,0 @@
-strategies/capital/dynamic_position_strategy.py:454: error: Unindent does not match any outer indentation level  [syntax]
-Found 1 error in 1 file (errors prevented further checking)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-实际数据统计脚本
-统计当前存储的股票和资金数据的真实情况
+验证实际数据完整性
+检查当前系统中的股票和基金数据的完整性情况
 """
 
 import os
@@ -14,12 +14,12 @@ from trad_data.metadata.manager_factory import MetaManagerFactory
 
 
 def check_actual_data():
-    """检查实际数据情况"""
-    print("=== 实际数据统计 ===")
+    """检查实际数据完整性"""
+    print("=== 实际数据验证 ===")
     print(f"检查时间: {datetime.now()}")
 
-    # 1. 通过元数据管理器统计
-    print("\n--- 元数据管理器统计 ---")
+    # 1. 元数据管理器验证
+    print("\n--- 元数据管理器验证 ---")
 
     # 股票数据
     try:
@@ -31,36 +31,36 @@ def check_actual_data():
             date_range = stock_meta.get("date_range", {})
             if date_range:
                 print(
-                    f"股票日期范围: {date_range.get('start_date')} 到 {date_range.get('end_date')}"
+                    f"股票时间范围: {date_range.get('start_date')} 到 {date_range.get('end_date')}"
                 )
             else:
-                print("股票无日期范围信息")
+                print("股票时间范围未知")
         else:
-            print("无法获取股票数据管理器")
+            print("未能获取股票数据元数据")
     except Exception as e:
-        print(f"股票数据统计失败: {e}")
+        print(f"股票数据验证失败: {e}")
 
-    # 资金数据
+    # 基金数据
     try:
         fund_manager = MetaManagerFactory.get_manager("fund")
         if fund_manager:
             fund_meta = fund_manager.get_metadata()
-            print(f"资金文件数量: {fund_meta.get('file_count', 0)}")
-            print(f"资金数据大小: {fund_meta.get('total_size_mb', 0)} MB")
+            print(f"基金文件数量: {fund_meta.get('file_count', 0)}")
+            print(f"基金数据大小: {fund_meta.get('total_size_mb', 0)} MB")
             fund_date_range = fund_meta.get("date_range", {})
             if fund_date_range:
                 start_date = fund_date_range.get("start_date")
                 end_date = fund_date_range.get("end_date")
-                print(f"资金日期范围: {start_date} 到 {end_date}")
+                print(f"基金时间范围: {start_date} 到 {end_date}")
             else:
-                print("资金无日期范围信息")
+                print("基金时间范围未知")
         else:
-            print("无法获取资金数据管理器")
+            print("未能获取基金数据元数据")
     except Exception as e:
-        print(f"资金数据统计失败: {e}")
+        print(f"基金数据验证失败: {e}")
 
-    # 2. 直接文件系统统计
-    print("\n--- 文件系统直接统计 ---")
+    # 2. 文件系统结构验证
+    print("\n--- 文件系统结构验证 ---")
 
     # 股票目录
     stock_dir = "/app/trad_data/unified/raw/stock/daily"
@@ -75,45 +75,45 @@ def check_actual_data():
     else:
         print("股票目录不存在")
 
-    # 资金目录
+    # 基金目录
     fund_dir = "/app/trad_data/unified/raw/fund"
     if os.path.exists(fund_dir):
         try:
             fund_files = [f for f in os.listdir(fund_dir) if f.endswith(".csv")]
-            print(f"资金目录实际CSV文件数: {len(fund_files)}")
+            print(f"基金目录实际CSV文件数: {len(fund_files)}")
 
-            # 分析资金文件涉及的股票
+            # 统计基金文件中的股票数
             unique_symbols = set()
             file_types = set()
-            for f in fund_files[:20]:  # 分析前20个文件
+            for f in fund_files[:20]:  # 仅检查前20个文件
                 parts = f.split("_")
                 if len(parts) >= 2:
                     unique_symbols.add(parts[0])
                 if len(parts) >= 3:
                     file_types.add(parts[1])
 
-            print(f"资金数据涉及股票数(前20个文件): {len(unique_symbols)}个")
-            print(f"涉及股票: {sorted(list(unique_symbols))}")
-            print(f"资金数据类型: {sorted(list(file_types))}")
+            print(f"基金数据包含股票数(前20个文件): {len(unique_symbols)}个")
+            print(f"股票: {sorted(list(unique_symbols))}")
+            print(f"基金数据类型: {sorted(list(file_types))}")
 
             if fund_files:
-                print(f"资金文件示例: {fund_files[:3]}")
+                print(f"基金文件示例: {fund_files[:3]}")
 
         except Exception as e:
-            print(f"读取资金目录失败: {e}")
+            print(f"读取基金目录失败: {e}")
     else:
-        print("资金目录不存在")
+        print("基金目录不存在")
 
-    # 3. 计算数据天数
-    print("\n--- 数据天数分析 ---")
+    # 3. 数据天数统计
+    print("\n--- 数据天数统计 ---")
 
-    # 分析资金数据的日期范围
+    # 统计基金数据的时间范围
     if os.path.exists(fund_dir):
         try:
             fund_files = [f for f in os.listdir(fund_dir) if f.endswith(".csv")]
             dates = set()
             for f in fund_files:
-                # 提取文件名中的日期 (格式: symbol_type_YYYYMMDD.csv)
+                # 从文件名中提取日期(格式: symbol_type_YYYYMMDD.csv)
                 parts = f.replace(".csv", "").split("_")
                 if len(parts) >= 3:
                     date_part = parts[-1]
@@ -122,14 +122,14 @@ def check_actual_data():
 
             if dates:
                 sorted_dates = sorted(list(dates))
-                print(f"资金数据日期数量: {len(sorted_dates)}天")
-                print(f"资金数据日期范围: {sorted_dates[0]} 到 {sorted_dates[-1]}")
+                print(f"基金数据日期数: {len(sorted_dates)}天")
+                print(f"基金数据时间范围: {sorted_dates[0]} 到 {sorted_dates[-1]}")
                 print(f"最近5个日期: {sorted_dates[-5:]}")
             else:
-                print("无法从文件名提取日期信息")
+                print("未能从文件名中提取日期信息")
 
         except Exception as e:
-            print(f"分析资金数据日期失败: {e}")
+            print(f"统计基金数据日期失败: {e}")
 
 
 if __name__ == "__main__":

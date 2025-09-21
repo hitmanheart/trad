@@ -20,14 +20,14 @@ def generate_random_id(prefix: str = "") -> str:
 
 def set_global_seed(seed: int | None = None) -> int:
     """
-    设置全局随机种子，确保可复现性。
-    - 不引入新依赖；对 numpy/torch 采用“可选设置”，存在才设置。
-    - 返回最终使用的种子值，便于审计与日志记录。
+    设置全局随机种子, 确保可复现性.
+    - 不引入新依赖; 对 numpy/torch 采用“可选设置”, 存在才设置.
+    - 返回最终使用的种子值, 便于审计与日志记录.
 
     参数:
-    seed: 指定的随机种子；若为 None，将基于时间与进程ID生成。
+    seed: 指定的随机种子; 若为 None, 将基于时间与进程ID生成.
     返回:
-    实际使用的随机种子。
+    实际使用的随机种子.
     """
     if seed is None:
         seed = int(time.time() * 1000) ^ os.getpid()

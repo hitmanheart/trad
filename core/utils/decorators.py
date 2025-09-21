@@ -13,9 +13,11 @@ def timer_decorator(func):
         Wrapper function to time the execution.
         """
         start_time = time.time()
-        result = func(*args, **kwargs)
-        end_time = time.time()
-        print(f"Function {func.__name__} took {end_time - start_time:.4f} seconds to execute.")
-        return result
+        try:
+            result = func(*args, **kwargs)
+            return result
+        finally:
+            end_time = time.time()
+            print(f"Function {func.__name__} took {end_time - start_time:.4f} seconds to execute.")
 
     return wrapper

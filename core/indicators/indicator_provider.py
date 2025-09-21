@@ -1,7 +1,7 @@
 """技术指标提供器实现
 
-提供高级的技术指标管理功能，包括指标注册、配置管理、预设指标组合等。
-作为技术指标计算器的上层封装，提供更便捷的使用接口。
+提供高级的技术指标管理功能, 包括指标注册、配置管理、预设指标组合等.
+作为技术指标计算器的上层封装, 提供更便捷的使用接口.
 """
 
 import json
@@ -19,7 +19,7 @@ from .technical_indicator_calculator import TechnicalIndicatorCalculator
 class IndicatorProvider:
     """技术指标提供器
 
-    提供高级的技术指标管理功能，包括：
+    提供高级的技术指标管理功能, 包括:
     - 预设指标组合管理
     - 指标配置的保存和加载
     - 批量指标计算的便捷接口
@@ -72,7 +72,7 @@ class IndicatorProvider:
             name: 预设名称
 
         Returns:
-            指标配置列表，不存在时返回None
+            指标配置列表, 不存在时返回None
         """
         return self._presets.get(name)
 

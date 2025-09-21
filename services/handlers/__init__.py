@@ -2,7 +2,7 @@
 """
 数据处理器模块
 
-提供不同数据类型的处理器实现，支持下载、验证、缺口分析等功能。
+提供不同数据类型的处理器实现, 支持下载、验证、缺口分析等功能.
 """
 
 from .fund_data_handler import FundDataHandler

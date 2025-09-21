@@ -17,8 +17,8 @@ logger = get_logger(__name__)
 
 class TrainingEvaluatorSelector:
     """
-    训练效果评估与模型选择自动化流程管理器
-    负责在训练完成后自动评估模型性能并选择最佳模型
+    训练模型评估和选择器管理
+    负责训练完成后自动评估模型并选择最佳模型
     """
 
     def __init__(self, training_manager: TrainingManager):
@@ -111,7 +111,7 @@ class TrainingEvaluatorSelector:
         :return: 评估结果字典
         """
         if not self.stock_pool_manager or not self.data_loader:
-            logger.error("TrainingManager 未正确设置，缺少 data_loader 或 stock_pool_manager。")
+            logger.error("TrainingManager 未正确设置，缺少 data_loader 或 stock_pool_manager")
             return {}
 
         stock_pool = self.stock_pool_manager.get_stock_pool()
@@ -138,7 +138,7 @@ class TrainingEvaluatorSelector:
 
         evaluation_results = {}
         for name, trader in self.traders.items():
-            logger.info(f"评估 {name} 交易员模型")
+            logger.info(f"评估 {name} 交易模型")
             try:
                 model_path = os.path.join(self.models_path, f"{name}_model.pkl")
                 if os.path.exists(model_path):
@@ -147,15 +147,15 @@ class TrainingEvaluatorSelector:
                 trader.create_environment(test_data)
                 metrics = trader.evaluate(test_data)
                 evaluation_results[name] = metrics
-                logger.info(f"{name} 交易员模型评估结果: {metrics}")
+                logger.info(f"{name} 交易模型评估结果: {metrics}")
             except Exception as e:
-                logger.error(f"评估 {name} 交易员模型失败: {e}")
+                logger.error(f"评估 {name} 交易模型失败: {e}")
                 evaluation_results[name] = {"error": str(e)}
 
         try:
             with open(self.evaluation_results_path, "w") as f:
                 json.dump(evaluation_results, f, ensure_ascii=False, indent=4)
-            logger.info(f"评估结果已保存至: {self.evaluation_results_path}")
+            logger.info(f"评估结果已保存: {self.evaluation_results_path}")
         except Exception as e:
             logger.error(f"保存评估结果失败: {e}")
 
@@ -164,7 +164,7 @@ class TrainingEvaluatorSelector:
     def select_best_models(self, evaluation_results: dict | None = None) -> dict:
         """
         选择最佳模型
-        :param evaluation_results: 评估结果字典，如果为None则从文件加载
+        :param evaluation_results: 评估结果字典，如果为None则尝试加载
         :return: 最佳模型字典
         """
         logger.info("开始选择最佳模型")
@@ -177,7 +177,7 @@ class TrainingEvaluatorSelector:
                     logger.error(f"加载评估结果失败: {e}")
                     return {}
             else:
-                logger.error("没有评估结果可供加载")
+                logger.error("没有评估结果可加载")
                 return {}
 
         if not evaluation_results:
@@ -216,7 +216,7 @@ class TrainingEvaluatorSelector:
             try:
                 with open(self.best_models_path, "w") as f:
                     json.dump(self.best_models, f, ensure_ascii=False, indent=4)
-                logger.info(f"最佳模型记录已保存至: {self.best_models_path}")
+                logger.info(f"最佳模型记录已保存: {self.best_models_path}")
             except Exception as e:
                 logger.error(f"保存最佳模型记录失败: {e}")
         else:
@@ -227,12 +227,12 @@ class TrainingEvaluatorSelector:
 
     def automated_evaluation_selection(self, test_start_date: str, test_end_date: str) -> dict:
         """
-        自动化评估和选择流程
+        自动评估选择流程
         :param test_start_date: 测试开始日期
         :param test_end_date: 测试结束日期
         :return: 最佳模型字典
         """
-        logger.info("启动自动化评估和选择流程")
+        logger.info("启动自动评估选择流程")
         evaluation_results = self.evaluate_training_results(test_start_date, test_end_date)
         if not evaluation_results:
             logger.error("评估失败，无法进行模型选择")
@@ -244,9 +244,9 @@ class TrainingEvaluatorSelector:
             best_trader_name = best_models["overall"]
             if best_trader_name in self.training_manager.traders:
                 self.training_manager.best_trader = self.training_manager.traders[best_trader_name]
-                logger.info(f"更新训练管理器的最佳交易员模型为: {best_trader_name}")
+                logger.info(f"更新训练管理器的最佳交易模型为: {best_trader_name}")
             else:
-                logger.error(f"最佳交易员 {best_trader_name} 不存在于交易员列表中")
+                logger.error(f"最佳交易 {best_trader_name} 不存在于交易列表中")
 
-        logger.info("自动化评估和选择流程完成")
+        logger.info("自动评估选择流程完成")
         return best_models

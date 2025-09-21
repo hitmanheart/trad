@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """
 新闻数据下载服务
-统一的新闻数据下载和管理服务，基于UnifiedDataDownloader架构设计
+统一的新闻数据下载和管理服务, 基于UnifiedDataDownloader架构设计
 
-主要功能：
-- 多源数据获取：支持多个新闻数据源（RSS、API、爬虫）
-- 并发控制：多线程并行处理，避免API限流
-- 断点续传：支持任务中断后从断点恢复
-- 进度跟踪：实时更新SystemStatus中的加载进度
-- 错误处理：失败重试机制和错误日志记录
-- 数据存储：清洗后的数据存储到本地文件系统
-- 智能决策：根据数据状态自动选择增量更新
+主要功能:
+- 多数据获取: 支持多个新闻数据（RSS、API、爬虫）
+- 并发控制: 多线程并行处理, 避免API限流
+- 断点续传: 支持任务中断后从断点恢复
+- 进度跟踪: 实时更新SystemStatus中的加载进度
+- 错误处理: 失败重试机制和错误日志记录
+- 数据存储: 清洗后的数据存储到本地文件系统
+- 智能决策: 根据数据状态自动选择增量更新
 - 完整的状态检查和反馈
 - 支持dry-run模式
 """
@@ -46,7 +46,7 @@ class NewsDataDownloader(INewsDataService):
         """初始化新闻数据下载服务
 
         Args:
-            config_manager: 配置管理器，如果为None则创建新实例
+            config_manager: 配置管理器, 如果为None则创建新实例
         """
         if config_manager:
             self.config_manager = config_manager
@@ -57,7 +57,7 @@ class NewsDataDownloader(INewsDataService):
         self.system_status = SystemStatus()
         self.data_manager = UnifiedDataManager()
 
-        # 新闻数据源配置（延迟初始化）
+        # 新闻数据配置（延迟初始化）
         self._loader_classes = {
             "reliable_rss": ReliableNewsLoader,
             "eastmoney": EastMoneyNewsLoader,
@@ -74,30 +74,30 @@ class NewsDataDownloader(INewsDataService):
         self.task_manager = None
 
         # 错误处理配置
-        self.fail_fast = True  # 部分数据源失败时是否立即停止
+        self.fail_fast = True  # 部分数据失败时是否立即停止
 
         # 默认配置
         self.default_config = {
             "days_back": 7,  # 默认获取最近7天的新闻
-            "limit_per_source": 50,  # 每个数据源最多获取50条新闻
+            "limit_per_source": 50,  # 每个数据最多获取50条新闻
             "retry_count": 3,  # 失败重试次数
             "retry_delay": 5,  # 重试延迟（秒）
-            "concurrent_sources": 3,  # 并发处理的数据源数量
+            "concurrent_sources": 3,  # 并发处理的数据数量
         }
 
     def _get_loader(self, source_name: str):
         """按需获取加载器实例
 
         Args:
-            source_name: 数据源名称
+            source_name: 数据名称
 
         Returns:
-            加载器实例，如果数据源不存在则返回None
+            加载器实例, 如果数据不存在则返回None
         """
         if source_name not in self._loader_classes:
             return None
 
-        # 如果已经创建过实例，直接返回
+        # 如果已经创建过实例, 直接返回
         if source_name in self.news_loaders:
             return self.news_loaders[source_name]
 
@@ -115,19 +115,19 @@ class NewsDataDownloader(INewsDataService):
             return None
 
     def get_available_sources(self) -> dict[str, dict]:
-        """获取可用的新闻数据源信息
+        """获取可用的新闻数据信息
 
         Returns:
-            包含数据源信息的字典
+            包含数据信息的字典
         """
         sources_info = {}
 
-        # 获取新闻数据源配置
+        # 获取新闻数据配置
         news_sources_config = self.config.get("news_sources", {}).get("news_data_sources", {})
 
         for source_name in self._loader_classes.keys():
             try:
-                # 检查数据源是否在配置中被禁用
+                # 检查数据是否在配置中被禁用
                 source_config = news_sources_config.get(source_name, {})
                 is_enabled = source_config.get("enabled", True)  # 默认启用
 
@@ -199,15 +199,15 @@ class NewsDataDownloader(INewsDataService):
         return sources_info
 
     def analyze_news_gaps(self, sources: list[str] = None, days_back: int = None) -> dict:
-        """分析新闻数据缺口，返回需要下载的数据源和时间范围
+        """分析新闻数据缺口, 返回需要下载的数据和时间范围
 
         Args:
-            sources: 指定数据源列表，如果为None则使用所有可用数据源
-            days_back: 回溯天数，如果为None则使用默认配置
+            sources: 指定数据列表, 如果为None则使用所有可用数据
+            days_back: 回溯天数, 如果为None则使用默认配置
 
         Returns:
             Dict: {
-                'gaps': List[Dict],  # 缺口列表，每个包含source和date_range
+                'gaps': List[Dict],  # 缺口列表, 每个包含source和date_range
                 'total_sources': int,
                 'total_gaps': int,
                 'estimated_time': float,
@@ -217,7 +217,7 @@ class NewsDataDownloader(INewsDataService):
         try:
             if sources is None:
                 available_sources = self.get_available_sources()
-                # 只选择启用且可用的数据源
+                # 只选择启用且可用的数据
                 sources = [
                     name
                     for name, info in available_sources.items()
@@ -237,7 +237,7 @@ class NewsDataDownloader(INewsDataService):
             end_date = datetime.now()
             start_date = end_date - timedelta(days=days_back)
 
-            # 分析每个数据源的缺口
+            # 分析每个数据的缺口
             gaps = []
             for source in sources:
                 if source in self.news_loaders:
@@ -276,16 +276,16 @@ class NewsDataDownloader(INewsDataService):
             }
 
     def _get_source_priority(self, source: str) -> int:
-        """获取数据源优先级
+        """获取数据优先级
 
         Args:
-            source: 数据源名称
+            source: 数据名称
 
         Returns:
-            优先级数字，数字越小优先级越高
+            优先级数字, 数字越小优先级越高
         """
         priority_map = {
-            "reliable_rss": 1,  # 权威RSS源优先级最高
+            "reliable_rss": 1,  # 权威RSS优先级最高
             "nbs_policy": 2,  # 政策新闻次之
             "eastmoney": 3,  # 东方财富
             "baidu_economic": 4,  # 百度经济
@@ -298,19 +298,19 @@ class NewsDataDownloader(INewsDataService):
         """基于缺口数据估算下载时间（分钟）"""
         total_seconds = 0
         for gap in gaps:
-            # 根据数据源类型和天数估算时间
+            # 根据数据类型和天数估算时间
             days_back = gap.get("days_back", 7)
             source = gap.get("source", "")
 
-            # 不同数据源的时间估算
+            # 不同数据的时间估算
             if "rss" in source:
-                # RSS源相对较快
+                # RSS相对较快
                 total_seconds += days_back * 2
             elif "policy" in source or "nbs" in source:
-                # 政策数据可能需要爬虫，较慢
+                # 政策数据可能需要爬虫, 较慢
                 total_seconds += days_back * 5
             else:
-                # 其他API源
+                # 其他API
                 total_seconds += days_back * 3
 
         return total_seconds / 60  # 转换为分钟
@@ -319,18 +319,18 @@ class NewsDataDownloader(INewsDataService):
         """基于缺口数据估算数据量（MB）"""
         total_mb = 0
         for gap in gaps:
-            # 根据数据源类型和天数估算数据量
+            # 根据数据类型和天数估算数据量
             days_back = gap.get("days_back", 7)
-            # 假设每天每个数据源产生约1MB的新闻数据
+            # 假设每天每个数据产生约1MB的新闻数据
             total_mb += days_back * 1
 
         return int(total_mb)
 
     def dry_run_analysis(self, sources: list[str] = None, days_back: int = None) -> dict:
-        """Dry-run模式：分析将要执行的操作但不实际执行
+        """Dry-run模式: 分析将要执行的操作但不实际执行
 
         Args:
-            sources: 指定数据源列表
+            sources: 指定数据列表
             days_back: 回溯天数
 
         Returns:
@@ -340,7 +340,7 @@ class NewsDataDownloader(INewsDataService):
             # 分析新闻数据缺口
             gap_analysis = self.analyze_news_gaps(sources, days_back)
 
-            # 获取可用数据源信息
+            # 获取可用数据信息
             available_sources = self.get_available_sources()
             available_count = sum(
                 1 for info in available_sources.values() if info.get("available", False)
@@ -360,9 +360,9 @@ class NewsDataDownloader(INewsDataService):
                 "estimated_time": time_str,
                 "data_volume": volume_str,
                 "action": "incremental" if gap_analysis["total_gaps"] > 0 else "noop",
-                "message": f"发现 {gap_analysis['total_gaps']} 个数据源需要更新"
+                "message": f"发现 {gap_analysis['total_gaps']} 个数据需要更新"
                 if gap_analysis["total_gaps"] > 0
-                else "所有数据源都是最新的",
+                else "所有数据都是最新的",
             }
 
             return result
@@ -373,7 +373,7 @@ class NewsDataDownloader(INewsDataService):
         """设置错误处理模式
 
         Args:
-            fail_fast: True表示遇到错误立即停止，False表示继续处理其他数据源
+            fail_fast: True表示遇到错误立即停止, False表示继续处理其他数据
         """
         self.fail_fast = fail_fast
         print(f"✅ 错误处理模式设置为: {'快速失败' if fail_fast else '容错继续'}")
@@ -382,13 +382,13 @@ class NewsDataDownloader(INewsDataService):
         """处理下载错误
 
         Args:
-            source: 出错的数据源
+            source: 出错的数据
             error: 错误信息
 
         Returns:
-            bool: 是否应该继续处理其他数据源
+            bool: 是否应该继续处理其他数据
         """
-        error_msg = f"数据源 {source} 下载失败: {error}"
+        error_msg = f"数据 {source} 下载失败: {error}"
         print(f"❌ {error_msg}")
 
         # 记录审计日志
@@ -399,18 +399,18 @@ class NewsDataDownloader(INewsDataService):
         )
 
         if self.fail_fast:
-            print("⚠️ 快速失败模式：停止处理其他数据源，请先解决此问题")
+            print("⚠️ 快速失败模式: 停止处理其他数据, 请先解决此问题")
             return False
         else:
-            print("⚠️ 容错模式：继续处理其他数据源")
+            print("⚠️ 容错模式: 继续处理其他数据")
             return True
 
     @error_handler
     def _download_from_source(self, source: str, gap: dict) -> list[dict] | None:
-        """从指定数据源下载新闻数据
+        """从指定数据下载新闻数据
 
         Args:
-            source: 数据源名称
+            source: 数据名称
             gap: 缺口信息
 
         Returns:
@@ -420,14 +420,14 @@ class NewsDataDownloader(INewsDataService):
             # 按需获取加载器实例
             loader = self._get_loader(source)
             if loader is None:
-                raise ValueError(f"未知的数据源: {source}")
+                raise ValueError(f"未知的数据: {source}")
 
             date_range = gap.get("date_range", {})
             days_back = gap.get("days_back", self.default_config["days_back"])
 
-            # 调用数据源的获取方法
+            # 调用数据的获取方法
             if hasattr(loader, "fetch_news_data"):
-                # 检查方法签名，根据支持的参数调用
+                # 检查方法签名, 根据支持的参数调用
                 import inspect
 
                 sig = inspect.signature(loader.fetch_news_data)
@@ -452,7 +452,7 @@ class NewsDataDownloader(INewsDataService):
                     start_date=date_range.get("start"), end_date=date_range.get("end")
                 )
             else:
-                raise ValueError(f"数据源 {source} 没有实现标准的获取方法")
+                raise ValueError(f"数据 {source} 没有实现标准的获取方法")
 
             if news_data:
                 print(f"✅ 从 {source} 获取到 {len(news_data)} 条新闻")
@@ -477,11 +477,11 @@ class NewsDataDownloader(INewsDataService):
         """
         try:
             if not gaps:
-                print("✅ 无数据缺口，无需下载")
+                print("✅ 无数据缺口, 无需下载")
                 audit_logger.log(
                     stage="news_data_download",
                     event="no_gaps_found",
-                    data={"message": "新闻数据完整，无需下载"},
+                    data={"message": "新闻数据完整, 无需下载"},
                 )
                 return True
 
@@ -499,7 +499,7 @@ class NewsDataDownloader(INewsDataService):
                             "end_date": gap.get("date_range", {}).get("end"),
                         }
                         for gap in gaps[:10]
-                    ],  # 只记录前10个，避免日志过长
+                    ],  # 只记录前10个, 避免日志过长
                 },
             )
 
@@ -510,7 +510,7 @@ class NewsDataDownloader(INewsDataService):
             # 按优先级排序
             sorted_gaps = sorted(gaps, key=lambda x: x.get("priority", 10))
 
-            # 处理每个数据源
+            # 处理每个数据
             for gap in sorted_gaps:
                 source = gap.get("source")
 
@@ -538,7 +538,7 @@ class NewsDataDownloader(INewsDataService):
                             import pandas as pd
 
                             if isinstance(news_data, list):
-                                # 添加数据源和分类信息
+                                # 添加数据和分类信息
                                 category = self._get_news_category(source)
                                 for item in news_data:
                                     item["source"] = source
@@ -601,11 +601,10 @@ class NewsDataDownloader(INewsDataService):
 
             if successful_downloads > 0:
                 print(
-                    f"✅ 成功完成 {successful_downloads} 个数据源的新闻下载，"
-                    f"共获取 {total_news_count} 条新闻"
+                    f"✅ 成功完成 {successful_downloads} 个数据的新闻下载, 共获取 {total_news_count} 条新闻"
                 )
                 if failed_downloads > 0:
-                    print(f"⚠️ {failed_downloads} 个数据源下载失败")
+                    print(f"⚠️ {failed_downloads} 个数据下载失败")
                 return True
             else:
                 print("❌ 没有成功下载任何新闻数据")
@@ -619,10 +618,10 @@ class NewsDataDownloader(INewsDataService):
             return False
 
     def _get_news_category(self, source: str) -> str:
-        """根据数据源获取新闻分类
+        """根据数据获取新闻分类
 
         Args:
-            source: 数据源名称
+            source: 数据名称
 
         Returns:
             新闻分类
@@ -643,15 +642,15 @@ class NewsDataDownloader(INewsDataService):
     ) -> bool | dict:
         """统一触发新闻数据下载
 
-        根据数据缺口智能决策需要下载的数据源和时间范围
+        根据数据缺口智能决策需要下载的数据和时间范围
 
         Args:
-            sources: 指定数据源列表，如果为None则使用所有可用数据源
-            days_back: 回溯天数，如果为None则使用默认配置
-            dry_run: 是否为dry-run模式，只分析不执行
+            sources: 指定数据列表, 如果为None则使用所有可用数据
+            days_back: 回溯天数, 如果为None则使用默认配置
+            dry_run: 是否为dry-run模式, 只分析不执行
 
         Returns:
-            dry_run模式返回分析结果字典，否则返回是否成功的布尔值
+            dry_run模式返回分析结果字典, 否则返回是否成功的布尔值
         """
         if dry_run:
             return self.dry_run_analysis(sources, days_back)
@@ -661,10 +660,10 @@ class NewsDataDownloader(INewsDataService):
             gap_analysis = self.analyze_news_gaps(sources, days_back)
 
             if gap_analysis["total_gaps"] == 0:
-                print("✅ 新闻数据完整，无需更新")
+                print("✅ 新闻数据完整, 无需更新")
                 return True
 
-            print(f"📊 发现 {gap_analysis['total_gaps']} 个数据源需要更新")
+            print(f"📊 发现 {gap_analysis['total_gaps']} 个数据需要更新")
             print(f"⏱️ 预计下载时间: {gap_analysis['estimated_time']:.1f} 分钟")
             print(f"💾 预计数据量: {gap_analysis['estimated_volume']} MB")
 
@@ -676,32 +675,32 @@ class NewsDataDownloader(INewsDataService):
             return False
 
     def download_specific_sources(self, sources: list[str], days_back: int = None) -> bool:
-        """下载指定数据源的新闻
+        """下载指定数据的新闻
 
         Args:
-            sources: 数据源列表
-            days_back: 回溯天数，如果为None则使用默认配置
+            sources: 数据列表
+            days_back: 回溯天数, 如果为None则使用默认配置
 
         Returns:
             bool: 是否成功启动下载任务
         """
         try:
             if not sources:
-                print("❌ 数据源列表为空")
+                print("❌ 数据列表为空")
                 return False
 
-            # 验证数据源是否存在
+            # 验证数据是否存在
             available_sources = self.get_available_sources()
             invalid_sources = [s for s in sources if s not in available_sources]
             if invalid_sources:
-                print(f"❌ 无效的数据源: {invalid_sources}")
+                print(f"❌ 无效的数据: {invalid_sources}")
                 return False
 
-            # 基于指定数据源分析缺口
+            # 基于指定数据分析缺口
             return self.trigger_unified_download(sources, days_back)
 
         except Exception as e:
-            print(f"❌ 指定数据源下载失败: {e}")
+            print(f"❌ 指定数据下载失败: {e}")
             return False
 
     def get_task_status(self) -> dict:
@@ -743,7 +742,7 @@ class NewsDataDownloader(INewsDataService):
             return False
 
     def cleanup(self):
-        """清理资源"""
+        """清理资"""
         if self.task_manager:
             self.task_manager.stop()
             self.task_manager = None
@@ -756,7 +755,7 @@ class NewsDataDownloader(INewsDataService):
         dry_run: bool = False,
         trace_id: str | None = None,
     ) -> dict[str, Any]:
-        """INewsDataService接口实现：下载新闻数据
+        """INewsDataService接口实现: 下载新闻数据
 
         Args:
             news_types: 新闻类型列表
@@ -784,7 +783,7 @@ class NewsDataDownloader(INewsDataService):
         )
 
     def dry_run_analysis_interface(self, news_types: list[NewsType] = None) -> dict[str, Any]:
-        """INewsDataService接口实现：干运行分析
+        """INewsDataService接口实现: 干运行分析
 
         Args:
             news_types: 新闻类型列表
@@ -808,7 +807,7 @@ class NewsDataDownloader(INewsDataService):
         return self.dry_run_analysis(news_types=news_type_strs)
 
     def get_download_status_interface(self) -> dict[str, Any]:
-        """INewsDataService接口实现：获取下载状态
+        """INewsDataService接口实现: 获取下载状态
 
         Returns:
             状态信息字典
@@ -838,7 +837,7 @@ class NewsDataDownloader(INewsDataService):
         }
 
     def cancel_download_interface(self) -> bool:
-        """INewsDataService接口实现：取消下载
+        """INewsDataService接口实现: 取消下载
 
         Returns:
             是否成功取消
@@ -846,7 +845,7 @@ class NewsDataDownloader(INewsDataService):
         return self.stop_current_task()
 
     def get_available_news_types_interface(self) -> list[NewsType]:
-        """INewsDataService接口实现：获取可用的新闻类型
+        """INewsDataService接口实现: 获取可用的新闻类型
 
         Returns:
             可用新闻类型列表
@@ -861,4 +860,4 @@ class NewsDataDownloader(INewsDataService):
 
 
 # 已废弃的legacy函数已删除
-# 如需向后兼容，请使用 NewsDataDownloader 类的相应方法
+# 如需向后兼容, 请使用 NewsDataDownloader 类的相应方法

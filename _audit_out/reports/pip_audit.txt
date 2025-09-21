@@ -1,3 +1,0 @@
-Name       Version ID            Fix Versions
----------- ------- ------------- ------------
-setuptools 65.5.1  PYSEC-2025-49 78.1.1

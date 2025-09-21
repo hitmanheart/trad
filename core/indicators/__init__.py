@@ -1,11 +1,11 @@
 """技术指标计算器实现包
 
-提供统一的技术指标计算接口实现，包括：
+提供统一的技术指标计算接口实现, 包括:
 - TechnicalIndicatorCalculator: 基础技术指标计算器
 - IndicatorProvider: 高级指标管理和配置
 - CachedIndicatorCalculator: 带缓存的指标计算器
 
-使用示例：
+使用示例:
     # 基础使用
     calculator = TechnicalIndicatorCalculator()
     config = {"name": "sma", "parameters": {"period": 20}}

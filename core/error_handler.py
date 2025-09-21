@@ -188,7 +188,7 @@ class ErrorHandler:
         trace_id: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> bool:
-        """处理错误，返回是否成功恢复"""
+        """处理错误, 返回是否成功恢复"""
         context = ErrorContext(
             error=error,
             operation=operation,

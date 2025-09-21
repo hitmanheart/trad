@@ -5,7 +5,7 @@
 
 from abc import ABC, abstractmethod
 
-from core.data.data_validation_framework import ValidationLevel, ValidationReport
+from infra.persistence.data_validation_framework import ValidationLevel, ValidationReport
 
 
 class IDataValidationFramework(ABC):

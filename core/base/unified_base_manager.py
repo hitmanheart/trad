@@ -1,7 +1,7 @@
 """统一基础管理器类
 
-合并BaseManager和EnhancedBaseManager的功能，提供统一的初始化模式、
-配置管理和日志记录功能，减少Manager类之间的重复代码。
+合并BaseManager和EnhancedBaseManager的功能, 提供统一的初始化模式、
+配置管理和日志记录功能, 减少Manager类之间的重复代码.
 """
 
 import logging
@@ -23,13 +23,13 @@ if TYPE_CHECKING:
 class UnifiedBaseManager(ABC):
     """统一基础管理器类
 
-    合并BaseManager和EnhancedBaseManager的功能，提供：
+    合并BaseManager和EnhancedBaseManager的功能, 提供:
     - 统一的初始化模式
     - 灵活的配置管理（支持配置管理器和直接配置）
     - 标准化的日志记录
     - 配置验证和更新功能
 
-    所有Manager类都应该继承此类以保持一致性。
+    所有Manager类都应该继承此类以保持一致性.
     """
 
     def __init__(
@@ -44,7 +44,7 @@ class UnifiedBaseManager(ABC):
 
         Args:
             config: 配置字典或配置文件路径
-            *args: 位置参数，将传递给_initialize方法
+            *args: 位置参数, 将传递给_initialize方法
             config_manager: 配置管理器实例（向后兼容）
             logger_name: 日志记录器名称
             **kwargs: 其他初始化参数
@@ -53,7 +53,7 @@ class UnifiedBaseManager(ABC):
         self.logger = self._setup_logger(logger_name)
 
         # 处理配置管理器（向后兼容）
-        # 如果config参数是配置管理器对象，将其设置为config_manager
+        # 如果config参数是配置管理器对象, 将其设置为config_manager
         if config_manager is None and hasattr(config, "get_config"):
             self.config_manager = config
         else:
@@ -64,7 +64,7 @@ class UnifiedBaseManager(ABC):
 
         # 解析并设置配置
         self.config = self._resolve_config(config, self.config_manager)
-        self.full_config = self.config.copy()  # 向后兼容性：保持full_config属性
+        self.full_config = self.config.copy()  # 向后兼容性: 保持full_config属性
 
         # 初始化状态
         self._initialized = False
@@ -92,7 +92,7 @@ class UnifiedBaseManager(ABC):
         name = logger_name or self.__class__.__name__
         logger = logging.getLogger(name)
 
-        # 如果没有处理器，添加默认处理器
+        # 如果没有处理器, 添加默认处理器
         if not logger.handlers:
             handler = logging.StreamHandler()
             formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -116,7 +116,7 @@ class UnifiedBaseManager(ABC):
 
         if not hasattr(config_manager, "get_config"):
             if is_test_env:
-                self.logger.warning("config_manager 缺少 get_config 方法，但在测试环境中继续执行")
+                self.logger.warning("config_manager 缺少 get_config 方法, 但在测试环境中继续执行")
             else:
                 raise TypeError("config_manager 必须具有 get_config 方法")
 
@@ -127,7 +127,7 @@ class UnifiedBaseManager(ABC):
     ) -> dict[str, Any]:
         """解析配置
 
-        优先级：直接配置 > 配置管理器 > 默认配置
+        优先级: 直接配置 > 配置管理器 > 默认配置
 
         Args:
             config: 直接提供的配置
@@ -192,10 +192,10 @@ class UnifiedBaseManager(ABC):
                 result = config.get_config()
                 return result if result is not None else {}
             except Exception as e:
-                self.logger.warning(f"从配置管理器获取配置失败: {e}，使用空配置")
+                self.logger.warning(f"从配置管理器获取配置失败: {e}, 使用空配置")
                 return {}
 
-        self.logger.warning(f"无效的配置类型: {type(config)}，忽略")
+        self.logger.warning(f"无效的配置类型: {type(config)}, 忽略")
         return {}
 
     def _load_config_from_file(self, config_path: str) -> dict[str, Any]:
@@ -239,7 +239,7 @@ class UnifiedBaseManager(ABC):
         """获取配置值的便捷方法
 
         Args:
-            key: 配置键，支持点分隔的嵌套键（如 'database.host'）
+            key: 配置键, 支持点分隔的嵌套键（如 'database.host'）
             default: 默认值
 
         Returns:

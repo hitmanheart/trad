@@ -14,7 +14,7 @@ from config import get_config
 from core.data_manager_factory import get_loader
 from core.data_source_helper import get_preferred_data_source
 from core.logging.log_config import get_logger
-from news.analyzers.news_policy_baseloader import BaseNewsLoader
+from news.analyzers.news_policy_baseloader import NewsPolicyBaseLoader
 from news.entity_relation_extractor import EntityRelationExtractor
 from news.loaders.akshare_news_loader import AkShareNewsLoader
 from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
@@ -93,10 +93,10 @@ class TrainingManager:
         self,
         data_loader: DataLoader | None = None,
         stock_pool_manager: StockPoolManager | None = None,
-        news_loader: BaseNewsLoader | None = None,
+        news_loader: NewsPolicyBaseLoader | None = None,
         entity_extractor: EntityRelationExtractor | None = None,
     ) -> TrainingManager:
-        # 从配置中获取首选数据源，避免硬编码
+        # 从配置中获取首选数据源，避免重复创建
         if data_loader:
             self.data_loader = data_loader
         else:
@@ -328,9 +328,9 @@ if __name__ == "__main__":
         start_date_dt, end_date_dt = calculate_date_range("training_stage_one")
         start_date = start_date_dt.strftime("%Y%m%d")
         end_date = end_date_dt.strftime("%Y%m%d")
-        logger.debug(f"使用配置化时间窗口进行第一阶段训练: {start_date} - {end_date}")
+        logger.debug(f"使用配置的时间窗口进行第一阶段训练: {start_date} - {end_date}")
     except Exception as e:
-        # 向后兼容：配置加载失败时使用默认值
+        # 处理异常：配置加载失败时使用默认值
         logger.warning(f"时间窗口配置加载失败，使用默认值: {e}")
         start_date = (datetime.now() - timedelta(days=365)).strftime("%Y%m%d")
         end_date = datetime.now().strftime("%Y%m%d")
@@ -344,7 +344,7 @@ if __name__ == "__main__":
 
         config_manager = TimeWindowConfigManager()
         recent_days = config_manager.get_window_days("training_stage_two")
-        logger.debug(f"使用配置化时间窗口进行第二阶段训练: {recent_days}天")
+        logger.debug(f"使用配置的时间窗口进行第二阶段训练: {recent_days}天")
     except Exception as e:
         # 向后兼容：配置加载失败时使用默认值
         logger.warning(f"时间窗口配置加载失败，使用默认值: {e}")

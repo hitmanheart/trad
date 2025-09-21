@@ -1,7 +1,7 @@
 """
 新闻处理审计追踪
 
-记录新闻从获取、分析、信号生成到最终交易决策的全过程，用于调试、回溯和合规。
+记录新闻从获取、分析、信号生成到最终交易决策的全过程，用于调试、溯源和监管。
 """
 
 import json
@@ -20,9 +20,8 @@ class NewsAuditTrail:
     def __init__(self, trace_id: str, db_connection: Any | None = None):
         """
         初始化审计追踪实例。
-
         Args:
-            trace_id (str): 唯一的追踪ID，用于关联单次处理流程中的所有日志。
+            trace_id (str): 唯一的追踪ID，用于关联本次处理流程中的所有日志。
             db_connection (Optional[Any]): 数据库连接实例，用于持久化存储。
         """
         if not trace_id:
@@ -42,7 +41,6 @@ class NewsAuditTrail:
     ):
         """
         记录一个审计事件。
-
         Args:
             stage (str): 处理阶段 (e.g., 'fetch', 'sentiment_analysis', 'signal_fusion')。
             status (str): 事件状态 ('SUCCESS', 'FAILURE', 'INFO')。
@@ -70,7 +68,6 @@ class NewsAuditTrail:
     def _write_to_db(self, event: dict[str, Any]):
         """
         将事件写入数据库（模拟）。
-
         Args:
             event (Dict[str, Any]): 要写入的事件。
         """
@@ -84,7 +81,6 @@ class NewsAuditTrail:
     def get_logs(self) -> list[dict[str, Any]]:
         """
         获取当前追踪实例的所有日志。
-
         Returns:
             List[Dict[str, Any]]: 日志列表。
         """
@@ -93,7 +89,6 @@ class NewsAuditTrail:
     def save_to_file(self, filepath: str):
         """
         将审计日志保存到文件。
-
         Args:
             filepath (str): 保存文件的路径。
         """

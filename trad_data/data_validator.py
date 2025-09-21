@@ -29,7 +29,7 @@ class DataValidator:
         Args:
             data_type (str): The type of data being processed (e.g., 'daily', 'fund_flow').
             config (Dict[str, Any]): The data quality configuration, typically from
-                                     the 'data_quality' section of config.json.
+            the 'data_quality' section of config.json.
         """
         self.data_type = data_type
         self.config = config
@@ -95,8 +95,8 @@ class DataValidator:
                     )
             except Exception as e:
                 logger.error(
-                    f"[DataValidator] Error during missing value "
-                    f"handling for '{self.data_type}': {e}",
+                    f"[DataValidator] Error during missing value handling "
+                    f"for '{self.data_type}': {e}",
                     exc_info=True,
                 )
 

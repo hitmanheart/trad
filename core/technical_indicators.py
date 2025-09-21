@@ -1,6 +1,6 @@
 """统一的技术指标计算模块
 
-整合并增强现有的技术指标计算功能，提供：
+整合并增强现有的技术指标计算功能, 提供:
 1. 统一的指标计算接口
 2. 智能缓存机制
 3. 批量计算支持
@@ -62,8 +62,8 @@ class TechnicalIndicators:
         为单个标的计算技术指标
 
         Args:
-            data: 股票数据DataFrame，必须包含OHLCV字段
-            indicators: 指标配置列表，格式：[{"name": "sma", "params": {"period": 20}}]
+            data: 股票数据DataFrame, 必须包含OHLCV字段
+            indicators: 指标配置列表, 格式: [{"name": "sma", "params": {"period": 20}}]
             symbol: 股票代码（用于缓存键）
             use_cache: 是否使用缓存
 
@@ -193,7 +193,7 @@ class TechnicalIndicators:
         清除指标缓存
 
         Args:
-            symbol: 指定清除的股票代码，None表示清除所有缓存
+            symbol: 指定清除的股票代码, None表示清除所有缓存
         """
         if not self.enable_cache or not os.path.exists(self.cache_dir):
             return
@@ -264,7 +264,7 @@ class TechnicalIndicators:
         """
         生成缓存键
         """
-        # 数据特征：起止日期、行数
+        # 数据特征: 起止日期、行数
         data_info = {
             "start_date": str(data.index.min()) if not data.empty else "",
             "end_date": str(data.index.max()) if not data.empty else "",
@@ -294,10 +294,10 @@ class TechnicalIndicators:
             return None
 
         try:
-            # 注意：这里使用pickle读取内部缓存文件，确保文件来源可信
+            # 注意: 这里使用pickle读取内部缓存文件, 确保文件来可信
             return pd.read_pickle(cache_file)  # noqa: S301 # 读取内部缓存的可信数据文件
         except Exception:
-            # 缓存文件损坏，删除它
+            # 缓存文件损坏, 删除它
             try:
                 os.remove(cache_file)
             except OSError:

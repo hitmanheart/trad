@@ -2,9 +2,9 @@
 """
 服务治理基类
 
-提供统一的服务配置管理和审计记录接口，确保所有服务遵循标准化的治理机制。
+提供统一的服务配置管理和审计记录接口, 确保所有服务遵循标准化的治理机制.
 
-核心功能：
+核心功能:
 1. 统一配置获取接口
 2. 标准化审计日志记录
 3. 服务健康检查基础设施
@@ -36,7 +36,7 @@ class ServiceHealthStatus:
 class ServiceGovernanceBase(ABC):
     """服务治理基类
 
-    所有服务都应该继承此基类，以获得统一的配置管理和审计功能。
+    所有服务都应该继承此基类, 以获得统一的配置管理和审计功能.
     """
 
     def __init__(self, service_name: str, config_manager: UnifiedConfigManager | None = None):
@@ -44,8 +44,8 @@ class ServiceGovernanceBase(ABC):
         初始化服务治理基类
 
         Args:
-            service_name: 服务名称，用于日志和审计标识
-            config_manager: 配置管理器实例，支持依赖注入
+            service_name: 服务名称, 用于日志和审计标识
+            config_manager: 配置管理器实例, 支持依赖注入
         """
         self.service_name = service_name
         self.config_manager = config_manager or UnifiedConfigManager()
@@ -67,7 +67,7 @@ class ServiceGovernanceBase(ABC):
         统一配置获取接口
 
         Args:
-            key_path: 配置键路径，支持点分隔格式
+            key_path: 配置键路径, 支持点分隔格式
             default: 默认值
 
         Returns:
@@ -85,7 +85,7 @@ class ServiceGovernanceBase(ABC):
             return self.config_manager.get_config(key_path, default)
 
         except Exception as e:
-            self.logger.warning(f"获取配置失败 {key_path}: {e}，使用默认值: {default}")
+            self.logger.warning(f"获取配置失败 {key_path}: {e}, 使用默认值: {default}")
             return default
 
     def audit_operation(
@@ -181,10 +181,10 @@ class ServiceGovernanceBase(ABC):
 
     def with_monitoring(self, operation_name: str = None):
         """
-        装饰器：为方法添加监控和审计
+        装饰器: 为方法添加监控和审计
 
         Args:
-            operation_name: 操作名称，默认使用方法名
+            operation_name: 操作名称, 默认使用方法名
         """
 
         def decorator(func: Callable):
@@ -274,7 +274,7 @@ class ServiceGovernanceBase(ABC):
         子类必须实现此方法来定义具体的健康检查逻辑
 
         Returns:
-            健康状态信息字典，必须包含 'status' 字段
+            健康状态信息字典, 必须包含 'status' 字段
         """
         pass
 
@@ -366,6 +366,6 @@ class ServiceGovernanceBase(ABC):
         """
         执行具体的关闭逻辑
 
-        子类可以重写此方法来实现特定的关闭处理
+        子类必须实现此方法来实现特定的关闭处理
         """
         pass

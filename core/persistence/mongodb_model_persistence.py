@@ -1,6 +1,6 @@
 """基于MongoDB的模型持久化实现
 
-支持分布式存储、高级查询和GridFS大文件存储。
+支持分布式存储、高级查询和GridFS大文件存储.
 """
 
 import pickle
@@ -24,7 +24,7 @@ logger = get_logger(__name__)
 class MongoDBModelPersistence(IModelPersistence):
     """基于MongoDB的模型持久化实现
 
-    特点：
+    特点:
     - 使用GridFS存储大型模型文件
     - 支持复杂查询和索引
     - 支持分布式存储和副本集
@@ -106,7 +106,7 @@ class MongoDBModelPersistence(IModelPersistence):
         """序列化模型"""
         try:
             if hasattr(model, "save"):
-                # 对于支持save方法的模型，先尝试使用其原生方法
+                # 对于支持save方法的模型, 先尝试使用其原生方法
                 import os
                 import tempfile
 
@@ -122,7 +122,7 @@ class MongoDBModelPersistence(IModelPersistence):
                 return pickle.dumps(model)
 
         except Exception as e:
-            logger.warning(f"模型原生序列化失败，使用pickle: {e}")
+            logger.warning(f"模型原生序列化失败, 使用pickle: {e}")
             return pickle.dumps(model)
 
     def _deserialize_model(self, data: bytes, model_class: type | None = None) -> Any:
@@ -145,7 +145,7 @@ class MongoDBModelPersistence(IModelPersistence):
                 return pickle.loads(data)  # noqa: S301 # 反序列化内部保存的可信模型数据
 
         except Exception as e:
-            logger.warning(f"模型原生反序列化失败，使用pickle: {e}")
+            logger.warning(f"模型原生反序列化失败, 使用pickle: {e}")
             return pickle.loads(data)  # noqa: S301 # 反序列化内部保存的可信模型数据
 
     def _store_model_data(self, model: Any, model_id: str) -> dict[str, Any]:
@@ -212,7 +212,7 @@ class MongoDBModelPersistence(IModelPersistence):
                 result = self._collection.insert_one(document)
                 doc_id = str(result.inserted_id)
             except DuplicateKeyError:
-                # 模型已存在，更新
+                # 模型已存在, 更新
                 existing_doc = self._collection.find_one({"model_id": model_id})
                 if existing_doc:
                     # 清理旧的GridFS文件
@@ -341,7 +341,7 @@ class MongoDBModelPersistence(IModelPersistence):
                 logger.info(f"模型 {model_id} 删除成功")
                 return True
             else:
-                logger.warning(f"模型 {model_id} 删除失败：未找到文档")
+                logger.warning(f"模型 {model_id} 删除失败: 未找到文档")
                 return False
 
         except Exception as e:

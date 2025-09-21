@@ -1,6 +1,6 @@
 """基于文件系统的模型持久化实现
 
-使用PathManager管理路径，支持模型文件和元数据的统一存储。
+使用PathManager管理路径, 支持模型文件和元数据的统一存储.
 """
 
 import json
@@ -22,7 +22,7 @@ logger = get_logger(__name__)
 class FileSystemModelPersistence(IModelPersistence):
     """基于文件系统的模型持久化实现
 
-    特点：
+    特点:
     - 使用PathManager统一管理路径
     - 支持模型文件压缩存储
     - 元数据与模型文件分离存储
@@ -39,7 +39,7 @@ class FileSystemModelPersistence(IModelPersistence):
         """初始化文件系统持久化器
 
         Args:
-            base_dir: 基础目录（可选，默认使用PathManager）
+            base_dir: 基础目录（可选, 默认使用PathManager）
             compress_models: 是否压缩模型文件
             auto_backup: 是否自动备份
         """
@@ -130,7 +130,7 @@ class FileSystemModelPersistence(IModelPersistence):
                     if saved_path.exists():
                         saved_path.rename(temp_pkl_path)
                     else:
-                        # 如果没有生成文件，使用pickle
+                        # 如果没有生成文件, 使用pickle
                         pickle.dump(model, f)
                 else:
                     # 使用pickle序列化
@@ -375,7 +375,7 @@ class FileSystemModelPersistence(IModelPersistence):
         if len(versions) <= keep_count:
             return 0
 
-        # 按保存时间排序，保留最新的版本
+        # 按保存时间排序, 保留最新的版本
         sorted_versions = sorted(
             versions.items(), key=lambda x: x[1].get("saved_at", ""), reverse=True
         )

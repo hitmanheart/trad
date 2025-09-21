@@ -1,6 +1,6 @@
 """分层异常处理机制
 
-基于现有core/exceptions.py和utils/error_handler.py扩展，提供：
+基于现有core/exceptions.py和utils/error_handler.py扩展, 提供:
 1. 场景化异常处理器（数据、缓存、策略、API等）
 2. 统一的异常处理上下文管理器
 3. 异常处理装饰器工厂
@@ -36,11 +36,11 @@ F = TypeVar("F", bound=Callable[..., Any])
 class ExceptionHandlingStrategy(Enum):
     """异常处理策略枚举"""
 
-    FAIL_FAST = "fail_fast"  # 快速失败，直接抛出异常
+    FAIL_FAST = "fail_fast"  # 快速失败, 直接抛出异常
     LOG_AND_CONTINUE = "log_and_continue"  # 记录异常但继续执行
     RETRY = "retry"  # 重试机制
     FALLBACK = "fallback"  # 降级处理
-    SILENT = "silent"  # 静默处理，仅记录日志
+    SILENT = "silent"  # 静默处理, 仅记录日志
 
 
 class ExceptionContext:
@@ -106,7 +106,7 @@ class BaseExceptionHandler:
             self._log_exception(exception, context, level=logging.WARNING)
             return fallback_value
         elif self.strategy == ExceptionHandlingStrategy.RETRY:
-            # 重试策略在装饰器中处理，这里直接抛出异常
+            # 重试策略在装饰器中处理, 这里直接抛出异常
             raise self._convert_exception(exception, context)
         else:
             raise self._convert_exception(exception, context)
@@ -155,16 +155,14 @@ class BaseExceptionHandler:
         level: int = logging.ERROR,
     ) -> None:
         """记录异常到日志"""
-        # 避免在extra中使用module字段，因为它与logging的内置字段冲突
+        # 避免在extra中使用module字段, 因为它与logging的内置字段冲突
         self.logger.log(
             level,
             f"异常处理 - 操作: {context.operation}, 模块: {context.module}, "
             f"异常: {type(exception).__name__}: {exception}",
             extra={
                 "trace_id": context.trace_id,
-                "operation": context.operation,
-                "business_module": context.module,
-                "exception_context": context.context,
+                "context": context.context,
             },
         )
 
@@ -286,7 +284,7 @@ class UIExceptionHandler(BaseExceptionHandler):
     """UI层异常处理器"""
 
     def __init__(self, *args, **kwargs):
-        # UI异常通常使用降级策略，避免影响用户体验
+        # UI异常通常使用降级策略, 避免影响用户体验
         kwargs.setdefault("strategy", ExceptionHandlingStrategy.FALLBACK)
         super().__init__(*args, **kwargs)
 
@@ -304,12 +302,12 @@ class UIExceptionHandler(BaseExceptionHandler):
             return exception
 
         # 根据异常类型选择合适的错误码
-        if isinstance(exception, ValueError | TypeError):
+        if isinstance(exception, (ValueError, TypeError)):
             error_code = 400  # 客户端错误
         elif isinstance(exception, PermissionError):
             error_code = 403  # 权限错误
         elif isinstance(exception, FileNotFoundError):
-            error_code = 404  # 资源未找到
+            error_code = 404  # 资未找到
         else:
             error_code = 500  # 服务器内部错误
 
@@ -346,7 +344,7 @@ class ServiceExceptionHandler(BaseExceptionHandler):
             error_code = 503  # 服务不可用
         elif isinstance(exception, TimeoutError):
             error_code = 504  # 网关超时
-        elif isinstance(exception, ValueError | TypeError):
+        elif isinstance(exception, (ValueError, TypeError)):
             error_code = 422  # 不可处理的实体
         else:
             error_code = 500  # 服务器内部错误
@@ -405,7 +403,7 @@ def exception_context(
             ExceptionHandlingStrategy.FALLBACK,
             ExceptionHandlingStrategy.SILENT,
         ]:
-            # 对于非失败策略，不重新抛出异常，但需要正常结束上下文
+            # 对于非失败策略, 不重新抛出异常, 但需要正常结束上下文
             pass
         else:
             raise
@@ -436,7 +434,7 @@ def exception_handler(
             context = ExceptionContext(operation, module)
             handler = get_exception_handler(handler_type, strategy=strategy, **handler_kwargs)
 
-            # 如果是重试策略，实现重试逻辑
+            # 如果是重试策略, 实现重试逻辑
             if strategy == ExceptionHandlingStrategy.RETRY:
                 max_retries = handler_kwargs.get("max_retries", handler.max_retries)
                 retry_delay = handler_kwargs.get("retry_delay", handler.retry_delay)
@@ -460,7 +458,7 @@ def exception_handler(
                             handler._log_exception(e, context, level=logging.WARNING)
                             time.sleep(retry_delay)
                         else:
-                            # 最后一次尝试失败，抛出异常
+                            # 最后一次尝试失败, 抛出异常
                             raise handler._convert_exception(e, context) from e
 
                 # 不应该到达这里

@@ -1,23 +1,24 @@
 import logging
 from typing import Any
 
-from .data.structures import OrderRequest, OrderSide, Signal
+from infra.persistence.structures import OrderRequest, OrderSide, Signal
+
 from .execution.i_portfolio import IPortfolio
 
 
 class SignalConverter:
     """
-    将策略生成的信号（target positions）转换为具体的交易订单。
+    将策略生成的信号（target positions）转换为具体的交易订单.
     """
 
     A_SHARE_LOT_SIZE = 100
 
     def __init__(self, price_field: str = "last_price", min_trade_value: float = 200.0):
         """
-        初始化信号转换器。
+        初始化信号转换器.
         Args:
-            price_field (str): 用于计算交易价值的市场价格字段，默认为 'last_price'。
-            min_trade_value (float): 生成订单的最小交易价值。
+            price_field (str): 用于计算交易价值的市场价格字段, 默认为 'last_price'.
+            min_trade_value (float): 生成订单的最小交易价值.
         """
         self.price_field = price_field
         self.min_trade_value = min_trade_value
@@ -29,19 +30,19 @@ class SignalConverter:
         latest_market_data: dict[str, dict[str, Any]],
     ) -> list[OrderRequest]:
         """
-        将信号列表转换为订单请求列表。
+        将信号列表转换为订单请求列表.
         Args:
-            signals (List[Signal]): 策略生成的信号列表。
-            portfolio (IPortfolio): 当前的投资组合。
-            latest_market_data (Dict[str, Dict[str, Any]]): 最新的市场数据快照。
+            signals (List[Signal]): 策略生成的信号列表.
+            portfolio (IPortfolio): 当前的投资组合.
+            latest_market_data (Dict[str, Dict[str, Any]]): 最新的市场数据快照.
         Returns:
-            List[OrderRequest]: 交易订单请求列表。
+            List[OrderRequest]: 交易订单请求列表.
         """
         order_requests: list[OrderRequest] = []
         decision_value = self._get_decision_value(portfolio, latest_market_data)
 
         def is_sell_signal(signal: Signal) -> bool:
-            """判断信号是否为卖单（目标数量 < 当前数量）。"""
+            """判断信号是否为卖单（目标数量 < 当前数量）."""
             latest_price = self._get_latest_price(signal.symbol, latest_market_data)
             if not latest_price or latest_price <= 0:
                 return False
@@ -67,7 +68,7 @@ class SignalConverter:
 
     def _get_current_position(self, portfolio: Any, symbol: str) -> int:
         """
-        获取当前持仓数量，适配多种组合接口：
+        获取当前持仓数量, 适配多种组合接口:
         - get_total_position(symbol)
         - get_position(symbol)
         - positions 字典（{symbol: [lots]}）
@@ -98,7 +99,7 @@ class SignalConverter:
         return 0
 
     def _get_available_cash(self, portfolio: Any) -> float:
-        """获取可用现金，适配多种 portfolio 实现。"""
+        """获取可用现金, 适配多种 portfolio 实现."""
         # 优先使用方法
         if hasattr(portfolio, "get_available_cash"):
             try:
@@ -111,7 +112,7 @@ class SignalConverter:
             except Exception as e:
                 logging.debug(f"Probing portfolio.get_cash failed: {e}")
 
-        # 其次尝试属性，优先 current_cash
+        # 其次尝试属性, 优先 current_cash
         for attr in ["current_cash", "cash"]:
             if hasattr(portfolio, attr):
                 try:
@@ -126,9 +127,9 @@ class SignalConverter:
         self, portfolio: Any, latest_market_data: dict[str, dict[str, Any]]
     ) -> float:
         """
-        获取用于按权重分配的决策价值：
+        获取用于按权重分配的决策价值:
         - 优先 portfolio.get_decision_value()
-        - 否则估算：现金 + Σ(各标的总持仓 * 最新价)
+        - 否则估算: 现金 + Σ(各标的总持仓 * 最新价)
         """
         if hasattr(portfolio, "get_decision_value"):
             try:
@@ -159,8 +160,8 @@ class SignalConverter:
         decision_value: float,
     ) -> OrderRequest | None:
         """
-        为单个信号创建订单请求。
-        如果不需要交易，则返回 None。
+        为单个信号创建订单请求.
+        如果不需要交易, 则返回 None.
         """
         current_quantity = self._get_current_position(portfolio, signal.symbol)
         latest_price = self._get_latest_price(signal.symbol, latest_market_data)
@@ -196,22 +197,22 @@ class SignalConverter:
         return OrderRequest(asset_id=signal.symbol, side=side, quantity=int(adjusted_quantity))
 
     def _round_to_lot_size(self, quantity: float, lot_size: int) -> int:
-        """将数量向下取整到最接近的手数。"""
+        """将数量向下取整到最接近的手数."""
         return int(quantity // lot_size * lot_size)
 
     def _get_latest_price(
         self, symbol: str, latest_market_data: dict[str, dict[str, Any]]
     ) -> float | None:
         """
-        从市场数据快照中获取标的最新价格。
-        如果配置的价格字段不存在，会尝试使用备用字段。
+        从市场数据快照中获取标的最新价格.
+        如果配置的价格字段不存在, 会尝试使用备用字段.
         """
         market_data = (latest_market_data or {}).get(symbol)
         if not market_data:
             return None
 
         price = market_data.get(self.price_field)
-        if isinstance(price, int | float) and price > 0:
+        if isinstance(price, (int, float)) and price > 0:
             return float(price)
 
         fallback_fields = ["close", "price", "last_price", "open"]
@@ -219,7 +220,7 @@ class SignalConverter:
             if field == self.price_field:
                 continue
             price = market_data.get(field)
-            if isinstance(price, int | float) and price > 0:
+            if isinstance(price, (int, float)) and price > 0:
                 return float(price)
 
         return None

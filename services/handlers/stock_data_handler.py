@@ -2,7 +2,7 @@
 """
 股票数据处理器
 
-整合现有的UnifiedDataDownloader功能，提供股票数据的下载、验证、缺口分析。
+整合现有的UnifiedDataDownloader功能, 提供股票数据的下载、验证、缺口分析.
 """
 
 import logging
@@ -10,9 +10,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from core.data.data_validation_framework import DataValidationFramework, ValidationLevel
-from services.gap_analysis_service import GapAnalysisService, GateDecision
-from services.unified_data_download_service import DataCoverageStatus
+from core.services.gap_analysis_service import GapAnalysisService, GateDecision
+from infra.persistence.data_validation_framework import DataValidationFramework, ValidationLevel
 from services.unified_data_downloader import UnifiedDataDownloader
 from trad_data.data_type_definitions import DataType as GapDataType
 
@@ -20,7 +19,7 @@ from trad_data.data_type_definitions import DataType as GapDataType
 class StockDataHandler:
     """股票数据处理器
 
-    整合现有的股票数据下载、验证、缺口分析功能。
+    整合现有的股票数据下载、验证、缺口分析功能.
     """
 
     def __init__(self):
@@ -69,7 +68,7 @@ class StockDataHandler:
         """验证股票数据
 
         Args:
-            data_path: 数据路径（可选，默认使用配置的路径）
+            data_path: 数据路径（可选, 默认使用配置的路径）
 
         Returns:
             Dict[str, Any]: 验证结果
@@ -152,7 +151,7 @@ class StockDataHandler:
 
             # 使用GapAnalysisService分析缺口
             gap_result = self.gap_analysis_service.analyze_gaps(
-                symbols=symbols, data_type=GapDataType.STOCK_DAILY
+                symbols=symbols, data_type=GapDataType.STOCK
             )
 
             # 转换为标准格式
@@ -173,7 +172,7 @@ class StockDataHandler:
 
         except Exception as e:
             self.logger.error(f"股票数据缺口分析失败: {e}")
-            # 返回空缺口，表示无法分析
+            # 返回空缺口, 表示无法分析
             return {symbol: [] for symbol in symbols}
 
     def get_coverage_status(
@@ -198,14 +197,14 @@ class StockDataHandler:
                 try:
                     # 使用GapAnalysisService检查覆盖状态
                     gap_result = self.gap_analysis_service.analyze_gaps(
-                        symbols=[symbol], data_type=GapDataType.STOCK_DAILY
+                        symbols=[symbol], data_type=GapDataType.STOCK
                     )
 
                     # 从缺口分析结果计算覆盖状态
                     symbol_gaps = [gap for gap in gap_result.gaps if gap["symbol"] == symbol]
                     gaps_count = len(symbol_gaps)
 
-                    # 修复逻辑：不能仅凭缺口数量判断数据完整性
+                    # 修复逻辑: 不能仅凭缺口数量判断数据完整性
                     # 需要检查分析是否成功以及Gate决策状态
                     analysis_successful = (
                         gap_result.gate_decision != GateDecision.BLOCK
@@ -303,7 +302,7 @@ class StockDataHandler:
                 "status": "available" if total_files > 0 else "empty",
             }
 
-            # 如果有数据文件，尝试获取日期范围
+            # 如果有数据文件, 尝试获取日期范围
             if csv_files:
                 try:
                     import pandas as pd
@@ -337,44 +336,3 @@ class StockDataHandler:
                 "status": "error",
                 "error": str(e),
             }
-
-    def get_data_coverage_status(
-        self, symbols: list[str], start_date: datetime, end_date: datetime, **kwargs
-    ) -> DataCoverageStatus:
-        """获取股票数据覆盖状态（标准化返回）"""
-
-        existing_status = self.get_coverage_status(symbols, start_date, end_date)
-
-        # 标准化计算
-        total_symbols = len(symbols)
-        covered_symbols = sum(1 for s in existing_status if existing_status[s]["has_data"])
-        coverage_percentage = (covered_symbols / total_symbols * 100) if total_symbols > 0 else 0.0
-        gaps = []  # 聚合所有gaps，简化示例
-        for s in existing_status:
-            gaps.extend(
-                [
-                    (
-                        datetime.strptime(g["start"], "%Y-%m-%d"),
-                        datetime.strptime(g["end"], "%Y-%m-%d"),
-                    )
-                    for g in existing_status[s].get("gaps", [])
-                ]
-            )
-
-        status = (
-            "complete"
-            if coverage_percentage == 100
-            else "partial"
-            if coverage_percentage > 0
-            else "missing"
-        )
-        last_updated = datetime.now()
-
-        return DataCoverageStatus(
-            coverage_percentage=coverage_percentage,
-            gaps=gaps,
-            status=status,
-            total_symbols=total_symbols,
-            covered_symbols=covered_symbols,
-            last_updated=last_updated,
-        )

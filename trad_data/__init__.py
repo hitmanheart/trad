@@ -1,4 +1,3 @@
-# data package
 """
 Data layer for the trading system.
 

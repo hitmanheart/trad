@@ -22,7 +22,7 @@ class ExplorerTradingEnv(gym.Env):
         self.initial_balance = initial_balance
         self.window_size = window_size
 
-        # 观察空间: [账户余额, 持有股份, 窗口期内的价格]
+        # 观察空间: [账户余额, 持有股份, 窗口内历史价格]
         self.observation_space = spaces.Box(
             low=0, high=np.inf, shape=(self.window_size + 2,), dtype=np.float32
         )
@@ -79,14 +79,14 @@ class ExplorerTrader(BaseEnvTrader):
         self.data = None
 
     def prepare_data(self, start_date: str = None, end_date: str = None, **kwargs) -> pd.DataFrame:
-        """准备训练和回测所需的数据。"""
+        """准备训练和推理所需的数据。"""
         # 这里应该从数据源加载真实数据，暂时使用模拟数据
         if start_date is None:
             start_date = self.config.get("data", {}).get("start_date", "2022-01-01")
         if end_date is None:
             end_date = self.config.get("data", {}).get("end_date", "2023-12-31")
 
-        # 生成模拟数据（实际应用中应从数据源获取）
+        # 生成模拟数据，实际应用中应从数据源获取
         import numpy as np
 
         days = (pd.to_datetime(end_date) - pd.to_datetime(start_date)).days
@@ -174,12 +174,12 @@ class ExplorerTrader(BaseEnvTrader):
         mean_reward, std_reward = evaluate_policy(
             self.model, test_env, n_eval_episodes=n_eval_episodes
         )
-        logger.info(f"评估结果：平均回报={mean_reward:.2f}, 标准差={std_reward:.2f}")
+        logger.info(f"评估结果：平均奖励 {mean_reward:.2f}, 标准差 {std_reward:.2f}")
         return mean_reward, std_reward
 
 
 if __name__ == "__main__":
-    # 示例：运行一个简单的训练与评估流程
+    # 示例：进行一个简单的训练与评估流程
     def generate_dummy_data(days=500):
         dates = pd.to_datetime(pd.date_range(start="2022-01-01", periods=days))
         price = 100 + np.random.randn(days).cumsum()
@@ -201,7 +201,7 @@ if __name__ == "__main__":
 
     # 2. 数据准备
     dummy_data = generate_dummy_data()
-    trader.data = dummy_data  # 直接注入数据以供测试
+    trader.data = dummy_data  # 直接注入数据以便测试
 
     # 3. 模型训练
     logger.info("--- 开始模型训练 ---")

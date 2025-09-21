@@ -2,10 +2,10 @@
 """
 服务健康监控器
 
-提供统一的服务健康检查、错误处理和自动恢复机制。
-支持多种健康检查策略和自定义恢复动作。
+提供统一的服务健康检查、错误处理和自动恢复机制.
+支持多种健康检查策略和自定义恢复动作.
 
-核心功能：
+核心功能:
 1. 定期健康检查
 2. 异常检测和告警
 3. 自动恢复机制
@@ -31,9 +31,9 @@ from core.governance.service_factory import ServiceGovernanceFactory
 class HealthCheckStrategy(Enum):
     """健康检查策略"""
 
-    BASIC = "basic"  # 基础检查：服务可用性
-    DETAILED = "detailed"  # 详细检查：包含性能指标
-    COMPREHENSIVE = "comprehensive"  # 全面检查：包含依赖关系
+    BASIC = "basic"  # 基础检查: 服务可用性
+    DETAILED = "detailed"  # 详细检查: 包含性能指标
+    COMPREHENSIVE = "comprehensive"  # 全面检查: 包含依赖关系
 
 
 class RecoveryAction(Enum):
@@ -76,7 +76,7 @@ class ServiceHealthMonitor:
     """
     服务健康监控器
 
-    负责监控所有注册服务的健康状态，提供自动恢复和告警功能。
+    负责监控所有注册服务的健康状态, 提供自动恢复和告警功能.
     """
 
     def __init__(
@@ -510,7 +510,7 @@ class ServiceHealthMonitor:
                 service.shutdown()
 
                 # 重新创建服务（这里需要根据具体服务类型实现）
-                # 暂时返回True，实际实现需要根据服务工厂的能力
+                # 暂时返回True, 实际实现需要根据服务工厂的能力
                 return True
 
             return False
@@ -639,7 +639,7 @@ class ServiceHealthMonitor:
                     result for result in history if result.check_time > cutoff_time
                 ]
 
-                # 如果历史记录为空，删除该服务的记录
+                # 如果历史记录为空, 删除该服务的记录
                 if not self._health_history[service_name]:
                     del self._health_history[service_name]
 
@@ -651,7 +651,7 @@ class ServiceHealthMonitor:
 
         Args:
             service_name: 服务名称
-            recovery_func: 恢复函数，接收服务名称，返回是否成功
+            recovery_func: 恢复函数, 接收服务名称, 返回是否成功
         """
         self._custom_recovery_actions[service_name] = recovery_func
         self.logger.info(f"为服务 {service_name} 注册了自定义恢复动作")
@@ -694,7 +694,7 @@ class ServiceHealthMonitor:
         with self._lock:
             history = self._health_history.get(service_name, [])
 
-            # 按时间倒序排列，返回最新的记录
+            # 按时间倒序排列, 返回最新的记录
             sorted_history = sorted(history, key=lambda x: x.check_time, reverse=True)
 
             return [

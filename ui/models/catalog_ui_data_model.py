@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import Enum
 
-from services.gap_analysis_service import GapInfo, UnifiedGapAnalysisResult
+from core.services.gap_analysis_service import GapAnalysisResult, GapInfo
 from trad_data.data_type_definitions import DataType
 
 
@@ -180,130 +180,6 @@ class FundDataStatistics:
 
 
 @dataclass
-class StockStatistics:
-    """股票数据统计模型"""
-
-    total_symbols: int = 0
-    covered_symbols: int = 0
-    total_expected_records: int = 0
-    actual_records: int = 0
-    total_file_size: int = 0
-    date_range_start: date | None = None
-    date_range_end: date | None = None
-    gap_info: GapInfo | None = None
-
-    @property
-    def coverage_percentage(self) -> float:
-        """覆盖率百分比"""
-        if self.total_expected_records == 0:
-            return 0.0
-        return min(100.0, (self.actual_records / self.total_expected_records) * 100)
-
-    @property
-    def symbol_coverage_rate(self) -> float:
-        """标的覆盖率"""
-        if self.total_symbols == 0:
-            return 0.0
-        return self.covered_symbols / self.total_symbols
-
-    @property
-    def status(self) -> DataStatusLevel:
-        """数据状态"""
-        coverage = self.coverage_percentage
-        if coverage >= 95:
-            return DataStatusLevel.COMPLETE
-        elif coverage >= 80:
-            return DataStatusLevel.PARTIAL
-        elif coverage > 0:
-            return DataStatusLevel.PARTIAL
-        else:
-            return DataStatusLevel.MISSING
-
-
-@dataclass
-class FundStatistics:
-    """基金数据统计模型"""
-
-    fund_types: list[str] = field(default_factory=list)
-    total_funds: int = 0
-    covered_funds: int = 0
-    total_expected_records: int = 0
-    actual_records: int = 0
-    total_file_size: int = 0
-    date_range_start: date | None = None
-    date_range_end: date | None = None
-    gap_info: GapInfo | None = None
-
-    @property
-    def coverage_percentage(self) -> float:
-        """覆盖率百分比"""
-        if self.total_expected_records == 0:
-            return 0.0
-        return min(100.0, (self.actual_records / self.total_expected_records) * 100)
-
-    @property
-    def fund_coverage_rate(self) -> float:
-        """基金覆盖率"""
-        if self.total_funds == 0:
-            return 0.0
-        return self.covered_funds / self.total_funds
-
-    @property
-    def status(self) -> DataStatusLevel:
-        """数据状态"""
-        coverage = self.coverage_percentage
-        if coverage >= 95:
-            return DataStatusLevel.COMPLETE
-        elif coverage >= 80:
-            return DataStatusLevel.PARTIAL
-        elif coverage > 0:
-            return DataStatusLevel.PARTIAL
-        else:
-            return DataStatusLevel.MISSING
-
-
-@dataclass
-class IndexStatistics:
-    """指数数据统计模型"""
-
-    total_indices: int = 0
-    covered_indices: int = 0
-    total_expected_records: int = 0
-    actual_records: int = 0
-    total_file_size: int = 0
-    date_range_start: date | None = None
-    date_range_end: date | None = None
-    gap_info: GapInfo | None = None
-
-    @property
-    def coverage_percentage(self) -> float:
-        """覆盖率百分比"""
-        if self.total_expected_records == 0:
-            return 0.0
-        return min(100.0, (self.actual_records / self.total_expected_records) * 100)
-
-    @property
-    def index_coverage_rate(self) -> float:
-        """指数覆盖率"""
-        if self.total_indices == 0:
-            return 0.0
-        return self.covered_indices / self.total_indices
-
-    @property
-    def status(self) -> DataStatusLevel:
-        """数据状态"""
-        coverage = self.coverage_percentage
-        if coverage >= 95:
-            return DataStatusLevel.COMPLETE
-        elif coverage >= 80:
-            return DataStatusLevel.PARTIAL
-        elif coverage > 0:
-            return DataStatusLevel.PARTIAL
-        else:
-            return DataStatusLevel.MISSING
-
-
-@dataclass
 class CatalogUIDataModel:
     """Catalog UI数据模型 - 统一的数据状态展示模型"""
 
@@ -324,7 +200,7 @@ class CatalogUIDataModel:
     detailed_coverage: dict[DataType, list[DataCoverageInfo]] = field(default_factory=dict)
 
     # Gap分析汇总
-    gap_analysis_summary: UnifiedGapAnalysisResult | None = None
+    gap_analysis_summary: GapAnalysisResult | None = None
 
     # 下载任务状态（如果有正在进行的下载）
     active_download_tasks: list[str] = field(default_factory=list)

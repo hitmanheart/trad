@@ -1,173 +1,109 @@
-from dataclasses import dataclass, field
-from typing import Any
+import logging
+from dataclasses import dataclass
 
-
-@dataclass
-class ParameterSpace:
-    """定义一个参数的搜索空间。"""
-
-    name: str
-    param_type: str  # e.g., 'int', 'float', 'categorical'
-    range: list[Any]
+logger = logging.getLogger(__name__)
 
 
 @dataclass
 class IndicatorSpace:
-    """定义一个技术指标的搜索空间，包括其类路径和参数。"""
+    """
+    Define the search space for a technical indicator, including its class path
+    and parameters.
+    """
 
     name: str
-    indicator_class: str  # 指标的完整类路径，例如 'core.indicators.sma.SMACrossover'
-    parameters: list[ParameterSpace] = field(default_factory=list)
+    class_path: str
+    parameters: dict[str, list]
 
 
 @dataclass
 class StrategySearchSpace:
-    """定义整个策略的搜索空间。"""
+    """
+    Define the search space for a trading strategy, including entry/exit signals
+    and risk management rules.
+    """
 
-    entry_signals: list[IndicatorSpace] = field(default_factory=list)
-    exit_signals: list[IndicatorSpace] = field(default_factory=list)
-    stop_loss_rules: list[IndicatorSpace] = field(default_factory=list)
-    take_profit_rules: list[IndicatorSpace] = field(default_factory=list)
+    entry_signals: list[IndicatorSpace]
+    exit_signals: list[IndicatorSpace]
+    risk_management_rules: list[IndicatorSpace]
+    take_profit_rules: list[IndicatorSpace]
+    stop_loss_rules: list[IndicatorSpace]
 
 
 def get_default_search_space() -> StrategySearchSpace:
     """
-    返回一个默认的策略搜索空间，用于演示和测试。
-    这个函数定义了可以用于生成策略的各种技术指标及其参数范围。
+    Return a default strategy search space for demonstration and testing.
+    This function defines various technical indicators and their parameter ranges
+    that can be used to generate strategies.
     """
     # --- Entry/Exit Signal Indicators ---
-    # 1. SMA Crossover
-    sma_crossover = IndicatorSpace(
-        name="SMACrossover",
-        indicator_class="indicators.sma_crossover.SMACrossover",
-        parameters=[
-            ParameterSpace(name="fast_period", param_type="int", range=[5, 10, 20]),
-            ParameterSpace(name="slow_period", param_type="int", range=[30, 50, 60]),
-        ],
-    )
+    entry_signals = [
+        IndicatorSpace(
+            name="SMA Crossover",
+            class_path="autogen.analysis.sma_crossover.SMACrossover",
+            parameters={"fast_period": [5, 10, 20], "slow_period": [10, 20, 50]},
+        ),
+        IndicatorSpace(
+            name="RSI",
+            class_path="autogen.analysis.rsi.RSI",
+            parameters={"period": [14, 21], "overbought": [70, 80], "oversold": [20, 30]},
+        ),
+        IndicatorSpace(
+            name="MACD",
+            class_path="autogen.analysis.macd.MACD",
+            parameters={"fast_period": [12, 26], "slow_period": [26, 52], "signal_period": [9, 18]},
+        ),
+    ]
 
-    # 2. RSI
-    rsi_indicator = IndicatorSpace(
-        name="RSI",
-        indicator_class="indicators.rsi.RSI",
-        parameters=[
-            ParameterSpace(name="period", param_type="int", range=[14, 21, 28]),
-            ParameterSpace(name="oversold_threshold", param_type="int", range=[20, 30]),
-            ParameterSpace(name="overbought_threshold", param_type="int", range=[70, 80]),
-        ],
-    )
+    exit_signals = [
+        IndicatorSpace(
+            name="Take Profit",
+            class_path="autogen.analysis.take_profit.TakeProfit",
+            parameters={"target_profit": [0.05, 0.1, 0.15]},
+        ),
+        IndicatorSpace(
+            name="Stop Loss",
+            class_path="autogen.analysis.stop_loss.StopLoss",
+            parameters={"stop_loss": [0.02, 0.05, 0.1]},
+        ),
+    ]
 
-    # 3. MACD
-    macd_indicator = IndicatorSpace(
-        name="MACD",
-        indicator_class="indicators.macd.MACD",
-        parameters=[
-            ParameterSpace(name="fast_period", param_type="int", range=[12, 26]),
-            ParameterSpace(name="slow_period", param_type="int", range=[26, 52]),
-            ParameterSpace(name="signal_period", param_type="int", range=[9, 14]),
-        ],
-    )
+    # --- Risk Management Rules ---
+    risk_management_rules = [
+        IndicatorSpace(
+            name="Position Sizing",
+            class_path="autogen.analysis.position_sizing.PositionSizing",
+            parameters={"risk_per_trade": [0.01, 0.02, 0.03]},
+        ),
+        IndicatorSpace(
+            name="Trailing Stop Loss",
+            class_path="autogen.analysis.trailing_stop_loss.TrailingStopLoss",
+            parameters={"trail_percent": [0.02, 0.05, 0.1]},
+        ),
+    ]
 
-    # 4. Bollinger Bands
-    bollinger_bands = IndicatorSpace(
-        name="BollingerBands",
-        indicator_class="indicators.bb.BB",
-        parameters=[
-            ParameterSpace(name="window", param_type="int", range=[15, 30]),
-            ParameterSpace(name="num_std", param_type="float", range=[1.5, 3.0]),
-        ],
-    )
+    # --- Take Profit Rules ---
+    take_profit_rules = [
+        IndicatorSpace(
+            name="Fixed Take Profit",
+            class_path="autogen.analysis.fixed_take_profit.FixedTakeProfit",
+            parameters={"profit_target": [0.05, 0.1, 0.15]},
+        )
+    ]
 
-    # 5. KDJ
-    kdj_indicator = IndicatorSpace(
-        name="KDJ",
-        indicator_class="indicators.kdj.KDJ",
-        parameters=[
-            ParameterSpace(name="n", param_type="int", range=[9, 14]),
-            ParameterSpace(name="m1", param_type="int", range=[2, 5]),
-            ParameterSpace(name="m2", param_type="int", range=[2, 5]),
-        ],
-    )
-
-    # 6. ROC (Rate of Change)
-    roc_indicator = IndicatorSpace(
-        name="ROC",
-        indicator_class="indicators.roc.ROC",
-        parameters=[
-            ParameterSpace(name="period", param_type="int", range=[10, 20]),
-        ],
-    )
-
-    # 7. CCI (Commodity Channel Index)
-    cci_indicator = IndicatorSpace(
-        name="CCI",
-        indicator_class="indicators.cci.CCI",
-        parameters=[
-            ParameterSpace(name="period", param_type="int", range=[14, 28]),
-        ],
-    )
-
-    # 8. OBV (On-Balance Volume)
-    obv_indicator = IndicatorSpace(
-        name="OBV",
-        indicator_class="indicators.obv.OBV",
-        parameters=[
-            ParameterSpace(name="sma_period", param_type="int", range=[15, 20, 30]),
-        ],
-    )
-
-    # 9. Williams %R
-    williams_r_indicator = IndicatorSpace(
-        name="WilliamsR",
-        indicator_class="indicators.wr.WilliamsR",
-        parameters=[
-            ParameterSpace(name="period", param_type="int", range=[14, 21, 28]),
-        ],
-    )
-
-    # --- Stop Loss Rule Indicators ---
-    # 1. Trailing Stop Loss
-    trailing_stop_loss = IndicatorSpace(
-        name="TrailingStopLoss",
-        indicator_class="rules.stop_loss.TrailingStopLoss",
-        parameters=[
-            ParameterSpace(name="percentage", param_type="float", range=[0.01, 0.05, 0.1]),
-        ],
-    )
-
-    # 2. ATR based Stop Loss
-    atr_stop_loss = IndicatorSpace(
-        name="ATRStopLoss",
-        indicator_class="rules.stop_loss.ATRStopLoss",
-        parameters=[
-            ParameterSpace(name="atr_period", param_type="int", range=[14, 21]),
-            ParameterSpace(name="multiplier", param_type="float", range=[1.5, 2.0, 3.0]),
-        ],
-    )
+    # --- Stop Loss Rules ---
+    stop_loss_rules = [
+        IndicatorSpace(
+            name="ATR Stop Loss",
+            class_path="autogen.analysis.atr_stop_loss.ATRStopLoss",
+            parameters={"multiplier": [1.5, 2.0, 3.0]},
+        )
+    ]
 
     return StrategySearchSpace(
-        entry_signals=[
-            sma_crossover,
-            rsi_indicator,
-            macd_indicator,
-            bollinger_bands,
-            kdj_indicator,
-            roc_indicator,
-            cci_indicator,
-            obv_indicator,
-            williams_r_indicator,
-        ],
-        exit_signals=[
-            sma_crossover,
-            rsi_indicator,
-            macd_indicator,
-            bollinger_bands,
-            kdj_indicator,
-            roc_indicator,
-            cci_indicator,
-            obv_indicator,
-            williams_r_indicator,
-        ],
-        stop_loss_rules=[trailing_stop_loss, atr_stop_loss],
-        take_profit_rules=[],
+        entry_signals=entry_signals,
+        exit_signals=exit_signals,
+        risk_management_rules=risk_management_rules,
+        take_profit_rules=take_profit_rules,
+        stop_loss_rules=stop_loss_rules,
     )

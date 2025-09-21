@@ -12,9 +12,9 @@ from typing import Any
 class IntegrityLevel(Enum):
     """数据完整性检查级别"""
 
-    BASIC = "basic"  # 基础检查：文件存在性
-    STANDARD = "standard"  # 标准检查：文件存在性 + 基础数据验证
-    STRICT = "strict"  # 严格检查：完整的数据质量验证
+    BASIC = "basic"  # 基础检查: 文件存在性
+    STANDARD = "standard"  # 标准检查: 文件存在性 + 基础数据验证
+    STRICT = "strict"  # 严格检查: 完整的数据质量验证
 
 
 @dataclass

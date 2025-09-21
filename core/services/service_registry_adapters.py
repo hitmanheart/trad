@@ -2,10 +2,10 @@
 """
 服务注册表适配器实现
 
-本模块提供了各种服务注册表的适配器实现，用于将现有的服务注册表
-适配到统一的服务注册表接口。确保向后兼容性和平滑迁移。
+本模块提供了各种服务注册表的适配器实现, 用于将现有的服务注册表
+适配到统一的服务注册表接口. 确保向后兼容性和平滑迁移.
 
-适配器类型：
+适配器类型:
 1. DataServiceRegistryAdapter: 适配现有的数据服务注册表
 2. UIServiceRegistryAdapter: 适配现有的UI服务注册表
 3. StrategyRegistryAdapter: 适配现有的策略注册表
@@ -33,8 +33,8 @@ logger = logging.getLogger(__name__)
 class DataServiceRegistryAdapter(IUnifiedServiceRegistry[Any]):
     """数据服务注册表适配器
 
-    适配现有的DataServiceRegistry到统一接口。
-    保持与现有数据服务代码的兼容性。
+    适配现有的DataServiceRegistry到统一接口.
+    保持与现有数据服务代码的兼容性.
     """
 
     def __init__(self, legacy_registry=None):
@@ -60,7 +60,7 @@ class DataServiceRegistryAdapter(IUnifiedServiceRegistry[Any]):
         try:
             service_id = registration.metadata.service_id
 
-            # 如果有遗留注册表，同时注册到遗留注册表
+            # 如果有遗留注册表, 同时注册到遗留注册表
             if self._legacy_registry is not None:
                 if hasattr(self._legacy_registry, "register_service"):
                     self._legacy_registry.register_service(
@@ -163,7 +163,7 @@ class DataServiceRegistryAdapter(IUnifiedServiceRegistry[Any]):
 class UIServiceRegistryAdapter(IUnifiedServiceRegistry[Any]):
     """UI服务注册表适配器
 
-    适配现有的UI服务注册表到统一接口。
+    适配现有的UI服务注册表到统一接口.
     """
 
     def __init__(self, legacy_ui_registry=None):
@@ -283,7 +283,7 @@ class UIServiceRegistryAdapter(IUnifiedServiceRegistry[Any]):
 class StrategyRegistryAdapter(IUnifiedServiceRegistry[Any]):
     """策略注册表适配器
 
-    适配现有的策略注册表到统一接口。
+    适配现有的策略注册表到统一接口.
     """
 
     def __init__(self, legacy_strategy_registry=None):
@@ -405,7 +405,7 @@ class StrategyRegistryAdapter(IUnifiedServiceRegistry[Any]):
 class LegacyServiceRegistryAdapter(IUnifiedServiceRegistry[Any]):
     """遗留服务注册表适配器
 
-    通用的遗留服务注册表适配器，可以适配任何现有的服务注册表实现。
+    通用的遗留服务注册表适配器, 可以适配任何现有的服务注册表实现.
     """
 
     def __init__(
@@ -445,7 +445,7 @@ class LegacyServiceRegistryAdapter(IUnifiedServiceRegistry[Any]):
                             continue
 
                 if not registered:
-                    logger.warning(f"无法找到合适的注册方法，仅在适配器中注册: {service_id}")
+                    logger.warning(f"无法找到合适的注册方法, 仅在适配器中注册: {service_id}")
 
             self._service_mappings[service_id] = registration
 

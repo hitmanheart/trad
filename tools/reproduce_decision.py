@@ -21,7 +21,7 @@ logger = get_logger("reproduce_decision")
 
 def find_decision_log_by_trace_id(trace_id: str) -> dict | None:
     """
-    根据 trace_id 从决策日志文件中查找对应的日志记录。
+    根据 trace_id 从决策日志文件中查找对应的决策记录。
     """
     system_config = get_system_config()
     log_dir = system_config.log_dir
@@ -37,20 +37,20 @@ def find_decision_log_by_trace_id(trace_id: str) -> dict | None:
                 try:
                     log_entry = json.loads(line)
                     if log_entry.get("trace_id") == trace_id:
-                        logger.info(f"成功找到 trace_id '{trace_id}' 的决策日志。")
+                        logger.info(f"找到 trace_id '{trace_id}' 的决策记录。")
                         return log_entry
                 except json.JSONDecodeError:
                     continue
     except Exception as e:
         logger.error(f"读取决策日志文件时出错: {e}", exc_info=True)
 
-    logger.warning(f"未能在日志文件中找到 trace_id '{trace_id}' 的记录。")
+    logger.warning(f"未在日志文件中找到 trace_id '{trace_id}' 的记录。")
     return None
 
 
 def reproduce_decision(trace_id: str) -> dict:
     """
-    根据给定的 trace_id 复现历史决策，并返回结构化的比对结果。
+    根据具体的 trace_id 重现决策过程，并验证其结果是否一致。
     """
     log_entry = find_decision_log_by_trace_id(trace_id)
 
@@ -60,8 +60,7 @@ def reproduce_decision(trace_id: str) -> dict:
     stage = log_entry.get("stage")
     if stage != "generate_trading_signals":
         logger.error(
-            f"此脚本目前只支持复现 'generate_trading_signals' 阶段的决策，"
-            f"而日志的阶段是 '{stage}'。"
+            f"此案例只是模拟 'generate_trading_signals' 阶段的决策，" f"但日志的阶段是'{stage}'。"
         )
         return {
             "trace_id": trace_id,
@@ -80,7 +79,7 @@ def reproduce_decision(trace_id: str) -> dict:
         strategy_options = context["strategy_options"]
 
     except KeyError as e:
-        logger.error(f"决策日志中缺少关键数据: {e}")
+        logger.error(f"决策日志中缺少必要数据: {e}")
         return {
             "trace_id": trace_id,
             "status": "failure",
@@ -88,10 +87,10 @@ def reproduce_decision(trace_id: str) -> dict:
             "details": {"missing_key": str(e)},
         }
 
-    logger.info("成功从日志中提取决策所需上下文数据。")
+    logger.info("从日志中成功加载相关决策数据。")
 
     try:
-        # 初始化依赖
+        # 初始化组件
         market_env_judge = MarketEnvJudge()
         strategy_selector = StrategySelector(market_env_judge)
         system_config = get_system_config()
@@ -102,7 +101,7 @@ def reproduce_decision(trace_id: str) -> dict:
 
         # 初始化仲裁器
         arbitrator = DoubleLayerArbitrator(strategy_selector, signal_converter)
-        logger.info("DoubleLayerArbitrator 初始化成功。")
+        logger.info("DoubleLayerArbitrator 初始化完成。")
 
     except Exception as e:
         logger.error(f"初始化 DoubleLayerArbitrator 失败: {e}", exc_info=True)
@@ -114,14 +113,14 @@ def reproduce_decision(trace_id: str) -> dict:
         }
 
     try:
-        logger.info("开始调用 generate_trading_signals 方法复现决策...")
+        logger.info("开始调用 generate_trading_signals 方法重现决策...")
         reproduced_signals, reproduced_gate_decision = arbitrator.generate_trading_signals(
             market_data, account_snapshot, strategy_options
         )
-        logger.info("决策逻辑执行完毕。")
+        logger.info("决策过程执行完成。")
 
     except Exception as e:
-        logger.error(f"执行 generate_trading_signals 过程中发生错误: {e}", exc_info=True)
+        logger.error(f"执行 generate_trading_signals 过程中出现错误: {e}", exc_info=True)
         return {
             "trace_id": trace_id,
             "status": "failure",
@@ -134,7 +133,7 @@ def reproduce_decision(trace_id: str) -> dict:
     gate_decision_match = original_gate_decision == reproduced_gate_decision
 
     if signals_match and gate_decision_match:
-        logger.info(f"✅ 复现成功！trace_id '{trace_id}' 的决策结果与原始记录完全一致。")
+        logger.info(f"✓ 决策成功，trace_id '{trace_id}' 的决策记录在本地环境中可重现。")
         return {
             "trace_id": trace_id,
             "status": "success",
@@ -148,7 +147,7 @@ def reproduce_decision(trace_id: str) -> dict:
             },
         }
     else:
-        logger.error(f"❌ 复现失败！trace_id '{trace_id}' 的决策结果与原始记录不一致。")
+        logger.error(f"✗ 决策失败，trace_id '{trace_id}' 的决策记录在本地环境中不可重现。")
         return {
             "trace_id": trace_id,
             "status": "failure",
@@ -166,8 +165,8 @@ def reproduce_decision(trace_id: str) -> dict:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="复现历史交易决策。")
-    parser.add_argument("trace_id", help="要复现的决策的 trace_id。")
+    parser = argparse.ArgumentParser(description="重现交易决策。")
+    parser.add_argument("trace_id", help="需要重现的决策的 trace_id。")
     args = parser.parse_args()
 
     result = reproduce_decision(args.trace_id)

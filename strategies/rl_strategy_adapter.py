@@ -1,142 +1,228 @@
+#!/usr/bin/env python3
+"""
+强化学习策略适配器模块
+
+将强化学习模型适配到交易策略框架中
+"""
+
+import logging
 from typing import Any
 
-from core.exceptions import TraderInitializationError
-from core.logging.log_config import get_logger
-from strategies.base_trader import BaseTrader, TraderStatus
+import numpy as np
 
-logger = get_logger(__name__)
+from strategies.base_trader import BaseTrader
+
+logger = logging.getLogger(__name__)
 
 
 class RLStrategyAdapter(BaseTrader):
-    """
-    强化学习策略适配器。
-    将一个基于 gymnasium.Env 的环境和一个预训练的RL模型封装成一个标准的 BaseTrader 策略。
-    """
+    """强化学习策略适配器类"""
 
-    def __init__(self, strategy_config: dict[str, Any], data_cache: Any = None):
+    def __init__(self, model: Any, config: dict[str, Any] | None = None):
         """
-        初始化RL策略适配器。
-        实际的环境和模型加载被推迟到 `initialize` 方法中。
-        """
-        super().__init__(strategy_config)  # BaseTrader只接受config参数
-        self.data_cache = data_cache  # 单独存储data_cache
-        self.symbols = self.config.get("symbols", [])
-        self.rl_env = None
-        self.model = None
-        self.obs = None
+        初始化强化学习策略适配器
 
-    def initialize(self):
+        Args:
+            model: 强化学习模型
+            config: 配置参数字典
         """
-        通过创建环境和加载模型来初始化适配器。
-        """
-        super().initialize()  # Sets status to INITIALIZED
-        try:
-            self.rl_env = self._create_env()
-            self.model = self._load_model()
-            if self.rl_env is not None and self.model is not None:
-                self.obs, _ = self.rl_env.reset()
-            else:
-                # 如果环境或模型未能创建/加载，则记录警告但仍允许继续
-                # 这对于测试环境很重要，因为可能使用mock对象
-                logger.warning(
-                    f"RLStrategyAdapter '{self.name}' initialized with limited functionality "
-                    f"(env={self.rl_env is not None}, model={self.model is not None})."
-                )
-                # 只有当rl_env不为None时才调用reset()
-                if self.rl_env is not None:
-                    self.obs, _ = self.rl_env.reset()
-                else:
-                    self.obs = None
-        except Exception as e:
-            logger.error(
-                f"Failed to initialize RLStrategyAdapter '{self.name}': {e}", exc_info=True
-            )
-            self._transition_to(TraderStatus.ERROR)
-            raise TraderInitializationError(
-                f"Error initializing RLStrategyAdapter '{self.name}'"
-            ) from e
+        super().__init__(config)
 
-    def _create_env(self):
-        """根据配置创建Gym环境。"""
-        logger.error("RL环境创建逻辑 (_create_env) 尚未实现。")
-        return None
+        self.model = model
+        self.state_dim = config.get("state_dim", 10) if config else 10
+        self.action_dim = config.get("action_dim", 3) if config else 3  # buy, sell, hold
+        self.lookback_window = config.get("lookback_window", 30) if config else 30
 
-    def _load_model(self):
-        """根据配置加载预训练的RL模型。"""
-        logger.error("RL模型加载逻辑 (_load_model) 尚未实现。")
-        return None
+        logger.info("强化学习策略适配器初始化完成")
 
     def _core_decision_logic(
         self, data: Any, market_data: Any = None, portfolio: Any = None
     ) -> dict[str, Any]:
         """
-        使用RL模型进行决策，并将其转换为标准决策格式。
+        核心决策逻辑：使用强化学习模型生成交易信号
+
+        Args:
+            data: 市场数据
+            market_data: 市场环境数据
+            portfolio: 投资组合状态
+
+        Returns:
+            Dict[str, Any]: 交易信号字典
         """
-        if self.model is None:
-            logger.warning(f"RL策略 '{self.name}' 的模型尚未加载。")
-            return self.generate_empty_decision()
+        try:
+            # 准备状态向量
+            state = self._prepare_state(data, market_data, portfolio)
 
-        # 从传入的 market_data 中动态提取最新的观测值
-        # RL 策略通常需要一个全局的 obs，而不是按标的拆分的
-        obs = market_data.get("obs")  # 假设obs在market_data的顶层
+            # 使用模型预测动作
+            action_probs = self.model.predict(state)
+            action = np.argmax(action_probs)
 
-        if obs is None and self.symbols:
-            # 如果顶级没有 'obs'，则尝试从与此策略关联的第一个标的中寻找
-            if self.symbols and data.get(self.symbols[0]):
-                obs = data[self.symbols[0]].get("obs")
+            # 将动作转换为交易信号
+            trade_signal = self._action_to_signal(action)
 
-        if obs is None:
-            logger.warning(f"策略 '{self.name}' 无法在数据中找到 'obs'。")
-            return self.generate_empty_decision()
+            # 添加置信度
+            confidence = float(np.max(action_probs))
+            trade_signal["confidence"] = confidence
 
-        # 使用模型进行预测
-        action, _ = self.model.predict(obs, deterministic=True)
+            return trade_signal
 
-        # 将模型的动作转换为标准化的决策字典，并为所有负责的symbols生成信号
-        signals = {}
+        except Exception as e:
+            logger.error(f"强化学习策略决策逻辑执行失败: {e}")
+            return {
+                "action": "hold",
+                "position": 0.0,
+                "confidence": 0.0,
+                "reason": f"策略执行异常: {str(e)}",
+            }
 
-        # 只为输入数据中存在且配置中的symbols生成信号
-        for symbol in self.symbols:
-            if symbol in data:  # 只为输入数据中存在的symbol生成信号
-                if action == 1:  # Buy
-                    signals[symbol] = {
-                        "action": "buy",
-                        "target_position": 1.0,
-                        "confidence": 0.8,
-                        "reason": "RL model prediction: buy",
-                    }
-                elif action == 2:  # Sell
-                    signals[symbol] = {
-                        "action": "sell",
-                        "target_position": -1.0,  # 负值表示卖空
-                        "confidence": 0.8,
-                        "reason": "RL model prediction: sell",
-                    }
-                else:  # Hold or other actions
-                    # 不为 hold动作生成信号，让策略管理器跳过
-                    pass
+    def _prepare_state(self, data: Any, market_data: Any, portfolio: Any) -> np.ndarray:
+        """
+        准备状态向量
 
-        if signals:
-            # 根据主要动作返回统一的action
-            if action == 1:
-                return {"action": "buy", "signals": signals}
-            elif action == 2:
-                return {"action": "sell", "signals": signals}
-            else:
-                return self.generate_empty_decision()
-        else:
-            return self.generate_empty_decision()
+        Args:
+            data: 市场数据
+            market_data: 市场环境数据
+            portfolio: 投资组合状态
 
-    def _validate_data(self, data: dict[str, Any]) -> bool:
-        """数据验证逻辑。对于RL适配器，可以简化或依赖于环境内部的验证。"""
-        return True
+        Returns:
+            np.ndarray: 状态向量
+        """
+        try:
+            # 初始化状态向量
+            state = np.zeros(self.state_dim)
+
+            # 填充市场数据特征
+            if hasattr(data, "__len__") and len(data) > 0:
+                # 价格特征
+                if hasattr(data, "close"):
+                    prices = (
+                        data.close.values if hasattr(data.close, "values") else np.array(data.close)
+                    )
+                    if len(prices) >= 5:
+                        # 计算收益率
+                        returns = (
+                            np.diff(prices[-5:]) / prices[-5:-1]
+                            if len(prices) >= 5
+                            else np.zeros(4)
+                        )
+                        state[: min(4, len(returns))] = returns
+
+                # 成交量特征
+                if hasattr(data, "volume"):
+                    volumes = (
+                        data.volume.values
+                        if hasattr(data.volume, "values")
+                        else np.array(data.volume)
+                    )
+                    if len(volumes) >= 2:
+                        volume_change = (
+                            (volumes[-1] - volumes[-2]) / volumes[-2] if volumes[-2] != 0 else 0
+                        )
+                        state[4] = volume_change
+
+            # 填充投资组合特征
+            if portfolio:
+                # 持仓比例
+                if hasattr(portfolio, "position_ratio"):
+                    state[5] = getattr(portfolio, "position_ratio", 0)
+                # 现金比例
+                if hasattr(portfolio, "cash_ratio"):
+                    state[6] = getattr(portfolio, "cash_ratio", 0)
+
+            # 填充市场环境特征
+            if market_data:
+                # 市场波动率
+                if isinstance(market_data, dict) and "volatility" in market_data:
+                    state[7] = market_data["volatility"]
+                # 市场趋势
+                if isinstance(market_data, dict) and "trend" in market_data:
+                    state[8] = market_data["trend"]
+
+            return state
+
+        except Exception as e:
+            logger.error(f"准备状态向量时发生错误: {e}")
+            return np.zeros(self.state_dim)
+
+    def _action_to_signal(self, action: int) -> dict[str, Any]:
+        """
+        将动作转换为交易信号
+
+        Args:
+            action: 动作编号 (0: buy, 1: sell, 2: hold)
+
+        Returns:
+            Dict[str, Any]: 交易信号
+        """
+        action_map = {
+            0: {"action": "buy", "position": 0.1},
+            1: {"action": "sell", "position": -0.1},
+            2: {"action": "hold", "position": 0.0},
+        }
+
+        return action_map.get(action, {"action": "hold", "position": 0.0})
 
     def _update_state(self, trade_decision: dict[str, Any]):
-        """状态更新逻辑。RL适配器的状态由其内部环境和模型管理。"""
-        # 在RL环境中，状态通常在 `step` 函数后更新，这里可以留空或添加额外逻辑
+        """
+        更新状态：在RL环境中更新状态和管理模型状态
+
+        Args:
+            trade_decision: 交易决策
+        """
+        # 在RL环境中，通常在`step` 函数中更新状态，这里可以留空添加额外的状态管理
         pass
 
     def _log_metrics(self, trade_decision: dict[str, Any]):
-        """记录适配器特有的指标。"""
-        # 可以记录与RL相关的特定指标，例如动作分布等
+        """
+        记录强化学习相关的指标
+
+        Args:
+            trade_decision: 交易决策
+        """
+        # 可以记录RL相关的指标，例如在训练过程中
         pass
+
+    def update_config(self, new_config: dict[str, Any]):
+        """
+        更新配置参数
+
+        Args:
+            new_config: 新的配置参数字典
+        """
+        self.config.update(new_config)
+        self.state_dim = self.config.get("state_dim", self.state_dim)
+        self.action_dim = self.config.get("action_dim", self.action_dim)
+        self.lookback_window = self.config.get("lookback_window", self.lookback_window)
+
+        logger.info(f"配置已更新: {new_config}")
+
+    def get_strategy_status(self) -> dict[str, Any]:
+        """
+        获取策略状态
+
+        Returns:
+            Dict[str, Any]: 策略状态信息
+        """
+        return {
+            "strategy_name": "RLStrategyAdapter",
+            "state_dim": self.state_dim,
+            "action_dim": self.action_dim,
+            "lookback_window": self.lookback_window,
+            "status": self.status.name,
+        }
+
+
+def create_rl_strategy_adapter(
+    model: Any, config: dict[str, Any] | None = None
+) -> RLStrategyAdapter:
+    """
+    创建强化学习策略适配器实例的工厂函数
+
+    Args:
+        model: 强化学习模型
+        config: 配置参数
+
+    Returns:
+        RLStrategyAdapter: 强化学习策略适配器实例
+    """
+    return RLStrategyAdapter(model, config)

@@ -1,6 +1,6 @@
 """统一错误响应格式和错误码管理
 
-提供标准化的错误响应格式，支持：
+提供标准化的错误响应格式, 支持:
 1. 统一的错误码体系
 2. 标准化的错误响应结构
 3. trace_id 传递机制
@@ -23,7 +23,7 @@ class ErrorCategory(Enum):
     VALIDATION = "VALIDATION"  # 验证错误 (400)
     AUTHENTICATION = "AUTHENTICATION"  # 认证错误 (401)
     AUTHORIZATION = "AUTHORIZATION"  # 授权错误 (403)
-    NOT_FOUND = "NOT_FOUND"  # 资源不存在 (404)
+    NOT_FOUND = "NOT_FOUND"  # 资不存在 (404)
     CONFLICT = "CONFLICT"  # 冲突错误 (409)
     RATE_LIMIT = "RATE_LIMIT"  # 限流错误 (429)
 
@@ -31,7 +31,7 @@ class ErrorCategory(Enum):
 class ErrorCode:
     """统一错误码定义
 
-    错误码格式：CATEGORY_MODULE_SPECIFIC
+    错误码格式: CATEGORY_MODULE_SPECIFIC
     - CATEGORY: 错误分类（SYS/BIZ/VAL等）
     - MODULE: 模块名称（DATA/CACHE/API等）
     - SPECIFIC: 具体错误（001/002等）
@@ -203,15 +203,7 @@ class ErrorResponseBuilder:
             details.update(error_dict.get("details", {}))
 
             # 根据错误码确定分类
-            error_code_raw = error_dict.get("error_code", 500)
-            # 尝试将error_code转换为整数，如果失败则使用默认值500
-            try:
-                http_code = (
-                    int(error_code_raw) if isinstance(error_code_raw, str) else error_code_raw
-                )
-            except (ValueError, TypeError):
-                http_code = 500
-
+            http_code = error_dict.get("error_code", 500)
             if http_code >= 500:
                 category = ErrorCategory.SYSTEM
                 default_code = ErrorCode.SYSTEM_INTERNAL_ERROR
@@ -233,7 +225,7 @@ class ErrorResponseBuilder:
                 trace_id=trace_id,
             )
         else:
-            # 普通异常，归类为系统错误
+            # 普通异常, 归类为系统错误
             details["original_exception"] = {
                 "type": type(exception).__name__,
                 "message": str(exception),
@@ -255,7 +247,7 @@ def create_error_response(
     details: dict[str, Any] | None = None,
     trace_id: str | None = None,
 ) -> ErrorResponse:
-    """便捷函数：创建错误响应"""
+    """便捷函数: 创建错误响应"""
     if isinstance(category, str):
         category = ErrorCategory(category)
 
@@ -273,7 +265,7 @@ def create_validation_error(
     details: dict[str, Any] | None = None,
     trace_id: str | None = None,
 ) -> ErrorResponse:
-    """便捷函数：创建验证错误响应"""
+    """便捷函数: 创建验证错误响应"""
     return ErrorResponse(
         error_code=ErrorCode.VALIDATION_INVALID_PARAM.code,
         message=message,
@@ -288,7 +280,7 @@ def create_system_error(
     details: dict[str, Any] | None = None,
     trace_id: str | None = None,
 ) -> ErrorResponse:
-    """便捷函数：创建系统错误响应"""
+    """便捷函数: 创建系统错误响应"""
     return ErrorResponse(
         error_code=ErrorCode.SYSTEM_INTERNAL_ERROR.code,
         message=message,

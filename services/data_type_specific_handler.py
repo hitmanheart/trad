@@ -2,7 +2,7 @@
 """
 数据类型特殊处理逻辑服务
 
-为不同数据类型（股票、资金、指数）提供特殊的业务处理逻辑：
+为不同数据类型（股票、资金、指数）提供特殊的业务处理逻辑:
 1. 数据类型特有的验证规则
 2. 不同数据类型的缺口分析策略
 3. 特殊的数据状态处理
@@ -23,8 +23,8 @@ sys.path.insert(0, "/app")
 
 from core.audit import audit_logger
 from core.base.unified_base_manager import UnifiedBaseManager
-from services.enhanced_gap_analysis_service import EnhancedDataStatus, EnhancedGapInfo
-from services.gap_analysis_service import GateDecision
+from core.services.enhanced_gap_analysis_service import EnhancedDataStatus, EnhancedGapInfo
+from core.services.gap_analysis_service import GateDecision
 from trad_data.data_type_definitions import DataType
 
 
@@ -81,7 +81,7 @@ class LifecycleInfo:
     list_date: date | None = None  # 上市日期
     delist_date: date | None = None  # 退市日期
     suspend_periods: list[tuple[date, date]] = None  # 停牌期间
-    status: str = "active"  # 状态：active, suspended, delisted
+    status: str = "active"  # 状态: active, suspended, delisted
 
     def __post_init__(self):
         if self.suspend_periods is None:
@@ -148,7 +148,7 @@ class BaseDataTypeHandler(ABC):
             return GateDecision.BLOCK, f"预估处理时间过长({estimated_time:.1f}分钟)"
 
         if estimated_time > self.config.max_gap_days_warning * self.config.minutes_per_day:
-            return GateDecision.WARN, f"预估处理时间较长({estimated_time:.1f}分钟)，建议分批处理"
+            return GateDecision.WARN, f"预估处理时间较长({estimated_time:.1f}分钟), 建议分批处理"
 
         return GateDecision.PASS, "通过Gate检查"
 
@@ -275,7 +275,7 @@ class StockDataTypeHandler(BaseDataTypeHandler):
                 gap.metadata["active_days"] = active_days
                 gap.metadata["lifecycle_info"] = asdict(lifecycle_info)
 
-                # 如果调整后缺口很小，降低优先级
+                # 如果调整后缺口很小, 降低优先级
                 if active_days <= self.config.gap_tolerance_days:
                     gap.priority = "low"
                     gap.metadata["priority_reason"] = "生命周期调整后缺口较小"
@@ -341,7 +341,7 @@ class StockDataTypeHandler(BaseDataTypeHandler):
 
     def _check_price_continuity(self, data: dict[str, Any]) -> bool:
         """检查价格连续性"""
-        # 简化实现，实际需要更复杂的逻辑
+        # 简化实现, 实际需要更复杂的逻辑
         return True
 
     def _validate_volume_consistency(self, data: dict[str, Any]) -> bool:
@@ -361,22 +361,22 @@ class StockDataTypeHandler(BaseDataTypeHandler):
 
     def _is_high_volume_stock(self, symbol: str) -> bool:
         """判断是否为高成交量股票"""
-        # 简化实现，实际需要查询成交量数据
+        # 简化实现, 实际需要查询成交量数据
         return False
 
     def _is_index_component(self, symbol: str) -> bool:
         """判断是否为指数成分股"""
-        # 简化实现，实际需要查询指数成分股数据
+        # 简化实现, 实际需要查询指数成分股数据
         return False
 
     def _is_recently_listed(self, symbol: str) -> bool:
         """判断是否为新上市股票"""
-        # 简化实现，实际需要查询上市日期
+        # 简化实现, 实际需要查询上市日期
         return False
 
     def _is_st_stock(self, symbol: str) -> bool:
         """判断是否为ST股票"""
-        # 简化实现，实际需要查询股票状态
+        # 简化实现, 实际需要查询股票状态
         return symbol.startswith("ST") or "*ST" in symbol
 
 
@@ -451,7 +451,7 @@ class FundDataTypeHandler(BaseDataTypeHandler):
             gap.metadata["fund_lifecycle_adjusted"] = True
             gap.metadata["lifecycle_info"] = asdict(lifecycle_info)
 
-            # 如果股票长期停牌，降低资金数据优先级
+            # 如果股票长期停牌, 降低资金数据优先级
             if lifecycle_info.status == "suspended":
                 gap.priority = "low"
                 gap.metadata["priority_reason"] = "股票停牌期间资金数据优先级降低"
@@ -530,17 +530,17 @@ class FundDataTypeHandler(BaseDataTypeHandler):
 
     def _is_main_board_stock(self, symbol: str) -> bool:
         """判断是否为主板股票"""
-        # 简化实现：沪市主板(600/601/603/605)，深市主板(000/001)
+        # 简化实现: 沪市主板(600/601/603/605), 深市主板(000/001)
         return symbol.startswith("60") or symbol.startswith("000") or symbol.startswith("001")
 
     def _is_high_turnover_stock(self, symbol: str) -> bool:
         """判断是否为高换手率股票"""
-        # 简化实现，实际需要查询换手率数据
+        # 简化实现, 实际需要查询换手率数据
         return False
 
     def _is_institutional_favorite(self, symbol: str) -> bool:
         """判断是否为机构重仓股"""
-        # 简化实现，实际需要查询机构持仓数据
+        # 简化实现, 实际需要查询机构持仓数据
         return False
 
 
@@ -679,7 +679,7 @@ class IndexDataTypeHandler(BaseDataTypeHandler):
 
     def _is_sector_index(self, symbol: str) -> bool:
         """判断是否为行业指数"""
-        # 简化实现，实际需要更完整的行业指数列表
+        # 简化实现, 实际需要更完整的行业指数列表
         return symbol.startswith("399") and len(symbol) == 6
 
     def _is_custom_index(self, symbol: str) -> bool:
@@ -691,8 +691,8 @@ class IndexDataTypeHandler(BaseDataTypeHandler):
 class DataTypeSpecificHandler(UnifiedBaseManager):
     """数据类型特殊处理逻辑统一管理器"""
 
-    def _initialize(self, **kwargs) -> None:
-        """初始化数据类型特殊处理器"""
+    def __init__(self):
+        super().__init__()
         self.logger = logging.getLogger(__name__)
 
         # 初始化各类型处理器
@@ -774,7 +774,7 @@ class DataTypeSpecificHandler(UnifiedBaseManager):
         """应用Gate策略"""
         handler = self.get_handler(data_type)
         if not handler:
-            return GateDecision.PASS, "无特定处理器，默认通过"
+            return GateDecision.PASS, "无特定处理器, 默认通过"
 
         estimated_time = handler.estimate_processing_time(gaps)
         estimated_volume = handler.estimate_data_volume(gaps)

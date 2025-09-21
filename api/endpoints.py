@@ -6,28 +6,26 @@ from autogen.persistence.mongo_adapter import MongoPersistenceAdapter
 router = APIRouter()
 
 
-# 模块级单例变量，避免在函数参数默认值中调用函数
+# Module-level singleton variable to avoid calling functions in parameter defaults
 _db_adapter_singleton = None
 
 
 def get_db_adapter():
-    """获取数据库适配器的单例实例。
-
-    使用模块级单例变量避免重复创建连接。
-    """
+    """Get database adapter singleton instance.
+    Using module-level singleton variable to avoid repeated connection creation."""
     global _db_adapter_singleton
     if _db_adapter_singleton is None:
         _db_adapter_singleton = MongoPersistenceAdapter()
     return _db_adapter_singleton
 
 
-# 创建依赖注入的单例变量
+# Create dependency injection singleton
 _db_dependency = Depends(get_db_adapter)
 
 
 @router.get("/runs", response_model=list[EvolutionRun])
 def get_all_runs(db: MongoPersistenceAdapter = _db_dependency):
-    """获取所有进化运行的列表。"""
+    """Get list of all evolution runs."""
     runs = db.get_all_runs()
     if not runs:
         raise HTTPException(status_code=404, detail="No evolution runs found")
@@ -36,7 +34,7 @@ def get_all_runs(db: MongoPersistenceAdapter = _db_dependency):
 
 @router.get("/runs/{run_id}/generations", response_model=list[Generation])
 def get_generations_for_run(run_id: str, db: MongoPersistenceAdapter = _db_dependency):
-    """获取特定进化运行的所有代。"""
+    """Get all generations for a specific evolution run."""
     generations = db.get_generations_by_run_id(run_id)
     if not generations:
         raise HTTPException(status_code=404, detail=f"No generations found for run_id {run_id}")
@@ -47,7 +45,7 @@ def get_generations_for_run(run_id: str, db: MongoPersistenceAdapter = _db_depen
 def get_best_strategy_for_generation(
     generation_id: str, db: MongoPersistenceAdapter = _db_dependency
 ):
-    """获取特定代的最佳策略。"""
+    """Get the best strategy for a specific generation."""
     strategy = db.get_best_strategy_by_generation_id(generation_id)
     if not strategy:
         raise HTTPException(

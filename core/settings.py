@@ -1,12 +1,12 @@
 from typing import Any
 
 try:
-    # 优先使用 Pydantic v1 API，便于兼容与稳定
+    # 优先使用 Pydantic v1 API, 便于兼容与稳定
     from pydantic import BaseModel, Field, ValidationError
 except ImportError as e:
     raise RuntimeError(
-        "pydantic 未安装或版本不兼容，请先在项目虚拟环境中"
-        "安装依赖：pip install 'pydantic>=1.10,<2.0'"
+        "pydantic 未安装或版本不兼容, 请先在项目虚拟环境中安装依赖: "
+        "pip install 'pydantic>=1.10,<2.0'"
     ) from e
 
 from config.unified_config import UnifiedConfigManager
@@ -16,14 +16,14 @@ from core.logging.log_config import get_logger
 class UnifiedSettings(BaseModel):
     """
     统一配置模型（轻量 typed 包装）
-    - 以现有 ConfigManager.get_config() 的字典结果为输入源
+    - 以现有 ConfigManager.get_config() 的字典结果为输入
     - 提供更友好的类型校验与字段存在性提示
-    - 采用“宽进严出”的策略：未声明字段允许存在（extra="allow"）以保持向后兼容
+    - 采用"宽进严出"的策略: 未声明字段允许存在（extra="allow"）以保持向后兼容
     """
 
     # 常用一级配置块（保持与现有结构一致）
     log_level: str = Field("INFO", description="日志级别")
-    data_sources: dict[str, Any] = Field(default_factory=dict, description="数据源配置")
+    data_sources: dict[str, Any] = Field(default_factory=dict, description="数据配置")
     mongodb: dict[str, Any] = Field(default_factory=dict, description="MongoDB 配置")
     redis: dict[str, Any] = Field(default_factory=dict, description="Redis 配置")
     backtest: dict[str, Any] = Field(default_factory=dict, description="回测配置")
@@ -46,16 +46,16 @@ _logger = get_logger(__name__)
 
 def _load_settings() -> UnifiedSettings:
     """
-    从 ConfigManager 加载并校验配置，返回 UnifiedSettings 实例。
-    - 保持当前单一事实来源（SSOT）为 ConfigManager
-    - 如果校验失败，记录错误并回退到透传字典（尽量避免中断运行）
+    从 ConfigManager 加载并校验配置, 返回 UnifiedSettings 实例.
+    - 保持当前单一事实来（SSOT）为 ConfigManager
+    - 如果校验失败, 记录错误并回退到透传字典（尽量避免中断运行）
     """
     config_manager = UnifiedConfigManager()
     cfg_dict = config_manager.get_config()
 
     # 处理cfg_dict为None的情况
     if cfg_dict is None:
-        _logger.warning("配置加载失败，使用默认配置")
+        _logger.warning("配置加载失败, 使用默认配置")
         cfg_dict = {
             "log_level": "INFO",
             "data_sources": {},
@@ -71,8 +71,8 @@ def _load_settings() -> UnifiedSettings:
     try:
         return UnifiedSettings(**cfg_dict)
     except (ValidationError, TypeError) as e:
-        _logger.warning(f"配置校验失败，将使用回退机制: {e}")
-        # 兜底：将关键字段补齐后再尝试一次，最大限度保证运行不中断
+        _logger.warning(f"配置校验失败, 将使用回退机制: {e}")
+        # 兜底: 将关键字段补齐后再尝试一次, 最大限度保证运行不中断
         fallback_data = {
             "log_level": cfg_dict.get("log_level", "INFO") if cfg_dict else "INFO",
             "data_sources": cfg_dict.get("data_sources", {}) if cfg_dict else {},
@@ -80,7 +80,7 @@ def _load_settings() -> UnifiedSettings:
             "redis": cfg_dict.get("redis", {}) if cfg_dict else {},
             "backtest": cfg_dict.get("backtest", {}) if cfg_dict else {},
             "training": cfg_dict.get("training", {}) if cfg_dict else {},
-            "risk_management": cfg_dict.get("risk_management", {}) if cfg_dict else {},
+            "risk_management": (cfg_dict.get("risk_management", {}) if cfg_dict else {}),
             "system": cfg_dict.get("system", {}) if cfg_dict else {},
             "cache": cfg_dict.get("cache", {}) if cfg_dict else {},
         }
@@ -94,7 +94,7 @@ def _reload_settings() -> None:
     global _settings
     _logger.info("正在重新加载配置...")
     _settings = _load_settings()
-    _logger.info("配置重新加载完成。")
+    _logger.info("配置重新加载完成. ")
 
 
 def get_settings() -> UnifiedSettings:
@@ -103,19 +103,19 @@ def get_settings() -> UnifiedSettings:
     if _settings is None:
         _logger.info("首次加载配置...")
         _settings = _load_settings()
-        _logger.info("配置加载完成。")
+        _logger.info("配置加载完成. ")
     return _settings
 
 
-# 模块导入即准备好一个可用实例，便于 from core.settings import settings
+# 模块导入即准备好一个可用实例, 便于 from core.settings import settings
 settings = get_settings()
 
 
-# 向后兼容辅助：提供与旧接口类似的获取字典能力
-# 说明：
-# - 现有代码大量调用 get_config()（来自 config.config_manager），本模块不强行替换；
-# - 新代码可直接使用 `from core.settings import settings` 获取强类型配置；
-# - 若确需字典形式，可使用 `settings.as_dict()`。
+# 向后兼容辅助: 提供与旧接口类似的获取字典能力
+# 说明:
+# - 现有代码大量调用 get_config()（来自 config.config_manager）, 本模块不强行替换;
+# - 新代码可直接使用 `from core.settings import settings` 获取强类型配置;
+# - 若确需字典形式, 可使用 `settings.as_dict()`.
 def get_config() -> dict[str, Any]:
-    """获取配置字典的兼容性函数。"""
+    """获取配置字典的兼容性函数."""
     return settings.as_dict()

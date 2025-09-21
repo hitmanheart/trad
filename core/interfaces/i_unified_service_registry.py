@@ -2,14 +2,14 @@
 """
 统一服务注册表接口定义
 
-本模块定义了服务注册表分层架构的核心抽象接口，为不同类型的服务注册表
-提供统一的操作规范和生命周期管理。
+本模块定义了服务注册表分层架构的核心抽象接口, 为不同类型的服务注册表
+提供统一的操作规范和生命周期管理.
 
-设计原则：
-1. 接口隔离：不同层次的服务注册表实现不同的接口
-2. 依赖倒置：高层模块依赖抽象接口，不依赖具体实现
-3. 单一职责：每个接口只负责特定层次的服务注册功能
-4. 开闭原则：对扩展开放，对修改封闭
+设计原则:
+1. 接口隔离: 不同层次的服务注册表实现不同的接口
+2. 依赖倒置: 高层模块依赖抽象接口, 不依赖具体实现
+3. 单一职责: 每个接口只负责特定层次的服务注册功能
+4. 开闭原则: 对扩展开放, 对修改封闭
 
 Author: AI Assistant
 Date: 2024-12-19
@@ -84,8 +84,8 @@ class ServiceRegistration(Generic[T]):
 class IUnifiedServiceRegistry(ABC, Generic[T]):
     """统一服务注册表抽象接口
 
-    定义了服务注册表的核心操作规范，支持泛型以适应不同类型的服务实例。
-    所有具体的服务注册表实现都应该继承此接口。
+    定义了服务注册表的核心操作规范, 支持泛型以适应不同类型的服务实例.
+    所有具体的服务注册表实现都应该继承此接口.
     """
 
     @abstractmethod
@@ -123,7 +123,7 @@ class IUnifiedServiceRegistry(ABC, Generic[T]):
             service_id: 服务ID
 
         Returns:
-            Optional[ServiceRegistration[T]]: 服务注册信息，不存在时返回None
+            Optional[ServiceRegistration[T]]: 服务注册信息, 不存在时返回None
         """
         pass
 
@@ -188,8 +188,8 @@ class IUnifiedServiceRegistry(ABC, Generic[T]):
 class IServiceRegistryFacade(ABC):
     """服务注册表门面接口
 
-    为应用层提供统一的服务注册表访问入口，屏蔽底层实现细节。
-    支持多种服务类型的统一管理和跨服务类型的操作。
+    为应用层提供统一的服务注册表访问入口, 屏蔽底层实现细节.
+    支持多种服务类型的统一管理和跨服务类型的操作.
     """
 
     @abstractmethod

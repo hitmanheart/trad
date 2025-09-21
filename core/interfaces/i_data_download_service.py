@@ -1,7 +1,7 @@
 """数据下载服务接口定义
 
-定义统一的数据下载抽象接口，支持多种数据类型的下载管理。
-通过接口抽象实现下载层与业务层的解耦，解决循环依赖问题。
+定义统一的数据下载抽象接口, 支持多种数据类型的下载管理.
+通过接口抽象实现下载层与业务层的解耦, 解决循环依赖问题.
 """
 
 from abc import ABC, abstractmethod
@@ -12,8 +12,8 @@ from typing import Any
 class DownloadMode(Enum):
     """下载模式枚举"""
 
-    DRY_RUN = "dry_run"  # 预演模式，仅分析不执行
-    EXECUTE = "execute"  # 执行模式，实际下载数据
+    DRY_RUN = "dry_run"  # 预演模式, 仅分析不执行
+    EXECUTE = "execute"  # 执行模式, 实际下载数据
 
 
 class DataTypeEnum(Enum):
@@ -29,7 +29,7 @@ class DataTypeEnum(Enum):
 class IDataDownloadService(ABC):
     """数据下载服务接口
 
-    定义统一的数据下载抽象，支持：
+    定义统一的数据下载抽象, 支持:
     - 多种数据类型下载
     - 批量和单个标的下载
     - 干运行模式
@@ -50,11 +50,11 @@ class IDataDownloadService(ABC):
         """触发统一数据下载
 
         Args:
-            symbols: 指定标的代码列表，None时根据use_full_market决定范围
+            symbols: 指定标的代码列表, None时根据use_full_market决定范围
             data_type: 数据类型
             dry_run: 是否为预演模式
             use_full_market: 是否使用全市场数据
-            trace_id: 追踪ID，用于审计日志贯通
+            trace_id: 追踪ID, 用于审计日志贯通
             **kwargs: 其他参数
 
         Returns:
@@ -72,7 +72,7 @@ class IDataDownloadService(ABC):
     ) -> dict[str, Any]:
         """干运行分析
 
-        分析将要执行的操作但不实际执行，用于预估时间和数据量
+        分析将要执行的操作但不实际执行, 用于预估时间和数据量
 
         Args:
             symbols: 指定标的代码列表
@@ -81,7 +81,7 @@ class IDataDownloadService(ABC):
             **kwargs: 其他参数
 
         Returns:
-            分析结果字典，包含缺口信息、估算时间等
+            分析结果字典, 包含缺口信息、估算时间等
         """
         pass
 
@@ -90,7 +90,7 @@ class IDataDownloadService(ABC):
         """获取下载进度
 
         Args:
-            task_id: 任务ID，None时返回当前活跃任务进度
+            task_id: 任务ID, None时返回当前活跃任务进度
 
         Returns:
             进度信息字典
@@ -102,7 +102,7 @@ class IDataDownloadService(ABC):
         """取消下载任务
 
         Args:
-            task_id: 任务ID，None时取消当前活跃任务
+            task_id: 任务ID, None时取消当前活跃任务
 
         Returns:
             是否成功取消
@@ -120,7 +120,7 @@ class IDataDownloadService(ABC):
             data_type: 数据类型
 
         Returns:
-            验证结果字典，包含valid和invalid两个列表
+            验证结果字典, 包含valid和invalid两个列表
         """
         pass
 
@@ -131,14 +131,14 @@ class IDataDownloadService(ABC):
         data_type: DataTypeEnum = DataTypeEnum.STOCK,
         date_range: dict[str, str] | None = None,
     ) -> dict[str, int | float]:
-        """估算下载资源需求
+        """估算下载资需求
 
         Args:
             symbols: 标的代码列表
             data_type: 数据类型
-            date_range: 日期范围，格式：{"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}
+            date_range: 日期范围, 格式: {"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}
 
         Returns:
-            资源估算字典，包含时间、存储空间、网络流量等
+            资估算字典, 包含时间、存储空间、网络流量等
         """
         pass

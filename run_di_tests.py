@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""依赖注入模块测试运行脚本
+"""依赖注入测试执行器
 
-专门运行DI相关的测试文件：
-- 核心服务测试
-- 依赖注入集成测试
+运行DI相关的单元测试，
+- 容器测试
+- 工厂测试
 - Bootstrap测试
-- 适配器测试
-"""
+- 适配器测试"""
 
 import os
 import sys
@@ -35,9 +34,8 @@ def run_test_file(test_file_path: Path, project_root: Path) -> dict[str, Any]:
     Args:
         test_file_path: 测试文件路径
         project_root: 项目根目录
-
     Returns:
-        测试结果字典
+        测试结果汇总
     """
     print(f"\n运行测试: {test_file_path.relative_to(project_root)}")
     print("-" * 60)
@@ -54,7 +52,7 @@ def run_test_file(test_file_path: Path, project_root: Path) -> dict[str, Any]:
 
     if not test_file_path.exists():
         result["errors"] = 1
-        result["details"].append(f"测试文件不存在: {test_file_path}")
+        result["details"].append(f"测试文件不存在 {test_file_path}")
         return result
 
     try:
@@ -63,10 +61,10 @@ def run_test_file(test_file_path: Path, project_root: Path) -> dict[str, Any]:
         # 动态导入测试模块
         import importlib.util
 
-        # 构建模块名
+        # 生成模块名
         module_name = test_file_path.stem
 
-        # 加载模块
+        # 创建模块
         spec = importlib.util.spec_from_file_location(module_name, test_file_path)
         if spec and spec.loader:
             module = importlib.util.module_from_spec(spec)
@@ -74,7 +72,7 @@ def run_test_file(test_file_path: Path, project_root: Path) -> dict[str, Any]:
             # 执行模块
             spec.loader.exec_module(module)
 
-            # 创建测试套件
+            # 加载测试套件
             loader = unittest.TestLoader()
             suite = loader.loadTestsFromModule(module)
 
@@ -90,7 +88,7 @@ def run_test_file(test_file_path: Path, project_root: Path) -> dict[str, Any]:
             result["success"] = test_result.wasSuccessful()
             result["duration"] = time.time() - start_time
 
-            # 记录详细信息
+            # 记录详情
             for failure in test_result.failures:
                 result["details"].append(f"FAIL: {failure[0]}\n{failure[1]}")
 
@@ -99,7 +97,7 @@ def run_test_file(test_file_path: Path, project_root: Path) -> dict[str, Any]:
 
         else:
             result["errors"] = 1
-            result["details"].append(f"无法加载模块规格: {test_file_path}")
+            result["details"].append(f"无法创建模块规范: {test_file_path}")
 
     except Exception as e:
         result["errors"] = 1
@@ -114,13 +112,13 @@ def run_test_file(test_file_path: Path, project_root: Path) -> dict[str, Any]:
 def main():
     """主函数"""
     print("=" * 80)
-    print("依赖注入模块测试套件")
+    print("依赖注入测试执行器")
     print("=" * 80)
 
     # 设置测试环境
     project_root = setup_test_environment()
 
-    # 定义要测试的文件列表
+    # 定义需要测试的文件列表
     test_files = [
         project_root / "tests" / "unit" / "core" / "di" / "test_service_container.py",
         project_root / "tests" / "unit" / "core" / "di" / "test_service_factory.py",
@@ -130,7 +128,7 @@ def main():
         project_root / "tests" / "unit" / "services" / "test_gap_analysis_service.py",
     ]
 
-    # 检查文件存在性
+    # 检查文件是否存在
     existing_files = []
     missing_files = []
 
@@ -140,17 +138,17 @@ def main():
         else:
             missing_files.append(test_file)
 
-    print(f"发现 {len(existing_files)} 个测试文件:")
+    print(f"找到 {len(existing_files)} 个测试文件")
     for test_file in existing_files:
         print(f"  ✓ {test_file.relative_to(project_root)}")
 
     if missing_files:
-        print(f"\n缺失 {len(missing_files)} 个测试文件:")
+        print(f"\n缺失 {len(missing_files)} 个测试文件")
         for test_file in missing_files:
             print(f"  ✗ {test_file.relative_to(project_root)}")
 
     if not existing_files:
-        print("\n❌ 没有找到任何测试文件")
+        print("\n✗ 没有找到任何测试文件")
         return 1
 
     # 运行测试
@@ -175,37 +173,37 @@ def main():
 
     total_duration = time.time() - start_time
 
-    # 生成汇总报告
+    # 汇总结果显示
     print("\n" + "=" * 80)
-    print("测试结果汇总")
+    print("测试汇总结果")
     print("=" * 80)
 
     print(f"总测试数: {total_tests}")
     print(f"通过: {total_passed}")
     print(f"失败: {total_failures}")
     print(f"错误: {total_errors}")
-    print(f"总耗时: {total_duration:.2f}秒")
+    print(f"耗时: {total_duration:.2f}秒")
 
     if total_tests > 0:
         success_rate = (total_passed / total_tests) * 100
         print(f"成功率: {success_rate:.1f}%")
 
-    # 详细结果
-    print("\n详细结果:")
+    # 详情展示
+    print("\n详情:")
     for result in all_results:
         status = "✓" if result["success"] else "✗"
         print(
-            f"  {status} {result['file']} - {result['tests_run']}个测试 ({result['duration']:.2f}s)"
+            f"  {status} {result['file']} - {result['tests_run']}个测试({result['duration']:.2f}s)"
         )
 
         if result["failures"] > 0 or result["errors"] > 0:
-            print("    问题详情:")
+            print("    错误详情:")
             for detail in result["details"]:
-                # 只显示前几行，避免输出过长
+                # 只显示前几行，避免过长
                 lines = detail.split("\n")[:3]
                 for line in lines:
                     if line.strip():
-                        print(f"      {line.strip()[:100]}")
+                        print(f"      {line.strip()}"[:100])
                 if len(detail.split("\n")) > 3:
                     print("      ...")
 
@@ -217,23 +215,23 @@ def main():
     print("=" * 80)
 
     if total_issues == 0 and total_tests > 0:
-        print("🎉 所有测试通过！")
+        print("✓ 所有测试通过!")
 
         # 估算覆盖率
         estimated_coverage = min(90.0, (total_passed / max(total_tests, 1)) * 100)
         print(f"估算覆盖率: {estimated_coverage:.1f}%")
 
         if estimated_coverage >= 85.0:
-            print("✅ 覆盖率达标！")
+            print("✓ 覆盖率达标!")
             return 0
         else:
-            print("⚠️  覆盖率可能不足85%")
+            print("✗ 警告: 覆盖率不足85%")
             return 1
     else:
         if total_tests == 0:
-            print("❌ 没有运行任何测试")
+            print("✗ 没有运行任何测试")
         else:
-            print(f"❌ 发现 {total_issues} 个问题需要修复")
+            print(f"✗ 共有 {total_issues} 个问题需要修复")
         return 1
 
 

@@ -2,10 +2,10 @@
 """
 统一数据操作服务
 
-整合 trigger_unified_download.py 和数据管理页面的重复功能，
-提供统一的数据获取、更新和管理接口。
+整合 trigger_unified_download.py 和数据管理页面的重复功能,
+提供统一的数据获取、更新和管理接口.
 
-功能特性：
+功能特性:
 - 批量数据获取
 - 并发控制
 - 断点续传
@@ -26,7 +26,7 @@ from core.data_source_helper import get_preferred_data_source
 from core.interfaces import IDataOperationService, OperationType, TaskStatus
 from core.system_status import SystemStatus, TaskManager
 
-# DataSourceManager已废弃，使用统一数据管理器
+# DataSourceManager已废弃, 使用统一数据管理器
 # from trad_data.loader.data_source_manager import DataSourceManager
 from core.unified_data_manager import UnifiedDataManager, get_unified_data_manager
 from trad_data.stock_pool_manager import StockPoolManager
@@ -44,9 +44,9 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
     """
     统一数据操作服务类
 
-    提供数据获取、更新、状态检查等核心功能，
-    支持Web界面和命令行两种调用方式。
-    继承BaseManager以统一配置管理和初始化模式。
+    提供数据获取、更新、状态检查等核心功能,
+    支持Web界面和命令行两种调用方式.
+    继承BaseManager以统一配置管理和初始化模式.
     """
 
     def _initialize(self, **kwargs) -> None:
@@ -80,12 +80,12 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
         if not self._dsm:
             self._dsm = get_unified_data_manager()
             self._spm = StockPoolManager(self.config_manager)
-            # 从配置中获取首选数据源，避免硬编码
+            # 从配置中获取首选数据, 避免硬编码
             preferred_source = get_preferred_data_source("stock_basic")
             self._data_loader = get_loader(singleton=True, source=preferred_source)
-            self.logger.info(f"DataOperationService使用数据源: {preferred_source}")
+            self.logger.info(f"DataOperationService使用数据: {preferred_source}")
 
-            # 双向注入，避免 _data_loader 未初始化
+            # 双向注入, 避免 _data_loader 未初始化
             self._dsm.set_data_loader(self._data_loader)
             self._spm.set_data_loader(self._data_loader)
 
@@ -155,7 +155,7 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
         触发异步全量数据加载
 
         Args:
-            years: 获取数据的年数，默认3年
+            years: 获取数据的年数, 默认3年
 
         Returns:
             bool: 是否成功启动任务
@@ -186,7 +186,7 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
                 end_date=end_date,
             )
 
-            logger.info(f"全量数据加载任务已启动: {len(symbols)}只股票，{start_date}到{end_date}")
+            logger.info(f"全量数据加载任务已启动: {len(symbols)}只股票, {start_date}到{end_date}")
             return True
 
         except Exception as e:
@@ -198,7 +198,7 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
         触发异步增量数据更新
 
         Args:
-            data_status: 数据状态信息，如果为None则自动检查
+            data_status: 数据状态信息, 如果为None则自动检查
 
         Returns:
             bool: 是否成功启动任务
@@ -212,7 +212,7 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
 
             latest_date_str = data_status.get("latest_date")
             if not latest_date_str:
-                logger.error("无法确定最新数据日期，请考虑全量更新")
+                logger.error("无法确定最新数据日期, 请考虑全量更新")
                 return False
 
             # 检查是否需要更新
@@ -220,7 +220,7 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
             today = datetime.now()
 
             if latest_date.date() >= today.date():
-                logger.info("数据已是最新，无需更新")
+                logger.info("数据已是最新, 无需更新")
                 return True
 
             # 计算增量更新时间范围
@@ -245,7 +245,7 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
                 end_date=end_date,
             )
 
-            logger.info(f"增量数据更新任务已启动: {len(symbols)}只股票，{start_date}到{end_date}")
+            logger.info(f"增量数据更新任务已启动: {len(symbols)}只股票, {start_date}到{end_date}")
             return True
 
         except Exception as e:
@@ -258,11 +258,11 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
         """
         统一触发数据下载（基于缺口分析的增量更新）
 
-        使用UnifiedDataDownloader的缺口分析逻辑，统一进行增量更新
+        使用UnifiedDataDownloader的缺口分析逻辑, 统一进行增量更新
 
         Args:
-            dry_run: 是否为预演模式，仅返回计划不执行
-            trace_id: 追踪ID，用于审计日志贯通，如果为None则自动生成
+            dry_run: 是否为预演模式, 仅返回计划不执行
+            trace_id: 追踪ID, 用于审计日志贯通, 如果为None则自动生成
 
         Returns:
             Dict[str, Any]: 执行结果信息
@@ -275,7 +275,7 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
             trace_id = generate_trace_id()
 
         try:
-            logger.info(f"开始统一数据下载触发（基于缺口分析），trace_id: {trace_id}")
+            logger.info(f"开始统一数据下载触发（基于缺口分析）, trace_id: {trace_id}")
 
             # 记录统一编排开始的审计日志
             audit_logger.log(
@@ -318,7 +318,7 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
             )
 
             if dry_run:
-                # 干运行模式，返回分析结果
+                # 干运行模式, 返回分析结果
                 result.update(
                     {
                         "success": True,
@@ -375,9 +375,9 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
                     {
                         "success": overall_success,
                         "message": (
-                            f"数据下载{'成功' if overall_success else '部分失败'}："
-                            f"股票数据{'成功' if stock_success else '失败'}，"
-                            f"资金数据{'成功' if fund_success else '失败'}，"
+                            f"数据下载{'成功' if overall_success else '部分失败'}: "
+                            f"股票数据{'成功' if stock_success else '失败'}, "
+                            f"资金数据{'成功' if fund_success else '失败'}, "
                             f"指数数据{'成功' if index_success else '失败'}"
                         ),
                         "stock_result": stock_result,
@@ -454,7 +454,7 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
         """
         停止任务管理器
 
-        主要用于命令行模式下的资源清理
+        主要用于命令行模式下的资清理
         """
         if self.task_manager:
             try:
@@ -475,8 +475,8 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
         """
         统一编排数据分析和下载流程
 
-        这是方案B2.1的核心编排器，复用现有3年窗口和指数清单实现，
-        统一处理UI按钮点击后的数据状态分析和下载触发逻辑。
+        这是方案B2.1的核心编排器, 复用现有3年窗口和指数清单实现,
+        统一处理UI按钮点击后的数据状态分析和下载触发逻辑.
 
         Args:
             stock_symbols: 股票代码列表
@@ -566,7 +566,7 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
     # ========== IDataOperationService 接口实现 ==========
 
     def check_data_status_interface(self) -> dict[str, Any]:
-        """IDataOperationService接口实现：检查数据状态
+        """IDataOperationService接口实现: 检查数据状态
 
         Returns:
             数据状态信息字典
@@ -579,7 +579,7 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
         dry_run: bool = False,
         trace_id: str | None = None,
     ) -> dict[str, Any]:
-        """IDataOperationService接口实现：触发统一下载
+        """IDataOperationService接口实现: 触发统一下载
 
         Args:
             operation_type: 操作类型
@@ -592,7 +592,7 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
         return self.trigger_unified_download(dry_run=dry_run, trace_id=trace_id)
 
     def get_stock_symbols_interface(self) -> list[str]:
-        """IDataOperationService接口实现：获取股票代码列表
+        """IDataOperationService接口实现: 获取股票代码列表
 
         Returns:
             股票代码列表
@@ -600,7 +600,7 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
         return self.get_stock_symbols()
 
     def check_task_status_interface(self) -> dict[str, Any]:
-        """IDataOperationService接口实现：检查任务状态
+        """IDataOperationService接口实现: 检查任务状态
 
         Returns:
             任务状态信息字典
@@ -630,7 +630,7 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
         }
 
     def stop_task_manager_interface(self) -> bool:
-        """IDataOperationService接口实现：停止任务管理器
+        """IDataOperationService接口实现: 停止任务管理器
 
         Returns:
             是否成功停止
@@ -649,7 +649,7 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
         enable_integrity_check: bool = True,
         use_cache: bool = False,
     ) -> dict[str, Any]:
-        """IDataOperationService接口实现：编排数据分析和下载
+        """IDataOperationService接口实现: 编排数据分析和下载
 
         Args:
             stock_symbols: 股票代码列表
@@ -671,32 +671,96 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
         )
 
     def get_operation_history(
-        self, operation_type: OperationType | None = None, limit: int = 100
-    ) -> list[dict[str, Any]]:
-        """获取操作历史
+        self,
+        operation_type: str = None,
+        start_date: str = None,
+        end_date: str = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[dict]:
+        """
+        获取操作历史记录
 
         Args:
-            operation_type: 操作类型过滤，None时返回所有类型
+            operation_type: 操作类型过滤
+            start_date: 开始日期 (YYYY-MM-DD)
+            end_date: 结束日期 (YYYY-MM-DD)
             limit: 返回记录数限制
+            offset: 偏移量
 
         Returns:
             操作历史记录列表
         """
-        # 简单实现：返回空列表，实际项目中可以从数据库或日志文件中获取
-        # TODO: 实现真正的操作历史记录功能
-        return []
+        try:
+            from datetime import datetime
+
+            from pymongo import MongoClient
+
+            # 连接MongoDB
+            client = MongoClient("mongodb://mongo:27017")
+            db = client["trad_test"]  # 使用测试数据库
+            collection = db["audit_logs"]
+
+            # 构建查询条件
+            query = {}
+
+            # 操作类型过滤
+            if operation_type:
+                query["operation"] = {"$regex": operation_type, "$options": "i"}
+
+            # 日期范围过滤
+            if start_date or end_date:
+                date_filter = {}
+                if start_date:
+                    date_filter["$gte"] = datetime.fromisoformat(start_date)
+                if end_date:
+                    date_filter["$lte"] = datetime.fromisoformat(end_date + "T23:59:59")
+                query["timestamp"] = date_filter
+
+            # 查询数据
+            cursor = collection.find(query).sort("timestamp", -1).skip(offset).limit(limit)
+
+            # 转换为用户友好格式
+            history = []
+            for record in cursor:
+                # 处理时间戳
+                timestamp = record.get("timestamp")
+                if isinstance(timestamp, str):
+                    formatted_time = timestamp
+                else:
+                    formatted_time = timestamp.isoformat() if timestamp else "未知时间"
+
+                history_item = {
+                    "id": str(record.get("_id", "")),
+                    "timestamp": formatted_time,
+                    "operation": record.get("operation", "未知操作"),
+                    "stage": record.get("stage", ""),
+                    "event": record.get("event", ""),
+                    "trace_id": record.get("trace_id", ""),
+                    "level": record.get("level", "INFO"),
+                    "data": record.get("data", {}),
+                }
+                history.append(history_item)
+
+            client.close()
+            return history
+
+        except Exception as e:
+            self.logger.error(f"获取操作历史记录失败: {e}")
+            # 返回空列表而不是抛出异常，保证系统稳定性
+            return []
 
     def stop_task(self, task_id: str | None = None) -> bool:
         """停止任务
 
         Args:
-            task_id: 任务ID，None时停止当前活跃任务
+            task_id: 任务ID, None时停止当前活跃任务
 
         Returns:
             是否成功停止
         """
         try:
-            # 如果有任务管理器，停止它
+            # 如果有任务管理器, 停止它
             if self.task_manager:
                 self.task_manager.stop()
             return True
@@ -714,7 +778,7 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
             parameters: 参数字典
 
         Returns:
-            验证结果字典，包含is_valid和error_messages
+            验证结果字典, 包含is_valid和error_messages
         """
         error_messages = []
 
@@ -737,6 +801,6 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
 
     def __del__(self):
         """
-        析构函数，确保资源清理
+        析构函数, 确保资清理
         """
         self.stop_task_manager()

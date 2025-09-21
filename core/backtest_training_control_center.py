@@ -29,7 +29,7 @@ class BacktestTrainingControlCenter:
     ):
         self.logger = get_logger("backtest_training_control_center")
         self.config_loader = config_loader or BacktestConfigLoader()
-        # 通过统一装配工厂获取共享实例，避免重复实例与状态分裂
+        # 通过统一装配工厂获取共享实例, 避免重复实例与状态分裂
         try:
             from core.system_status import assemble_runtime_services
 
@@ -40,7 +40,7 @@ class BacktestTrainingControlCenter:
             self.training_manager = assembled.get("training_manager")
             self.data_manager = assembled.get("data_manager")
         except Exception:
-            # 兜底：若装配失败，回退到本地实例（保持兼容，不影响交互命令行使用）
+            # 兜底: 若装配失败, 回退到本地实例（保持兼容, 不影响交互命令行使用）
             self.system_status = SystemStatus()
             self.task_manager = TaskManager(system_status=self.system_status)
             self.backtest_engine = backtest_engine or BacktestEngine()
@@ -78,7 +78,7 @@ class BacktestTrainingControlCenter:
                 self.system_status.update_status("backtest_training_center", "stopped")
                 break
             else:
-                print("无效的选择，请重新输入")
+                print("无效的选择, 请重新输入")
 
     def _show_main_menu(self):
         """
@@ -322,7 +322,7 @@ class BacktestTrainingControlCenter:
         for service, service_status in status.get("services", {}).items():
             print(f"  - {service}: {service_status}")
 
-        print("\n资源使用:")
+        print("\n资使用:")
         print(f"  - 内存使用率: {resources.get('memory_usage', '未知')}%")
         print(f"  - 磁盘使用率: {resources.get('disk_usage', '未知')}%")
 
@@ -342,7 +342,7 @@ class BacktestTrainingControlCenter:
             策略实例
         """
         # 这里需要根据实际策略类来实例化
-        # 示例代码，实际需要根据项目中的策略类进行修改
+        # 示例代码, 实际需要根据项目中的策略类进行修改
         try:
             if strategy_name == "DoubleLayerArbitration":
                 # 1. 创建依赖实例
@@ -356,7 +356,7 @@ class BacktestTrainingControlCenter:
                     signal_converter=signal_converter,
                 )
             elif strategy_name == "ConservativeTrader":
-                # ConservativeTrader 是 StableTrader 的别名，使用相同的配置
+                # ConservativeTrader 是 StableTrader 的别名, 使用相同的配置
                 # 我们从 backtest_engine 获取配置
                 if self.backtest_engine and self.backtest_engine.config:
                     # 创建依赖实例
@@ -369,7 +369,7 @@ class BacktestTrainingControlCenter:
                     )
                 else:
                     self.logger.error(
-                        "BacktestEngine未正确配置，无法创建ConservativeTrader(StableTrader)"
+                        "BacktestEngine未正确配置, 无法创建ConservativeTrader(StableTrader)"
                     )
                     return None
             elif (

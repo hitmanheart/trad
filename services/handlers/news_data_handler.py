@@ -2,7 +2,7 @@
 """
 新闻数据处理器
 
-整合现有的新闻数据下载、验证、缺口分析功能。
+整合现有的新闻数据下载、验证、缺口分析功能.
 """
 
 import logging
@@ -10,14 +10,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from core.data.data_validation_framework import DataValidationFramework, ValidationLevel
+from infra.persistence.data_validation_framework import DataValidationFramework, ValidationLevel
 from services.news_data_downloader import NewsDataDownloader
 
 
 class NewsDataHandler:
     """新闻数据处理器
 
-    整合现有的新闻数据下载、验证功能。
+    整合现有的新闻数据下载、验证功能.
     """
 
     def __init__(self):
@@ -49,7 +49,7 @@ class NewsDataHandler:
             symbols: 股票代码列表
             start_date: 开始日期
             end_date: 结束日期
-            **kwargs: 其他参数，包括 news_types (新闻数据类型列表)
+            **kwargs: 其他参数, 包括 news_types (新闻数据类型列表)
 
         Returns:
             Dict[str, Any]: 下载结果
@@ -59,8 +59,7 @@ class NewsDataHandler:
             news_types = kwargs.get("news_types", list(self.news_data_types.keys()))
 
             self.logger.info(
-                f"开始下载新闻数据: {len(symbols)} 只股票, {len(news_types)} 种类型, "
-                f"{start_date} 到 {end_date}"
+                f"开始下载新闻数据: {len(symbols)} 只股票, {len(news_types)} 种类型, {start_date} 到 {end_date}"
             )
 
             # 使用现有的NewsDataDownloader
@@ -83,7 +82,7 @@ class NewsDataHandler:
         """验证新闻数据
 
         Args:
-            data_path: 数据路径（可选，默认使用配置的路径）
+            data_path: 数据路径（可选, 默认使用配置的路径）
 
         Returns:
             Dict[str, Any]: 验证结果
@@ -149,7 +148,7 @@ class NewsDataHandler:
                             {
                                 "level": "warning",
                                 "category": "file_size",
-                                "message": "文件过小，可能数据不完整",
+                                "message": "文件过小, 可能数据不完整",
                                 "file_path": str(file_path),
                                 "details": {"size": file_path.stat().st_size},
                             }
@@ -229,7 +228,7 @@ class NewsDataHandler:
     ) -> dict[str, list[tuple]]:
         """获取新闻数据缺口
 
-        新闻数据通常不需要严格的连续性检查，这里提供基础的缺口分析。
+        新闻数据通常不需要严格的连续性检查, 这里提供基础的缺口分析.
 
         Args:
             symbols: 股票代码列表
@@ -252,7 +251,7 @@ class NewsDataHandler:
                     news_file = self.news_data_dir / news_type / f"{symbol}.csv"
 
                     if not news_file.exists():
-                        # 如果文件不存在，整个时间段都是缺口
+                        # 如果文件不存在, 整个时间段都是缺口
                         symbol_gaps.append((start_date, end_date))
                     else:
                         try:
@@ -294,7 +293,7 @@ class NewsDataHandler:
 
         except Exception as e:
             self.logger.error(f"新闻数据缺口分析失败: {e}")
-            # 返回空缺口，表示无法分析
+            # 返回空缺口, 表示无法分析
             return {symbol: [] for symbol in symbols}
 
     def _merge_gaps(self, gaps: list[tuple]) -> list[tuple]:

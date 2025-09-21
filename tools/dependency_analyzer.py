@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """
 模块依赖关系分析工具
-分析项目中的模块导入关系，识别循环依赖
-"""
+分析项目中的模块导入关系，查找循环依赖"""
 
 import ast
 import os
@@ -21,7 +20,7 @@ class DependencyAnalyzer:
         self.modules: set[str] = set()
 
     def analyze_file(self, file_path: Path) -> list[str]:
-        """分析单个Python文件的导入依赖"""
+        """分析一个Python文件的导入依赖"""
         try:
             with open(file_path, encoding="utf-8") as f:
                 content = f.read()
@@ -46,22 +45,22 @@ class DependencyAnalyzer:
         """获取文件对应的模块名"""
         relative_path = file_path.relative_to(self.project_root)
 
-        # 移除.py扩展名
+        # 去除.py后缀
         if relative_path.suffix == ".py":
             relative_path = relative_path.with_suffix("")
 
-        # 将路径转换为模块名
+        # 路径转换为模块名
         module_parts = list(relative_path.parts)
 
-        # 如果是__init__.py，使用父目录名
+        # 去除__init__.py，使其成为模块名
         if module_parts[-1] == "__init__":
             module_parts = module_parts[:-1]
 
         return ".".join(module_parts)
 
     def is_internal_module(self, module_name: str) -> bool:
-        """判断是否为项目内部模块"""
-        # 检查是否为相对导入或项目内模块
+        """判断是否为项目内模块"""
+        # 作为内部模块的前缀
         internal_prefixes = [
             "core",
             "ui",
@@ -82,10 +81,10 @@ class DependencyAnalyzer:
         """扫描整个项目的依赖关系"""
         print(f"Scanning project: {self.project_root}")
 
-        # 收集所有Python文件
+        # 查找所有Python文件
         python_files = []
         for root, dirs, files in os.walk(self.project_root):
-            # 跳过一些目录
+            # 跳过隐藏目录
             dirs[:] = [
                 d for d in dirs if not d.startswith(".") and d not in ["__pycache__", "venv", "env"]
             ]
@@ -96,7 +95,7 @@ class DependencyAnalyzer:
 
         print(f"Found {len(python_files)} Python files")
 
-        # 分析每个文件的依赖
+        # 分析每个文件
         for file_path in python_files:
             module_name = self.get_module_name(file_path)
             self.modules.add(module_name)
@@ -104,7 +103,7 @@ class DependencyAnalyzer:
             imports = self.analyze_file(file_path)
 
             for import_name in imports:
-                # 只关注内部模块
+                # 注册内部模块
                 if self.is_internal_module(import_name):
                     self.dependencies[module_name].add(import_name)
                     self.reverse_dependencies[import_name].add(module_name)
@@ -117,7 +116,7 @@ class DependencyAnalyzer:
 
         def dfs(node: str, path: list[str]) -> bool:
             if node in rec_stack:
-                # 找到循环，提取循环部分
+                # 找到循环依赖，记录循环
                 cycle_start = path.index(node)
                 cycle = path[cycle_start:] + [node]
                 cycles.append(cycle)
@@ -201,7 +200,7 @@ class DependencyAnalyzer:
                 print(f"  {module}: {count} 个依赖")
 
         # 被依赖最多的模块
-        print("\n🎯 被依赖最多的模块 (Top 10):")
+        print("\n📉 被依赖最多的模块 (Top 10):")
         top_depended = self.get_top_depended_modules(10)
         for module, count in top_depended:
             if count > 0:

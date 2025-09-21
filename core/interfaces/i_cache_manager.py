@@ -1,12 +1,12 @@
 """缓存管理接口定义
 
-定义统一的缓存管理抽象接口，支持多级缓存和不同存储后端。
-通过接口抽象实现缓存策略与业务逻辑的解耦。
+定义统一的缓存管理抽象接口, 支持多级缓存和不同存储后端.
+通过接口抽象实现缓存策略与业务逻辑的解耦.
 """
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any
 
 
@@ -17,21 +17,15 @@ class CacheStats:
     hits: int = 0
     misses: int = 0
     hit_rate: float = 0.0
-    miss_rate: float = 0.0
     total_keys: int = 0
     memory_usage: int = 0
-    memory_entries: int = 0
-    disk_entries: int = 0
-    total_memory_size: int = 0
-    total_disk_size: int = 0
     evictions: int = 0
-    last_cleanup: datetime | None = None
 
 
 class ICacheManager(ABC):
     """缓存管理接口
 
-    定义统一的缓存管理抽象，支持：
+    定义统一的缓存管理抽象, 支持:
     - 多级缓存 (内存、Redis、文件)
     - TTL过期管理
     - 批量操作
@@ -47,7 +41,7 @@ class ICacheManager(ABC):
             default: 默认值
 
         Returns:
-            缓存值，不存在时返回default
+            缓存值, 不存在时返回default
         """
         pass
 
@@ -131,7 +125,7 @@ class ICacheManager(ABC):
         """清除缓存
 
         Args:
-            pattern: 键模式，None表示清除所有
+            pattern: 键模式, None表示清除所有
 
         Returns:
             清除的数量
@@ -146,7 +140,7 @@ class ICacheManager(ABC):
             key: 缓存键
 
         Returns:
-            剩余秒数，-1表示永不过期，None表示不存在
+            剩余秒数, -1表示永不过期, None表示不存在
         """
         pass
 
@@ -168,7 +162,7 @@ class ICacheManager(ABC):
         """获取缓存统计信息
 
         Returns:
-            统计信息字典，包含命中率、大小等
+            统计信息字典, 包含命中率、大小等
         """
         pass
 
@@ -202,48 +196,11 @@ class ICacheManager(ABC):
         """
         pass
 
-    # 缓存事件通知相关方法
-    def enable_cache_events(self) -> bool:
-        """启用缓存事件通知
-
-        Returns:
-            是否成功启用
-        """
-        return False
-
-    def disable_cache_events(self) -> bool:
-        """禁用缓存事件通知
-
-        Returns:
-            是否成功禁用
-        """
-        return False
-
-    def is_cache_events_enabled(self) -> bool:
-        """检查缓存事件通知是否启用
-
-        Returns:
-            是否启用缓存事件通知
-        """
-        return False
-
-    def register_cache_dependency(self, parent_key: str, dependent_key: str) -> bool:
-        """注册缓存依赖关系
-
-        Args:
-            parent_key: 父缓存键
-            dependent_key: 依赖的缓存键
-
-        Returns:
-            是否成功注册
-        """
-        return False
-
 
 class ICacheLayer(ABC):
     """缓存层接口
 
-    定义单个缓存层的接口，用于多级缓存的实现。
+    定义单个缓存层的接口, 用于多级缓存的实现.
     """
 
     @abstractmethod
@@ -260,7 +217,7 @@ class ICacheLayer(ABC):
         """获取缓存层优先级
 
         Returns:
-            优先级数字，越小优先级越高
+            优先级数字, 越小优先级越高
         """
         pass
 
@@ -278,6 +235,6 @@ class ICacheLayer(ABC):
         """获取缓存层容量
 
         Returns:
-            容量限制，None表示无限制
+            容量限制, None表示无限制
         """
         pass

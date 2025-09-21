@@ -91,7 +91,7 @@ class RiskParameterOptimizer:
         """
         训练模型
         :param state: 当前状态
-        :param action: 采取的行动
+        :param action: 采取的行为
         :param reward: 奖励
         :param next_state: 下一个状态
         :param done: 是否结束

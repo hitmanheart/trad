@@ -1,7 +1,7 @@
 """统一队列处理器
 
-整合事件驱动和文件监听两个数据源，实现去抖+批量处理机制。
-提供版本指纹去重、WAL崩溃恢复、原子文件操作等核心功能。
+整合事件驱动和文件监听两个数据, 实现去抖+批量处理机制.
+提供版本指纹去重、WAL崩溃恢复、原子文件操作等核心功能.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from .events import DataSaveEvent
 
 @dataclass
 class FileFingerprint:
-    """文件指纹，用于去重检测"""
+    """文件指纹, 用于去重检测"""
 
     path: str
     mtime: float
@@ -49,11 +49,11 @@ class ProcessingTask:
 class UnifiedQueueProcessor:
     """统一队列处理器
 
-    核心功能：
-    1. 去抖+批量处理：相同文件的多次变更合并为一次处理
-    2. 版本指纹去重：基于(mtime, size, hash)避免重复处理
-    3. WAL崩溃恢复：写前日志确保处理的原子性
-    4. 原子文件操作：防护半成品文件
+    核心功能:
+    1. 去抖+批量处理: 相同文件的多次变更合并为一次处理
+    2. 版本指纹去重: 基于(mtime, size, hash)避免重复处理
+    3. WAL崩溃恢复: 写前日志确保处理的原子性
+    4. 原子文件操作: 防护半成品文件
     """
 
     _instance: UnifiedQueueProcessor | None = None
@@ -140,7 +140,7 @@ class UnifiedQueueProcessor:
         """提交事件到队列
 
         Returns:
-            bool: True表示事件被接受，False表示被去重跳过
+            bool: True表示事件被接受, False表示被去重跳过
         """
         with self._lock:
             if not self._running:
@@ -167,7 +167,7 @@ class UnifiedQueueProcessor:
             # 创建处理任务
             task = ProcessingTask(event=event, fingerprint=fingerprint)
 
-            # 如果是相同文件的重复事件，更新任务（去抖）
+            # 如果是相同文件的重复事件, 更新任务（去抖）
             if event.file_path in self._pending_tasks:
                 old_task = self._pending_tasks[event.file_path]
                 task.retry_count = old_task.retry_count
@@ -189,7 +189,7 @@ class UnifiedQueueProcessor:
             stat = path_obj.stat()
             fingerprint = FileFingerprint(path=file_path, mtime=stat.st_mtime, size=stat.st_size)
 
-            # 可选：计算文件内容哈希
+            # 可选: 计算文件内容哈希
             if self.enable_file_hash and stat.st_size < 10 * 1024 * 1024:  # 小于10MB
                 try:
                     with open(file_path, "rb") as f:
@@ -263,7 +263,7 @@ class UnifiedQueueProcessor:
             self._clear_wal_entry(wal_entry["batch_id"])
 
         except Exception as e:
-            # 处理失败，记录错误
+            # 处理失败, 记录错误
             with self._lock:
                 self._stats["errors"] += 1
 
@@ -298,7 +298,7 @@ class UnifiedQueueProcessor:
             if not os.path.exists(self.wal_file_path):
                 return
 
-            # 读取所有条目，过滤掉已完成的
+            # 读取所有条目, 过滤掉已完成的
             remaining_entries = []
             with open(self.wal_file_path, encoding="utf-8") as f:
                 for line in f:
@@ -361,7 +361,7 @@ class UnifiedQueueProcessor:
             # 清空WAL文件（恢复完成）
             if recovered_count > 0:
                 open(self.wal_file_path, "w").close()
-                print(f"WAL恢复完成，共恢复{recovered_count}个批次")
+                print(f"WAL恢复完成, 共恢复{recovered_count}个批次")
 
         except Exception as e:
             print(f"WAL恢复失败: {e}")

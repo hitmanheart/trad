@@ -1,6 +1,6 @@
 """模型持久化工厂
 
-根据配置自动选择和创建合适的持久化策略。
+根据配置自动选择和创建合适的持久化策略.
 """
 
 import os
@@ -27,7 +27,7 @@ class PersistenceType(Enum):
 class ModelPersistenceFactory:
     """模型持久化工厂
 
-    负责根据配置创建合适的持久化实现：
+    负责根据配置创建合适的持久化实现:
     - 支持多种持久化策略
     - 自动检测最佳策略
     - 统一配置管理
@@ -157,12 +157,12 @@ class ModelPersistenceFactory:
         """自动确定最佳持久化类型"""
         config_type = config.get("type", PersistenceType.AUTO)
 
-        # 如果是字符串，转换为枚举
+        # 如果是字符串, 转换为枚举
         if isinstance(config_type, str):
             try:
                 config_type = PersistenceType(config_type)
             except ValueError:
-                logger.warning(f"未知的持久化类型: {config_type}，使用AUTO模式")
+                logger.warning(f"未知的持久化类型: {config_type}, 使用AUTO模式")
                 config_type = PersistenceType.AUTO
 
         if config_type != PersistenceType.AUTO:
@@ -172,7 +172,7 @@ class ModelPersistenceFactory:
         try:
             # 优先尝试MongoDB（如果在Docker环境中）
             if cls._is_mongodb_available(config["mongodb"]):
-                logger.info("检测到MongoDB可用，使用MongoDB持久化")
+                logger.info("检测到MongoDB可用, 使用MongoDB持久化")
                 return PersistenceType.MONGODB
         except Exception as e:
             logger.debug(f"MongoDB不可用: {e}")
@@ -325,5 +325,5 @@ def get_default_model_persistence() -> IModelPersistence:
 
 
 def cleanup_model_persistence() -> None:
-    """清理模型持久化资源"""
+    """清理模型持久化资"""
     ModelPersistenceFactory.clear_cache()

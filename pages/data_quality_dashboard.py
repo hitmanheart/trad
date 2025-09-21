@@ -34,9 +34,9 @@ def load_report_data(report_path):
 
 def display_summary(summary):
     """Displays the summary section of the report."""
-    st.header("报告摘要")
+    st.header("报告概要")
     if not summary:
-        st.warning("报告中无摘要信息。")
+        st.warning("报告中无概要信息。")
         return
 
     cols = st.columns(4)
@@ -48,7 +48,7 @@ def display_summary(summary):
 
 def display_detail_section(title, data, columns_to_display=None):
     """Generic function to display a detail section with a title and data."""
-    with st.expander(f"{title} (共 {len(data)} 条记录)", expanded=False):
+    with st.expander(f"{title} ({len(data)} 条记录)", expanded=False):
         if not data:
             st.info("无相关数据。")
             return
@@ -72,9 +72,9 @@ def display_detail_section(title, data, columns_to_display=None):
 report_file = get_latest_report()
 
 if not report_file:
-    st.warning("未找到数据质量报告。请先运行数据处理流程。")
+    st.warning("未找到数据质量报告。请先运行数据验证程序。")
 else:
-    st.success(f"成功加载最新报告: `{report_file}`")
+    st.success(f"成功加载报告文件: `{report_file}`")
     report_data = load_report_data(report_file)
 
     if report_data:
@@ -86,12 +86,12 @@ else:
         # Display detailed sections
         display_detail_section("初始状态", report_data.get("initial_state", {}))
         display_detail_section("最终状态", report_data.get("final_state", {}))
-        display_detail_section("重复值检测", report_data.get("duplicates_detected", []))
+        display_detail_section("重复检测", report_data.get("duplicates_detected", []))
         display_detail_section(
             "缺失值处理",
             report_data.get("missing_values_handled", []),
         )
         display_detail_section(
-            "异常值处理",
+            "异常值检测",
             report_data.get("outliers_detected", []),
         )

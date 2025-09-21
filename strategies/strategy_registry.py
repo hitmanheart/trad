@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
 """
 策略注册表模块
-
-作为所有策略（人工/自动生成）的中央档案库，统一管理策略的元数据、版本、状态
-以及环境亲和度。支持策略的生命周期管理，从注册到退役的完整流程。
-
-主要功能：
-1. 策略注册与发现
-2. 状态生命周期管理
-3. 环境亲和度追踪
-4. 版本控制
-5. 与两级优化引擎集成
-"""
+作为各种策略，人工/自动生成，其中央档案馆和管理器，追踪策略的生命周期和表现，
+以及不同市场环境下的适应度。主要功能包括：
+1. 策略注册和查询
+2. 生命周期管理
+3. 环境适应度追踪
+4. 版本管理
+5. 支持两级传播和演化"""
 
 from __future__ import annotations
 
@@ -29,13 +25,13 @@ logger = get_logger(__name__)
 
 
 class StrategyStatus(Enum):
-    """策略生命周期状态"""
+    """策略的状态"""
 
-    PENDING = "pending"  # 待验证
+    PENDING = "pending"  # 待审核
     ACTIVE = "active"  # 活跃中
     SUSPENDED = "suspended"  # 暂停使用
     RETIRED = "retired"  # 已退役
-    FAILED = "failed"  # 验证失败
+    FAILED = "failed"  # 错误失败
 
 
 class StrategyType(Enum):
@@ -62,7 +58,7 @@ class StrategyMetadata:
     tags: list[str] | None = None  # 标签列表
     parameters: dict[str, Any] | None = None  # 策略参数
     performance_metrics: dict[str, Any] | None = None  # 性能指标
-    environment_affinity: dict[str, float] | None = None  # 环境亲和度
+    environment_affinity: dict[str, float] | None = None  # 环境适应度
 
 
 class StrategyRegistry:
@@ -157,7 +153,7 @@ class StrategyRegistry:
     def list_strategies(
         self, status: StrategyStatus | None = None, strategy_type: StrategyType | None = None
     ) -> list[StrategyMetadata]:
-        """列出策略列表"""
+        """查询策略列表"""
         registry = self._load_registry()
         strategies = []
         for strategy_data in registry["strategies"].values():
@@ -169,27 +165,27 @@ class StrategyRegistry:
         return strategies
 
     def get_pending_strategies(self) -> list[StrategyMetadata]:
-        """获取待验证的策略列表"""
+        """获取待审核策略列表"""
         return self.list_strategies(status=StrategyStatus.PENDING)
 
     def get_active_strategies(self) -> list[StrategyMetadata]:
-        """获取活跃的策略列表"""
+        """获取活跃策略列表"""
         return self.list_strategies(status=StrategyStatus.ACTIVE)
 
     def delete_strategy(self, strategy_id: str) -> bool:
-        """删除策略（软删除，标记为RETIRED）"""
+        """删除策略，软删除，标记为RETIRED"""
         return self.update_strategy_status(strategy_id, StrategyStatus.RETIRED)
 
     def register_generated_strategy(self, strategy_data: dict[str, Any]) -> str:
         """
-        注册自动生成的策略（简化接口）
+        注册自动生成的策略，简化接口
         Args:
-            strategy_data: 包含策略信息的数据字典
+            strategy_data: 包含策略信息的参数字典
         Returns:
             策略ID
         """
         metadata = StrategyMetadata(
-            strategy_id="",  # 将由 register_strategy 生成
+            strategy_id="",  # 由 register_strategy 生成
             name=strategy_data.get("name", "自动生成策略"),
             description=strategy_data.get("description", ""),
             type=StrategyType.GENERATED.value,
@@ -215,24 +211,24 @@ def get_registry() -> StrategyRegistry:
     return _registry_instance
 
 
-# 便捷的API函数
+# 便捷API函数
 def register_strategy(metadata: StrategyMetadata) -> str:
-    """注册策略（便捷API）"""
+    """注册策略，便捷API"""
     return get_registry().register_strategy(metadata)
 
 
 def get_strategy(strategy_id: str) -> StrategyMetadata | None:
-    """获取策略（便捷API）"""
+    """获取策略，便捷API"""
     return get_registry().get_strategy(strategy_id)
 
 
 def list_pending_strategies() -> list[StrategyMetadata]:
-    """获取待验证策略（便捷API）"""
+    """获取待审核策略，便捷API"""
     return get_registry().get_pending_strategies()
 
 
 def update_strategy_status(strategy_id: str, status: StrategyStatus) -> bool:
-    """更新策略状态（便捷API）"""
+    """更新策略状态，便捷API"""
     return get_registry().update_strategy_status(strategy_id, status)
 
 
@@ -262,4 +258,4 @@ if __name__ == "__main__":
     print(f"更新策略状态为: {StrategyStatus.ACTIVE.value}")
 
     pending_strategies = list_pending_strategies()
-    print(f"待验证策略数量: {len(pending_strategies)}")
+    print(f"待审核策略数量: {len(pending_strategies)}")

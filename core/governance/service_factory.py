@@ -2,9 +2,9 @@
 """
 服务治理工厂
 
-提供统一的服务创建、注册和管理机制，确保所有服务都遵循标准化的治理规范。
+提供统一的服务创建、注册和管理机制, 确保所有服务都遵循标准化的治理规范.
 
-核心功能：
+核心功能:
 1. 服务实例创建和管理
 2. 服务注册和发现
 3. 服务健康状态监控
@@ -19,13 +19,9 @@ from typing import Any
 
 from config.unified_config import UnifiedConfigManager
 from core.audit import audit_logger, generate_trace_id
-from core.governance.adapters.concrete_data_operation_service_adapter import (
-    ConcreteDataOperationServiceAdapter,
-)
-from core.governance.adapters.concrete_unified_data_downloader_adapter import (
-    ConcreteUnifiedDataDownloaderAdapter,
-)
+from core.governance.adapters.data_operation_service_adapter import DataOperationServiceAdapter
 from core.governance.adapters.data_orchestrator_adapter import DataOrchestratorAdapter
+from core.governance.adapters.unified_data_downloader_adapter import UnifiedDataDownloaderAdapter
 from core.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
 
 
@@ -52,7 +48,7 @@ class ServiceRegistry:
             service_name = service.service_name
 
             if service_name in self._services:
-                self.logger.warning(f"服务 {service_name} 已存在，将被替换")
+                self.logger.warning(f"服务 {service_name} 已存在, 将被替换")
 
             self._services[service_name] = service
             if config:
@@ -181,7 +177,7 @@ class ServiceRegistry:
 class ServiceGovernanceFactory:
     """服务治理工厂
 
-    负责创建、配置和管理符合治理标准的服务实例。
+    负责创建、配置和管理符合治理标准的服务实例.
     """
 
     def __init__(self, config_manager: UnifiedConfigManager | None = None):
@@ -389,7 +385,7 @@ class ServiceGovernanceFactory:
         service_name: str = "unified_data_downloader",
         service_config: dict[str, Any] | None = None,
         auto_register: bool = True,
-    ) -> ConcreteUnifiedDataDownloaderAdapter:
+    ) -> UnifiedDataDownloaderAdapter:
         """
         创建统一数据下载器适配器
 
@@ -402,7 +398,7 @@ class ServiceGovernanceFactory:
             统一数据下载器适配器实例
         """
         return self.create_service(
-            service_class=ConcreteUnifiedDataDownloaderAdapter,
+            service_class=UnifiedDataDownloaderAdapter,
             service_name=service_name,
             service_config=service_config,
             auto_register=auto_register,
@@ -413,7 +409,7 @@ class ServiceGovernanceFactory:
         service_name: str = "data_operation_service",
         service_config: dict[str, Any] | None = None,
         auto_register: bool = True,
-    ) -> ConcreteDataOperationServiceAdapter:
+    ) -> DataOperationServiceAdapter:
         """
         创建数据操作服务适配器
 
@@ -426,7 +422,7 @@ class ServiceGovernanceFactory:
             数据操作服务适配器实例
         """
         return self.create_service(
-            service_class=ConcreteDataOperationServiceAdapter,
+            service_class=DataOperationServiceAdapter,
             service_name=service_name,
             service_config=service_config,
             auto_register=auto_register,

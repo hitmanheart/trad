@@ -13,8 +13,8 @@ import os
 import pandas as pd
 
 from config.path_manager import PathManager
-from services.gap_analysis_service import get_gap_analysis_service
-from services.unified_data_status_service import unified_data_status_service
+from core.services.gap_analysis_service import get_gap_analysis_service
+from core.services.unified_data_status_service import unified_data_status_service
 from trad_data.metadata.manager_factory import MetaManagerFactory
 
 
@@ -58,7 +58,7 @@ def investigate_path_consistency():
                 if os.path.exists(daily_dir):
                     daily_files = os.listdir(daily_dir)
                     print(f"日线数据目录文件数: {len(daily_files)}")
-                    print(f"前5个文件/目录: {daily_files[:5]}")
+                    print(f"前五个文件/目录: {daily_files[:5]}")
 
         # 3. 检查MetaManager的路径配置
         print("\n3. MetaManager路径配置:")
@@ -212,7 +212,7 @@ def investigate_system_vs_ground_truth():
                 print(
                     f"  缺口{i + 1}: {gap.get('symbol')} ("
                     f"{gap.get('start_date')} - {gap.get('end_date')}, "
-                    f"{gap.get('missing_days')}天)"
+                    f"{gap.get('missing_days')}天"
                 )
 
         # 2. 地面真值验证
@@ -253,7 +253,7 @@ def investigate_system_vs_ground_truth():
 
             print(f"  {symbol}: 文件存在={file_exists}, 数据信息={data_info}")
 
-        # 3. 一致性对比
+        # 3. 一致性对比分析
         print("\n3. 一致性对比分析:")
 
         system_gaps_symbols = set()

@@ -91,7 +91,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
     - 深度集成FundBehaviorAnalyzer的专业分析能力
     - 支持多维度资金数据特征工程
     - 实现资金行为特有的评估指标
-    - 保持向后兼容性
+    - 提供向后兼容性
     """
 
     def __init__(self, config: TrainingConfig, trader_id: str = None):
@@ -111,15 +111,15 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
 
         # 动态评估目标配置
         self.base_info_ratio = 0.32  # 基础信息比率目标（最低阈值）
-        self.target_info_ratio = 0.5  # 目标信息比率（追求目标）
+        self.target_info_ratio = 0.5  # 目标信息比率（能力目标）
         self.base_win_rate = 0.52  # 基础胜率目标
 
-        # 简化的IR评估参数（最低0.32，目标>0.5）
+        # 简化的IR评估参数（最低0.32，目标0.5）
         self.market_env_ir_map = {
-            "stable": 0.45,  # 平稳市
-            "volatile": 0.32,  # 大波动市（最低阈值）
-            "trending": 0.40,  # 趋势市
-            "sideways": 0.50,  # 震荡市
+            "stable": 0.45,  # 平稳市场
+            "volatile": 0.32,  # 大波动市场（最低阈值）
+            "trending": 0.40,  # 趋势市场
+            "sideways": 0.50,  # 震荡市场
         }
 
         self.strategy_maturity_ir_map = {
@@ -137,9 +137,9 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         logger.info(f"初始化资金数据训练引擎: {self.trader_id}")
         logger.info(
             f"评估目标: 信息比率最低{self.base_info_ratio}，"
-            f"追求>{self.target_info_ratio}, 胜率>{self.base_win_rate}"
+            f"能力>{self.target_info_ratio}, 胜率>{self.base_win_rate}"
         )
-        logger.info("支持动态IR评估：根据市场环境、策略成熟度、仓位体量动态调整目标")
+        logger.info("支持动态IR评估，根据市场环境、策略成熟度、仓位体量动态调整目标")
 
     def prepare_training_data(
         self, symbols: list[str] = None, start_date: str = None, end_date: str = None, **kwargs
@@ -320,14 +320,14 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
 
         # 调整特征维度
         if X.shape[-1] != self.feature_dim:
-            # 简单的维度调整：截断或填充
+            # 简单的维度调整，未来可扩展
             if X.shape[-1] > self.feature_dim:
                 X = X[:, :, : self.feature_dim]
             else:
                 padding = np.zeros((X.shape[0], X.shape[1], self.feature_dim - X.shape[-1]))
                 X = np.concatenate([X, padding], axis=-1)
 
-        # 划分训练和验证集
+        # 分割训练和验证集
         split_idx = int(len(X) * (1 - self.config.validation_split))
         X_train, X_val = X[:split_idx], X[split_idx:]
         y_train, y_val = y[:split_idx], y[split_idx:]
@@ -362,7 +362,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
             return None
 
         elif self.config.mode == TrainingMode.HYBRID:
-            # 混合模式：创建Transformer模型，PPO模型稍后创建
+            # 混合模式：创建Transformer模型，PPO模型后续创建
             self.transformer_model = FundFlowTransformer(
                 input_dim=self.feature_dim, hidden_dim=128, num_heads=8, num_layers=4, output_dim=3
             )
@@ -484,7 +484,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
             "val_accuracy": val_accs,
         }
 
-        # 动态评估成功标准
+        # 动态评估指标
         market_env = self.get_market_environment_assessment()
         strategy_maturity = self.assess_strategy_maturity()
         # 假设中等仓位体量，实际使用时应该传入真实参数
@@ -526,36 +526,53 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
 
         return TrainingResult(success=False, error_message="强化学习训练功能待实现")
 
-    def _train_hybrid(self, data: Any, **kwargs) -> TrainingResult:
+    def get_market_environment_assessment(self) -> str:
         """
-        混合训练逻辑
+        评估当前市场环境
 
-        实现监督学习预训练 + 强化学习微调的策略
+        返回市场环境类型：stable, volatile, trending, sideways
         """
-        logger.info("开始混合训练：监督学习预训练 + 强化学习微调")
+        # 简化实现，实际应该基于市场数据分析
+        return "stable"
 
-        sl_data, rl_data = data
+    def assess_strategy_maturity(self) -> str:
+        """
+        评估策略成熟度
 
-        # 第一阶段：监督学习预训练
-        logger.info("第一阶段：监督学习预训练")
-        sl_result = self._execute_sl_training(*sl_data, **kwargs)
+        返回策略成熟度：mature, developing, experimental
+        """
+        # 简化实现，实际应该基于策略历史表现
+        return "developing"
 
-        if not sl_result.success:
-            return TrainingResult(
-                success=False, error_message=f"监督学习预训练失败: {sl_result.error_message}"
-            )
+    def calculate_dynamic_ir_target(
+        self,
+        market_env: str,
+        strategy_maturity: str,
+        position_size: str,
+        current_win_rate: float,
+    ) -> float:
+        """
+        计算动态信息比率目标
 
-        # 第二阶段：强化学习微调（暂时跳过）
-        logger.info("第二阶段：强化学习微调（暂时跳过）")
+        基于市场环境、策略成熟度、仓位体量动态调整IR目标
+        """
+        base_ir = self.market_env_ir_map.get(market_env, 0.40)
+        maturity_ir = self.strategy_maturity_ir_map.get(strategy_maturity, 0.40)
+        position_ir = self.position_size_ir_map.get(position_size, 0.40)
 
-        # 返回监督学习的结果
-        sl_result.metadata["training_mode"] = "hybrid"
-        sl_result.metadata["sl_completed"] = True
-        sl_result.metadata["rl_completed"] = False
+        # 加权平均计算动态目标
+        dynamic_target = base_ir * 0.4 + maturity_ir * 0.3 + position_ir * 0.3
 
-        return sl_result
+        # 确保不低于最低阈值
+        dynamic_target = max(dynamic_target, self.base_info_ratio)
 
-    def evaluate(self, test_data: Any, **kwargs) -> dict[str, float]:
+        # 如果当前胜率很高，可以适当提高目标
+        if current_win_rate > 0.6:
+            dynamic_target = min(dynamic_target * 1.1, self.target_info_ratio)
+
+        return round(dynamic_target, 3)
+
+    def evaluate_model_performance(self, test_data: Any, **kwargs) -> dict[str, Any]:
         """
         评估模型性能
 
@@ -565,225 +582,73 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
             return {"error": "模型未训练"}
 
         # 基础评估指标
-        metrics = {
-            "accuracy": 0.0,
-            "precision": 0.0,
-            "recall": 0.0,
-            "f1_score": 0.0,
-            "information_ratio": 0.0,
-            "win_rate": 0.0,
+        base_metrics = super().evaluate_model_performance(test_data, **kwargs)
+
+        # 资金行为特有指标
+        fund_specific_metrics = {
+            "fund_flow_prediction_accuracy": 0.0,  # 资金流向预测准确率
+            "large_flow_capture_rate": 0.0,  # 大额资金流向捕获率
+            "timing_precision": 0.0,  # 时机把握精度
         }
 
-        # 这里需要实现具体的评估逻辑
-        logger.info("模型评估功能待完善")
+        # 合并指标
+        base_metrics.update(fund_specific_metrics)
+        return base_metrics
 
-        return metrics
-
-    def predict(self, input_data: Any, **kwargs) -> Any:
+    def save_model(self, model_path: str, **kwargs) -> bool:
         """
-        使用训练好的模型进行预测
+        保存模型
 
-        返回资金流向预测结果
+        保存Transformer模型和相关配置
         """
-        if self.transformer_model is None:
-            raise ValueError("模型未训练，无法进行预测")
-
-        self.transformer_model.eval()
-
-        with torch.no_grad():
-            if isinstance(input_data, np.ndarray):
-                input_tensor = torch.FloatTensor(input_data)
+        try:
+            if self.transformer_model is not None:
+                torch.save(
+                    {
+                        "model_state_dict": self.transformer_model.state_dict(),
+                        "config": self.config.__dict__,
+                        "feature_dim": self.feature_dim,
+                        "sequence_length": self.sequence_length,
+                    },
+                    model_path,
+                )
+                logger.info(f"模型已保存到: {model_path}")
+                return True
             else:
-                input_tensor = input_data
+                logger.warning("没有可保存的模型")
+                return False
+        except Exception as e:
+            logger.error(f"保存模型失败: {e}")
+            return False
 
-            predictions = self.transformer_model(input_tensor)
-
-        return predictions.numpy() if isinstance(predictions, torch.Tensor) else predictions
-
-    def get_fund_behavior_analysis(self, symbol: str, trigger_date: str) -> dict[str, Any]:
+    def load_model(self, model_path: str, **kwargs) -> bool:
         """
-        获取资金行为分析结果
+        加载模型
 
-        集成FundBehaviorAnalyzer的专业分析能力
+        加载预训练的Transformer模型
         """
-        return self.fund_analyzer.get_fund_data_and_analyze(symbol, trigger_date)
+        try:
+            checkpoint = torch.load(model_path, map_location="cpu")
 
-    def calculate_dynamic_ir_target(
-        self,
-        market_env: str = "stable",
-        strategy_maturity: str = "developing",
-        position_size: str = "medium",
-        current_win_rate: float = None,
-        fusion_method: str = "weighted_average",
-    ) -> float:
-        """
-        根据市场环境、策略成熟度、仓位体量动态计算IR目标
-
-        Args:
-            market_env: 市场环境 ('stable', 'volatile', 'trending', 'sideways')
-            strategy_maturity: 策略成熟度 ('mature', 'developing', 'experimental')
-            position_size: 仓位体量 ('large', 'medium', 'small')
-            current_win_rate: 当前策略胜率，用于调整
-            fusion_method: 多维度融合方法 ('weighted_average', 'conservative', 'aggressive')
-
-        Returns:
-            动态调整后的IR目标
-        """
-        # 基础IR目标
-        base_ir = self.base_info_ratio
-
-        # 获取各维度的IR目标值
-        market_ir = self.market_env_ir_map.get(market_env, base_ir)
-        maturity_ir = self.strategy_maturity_ir_map.get(strategy_maturity, base_ir)
-        position_ir = self.position_size_ir_map.get(position_size, base_ir)
-
-        # 多维度融合策略
-        if fusion_method == "weighted_average":
-            # 加权平均：市场环境权重40%，策略成熟度权重35%，仓位体量权重25%
-            weights = {"market": 0.4, "maturity": 0.35, "position": 0.25}
-            dynamic_ir = (
-                market_ir * weights["market"]
-                + maturity_ir * weights["maturity"]
-                + position_ir * weights["position"]
-            )
-        elif fusion_method == "conservative":
-            # 保守策略：取最小值，确保在最严苛条件下也能达成
-            dynamic_ir = min(market_ir, maturity_ir, position_ir)
-        elif fusion_method == "aggressive":
-            # 激进策略：取最大值，追求最优条件下的表现
-            dynamic_ir = max(market_ir, maturity_ir, position_ir)
-        else:
-            # 默认使用加权平均
-            weights = {"market": 0.4, "maturity": 0.3, "position": 0.3}
-            dynamic_ir = (
-                market_ir * weights["market"]
-                + maturity_ir * weights["maturity"]
-                + position_ir * weights["position"]
+            # 重建模型
+            self.transformer_model = FundFlowTransformer(
+                input_dim=checkpoint.get("feature_dim", self.feature_dim),
+                hidden_dim=128,
+                num_heads=8,
+                num_layers=4,
+                output_dim=3,
             )
 
-        # 基于当前胜率的进一步调整
-        if current_win_rate is not None:
-            win_rate_adjustment = self._calculate_win_rate_adjustment(current_win_rate)
-            dynamic_ir *= win_rate_adjustment
+            # 加载权重
+            self.transformer_model.load_state_dict(checkpoint["model_state_dict"])
 
-        # 确保IR在合理范围内（最低0.32，最高0.8）
-        dynamic_ir = max(0.32, min(0.8, dynamic_ir))
+            # 更新配置
+            self.feature_dim = checkpoint.get("feature_dim", self.feature_dim)
+            self.sequence_length = checkpoint.get("sequence_length", self.sequence_length)
 
-        logger.info(
-            f"动态IR计算: 市场环境={market_env}({market_ir:.3f}), "
-            f"策略成熟度={strategy_maturity}({maturity_ir:.3f}), "
-            f"仓位体量={position_size}({position_ir:.3f}), "
-            f"融合方法={fusion_method}, 最终IR目标={dynamic_ir:.3f}"
-        )
+            logger.info(f"模型已从 {model_path} 加载")
+            return True
 
-        return dynamic_ir
-
-    def _calculate_win_rate_adjustment(self, win_rate: float) -> float:
-        """
-        基于胜率计算IR调整系数
-
-        Args:
-            win_rate: 当前胜率
-
-        Returns:
-            IR调整系数
-        """
-        if win_rate >= 0.65:  # 高胜率策略
-            return 1.15  # 提高15%的IR要求
-        elif win_rate >= 0.55:  # 中等胜率策略
-            return 1.05  # 提高5%的IR要求
-        elif win_rate >= 0.45:  # 一般胜率策略
-            return 1.0  # 保持基准IR要求
-        elif win_rate >= 0.35:  # 较低胜率策略
-            return 0.9  # 降低10%的IR要求
-        else:  # 低胜率策略
-            return 0.8  # 降低20%的IR要求
-
-    def get_market_environment_assessment(self) -> str:
-        """
-        评估当前市场环境
-
-        基于市场波动率、趋势强度等指标判断市场环境
-        这里提供一个简化版本，实际使用时可以集成更复杂的市场状态分析
-
-        Returns:
-            市场环境类型: 'stable', 'volatile', 'trending', 'sideways'
-        """
-        # 简化版本：随机返回，实际应该基于市场数据分析
-        import random
-
-        environments = ["stable", "volatile", "trending", "sideways"]
-
-        # TODO: 实现真实的市场环境评估逻辑
-        # 可以基于：
-        # 1. VIX指数或类似波动率指标
-        # 2. 市场趋势强度
-        # 3. 成交量变化
-        # 4. 板块轮动情况
-
-        return random.choice(environments)
-
-    def assess_strategy_maturity(
-        self, trading_days: int = 0, historical_performance: dict = None
-    ) -> str:
-        """
-        评估策略成熟度
-
-        Args:
-            trading_days: 策略运行天数
-            historical_performance: 历史表现数据
-
-        Returns:
-            策略成熟度: 'mature', 'developing', 'experimental'
-        """
-        if trading_days >= 252:  # 运行超过1年
-            if historical_performance and historical_performance.get("sharpe_ratio", 0) > 1.5:
-                return "mature"
-            else:
-                return "developing"
-        elif trading_days >= 60:  # 运行2-12个月
-            return "developing"
-        else:  # 运行不足2个月
-            return "experimental"
-
-    def determine_position_size_category(self, total_capital: float) -> str:
-        """
-        确定仓位体量类别
-
-        Args:
-            total_capital: 总资金量
-
-        Returns:
-            仓位体量类别: 'large', 'medium', 'small'
-        """
-        if total_capital >= 10_000_000:  # 1000万以上
-            return "large"
-        elif total_capital >= 1_000_000:  # 100万-1000万
-            return "medium"
-        else:  # 100万以下
-            return "small"
-
-    def get_model_info(self) -> dict[str, Any]:
-        """
-        获取模型信息
-
-        扩展基类方法，添加资金数据特有信息
-        """
-        base_info = super().get_model_info()
-
-        fund_specific_info = {
-            "sequence_length": self.sequence_length,
-            "feature_dim": self.feature_dim,
-            "base_info_ratio": self.base_info_ratio,
-            "base_win_rate": self.base_win_rate,
-            "dynamic_ir_enabled": True,
-            "market_env_ir_map": self.market_env_ir_map,
-            "strategy_maturity_ir_map": self.strategy_maturity_ir_map,
-            "position_size_ir_map": self.position_size_ir_map,
-            "has_transformer": self.transformer_model is not None,
-            "has_rl_model": self.rl_model is not None,
-            "fund_analyzer_integrated": True,
-        }
-
-        base_info["fund_specific"] = fund_specific_info
-        return base_info
+        except Exception as e:
+            logger.error(f"加载模型失败: {e}")
+            return False

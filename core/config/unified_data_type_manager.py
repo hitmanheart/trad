@@ -2,13 +2,13 @@
 """
 统一数据类型管理器 - 方案C核心实现
 
-基于现有DataType枚举和DataTypeConfigManager，建立核心类型集合作为系统唯一数据源，
-消除UI层、服务层、配置层的三层映射复杂性。
+基于现有DataType枚举和DataTypeConfigManager, 建立核心类型集合作为系统唯一数据,
+消除UI层、服务层、配置层的三层映射复杂性.
 
-设计原则：
-1. 以DataType枚举为唯一权威数据源
-2. 简化类型转换逻辑，减少映射层次
-3. 保持向后兼容，支持渐进式迁移
+设计原则:
+1. 以DataType枚举为唯一权威数据
+2. 简化类型转换逻辑, 减少映射层次
+3. 保持向后兼容, 支持渐进式迁移
 4. 提供统一的类型查询和转换接口
 
 作者: AI Assistant
@@ -29,17 +29,17 @@ from trad_data.data_type_definitions import DataType
 class CoreTypeInfo:
     """核心类型信息
 
-    简化的类型信息结构，只保留核心必要字段
+    简化的类型信息结构, 只保留核心必要字段
     """
 
     data_type: DataType
     display_name: str
     storage_key: str  # 用于文件存储和路径的标识符
-    category: str  # 数据类别：stock/fund/index/other
+    category: str  # 数据类别: stock/fund/index/other
     is_primary: bool = True  # 是否为主要类型（用于UI显示优先级）
 
     def __post_init__(self):
-        """后处理：自动推导category如果未设置"""
+        """后处理: 自动推导category如果未设置"""
         if not hasattr(self, "_category_set"):
             if DataType.is_stock_related(self.data_type):
                 self.category = "stock"
@@ -55,7 +55,7 @@ class CoreTypeInfo:
 class UnifiedDataTypeManager:
     """统一数据类型管理器
 
-    方案C的核心实现，提供：
+    方案C的核心实现, 提供:
     1. 基于DataType枚举的统一类型管理
     2. 简化的类型查询和转换接口
     3. 向后兼容的字符串映射支持
@@ -66,13 +66,13 @@ class UnifiedDataTypeManager:
         self.logger = get_logger(__name__)
         self._config_manager = data_type_config_manager
 
-        # 核心类型集合 - 系统的唯一数据源
+        # 核心类型集合 - 系统的唯一数据
         self._core_types: dict[DataType, CoreTypeInfo] = {}
 
-        # 保持向后兼容的legacy映射（空字典，但保留属性）
+        # 保持向后兼容的legacy映射（空字典, 但保留属性）
         self._legacy_string_to_type: dict[str, DataType] = {}
 
-        # 注意：已删除legacy映射，现在直接使用DataType.value作为catalog_string
+        # 注意: 已删除legacy映射, 现在直接使用DataType.value作为catalog_string
 
         # 路径管理器集成
         self._path_manager = None
@@ -80,24 +80,24 @@ class UnifiedDataTypeManager:
         # 初始化核心类型集合
         self._initialize_core_types()
 
-        self.logger.info(f"统一数据类型管理器初始化完成，管理{len(self._core_types)}个核心类型")
+        self.logger.info(f"统一数据类型管理器初始化完成, 管理{len(self._core_types)}个核心类型")
 
     def _initialize_core_types(self):
         """初始化核心类型集合
 
-        基于现有DataTypeConfigManager的配置，建立简化的核心类型集合
+        基于现有DataTypeConfigManager的配置, 建立简化的核心类型集合
         """
         # 定义核心类型配置
         core_type_configs = [
-            # 股票类型 - STOCK使用stock存储键，STOCK_DAILY使用stock_daily存储键
+            # 股票类型 - STOCK使用stock存储键, STOCK_DAILY使用stock_daily存储键
             (DataType.STOCK, "股票数据", "stock", True),
             (DataType.STOCK_DAILY, "股票日线数据", "stock_daily", True),  # 独立的存储键
             (DataType.STOCK_BASIC, "股票基本信息", "stock_basic", True),
             # 基金类型 - 统一为fund_data
             (DataType.FUND_DATA, "基金数据", "fund_data", True),
-            # 注释：原有的基金细分类型（FUND_BASIC、FUND_DAILY、FUND_NAV、
+            # 注释: 原有的基金细分类型（FUND_BASIC、FUND_DAILY、FUND_NAV、
             # FUND_PORTFOLIO等）已统一为FUND_DATA
-            # 注释：原有的指数细分类型已合并到INDEX_DAILY
+            # 注释: 原有的指数细分类型已合并到INDEX_DAILY
             # 原INDEX等已统一为INDEX_DAILY
             (DataType.INDEX_DAILY, "指数日线", "index_daily", False),  # 合并到INDEX
             # 其他类型
@@ -117,7 +117,7 @@ class UnifiedDataTypeManager:
 
             self._core_types[data_type] = core_info
 
-            # 注意：不再建立legacy映射，直接使用DataType.value
+            # 注意: 不再建立legacy映射, 直接使用DataType.value
 
         self.logger.info(f"初始化了{len(self._core_types)}个核心类型")
 
@@ -156,14 +156,14 @@ class UnifiedDataTypeManager:
     ) -> DataType | None:
         """标准化类型输入
 
-        支持DataType枚举、字符串等多种输入格式，统一转换为DataType枚举
+        支持DataType枚举、字符串等多种输入格式, 统一转换为DataType枚举
 
         Args:
             input_type: 输入的数据类型（DataType枚举或字符串）
-            trace_id: 追踪ID，用于审计日志串联
+            trace_id: 追踪ID, 用于审计日志串联
 
         Returns:
-            标准化后的DataType枚举，失败时返回None
+            标准化后的DataType枚举, 失败时返回None
         """
         if trace_id is None:
             trace_id = generate_trace_id()
@@ -215,7 +215,7 @@ class UnifiedDataTypeManager:
             data_type: DataType枚举
 
         Returns:
-            catalog字符串，即DataType.value
+            catalog字符串, 即DataType.value
         """
         return data_type.value
 
@@ -226,13 +226,13 @@ class UnifiedDataTypeManager:
             catalog_string: catalog字符串
 
         Returns:
-            DataType枚举，失败时返回None
+            DataType枚举, 失败时返回None
         """
         return self.normalize_type(catalog_string)
 
     # === 批量操作接口 ===
 
-    def get_type_mapping_summary(self) -> dict[str, any]:
+    def get_type_mapping_summary(self) -> dict[str, Any]:
         """获取类型映射摘要"""
         categories = {}
         for dt, info in self._core_types.items():
@@ -290,7 +290,7 @@ class UnifiedDataTypeManager:
             self._path_manager = get_path_manager()
         return self._path_manager
 
-    def get_data_path(self, data_type: DataType, sub_path: str = None) -> "Path":
+    def get_data_path(self, data_type: DataType, sub_path: str | None = None) -> "Path":
         """获取数据类型的存储路径
 
         Args:
@@ -309,7 +309,7 @@ class UnifiedDataTypeManager:
         # 获取路径管理器
         path_manager = self.get_path_manager()
 
-        # 构建路径：基础数据目录 + raw + 存储键路径
+        # 构建路径: 基础数据目录 + raw + 存储键路径
         if storage_key == "stock":
             base_path = path_manager.get_data_dir("raw/stock")
         elif storage_key == "stock_daily":
@@ -329,7 +329,7 @@ class UnifiedDataTypeManager:
         elif storage_key == "stock_basic":
             base_path = path_manager.get_data_dir("raw/stock/basic")
         else:
-            # 默认路径：raw/{storage_key}
+            # 默认路径: raw/{storage_key}
             base_path = path_manager.get_data_dir(f"raw/{storage_key}")
 
         # 添加子路径
@@ -338,7 +338,7 @@ class UnifiedDataTypeManager:
 
         return base_path
 
-    def get_processed_data_path(self, data_type: DataType, sub_path: str = None) -> "Path":
+    def get_processed_data_path(self, data_type: DataType, sub_path: str | None = None) -> "Path":
         """获取数据类型的处理后数据路径
 
         Args:

@@ -9,12 +9,11 @@ logger = logging.getLogger(__name__)
 
 
 class ModelTrainer:
-    """模型训练器基类，提供通用的训练和验证逻辑。"""
+    """模型训练器类，提供完整的训练和验证功能"""
 
     def __init__(self, model: nn.Module, device: str = "cpu"):
         """
         初始化训练器。
-
         Args:
             model: 待训练的 PyTorch 模型。
             device: 训练设备 ('cpu' 或 'cuda')。
@@ -26,12 +25,10 @@ class ModelTrainer:
     def train_epoch(self, train_loader: DataLoader, optimizer, criterion) -> float:
         """
         训练一个 epoch。
-
         Args:
             train_loader: 训练数据加载器。
             optimizer: 优化器。
             criterion: 损失函数。
-
         Returns:
             该 epoch 的平均训练损失。
         """
@@ -53,11 +50,9 @@ class ModelTrainer:
     def validate_epoch(self, val_loader: DataLoader, criterion) -> float:
         """
         验证一个 epoch。
-
         Args:
             val_loader: 验证数据加载器。
             criterion: 损失函数。
-
         Returns:
             该 epoch 的平均验证损失。
         """
@@ -86,16 +81,14 @@ class ModelTrainer:
     ) -> dict[str, Any]:
         """
         执行完整的训练循环。
-
         Args:
             train_loader: 训练数据加载器。
             val_loader: 验证数据加载器。
             optimizer: 优化器。
             criterion: 损失函数。
             epochs: 训练轮数。
-            save_best: 是否保存验证损失最低的模型。
-            save_path: 保存最佳模型的路径（如果 save_best 为 True）。
-
+            save_best: 是否保存验证损失最佳的模型。
+            save_path: 最佳模型的保存路径，如果 save_best 为 True。
         Returns:
             包含训练历史的字典。
         """

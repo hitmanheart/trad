@@ -16,10 +16,9 @@ from datetime import date, datetime
 from typing import Any
 
 from core.config.unified_data_type_manager import unified_data_type_manager
-from core.data.catalog_service import CatalogService
-from core.data.unified_data_access_service import UnifiedDataAccessService
 from core.logging.log_config import get_logger
-from services.gap_analysis_service import GapAnalysisService, UnifiedGapAnalysisResult
+from core.services.gap_analysis_service import GapAnalysisResult, GapAnalysisService
+from infra.persistence.catalog_service import CatalogService
 from trad_data.data_type_definitions import DataType
 from ui.models.catalog_ui_data_model import (
     CatalogUIDataModel,
@@ -32,38 +31,22 @@ from ui.models.catalog_ui_data_model import (
 
 
 class CatalogUIDataService:
-    """Catalog UI数据服务
-
-    Phase 4迁移：逐步使用UnifiedDataAccessService替换CatalogService
-    保持向后兼容性，支持渐进式迁移
-    """
+    """Catalog UI数据服务"""
 
     def __init__(
         self,
-        catalog_service: CatalogService = None,
-        gap_analysis_service: GapAnalysisService = None,
-        unified_data_service: "UnifiedDataAccessService" = None,
+        catalog_service: CatalogService,
+        gap_analysis_service: GapAnalysisService,
         cache_ttl_seconds: int = 300,
     ):
         """初始化UI数据服务
 
         Args:
-            catalog_service: Catalog服务（向后兼容，逐步废弃）
+            catalog_service: Catalog服务
             gap_analysis_service: Gap分析服务
-            unified_data_service: 统一数据访问服务（新接口）
             cache_ttl_seconds: 缓存TTL（秒），默认5分钟
         """
-        # 向后兼容：优先使用统一服务，回退到catalog服务
-        if unified_data_service is not None:
-            self.unified_data_service = unified_data_service
-            self.catalog_service = None  # 标记为已迁移
-            self._migration_mode = "unified"
-        else:
-            # 兼容模式：使用传统catalog服务
-            self.catalog_service = catalog_service
-            self.unified_data_service = None
-            self._migration_mode = "legacy"
-
+        self.catalog_service = catalog_service
         self.gap_analysis_service = gap_analysis_service
         self.logger = get_logger(__name__)
 
@@ -75,7 +58,6 @@ class CatalogUIDataService:
         self._cache_miss_count = 0
 
         # 使用统一数据类型管理器，消除字符串映射层
-        self.logger.info(f"CatalogUIDataService初始化完成，迁移模式: {self._migration_mode}")
 
     def get_ui_data_model(
         self,
@@ -161,96 +143,67 @@ class CatalogUIDataService:
     # 移除_get_backend_types_for_ui_types方法，UI层直接传递DataType枚举
 
     def _get_catalog_version(self) -> str:
-        """获取Catalog版本信息
-
-        Phase 4迁移：支持统一数据访问服务和传统catalog服务
-        """
+        """获取Catalog版本信息"""
         try:
-            if self._migration_mode == "unified" and self.unified_data_service:
-                # 使用统一数据访问服务获取版本信息
-                # 可以基于数据索引的最后更新时间生成版本
-                return f"unified_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-            else:
-                # 兼容模式：使用传统catalog服务
-                return getattr(self.catalog_service, "get_catalog_fingerprint", lambda: "unknown")()
+            # 获取Catalog的整体指纹或版本信息
+            # 这里假设CatalogService有相应方法
+            return getattr(self.catalog_service, "get_catalog_fingerprint", lambda: "unknown")()
         except Exception as e:
             self.logger.warning(f"获取Catalog版本失败: {e}")
             return f"error_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
 
     def _build_stock_statistics(self) -> DataTypeStatistics:
-        """构建股票数据统计
-
-        Phase 4迁移：支持统一数据访问服务和传统catalog服务
-        """
+        """构建股票数据统计"""
         try:
+            # 获取股票覆盖信息 - 使用统一类型管理器
+            catalog_string = unified_data_type_manager.get_catalog_string(DataType.STOCK)
+            coverage_info = self.catalog_service.get_data_type_coverage(
+                catalog_string,
+                start_date=None,  # 获取全部范围
+                end_date=None,
+            )
+
             stats = DataTypeStatistics(data_type=DataType.STOCK)
 
-            if self._migration_mode == "unified" and self.unified_data_service:
-                # 使用统一数据访问服务
-                storage_key = unified_data_type_manager.get_storage_key(DataType.STOCK)
-                coverage_info = self.unified_data_service.get_data_coverage(storage_key)
+            if coverage_info:
+                # coverage_info是字典格式，包含symbol_coverage字段
+                stats.covered_symbols = coverage_info.get("symbols_count", 0)
+                stats.total_file_size = (
+                    coverage_info.get("total_size_mb", 0) * 1024 * 1024
+                )  # 转换为字节
 
-                stats.covered_symbols = coverage_info.total_symbols
-                stats.actual_records = sum(
-                    symbol_info.get("file_count", 0)
-                    for symbol_info in coverage_info.symbol_coverage.values()
+                # 从symbol_coverage中统计记录数和日期范围
+                symbol_coverage = coverage_info.get("symbol_coverage", {})
+                total_records = 0
+                date_starts = []
+                date_ends = []
+
+                for _symbol, symbol_info in symbol_coverage.items():
+                    total_records += symbol_info.get("total_records", 0)
+
+                    # 处理日期范围
+                    covered_ranges = symbol_info.get("covered_ranges", [])
+                    for range_info in covered_ranges:
+                        if range_info.get("start_date"):
+                            date_starts.append(range_info["start_date"])
+                        if range_info.get("end_date"):
+                            date_ends.append(range_info["end_date"])
+
+                stats.actual_records = total_records
+
+                if date_starts:
+                    stats.date_range_start = min(date_starts)
+                if date_ends:
+                    stats.date_range_end = max(date_ends)
+
+                # 获取预期的股票总数（这里需要从配置或其他服务获取）
+                stats.total_symbols = self._get_expected_stock_count()
+                stats.total_expected_records = self._calculate_expected_records(
+                    DataType.STOCK,
+                    stats.total_symbols,
+                    stats.date_range_start,
+                    stats.date_range_end,
                 )
-                stats.total_file_size = coverage_info.total_size
-                stats.date_range_start = coverage_info.date_range_start
-                stats.date_range_end = coverage_info.date_range_end
-
-                self.logger.debug(f"使用统一数据服务获取股票统计: {stats.covered_symbols}个标的")
-
-            else:
-                # 兼容模式：使用传统catalog服务
-                catalog_string = unified_data_type_manager.get_catalog_string(DataType.STOCK)
-                coverage_info = self.catalog_service.get_data_type_coverage(
-                    catalog_string,
-                    start_date=None,  # 获取全部范围
-                    end_date=None,
-                )
-
-                if coverage_info:
-                    # coverage_info是字典格式，包含symbol_coverage字段
-                    stats.covered_symbols = coverage_info.get("symbols_count", 0)
-                    stats.total_file_size = (
-                        coverage_info.get("total_size_mb", 0) * 1024 * 1024
-                    )  # 转换为字节
-
-                    # 从symbol_coverage中统计记录数和日期范围
-                    symbol_coverage = coverage_info.get("symbol_coverage", {})
-                    total_records = 0
-                    date_starts = []
-                    date_ends = []
-
-                    for _symbol, symbol_info in symbol_coverage.items():
-                        total_records += symbol_info.get("total_records", 0)
-
-                        # 处理日期范围
-                        covered_ranges = symbol_info.get("covered_ranges", [])
-                        for range_info in covered_ranges:
-                            if range_info.get("start_date"):
-                                date_starts.append(range_info["start_date"])
-                            if range_info.get("end_date"):
-                                date_ends.append(range_info["end_date"])
-
-                    stats.actual_records = total_records
-
-                    if date_starts:
-                        stats.date_range_start = min(date_starts)
-                    if date_ends:
-                        stats.date_range_end = max(date_ends)
-
-                self.logger.debug(f"使用传统catalog服务获取股票统计: {stats.covered_symbols}个标的")
-
-            # 获取预期数量（两种模式通用）
-            stats.total_symbols = self._get_expected_stock_count()
-            stats.total_expected_records = self._calculate_expected_records(
-                DataType.STOCK,
-                stats.total_symbols,
-                stats.date_range_start,
-                stats.date_range_end,
-            )
 
             return stats
 
@@ -273,148 +226,96 @@ class CatalogUIDataService:
         return fund_stats
 
     def _build_single_fund_type_statistics(self, data_type: DataType) -> DataTypeStatistics:
-        """构建单个资金类型统计
+        """构建单个资金类型统计"""
+        # 使用统一类型管理器获取catalog字符串
+        catalog_string = unified_data_type_manager.get_catalog_string(data_type)
+        # 使用get_entries_by_data_type获取CatalogEntry对象列表
+        entries = self.catalog_service.get_entries_by_data_type(catalog_string)
 
-        Phase 4迁移：支持统一数据访问服务和传统catalog服务
-        """
         stats = DataTypeStatistics(data_type=data_type)
 
-        try:
-            if self._migration_mode == "unified" and self.unified_data_service:
-                # 使用统一数据访问服务
-                storage_key = unified_data_type_manager.get_storage_key(data_type)
-                coverage_info = self.unified_data_service.get_data_coverage(storage_key)
+        if entries:
+            symbols = set()
+            total_records = 0
+            total_size = 0
+            date_starts = []
+            date_ends = []
 
-                stats.covered_symbols = coverage_info.total_symbols
-                stats.actual_records = sum(
-                    symbol_info.get("file_count", 0)
-                    for symbol_info in coverage_info.symbol_coverage.values()
-                )
-                stats.total_file_size = coverage_info.total_size
-                stats.date_range_start = coverage_info.date_range_start
-                stats.date_range_end = coverage_info.date_range_end
+            for entry in entries:
+                symbols.add(entry.symbol)
+                total_records += entry.records or 0
+                total_size += entry.file_size or 0
+                if entry.date_start:
+                    date_starts.append(entry.date_start)
+                if entry.date_end:
+                    date_ends.append(entry.date_end)
 
-                self.logger.debug(
-                    f"使用统一数据服务获取{data_type.value}统计: {stats.covered_symbols}个标的"
-                )
+            stats.covered_symbols = len(symbols)
+            stats.actual_records = total_records
+            stats.total_file_size = total_size
 
-            else:
-                # 兼容模式：使用传统catalog服务
-                catalog_string = unified_data_type_manager.get_catalog_string(data_type)
-                entries = self.catalog_service.get_entries_by_data_type(catalog_string)
+            if date_starts:
+                stats.date_range_start = min(date_starts)
+            if date_ends:
+                stats.date_range_end = max(date_ends)
 
-                if entries:
-                    symbols = set()
-                    total_records = 0
-                    total_size = 0
-                    date_starts = []
-                    date_ends = []
-
-                    for entry in entries:
-                        symbols.add(entry.symbol)
-                        total_records += entry.records or 0
-                        total_size += entry.file_size or 0
-                        if entry.date_start:
-                            date_starts.append(entry.date_start)
-                        if entry.date_end:
-                            date_ends.append(entry.date_end)
-
-                    stats.covered_symbols = len(symbols)
-                    stats.actual_records = total_records
-                    stats.total_file_size = total_size
-
-                    if date_starts:
-                        stats.date_range_start = min(date_starts)
-                    if date_ends:
-                        stats.date_range_end = max(date_ends)
-
-                self.logger.debug(
-                    f"使用传统catalog服务获取{data_type.value}统计: {stats.covered_symbols}个标的"
-                )
-
-            # 获取预期数量（两种模式通用）
+            # 获取预期数量
             stats.total_symbols = self._get_expected_fund_count(data_type)
             stats.total_expected_records = self._calculate_expected_records(
                 data_type, stats.total_symbols, stats.date_range_start, stats.date_range_end
             )
 
-        except Exception as e:
-            self.logger.error(f"构建{data_type.value}统计失败: {e}", exc_info=True)
-
         return stats
 
     def _build_index_statistics(self) -> DataTypeStatistics:
-        """构建指数数据统计
-
-        Phase 4迁移：支持统一数据访问服务和传统catalog服务
-        """
+        """构建指数数据统计"""
         try:
+            # 使用统一类型管理器获取catalog字符串
+            catalog_string = unified_data_type_manager.get_catalog_string(DataType.INDEX_DAILY)
+            coverage_info = self.catalog_service.get_data_type_coverage(
+                catalog_string, start_date=None, end_date=None
+            )
+
             stats = DataTypeStatistics(data_type=DataType.INDEX_DAILY)
 
-            if self._migration_mode == "unified" and self.unified_data_service:
-                # 使用统一数据访问服务
-                storage_key = unified_data_type_manager.get_storage_key(DataType.INDEX_DAILY)
-                coverage_info = self.unified_data_service.get_data_coverage(storage_key)
+            if coverage_info:
+                # coverage_info是字典格式，包含symbol_coverage字段
+                stats.covered_symbols = coverage_info.get("symbols_count", 0)
+                stats.total_file_size = (
+                    coverage_info.get("total_size_mb", 0) * 1024 * 1024
+                )  # 转换为字节
 
-                stats.covered_symbols = coverage_info.total_symbols
-                stats.actual_records = sum(
-                    symbol_info.get("file_count", 0)
-                    for symbol_info in coverage_info.symbol_coverage.values()
+                # 从symbol_coverage中统计记录数和日期范围
+                symbol_coverage = coverage_info.get("symbol_coverage", {})
+                total_records = 0
+                date_starts = []
+                date_ends = []
+
+                for _symbol, symbol_info in symbol_coverage.items():
+                    total_records += symbol_info.get("total_records", 0)
+
+                    # 处理日期范围
+                    covered_ranges = symbol_info.get("covered_ranges", [])
+                    for range_info in covered_ranges:
+                        if range_info.get("start_date"):
+                            date_starts.append(range_info["start_date"])
+                        if range_info.get("end_date"):
+                            date_ends.append(range_info["end_date"])
+
+                stats.actual_records = total_records
+
+                if date_starts:
+                    stats.date_range_start = min(date_starts)
+                if date_ends:
+                    stats.date_range_end = max(date_ends)
+
+                stats.total_symbols = self._get_expected_index_count()
+                stats.total_expected_records = self._calculate_expected_records(
+                    DataType.INDEX_DAILY,
+                    stats.total_symbols,
+                    stats.date_range_start,
+                    stats.date_range_end,
                 )
-                stats.total_file_size = coverage_info.total_size
-                stats.date_range_start = coverage_info.date_range_start
-                stats.date_range_end = coverage_info.date_range_end
-
-                self.logger.debug(f"使用统一数据服务获取指数统计: {stats.covered_symbols}个标的")
-
-            else:
-                # 兼容模式：使用传统catalog服务
-                catalog_string = unified_data_type_manager.get_catalog_string(DataType.INDEX_DAILY)
-                coverage_info = self.catalog_service.get_data_type_coverage(
-                    catalog_string, start_date=None, end_date=None
-                )
-
-                if coverage_info:
-                    # coverage_info是字典格式，包含symbol_coverage字段
-                    stats.covered_symbols = coverage_info.get("symbols_count", 0)
-                    stats.total_file_size = (
-                        coverage_info.get("total_size_mb", 0) * 1024 * 1024
-                    )  # 转换为字节
-
-                    # 从symbol_coverage中统计记录数和日期范围
-                    symbol_coverage = coverage_info.get("symbol_coverage", {})
-                    total_records = 0
-                    date_starts = []
-                    date_ends = []
-
-                    for _symbol, symbol_info in symbol_coverage.items():
-                        total_records += symbol_info.get("total_records", 0)
-
-                        # 处理日期范围
-                        covered_ranges = symbol_info.get("covered_ranges", [])
-                        for range_info in covered_ranges:
-                            if range_info.get("start_date"):
-                                date_starts.append(range_info["start_date"])
-                            if range_info.get("end_date"):
-                                date_ends.append(range_info["end_date"])
-
-                    stats.actual_records = total_records
-
-                    if date_starts:
-                        stats.date_range_start = min(date_starts)
-                    if date_ends:
-                        stats.date_range_end = max(date_ends)
-
-                self.logger.debug(f"使用传统catalog服务获取指数统计: {stats.covered_symbols}个标的")
-
-            # 获取预期数量（两种模式通用）
-            stats.total_symbols = self._get_expected_index_count()
-            stats.total_expected_records = self._calculate_expected_records(
-                DataType.INDEX_DAILY,
-                stats.total_symbols,
-                stats.date_range_start,
-                stats.date_range_end,
-            )
 
             return stats
 
@@ -424,7 +325,7 @@ class CatalogUIDataService:
 
     def _get_gap_analysis_summary(
         self, data_types: list[DataType] | None = None
-    ) -> UnifiedGapAnalysisResult | None:
+    ) -> GapAnalysisResult | None:
         """获取Gap分析汇总
 
         Args:
@@ -449,7 +350,7 @@ class CatalogUIDataService:
                 data_types=data_types, use_full_market=True, force_refresh=False
             )
 
-            # analyze_all_data_types返回Dict[str, UnifiedGapAnalysisResult]
+            # analyze_all_data_types返回Dict[str, GapAnalysisResult]
             # 这里需要合并多个结果或选择主要结果
             if results and len(results) > 0:
                 # 返回第一个结果作为汇总，或者可以实现更复杂的合并逻辑

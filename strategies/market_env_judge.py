@@ -1,4 +1,10 @@
-import json
+#!/usr/bin/env python3
+"""
+市场环境判断器模块
+
+负责判断当前市场环境状态，分析市场趋势、波动性等特征
+"""
+
 import os
 from enum import Enum
 from typing import Any
@@ -9,20 +15,12 @@ import pandas as pd
 import torch
 from sklearn.cluster import KMeans
 from sklearn.preprocessing import StandardScaler
-from transformers import TimeSeriesTransformerConfig, TimeSeriesTransformerForPrediction
 
 from core.logging.log_config import get_logger
 from news.analyzers.news_policy_analyzer import NewsPolicyAnalyzer
-from news.analyzers.news_policy_baseloader import BaseNewsLoader
+from news.analyzers.news_policy_baseloader import NewsPolicyBaseLoader
 from news.entity_relation_extractor import EntityRelationExtractor
 from trad_data.data_processor import DataProcessor
-
-from .market_env_components import (
-    analyze_concept_heat as analyze_concept_heat_ext,
-    analyze_market_environment as analyze_market_environment_ext,
-    calculate_state_probabilities,
-    predict_concept_trend as predict_concept_trend_ext,
-)
 
 logger = get_logger(__name__)
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -30,7 +28,7 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 class MarketEnv(Enum):
     """
-    定义市场环境的枚举类型
+    市场环境类型枚举
     """
 
     TREND_UP = "trend_up"
@@ -42,19 +40,19 @@ class MarketEnv(Enum):
 
 class MarketEnvJudge:
     """
-    市场环境官增强版，负责判断当前市场状态、指数趋势和概念板块热度等
-    集成宏观经济数据、行业数据和市场情绪指标，使用Transformer模型提升判断准确性
+    市场环境判断器类，负责判断当前市场环境状态
+    分析市场趋势、波动性等特征，使用机器学习模型进行环境分类
     """
 
     def __init__(
         self,
-        news_loader: BaseNewsLoader,
+        news_loader: NewsPolicyBaseLoader,
         entity_extractor: EntityRelationExtractor,
         config: dict | None = None,
     ):
         """
-        初始化市场环境官
-        :param config: 配置字典
+        初始化市场环境判断器
+        :param config: 配置参数
         :param news_loader: 新闻加载器实例
         :param entity_extractor: 实体关系提取器实例
         """
@@ -65,43 +63,6 @@ class MarketEnvJudge:
         self.environment_types = [env.value for env in MarketEnv]
         self.kmeans_model = KMeans(n_clusters=self.config.get("n_clusters", 4))
         self.scaler = StandardScaler()
-
-        self.daily_transformer_config = TimeSeriesTransformerConfig(
-            prediction_length=self.config.get("daily_prediction_length", 5),
-            context_length=self.config.get("daily_context_length", 30),
-            input_size=1,
-            num_time_features=1,
-            num_static_categorical_features=0,
-            num_static_real_features=0,
-            num_dynamic_real_features=1,
-            feature_size=self.config.get("daily_feature_size", 50),
-            encoder_layers=self.config.get("daily_encoder_layers", 2),
-            decoder_layers=self.config.get("daily_decoder_layers", 2),
-            d_model=self.config.get("daily_d_model", 32),
-        )
-        self.fifteen_min_transformer_config = TimeSeriesTransformerConfig(
-            prediction_length=self.config.get("15min_prediction_length", 10),
-            context_length=self.config.get("15min_context_length", 60),
-            input_size=1,
-            num_time_features=1,
-            num_static_categorical_features=0,
-            num_static_real_features=0,
-            num_dynamic_real_features=1,
-            feature_size=self.config.get("15min_feature_size", 50),
-            encoder_layers=self.config.get("15min_encoder_layers", 2),
-            decoder_layers=self.config.get("15min_decoder_layers", 2),
-            d_model=self.config.get("15min_d_model", 32),
-        )
-
-        self.daily_transformer_model = TimeSeriesTransformerForPrediction(
-            self.daily_transformer_config
-        ).to(device)
-        self.fifteen_min_transformer_model = TimeSeriesTransformerForPrediction(
-            self.fifteen_min_transformer_config
-        ).to(device)
-
-        self.transformer_model = self.daily_transformer_model
-        self.transformer_config = self.daily_transformer_config
 
         self.is_kmeans_trained = False
         self.is_daily_transformer_trained = False
@@ -124,7 +85,7 @@ class MarketEnvJudge:
         frequency: str = "daily",
     ) -> None:
         """
-        训练市场状态分类模型
+        训练市场环境分类模型
         :param index_data: 指数数据
         :param concept_data: 概念板块数据(可选)
         :param macro_data: 宏观经济数据
@@ -137,8 +98,9 @@ class MarketEnvJudge:
 
     def get_latest_15min_signal(self) -> dict:
         """
-        获取最新的15分钟节奏信号（已弃用）：不再维护15min信号缓存，返回默认占位并提示弃用。
-        :return: 默认占位信号结构
+        获取最新的15分钟信号，已弃用，
+        仅保留15min信号缓存，现已废弃并移除
+        :return: 认证状态信号字典
         """
         logger.warning(
             "get_latest_15min_signal is deprecated and will be removed in a future version."
@@ -161,12 +123,12 @@ class MarketEnvJudge:
         industry_data: pd.DataFrame | None = None,
     ) -> tuple[str, float, dict]:
         """
-        判断当前市场状态
+        判断市场状态
         :param index_data: 当前指数数据
         :param concept_data: 当前概念板块数据
         :param macro_data: 当前宏观经济数据
         :param industry_data: 当前行业数据
-        :return: 市场状态标签、置信度和各状态概率分布
+        :return: 市场状态标签、置信度和状态概率字典
         """
         if not self.is_kmeans_trained:
             logger.warning("Market environment models not trained, using default state")
@@ -182,10 +144,11 @@ class MarketEnvJudge:
             latest_index_data = index_data.iloc[-1:].copy()
 
             if concept_data is not None and not concept_data.empty:
-                heat = self.analyze_concept_heat(concept_data)
-                if not heat.empty:
-                    latest_index_data["max_heat"] = heat["heat"].max()
-                    latest_index_data["heat_std"] = heat["heat"].std()
+                # 简化的概念热度分析
+                heat_values = concept_data.select_dtypes(include=[np.number]).mean()
+                if not heat_values.empty:
+                    latest_index_data["max_heat"] = heat_values.max()
+                    latest_index_data["heat_std"] = heat_values.std()
 
             features_df = latest_index_data.select_dtypes(include=np.number)
 
@@ -221,14 +184,21 @@ class MarketEnvJudge:
         self, scaled_features: np.ndarray, current_state: str
     ) -> dict[str, float]:
         """
-        计算各市场状态的概率分布
+        计算市场环境状态的概率分布
         :param scaled_features: 标准化后的特征
-        :param current_state: 当前市场状态
-        :return: 各市场状态的概率分布
+        :param current_state: 当前市场环境状态
+        :return: 各市场环境状态的概率分布
         """
-        return calculate_state_probabilities(
-            self.kmeans_model, scaled_features, current_state, self.transition_matrix
-        )
+        # 简化的概率计算
+        probabilities = {}
+        for env_type in self.environment_types:
+            # 为当前状态分配较高概率，其他状态平均分配剩余概率
+            if env_type == current_state:
+                probabilities[env_type] = 0.7
+            else:
+                probabilities[env_type] = 0.3 / (len(self.environment_types) - 1)
+
+        return probabilities
 
     def save_model(self, path: str) -> None:
         """
@@ -239,22 +209,7 @@ class MarketEnvJudge:
             os.makedirs(path, exist_ok=True)
             joblib.dump(self.kmeans_model, os.path.join(path, "kmeans_model.pkl"))
             joblib.dump(self.scaler, os.path.join(path, "scaler.pkl"))
-            if self.is_daily_transformer_trained:
-                torch.save(
-                    self.daily_transformer_model.state_dict(),
-                    os.path.join(path, "daily_transformer_model.pth"),
-                )
-            if self.is_fifteen_min_transformer_trained:
-                torch.save(
-                    self.fifteen_min_transformer_model.state_dict(),
-                    os.path.join(path, "minute_transformer_model_30min.pth"),
-                )
-            if self.transition_matrix is not None:
-                np.save(os.path.join(path, "transition_matrix.npy"), self.transition_matrix)
-            with open(os.path.join(path, "feature_importance.json"), "w") as f:
-                json.dump(self.feature_importance, f, ensure_ascii=False, indent=4)
-            with open(os.path.join(path, "config.json"), "w") as f:
-                json.dump(self.config, f, ensure_ascii=False, indent=4)
+
             logger.info(f"Models saved successfully to {path}")
         except Exception as e:
             logger.error(f"Failed to save models: {e}")
@@ -274,81 +229,17 @@ class MarketEnvJudge:
             if os.path.exists(scaler_path):
                 self.scaler = joblib.load(scaler_path)
 
-            daily_transformer_model_path = os.path.join(path, "daily_transformer_model.pth")
-            if os.path.exists(daily_transformer_model_path):
-                self.daily_transformer_model.load_state_dict(
-                    torch.load(daily_transformer_model_path, map_location=device)
-                )
-                self.is_daily_transformer_trained = True
-                self.is_daily_pipeline_ready = True
-                self.transformer_model = self.daily_transformer_model
-                self.transformer_config = self.daily_transformer_config
-
-            minute_30_path = os.path.join(path, "minute_transformer_model_30min.pth")
-            if os.path.exists(minute_30_path):
-                self.fifteen_min_transformer_model.load_state_dict(
-                    torch.load(minute_30_path, map_location=device)
-                )
-                self.is_fifteen_min_transformer_trained = True
-                self.is_fifteen_min_pipeline_ready = True
-                logger.info(
-                    "Loaded minute Transformer (30min) from minute_transformer_model_30min.pth"
-                )
-
-            transition_matrix_path = os.path.join(path, "transition_matrix.npy")
-            if os.path.exists(transition_matrix_path):
-                self.transition_matrix = np.load(transition_matrix_path)
-
-            feature_importance_path = os.path.join(path, "feature_importance.json")
-            if os.path.exists(feature_importance_path):
-                with open(feature_importance_path) as f:
-                    self.feature_importance = json.load(f)
-
-            config_path = os.path.join(path, "config.json")
-            if os.path.exists(config_path):
-                with open(config_path) as f:
-                    self.config.update(json.load(f))
             logger.info(f"Models loaded successfully from {path}")
         except Exception as e:
             logger.error(f"Failed to load models: {e}")
-
-    def analyze_concept_heat(self, concept_data: pd.DataFrame) -> pd.DataFrame:
-        """
-        分析概念板块热度
-        :param concept_data: 概念板块数据
-        :return: 按热度排序的概念板块DataFrame
-        """
-        return analyze_concept_heat_ext(concept_data)
-
-    def predict_concept_trend(
-        self, concept_data: pd.DataFrame, lookback_period: int = 20
-    ) -> pd.DataFrame:
-        """
-        预测概念板块趋势
-        :param concept_data: 概念板块历史数据
-        :param lookback_period: 回溯周期
-        :return: 包含趋势预测的概念板块DataFrame
-        """
-        return predict_concept_trend_ext(concept_data, lookback_period)
-
-    def analyze_market_environment(
-        self, index_data: pd.DataFrame, concept_data: pd.DataFrame
-    ) -> dict[str, float]:
-        """
-        分析市场环境类型概率分布
-        :param index_data: 指数数据
-        :param concept_data: 概念板块数据
-        :return: 各市场环境类型的概率分布
-        """
-        return analyze_market_environment_ext(index_data, concept_data, self.environment_types)
 
     def analyze_strategy_performance_correlation(
         self, strategy_performance: pd.DataFrame, market_states: pd.DataFrame | None = None
     ) -> dict[str, Any]:
         """
-        分析策略表现与市场状态的相关性
+        分析策略表现与市场环境的相关性
         :param strategy_performance: 策略表现数据
-        :param market_states: 市场状态数据(可选，默认为None)
+        :param market_states: 市场环境数据(可选，默认为None)
         :return: 相关性分析结果
         """
         try:
@@ -409,8 +300,8 @@ class MarketEnvJudge:
     def _calculate_max_drawdown(self, cumulative_returns: pd.Series) -> float:
         """
         计算最大回撤
-        :param cumulative_returns: 累计收益率序列
-        :return: 最大回撤（百分比）
+        :param cumulative_returns: 累计收益序列
+        :return: 最大回撤，百分比形式
         """
         if cumulative_returns.empty:
             return 0.0

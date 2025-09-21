@@ -1,6 +1,6 @@
 """映射适配器模块
 
-提供向后兼容的接口，确保现有代码可以无缝迁移到新的统一映射架构
+提供向后兼容的接口, 确保现有代码可以无缝迁移到新的统一映射架构
 """
 
 import logging
@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 
 class DataSourceMapperAdapter:
-    """数据源映射器适配器
+    """数据映射器适配器
 
     提供与原有DataSourceMapper兼容的接口
     """
@@ -126,7 +126,7 @@ class DataSourceMapperAdapter:
 
         Args:
             df: 原始DataFrame
-            source: 数据源名称
+            source: 数据名称
 
         Returns:
             映射后的DataFrame
@@ -355,7 +355,7 @@ class EnvThresholdMapperAdapter:
 
 # ==================== 全局适配器实例 ====================
 
-# 创建全局适配器实例，确保向后兼容
+# 创建全局适配器实例, 确保向后兼容
 _data_source_mapper_instance = None
 _tushare_mapper_instance = None
 _market_state_mapper_instance = None
@@ -363,7 +363,7 @@ _env_threshold_mapper_instance = None
 
 
 def get_data_source_mapper() -> DataSourceMapperAdapter:
-    """获取数据源映射器适配器实例"""
+    """获取数据映射器适配器实例"""
     global _data_source_mapper_instance
     if _data_source_mapper_instance is None:
         _data_source_mapper_instance = DataSourceMapperAdapter()
@@ -396,7 +396,7 @@ def get_env_threshold_mapper() -> EnvThresholdMapperAdapter:
 
 # ==================== 向后兼容的类别名 ====================
 
-# 为了完全向后兼容，提供原有类名的别名
+# 为了完全向后兼容, 提供原有类名的别名
 DataSourceMapper = DataSourceMapperAdapter
 TushareMapper = TushareMapperAdapter
 MarketStateMapper = MarketStateMapperAdapter

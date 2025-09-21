@@ -1,7 +1,7 @@
 """增强数据加载器基类
 
 提供缓存、重试、数据验证等增强功能的数据加载器基类
-注意：此类已被BaseDataLoader替代，保留用于向后兼容
+注意: 此类已被BaseDataLoader替代, 保留用于向后兼容
 """
 
 from abc import ABC
@@ -13,7 +13,7 @@ import pandas as pd
 try:
     from core.base.base_data_loader import BaseDataLoader
 except ImportError:
-    # 向后兼容：如果新基类不存在，使用统一基础管理器
+    # 向后兼容: 如果新基类不存在, 使用统一基础管理器
     from core.base.unified_base_manager import UnifiedBaseManager
 
     class BaseDataLoader(UnifiedBaseManager, ABC):
@@ -23,11 +23,11 @@ except ImportError:
 class EnhancedDataLoader(BaseDataLoader):
     """增强的数据加载器基类
 
-    注意：此类已被BaseDataLoader替代，保留用于向后兼容。
-    新代码应直接使用BaseDataLoader。
+    注意: 此类已被BaseDataLoader替代, 保留用于向后兼容.
+    新代码应直接使用BaseDataLoader.
 
-    提供统一的数据加载接口、缓存机制和错误处理。
-    所有数据加载器都应该继承此类以减少重复代码。
+    提供统一的数据加载接口、缓存机制和错误处理.
+    所有数据加载器都应该继承此类以减少重复代码.
     """
 
     def __init__(self, config: dict[str, Any] | None = None, **kwargs):
@@ -41,12 +41,12 @@ class EnhancedDataLoader(BaseDataLoader):
         import warnings
 
         warnings.warn(
-            "EnhancedDataLoader已弃用，请使用BaseDataLoader", DeprecationWarning, stacklevel=2
+            "EnhancedDataLoader已弃用, 请使用BaseDataLoader", DeprecationWarning, stacklevel=2
         )
 
         super().__init__(config, **kwargs)
 
-    # 向后兼容的别名方法，直接调用父类实现
+    # 向后兼容的别名方法, 直接调用父类实现
     def load_data(
         self,
         symbol: str,
@@ -68,20 +68,20 @@ class EnhancedDataLoader(BaseDataLoader):
         return super().load_data(symbol, start_date, end_date, **kwargs)
 
     def get_data(self, *args, **kwargs) -> pd.DataFrame | None:
-        """get_data的别名方法，保持向后兼容性"""
+        """get_data的别名方法, 保持向后兼容性"""
         return self.load_data(*args, **kwargs)
 
     def fetch_data(self, *args, **kwargs) -> pd.DataFrame | None:
-        """fetch_data的别名方法，保持向后兼容性"""
+        """fetch_data的别名方法, 保持向后兼容性"""
         return self.load_data(*args, **kwargs)
 
-    # _load_from_source 方法已在BaseDataLoader中定义，无需重复
+    # _load_from_source 方法已在BaseDataLoader中定义, 无需重复
 
-    # 缓存相关方法已在BaseDataLoader中实现，无需重复
+    # 缓存相关方法已在BaseDataLoader中实现, 无需重复
 
-    # 缓存操作方法已在BaseDataLoader中实现，无需重复
+    # 缓存操作方法已在BaseDataLoader中实现, 无需重复
 
-    # 数据验证和缓存管理方法已在BaseDataLoader中实现，无需重复
+    # 数据验证和缓存管理方法已在BaseDataLoader中实现, 无需重复
 
     def __repr__(self) -> str:
         """返回数据加载器的字符串表示（向后兼容）"""

@@ -64,8 +64,8 @@ class IndexManager(UnifiedBaseManager):
                 with self.alias_file_path.open("r", encoding="utf-8") as f:
                     self._alias_to_canonical = json.load(f)
                 self.logger.info(
-                    f"Loaded {len(self._alias_to_canonical)} symbol "
-                    f"aliases from {self.alias_file_path}"
+                    f"Loaded {len(self._alias_to_canonical)} symbol aliases "
+                    f"from {self.alias_file_path}"
                 )
         except Exception as e:
             self.logger.warning(f"Could not load symbol aliases from {self.alias_file_path}: {e}")
@@ -322,11 +322,10 @@ class IndexManager(UnifiedBaseManager):
             # Write back to the main index cache
             for key, agg_entry in aggregations.items():
                 self.index_cache[key] = agg_entry
-
             self.save_index()
             self.logger.info(
-                f"Batch update complete. Processed {processed_count} "
-                f"files into {len(aggregations)} index entries."
+                f"Batch update complete. Processed {processed_count} files "
+                f"into {len(aggregations)} index entries."
             )
 
     def get_symbol_coverage_map(self, data_type: str = "daily") -> dict[str, dict[str, Any]]:

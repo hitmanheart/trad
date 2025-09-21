@@ -1,7 +1,7 @@
 """数据加载器工厂类
 
-本模块提供统一的数据加载器管理和创建功能，避免在不同模块中重复实现
-数据加载器的初始化和管理逻辑。
+本模块提供统一的数据加载器管理和创建功能, 避免在不同模块中重复实现
+数据加载器的初始化和管理逻辑.
 """
 
 import logging
@@ -29,9 +29,9 @@ except ImportError:
 class DataLoaderFactory:
     """数据加载器工厂类
 
-    提供统一的数据加载器创建和管理功能：
+    提供统一的数据加载器创建和管理功能:
     - 单例模式管理加载器实例
-    - 支持多种数据源的动态注册
+    - 支持多种数据的动态注册
     - 统一的配置管理
     - 线程安全的实例创建
     """
@@ -118,10 +118,10 @@ class DataLoaderFactory:
             force_new: 是否强制创建新实例
 
         Returns:
-            数据加载器实例，如果创建失败返回None
+            数据加载器实例, 如果创建失败返回None
         """
         with self._lock:
-            # 如果不强制创建新实例且已存在，直接返回
+            # 如果不强制创建新实例且已存在, 直接返回
             if not force_new and name in self._loaders:
                 return self._loaders[name]
 
@@ -243,7 +243,7 @@ def get_data_loader_factory() -> DataLoaderFactory:
 def get_loader(
     name: str, config: dict[str, Any] | None = None, force_new: bool = False
 ) -> BaseDataLoader | None:
-    """便捷函数：获取数据加载器实例
+    """便捷函数: 获取数据加载器实例
 
     Args:
         name: 加载器名称
@@ -260,7 +260,7 @@ def get_loader(
 def register_loader(
     name: str, loader_class: type[BaseDataLoader], default_config: dict[str, Any] | None = None
 ) -> None:
-    """便捷函数：注册数据加载器类
+    """便捷函数: 注册数据加载器类
 
     Args:
         name: 加载器名称

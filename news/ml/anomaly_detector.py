@@ -1,6 +1,5 @@
 """
-新闻政策异常检测模型
-实时异常事件识别与预警系统
+新闻政策异常检测模型？实时异常事件预警系统？
 """
 
 import logging
@@ -13,7 +12,7 @@ from sklearn.decomposition import PCA
 from sklearn.ensemble import IsolationForest
 from sklearn.preprocessing import StandardScaler
 
-# 日志配置
+# 配置日志
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
@@ -52,7 +51,7 @@ class NewsFeatureExtractor:
         return np.array(features)
 
     def extract_batch_features(self, news_batch: list[dict]) -> np.ndarray:
-        """提取批次特征"""
+        """批量提取特征"""
         return np.array([self.extract_features(news) for news in news_batch])
 
 
@@ -143,7 +142,7 @@ class NewsAnomalyDetector:
         return "general_anomaly"
 
     def _fallback_detection(self, news_data: list[dict]) -> list[dict]:
-        """回退检测方案"""
+        """后备检测方法"""
         anomalies = []
         for news in news_data:
             if news.get("sentiment_score", 0.5) > 0.8 or news.get("sentiment_score", 0.5) < 0.2:
@@ -161,7 +160,7 @@ class NewsAnomalyDetector:
 
 
 class RealTimeAnomalyMonitor:
-    """实时异常监控器"""
+    """实时异常监控系统"""
 
     def __init__(self, window_size: int = 100, update_frequency: int = 60):
         self.window_size = window_size
@@ -199,7 +198,7 @@ class RealTimeAnomalyMonitor:
         return False
 
     def get_recent_anomalies(self, hours: int = 1) -> list[dict]:
-        """获取最近异常"""
+        """获取近期异常"""
         recent_anomalies = []
         threshold = datetime.now() - timedelta(hours=hours)
         for anomaly in self.anomaly_history:
@@ -244,13 +243,13 @@ if __name__ == "__main__":
         }
         test_data.append(news)
 
-    # 添加一些异常
+    # 添加一些异常数据
     for i in [10, 30, 50, 70, 90]:
         test_data[i]["sentiment_score"] = np.random.choice([0.01, 0.99])
         test_data[i]["keyword_density"] = 0.95
         test_data[i]["volume_anomaly"] = 5
 
-    # 测试异常检测
+    # 测试异常检测器
     detector = NewsAnomalyDetector()
     detector.fit(test_data)
     anomalies = detector.detect_anomalies(test_data)

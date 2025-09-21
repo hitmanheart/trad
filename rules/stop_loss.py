@@ -20,7 +20,7 @@ class ATRStopLoss(BaseIndicator):
             raise ValueError(f"{atr_col} not found in data. Please calculate ATR first.")
 
         # 计算 ATR 止损
-        # 注意：这是一个简化的示例，实际的 ATR 止损通常是状态相关的，
+        # 注意：这是一个简单的示例，实际的 ATR 止损通常是状态相关的，
         # 并且会根据价格是上涨还是下跌来调整止损位。
         data["atr_stop_loss_long"] = data["close"] - (data[atr_col] * self.multiplier)
         data["atr_stop_loss_short"] = data["close"] + (data[atr_col] * self.multiplier)
@@ -29,7 +29,7 @@ class ATRStopLoss(BaseIndicator):
 
 
 class TrailingStopLoss(BaseIndicator):
-    """追踪止损策略"""
+    """跟踪止损策略"""
 
     def __init__(self, percentage: float = 0.05):
         if not 0 < percentage < 1:
@@ -38,9 +38,9 @@ class TrailingStopLoss(BaseIndicator):
 
     def calculate(self, data: pd.DataFrame) -> pd.DataFrame:
         """
-        计算基于百分比的追踪止损。
-        这是一个简化的无状态版本，仅用于演示。
-        实际的追踪止损是路径依赖和有状态的。
+        计算基于百分比的跟踪止损。
+        这是一个简单的无状态版本，仅用于演示。
+        实际的跟踪止损策略路径依赖且有状态的。
         """
         # 对于多头头寸，止损位是当前价格下方一定百分比
         data["trailing_stop_long"] = data["close"] * (1 - self.percentage)

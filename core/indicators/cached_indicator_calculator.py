@@ -1,7 +1,7 @@
 """带缓存的技术指标计算器实现
 
-在基础技术指标计算器的基础上，增加智能缓存机制，提高重复计算的性能。
-支持多级缓存策略、缓存失效管理、缓存统计等功能。
+在基础技术指标计算器的基础上, 增加智能缓存机制, 提高重复计算的性能.
+支持多级缓存策略、缓存失效管理、缓存统计等功能.
 """
 
 import hashlib
@@ -23,7 +23,7 @@ from .technical_indicator_calculator import TechnicalIndicatorCalculator
 class CachedIndicatorCalculator(IIndicatorCalculator):
     """带缓存的技术指标计算器
 
-    通过装饰器模式包装基础计算器，增加智能缓存功能：
+    通过装饰器模式包装基础计算器, 增加智能缓存功能:
     - 基于数据内容和参数的智能缓存键生成
     - 支持TTL（生存时间）的缓存失效机制
     - 缓存命中率统计和性能监控
@@ -53,7 +53,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         # 缓存统计
         self._cache_stats = {"hits": 0, "misses": 0, "errors": 0, "total_requests": 0}
 
-        # 如果没有外部缓存管理器，使用简单的文件缓存
+        # 如果没有外部缓存管理器, 使用简单的文件缓存
         if self.enable_cache and not self._cache_manager:
             self._init_file_cache()
 
@@ -98,7 +98,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
             self._cache_stats["hits"] += 1
             return cached_result
 
-        # 缓存未命中，执行计算
+        # 缓存未命中, 执行计算
         self._cache_stats["misses"] += 1
         try:
             result = self._base_calculator.calculate_single_indicator(data, config)
@@ -183,7 +183,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         """清除指标缓存
 
         Args:
-            symbol: 指定清除的股票代码，None表示清除所有缓存
+            symbol: 指定清除的股票代码, None表示清除所有缓存
         """
         if self._cache_manager:
             if symbol:
@@ -344,7 +344,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
             cache_key: 缓存键
 
         Returns:
-            缓存的结果，不存在或过期时返回None
+            缓存的结果, 不存在或过期时返回None
         """
         try:
             if self._cache_manager:
@@ -394,7 +394,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
             with open(cache_file, "rb") as f:
                 return pickle.load(f)
         except Exception:
-            # 缓存文件损坏，删除它
+            # 缓存文件损坏, 删除它
             try:
                 os.remove(cache_file)
             except OSError:
@@ -463,41 +463,32 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         configs: list[dict[str, Any]],
         start_date: str | None = None,
         end_date: str | None = None,
-        batch_size: int = 10,  # 新增批量处理大小
     ) -> None:
-        """预热缓存（优化版本）
+        """预热缓存
 
         Args:
             symbols: 股票代码列表
             configs: 指标配置列表
             start_date: 开始日期
             end_date: 结束日期
-            batch_size: 批量处理大小，避免内存过载
         """
         if not self.data_manager:
-            self.logger.warning("预热缓存需要设置数据管理器")
+            print("预热缓存需要设置数据管理器")
             return
 
-        self.logger.info(
-            f"开始预热缓存: {len(symbols)} 个标的, {len(configs)} 个指标, 批量大小: {batch_size}"
-        )
+        print(f"开始预热缓存: {len(symbols)} 个标的, {len(configs)} 个指标")
 
-        # 分批处理，避免内存过载
-        for i in range(0, len(symbols), batch_size):
-            batch_symbols = symbols[i : i + batch_size]
-            self.logger.debug(f"处理批次 {i // batch_size + 1}: {len(batch_symbols)} 个标的")
+        for symbol in symbols:
+            try:
+                data = self.data_manager.get_stock_data(
+                    symbol=symbol, start_date=start_date, end_date=end_date
+                )
 
-            for symbol in batch_symbols:
-                try:
-                    data = self.data_manager.get_stock_data(
-                        symbol=symbol, start_date=start_date, end_date=end_date
-                    )
+                if data is not None and not data.empty:
+                    for config in configs:
+                        self.calculate_single_indicator(data, config)
 
-                    if data is not None and not data.empty:
-                        for config in configs:
-                            self.calculate_single_indicator(data, config)
+            except Exception as e:
+                print(f"预热 {symbol} 缓存失败: {e}")
 
-                except Exception as e:
-                    self.logger.error(f"预热 {symbol} 缓存失败: {e}")
-
-        self.logger.info("缓存预热完成")
+        print("缓存预热完成")

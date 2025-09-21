@@ -9,7 +9,7 @@ from .trader_stable import TradingEnv
 
 class EvolutionManager:
     """
-    进化管理器：负责协调多个交易员的学习和进化
+    进化管理器，负责协调多个交易员的学习和进化
     """
 
     def __init__(self, population_size, state_size, action_size, config=None):
@@ -78,9 +78,9 @@ class EvolutionManager:
 
     def evaluate_trader(self, trader, market_data):
         """
-        评估交易员表现，使用模拟回测代替随机值。
+        评估交易员表现，使用推理模式代替随机动作
         """
-        # 为每个交易员创建一个隔离的模拟环境
+        # 为每个交易员创建一个隔离的推理环境
         eval_env = TradingEnv(market_data)
         state, _ = eval_env.reset()
         done = False
@@ -93,7 +93,7 @@ class EvolutionManager:
 
         performance = eval_env.get_performance_metrics()
 
-        # 计算适应度
+        # 计算适应度分数
         fitness = (
             performance["total_return"] * 0.4
             + performance["sharpe_ratio"] * 0.3
@@ -152,7 +152,7 @@ class EvolutionManager:
 
     def _train_trader(self, trader, market_data, episodes=10):
         """
-        使用强化学习训练单个交易员。
+        使用强化学习训练单个交易员
         """
         self.logger.info(f"Starting training for trader: {trader.__class__.__name__}")
         train_env = TradingEnv(market_data)
@@ -195,7 +195,7 @@ if __name__ == "__main__":
         index=dates,
     )
 
-    # 添加缺失的技术指标列以进行测试
+    # 添加缺失的技术指标以进行测试
     features_to_add = [
         "ma5",
         "ma10",
@@ -230,7 +230,7 @@ if __name__ == "__main__":
         "mutation_rate": 0.15,
         "mutation_strength": 0.05,
         "crossover_rate": 0.7,
-        "training_rounds": 2,  # 每代进化后训练一次
+        "training_rounds": 2,  # 每代进化后训练轮次
     }
 
     # 2. 初始化进化管理器
@@ -248,7 +248,7 @@ if __name__ == "__main__":
             f"--- Starting Evolution Generation {gen + 1}/{num_generations} ---"
         )
 
-        # 执行进化（评估、选择、交叉、变异、训练）
+        # 执行进化：评估、选择、交叉、变异、训练
         evo_manager.evolve(market_data)
 
         # 打印当前最佳表现者

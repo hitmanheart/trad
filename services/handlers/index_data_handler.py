@@ -2,8 +2,8 @@
 """
 指数数据处理器
 
-整合指数数据下载、验证、缺口分析功能。
-支持大盘指数数据的统一管理和处理。
+整合指数数据下载、验证、缺口分析功能.
+支持大盘指数数据的统一管理和处理.
 """
 
 import logging
@@ -14,21 +14,20 @@ from typing import Any
 
 import pandas as pd
 
-from core.data.data_validation_framework import DataValidationFramework, ValidationLevel
 from core.data_manager_factory import get_loader
-from services.gap_analysis_service import GapAnalysisService
-from services.unified_data_download_service import DataCoverageStatus
-from services.universe_resolver import UniverseResolver
+from core.services.gap_analysis_service import GapAnalysisService
+from core.services.universe_resolver import UniverseResolver
+from infra.persistence.data_validation_framework import DataValidationFramework, ValidationLevel
 from trad_data.data_type_definitions import DataType as GapDataType
 
-# 暂时注释掉接口导入，使用duck typing
+# 暂时注释掉接口导入, 使用duck typing
 # from interfaces.data_type_handler import IDataTypeHandler
 
 
 class IndexDataHandler:
     """指数数据处理器
 
-    整合现有的指数数据下载、验证、缺口分析功能。
+    整合现有的指数数据下载、验证、缺口分析功能.
     """
 
     def __init__(self):
@@ -165,7 +164,7 @@ class IndexDataHandler:
         """验证指数数据
 
         Args:
-            data_path: 数据路径，为空时验证默认目录
+            data_path: 数据路径, 为空时验证默认目录
 
         Returns:
             Dict[str, Any]: 验证结果
@@ -243,37 +242,10 @@ class IndexDataHandler:
             coverage_status = {}
 
             for symbol in symbols:
-                try:
-                    # 获取指数数据缺口
-                    gaps = self.get_data_gaps([symbol], start_date, end_date)
-                    symbol_gaps = gaps.get(symbol, [])
-
-                    # 计算覆盖率
-                    total_days = (end_date - start_date).days + 1
-                    gap_days = sum(gap[2] for gap in symbol_gaps)  # gap[2] 是缺口天数
-                    coverage_rate = (
-                        max(0, (total_days - gap_days) / total_days) if total_days > 0 else 0
-                    )
-
-                    coverage_status[symbol] = {
-                        "coverage_rate": coverage_rate,
-                        "total_days": total_days,
-                        "gap_days": gap_days,
-                        "gap_count": len(symbol_gaps),
-                        "status": "good"
-                        if coverage_rate >= 0.95
-                        else "warning"
-                        if coverage_rate >= 0.8
-                        else "poor",
-                    }
-
-                except Exception as e:
-                    self.logger.error(f"获取指数覆盖状态失败 {symbol}: {e}")
-                    coverage_status[symbol] = {
-                        "coverage_rate": 0,
-                        "status": "error",
-                        "error": str(e),
-                    }
+                # 调用辅助方法获取单个指数的覆盖状态
+                coverage_status[symbol] = self._get_symbol_coverage_status(
+                    symbol, start_date, end_date
+                )
 
             self.logger.info(f"获取指数覆盖状态完成: {len(coverage_status)}个指数")
             return coverage_status
@@ -282,7 +254,7 @@ class IndexDataHandler:
             self.logger.error(f"获取指数覆盖状态失败: {e}")
             return {}
 
-    def get_data_overview(self) -> dict[str, Any]:
+    def get_data_summary(self) -> dict[str, Any]:
         """获取指数数据概要
 
         Returns:
@@ -304,6 +276,13 @@ class IndexDataHandler:
                 "last_updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             }
 
+            # 添加每个指数的详细概要信息
+            index_summaries = {}
+            for asset in major_indices:
+                index_summaries[asset.symbol] = self._get_symbol_data_summary(asset.symbol)
+
+            summary["index_summaries"] = index_summaries
+
             self.logger.info(f"获取指数数据概要完成: {summary}")
             return summary
 
@@ -324,6 +303,49 @@ class IndexDataHandler:
             self.logger.error(f"获取支持的指数列表失败: {e}")
             return ["000001.SH", "399001.SZ", "000300.SH", "399006.SZ", "000905.SH"]
 
+    def validate_data_format(self, data: pd.DataFrame) -> dict[str, Any]:
+        """验证指数数据格式
+
+        Args:
+            data: 指数数据DataFrame
+
+        Returns:
+            Dict[str, Any]: 验证结果
+        """
+        try:
+            validation_result = {"is_valid": True, "errors": [], "warnings": []}
+
+            # 检查必需字段
+            missing_fields = self.required_fields - set(data.columns)
+            if missing_fields:
+                validation_result["is_valid"] = False
+                validation_result["errors"].append(f"缺少必需字段: {missing_fields}")
+
+            # 检查数据类型
+            numeric_fields = {"open", "high", "low", "close", "volume"}
+            for field in numeric_fields.intersection(data.columns):
+                if not pd.api.types.is_numeric_dtype(data[field]):
+                    validation_result["warnings"].append(f"字段 {field} 不是数值类型")
+
+            # 检查数据完整性
+            if data.empty:
+                validation_result["is_valid"] = False
+                validation_result["errors"].append("数据为空")
+
+            # 检查价格逻辑
+            if "high" in data.columns and "low" in data.columns:
+                invalid_price = data["high"] < data["low"]
+                if invalid_price.any():
+                    validation_result["warnings"].append(
+                        f"发现 {invalid_price.sum()} 条最高价小于最低价的记录"
+                    )
+
+            return validation_result
+
+        except Exception as e:
+            self.logger.error(f"验证指数数据格式失败: {e}")
+            return {"is_valid": False, "errors": [str(e)], "warnings": []}
+
     def _get_data_file_path(self, symbol: str) -> str:
         """获取指数数据文件路径
 
@@ -338,7 +360,7 @@ class IndexDataHandler:
         file_path = f"{self.data_dir}/index/{symbol}/{symbol_clean}_daily.csv"
         return file_path
 
-    def get_single_coverage_status(
+    def _get_symbol_coverage_status(
         self, symbol: str, start_date: datetime, end_date: datetime
     ) -> dict[str, Any]:
         """获取单个指数数据覆盖状态
@@ -422,49 +444,6 @@ class IndexDataHandler:
                 "error": str(e),
             }
 
-    def validate_data_format(self, data: pd.DataFrame) -> dict[str, Any]:
-        """验证指数数据格式
-
-        Args:
-            data: 指数数据DataFrame
-
-        Returns:
-            Dict[str, Any]: 验证结果
-        """
-        try:
-            validation_result = {"is_valid": True, "errors": [], "warnings": []}
-
-            # 检查必需字段
-            missing_fields = self.required_fields - set(data.columns)
-            if missing_fields:
-                validation_result["is_valid"] = False
-                validation_result["errors"].append(f"缺少必需字段: {missing_fields}")
-
-            # 检查数据类型
-            numeric_fields = {"open", "high", "low", "close", "volume"}
-            for field in numeric_fields.intersection(data.columns):
-                if not pd.api.types.is_numeric_dtype(data[field]):
-                    validation_result["warnings"].append(f"字段 {field} 不是数值类型")
-
-            # 检查数据完整性
-            if data.empty:
-                validation_result["is_valid"] = False
-                validation_result["errors"].append("数据为空")
-
-            # 检查价格逻辑
-            if "high" in data.columns and "low" in data.columns:
-                invalid_price = data["high"] < data["low"]
-                if invalid_price.any():
-                    validation_result["warnings"].append(
-                        f"发现 {invalid_price.sum()} 条最高价小于最低价的记录"
-                    )
-
-            return validation_result
-
-        except Exception as e:
-            self.logger.error(f"验证指数数据格式失败: {e}")
-            return {"is_valid": False, "errors": [str(e)], "warnings": []}
-
     def save_data(self, symbol: str, data: pd.DataFrame) -> dict[str, Any]:
         """保存指数数据到文件
 
@@ -492,7 +471,7 @@ class IndexDataHandler:
             self.logger.error(f"保存指数数据失败 {symbol}: {e}")
             return {"success": False, "error": str(e)}
 
-    def get_data_summary(self, symbol: str) -> dict[str, Any]:
+    def _get_symbol_data_summary(self, symbol: str) -> dict[str, Any]:
         """获取指数数据概要
 
         Args:
@@ -540,39 +519,3 @@ class IndexDataHandler:
         except Exception as e:
             self.logger.error(f"获取指数数据概要失败 {symbol}: {e}")
             return {"has_data": False, "total_records": 0, "date_range": None, "error": str(e)}
-
-    def get_data_coverage_status(
-        self, symbols: list[str], start_date: datetime, end_date: datetime, **kwargs
-    ) -> DataCoverageStatus:
-        """获取指数数据覆盖状态（标准化返回）"""
-
-        existing_status = self.get_coverage_status(symbols, start_date, end_date, **kwargs)
-
-        total_symbols = len(symbols)
-        covered_symbols = total_symbols  # 假设指数总是部分覆盖，需调整
-        coverage_percentage = (
-            sum(s["coverage_rate"] for s in existing_status.values()) / total_symbols * 100
-            if total_symbols > 0
-            else 0.0
-        )
-        gaps = []  # 聚合
-        for s in existing_status:
-            gaps.extend(s.get("gaps", []))  # 假设gaps是tuple list
-
-        status = (
-            "complete"
-            if coverage_percentage == 100
-            else "partial"
-            if coverage_percentage > 0
-            else "missing"
-        )
-        last_updated = datetime.now()
-
-        return DataCoverageStatus(
-            coverage_percentage=coverage_percentage,
-            gaps=gaps,
-            status=status,
-            total_symbols=total_symbols,
-            covered_symbols=covered_symbols,
-            last_updated=last_updated,
-        )

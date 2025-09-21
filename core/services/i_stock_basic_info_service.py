@@ -1,4 +1,4 @@
-"""股票基础信息服务接口定义"""
+"""股票基础信息服务接口"""
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -12,7 +12,7 @@ class CacheStrategy(Enum):
 
     MEMORY_ONLY = "memory_only"  # 仅内存缓存
     FILE_ONLY = "file_only"  # 仅文件缓存
-    MEMORY_AND_FILE = "memory_and_file"  # 内存+文件双层缓存
+    MEMORY_AND_FILE = "memory_and_file"  # 内存+文件缓存
 
 
 @dataclass
@@ -54,7 +54,7 @@ class IStockBasicInfoService(ABC):
 
     @abstractmethod
     def get_stocks_by_exchange(self, exchange: str, use_cache: bool = True) -> pd.DataFrame:
-        """按交易所获取股票信息"""
+        """根据交易所获取股票信息"""
         pass
 
     @abstractmethod

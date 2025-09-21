@@ -1,7 +1,7 @@
 """技术指标计算接口定义
 
-定义统一的技术指标计算抽象接口，支持多种指标类型和计算策略。
-通过接口抽象实现指标计算与数据管理的解耦。
+定义统一的技术指标计算抽象接口, 支持多种指标类型和计算策略.
+通过接口抽象实现指标计算与数据管理的解耦.
 """
 
 from abc import ABC, abstractmethod
@@ -13,7 +13,7 @@ import pandas as pd
 class IIndicatorCalculator(ABC):
     """技术指标计算接口
 
-    定义统一的技术指标计算抽象，支持：
+    定义统一的技术指标计算抽象, 支持:
     - 单一指标计算
     - 批量指标计算
     - 指标缓存管理
@@ -71,7 +71,7 @@ class IIndicatorCalculator(ABC):
             indicator_name: 指标名称
 
         Returns:
-            指标信息字典，包含参数说明、默认值等
+            指标信息字典, 包含参数说明、默认值等
 
         Raises:
             ValueError: 指标名称不存在
@@ -90,7 +90,7 @@ class IIndicatorCalculator(ABC):
 
         Args:
             name: 指标名称
-            calculator_func: 计算函数，接受(data, **params)参数
+            calculator_func: 计算函数, 接受(data, **params)参数
             description: 指标描述
             default_params: 默认参数
 
@@ -117,8 +117,8 @@ class IIndicatorCalculator(ABC):
         """清除指标缓存
 
         Args:
-            symbol: 指定清除的股票代码，None表示清除所有
-            indicator: 指定清除的指标，None表示清除所有指标
+            symbol: 指定清除的股票代码, None表示清除所有
+            indicator: 指定清除的指标, None表示清除所有指标
 
         Returns:
             清除是否成功
@@ -138,7 +138,7 @@ class IIndicatorCalculator(ABC):
 class IIndicatorProvider(ABC):
     """技术指标提供者接口
 
-    定义单个技术指标的计算接口，用于指标的模块化实现。
+    定义单个技术指标的计算接口, 用于指标的模块化实现.
     """
 
     @abstractmethod

@@ -2,8 +2,8 @@
 """
 数据编排器接口
 
-定义纯编排层抽象，只负责协调调用，不包含具体业务逻辑。
-编排器通过服务注册表获取具体服务实例，实现松耦合架构。
+定义纯编排层抽象, 只负责协调调用, 不包含具体业务逻辑.
+编排器通过服务注册表获取具体服务实例, 实现松耦合架构.
 """
 
 from abc import ABC, abstractmethod
@@ -18,7 +18,7 @@ from .i_data_operation_service import OperationType
 class IDataService(Protocol):
     """数据服务协议
 
-    定义所有数据服务必须实现的基本接口。
+    定义所有数据服务必须实现的基本接口.
     """
 
     def get_service_type(self) -> str:
@@ -86,8 +86,8 @@ class IDataCoverageService(IDataService, Protocol):
 class IDataOrchestrator(ABC):
     """数据编排器接口
 
-    纯编排层，只负责协调调用各种数据服务，不包含具体业务逻辑。
-    通过服务注册表获取服务实例，实现松耦合架构。
+    纯编排层, 只负责协调调用各种数据服务, 不包含具体业务逻辑.
+    通过服务注册表获取服务实例, 实现松耦合架构.
     """
 
     @abstractmethod

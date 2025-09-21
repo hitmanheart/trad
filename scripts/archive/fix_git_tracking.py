@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """
-修复Git跟踪问题的脚本
-从Git中移除不应该跟踪的文件
+修复Git跟踪问题
+将不应该被Git跟踪的文件从Git中移除
+
 """
 
+import fnmatch
 import subprocess
 from pathlib import Path
 
 
 def run_command(cmd, cwd="."):
-    """运行命令并返回结果"""
+    """执行命令并返回结果"""
     try:
         result = subprocess.run(cmd, shell=True, capture_output=True, text=True, cwd=cwd)
         return result.returncode == 0, result.stdout, result.stderr
@@ -18,7 +20,7 @@ def run_command(cmd, cwd="."):
 
 
 def get_untracked_files():
-    """获取未跟踪的文件列表"""
+    """获取未被Git跟踪的文件列表"""
     success, stdout, stderr = run_command("git status --short")
     if not success:
         print(f"❌ 获取Git状态失败: {stderr}")
@@ -35,7 +37,7 @@ def get_untracked_files():
 
 
 def should_remove_from_git(file_path):
-    """判断文件是否应该从Git中移除"""
+    """检查文件是否应该从Git中移除"""
     path = Path(file_path)
 
     # 不应该被Git跟踪的目录和文件
@@ -74,12 +76,12 @@ def should_remove_from_git(file_path):
 
 
 def remove_files_from_git(files):
-    """从Git缓存中移除文件"""
+    """从Git中移除文件"""
     if not files:
         print("✅ 没有需要从Git移除的文件")
         return True
 
-    print(f"🗑️  准备从Git中移除 {len(files)} 个文件:")
+    print(f"🚨 准备从Git中移除 {len(files)} 个文件")
     for file in files[:10]:  # 只显示前10个
         print(f"  - {file}")
     if len(files) > 10:
@@ -88,7 +90,7 @@ def remove_files_from_git(files):
     # 确认操作
     response = input("\n❓ 确认从Git中移除这些文件？(y/N): ").strip().lower()
     if response != "y":
-        print("❌ 操作已取消")
+        print("✅ 操作已取消")
         return False
 
     # 逐个移除文件
@@ -97,11 +99,11 @@ def remove_files_from_git(files):
         success, stdout, stderr = run_command(f"git rm --cached {file}")
         if success:
             success_count += 1
-            print(f"✅ 已移除: {file}")
+            print(f"✅ 已移除 {file}")
         else:
             print(f"❌ 移除失败 {file}: {stderr}")
 
-    print(f"\n📊 移除完成: {success_count}/{len(files)} 个文件")
+    print(f"\n✅ 移除完成: {success_count}/{len(files)} 个文件")
     return success_count > 0
 
 
@@ -118,7 +120,7 @@ def fix_gitignore():
         "# 临时文件",
         "/tmp/",
         "/temp/",
-        "# 开发环境",
+        "# 虚拟环境",
         "/.venv/",
         "/venv/",
         "/env/",
@@ -148,24 +150,24 @@ def fix_gitignore():
 
 def main():
     """主函数"""
-    print("🔧 Git跟踪问题修复工具")
+    print("🚀 Git跟踪问题修复工具")
     print("=" * 50)
 
-    # 1. 修复.gitignore
-    print("1. 检查.gitignore文件...")
+    # 1. 修复gitignore文件
+    print("1. 检查gitignore文件...")
     fix_gitignore()
 
-    # 2. 获取未跟踪的文件
-    print("\n2. 分析未跟踪的文件...")
+    # 2. 获取未被跟踪的文件
+    print("\n2. 查找未被跟踪的文件...")
     untracked_files = get_untracked_files()
 
     if not untracked_files:
-        print("✅ 没有未跟踪的文件")
+        print("✅ 没有未被跟踪的文件")
         return
 
-    print(f"📊 发现 {len(untracked_files)} 个未跟踪的文件")
+    print(f"✅ 找到 {len(untracked_files)} 个未被跟踪的文件")
 
-    # 3. 筛选需要从Git移除的文件
+    # 3. 筛选出需要从Git移除的文件
     files_to_remove = [f for f in untracked_files if should_remove_from_git(f)]
 
     if not files_to_remove:
@@ -177,17 +179,14 @@ def main():
     remove_success = remove_files_from_git(files_to_remove)
 
     if remove_success:
-        print("\n🎉 修复完成！")
+        print("\n✅ 修复完成！")
         print("接下来请执行:")
         print("  git add .gitignore")
-        print("  git commit -m 'fix: 更新Git排除规则和清理不需要的文件'")
-        print("\n✅ 完成后，Trae IDE的提交按钮将只显示应该上传的文件")
+        print("  git commit -m 'fix: 更新Git排除规则和清理不应该跟踪的文件'")
+        print("\n✅ 完成后，VS Code的文件资源管理器将不再显示应该忽略的文件")
     else:
         print("❌ 修复失败")
 
 
 if __name__ == "__main__":
-    # 添加fnmatch支持
-    import fnmatch
-
     main()

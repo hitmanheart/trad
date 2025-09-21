@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 class GPTAssistant:
-    """GPT-5助手类，用于集成OpenAI API提供AI辅助开发和炒股分析功能"""
+    """GPT-5助手类, 用于集成OpenAI API提供AI辅助开发和炒股分析功能"""
 
     def __init__(self, config_path: str = "config/ai_assistant_config.json"):
         self.api_key = os.getenv("OPENAI_API_KEY")
@@ -38,10 +38,11 @@ class GPTAssistant:
         else:
             self.mock_mode = True
             if not OPENAI_AVAILABLE:
-                logger.warning("OpenAI模块不可用，将使用模拟模式")
+                logger.warning("OpenAI模块不可用, 将使用模拟模式")
             elif not self.api_key:
-                logger.warning("未找到OpenAI API密钥，将使用模拟模式")
-        logger.info(f"GPT助手初始化成功，使用模型: {self.model}")
+                logger.warning("未找到OpenAI API密钥, 将使用模拟模式")
+
+        logger.info(f"GPT助手初始化成功, 使用模型: {self.model}")
 
     def _get_prompt(self, task: str, sub_task: str | None = None) -> str | None:
         """从配置中获取提示"""
@@ -50,12 +51,12 @@ class GPTAssistant:
         return self.prompts.get(task)
 
     def _call_api(self, messages: list[dict[str, str]], max_tokens: int = 1000) -> str | None:
-        """内部方法，用于调用OpenAI API并处理重试逻辑"""
+        """内部方法, 用于调用OpenAI API并处理重试逻辑"""
         if self.mock_mode or not OPENAI_AVAILABLE:
-            logger.warning("GPT助手处于模拟模式，返回示例响应")
+            logger.warning("GPT助手处于模拟模式, 返回示例响应")
             return (
-                "# 模拟GPT-5响应\n这是一个模拟的响应结果。"
-                "在实际使用中，这里将显示真实的GPT-5生成内容。"
+                "# 模拟GPT-5响应\n这是一个模拟的响应结果. "
+                "在实际使用中, 这里将显示真实的GPT-5生成内容. "
             )
 
         retries = 0
@@ -86,23 +87,28 @@ class GPTAssistant:
         if analysis_type not in ["technical", "fundamental", "sentiment"]:
             logger.error(f"无效的分析类型: {analysis_type}")
             return None
+
         try:
             system_prompt = self._get_prompt("stock_analysis", analysis_type)
             if not system_prompt:
                 logger.error("无法加载股票分析的提示")
                 return None
+
             user_prompt = (
-                f"请对以下股票数据进行{analysis_type}分析:\n{json.dumps(stock_data, indent=2)}"
+                f"请对以下股票数据进行{analysis_type}分析:\n" f"{json.dumps(stock_data, indent=2)}"
             )
+
             response = self._call_api(
                 [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ]
             )
+
             if response:
                 logger.info(f"成功生成{analysis_type}分析报告")
             return response
+
         except Exception as e:
             logger.error(f"股票分析失败: {e!s}")
             return None
@@ -115,13 +121,19 @@ class GPTAssistant:
             if not system_prompt:
                 logger.error("无法加载代码生成的提示")
                 return None
+
             response = self._call_api(
-                [{"role": "system", "content": system_prompt}, {"role": "user", "content": prompt}],
+                [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": prompt},
+                ],
                 max_tokens,
             )
+
             if response:
                 logger.info(f"成功生成{language}代码")
             return response
+
         except Exception as e:
             logger.error(f"代码生成失败: {e!s}")
             return None
@@ -132,16 +144,20 @@ class GPTAssistant:
             if not system_prompt:
                 logger.error("无法加载代码解释的提示")
                 return None
+
             user_prompt = f"请解释以下 {language} 代码:\n```\n{code}\n```"
+
             response = self._call_api(
                 [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ]
             )
+
             if response:
                 logger.info("成功生成代码解释")
             return response
+
         except Exception as e:
             logger.error(f"代码解释失败: {e!s}")
             return None
@@ -152,19 +168,23 @@ class GPTAssistant:
             if not system_prompt:
                 logger.error("无法加载Bug修复的提示")
                 return None
+
             user_prompt = (
-                f"请修复以下 {language} 代码中的错误。\n错误信息: {error_message}"
-                f"\n代码:\n```\n{code}\n```"
+                f"请修复以下 {language} 代码中的错误. \n"
+                f"错误信息: {error_message}\n代码:\n```\n{code}\n```"
             )
+
             response = self._call_api(
                 [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ]
             )
+
             if response:
                 logger.info("成功修复代码bug")
             return response
+
         except Exception as e:
             logger.error(f"bug修复失败: {e!s}")
             return None
@@ -175,16 +195,20 @@ class GPTAssistant:
             if not system_prompt:
                 logger.error("无法加载文档生成的提示")
                 return None
+
             user_prompt = f"请为以下 {language} 代码生成文档:\n```\n{code}\n```"
+
             response = self._call_api(
                 [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ]
             )
+
             if response:
                 logger.info("成功生成代码文档")
             return response
+
         except Exception as e:
             logger.error(f"文档生成失败: {e!s}")
             return None
@@ -197,20 +221,24 @@ class GPTAssistant:
             if not system_prompt:
                 logger.error("无法加载策略优化的提示")
                 return None
+
             user_prompt = (
                 f"请基于以下表现数据优化交易策略代码:\n"
                 f"表现数据: {json.dumps(performance_data, indent=2)}\n"
                 f"策略代码:\n```python\n{strategy_code}\n```"
             )
+
             response = self._call_api(
                 [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ]
             )
+
             if response:
                 logger.info("成功优化交易策略")
             return response
+
         except Exception as e:
             logger.error(f"策略优化失败: {e!s}")
             return None
@@ -221,18 +249,22 @@ class GPTAssistant:
             if not system_prompt:
                 logger.error("无法加载市场趋势分析的提示")
                 return None
+
             user_prompt = (
-                f"请根据以下市场数据分析当前市场趋势:\n{json.dumps(market_data, indent=2)}"
+                f"请根据以下市场数据分析当前市场趋势:\n" f"{json.dumps(market_data, indent=2)}"
             )
+
             response = self._call_api(
                 [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ]
             )
+
             if response:
                 logger.info("成功生成市场趋势分析报告")
             return response
+
         except Exception as e:
             logger.error(f"市场趋势分析失败: {e!s}")
             return None

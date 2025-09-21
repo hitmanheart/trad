@@ -1,7 +1,7 @@
-"""数据源配置辅助工具
+"""数据配置辅助工具
 
-提供统一的数据源配置获取和管理功能，
-避免在各个模块中硬编码数据源设置。
+提供统一的数据配置获取和管理功能,
+避免在各个模块中硬编码数据设置.
 """
 
 import logging
@@ -12,54 +12,54 @@ logger = logging.getLogger(__name__)
 
 
 def get_preferred_data_source(data_type: str = "stock_basic", fallback: str = "tushare") -> str:
-    """获取指定数据类型的首选数据源
+    """获取指定数据类型的首选数据
 
     Args:
-        data_type: 数据类型，如'stock_basic', 'daily_price'等
-        fallback: 降级数据源，默认为'tushare'
+        data_type: 数据类型, 如'stock_basic', 'daily_price'等
+        fallback: 降级数据, 默认为'tushare'
 
     Returns:
-        首选数据源名称
+        首选数据名称
     """
     try:
-        # 从统一配置中获取数据源设置
+        # 从统一配置中获取数据设置
         data_source_config = get_data_source_config()
         source_priority = data_source_config.source_priority
 
-        # 获取指定数据类型的数据源优先级
+        # 获取指定数据类型的数据优先级
         sources = source_priority.get(data_type, [fallback])
 
-        # 使用优先级最高的数据源
+        # 使用优先级最高的数据
         preferred_source = sources[0] if sources else fallback
 
-        logger.debug(f"数据类型 {data_type} 使用数据源: {preferred_source}，优先级: {sources}")
+        logger.debug(f"数据类型 {data_type} 使用数据: {preferred_source}, 优先级: {sources}")
 
         return preferred_source
 
     except Exception as e:
-        logger.warning(f"从配置获取数据源失败，使用降级数据源 {fallback}: {e}")
+        logger.warning(f"从配置获取数据失败, 使用降级数据 {fallback}: {e}")
         return fallback
 
 
 def get_data_source_priority(data_type: str = "stock_basic") -> list[str]:
-    """获取指定数据类型的数据源优先级列表
+    """获取指定数据类型的数据优先级列表
 
     Args:
         data_type: 数据类型
 
     Returns:
-        数据源优先级列表
+        数据优先级列表
     """
     try:
         data_source_config = get_data_source_config()
         return data_source_config.source_priority.get(data_type, ["tushare", "akshare", "baostock"])
     except Exception as e:
-        logger.warning(f"获取数据源优先级失败: {e}")
+        logger.warning(f"获取数据优先级失败: {e}")
         return ["tushare", "akshare", "baostock"]
 
 
 def validate_data_source_config() -> bool:
-    """验证数据源配置是否有效
+    """验证数据配置是否有效
 
     Returns:
         配置是否有效
@@ -69,7 +69,7 @@ def validate_data_source_config() -> bool:
 
         # 检查必要的配置项
         if not hasattr(data_source_config, "source_priority"):
-            logger.error("数据源配置缺少source_priority字段")
+            logger.error("数据配置缺少source_priority字段")
             return False
 
         if not isinstance(data_source_config.source_priority, dict):
@@ -79,11 +79,11 @@ def validate_data_source_config() -> bool:
         # 检查股票基础信息的配置
         stock_basic_sources = data_source_config.source_priority.get("stock_basic", [])
         if not stock_basic_sources:
-            logger.warning("未配置stock_basic数据源，将使用默认值")
+            logger.warning("未配置stock_basic数据, 将使用默认值")
 
-        logger.info("数据源配置验证通过")
+        logger.info("数据配置验证通过")
         return True
 
     except Exception as e:
-        logger.error(f"数据源配置验证失败: {e}")
+        logger.error(f"数据配置验证失败: {e}")
         return False

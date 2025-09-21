@@ -13,28 +13,28 @@ logger = get_logger(__name__)
 
 class FeedbackAnalyzer:
     """
-    分析审计日志，为策略的自我优化提供反馈。
+    分析审计日志, 为策略的自我优化提供反馈.
     """
 
     def __init__(self, log_dir: str = "logs/audit"):
         """
-        初始化 FeedbackAnalyzer。
+        初始化 FeedbackAnalyzer.
 
         Args:
-            log_dir (str, optional): 审计日志目录。默认为 "logs/audit"。
+            log_dir (str, optional): 审计日志目录. 默认为 "logs/audit".
         """
         self.log_dir = Path(log_dir)
         self.log_dir.mkdir(parents=True, exist_ok=True)
 
     def load_logs(self, date_str: str | None = None) -> list[dict[str, Any]]:
         """
-        加载指定日期的审计日志。
+        加载指定日期的审计日志.
 
         Args:
-            date_str (str | None, optional): 日期字符串 (YYYYMMDD)。如果为 None，则加载所有日志。
+            date_str (str | None, optional): 日期字符串 (YYYYMMDD). 如果为 None, 则加载所有日志.
 
         Returns:
-            List[Dict[str, Any]]: 加载的日志条目列表。
+            List[Dict[str, Any]]: 加载的日志条目列表.
         """
         log_entries = []
         if date_str:
@@ -57,10 +57,10 @@ class FeedbackAnalyzer:
 
     def get_all_trace_ids(self) -> list[str]:
         """
-        从所有日志文件中扫描并返回所有唯一的 trace_id。
+        从所有日志文件中扫描并返回所有唯一的 trace_id.
 
         Returns:
-            List[str]: 唯一的 trace_id 列表。
+            List[str]: 唯一的 trace_id 列表.
         """
         all_logs = self.load_logs()
         trace_ids = {log.get("trace_id") for log in all_logs if log.get("trace_id")}
@@ -70,14 +70,14 @@ class FeedbackAnalyzer:
         self, logs: list[dict[str, Any]] | None = None, trace_id: str | None = None
     ) -> dict[str, dict[str, Any]]:
         """
-        从日志中提取完整的再平衡周期（通过 trace_id 关联）。
+        从日志中提取完整的再平衡周期（通过 trace_id 关联）.
 
         Args:
-            logs (List[Dict[str, Any]], optional): 审计日志条目列表。如果未提供，将加载所有日志。
-            trace_id (str, optional): 用于筛选特定周期的 trace_id。如果提供，只返回该ID的周期。
+            logs (List[Dict[str, Any]], optional): 审计日志条目列表. 如果未提供, 将加载所有日志.
+            trace_id (str, optional): 用于筛选特定周期的 trace_id. 如果提供, 只返回该ID的周期.
 
         Returns:
-            Dict[str, Dict[str, Any]]: 以 trace_id 为键，包含 before, after, error 事件的字典。
+            Dict[str, Dict[str, Any]]: 以 trace_id 为键, 包含 before, after, error 事件的字典.
         """
         if logs is None:
             logs = self.load_logs()
@@ -87,7 +87,7 @@ class FeedbackAnalyzer:
             current_trace_id = log.get("trace_id")
             event = log.get("event")
 
-            # 如果指定了 trace_id，则只处理匹配的日志
+            # 如果指定了 trace_id, 则只处理匹配的日志
             if trace_id and current_trace_id != trace_id:
                 continue
 
@@ -105,15 +105,14 @@ class FeedbackAnalyzer:
         self, logs: list[dict[str, Any]] | None = None, trace_id: str | None = None
     ) -> dict[str, list[dict[str, Any]]]:
         """
-        从日志中提取门控网络决策事件。
+        从日志中提取门控网络决策事件.
 
         Args:
-            logs (List[Dict[str, Any]], optional): 审计日志条目列表。如果未提供，将加载所有日志。
-            trace_id (str, optional): 用于筛选特定周期的 trace_id。如果提供，只返回该ID的事件。
+            logs (List[Dict[str, Any]], optional): 审计日志条目列表. 如果未提供, 将加载所有日志.
+            trace_id (str, optional): 用于筛选特定周期的 trace_id. 如果提供, 只返回该ID的事件.
 
         Returns:
-            Dict[str, List[Dict[str, Any]]]: 以 trace_id 为键，包含该追踪ID下
-            所有门控决策事件的列表。
+            Dict[str, List[Dict[str, Any]]]: 以 trace_id 为键, 包含该追踪ID下所有门控决策事件的列表.
         """
         if logs is None:
             logs = self.load_logs()
@@ -137,14 +136,14 @@ class FeedbackAnalyzer:
         self, logs: list[dict[str, Any]] | None = None, trace_id: str | None = None
     ) -> dict[str, dict[str, Any]]:
         """
-        从日志中提取完整的决策融合周期。
+        从日志中提取完整的决策融合周期.
 
         Args:
-            logs (List[Dict[str, Any]], optional): 审计日志条目列表。如果未提供，将加载所有日志。
-            trace_id (str, optional): 用于筛选特定周期的 trace_id。如果提供，只返回该ID的周期。
+            logs (List[Dict[str, Any]], optional): 审计日志条目列表. 如果未提供, 将加载所有日志.
+            trace_id (str, optional): 用于筛选特定周期的 trace_id. 如果提供, 只返回该ID的周期.
 
         Returns:
-            Dict[str, Dict[str, Any]]: 以 trace_id 为键，包含融合过程各阶段事件的字典。
+            Dict[str, Dict[str, Any]]: 以 trace_id 为键, 包含融合过程各阶段事件的字典.
         """
         if logs is None:
             logs = self.load_logs()
@@ -170,7 +169,7 @@ class FeedbackAnalyzer:
                 if current_trace_id not in cycles:
                     cycles[current_trace_id] = {}
 
-                # 对于错误，可能一个周期有多个，需要累积
+                # 对于错误, 可能一个周期有多个, 需要累积
                 if event == "strategy_decision_error" and event not in cycles[current_trace_id]:
                     cycles[current_trace_id][event] = []
                     cycles[current_trace_id][event].append(log.get("data"))
@@ -180,7 +179,7 @@ class FeedbackAnalyzer:
 
     def analyze_rebalance_performance(self, cycles: dict[str, dict[str, Any]]):
         """
-        分析再平衡周期的表现。
+        分析再平衡周期的表现.
         """
         logger.info(f"分析 {len(cycles)} 个再平衡周期...")
         scaling_factors = []
@@ -194,7 +193,7 @@ class FeedbackAnalyzer:
                 )
 
         if not scaling_factors:
-            logger.info("未找到可分析的再平衡缩放因子。")
+            logger.info("未找到可分析的再平衡缩放因子. ")
             return
 
         df = pd.DataFrame(scaling_factors)
@@ -204,21 +203,21 @@ class FeedbackAnalyzer:
         # 识别极端的缩放
         extreme_scaling = df[(df["scaling_factor"] > 1.5) | (df["scaling_factor"] < 0.5)]
         if not extreme_scaling.empty:
-            # 进一步分析（例如，与阈值的比较）
-            logger.warning(f"发现 {len(extreme_scaling)} 次极端的缩放调整 (大于1.5或小于0.5)。")
+            # 进一步分析（例如, 与阈值的比较）
+            logger.warning(f"发现 {len(extreme_scaling)} 次极端的缩放调整 (大于1.5或小于0.5). ")
             logger.warning(f"\n{extreme_scaling.to_string()}")
 
     def analyze_gating_performance(
         self, decisions: dict[str, list[dict[str, Any]]]
     ) -> dict[str, Any]:
         """
-        分析门控网络决策的表现，并返回结构化的分析结果。
+        分析门控网络决策的表现, 并返回结构化的分析结果.
 
         Args:
-            decisions (Dict[str, List[Dict[str, Any]]]): 以 trace_id 为键的门控决策事件列表。
+            decisions (Dict[str, List[Dict[str, Any]]]): 以 trace_id 为键的门控决策事件列表.
 
         Returns:
-            Dict[str, Any]: 包含门控表现分析结果的字典。
+            Dict[str, Any]: 包含门控表现分析结果的字典.
         """
         logger.info(f"分析 {len(decisions)} 个门控网络决策周期...")
         decision_events = []
@@ -235,7 +234,7 @@ class FeedbackAnalyzer:
                     )
 
         if not decision_events:
-            logger.info("未找到可分析的门控决策事件。")
+            logger.info("未找到可分析的门控决策事件. ")
             return {}
 
         df = pd.DataFrame(decision_events)
@@ -259,7 +258,7 @@ class FeedbackAnalyzer:
 
     def analyze_fusion_performance(self, cycles: dict[str, dict[str, Any]]):
         """
-        分析决策融合过程的表现。
+        分析决策融合过程的表现.
         """
         logger.info(f"分析 {len(cycles)} 个决策融合周期...")
         analysis_data = []
@@ -305,7 +304,7 @@ class FeedbackAnalyzer:
                 )
 
         if not analysis_data:
-            logger.info("未找到可分析的决策融合数据。")
+            logger.info("未找到可分析的决策融合数据. ")
             return
 
         df = pd.DataFrame(analysis_data)
@@ -320,5 +319,5 @@ class FeedbackAnalyzer:
         # 识别大的偏差
         large_deviation = df[df["abs_deviation_pct"] > 10]
         if not large_deviation.empty:
-            logger.warning(f"发现 {len(large_deviation)} 次显著的决策偏差 (超过10%)。")
+            logger.warning(f"发现 {len(large_deviation)} 次显著的决策偏差 (超过10%). ")
             logger.warning(f"\n{large_deviation.to_string()}")

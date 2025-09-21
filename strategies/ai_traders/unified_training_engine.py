@@ -1,6 +1,6 @@
 import logging
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
@@ -43,7 +43,7 @@ class TrainingConfig:
     save_best_model: bool = True
     device: str = "cpu"
     random_seed: int | None = None
-    custom_params: dict[str, Any] = None
+    custom_params: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self):
         if self.custom_params is None:
@@ -56,36 +56,26 @@ class TrainingResult:
 
     success: bool
     model: BaseAlgorithm | nn.Module | None = None
-    metrics: dict[str, Any] = None
-    history: dict[str, list[float]] = None
+    metrics: dict[str, Any] = field(default_factory=dict)
+    history: dict[str, list[float]] = field(default_factory=dict)
     model_path: str | None = None
-    metadata: dict[str, Any] = None
+    metadata: dict[str, Any] = field(default_factory=dict)
     error_message: str | None = None
-
-    def __post_init__(self):
-        if self.metrics is None:
-            self.metrics = {}
-        if self.history is None:
-            self.history = {}
-        if self.metadata is None:
-            self.metadata = {}
 
 
 class UnifiedTrainingEngine(ABC):
     """
-    统一训练引擎基类，整合强化学习和监督学习的训练流程。
-
-    这个类统一了BaseEnvTrader和news/ml/ModelTrainer的功能，
-    提供标准化的训练接口，支持多种训练模式和模型类型。
+    统一训练引擎抽象类，支持强化学习和监督学习的训练流程。
+    这个类继承了BaseEnvTrader和news/ml/ModelTrainer的功能，
+    提供了统一的训练接口和多种训练模式的支持。
     """
 
-    def __init__(self, config: TrainingConfig, trader_id: str = None):
+    def __init__(self, config: TrainingConfig, trader_id: str | None = None):
         """
         初始化统一训练引擎。
-
         Args:
             config: 训练配置
-            trader_id: 交易员ID（可选）
+            trader_id: 交易ID，可选
         """
         self.config = config
         self.trader_id = trader_id or self.__class__.__name__
@@ -101,7 +91,7 @@ class UnifiedTrainingEngine(ABC):
         logger.info(f"初始化统一训练引擎: {self.trader_id}, 模式: {config.mode.value}")
 
     def _set_random_seed(self, seed: int):
-        """设置随机种子以确保可重现性"""
+        """设置随机种子以确保结果可重现"""
         import random
 
         import numpy as np
@@ -119,10 +109,8 @@ class UnifiedTrainingEngine(ABC):
     def prepare_training_data(self, **kwargs) -> pd.DataFrame | tuple[DataLoader, DataLoader]:
         """
         准备训练数据。
-
-        对于强化学习模式，返回DataFrame用于创建环境。
+        对于强化学习模式，返回DataFrame用于构建环境。
         对于监督学习模式，返回(train_loader, val_loader)元组。
-
         Returns:
             Union[pd.DataFrame, Tuple[DataLoader, DataLoader]]: 准备好的训练数据
         """
@@ -131,31 +119,28 @@ class UnifiedTrainingEngine(ABC):
     @abstractmethod
     def create_model(self, **kwargs) -> BaseAlgorithm | nn.Module:
         """
-        创建模型实例。
-
-        根据配置的模型类型创建相应的模型。
-
+        构建模型实例。
+        根据配置的模型类型来构建相应的模型。
         Returns:
-            Union[BaseAlgorithm, nn.Module]: 创建的模型实例
+            Union[BaseAlgorithm, nn.Module]: 构建的模型实例
         """
         pass
 
     def create_environment(self, data: pd.DataFrame, **kwargs):
         """
-        创建训练环境（仅用于强化学习模式）。
-
+        构建训练环境，用于强化学习模式。
         Args:
             data: 训练数据
         """
         if self.config.mode == TrainingMode.REINFORCEMENT_LEARNING:
             self.environment = self._create_rl_environment(data, **kwargs)
         else:
-            logger.info(f"模式 {self.config.mode.value} 不需要创建环境")
+            logger.info(f"模式 {self.config.mode.value} 无需构建环境")
 
     @abstractmethod
     def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
         """
-        创建强化学习环境的具体实现。
+        构建强化学习环境的抽象方法。
         子类需要实现此方法。
         """
         pass
@@ -165,7 +150,6 @@ class UnifiedTrainingEngine(ABC):
     def train(self, **kwargs) -> TrainingResult:
         """
         执行统一训练流程。
-
         Returns:
             TrainingResult: 训练结果
         """
@@ -175,10 +159,10 @@ class UnifiedTrainingEngine(ABC):
             # 准备数据
             data = self.prepare_training_data(**kwargs)
 
-            # 创建模型
+            # 构建模型
             self.model = self.create_model(**kwargs)
 
-            # 根据训练模式执行不同的训练逻辑
+            # 根据训练模式执行相应的训练逻辑
             if self.config.mode == TrainingMode.REINFORCEMENT_LEARNING:
                 result = self._train_rl(data, **kwargs)
             elif self.config.mode == TrainingMode.SUPERVISED_LEARNING:
@@ -186,7 +170,7 @@ class UnifiedTrainingEngine(ABC):
             elif self.config.mode == TrainingMode.HYBRID:
                 result = self._train_hybrid(data, **kwargs)
             else:
-                raise ValueError(f"不支持的训练模式: {self.config.mode}")
+                raise ValueError(f"未知的训练模式: {self.config.mode}")
 
             if result.success:
                 self.is_trained = True
@@ -198,14 +182,13 @@ class UnifiedTrainingEngine(ABC):
             return result
 
         except Exception as e:
-            error_msg = f"训练过程中发生异常: {str(e)}"
+            error_msg = f"训练过程中出现异常: {str(e)}"
             logger.error(error_msg)
             return TrainingResult(success=False, error_message=error_msg)
 
     def _train_rl(self, data: pd.DataFrame, **kwargs) -> TrainingResult:
         """
         强化学习训练逻辑。
-
         Args:
             data: 训练数据
 
@@ -213,11 +196,11 @@ class UnifiedTrainingEngine(ABC):
             TrainingResult: 训练结果
         """
         try:
-            # 创建环境
+            # 构建环境
             self.create_environment(data, **kwargs)
 
             if not self.environment:
-                return TrainingResult(success=False, error_message="强化学习环境创建失败")
+                return TrainingResult(success=False, error_message="强化学习环境构建失败")
 
             # 执行强化学习训练
             result = self._execute_rl_training(**kwargs)
@@ -229,7 +212,6 @@ class UnifiedTrainingEngine(ABC):
     def _train_sl(self, data: tuple[DataLoader, DataLoader], **kwargs) -> TrainingResult:
         """
         监督学习训练逻辑。
-
         Args:
             data: (train_loader, val_loader) 元组
 
@@ -249,8 +231,7 @@ class UnifiedTrainingEngine(ABC):
     def _train_hybrid(self, data: Any, **kwargs) -> TrainingResult:
         """
         混合训练逻辑。
-        子类可以重写此方法实现自定义的混合训练策略。
-
+        子类可以重新实现此方法来定义自定义的混合训练策略。
         Args:
             data: 训练数据
 
@@ -258,15 +239,15 @@ class UnifiedTrainingEngine(ABC):
             TrainingResult: 训练结果
         """
         # 默认实现：先监督学习预训练，再强化学习微调
-        logger.info("执行混合训练：监督学习预训练 + 强化学习微调")
+        logger.info("执行混合训练，监督学习预训练 + 强化学习微调")
 
-        # 这里需要子类提供具体实现
+        # 这里需要子类进一步实现
         return TrainingResult(success=False, error_message="混合训练模式需要子类实现具体逻辑")
 
     @abstractmethod
     def _execute_rl_training(self, **kwargs) -> TrainingResult:
         """
-        执行强化学习训练的具体实现。
+        执行强化学习训练的抽象方法。
         子类必须实现此方法。
         """
         pass
@@ -276,23 +257,22 @@ class UnifiedTrainingEngine(ABC):
         self, train_loader: DataLoader, val_loader: DataLoader, **kwargs
     ) -> TrainingResult:
         """
-        执行监督学习训练的具体实现。
+        执行监督学习训练的抽象方法。
         子类必须实现此方法。
         """
         pass
 
-    # ==================== 评估和预测接口 ====================
+    # ==================== 评估预测接口 ====================
 
     @abstractmethod
     def evaluate(self, test_data: Any, **kwargs) -> dict[str, float]:
         """
         评估模型性能。
-
         Args:
             test_data: 测试数据
 
         Returns:
-            Dict[str, float]: 评估指标
+            Dict[str, float]: 评估结果
         """
         pass
 
@@ -300,7 +280,6 @@ class UnifiedTrainingEngine(ABC):
     def predict(self, input_data: Any, **kwargs) -> Any:
         """
         使用训练好的模型进行预测。
-
         Args:
             input_data: 输入数据
 
@@ -314,7 +293,6 @@ class UnifiedTrainingEngine(ABC):
     def get_model_info(self) -> dict[str, Any]:
         """
         获取模型信息。
-
         Returns:
             Dict[str, Any]: 模型信息
         """

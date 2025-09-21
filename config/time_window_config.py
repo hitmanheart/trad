@@ -83,8 +83,8 @@ class TimeWindowSpec:
             end_dt = datetime.now()
         elif isinstance(end_date, str):
             end_dt = datetime.strptime(end_date, "%Y-%m-%d")
-        elif isinstance(end_date, date):
-            end_dt = datetime.combine(end_date, datetime.min.time())
+        elif isinstance(end_date, datetime | date):
+            end_dt = end_date
         else:
             end_dt = end_date
 
@@ -201,7 +201,7 @@ class TimeWindowConfig:
 
         if end_date is None:
             end_date_str = datetime.now().strftime("%Y-%m-%d")
-        elif isinstance(end_date, datetime | date):
+        elif isinstance(end_date, (datetime, date)):
             end_date_str = end_date.strftime("%Y-%m-%d")
         else:
             end_date_str = str(end_date)

@@ -11,9 +11,9 @@ logger = logging.getLogger(__name__)
 
 class AIEvolutionaryFramework:
     """
-    AI Evolutionary Framework orchestrates the entire self-optimization loop,
-    integrating evolutionary algorithms, hyperparameter optimization, and
-    rigorous evaluation to continuously improve trading strategies.
+    AI进化框架协调整个自优化循环，
+    集成进化算法、超参数优化和严格评估，
+    以持续改进交易策略。
     """
 
     def __init__(
@@ -24,13 +24,13 @@ class AIEvolutionaryFramework:
         evolutionary_optimizer: EvolutionaryOptimizer,
     ):
         """
-        Initializes the AIEvolutionaryFramework.
+        初始化AI进化框架。
 
-        Args:
-            backtest_engine (BacktestEngine): The backtesting engine.
-            evaluator (SSOTEvaluator): The strategy evaluator.
-            hyperparameter_optimizer (HyperparameterOptimizer): The HPO engine.
-            evolutionary_optimizer (EvolutionaryOptimizer): The evolutionary algorithm engine.
+        参数：
+            backtest_engine (BacktestEngine): 回测引擎
+            evaluator (SSOTEvaluator): 策略评估器
+            hyperparameter_optimizer (HyperparameterOptimizer): HPO引擎
+            evolutionary_optimizer (EvolutionaryOptimizer): 进化算法引擎
         """
         self.backtest_engine = backtest_engine
         self.evaluator = evaluator
@@ -60,7 +60,7 @@ class AIEvolutionaryFramework:
                 "framework": "AIEvolutionaryFramework",
             }
 
-            logger.info(f"进化周期完成 - 最佳得分: {best_score}")
+            logger.info(f"进化周期完成 - 最佳分数: {best_score}")
             return report
 
         except Exception as e:
@@ -69,22 +69,21 @@ class AIEvolutionaryFramework:
 
     def _evaluate_individual_with_hpo(self, params: dict) -> float:
         """
-        Evaluation function for an individual in the evolutionary algorithm.
-        This function runs a full HPO cycle for the given set of parameters.
-        The 'params' from the evolutionary algorithm are used to override/set
-        the base strategy configuration for the HPO run.
+        进化算法中个体的评估函数。
+        此函数为给定参数集运行完整的HPO周期。
+        来自进化算法的'params'用于覆盖/设置HPO运行的基础策略配置。
 
-        Args:
-            params (Dict): The parameters of the individual from the evolutionary algorithm.
+        参数：
+            params (Dict): 来自进化算法的个体参数
 
-        Returns:
-            float: The best score achieved during the HPO for this individual.
+        返回：
+            float: 此个体在HPO期间达到的最佳分数
         """
         logger.info(f"Evaluating individual with params: {params}")
 
-        # Assume the HPO process can be triggered with a modified configuration.
-        # The `run_optimization` method in HyperparameterOptimizer needs to be
-        # adapted to accept parameter overrides.
+        # 假设HPO过程可以通过修改配置触发。
+        # HyperparameterOptimizer中的`run_optimization`方法需要
+        # 适配以接受参数覆盖。
         best_hpo_params, best_hpo_score = self.hpo.run_optimization(
             parameter_overrides=params, n_trials=self._hpo_trials_per_individual
         )

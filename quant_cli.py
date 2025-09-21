@@ -88,73 +88,49 @@ def create_argument_parser():
     return parser
 
 
-def run_cli(args: argparse.Namespace, session=None) -> bool:
-    """运行CLI操作逻辑，返回成功标志而非直接退出
-
-    Args:
-        args: 已解析的命令行参数
-        session: 可选的交易会话对象
-
-    Returns:
-        bool: 操作成功返回True，失败返回False
-    """
-    try:
-        execution_context = {
-            "start_time": datetime.now(),
-            "account_tag": args.account_tag,
-            "cli_args": vars(args),
-            "session": session,
-        }
-
-        quant_system = QuantSystem(execution_context)
-
-        # 检查服务健康状态
-        if args.require_services and not quant_system.check_services():
-            logger.error("Core services are not available. Exiting due to --require-services flag.")
-            return False
-
-        # 执行选定的模式
-        if args.mode == "backtest":
-            if not args.config or not args.start_date or not args.end_date:
-                logger.error(
-                    "For backtest mode, --config, --start-date, and --end-date are required."
-                )
-                return False
-            quant_system.run_backtest(args.config, args.start_date, args.end_date)
-        elif args.mode == "train":
-            if not args.config:
-                logger.error("For train mode, --config is required.")
-                return False
-            quant_system.run_training(args.config)
-        elif args.mode == "live":
-            quant_system.run_live_trading()
-        elif args.mode == "auto":
-            quant_system.run_auto_trading()
-        elif args.mode == "hpo":
-            if not args.strategy_config or not args.hpo_config:
-                logger.error("For HPO mode, --strategy-config and --hpo-config are required.")
-                return False
-            quant_system.run_hpo(args.strategy_config, args.hpo_config)
-        else:
-            # This case should not be reached due to `choices` in argparse
-            logger.error(f"Unknown mode: {args.mode}")
-            return False
-
-        logger.info(f"Execution in mode '{args.mode}' completed.")
-        return True
-
-    except Exception as e:
-        logger.error(f"CLI execution failed: {e}")
-        return False
-
-
 def main():
-    """主入口函数：解析参数，调用run_cli，并根据返回状态退出"""
+    """Main function to parse arguments and run the quant system."""
     parser = create_argument_parser()
     args = parser.parse_args()
 
-    success = run_cli(args)
-    sys.exit(0 if success else 1)
+    execution_context = {
+        "start_time": datetime.now(),
+        "account_tag": args.account_tag,
+        "cli_args": vars(args),
+    }
+
+    quant_system = QuantSystem(execution_context)
+
+    if args.require_services and not quant_system.check_services():
+        logger.error("Core services are not available. Exiting due to --require-services flag.")
+        sys.exit(1)
+
+    # Execute the chosen mode
+    if args.mode == "backtest":
+        if not args.config or not args.start_date or not args.end_date:
+            logger.error("For backtest mode, --config, --start-date, and --end-date are required.")
+            sys.exit(1)
+        quant_system.run_backtest(args.config, args.start_date, args.end_date)
+    elif args.mode == "train":
+        if not args.config:
+            logger.error("For train mode, --config is required.")
+            sys.exit(1)
+        quant_system.run_training(args.config)
+    elif args.mode == "live":
+        quant_system.run_live_trading()
+    elif args.mode == "auto":
+        quant_system.run_auto_trading()
+    elif args.mode == "hpo":
+        if not args.strategy_config or not args.hpo_config:
+            logger.error("For HPO mode, --strategy-config and --hpo-config are required.")
+            sys.exit(1)
+        quant_system.run_hpo(args.strategy_config, args.hpo_config)
+    else:
+        # This case should not be reached due to `choices` in argparse
+        logger.error(f"Unknown mode: {args.mode}")
+        sys.exit(1)
+
+    logger.info(f"Execution in mode '{args.mode}' completed.")
 
 
 if __name__ == "__main__":

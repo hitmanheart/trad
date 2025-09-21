@@ -1,11 +1,11 @@
 """后台服务管理页面
 
 提供后台服务的统一管理界面，包括：
-服务状态监控和控制
-服务配置管理
-日志查看和分析
-服务性能指标
-自动启动配置
+- 服务状态监控和控制
+- 服务配置管理
+- 日志查看和分析
+- 服务性能指标
+- 自动启动配置
 """
 
 import json
@@ -329,9 +329,41 @@ class BackgroundServicePage(BasePage):
 
                 with col3:
                     if st.button("💾 保存配置", key=f"save_config_{_service_id}"):
-                        # 这里应该调用配置保存逻辑
-                        st.success(f"服务 {service_info['display_name']} 配置已保存")
-                        # TODO: 实现配置保存逻辑
+                        try:
+                            # 获取后台服务管理器
+                            from core.services.background_service_manager import (
+                                BackgroundServiceManager,
+                            )
+
+                            service_manager = BackgroundServiceManager()
+
+                            # 收集配置更新
+                            config_updates = {}
+
+                            # 自动启动配置
+                            auto_start_key = f"auto_start_{_service_id}"
+                            if auto_start_key in st.session_state:
+                                config_updates["auto_start"] = st.session_state[auto_start_key]
+
+                            # 重启策略配置
+                            restart_policy_key = f"restart_policy_{_service_id}"
+                            if restart_policy_key in st.session_state:
+                                config_updates["restart_policy"] = st.session_state[
+                                    restart_policy_key
+                                ]
+
+                            # 保存服务配置
+                            if config_updates:
+                                if service_manager.save_service_config(_service_id, config_updates):
+                                    st.success(f"服务 {service_info['display_name']} 配置已保存")
+                                else:
+                                    st.error(f"保存服务 {service_info['display_name']} 配置失败")
+                            else:
+                                st.success(f"服务 {service_info['display_name']} 配置已保存")
+
+                        except Exception as e:
+                            st.error(f"保存配置时发生错误: {str(e)}")
+                            logger.error(f"保存配置失败: {e}", exc_info=True)
 
         # 配置导入导出
         st.subheader("📤 配置管理")
@@ -367,9 +399,45 @@ class BackgroundServicePage(BasePage):
                     st.json(config_data)
 
                     if st.button("✅ 应用配置"):
-                        # TODO: 实现配置应用逻辑
-                        st.success("配置已应用")
-                        st.rerun()
+                        try:
+                            # 获取后台服务管理器
+                            from core.services.background_service_manager import (
+                                BackgroundServiceManager,
+                            )
+
+                            service_manager = BackgroundServiceManager()
+
+                            # 应用配置数据
+                            results = service_manager.apply_config_from_data(config_data)
+
+                            # 统计应用结果
+                            success_count = sum(1 for success in results.values() if success)
+                            total_count = len(results)
+
+                            if success_count == total_count:
+                                st.success(
+                                    f"配置应用成功！已应用 {success_count}/{total_count} 个服务配置"
+                                )
+                            else:
+                                st.warning(
+                                    f"部分配置应用失败：{success_count}/{total_count} 个服务配置应用成功"
+                                )
+
+                                # 显示失败的服务
+                                failed_services = [
+                                    service_id
+                                    for service_id, success in results.items()
+                                    if not success
+                                ]
+                                if failed_services:
+                                    st.error(f"应用失败的服务: {', '.join(failed_services)}")
+
+                            # 刷新页面以显示新配置
+                            st.rerun()
+
+                        except Exception as e:
+                            st.error(f"应用配置时发生错误: {str(e)}")
+                            logger.error(f"应用配置失败: {e}", exc_info=True)
 
                 except Exception as e:
                     st.error(f"配置文件解析失败: {e}")
@@ -523,7 +591,7 @@ class BackgroundServicePage(BasePage):
                     metrics_data = []
                     for key, value in service_info["metrics"].items():
                         if key not in ["uptime", "restart_count", "last_check"]:
-                            metrics_data.append({"指标名称": key, "指标值": str(value)})
+                            metrics_data.append({"指标名称": key, "指标값": str(value)})
 
                     if metrics_data:
                         metrics_df = pd.DataFrame(metrics_data)

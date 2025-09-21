@@ -2,8 +2,8 @@
 """
 遗留服务适配器实现
 
-为现有服务管理器提供适配器，确保向后兼容性。
-支持BackgroundServiceManager和DataServiceRegistry的无缝集成。
+为现有服务管理器提供适配器, 确保向后兼容性.
+支持BackgroundServiceManager和DataServiceRegistry的无缝集成.
 """
 
 import logging
@@ -24,7 +24,7 @@ class LegacyServiceAdapter(IServiceAdapter):
     """遗留服务适配器
 
     将现有的BackgroundServiceManager和DataServiceRegistry
-    适配到新的服务治理框架中。
+    适配到新的服务治理框架中.
     """
 
     def __init__(
@@ -108,7 +108,7 @@ class LegacyServiceAdapter(IServiceAdapter):
             )
 
             self._initialized = True
-            self.logger.info(f"遗留服务适配器初始化成功，映射了 {len(self.service_mapping)} 个服务")
+            self.logger.info(f"遗留服务适配器初始化成功, 映射了 {len(self.service_mapping)} 个服务")
             return True
 
         except Exception as e:
@@ -282,7 +282,7 @@ class LegacyServiceAdapter(IServiceAdapter):
         """健康检查
 
         Args:
-            service_id: 新框架服务ID，如果为None则检查适配器整体健康状态
+            service_id: 新框架服务ID, 如果为None则检查适配器整体健康状态
 
         Returns:
             ServiceHealthStatus: 健康状态信息
@@ -336,7 +336,7 @@ class LegacyServiceAdapter(IServiceAdapter):
                         message = ""
                         details = {"message": message, "legacy_health": legacy_health}
                 else:
-                    # 简单检查：适配器是否运行
+                    # 简单检查: 适配器是否运行
                     is_healthy = self._running
                     status = "running" if self._running else "stopped"
                     message = f"适配器状态: {status}"
@@ -502,7 +502,7 @@ class LegacyServiceAdapter(IServiceAdapter):
         """关闭适配器"""
         try:
             if not self._running:
-                # 即使不在运行状态，也要设置停止事件
+                # 即使不在运行状态, 也要设置停止事件
                 self._stop_event.set()
                 return
 
@@ -544,9 +544,9 @@ class LegacyServiceAdapter(IServiceAdapter):
                 self.logger.info("没有发现遗留服务")
                 return
 
-            # 如果是字典，正常处理
+            # 如果是字典, 正常处理
             if isinstance(legacy_services, dict):
-                for legacy_id, _service_info in legacy_services.items():
+                for legacy_id, service_info in legacy_services.items():
                     # 生成新框架服务ID（保持向后兼容）
                     service_id = f"legacy_{legacy_id}"
 
@@ -554,11 +554,16 @@ class LegacyServiceAdapter(IServiceAdapter):
                     self.service_mapping[service_id] = legacy_id
                     self.reverse_mapping[legacy_id] = service_id
 
+                    # 记录服务信息用于调试
+                    self.logger.debug(
+                        f"Mapped legacy service {legacy_id} with info: {service_info}"
+                    )
+
                     self.logger.debug(f"映射服务: {service_id} -> {legacy_id}")
 
                 self.logger.info(f"发现并映射了 {len(self.service_mapping)} 个遗留服务")
             else:
-                self.logger.info("遗留服务管理器返回了非字典类型的结果，跳过服务发现")
+                self.logger.info("遗留服务管理器返回了非字典类型的结果, 跳过服务发现")
 
         except Exception as e:
             self.logger.error(f"发现现有服务失败: {e}")
@@ -708,7 +713,7 @@ class LegacyServiceAdapter(IServiceAdapter):
 class UIServiceRegistryAdapter:
     """UI服务注册表适配器
 
-    为UI层的ServiceRegistry提供向后兼容的适配。
+    为UI层的ServiceRegistry提供向后兼容的适配.
     """
 
     def __init__(self, orchestrator: IServiceOrchestrator):
@@ -729,7 +734,7 @@ class UIServiceRegistryAdapter:
             # 存储UI特有的服务
             self._ui_services[name] = service
 
-            # 如果是可管理的服务，也注册到服务编排器
+            # 如果是可管理的服务, 也注册到服务编排器
             if hasattr(service, "start") and hasattr(service, "stop"):
                 # 创建服务配置
                 service_config = {

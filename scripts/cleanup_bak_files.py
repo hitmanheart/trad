@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
 BAK文件清理工具
-安全清理AtomicFileWriter生成的.bak备份文件
+用于清理AtomicFileWriter产生的临时BAK备份文件
 
 使用场景：
-- 定期清理过期的BAK文件，避免文件数量过多
-- 保留最近的BAK文件作为安全备份
-- 支持批量清理和选择性清理
+- 清理过期的BAK文件，节省空间
+- 将BAK文件作为安全备份
+- 按时间清理过期文件
 """
 
 import argparse
@@ -50,7 +50,7 @@ class BakFileCleanup:
             BAK文件路径列表
         """
         if not self.base_dir.exists():
-            self.logger.warning(f"目录不存在: {self.base_dir}")
+            self.logger.warning(f"目录不存在 {self.base_dir}")
             return []
 
         bak_files = list(self.base_dir.glob(pattern))
@@ -58,13 +58,13 @@ class BakFileCleanup:
         return bak_files
 
     def get_file_age_days(self, file_path: Path) -> int:
-        """获取文件年龄（天数）
+        """获取文件年龄，天数
 
         Args:
             file_path: 文件路径
 
         Returns:
-            文件年龄（天数）
+            文件年龄，天数
         """
         try:
             file_time = datetime.fromtimestamp(file_path.stat().st_mtime)
@@ -77,12 +77,12 @@ class BakFileCleanup:
     def cleanup_old_bak_files(
         self, max_age_days: int = 7, dry_run: bool = True, keep_recent: int = 1
     ) -> int:
-        """清理过期的BAK文件
+        """清理过期BAK文件
 
         Args:
-            max_age_days: 最大保留天数
-            dry_run: 是否为试运行（不实际删除）
-            keep_recent: 每个股票保留最近的BAK文件数量
+            max_age_days: 最大天数
+            dry_run: 是否为试运行，不实际删除
+            keep_recent: 每个股票保留的最近BAK文件数量
 
         Returns:
             清理的文件数量
@@ -94,7 +94,7 @@ class BakFileCleanup:
         # 按股票代码分组
         stock_bak_files = {}
         for bak_file in bak_files:
-            # 提取股票代码（假设文件名格式为 {symbol}_daily.csv.bak）
+            # 解析股票代码，假设文件格式为 {symbol}_daily.csv.bak
             name_parts = bak_file.name.split("_")
             if len(name_parts) >= 2:
                 symbol = name_parts[0]
@@ -105,10 +105,10 @@ class BakFileCleanup:
         deleted_count = 0
 
         for _symbol, files in stock_bak_files.items():
-            # 按修改时间排序（最新的在前）
+            # 按时间排序，最新的在前
             files.sort(key=lambda f: f.stat().st_mtime, reverse=True)
 
-            # 保留最近的文件
+            # 跳过保留的文件
             files_to_check = files[keep_recent:] if keep_recent > 0 else files
 
             for bak_file in files_to_check:
@@ -116,11 +116,11 @@ class BakFileCleanup:
 
                 if age_days > max_age_days:
                     if dry_run:
-                        self.logger.info(f"[试运行] 将删除: {bak_file} (年龄: {age_days}天)")
+                        self.logger.info(f"[试运行] 将删除 {bak_file} (年龄: {age_days}天)")
                     else:
                         try:
                             bak_file.unlink()
-                            self.logger.info(f"已删除: {bak_file} (年龄: {age_days}天)")
+                            self.logger.info(f"已删除 {bak_file} (年龄: {age_days}天)")
                             deleted_count += 1
                         except Exception as e:
                             self.logger.error(f"删除失败 {bak_file}: {e}")
@@ -143,11 +143,11 @@ class BakFileCleanup:
 
         for bak_file in bak_files:
             if dry_run:
-                self.logger.info(f"[试运行] 将删除: {bak_file}")
+                self.logger.info(f"[试运行] 将删除 {bak_file}")
             else:
                 try:
                     bak_file.unlink()
-                    self.logger.info(f"已删除: {bak_file}")
+                    self.logger.info(f"已删除 {bak_file}")
                     deleted_count += 1
                 except Exception as e:
                     self.logger.error(f"删除失败 {bak_file}: {e}")
@@ -155,14 +155,14 @@ class BakFileCleanup:
         return deleted_count
 
     def show_bak_files_summary(self):
-        """显示BAK文件摘要"""
+        """显示BAK文件概要"""
         bak_files = self.find_bak_files()
 
         if not bak_files:
-            print("📋 没有找到BAK文件")
+            print("暂未找到任何BAK文件")
             return
 
-        print(f"📋 BAK文件摘要 (共 {len(bak_files)} 个文件)")
+        print(f"📊 BAK文件概要 (共{len(bak_files)} 个文件)")
         print("=" * 60)
 
         total_size = 0
@@ -194,9 +194,9 @@ def main():
     parser.add_argument(
         "--base-dir", default="G:/gp/trad/trad_data/unified/raw/stock/daily", help="基础目录路径"
     )
-    parser.add_argument("--max-age", type=int, default=7, help="最大保留天数（默认7天）")
+    parser.add_argument("--max-age", type=int, default=7, help="最大天数，默认7天")
     parser.add_argument(
-        "--keep-recent", type=int, default=1, help="每个股票保留最近的BAK文件数量（默认1个）"
+        "--keep-recent", type=int, default=1, help="每个股票保留的最近BAK文件数量，默认1个"
     )
     parser.add_argument(
         "--action",
@@ -204,15 +204,15 @@ def main():
         default="summary",
         help="执行的操作",
     )
-    parser.add_argument("--dry-run", action="store_true", help="试运行模式（不实际删除文件）")
-    parser.add_argument("--force", action="store_true", help="强制执行（非试运行模式）")
+    parser.add_argument("--dry-run", action="store_true", help="试运行模式，不实际删除文件")
+    parser.add_argument("--force", action="store_true", help="强制执行，忽略试运行模式")
 
     args = parser.parse_args()
 
-    # 安全检查：默认为试运行模式
+    # 安全检查，默认为试运行模式
     if not args.force and not args.dry_run:
         args.dry_run = True
-        print("⚠️  默认启用试运行模式，使用 --force 参数进行实际删除")
+        print("⚠️  默认开启试运行模式，使用 --force 参数来实际删除")
 
     cleanup = BakFileCleanup(args.base_dir)
 
@@ -223,19 +223,19 @@ def main():
             max_age_days=args.max_age, dry_run=args.dry_run, keep_recent=args.keep_recent
         )
         if args.dry_run:
-            print(f"\n📊 试运行结果: 将清理 {deleted} 个BAK文件")
+            print(f"\n📊 试运行结果: 将清理{deleted} 个BAK文件")
         else:
-            print(f"\n✅ 清理完成: 删除了 {deleted} 个BAK文件")
+            print(f"\n✅ 清理完成: 删除了{deleted} 个BAK文件")
     elif args.action == "cleanup-all":
         if not args.force:
-            print("❌ 清理所有BAK文件需要使用 --force 参数")
+            print("⚠️  清理所有BAK文件需要使用 --force 参数")
             return
 
         deleted = cleanup.cleanup_all_bak_files(dry_run=args.dry_run)
         if args.dry_run:
-            print(f"\n📊 试运行结果: 将清理 {deleted} 个BAK文件")
+            print(f"\n📊 试运行结果: 将清理{deleted} 个BAK文件")
         else:
-            print(f"\n✅ 清理完成: 删除了 {deleted} 个BAK文件")
+            print(f"\n✅ 清理完成: 删除了{deleted} 个BAK文件")
 
 
 if __name__ == "__main__":

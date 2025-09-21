@@ -1,8 +1,8 @@
 """系统概览页面（类化实现）
 
-继承BasePage基类
-提供系统状态监控、资源使用情况、任务状态等功能
-支持自定义更新时间设置
+- 继承BasePage基类
+- 提供系统状态监控、资源使用情况、任务状态等功能
+- 支持自定义更新时间设置
 """
 
 from datetime import datetime, timedelta
@@ -11,9 +11,9 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from config.unified_config_v2 import UnifiedConfigManagerV2
+from config import get_config
+from config.config_manager import ConfigManager
 from core.logging.log_config import get_logger
-from core.settings import get_config
 from core.system_status import SystemStatus
 from ui.base_page import BasePage
 from utils.error_handler import error_handler
@@ -31,7 +31,7 @@ class SystemOverviewPage(BasePage):
         """初始化系统概览页面"""
         super().__init__(page_id="system_overview", title="⚙️ 系统概览")
         self.config = get_config()
-        self.config_manager = UnifiedConfigManagerV2()
+        self.config_manager = ConfigManager()
         self.system_status = SystemStatus()
 
     @error_handler

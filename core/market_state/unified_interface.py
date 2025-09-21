@@ -52,16 +52,16 @@ class UnifiedMarketEnvInterface:
     """统一市场环境接口
 
     为新闻模块、策略模块等提供统一的市场环境状态获取接口
-    支持多种返回格式：统一格式、新闻模块格式、原始格式
+    支持多种返回格式: 统一格式、新闻模块格式、原始格式
     """
 
     def __init__(self, config: dict[str, Any] | None = None):
         """初始化统一接口
 
         Args:
-            config: 配置字典，如果为None则使用默认配置
+            config: 配置字典, 如果为None则使用默认配置
         """
-        # 正确合并配置：先获取默认配置，然后用传入的配置更新
+        # 正确合并配置: 先获取默认配置, 然后用传入的配置更新
         default_config = MarketEnvConfig.get_default_config()
         if config:
             if not isinstance(config, dict):
@@ -73,7 +73,7 @@ class UnifiedMarketEnvInterface:
         self.async_enabled = self.config.get("async_enabled", False)
         self.default_index_symbol = self.config.get("default_index_symbol", "000001.SH")
 
-        # 初始化市场环境官 - 使用简化版本，传入None参数
+        # 初始化市场环境官 - 使用简化版本, 传入None参数
         self.market_env_judge = MarketEnvJudge(news_loader=None, entity_extractor=None)
 
         # 初始化状态映射器
@@ -179,7 +179,7 @@ class UnifiedMarketEnvInterface:
 
             # 处理返回结果
             if isinstance(result, str):
-                # 如果返回字符串，转换为标准格式
+                # 如果返回字符串, 转换为标准格式
                 return {
                     "market_state": result,
                     "state_probabilities": {
@@ -192,7 +192,7 @@ class UnifiedMarketEnvInterface:
                     "timestamp": datetime.now().isoformat(),
                 }
             elif isinstance(result, dict):
-                # 如果返回字典，直接使用
+                # 如果返回字典, 直接使用
                 return result
             else:
                 # 其他情况返回默认状态

@@ -1,7 +1,7 @@
 """基础数据加载器抽象类
 
-本模块定义了项目中所有数据加载器的统一基础类，整合了缓存管理、
-错误处理、数据验证等通用功能，避免重复实现。
+本模块定义了项目中所有数据加载器的统一基础类, 整合了缓存管理、
+错误处理、数据验证等通用功能, 避免重复实现.
 """
 
 import hashlib
@@ -18,7 +18,7 @@ import pandas as pd
 try:
     from core.cache.cache_interface import CacheInterface
 except ImportError:
-    # 向后兼容：如果接口不存在，创建一个空基类
+    # 向后兼容: 如果接口不存在, 创建一个空基类
     class CacheInterface:
         pass
 
@@ -27,7 +27,7 @@ except ImportError:
 try:
     from core.base.enhanced_base_manager import EnhancedBaseManager
 except ImportError:
-    # 向后兼容：如果基础管理器不存在，创建一个空基类
+    # 向后兼容: 如果基础管理器不存在, 创建一个空基类
     class EnhancedBaseManager:
         def __init__(self, *args, **kwargs):
             pass
@@ -39,14 +39,14 @@ except ImportError:
 class BaseDataLoader(EnhancedBaseManager, ABC):
     """数据加载器抽象基类
 
-    提供统一的数据加载接口，包括：
+    提供统一的数据加载接口, 包括:
     - 缓存管理（本地文件缓存）
     - 错误处理和重试机制
     - 数据验证和清洗
     - 性能监控和统计
     - 配置管理
 
-    所有具体的数据加载器都应继承此类并实现_load_from_source方法。
+    所有具体的数据加载器都应继承此类并实现_load_from_source方法.
     """
 
     def __init__(self, config: dict[str, Any] | None = None, **kwargs):
@@ -100,7 +100,7 @@ class BaseDataLoader(EnhancedBaseManager, ABC):
     ) -> pd.DataFrame | None:
         """加载数据的主入口方法
 
-        实现了完整的缓存逻辑：先尝试从缓存加载，如果缓存未命中则从数据源加载并缓存。
+        实现了完整的缓存逻辑: 先尝试从缓存加载, 如果缓存未命中则从数据加载并缓存.
 
         Args:
             symbol: 数据标识符（股票代码、指数代码等）
@@ -109,7 +109,7 @@ class BaseDataLoader(EnhancedBaseManager, ABC):
             **kwargs: 其他参数
 
         Returns:
-            加载的数据DataFrame，失败时返回None
+            加载的数据DataFrame, 失败时返回None
         """
         try:
             # 生成缓存键
@@ -125,7 +125,7 @@ class BaseDataLoader(EnhancedBaseManager, ABC):
                 else:
                     self.cache_stats["misses"] += 1
 
-            # 从数据源加载
+            # 从数据加载
             data = self._load_with_retry(symbol, start_date, end_date, **kwargs)
 
             if data is not None and not data.empty:
@@ -196,7 +196,7 @@ class BaseDataLoader(EnhancedBaseManager, ABC):
         end_date: str | None = None,
         **kwargs,
     ) -> pd.DataFrame | None:
-        """从数据源加载数据的抽象方法
+        """从数据加载数据的抽象方法
 
         子类必须实现此方法来定义具体的数据加载逻辑
 
@@ -266,8 +266,8 @@ class BaseDataLoader(EnhancedBaseManager, ABC):
                 os.remove(cache_file)
                 return None
 
-            # 安全警告：pickle仅用于内部可信数据缓存，不用于外部数据反序列化
-            # 由于这是内部缓存系统，数据都是自己序列化的，所以相对安全
+            # 安全警告: pickle仅用于内部可信数据缓存, 不用于外部数据反序列化
+            # 由于这是内部缓存系统, 数据都是自己序列化的, 所以相对安全
             with open(cache_file, "rb") as f:
                 return pickle.load(f)  # noqa: S301
 
@@ -347,11 +347,11 @@ class BaseDataLoader(EnhancedBaseManager, ABC):
 
     # 向后兼容的别名方法
     def get_data(self, *args, **kwargs) -> pd.DataFrame | None:
-        """get_data的别名方法，保持向后兼容性"""
+        """get_data的别名方法, 保持向后兼容性"""
         return self.load_data(*args, **kwargs)
 
     def fetch_data(self, *args, **kwargs) -> pd.DataFrame | None:
-        """fetch_data的别名方法，保持向后兼容性"""
+        """fetch_data的别名方法, 保持向后兼容性"""
         return self.load_data(*args, **kwargs)
 
     def __repr__(self) -> str:

@@ -1,5 +1,5 @@
 """
-新闻政策机器学习模型配置
+新闻政策机器学习配置
 """
 
 import os
@@ -11,7 +11,7 @@ MODEL_CONFIGS = {
         "model_name": "bert-base-chinese",
         "max_length": 512,
         "batch_size": 16,
-        "device": "cpu",  # 可配置为 'cuda' 或 'mps'
+        "device": "cpu",  # 可设置为 'cuda' 或 'mps'
         "confidence_threshold": 0.7,
         "fallback_threshold": 0.5,
         "cache_size": 1000,
@@ -65,7 +65,7 @@ MODEL_CONFIGS = {
     },
 }
 
-# 文件路径配置
+# 路径配置
 PATH_CONFIGS = {
     "models": {
         "sentiment": os.path.join("news", "ml", "models", "sentiment_model"),
@@ -164,8 +164,12 @@ def get_model_config(model_type: str) -> dict[str, Any]:
 def get_path_config(path_type: str, sub_type: str | None = None) -> str:
     """获取路径配置"""
     if sub_type:
-        return PATH_CONFIGS.get(path_type, {}).get(sub_type, "")
-    return PATH_CONFIGS.get(path_type, "")
+        path_dict = PATH_CONFIGS.get(path_type, {})
+        if isinstance(path_dict, dict):
+            return path_dict.get(sub_type, "")
+        return ""
+    path_value = PATH_CONFIGS.get(path_type, "")
+    return path_value if isinstance(path_value, str) else ""
 
 
 def get_runtime_config(config_type: str) -> dict[str, Any]:
@@ -190,7 +194,7 @@ def get_cache_config(cache_type: str) -> dict[str, Any]:
 
 # 验证配置
 if __name__ == "__main__":
-    # 检查所有必需的路径
+    # 检查并创建必要的路径
     for _, paths in PATH_CONFIGS["models"].items():
         full_path = os.path.join(os.getcwd(), paths)
         os.makedirs(full_path, exist_ok=True)
@@ -199,4 +203,4 @@ if __name__ == "__main__":
         full_path = os.path.join(os.getcwd(), paths)
         os.makedirs(full_path, exist_ok=True)
 
-    print("配置验证完成，所有路径已创建")
+    print("配置验证完成，必要路径已创建")

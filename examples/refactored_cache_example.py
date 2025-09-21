@@ -18,7 +18,7 @@ from core.cache.cache_operation_template import (
     cache_operation_handler,
 )
 
-# 模拟Redis和MongoDB的导入
+# 检测Redis和MongoDB的可用性
 try:
     import redis
 
@@ -30,7 +30,7 @@ MONGO_AVAILABLE = False  # MongoDB支持未实现
 
 
 class RefactoredMemoryCache(CacheOperationTemplate[Any]):
-    """重构后的内存缓存实现 - 消除重复的错误处理和性能监控代码"""
+    "éæåçåå­ç¼å­å®ç° - æ¶é¤éå¤çéè¯¯å¤çåæ§è½çæ§ä»£ç"
 
     def __init__(self, capacity: int = 1000, default_ttl: int = 3600):
         super().__init__("MemoryCache")
@@ -38,19 +38,18 @@ class RefactoredMemoryCache(CacheOperationTemplate[Any]):
         self.default_ttl = default_ttl
         self._cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self._lock = threading.RLock()
-        # 内存缓存总是连接的
-        self.connection_manager.record_connection_attempt(True)
+        # åå­ç¼å­æ»æ¯èæ¥ç?        self.connection_manager.record_connection_attempt(True)
 
     def _connect(self) -> bool:
-        """内存缓存无需连接"""
+        "åå­ç¼å­æ éèæ¥"
         return True
 
     def _disconnect(self):
-        """内存缓存无需断开连接"""
+        "åå­ç¼å­æ éæ­å¼èæ¥"
         pass
 
     def _get_impl(self, key: str) -> Any | None:
-        """获取实现 - 无重复的错误处理代码"""
+        "è·åå®ç° - æ éå¤çéè¯¯å¤çä»£ç"
         with self._lock:
             if key not in self._cache:
                 return None
@@ -66,12 +65,12 @@ class RefactoredMemoryCache(CacheOperationTemplate[Any]):
             return item["value"]
 
     def _set_impl(self, key: str, value: Any, ttl: int | None = None) -> bool:
-        """设置实现 - 无重复的错误处理代码"""
+        "è®¾ç½®å®ç° - æ éå¤çéè¯¯å¤çä»£ç"
         with self._lock:
             if ttl is None:
                 ttl = self.default_ttl
 
-            # 如果缓存已满，且key不存在，则清理最旧的条目
+            # å¦æç¼å­å·²æ»ï¼4¸keyä¸å­å¨ï¼åæ¸çææ§çæç®
             if len(self._cache) >= self.capacity and key not in self._cache:
                 self._cleanup_lru()
 
@@ -83,7 +82,7 @@ class RefactoredMemoryCache(CacheOperationTemplate[Any]):
             return True
 
     def _delete_impl(self, key: str) -> bool:
-        """删除实现 - 无重复的错误处理代码"""
+        "å é¤å®ç° - æ éå¤çéè¯¯å¤çä»£ç"
         with self._lock:
             if key in self._cache:
                 del self._cache[key]
@@ -91,14 +90,14 @@ class RefactoredMemoryCache(CacheOperationTemplate[Any]):
             return False
 
     def _cleanup_lru(self):
-        """LRU清理策略"""
+        "LRUæ¸çç­ç¥"
         if not self._cache:
             return
         self._cache.popitem(last=False)
 
     @cache_operation_handler("clear")
     def clear(self) -> bool:
-        """清空所有缓存"""
+        "æ¸ç©ºææç¼å­?"
         with self._lock:
             self._cache.clear()
             return True
@@ -111,7 +110,7 @@ class RefactoredMemoryCache(CacheOperationTemplate[Any]):
 
 
 class RefactoredRedisCache(CacheOperationTemplate[Any]):
-    """重构后的Redis缓存实现 - 消除重复的连接管理和错误处理代码"""
+    """重构后的Redis缓存实现 - 消除重复的抽象目的和错误处理代码"""
 
     def __init__(
         self,
@@ -133,7 +132,7 @@ class RefactoredRedisCache(CacheOperationTemplate[Any]):
             self._connect()
 
     def _connect(self) -> bool:
-        """建立Redis连接"""
+        "å»ºç«Redisèæ¥"
         if not REDIS_AVAILABLE:
             self.connection_manager.record_connection_attempt(False)
             return False
@@ -156,13 +155,13 @@ class RefactoredRedisCache(CacheOperationTemplate[Any]):
             return False
 
     def _disconnect(self):
-        """断开Redis连接"""
+        "æ­å¼Redisèæ¥"
         if self.redis_client:
             self.redis_client.connection_pool.disconnect()
             self.redis_client = None
 
     def _get_impl(self, key: str) -> Any | None:
-        """获取实现 - 无重复的JSON处理和错误处理代码"""
+        "è·åå®ç° - æ éå¤çJSONå¤çåéè¯¯å¤çä»£ç ?"
         value = self.redis_client.get(key)
         if value is None:
             return None
@@ -173,7 +172,7 @@ class RefactoredRedisCache(CacheOperationTemplate[Any]):
             return value
 
     def _set_impl(self, key: str, value: Any, ttl: int | None = None) -> bool:
-        """设置实现 - 无重复的JSON序列化和TTL处理代码"""
+        "è®¾ç½®å®ç° - æ éå¤çJSONåºåååTTLå¤çä»£ç"
         if not isinstance(value, str | bytes | int | float):
             value_to_set = json.dumps(value)
         else:
@@ -188,12 +187,12 @@ class RefactoredRedisCache(CacheOperationTemplate[Any]):
         return True
 
     def _delete_impl(self, key: str) -> bool:
-        """删除实现 - 无重复的错误处理代码"""
+        "å é¤å®ç° - æ éå¤çéè¯¯å¤çä»£ç"
         return bool(self.redis_client.delete(key))
 
     @cache_operation_handler("clear")
     def clear(self) -> bool:
-        """清空当前数据库"""
+        "æ¸ç©ºå½åæ°æ®åº?"
         with self.connection_manager.safe_operation() as can_operate:
             if not can_operate:
                 return False
@@ -201,7 +200,7 @@ class RefactoredRedisCache(CacheOperationTemplate[Any]):
 
     @cache_operation_handler("ttl")
     def ttl(self, key: str) -> int:
-        """获取TTL"""
+        "è·åTTL"
         with self.connection_manager.safe_operation() as can_operate:
             if not can_operate:
                 return -1
@@ -209,12 +208,12 @@ class RefactoredRedisCache(CacheOperationTemplate[Any]):
 
 
 class RefactoredDataCache:
-    """重构后的三层缓存实现 - 消除重复的批量操作和回写逻辑"""
+    "éæåçä¸å±ç¼å­å®ç° - æ¶é¤éå¤çæ¹éæä½åååé»è¾"
 
     def __init__(self, config: dict[str, Any] | None = None):
         self.config = config or {}
 
-        # 初始化缓存层
+        # åå§åç¼å­å±
         self.memory_cache = RefactoredMemoryCache(capacity=self.config.get("memory_capacity", 1000))
 
         redis_config = self.config.get("redis", {})
@@ -229,7 +228,7 @@ class RefactoredDataCache:
             else None
         )
 
-        # 缓存层列表（按优先级排序）
+        # 缓存层声明，按优先级排序
         self.cache_layers = [cache for cache in [self.memory_cache, self.redis_cache] if cache]
 
         # 本地字典作为最后的降级选项
@@ -237,11 +236,11 @@ class RefactoredDataCache:
 
     def get(self, key: str, default: Any = None) -> Any:
         """获取缓存值 - 使用统一的多层获取逻辑"""
-        # 按优先级从各缓存层获取
+        # 按优先级从缓存层获取
         for i, cache in enumerate(self.cache_layers):
             value = cache.get(key)
             if value is not None:
-                # 回写到上级缓存
+                # 回填到上级缓存
                 self._backfill_upper_caches(key, value, i)
                 return value
 
@@ -249,27 +248,25 @@ class RefactoredDataCache:
         return self._kv_dict.get(key, default)
 
     def set(self, key: str, value: Any, ttl: int | None = None) -> None:
-        """设置缓存值 - 写入所有可用缓存层"""
-        # 写入所有缓存层
+        "è®¾ç½®ç¼å­å?- åå¥ææå¯ç¨ç¼å­å±"
+        # åå¥ææç¼å­å±
         for cache in self.cache_layers:
             cache.set(key, value, ttl)
 
-        # 总是写入本地字典作为最后保障
-        self._kv_dict[key] = value
+        # æ»æ¯åå¥æ¬å°å­å¸ä½ä¸ºæåäé?        self._kv_dict[key] = value
 
     def delete(self, key: str) -> bool:
-        """删除缓存值 - 从所有缓存层删除"""
+        "å é¤ç¼å­å?- ä»ææç¼å­å±å é¤"
         success = True
         for cache in self.cache_layers:
             if not cache.delete(key):
                 success = False
 
-        # 从本地字典删除
-        self._kv_dict.pop(key, None)
+        # ä»æ¬å°å­å¸å é?        self._kv_dict.pop(key, None)
         return success
 
     def get_many(self, keys: list[str]) -> dict[str, Any]:
-        """批量获取 - 使用统一的批量操作模板"""
+        "批量获取 - 使用统一的批量操作模板"
         return BatchOperationTemplate.batch_get_template(
             self.cache_layers + [self._create_dict_cache_adapter()],
             keys,
@@ -277,7 +274,7 @@ class RefactoredDataCache:
         )
 
     def set_many(self, mapping: dict[str, Any], ttl: int | None = None) -> bool:
-        """批量设置 - 使用统一的批量操作模板"""
+        "批量设置 - 使用统一的批量操作模板"
         # 更新本地字典
         self._kv_dict.update(mapping)
 
@@ -289,7 +286,7 @@ class RefactoredDataCache:
         )
 
     def delete_many(self, keys: list[str]) -> bool:
-        """批量删除 - 使用统一的批量操作模板"""
+        "批量删除 - 使用统一的批量操作模板"
         # 从本地字典删除
         for key in keys:
             self._kv_dict.pop(key, None)
@@ -299,15 +296,15 @@ class RefactoredDataCache:
         )
 
     def _backfill_upper_caches(self, key: str, value: Any, start_index: int):
-        """回写到上级缓存"""
+        "ååå°ä¸çº§ç¼å­?"
         for i in range(start_index):
             try:
                 self.cache_layers[i].set(key, value)
             except Exception:
-                pass  # 回写失败不影响主流程
+                pass  # ååå¤±è´¥ä¸å½±åä¸»æµç¨
 
     def _create_dict_cache_adapter(self):
-        """创建字典缓存适配器"""
+        "åå»ºå­å¸ç¼å­ééå?"
 
         class DictCacheAdapter:
             def __init__(self, kv_dict):
@@ -319,7 +316,7 @@ class RefactoredDataCache:
         return DictCacheAdapter(self._kv_dict)
 
     def get_stats(self) -> dict[str, Any]:
-        """获取所有缓存层的统计信息"""
+        "è·åææç¼å­å±çç»è®äæ?"
         stats = {}
         for cache in self.cache_layers:
             if hasattr(cache, "get_stats"):
@@ -329,32 +326,32 @@ class RefactoredDataCache:
         return stats
 
     def close(self):
-        """关闭所有缓存连接"""
+        "å³é­ææç¼å­èæ?"
         for cache in self.cache_layers:
             cache.close()
 
 
-# 使用示例
+# ä½ç¨ç¤ºä¾
 if __name__ == "__main__":
-    # 创建重构后的缓存实例
+    # åå»ºéæåçç¼å­å®ä¾
     cache = RefactoredDataCache(
         {"memory_capacity": 1000, "redis": {"host": "redis", "port": 6379, "db": 0}}
     )
 
-    # 基本操作
+    # åºæ¬æä½
     cache.set("test_key", {"data": "test_value"}, ttl=300)
     value = cache.get("test_key")
     print(f"Retrieved value: {value}")
 
-    # 批量操作
+    # æ¹éæä½
     cache.set_many({"key1": "value1", "key2": "value2", "key3": "value3"})
 
     batch_results = cache.get_many(["key1", "key2", "key3", "nonexistent"])
     print(f"Batch results: {batch_results}")
 
-    # 获取统计信息
+    # è·åç»è®äæ¯
     stats = cache.get_stats()
     print(f"Cache stats: {stats}")
 
-    # 清理
+    # æ¸ç
     cache.close()

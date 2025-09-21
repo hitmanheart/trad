@@ -3,15 +3,15 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from core.data.structures import MarketData, Portfolio
 from core.events import OrderEvent, SignalEvent
+from infra.persistence.structures import MarketData, Portfolio
 
 
 class AbstractPositionSizer:
     """
-    头寸规模引擎抽象基类。
-    约定接口：size_order(portfolio, order_like, market_data) -> OrderEvent
-    - order_like 可为 OrderEvent 或 SignalEvent（为兼容测试与旧代码）。
+    头寸规模引擎抽象基类.
+    约定接口: size_order(portfolio, order_like, market_data) -> OrderEvent
+    - order_like 可为 OrderEvent 或 SignalEvent（为兼容测试与旧代码）.
     """
 
     def size_order(
@@ -19,7 +19,7 @@ class AbstractPositionSizer:
     ) -> OrderEvent | None:
         raise NotImplementedError
 
-    # 工具：将 SignalEvent 统一转为 OrderEvent（市价单，数量为0，方向由信号推断）
+    # 工具: 将 SignalEvent 统一转为 OrderEvent（市价单, 数量为0, 方向由信号推断）
     @staticmethod
     def _coerce_to_order(order_like) -> OrderEvent:
         if isinstance(order_like, OrderEvent):
@@ -40,9 +40,10 @@ class AbstractPositionSizer:
 
     @staticmethod
     def _clone_with(order: OrderEvent, **changes) -> OrderEvent:
-        """在不使用 dataclasses.replace 的情况下克隆 OrderEvent，并应用字段变更。
-        由于 OrderEvent 定义了自定义 __init__ 且父类包含 type 字段，
-        dataclasses.replace 会传入 type 导致报错。这里手动重建，保证兼容性。
+        """在不使用 dataclasses.replace 的情况下克隆 OrderEvent, 并应用字段变更.
+        由于 OrderEvent 定义了自定义 __init__ 且父类包含 type 字段,
+        dataclasses.replace 会传入 type 导致报错.
+        这里手动重建, 保证兼容性.
         """
         return OrderEvent(
             strategy_tag=changes.get("strategy_tag", order.strategy_tag),
@@ -59,7 +60,7 @@ class AbstractPositionSizer:
 
 class FixedPositionSizer(AbstractPositionSizer):
     """
-    固定数量下单。
+    固定数量下单.
     """
 
     def __init__(self, fixed_quantity: int = 1):
@@ -85,11 +86,11 @@ class FixedPositionSizer(AbstractPositionSizer):
 
 class RiskParityPositionSizer(AbstractPositionSizer):
     """
-    简化的风险平价头寸规模器：
-    - 使用过去 N 天的价格序列估算各资产波动率；
-    - 权重与波动率成反比，归一化到总和为 1；
-        - 目标资金=portfolio.decision_value * weight；
-        - 数量=floor(目标资金 / 当前价格)。
+    简化的风险平价头寸规模器:
+    - 使用过去 N 天的价格序列估算各资产波动率;
+    - 权重与波动率成反比, 归一化到总和为 1;
+        - 目标资金=portfolio.decision_value * weight;
+        - 数量=floor(目标资金 / 当前价格).
     """
 
     def __init__(self, lookback_days: int = 20, price_field: str = "close", round_lot: int = 1):
@@ -169,7 +170,7 @@ class RiskParityPositionSizer(AbstractPositionSizer):
     ) -> tuple[list[str], pd.Timestamp]:
         if date is None:
             if market_data.data.empty:
-                raise ValueError("market_data 为空，无法确定日期")
+                raise ValueError("market_data 为空, 无法确定日期")
             date = market_data.data.index[-1]
         return list(market_data.assets), pd.Timestamp(date)
 
@@ -177,7 +178,7 @@ class RiskParityPositionSizer(AbstractPositionSizer):
         self, market_data: MarketData, date: pd.Timestamp | None = None
     ) -> np.ndarray:
         """
-        简化权重计算：w_i ∝ 1/vol_i；若所有 vol 为 nan 或 0，则均匀分配。
+        简化权重计算: w_i ∝ 1/vol_i; 若所有 vol 为 nan 或 0, 则均匀分配.
         """
         assets, dt = self._assets_and_date(market_data, date)
         vols: list[float] = []
@@ -210,9 +211,9 @@ class RiskParityPositionSizer(AbstractPositionSizer):
     ) -> OrderEvent | None:
         order = self._coerce_to_order(order_like)
         if market_data is None:
-            # 无市场数据时无法按风险平价分配，数量置 0
+            # 无市场数据时无法按风险平价分配, 数量置 0
             return self._clone_with(order, quantity=0)
-        # 选择日期：使用 market_data 最后一个交易日
+        # 选择日期: 使用 market_data 最后一个交易日
         if market_data.data.empty:
             return self._clone_with(order, quantity=0)
         date = market_data.data.index[-1]

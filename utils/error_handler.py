@@ -1,8 +1,8 @@
 """
 统一错误处理装饰器
-捕获并记录异常到审计系统（core.audit.audit_logger）
-在Streamlit环境中友好提示错误信息，带trace_id
-非Streamlit环境下降级为标准日志输出
+- 捕获并记录异常到审计系统（core.audit.audit_logger）
+- 在Streamlit环境中友好提示错误信息，带trace_id
+- 非Streamlit环境下降级为标准日志输出
 """
 
 from __future__ import annotations
@@ -47,9 +47,8 @@ def error_handler(func: F) -> F:
             except Exception:
                 # 非Streamlit环境或提示失败，降级到打印
                 print(
-                    f"[UI-ERROR] trace_id={trace_id} "
-                    f"func={getattr(func, '__name__', str(func))} "
-                    f"error={e}"
+                    f"[UI-ERROR] trace_id={trace_id} func="
+                    f"{getattr(func, '__name__', str(func))} error={e}"
                 )
             return None
 

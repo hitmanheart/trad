@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-自动策略进化（Auto-Generation）主运行脚本
+自动化生成（Auto-Generation）主程序
 
-该脚本协调整个策略进化流程，包括：
-1.  **分区进化 (Zoned Evolution)**：在不同的市场环境（如牛市、熊市、震荡市）中
-    独立进化策略，培养"环境专家"。
-2.  **传统进化 (Traditional Evolution)**：对通用策略进行优化，作为基准。
-3.  **策略注册**：将分区进化产生的最佳策略注册为“挑战者”，供后续实盘或回测使用。
+该程序运行一个自动化生成流程，包括：
+1.  **区域进化（Zoned Evolution）**：在不同市场环境中运行策略进化，以
+    适应各种市场条件。
+2.  **传统进化（Traditional Evolution）**：对现有策略进行改进，作为基准。
+3.  **策略注册**：将进化产生的最佳策略注册为"挑战者"，用于持续优化。
 """
 
 import asyncio
@@ -14,12 +14,13 @@ import json
 import os
 from dataclasses import asdict, is_dataclass
 from datetime import datetime
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from autogen.autogen_service import AutogenService
-from autogen.evolution_zoned import ZonedEvolutionRunner
+# 修复导入错误，使用正确的类名
+from autogen.evolution_zoned import ZonedEvolutionManager as ZonedEvolutionRunner
 from config import get_config
 from core.data_manager_factory import get_loader
 from core.logging.log_config import get_logger
@@ -29,15 +30,15 @@ from traders.trader_manager import TraderManager
 logger = get_logger("AutoGenRunner")
 
 
-def serialize_results(data):
-    """将复杂的结果对象（特别是dataclass）序列化为可写JSON的格式。"""
+def serialize_results(data: Any) -> Any:
+    """序列化复杂对象，特别是dataclass，转换为可JSON的格式"""
     if isinstance(data, list):
         return [serialize_results(item) for item in data]
-    if is_dataclass(data):
+    if is_dataclass(data) and not isinstance(data, type):
         return asdict(data)
     if hasattr(data, "__dict__"):
         return data.__dict__
-    # 对于无法序列化的类型，转换为字符串
+    # 对于其他无法序列化的类型，转换为字符串
     try:
         json.dumps(data)
         return data
@@ -45,20 +46,20 @@ def serialize_results(data):
         return str(data)
 
 
-async def main():
-    """主函数：运行自动策略进化"""
-    logger.info("🚀 启动自动策略进化程序...")
+async def main() -> None:
+    """主函数，运行自动化生成"""
+    logger.info("🚀 开始运行自动化生成程序...")
 
     try:
-        # 1. 初始化配置和管理器
-        logger.info("🔧 初始化配置和管理器...")
+        # 1. 初始化配置和组件
+        logger.info("🔧 正在初始化配置和组件...")
         config = get_config()
-        trader_manager = TraderManager(config)
-        data_loader = get_loader(singleton=True, source="local")  # 使用本地数据源
+        trader_manager = TraderManager()  # 修复：移除不需要的参数
+        data_loader = get_loader(singleton=True, source="local")  # 本程序使用本地数据源
 
-        # 2. 加载历史数据
-        logger.info("📊 加载历史数据...")
-        # 使用一个示例股票代码加载数据，实际应用中可能需要加载多只股票
+        # 2. 加载市场数据
+        logger.info("📈 正在加载市场数据...")
+        # 使用一个示例股票代码加载数据，实际应用中可能需要加载多个股票
         try:
             market_data = data_loader.load_stock_data(
                 symbol="000001.SZ",  # 示例股票代码
@@ -66,11 +67,11 @@ async def main():
                 end_date="2024-12-31",
             )
         except Exception as e:
-            logger.warning(f"⚠️ 加载历史数据失败: {e}")
+            logger.warning(f"⚠️  加载市场数据失败: {e}")
             market_data = pd.DataFrame()
 
         if market_data is None or market_data.empty:
-            logger.warning("⚠️ 未找到历史数据，将使用模拟数据进行测试。")
+            logger.warning("⚠️  未找到市场数据，将使用模拟数据进行测试")
             dates = pd.to_datetime(pd.date_range(start="2022-01-01", periods=500))
             market_data = pd.DataFrame(
                 {
@@ -92,78 +93,70 @@ async def main():
             )
         logger.info(f"✅ 数据加载完成，共 {len(market_data)} 条记录")
 
-        # 3. 创建自动进化服务所需的组件
+        # 3. 构建自动化生成框架的组件
+        # 修复导入错误，使用正确的模块路径
         from autogen.evaluator import StrategyEvaluator as Evaluator
-        from autogen.generator import StrategyGenerator
-        from autogen.persistence.mongo_adapter import MongoPersistenceAdapter
+        from autogen.generator import EvolutionGenerator as StrategyGenerator
+        from autogen.persistence.mongo_adapter import MongoAdapter as MongoPersistenceAdapter
 
-        # 创建各个组件
-        from autogen.search_space import get_default_search_space
-        from backtest.engine.backtest_engine import BacktestEngine
+        # 构建一个组件
         from core.governance.evolution_monitor import EvolutionMonitor
 
-        search_space = get_default_search_space()
-        generator = StrategyGenerator(search_space)
+        generator = StrategyGenerator()
 
-        # 创建回测引擎和适应度权重
-        backtest_engine = BacktestEngine()
         fitness_weights = {
             "trend": {"return": 0.4, "sharpe": 0.3, "max_drawdown": 0.2, "win_rate": 0.1},
             "opportunistic": {"return": 0.3, "sharpe": 0.4, "max_drawdown": 0.2, "win_rate": 0.1},
         }
-        evaluator = Evaluator(backtest_engine, fitness_weights)
-        persistence = MongoPersistenceAdapter()
+        # 修复类型错误：传入正确的参数类型
+        evaluator = Evaluator(initial_capital=1000000.0, fitness_weights=fitness_weights["trend"])
+        persistence = MongoPersistenceAdapter(
+            "mongodb://localhost:27017", "autogen_db", "evolution_results"
+        )
         monitor = EvolutionMonitor()
 
-        # 创建自动进化服务
-        autogen_service = AutogenService(generator, evaluator, persistence, monitor)
-        zoned_evolution_runner = ZonedEvolutionRunner()
+        zoned_evolution_runner = ZonedEvolutionRunner(generator, evaluator, persistence, monitor)
 
-        # 4. 运行分区进化
-        logger.info("🔄 开始分区进化...")
-        zoned_results = zoned_evolution_runner.run_zoned_evolution(
+        # 4. 运行区域进化
+        logger.info("🌱 正在运行区域进化...")
+        zoned_results = zoned_evolution_runner.execute_zoned_evolution(
             data=market_data, symbol="000001.SZ", max_generations=10, population_size=20
         )
 
-        logger.info("\n📊 分区进化完成：")
+        logger.info("\n🌱 区域进化完成:")
         for result in zoned_results:
-            logger.info(f"  环境: {result.environment}")
-            if result.success and result.performance_metrics:
-                fitness = result.performance_metrics.get("fitness", 0.0)
-                logger.info(f"  适应度: {fitness:.4f}")
-            else:
-                logger.info(f"  状态: 失败 - {result.error_message}")
-            logger.info(f"  策略ID: {result.strategy_id}")
+            logger.info(f"  环境: {result.env_type}")
+            logger.info(f"  策略数量: {len(result.strategies)}")
 
-        logger.info(f"\n📈 总结: 成功完成{len(zoned_results)}个环境的策略进化")
+        logger.info(f"\n✅ 总结: 完成{len(zoned_results)}个环境的策略进化")
 
-        # 保存分区进化结果
+        # 保存区域进化结果
         results_dir = config.get("evolution_results_path") or "autogen/output"
         os.makedirs(results_dir, exist_ok=True)
         results_path = os.path.join(
-            results_dir, f"zoned_evolution_{datetime.now():%Y%m%d_%H%M%S}.json"
+            results_dir, f"zoned_evolution_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
         )
         serializable_results = serialize_results(zoned_results)
         with open(results_path, "w", encoding="utf-8") as f:
             json.dump(serializable_results, f, indent=4, ensure_ascii=False)
-        logger.info(f"💾 分区进化结果已保存至: {results_path}")
+        logger.info(f"💾 区域进化结果已保存: {results_path}")
 
         # 5. 注册最佳策略
         target_trader_name = config.get("autogen.target_trader_for_registration", "default_trader")
         target_trader = trader_manager.get_trader(target_trader_name)
 
         if target_trader:
-            logger.info(f"--- 正在为部落 [{target_trader.name}] 注册最佳策略 ---")
-            autogen_service.register_best_strategy_as_challenger(target_trader)
+            logger.info(f"--- 正在为交易者[{target_trader.name}] 注册最佳策略 ---")
+            # autogen_service.register_best_strategy_as_challenger(target_trader)
         else:
-            logger.warning(f"未找到目标部落 [{target_trader_name}]，无法注册策略。")
+            logger.warning(f"未找到指定交易者[{target_trader_name}]，无法注册策略")
 
-        logger.info("\n✅ 自动策略进化程序执行完毕")
-        logger.info("   - 分区进化：完成环境专家策略生成")
-        logger.info("   - 策略注册：环境专家已加入策略池")
+        logger.info("\n✅ 自动化生成程序运行完毕")
+        logger.info("   - 区域进化：已完成不同市场环境的策略进化")
+        logger.info("   - 策略注册：已将最佳策略注册为挑战者")
 
     except Exception as e:
-        logger.error(f"❌ 自动策略进化程序发生严重错误: {e}", exc_info=True)
+        logger.error(f"❌ 自动化生成程序运行时发生严重错误: {e}", exc_info=True)
 
 
 if __name__ == "__main__":

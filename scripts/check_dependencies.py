@@ -1,33 +1,31 @@
 #!/usr/bin/env python3
 """
 依赖检查脚本
-用于验证关键依赖在 Docker 环境中的可用性
-避免因命名冲突或模块缺失导致的问题
+用于验证所有关键依赖是否正确安装，特别是在Docker 容器中的环境配置是否完整，以及检测缺失导致的问题。
 """
 
 import importlib
 import os
 import sys
 
-# 将项目根目录添加到 Python 路径中
-# 这使得脚本可以从任何位置运行，并能正确导入项目模块
+# 将项目根目录添加到Python 路径中
+# 以便此脚本可以从任何位置运行，并能正确导入项目根目录
 project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
 print(f"项目根目录: {project_root}")
-print(f"Python 路径已更新: {project_root in sys.path}")
+print(f"Python 路径已包含: {project_root in sys.path}")
 
 
 def check_dependencies(dep_list: list[str], check_type: str) -> dict[str, bool]:
     """
-    通用依赖检查函数
-
-    :param dep_list: 要检查的依赖项列表
-    :param check_type: 检查类型（例如 "关键依赖" 或 "项目模块"）
+    依赖检查函数
+    :param dep_list: 要检查的依赖列表
+    :param check_type: 检查类型，例如 "关键依赖" 或 "项目模块"
     :return: 包含检查结果的字典
     """
-    print(f"\n=== 检查 {check_type} ===")
+    print(f"\n=== 检查{check_type} ===")
     results = {}
     for dep in dep_list:
         try:
@@ -38,22 +36,24 @@ def check_dependencies(dep_list: list[str], check_type: str) -> dict[str, bool]:
             print(f"❌ {dep} - 缺失或导入失败: {e}")
             results[dep] = False
         except Exception as e:
-            print(f"⚠️  {dep} - 检查时出现意外异常: {e}")
+            print(f"⚠️  {dep} - 检查过程中出现异常: {e}")
             results[dep] = False
     return results
 
 
 def check_dotenv_functionality() -> bool:
     """
-    专门检查 dotenv 功能是否正常
+    额外检查dotenv 功能是否正常
 
-    :return: 如果功能正常则返回 True，否则返回 False
+    :return: 如果功能正常返回True，否则返回False
     """
-    print("\n=== 检查 dotenv 功能 ===")
+    print("\n=== 检查dotenv 功能 ===")
     try:
-        from dotenv import load_dotenv
+        # 尝试导入 dotenv
+        dotenv_module = importlib.import_module("dotenv")
+        load_dotenv = dotenv_module.load_dotenv
 
-        # 测试基本导入
+        # 测试模块导入
         print("✅ dotenv 模块导入成功")
 
         # 创建一个临时的 .env 文件用于测试
@@ -85,9 +85,9 @@ def check_dotenv_functionality() -> bool:
 
 def main() -> int:
     """
-    主检查函数，执行所有检查并报告结果
+    主检查函数，执行各种检查并汇总结果
 
-    :return: 成功返回 0，失败返回 1
+    :return: 成功返回 0，失败返回1
     """
     print("--- 开始依赖检查 ---")
 
@@ -124,7 +124,7 @@ def main() -> int:
     failed_deps = [dep for dep, ok in dep_results.items() if not ok]
     failed_modules = [mod for mod, ok in module_results.items() if not ok]
 
-    # 打印最终报告
+    # 打印汇总结果
     print("\n--- 检查结果汇总 ---")
     has_errors = False
 
@@ -141,10 +141,10 @@ def main() -> int:
         has_errors = True
 
     if not has_errors:
-        print("✅ 所有检查通过！")
+        print("✅ 所有检查通过!")
         return 0
     else:
-        print("\n❌ 发现问题，请检查上述输出")
+        print("\n❌ 出现问题，请检查上述内容!")
         return 1
 
 

@@ -73,6 +73,49 @@
 │   ├── stock_selector.py   # 选股官
 │   └── ...
 ├── tests/                  # 测试模块
+│   ├── __init__.py         # 测试模块入口
+│   ├── conftest.py         # pytest配置和fixtures
+│   ├── core/               # 核心模块测试
+│   │   ├── __init__.py
+│   │   ├── config/         # 配置管理测试
+│   │   ├── data/           # 数据处理测试
+│   │   ├── di/             # 依赖注入测试
+│   │   │   ├── test_container.py
+│   │   │   ├── test_service_factory.py
+│   │   │   └── test_bootstrap.py
+│   │   ├── facade/         # 门面模式测试
+│   │   ├── services/       # 服务层测试
+│   │   └── utils/          # 工具函数测试
+│   ├── ui/                 # UI层测试
+│   │   ├── __init__.py
+│   │   ├── components/     # UI组件测试
+│   │   ├── pages/          # 页面功能测试
+│   │   └── services/       # UI服务测试
+│   ├── api/                # API接口测试
+│   ├── backtest/           # 回测引擎测试
+│   ├── data/               # 数据模块测试
+│   │   ├── __init__.py
+│   │   ├── loaders/        # 数据加载器测试
+│   │   ├── sources/        # 数据源测试
+│   │   └── processors/     # 数据处理器测试
+│   ├── integration/        # 集成测试
+│   │   ├── __init__.py
+│   │   ├── end_to_end/     # 端到端测试
+│   │   ├── system/         # 系统集成测试
+│   │   └── performance/    # 性能测试
+│   ├── unit/               # 单元测试
+│   │   ├── __init__.py
+│   │   ├── core/           # 核心单元测试
+│   │   └── utils/          # 工具单元测试
+│   ├── fixtures/           # 测试数据和fixtures
+│   ├── migration/          # 迁移测试
+│   ├── strategies/         # 策略测试
+│   ├── indicators/         # 技术指标测试
+│   ├── news/               # 新闻分析测试
+│   ├── services/           # 服务层测试
+│   ├── trad_data/          # 数据处理测试
+│   ├── utils/              # 工具函数测试
+│   └── e2e/                # 端到端测试
 ├── ui/                     # 用户界面 (Streamlit)
 ├── utils/                  # 通用工具函数
 ├── app.py                  # 项目统一入口 (Web/CLI)
@@ -1690,6 +1733,81 @@ collected 412 items
 - **工厂模式**: 持久化组件的创建和管理
 
 这些修复确保了系统核心功能的测试覆盖和质量保证。
+
+## 操作历史记录功能【2025年1月】
+
+### 功能概述
+
+实现了DataOperationService中的操作历史记录功能，基于现有MongoDB审计日志系统，提供统一的操作历史查询接口，支持多维度过滤和分页查询。
+
+### 核心设计
+
+#### 1. 架构设计
+- **数据源**: 复用现有MongoDB `audit_logs`集合，避免重复存储
+- **查询接口**: 通过`get_operation_history`方法提供统一访问入口
+- **过滤支持**: 支持操作类型、日期范围、分页等多维度过滤
+- **格式转换**: 将审计日志转换为用户友好的历史记录格式
+
+#### 2. 接口实现
+```python
+def get_operation_history(
+    self,
+    operation_type: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    limit: int = 100
+) -> List[Dict[str, Any]]:
+    """
+    获取操作历史记录
+
+    Args:
+        operation_type: 操作类型过滤（如'download', 'analysis'等）
+        start_date: 开始日期（YYYY-MM-DD格式）
+        end_date: 结束日期（YYYY-MM-DD格式）
+        limit: 返回记录数限制
+
+    Returns:
+        操作历史记录列表，按时间倒序排列
+    """
+```
+
+#### 3. 数据结构
+返回的历史记录包含以下标准化字段：
+- `operation_id`: 操作唯一标识
+- `operation_type`: 操作类型
+- `timestamp`: 操作时间戳
+- `status`: 操作状态
+- `description`: 操作描述
+- `details`: 详细信息（包含原始审计数据）
+
+#### 4. 技术实现
+- **MongoDB连接**: 使用标准连接字符串`mongodb://mongo:27017`
+- **查询优化**: 基于时间戳和操作类型建立的索引进行高效查询
+- **错误处理**: 完整的异常捕获和日志记录机制
+- **向后兼容**: 保持与现有审计系统的完全兼容
+
+### 使用示例
+```python
+from services.data_operation_service import DataOperationService
+
+service = DataOperationService()
+
+# 获取最近10条操作记录
+recent_history = service.get_operation_history(limit=10)
+
+# 获取下载相关的操作记录
+download_history = service.get_operation_history(
+    operation_type="download",
+    limit=20
+)
+
+# 获取指定日期范围的记录
+date_range_history = service.get_operation_history(
+    start_date="2024-01-01",
+    end_date="2024-12-31",
+    limit=50
+)
+```
 
 ## 任务历史记录保存机制【2025年1月】
 

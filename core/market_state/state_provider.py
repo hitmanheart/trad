@@ -13,14 +13,14 @@ from core.market_env_judge import MarketEnvJudge
 
 
 class MarketStateProvider:
-    """统一市场状态提供器，封装市场环境官的调用"""
+    """统一市场状态提供器, 封装市场环境官的调用"""
 
     def __init__(self, market_env_judge: MarketEnvJudge | None = None):
         """
         初始化市场状态提供器
 
         Args:
-            market_env_judge: 市场环境官实例，如果为None则创建新实例
+            market_env_judge: 市场环境官实例, 如果为None则创建新实例
         """
         self.market_env_judge = market_env_judge or MarketEnvJudge()
         self._cache: dict[str, Any] = {}
@@ -33,7 +33,7 @@ class MarketStateProvider:
         industry_data: pd.DataFrame | None = None,
     ) -> str:
         """根据输入数据的哈希生成缓存键"""
-        # 一个简单的缓存键生成逻辑，实际应用中可能需要更稳健的哈希
+        # 一个简单的缓存键生成逻辑, 实际应用中可能需要更稳健的哈希
         key_parts = []
         if index_data is not None and not index_data.empty:
             key_parts.append(str(pd.util.hash_pandas_object(index_data).sum()))
@@ -58,13 +58,13 @@ class MarketStateProvider:
         if index_data.empty:
             return np.array([])
 
-        # 假设DataFrame包含价格数据，取收盘价列
+        # 假设DataFrame包含价格数据, 取收盘价列
         if "close" in index_data.columns:
             return index_data["close"].values
         elif "Close" in index_data.columns:
             return index_data["Close"].values
         else:
-            # 如果没有明确的价格列，取第一个数值列
+            # 如果没有明确的价格列, 取第一个数值列
             numeric_cols = index_data.select_dtypes(include=[np.number]).columns
             if len(numeric_cols) > 0:
                 return index_data[numeric_cols[0]].values

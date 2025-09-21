@@ -1,6 +1,6 @@
 """异常处理覆盖率检查工具
 
-分析项目中的异常处理模式，识别：
+分析项目中的异常处理模式, 识别:
 1. 未使用统一异常处理装饰器的函数
 2. 原始try-catch块的使用情况
 3. 异常处理覆盖率统计
@@ -11,24 +11,23 @@ import ast
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 
 @dataclass
 class ExceptionPattern:
-    """异常处理模式"""
-
     file_path: str
     line_number: int
-    pattern_type: str  # 'try_catch', 'decorator', 'raise'
+    pattern_type: str
     function_name: str | None = None
-    exception_types: list[str] = None
+    exception_types: list[str] | None = None
     has_logging: bool = False
     has_audit: bool = False
     decorator_type: str | None = None
 
 
 class ExceptionPatternVisitor(ast.NodeVisitor):
-    """AST访问器，用于分析异常处理模式"""
+    """AST访问器, 用于分析异常处理模式"""
 
     def __init__(self, file_path: str):
         self.file_path = file_path
@@ -161,7 +160,7 @@ class ExceptionCoverageChecker:
         self.exclude_dirs = {".git", "__pycache__", ".pytest_cache", "node_modules", ".trae"}
         self.exclude_files = {"conftest.py"}
 
-    def analyze_project(self) -> dict[str, any]:
+    def analyze_project(self) -> dict[str, Any]:
         """分析整个项目的异常处理覆盖率"""
         self.patterns = []
 
@@ -214,7 +213,7 @@ class ExceptionCoverageChecker:
             except Exception as e:
                 print(f"无法读取文件 {file_path}: {e}")
 
-    def _generate_report(self) -> dict[str, any]:
+    def _generate_report(self) -> dict[str, Any]:
         """生成分析报告"""
         # 按文件分组
         files_analysis = {}
@@ -281,7 +280,7 @@ class ExceptionCoverageChecker:
                 "function": pattern.function_name or "unknown",
                 "current_pattern": "try-catch without logging/audit",
                 "suggested_improvement": self._suggest_decorator(pattern),
-                "reason": "建议使用统一的异常处理装饰器，提供标准化的日志记录和审计功能",
+                "reason": "建议使用统一的异常处理装饰器, 提供标准化的日志记录和审计功能",
             }
             suggestions.append(suggestion)
 
@@ -305,7 +304,7 @@ class ExceptionCoverageChecker:
         else:
             return '@exception_handler("operation_name", "module_name")'
 
-    def print_summary(self, report: dict[str, any]) -> None:
+    def print_summary(self, report: dict[str, Any]) -> None:
         """打印分析摘要"""
         summary = report["summary"]
 
@@ -325,7 +324,7 @@ class ExceptionCoverageChecker:
                 print(f"   原因: {suggestion['reason']}")
                 print()
 
-    def export_report(self, report: dict[str, any], output_file: str) -> None:
+    def export_report(self, report: dict[str, Any], output_file: str) -> None:
         """导出分析报告到文件"""
         import json
 
@@ -337,7 +336,7 @@ class ExceptionCoverageChecker:
 
         print(f"报告已导出到: {output_file}")
 
-    def _make_serializable(self, obj) -> any:
+    def _make_serializable(self, obj) -> Any:
         """将对象转换为可序列化的格式"""
         if isinstance(obj, ExceptionPattern):
             return {
@@ -359,7 +358,7 @@ class ExceptionCoverageChecker:
 
 
 def main():
-    """主函数，用于命令行执行"""
+    """主函数, 用于命令行执行"""
     import argparse
 
     parser = argparse.ArgumentParser(description="异常处理覆盖率检查工具")

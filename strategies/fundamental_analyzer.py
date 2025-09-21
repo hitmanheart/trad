@@ -11,8 +11,8 @@ logger = get_logger(__name__)
 
 class FundamentalAnalyzer:
     """
-    基本面分析模块，负责分析公司的财务指标、股东结构和估值水平
-    整合财务数据和股东数据，提供估值、成长和盈利能力分析
+    基本面分析模块，负责分析公司的财报指标、股东结构和估值水平
+    整合财报数据和股东数据，提供估值、成长和盈利能力分析
     """
 
     def __init__(
@@ -57,7 +57,7 @@ class FundamentalAnalyzer:
         logger.info("基本面分析模块初始化完成")
 
     def get_fundamental_data(
-        self, symbols: list, start_date: str = None, end_date: str = None
+        self, symbols: list[str], start_date: str | None = None, end_date: str | None = None
     ) -> pd.DataFrame:
         """
         获取基本面数据（包含股本数据）
@@ -114,10 +114,10 @@ class FundamentalAnalyzer:
 
     def analyze_valuation(
         self,
-        financial_data: pd.DataFrame = None,
-        symbols: list = None,
-        start_date: str = None,
-        end_date: str = None,
+        financial_data: pd.DataFrame | None = None,
+        symbols: list[str] | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
     ) -> dict:
         """
         分析估值指标
@@ -569,7 +569,7 @@ class FundamentalAnalyzer:
         self, financial_data: pd.DataFrame, deviation_threshold: float = 20.0
     ) -> dict:
         """
-        检测估值偏差
+        检测估值偏离
         :param financial_data: 财务数据
         :param deviation_threshold: 偏差阈值（分位数）
         :return: 偏差检测结果
@@ -586,7 +586,7 @@ class FundamentalAnalyzer:
                 "neutral_signals": [],
             }
 
-            # 检测各指标偏差
+            # 检测各指标偏离
             for metric in ["pe_percentile", "pb_percentile", "ps_percentile", "pcf_percentile"]:
                 if metric in percentiles:
                     percentile = percentiles[metric]
@@ -614,7 +614,7 @@ class FundamentalAnalyzer:
                             {"metric": metric.replace("_percentile", ""), "percentile": percentile}
                         )
 
-            # 计算综合偏差评分
+            # 计算综合偏离评分
             undervalued_count = len(deviation_signals["undervalued_signals"])
             overvalued_count = len(deviation_signals["overvalued_signals"])
 
@@ -642,11 +642,11 @@ class FundamentalAnalyzer:
                 "has_significant_deviation": deviation_strength > 0.5,
             }
 
-            logger.info(f"估值偏差检测完成，类型: {deviation_type}, 强度: {deviation_strength:.3f}")
+            logger.info(f"估值偏离检测完成，类型: {deviation_type}, 强度: {deviation_strength:.3f}")
             return result
 
         except Exception as e:
-            logger.error(f"估值偏差检测失败: {e}")
+            logger.error(f"估值偏离检测失败: {e}")
             return {"error": str(e)}
 
     def update_parameters(self, params: dict) -> None:

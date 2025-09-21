@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Catalog构建刷新周期系统测试套件
+Catalog构建刷新动态系统测试套件
 
-运行所有相关的测试：
-- 单元测试：核心组件功能测试
-- 集成测试：组件间协作测试
-- E2E测试：完整用户流程测试
+运行所有相关的测试:
+- 单元测试:核心组件功能测试
+- 集成测试:组件间协作测试
+- E2E测试:完整用户流程测试
 
-使用方法：
+使用方法:
     python run_catalog_tests.py [--type unit|integration|e2e|all] [--verbose] [--coverage]
 """
 
@@ -90,7 +90,7 @@ class CatalogTestRunner:
                 self.test_results[group_name]["errors"].append(f"文件不存在: {test_file}")
                 continue
 
-            print(f"\n📋 运行测试: {test_file}")
+            print(f"\n🔍 运行测试: {test_file}")
 
             # 构建pytest命令
             cmd = ["python", "-m", "pytest"]
@@ -221,7 +221,7 @@ class CatalogTestRunner:
     def _write_test_report_file(self, report_file, total_passed, total_failed, total_tests):
         """写入测试报告文件"""
         with open(report_file, "w", encoding="utf-8") as f:
-            f.write("# Catalog构建刷新周期系统测试报告\n\n")
+            f.write("# Catalog构建刷新动态系统测试报告\n\n")
             f.write(f"生成时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n")
 
             f.write("## 总体统计\n\n")
@@ -252,7 +252,7 @@ class CatalogTestRunner:
 
 def main():
     """主函数"""
-    parser = argparse.ArgumentParser(description="Catalog构建刷新周期系统测试套件")
+    parser = argparse.ArgumentParser(description="Catalog构建刷新动态系统测试套件")
     parser.add_argument(
         "--type",
         choices=["unit", "integration", "e2e", "all"],
@@ -267,7 +267,7 @@ def main():
 
     runner = CatalogTestRunner()
 
-    print("🚀 Catalog构建刷新周期系统测试套件")
+    print("🚀 Catalog构建刷新动态系统测试套件")
     print(f"测试类型: {args.type}")
     print(f"详细输出: {args.verbose}")
     print(f"覆盖率报告: {args.coverage}")
@@ -294,10 +294,10 @@ def main():
         success &= report_success
 
     if success:
-        print("\n🎉 所有测试通过！")
+        print("\n🎉 所有测试通过!")
         sys.exit(0)
     else:
-        print("\n💥 部分测试失败，请检查错误信息")
+        print("\n💥 部分测试失败,请检查错误信息")
         sys.exit(1)
 
 

@@ -33,13 +33,13 @@ class ConfigurationError(MappingError):
 
 
 class UnsupportedSourceError(MappingError):
-    """不支持的数据源异常"""
+    """不支持的数据异常"""
 
     def __init__(self, source: str, supported_sources: list = None):
         self.supported_sources = supported_sources or []
-        message = f"不支持的数据源: {source}"
+        message = f"不支持的数据: {source}"
         if self.supported_sources:
-            message += f"，支持的数据源: {', '.join(self.supported_sources)}"
+            message += f", 支持的数据: {', '.join(self.supported_sources)}"
         super().__init__(message, source=source)
 
 

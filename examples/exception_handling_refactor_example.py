@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 异常处理重构示例
-展示如何使用新的异常处理框架替换重复的try-except模式
+展示如何使用异常处理装饰器重构原有的try-except模式
 """
 
 from typing import Any
@@ -32,9 +32,9 @@ class DataMapperRefactorExample:
             "成交量": "volume",
         }
 
-    # 原始重复异常处理模式
+    # 原始重复异常处理推断
     def map_akshare_fields_old(self, df: pd.DataFrame) -> pd.DataFrame:
-        """原始的异常处理方式 - 存在重复模式"""
+        """原始的异常处理方式 - 存在重复推断"""
         try:
             df = df.rename(columns=self.akshare_mapping)
             logger.info(f"Mapped akshare fields. Columns after mapping: {list(df.columns)}")
@@ -74,18 +74,18 @@ class DataMapperRefactorExample:
                 try:
                     df["date"] = pd.to_datetime(df["date"])
                 except Exception:
-                    pass  # 静默忽略转换失败
+                    pass  # éé»å½ç¥è½¬æ¢å¤±è´¥
             return df
         except Exception as e:
             logger.error(f"Error mapping akshare fields: {e}")
             return df
 
-    # 使用新异常处理框架重构后的版本
+    # 使用新异常处理机制重构后的版本
     @data_exception_handler(
         "map_akshare_fields", strategy=ExceptionHandlingStrategy.FALLBACK, fallback_value=None
     )
     def map_akshare_fields_new(self, df: pd.DataFrame) -> pd.DataFrame:
-        """使用新异常处理框架的版本 - 消除重复模式"""
+        """使用新异常处理机制的版本 - 消除重复推断"""
         # 主要映射逻辑
         df = df.rename(columns=self.akshare_mapping)
         logger.info(f"Mapped akshare fields. Columns after mapping: {list(df.columns)}")
@@ -94,7 +94,7 @@ class DataMapperRefactorExample:
         if "date" not in df.columns:
             df = self._handle_missing_date_column(df)
 
-        # 转换日期格式
+        # è½¬æ¢æ¥ææ ¼å¼
         if "date" in df.columns:
             df = self._convert_date_column(df)
 
@@ -155,9 +155,9 @@ class DataMapperRefactorExample:
 class StrategyManagerRefactorExample:
     """策略管理器重构示例"""
 
-    # 原始重复异常处理模式
+    # 原始重复异常处理推断
     def initialize_strategy_old(self, adapter: Any, strategy_name: str) -> Any:
-        """原始的异常处理方式 - 存在重复模式"""
+        """原始的异常处理方式 - 存在重复推断"""
         try:
             adapter.initialize()
             logger.info(f"RL策略 {strategy_name} 加载并实例化成功。")
@@ -166,18 +166,18 @@ class StrategyManagerRefactorExample:
             logger.warning(f"RL策略 {strategy_name} 初始化失败: {e}")
             return adapter
 
-    # 使用新异常处理框架重构后的版本
+    # 使用新异常处理机制重构后的版本
     @strategy_exception_handler("initialize_strategy", strategy=ExceptionHandlingStrategy.FALLBACK)
     def initialize_strategy_new(self, adapter: Any, strategy_name: str) -> Any:
-        """使用新异常处理框架的版本 - 消除重复模式"""
+        "使用新异常处理机制的版本 - 消除重复推理"
         adapter.initialize()
         logger.info(f"RL策略 {strategy_name} 加载并实例化成功。")
         return adapter
 
 
-# 使用示例
+# ä½ç¨ç¤ºä¾
 if __name__ == "__main__":
-    # 创建测试数据
+    # åå»º测试æ°æ®
     test_df = pd.DataFrame(
         {
             "日期": ["2023-01-01", "2023-01-02", "2023-01-03"],
@@ -193,7 +193,7 @@ if __name__ == "__main__":
     result_old = mapper.map_akshare_fields_old(test_df.copy())
     print(f"结果列: {list(result_old.columns)}")
 
-    print("\n=== 新异常处理框架 ===")
+    print("\n=== 新异常处理机制 ===")
     result_new = mapper.map_akshare_fields_new(test_df.copy())
     print(f"结果列: {list(result_new.columns)}")
 

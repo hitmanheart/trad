@@ -9,9 +9,9 @@ from .base_agent import RLAgent
 
 class GeneticTrader(RLAgent):
     """
-    遗传算法交易者，继承自 RLAgent，但针对遗传算法进行特化。
-    - 它不使用经验回放或梯度下降进行学习，而是通过变异和交叉操作来进化。
-    - `act` 方法被重写，以直接使用其固有的 "基因"（模型权重）进行决策，而不依赖于探索率（epsilon）。
+    遗传算法交易者，继承自RLAgent，但针对遗传算法交易特化。
+    - 它不使用经验回放或梯度下降等强化学习，而是通过基因交叉操作来进化。
+    - `act` 方法被重写，以直接使用其固有的"基因"（模型权重）做出决策，而不依赖于探索率（epsilon）。
     """
 
     def __init__(self, state_size, action_size, config=None, gene=None):
@@ -30,7 +30,7 @@ class GeneticTrader(RLAgent):
         """
         完全基于当前基因（模型权重）做出确定性决策，无探索行为。
         """
-        # 确保状态是正确的形状 (1, state_size)
+        # 确保状态是正确的形状(1, state_size)
         state = np.reshape(state, [1, self.state_size])
         q_values = self.model.predict(state)[0]
         return np.argmax(q_values)
@@ -51,7 +51,7 @@ class GeneticTrader(RLAgent):
         """
         对基因进行变异。
         :param mutation_rate: 基因中每个权重发生变异的概率。
-        :param mutation_strength: 变异的强度（扰动的大小）。
+        :param mutation_strength: 变异的强度（噪声的大小）。
         """
         gene = self.get_gene()
         mutated_gene = []

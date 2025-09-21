@@ -1,47 +1,45 @@
-#!/usr/bin/env python3
-"""
-UnifiedDataDownloader 具体实现适配器
+"""具体统一数据下载器适配器实现"""
 
-提供UnifiedDataDownloaderAdapter的具体实现，解决抽象类实例化问题。
-"""
-
+import logging
 from datetime import datetime
 from typing import Any
 
-from core.governance.adapters.unified_data_downloader_adapter import UnifiedDataDownloaderAdapter
-from services.unified_data_downloader import UnifiedDataDownloader
+from core.governance.adapters.base_unified_data_downloader_adapter import (
+    BaseUnifiedDataDownloaderAdapter,
+)
+from core.service_interfaces.unified_data_downloader import UnifiedDataDownloader
+from infra.interfaces.i_config_manager import IConfigManager
 
 
-class ConcreteUnifiedDataDownloaderAdapter(UnifiedDataDownloaderAdapter):
-    """
-    UnifiedDataDownloader 具体实现适配器
+class ConcreteUnifiedDataDownloaderAdapter(BaseUnifiedDataDownloaderAdapter):
+    """具体统一数据下载器适配器"""
 
-    实现所有抽象方法，提供完整的治理功能。
-    """
+    def __init__(
+        self, config_manager: IConfigManager, service_name: str = "unified_data_downloader"
+    ):
+        super().__init__(config_manager, service_name)
+        self.logger = logging.getLogger(__name__)
+        self._downloader: UnifiedDataDownloader | None = None
+        self._initialization_error: Exception | None = None
 
-    def _perform_health_check(self) -> dict[str, Any]:
-        """执行健康检查"""
+    def _collect_detailed_health_info(self) -> dict[str, Any]:
+        """收集详细的健康信息"""
         try:
-            # 检查下载器是否可用
-            if self._downloader is None:
-                self._ensure_downloader_initialized()
+            # 尝试获取下载器状态
+            if self._downloader and hasattr(self._downloader, "get_status"):
+                downloader_status = self._downloader.get_status()
+            else:
+                downloader_status = "unavailable"
 
-            # 基本健康检查
-            health_info = {
-                "status": "healthy",
-                "downloader_initialized": self._downloader is not None,
+            return {
+                "status": "healthy" if self._downloader else "unhealthy",
+                "downloader_status": downloader_status,
+                "initialization_error": (
+                    str(self._initialization_error) if self._initialization_error else None
+                ),
+                "metrics": self._metrics,
                 "last_check": datetime.now().isoformat(),
-                "metrics": self._metrics.copy(),
             }
-
-            # 如果有初始化错误，标记为不健康
-            if self._initialization_error:
-                health_info.update(
-                    {"status": "unhealthy", "error": str(self._initialization_error)}
-                )
-
-            return health_info
-
         except Exception as e:
             return {
                 "status": "unhealthy",
@@ -81,7 +79,7 @@ class ConcreteUnifiedDataDownloaderAdapter(UnifiedDataDownloaderAdapter):
         if self._downloader is None and self._initialization_error is None:
             try:
                 self._downloader = UnifiedDataDownloader(self.config_manager)
-                self.logger.info("UnifiedDataDownloader初始化成功")
+                self.logger.info("UnifiedDataDownloader初始化完成")
             except Exception as e:
                 self._initialization_error = e
                 self.logger.error(f"UnifiedDataDownloader初始化失败: {e}")

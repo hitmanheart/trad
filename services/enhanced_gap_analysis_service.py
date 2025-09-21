@@ -2,7 +2,7 @@
 """
 增强的缺口分析服务
 
-基于统一DataMetaManager架构的重构版本，提供：
+基于统一DataMetaManager架构的重构版本, 提供:
 1. 基于数据状态的智能缺口计算
 2. 正确识别无数据、部分数据、完整数据三种状态
 3. 统一的ERROR状态处理机制
@@ -21,10 +21,8 @@ sys.path.insert(0, "/app")
 
 from core.audit import audit_logger, generate_trace_id
 from core.base.unified_base_manager import UnifiedBaseManager
-from core.interfaces.i_gap_analysis_service import (
-    UnifiedGapAnalysisResult,
-)
-from services.gap_analysis_service import (
+from core.services.gap_analysis_service import (
+    GapAnalysisResult,
     GapAnalysisService,
     GapInfo,
     GateDecision,
@@ -59,6 +57,7 @@ class EnhancedGapInfo(GapInfo):
     error_details: dict[str, Any] | None = None
 
     def __post_init__(self):
+        super().__post_init__()
         if self.metadata is None:
             self.metadata = {}
         self.metadata.update(
@@ -74,7 +73,7 @@ class EnhancedGapInfo(GapInfo):
 class EnhancedGapAnalysisService(UnifiedBaseManager):
     """增强的缺口分析服务
 
-    基于统一DataMetaManager架构，提供智能的缺口分析能力：
+    基于统一DataMetaManager架构, 提供智能的缺口分析能力:
     1. 基于数据状态的差异化处理
     2. 统一的ERROR状态处理机制
     3. 针对不同数据类型的特殊逻辑
@@ -125,7 +124,7 @@ class EnhancedGapAnalysisService(UnifiedBaseManager):
         use_full_market: bool = False,
         force_refresh: bool = False,
         trace_id: str | None = None,
-    ) -> UnifiedGapAnalysisResult:
+    ) -> GapAnalysisResult:
         """增强的缺口分析接口
 
         Args:
@@ -183,7 +182,7 @@ class EnhancedGapAnalysisService(UnifiedBaseManager):
                 return result
 
             except Exception as enhanced_error:
-                self.logger.warning(f"增强逻辑失败，降级到原有服务: {enhanced_error}")
+                self.logger.warning(f"增强逻辑失败, 降级到原有服务: {enhanced_error}")
 
                 # 记录降级审计日志
                 audit_logger.log(
@@ -221,7 +220,7 @@ class EnhancedGapAnalysisService(UnifiedBaseManager):
             )
 
             # 返回错误状态的结果
-            return UnifiedGapAnalysisResult(
+            return GapAnalysisResult(
                 data_type=data_type.value,
                 total_symbols=len(symbols),
                 total_gaps=0,
@@ -252,7 +251,7 @@ class EnhancedGapAnalysisService(UnifiedBaseManager):
         use_full_market: bool,
         force_refresh: bool,
         trace_id: str,
-    ) -> UnifiedGapAnalysisResult:
+    ) -> GapAnalysisResult:
         """使用增强逻辑进行缺口分析"""
         gaps = []
 
@@ -309,7 +308,7 @@ class EnhancedGapAnalysisService(UnifiedBaseManager):
             symbols, gaps, data_type, status_groups, use_full_market
         )
 
-        return UnifiedGapAnalysisResult(
+        return GapAnalysisResult(
             data_type=data_type.value,
             total_symbols=len(symbols),
             total_gaps=len(gaps),
@@ -484,7 +483,7 @@ class EnhancedGapAnalysisService(UnifiedBaseManager):
         trace_id: str,
     ) -> list[EnhancedGapInfo]:
         """处理完整数据状态"""
-        # 完整数据通常不需要生成缺口，但可能需要质量检查
+        # 完整数据通常不需要生成缺口, 但可能需要质量检查
         gaps = []
 
         for symbol in symbols:
@@ -501,7 +500,7 @@ class EnhancedGapAnalysisService(UnifiedBaseManager):
                             data_type=data_type.value,
                             start_date=date_range.get("start", "2020-01-01"),
                             end_date=date_range.get("end", datetime.now().strftime("%Y-%m-%d")),
-                            gap_days=0,  # 质量修复，不算真正的缺口
+                            gap_days=0,  # 质量修复, 不算真正的缺口
                             priority="low",
                             data_status=EnhancedDataStatus.COMPLETE_DATA,
                             quality_score=quality_metrics.quality_score,
@@ -616,7 +615,7 @@ class EnhancedGapAnalysisService(UnifiedBaseManager):
         self, gaps: list[EnhancedGapInfo], unified_manager: UnifiedDataMetaManager, trace_id: str
     ) -> list[EnhancedGapInfo]:
         """股票数据特殊处理逻辑"""
-        # 股票特殊逻辑：考虑停牌、退市等情况
+        # 股票特殊逻辑: 考虑停牌、退市等情况
         enhanced_gaps = []
 
         for gap in gaps:
@@ -624,7 +623,7 @@ class EnhancedGapAnalysisService(UnifiedBaseManager):
                 # 检查股票生命周期状态
                 lifecycle_info = unified_manager.get_lifecycle_info(gap.symbol)
                 if lifecycle_info:
-                    # 调整缺口范围，排除停牌期间
+                    # 调整缺口范围, 排除停牌期间
                     adjusted_gap = self._adjust_gap_for_stock_lifecycle(gap, lifecycle_info)
                     enhanced_gaps.append(adjusted_gap)
                 else:
@@ -640,7 +639,7 @@ class EnhancedGapAnalysisService(UnifiedBaseManager):
         self, gaps: list[EnhancedGapInfo], unified_manager: UnifiedDataMetaManager, trace_id: str
     ) -> list[EnhancedGapInfo]:
         """基金数据特殊处理逻辑"""
-        # 基金特殊逻辑：考虑基金成立日期、清盘等情况
+        # 基金特殊逻辑: 考虑基金成立日期、清盘等情况
         enhanced_gaps = []
 
         for gap in gaps:
@@ -648,7 +647,7 @@ class EnhancedGapAnalysisService(UnifiedBaseManager):
                 # 基金特殊处理逻辑
                 fund_info = unified_manager.get_fund_info(gap.symbol)
                 if fund_info:
-                    # 调整缺口范围，考虑基金生命周期
+                    # 调整缺口范围, 考虑基金生命周期
                     adjusted_gap = self._adjust_gap_for_fund_lifecycle(gap, fund_info)
                     enhanced_gaps.append(adjusted_gap)
                 else:
@@ -664,7 +663,7 @@ class EnhancedGapAnalysisService(UnifiedBaseManager):
         self, gaps: list[EnhancedGapInfo], unified_manager: UnifiedDataMetaManager, trace_id: str
     ) -> list[EnhancedGapInfo]:
         """指数数据特殊处理逻辑"""
-        # 指数特殊逻辑：指数数据通常比较稳定
+        # 指数特殊逻辑: 指数数据通常比较稳定
         enhanced_gaps = []
 
         for gap in gaps:
@@ -685,11 +684,11 @@ class EnhancedGapAnalysisService(UnifiedBaseManager):
     def _calculate_trading_days_count(self, start_date: str, end_date: str) -> int:
         """计算交易日数量"""
         try:
-            # 简化实现，实际应该使用交易日历
+            # 简化实现, 实际应该使用交易日历
             start = datetime.strptime(start_date, "%Y-%m-%d").date()
             end = datetime.strptime(end_date, "%Y-%m-%d").date()
             total_days = (end - start).days + 1
-            # 粗略估算：去除周末，约70%是交易日
+            # 粗略估算: 去除周末, 约70%是交易日
             return int(total_days * 0.7)
         except Exception:
             return 0
@@ -699,7 +698,7 @@ class EnhancedGapAnalysisService(UnifiedBaseManager):
     ) -> EnhancedGapInfo:
         """根据股票生命周期调整缺口"""
         # 实现股票生命周期调整逻辑
-        # 这里是简化实现，实际需要更复杂的逻辑
+        # 这里是简化实现, 实际需要更复杂的逻辑
         gap.metadata["lifecycle_adjusted"] = True
         gap.metadata["lifecycle_info"] = lifecycle_info
         return gap
@@ -786,17 +785,17 @@ class EnhancedGapAnalysisService(UnifiedBaseManager):
         # 基于数据状态的Gate策略
         error_gaps = [g for g in gaps if g.data_status == EnhancedDataStatus.ERROR_DATA]
 
-        # 如果有太多错误数据，阻断
+        # 如果有太多错误数据, 阻断
         if len(error_gaps) > 100:
-            return GateDecision.BLOCK, f"错误数据过多({len(error_gaps)}个)，建议检查数据源"
+            return GateDecision.BLOCK, f"错误数据过多({len(error_gaps)}个), 建议检查数据"
 
-        # 如果预估时间过长，警告
+        # 如果预估时间过长, 警告
         if estimated_time > 120:  # 2小时
-            return GateDecision.WARN, f"预估下载时间过长({estimated_time:.1f}分钟)，建议分批处理"
+            return GateDecision.WARN, f"预估下载时间过长({estimated_time:.1f}分钟), 建议分批处理"
 
-        # 如果数据量过大，警告
+        # 如果数据量过大, 警告
         if estimated_volume > 1000:  # 1GB
-            return GateDecision.WARN, f"预估数据量过大({estimated_volume}MB)，建议检查存储空间"
+            return GateDecision.WARN, f"预估数据量过大({estimated_volume}MB), 建议检查存储空间"
 
         return GateDecision.PASS, "通过增强Gate检查"
 
@@ -847,22 +846,22 @@ class EnhancedGapAnalysisService(UnifiedBaseManager):
 
         if status_groups[EnhancedDataStatus.ERROR_DATA]:
             recommendations.append(
-                f"发现{len(status_groups[EnhancedDataStatus.ERROR_DATA])}个错误数据，建议优先修复"
+                f"发现{len(status_groups[EnhancedDataStatus.ERROR_DATA])}个错误数据, 建议优先修复"
             )
 
         if status_groups[EnhancedDataStatus.NO_DATA]:
             recommendations.append(
-                f"发现{len(status_groups[EnhancedDataStatus.NO_DATA])}个无数据标的，建议完整下载"
+                f"发现{len(status_groups[EnhancedDataStatus.NO_DATA])}个无数据标的, 建议完整下载"
             )
 
         if status_groups[EnhancedDataStatus.STALE_DATA]:
             recommendations.append(
-                f"发现{len(status_groups[EnhancedDataStatus.STALE_DATA])}个过期数据，建议增量更新"
+                f"发现{len(status_groups[EnhancedDataStatus.STALE_DATA])}个过期数据, 建议增量更新"
             )
 
         high_priority_gaps = [g for g in gaps if g.priority in ["high", "critical"]]
         if high_priority_gaps:
-            recommendations.append(f"发现{len(high_priority_gaps)}个高优先级缺口，建议优先处理")
+            recommendations.append(f"发现{len(high_priority_gaps)}个高优先级缺口, 建议优先处理")
 
         return recommendations
 

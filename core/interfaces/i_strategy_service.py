@@ -47,7 +47,7 @@ class IStrategyService(ABC):
         strategy_config_name: str = "default",
         evo_generations: int = 10,
         hpo_trials_per_individual: int = 20,
-    ) -> Any:
+    ) -> dict[str, Any]:
         """运行策略生成周期
 
         Args:
@@ -56,7 +56,7 @@ class IStrategyService(ABC):
             hpo_trials_per_individual: 每个个体的超参数优化试验次数
 
         Returns:
-            生成周期报告对象（来自AI进化框架）
+            生成周期结果字典
         """
         pass
 

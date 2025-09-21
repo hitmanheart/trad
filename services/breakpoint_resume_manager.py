@@ -2,7 +2,7 @@
 """
 断点续传管理器
 
-基于MongoDB实现任务状态持久化和断点续传功能。
+基于MongoDB实现任务状态持久化和断点续传功能.
 """
 
 import logging
@@ -105,7 +105,7 @@ class DownloadTask:
 class BreakpointResumeManager:
     """断点续传管理器
 
-    基于MongoDB实现任务状态持久化和断点续传功能。
+    基于MongoDB实现任务状态持久化和断点续传功能.
     """
 
     def __init__(self, mongo_uri: str = "mongodb://mongo:27017", database_name: str = "trad_data"):
@@ -206,7 +206,7 @@ class BreakpointResumeManager:
             task_id: 任务ID
 
         Returns:
-            Optional[DownloadTask]: 任务对象，不存在时返回None
+            Optional[DownloadTask]: 任务对象, 不存在时返回None
         """
         try:
             collection = self._get_collection()
@@ -384,7 +384,7 @@ class BreakpointResumeManager:
             if success:
                 self.logger.info(f"任务已暂停: {task_id}")
             else:
-                self.logger.warning(f"任务暂停失败，可能任务不存在或状态不允许暂停: {task_id}")
+                self.logger.warning(f"任务暂停失败, 可能任务不存在或状态不允许暂停: {task_id}")
 
             return success
 
@@ -416,7 +416,7 @@ class BreakpointResumeManager:
             if success:
                 self.logger.info(f"任务已恢复: {task_id}")
             else:
-                self.logger.warning(f"任务恢复失败，可能任务不存在或状态不允许恢复: {task_id}")
+                self.logger.warning(f"任务恢复失败, 可能任务不存在或状态不允许恢复: {task_id}")
 
             return success
 
@@ -451,7 +451,7 @@ class BreakpointResumeManager:
             if success:
                 self.logger.info(f"任务已取消: {task_id}")
             else:
-                self.logger.warning(f"任务取消失败，可能任务不存在或已完成: {task_id}")
+                self.logger.warning(f"任务取消失败, 可能任务不存在或已完成: {task_id}")
 
             return success
 
@@ -495,7 +495,7 @@ class BreakpointResumeManager:
         """清理过期任务
 
         Args:
-            retention_days: 保留天数（可选，默认使用配置值）
+            retention_days: 保留天数（可选, 默认使用配置值）
 
         Returns:
             int: 清理的任务数量

@@ -1,7 +1,7 @@
 """数据下载命令处理器
 
-实现数据下载相关命令的处理逻辑，转调 UnifiedDataDownloader 的具体方法。
-通过命令处理器模式实现命令与业务逻辑的解耦。
+实现数据下载相关命令的处理逻辑, 转调 UnifiedDataDownloader 的具体方法.
+通过命令处理器模式实现命令与业务逻辑的解耦.
 """
 
 import logging
@@ -18,7 +18,7 @@ from core.interfaces.i_dependency_container import IDependencyContainer
 class UnifiedDownloadCommandHandler(CommandHandler):
     """统一数据下载命令处理器
 
-    处理统一数据下载命令，转调 UnifiedDataDownloader.trigger_unified_download 方法。
+    处理统一数据下载命令, 转调 UnifiedDataDownloader.trigger_unified_download 方法.
     """
 
     def __init__(
@@ -27,7 +27,7 @@ class UnifiedDownloadCommandHandler(CommandHandler):
         """初始化处理器
 
         Args:
-            container: 依赖注入容器，用于解析 UnifiedDataDownloader
+            container: 依赖注入容器, 用于解析 UnifiedDataDownloader
             logger_name: 日志器名称
         """
         self._container = container
@@ -71,7 +71,7 @@ class UnifiedDownloadCommandHandler(CommandHandler):
             Exception: 下载处理失败
         """
         if not isinstance(command, UnifiedDownloadCommand):
-            raise ValueError(f"期望 UnifiedDownloadCommand，实际收到 {type(command).__name__}")
+            raise ValueError(f"期望 UnifiedDownloadCommand, 实际收到 {type(command).__name__}")
 
         self._logger.info(
             f"开始处理统一下载命令: symbols={command.symbols}, dry_run={command.dry_run}"
@@ -98,7 +98,7 @@ class UnifiedDownloadCommandHandler(CommandHandler):
 class FundGapDownloadCommandHandler(CommandHandler):
     """基金缺口数据下载命令处理器
 
-    处理基金缺口数据下载命令，转调 UnifiedDataDownloader.trigger_fund_gap_based_download 方法。
+    处理基金缺口数据下载命令, 转调 UnifiedDataDownloader.trigger_fund_gap_based_download 方法.
     """
 
     def __init__(
@@ -107,7 +107,7 @@ class FundGapDownloadCommandHandler(CommandHandler):
         """初始化处理器
 
         Args:
-            container: 依赖注入容器，用于解析 UnifiedDataDownloader
+            container: 依赖注入容器, 用于解析 UnifiedDataDownloader
             logger_name: 日志器名称
         """
         self._container = container
@@ -151,7 +151,7 @@ class FundGapDownloadCommandHandler(CommandHandler):
             Exception: 下载处理失败
         """
         if not isinstance(command, FundGapDownloadCommand):
-            raise ValueError(f"期望 FundGapDownloadCommand，实际收到 {type(command).__name__}")
+            raise ValueError(f"期望 FundGapDownloadCommand, 实际收到 {type(command).__name__}")
 
         self._logger.info(f"开始处理基金缺口下载命令: gaps={len(command.gaps)} 项")
 

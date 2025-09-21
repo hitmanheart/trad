@@ -44,6 +44,9 @@ dist/
 coverage/
 coverage.xml
 htmlcov/
+coverage_html/
+htmlcov/
+.coverage_cache/
 
 # ---------------------------
 # Logs & Results
@@ -54,25 +57,55 @@ logs/
 *.seed
 *.pid.lock
 results/
-backtest/results/
-trad_data/cache/
 cache/
+reports/
+reports/
+_audit_out/
+hpo_results/
 
 # ---------------------------
 # Data & Temporary Files
 # ---------------------------
+# 通用数据文件类型排除
 *.sqlite
 *.db
 *.db-journal
 *.sqlite3
+*.csv
+*.json
+*.dat
+*.bin
+*.pkl
+*.npy
+*.npz
+*.feather
+*.parquet
+*.h5
+*.hdf5
+*.mat
+*.xlsx
+*.xls
+*.docx
+*.doc
+*.pptx
+*.ppt
+*.pdf
 /tmp/
 .tmp/
 .temp/
 .cache/
-reports/data_quality/
-trad_data/unified/
-docs/
-autogen/output/
+
+# 项目特定数据目录排除
+/data/
+/trad_data/
+/news/
+/docker_data/
+/backups/
+/temp/
+# 开发环境
+/.venv/
+/venv/
+/env/
 
 # ---------------------------
 # IDE / Editor Files
@@ -82,6 +115,8 @@ autogen/output/
 *.swp
 *.swo
 *~
+.trae/
+.qoder/
 
 # ---------------------------
 # OS Generated Files
@@ -122,31 +157,20 @@ services_tests_results.txt
 validation_results.txt
 test_results.txt
 
-# Temporary debug files
-debug_*.txt
+# Explicitly ignored Python files patterns
+# All files matching these patterns will be ignored in all directories
 debug_*.py
-debug_*.log
 temp_*.py
-temp_*.txt
-test_*.txt
-test_*.log
-quick_*.py
-quick_*.txt
 final_*.py
-final_*.txt
-step_*.py
-step_*.txt
 verify_*.py
-verify_*.txt
 diagnose_*.py
-diagnose_*.txt
-check_*.txt
-*.test_result.txt
-*.test_output.txt
-*.debug_output.txt
+
+# Text and log files
+*.txt
+*.log
 
 # ---------------------------
-# Large Files
+# Large Files & Archives
 # ---------------------------
 get-pip.py
 *.zip
@@ -163,13 +187,86 @@ vader_lexicon.zip
 .dockerignore
 *.dockerfile
 
-# 数据目录
-/data/
-/backups/
-/docker_data/
-# 临时文件
-/temp/
-# 开发环境
-/.venv/
-/venv/
-/env/
+# ---------------------------
+# 特别需要包含的重要文件 (通过否定模式)
+# ---------------------------
+# 重要文档文件
+!*.md
+!README
+!README.*
+!LICENSE
+!LICENSE.*
+!CHANGELOG
+!CHANGELOG.*
+!CONTRIBUTING
+!CONTRIBUTING.*
+
+# 重要配置文件
+!requirements.txt
+!Dockerfile
+!pyproject.toml
+!setup.py
+!.env.example
+
+# 重要脚本文件
+!*.sh
+!*.bat
+!*.yaml
+!*.yml
+!*.toml
+!*.ini
+!*.conf
+!*.sql
+!*.html
+!*.css
+!*.js
+
+# 特别需要包含的目录中的重要文件
+!config/
+!config/**
+!docs/
+!docs/**
+!scripts/
+!scripts/**
+!examples/
+!examples/**
+!trad_data/unified/
+!trad_data/unified/**
+!trad_data/metadata/
+!trad_data/metadata/**
+!news/config/
+!news/config/**
+!templates/
+!templates/**
+
+# 排除特定子目录中的文件 (即使在包含目录中)
+!trad_data/unified/raw/
+!trad_data/unified/raw/**
+!trad_data/unified/processed/
+!trad_data/unified/processed/**
+!trad_data/unified/archive/
+!trad_data/unified/archive/**
+
+# 特别需要包含的JSON配置文件 (白名单机制)
+!*config*.json
+!*mapping*.json
+!*definition*.json
+!*schema*.json
+!*template*.json
+!field_mapping.json
+!project_config.json
+!backup_project_config.json
+!adjustment_rules.json
+!autogen_config.json
+!ai_assistant_config.json
+!cache_strategies.json
+!feature_flags.json
+!gating_rules.json
+!hpo_config.json
+!monitor_config.json
+!news_source_weights.json
+!time_window_config.json
+!ui_migration_config.json
+!news_entity_mapping.json
+!news_topics.json
+!signal_caps.json

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """
 查找项目中体积大于500行的文件
-排除readme、readme2、缓存和股票数据下载类文件
+排除readme、readme2、以及股票数据下载类文件
 """
 
 import os
@@ -68,30 +68,30 @@ EXCLUDE_EXTENSIONS = [
     ".zip",
 ]
 
-# 要排除的函数或类名（通过内容判断）
+# 要排除的内容类型，例如下载器、股票数据下载等
 EXCLUDE_CONTENT_PATTERNS = [
     "download_stock_data",
     "stock_downloader",
     "数据下载器",
-    "缓存管理",
+    "统计类",
     "cache_manager",
 ]
 
 
 def is_excluded(file_path, file_name):
     """判断文件是否应该被排除"""
-    # 检查文件路径是否包含排除的目录
+    # 检查文件路径是否包含在排除的目录中
     for exclude_dir in EXCLUDE_DIRS:
         if f"{os.sep}{exclude_dir}{os.sep}" in file_path or file_path.endswith(
             f"{os.sep}{exclude_dir}"
         ):
             return True
 
-    # 检查文件名是否在排除列表中
+    # 检查文件名是否在排除名单中
     if file_name in EXCLUDE_FILENAMES:
         return True
 
-    # 检查文件扩展名是否在排除列表中
+    # 检查文件扩展名是否在排除名单中
     _, ext = os.path.splitext(file_name)
     if ext in EXCLUDE_EXTENSIONS:
         return True
@@ -100,7 +100,7 @@ def is_excluded(file_path, file_name):
 
 
 def check_file_content(file_path):
-    """检查文件内容是否包含需要排除的模式"""
+    """检查文件内容是否包含应该排除的模式"""
     try:
         with open(file_path, encoding="utf-8") as f:
             content = f.read()
@@ -108,7 +108,7 @@ def check_file_content(file_path):
                 if pattern in content:
                     return True
     except Exception:
-        # 如果文件无法读取（可能是二进制文件），也排除
+        # 如果文件无法读取，可能是二进制文件，则排除
         return True
     return False
 
@@ -120,11 +120,11 @@ def find_large_files(root_dir, min_lines=500):
         for filename in filenames:
             file_path = os.path.join(dirpath, filename)
 
-            # 排除基于路径和名称的规则
+            # 排除应于路径和名称的过滤
             if is_excluded(file_path, filename):
                 continue
 
-            # 排除基于文件内容的规则
+            # 排除应于文件内容的过滤
             if check_file_content(file_path):
                 continue
 
@@ -135,7 +135,7 @@ def find_large_files(root_dir, min_lines=500):
                 if lines > min_lines:
                     large_files.append((file_path, lines))
             except UnicodeDecodeError:
-                # 忽略无法解码的文件
+                # 当无法解码的文件
                 continue
             except Exception as e:
                 print(f"Could not process file {file_path}: {e}")
@@ -146,7 +146,7 @@ def find_large_files(root_dir, min_lines=500):
 if __name__ == "__main__":
     print(f"Searching for files with more than 500 lines in {ROOT_DIR}...")
 
-    # 排除当前脚本自身
+    # 排除脚本本身
     EXCLUDE_FILENAMES.append("find_large_files.py")
 
     large_files_list = find_large_files(ROOT_DIR)
@@ -156,7 +156,7 @@ if __name__ == "__main__":
         # 排序，行数多的在前
         large_files_list.sort(key=lambda x: x[1], reverse=True)
         for file, line_count in large_files_list:
-            # 打印相对路径
+            # 计算相对路径
             relative_path = os.path.relpath(file, ROOT_DIR)
             print(f" - {relative_path}: {line_count} lines")
     else:

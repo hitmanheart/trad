@@ -1,12 +1,11 @@
 """
 新闻政策自适应权重引擎
-基于贝叶斯更新和效果反馈的动态权重调整系统
-
+用于动态调整不同新闻源的权重以优化预测准确性
 核心功能：
-1. 贝叶斯权重更新：基于预测效果动态调整来源权重
-2. 多时间窗口训练：协调新闻/政策与股票的不同训练周期
-3. 实时触发机制：重大事件即时响应
-4. 效果反馈闭环：基于实际表现持续优化
+1. 权重更新机制：基于贝叶斯更新原理
+2. 多时间训练：可按N天的预测表现进行训练
+3. 异常检测：识别异常波动
+4. 平滑处理：避免权重剧烈变化
 """
 
 import json
@@ -18,8 +17,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from loguru import logger
-
-# from . import news_audit_trail # Assuming this exists
 
 # Default configuration for the engine
 DEFAULT_CONFIG = {
@@ -60,10 +57,10 @@ class AdaptiveNewsWeightEngine:
     新闻政策自适应权重引擎
 
     核心算法：
-    1. 贝叶斯更新：P(weight|performance) ∝ P(performance|weight) * P(weight)
-    2. 滑动窗口：基于最近N天的预测效果
-    3. 异常检测：识别权重异常波动
-    4. 防过拟合：权重变化平滑和边界控制
+    1. 权重更新：P(weight|performance) ∝ P(performance|weight) * P(weight)
+    2. 滚动训练：基于N天的预测表现进行训练
+    3. 异常检测：识别异常波动
+    4. 平滑处理：避免权重剧烈变化
     """
 
     def __init__(self, config: dict | None = None):
@@ -73,22 +70,22 @@ class AdaptiveNewsWeightEngine:
         self.history_file = self.data_dir / "update_history.jsonl"
         self.weights = self._load_weights()
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        logger.info("自适应新闻权重引擎已初始化。")
+        logger.info("自适应新闻权重引擎已启动")
 
     def _load_weights(self) -> dict[str, float]:
-        """加载权重文件，如果不存在则创建。"""
+        """加载权重文件，如果不存在则创建"""
         if not self.weights_file.exists():
-            logger.warning(f"权重文件 {self.weights_file} 不存在，将使用默认权重。")
+            logger.warning(f"权重文件 {self.weights_file} 不存在，将使用默认权重")
             return {}
         try:
             with open(self.weights_file, encoding="utf-8") as f:
                 return json.load(f)
         except (OSError, json.JSONDecodeError) as e:
-            logger.error(f"加载权重文件失败: {e}，将使用默认权重。")
+            logger.error(f"加载权重文件失败: {e}，将使用默认权重")
             return {}
 
     def _save_weights(self):
-        """保存当前权重到文件。"""
+        """保存权重到文件"""
         try:
             with open(self.weights_file, "w", encoding="utf-8") as f:
                 json.dump(self.weights, f, indent=4, ensure_ascii=False)
@@ -96,23 +93,24 @@ class AdaptiveNewsWeightEngine:
             logger.error(f"保存权重文件失败: {e}")
 
     def get_weight(self, source: str) -> float:
-        """获取指定来源的权重，如果不存在则返回默认值。"""
-        return self.weights.get(source, self.config["default_weight"])
+        """获取来源的权重，如果不存在则返回默认值"""
+        weight = self.weights.get(source, self.config["default_weight"])
+        return float(weight) if weight is not None else self.config["default_weight"]
 
     def update_weights_from_performance(self, performance_data: pd.DataFrame):
         """
-        根据策略表现数据批量更新权重。
+        根据策略表现数据更新权重
         performance_data: DataFrame, 包含 ['source', 'prediction_outcome', 'timestamp']
                           prediction_outcome: 1 for correct, 0 for incorrect
         """
-        logger.info("开始根据策略表现更新新闻来源权重...")
+        logger.info("开始根据策略表现更新权重...")
         performance_data = performance_data[
             performance_data["timestamp"]
             >= datetime.utcnow() - timedelta(days=self.config["performance_window"])
         ]
 
         if performance_data.empty:
-            logger.warning("在指定时间窗口内无表现数据，跳过权重更新。")
+            logger.warning("在指定时间窗口内无表现数据，跳过权重更新")
             return
 
         # Group by source and calculate performance metrics
@@ -158,7 +156,7 @@ class AdaptiveNewsWeightEngine:
             if abs(final_weight - old_weight) > self.config["anomaly_threshold"]:
                 logger.warning(
                     f"来源 '{source}' 的权重变化异常: "
-                    f"{old_weight:.3f} -> {final_weight:.3f}。将限制本次更新幅度。"
+                    f"{old_weight:.3f} -> {final_weight:.3f}。将限制变化幅度"
                 )
                 final_weight = (
                     old_weight
@@ -182,21 +180,21 @@ class AdaptiveNewsWeightEngine:
 
         if updated_sources:
             self._save_weights()
-            logger.info(f"权重更新完成。已更新来源: {', '.join(updated_sources)}")
+            logger.info(f"权重已更新。已更新来源: {', '.join(updated_sources)}")
         else:
-            logger.info("没有来源的权重需要更新。")
+            logger.info("没有权重需要更新")
 
     def _log_update(self, record: WeightUpdateRecord):
-        """记录权重更新历史。"""
+        """记录权重更新历史"""
         try:
             with open(self.history_file, "a", encoding="utf-8") as f:
-                f.write(json.dumps(record.__dict__, default=str) + """\n""")
+                f.write(json.dumps(record.__dict__, default=str) + "\n")
         except OSError as e:
             logger.error(f"记录权重更新历史失败: {e}")
 
     def trigger_training(self, trigger_type: str, details: dict | None = None):
         """
-        触发一次训练或权重再评估。
+        触发一次训练和评估
         """
         trigger_record = TrainingTrigger(
             trigger_time=datetime.utcnow(), trigger_type=trigger_type, details=details or {}
@@ -207,5 +205,5 @@ class AdaptiveNewsWeightEngine:
         # Example: self.event_publisher.publish('training_triggered', trigger_record)
 
     def get_all_weights(self) -> dict[str, float]:
-        """返回所有来源的当前权重。"""
+        """获取所有权重"""
         return self.weights.copy()

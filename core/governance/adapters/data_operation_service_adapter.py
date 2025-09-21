@@ -2,14 +2,14 @@
 """
 DataOperationService 治理适配器
 
-将现有的DataOperationService包装为符合ServiceGovernanceBase标准的治理服务。
-提供统一的配置管理、审计日志和健康检查能力。
+将现有的DataOperationService包装为符合ServiceGovernanceBase标准的治理服务.
+提供统一的配置管理、审计日志和健康检查能力.
 
-设计原则：
-1. 最小入侵：不修改原有DataOperationService代码
-2. 向后兼容：保持原有接口不变
-3. 治理增强：添加标准化的治理能力
-4. 性能优化：避免重复初始化和资源浪费
+设计原则:
+1. 最小入侵: 不修改原有DataOperationService代码
+2. 向后兼容: 保持原有接口不变
+3. 治理增强: 添加标准化的治理能力
+4. 性能优化: 避免重复初始化和资浪费
 """
 
 from datetime import datetime
@@ -18,14 +18,14 @@ from typing import Any
 from config.unified_config import UnifiedConfigManager
 from core.audit import generate_trace_id
 from core.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
-from services.data_operation_service import DataOperationService
+from core.services.data_operation_service import DataOperationService
 
 
 class DataOperationServiceAdapter(ServiceGovernanceBase):
     """
     DataOperationService 治理适配器
 
-    将DataOperationService包装为标准化的治理服务，提供：
+    将DataOperationService包装为标准化的治理服务, 提供:
     - 统一配置管理
     - 标准化审计日志
     - 健康状态监控
@@ -47,7 +47,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         """
         super().__init__(service_name, config_manager)
 
-        # 延迟初始化原始服务，避免循环依赖
+        # 延迟初始化原始服务, 避免循环依赖
         self._service: DataOperationService | None = None
         self._initialization_error: Exception | None = None
 

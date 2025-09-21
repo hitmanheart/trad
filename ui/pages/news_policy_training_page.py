@@ -1,8 +1,8 @@
 """新闻策略训练页面（类化实现）
 
-继承BasePage基类
-提供训练概览、策略配置、结果分析功能
-支持参数配置和结果下载
+- 继承BasePage基类
+- 提供训练概览、策略配置、结果分析功能
+- 支持参数配置和结果下载
 """
 
 from datetime import datetime, timedelta

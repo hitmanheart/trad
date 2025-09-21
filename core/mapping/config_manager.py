@@ -21,7 +21,7 @@ class MappingConfigManager:
         """初始化配置管理器
 
         Args:
-            config_dir: 配置文件目录，默认为项目根目录下的config/mapping
+            config_dir: 配置文件目录, 默认为项目根目录下的config/mapping
         """
         self.config_dir = config_dir or Path(__file__).parent / "config"
         self._configs: dict[str, dict[str, Any]] = {}
@@ -39,7 +39,7 @@ class MappingConfigManager:
             # 加载阈值映射配置
             self._load_threshold_configs()
 
-            logger.info(f"成功加载映射配置，共 {len(self._configs)} 个配置文件")
+            logger.info(f"成功加载映射配置, 共 {len(self._configs)} 个配置文件")
 
         except Exception as e:
             logger.error(f"加载映射配置失败: {e}")
@@ -66,7 +66,7 @@ class MappingConfigManager:
         if "data_sources" in json_config:
             self._configs["data_sources"] = json_config["data_sources"]
         else:
-            # 如果JSON配置不存在，使用默认配置
+            # 如果JSON配置不存在, 使用默认配置
             self._configs["data_sources"] = {
                 "akshare": {
                     "日期": "date",
@@ -190,7 +190,7 @@ class MappingConfigManager:
                 "stable": UnifiedMarketState.STABLE.value,
             }
         except ImportError:
-            # 如果无法导入原有的市场状态模块，只加载JSON配置
+            # 如果无法导入原有的市场状态模块, 只加载JSON配置
             json_config = self._load_json_config()
             if "market_state" in json_config:
                 self._configs["market_state"] = json_config["market_state"]
@@ -229,21 +229,21 @@ class MappingConfigManager:
         return self._configs[config_name]
 
     def get_data_source_mapping(self, source: str) -> dict[str, str]:
-        """获取数据源字段映射
+        """获取数据字段映射
 
         Args:
-            source: 数据源名称 (akshare/tushare/baostock)
+            source: 数据名称 (akshare/tushare/baostock)
 
         Returns:
             字段映射字典
         """
         data_sources = self.get_config("data_sources")
         if source not in data_sources:
-            raise ConfigurationError(f"不支持的数据源: {source}")
+            raise ConfigurationError(f"不支持的数据: {source}")
         return data_sources[source]
 
     def get_supported_sources(self) -> list[str]:
-        """获取支持的数据源列表"""
+        """获取支持的数据列表"""
         return list(self.get_config("data_sources").keys())
 
     def reload_configs(self):

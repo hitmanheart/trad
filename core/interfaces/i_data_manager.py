@@ -1,7 +1,7 @@
 """数据管理接口定义
 
-定义统一的数据管理抽象接口，支持多种数据源和缓存策略。
-通过接口抽象实现数据层与业务层的解耦。
+定义统一的数据管理抽象接口, 支持多种数据和缓存策略.
+通过接口抽象实现数据层与业务层的解耦.
 """
 
 from abc import ABC, abstractmethod
@@ -14,7 +14,7 @@ import pandas as pd
 class IDataManager(ABC):
     """数据管理接口
 
-    定义统一的数据访问抽象，支持：
+    定义统一的数据访问抽象, 支持:
     - 股票/指数数据获取
     - 财务数据获取
     - 缓存管理
@@ -40,7 +40,7 @@ class IDataManager(ABC):
             **kwargs: 其他参数
 
         Returns:
-            股票数据DataFrame，失败返回None
+            股票数据DataFrame, 失败返回None
         """
         pass
 
@@ -63,7 +63,7 @@ class IDataManager(ABC):
             **kwargs: 其他参数
 
         Returns:
-            指数数据DataFrame，失败返回None
+            指数数据DataFrame, 失败返回None
         """
         pass
 
@@ -79,7 +79,7 @@ class IDataManager(ABC):
             **kwargs: 其他参数
 
         Returns:
-            财务数据DataFrame，失败返回None
+            财务数据DataFrame, 失败返回None
         """
         pass
 
@@ -124,8 +124,8 @@ class IDataManager(ABC):
         """清除缓存
 
         Args:
-            symbol: 指定清除的股票代码，None表示清除所有
-            data_type: 指定清除的数据类型，None表示清除所有类型
+            symbol: 指定清除的股票代码, None表示清除所有
+            data_type: 指定清除的数据类型, None表示清除所有类型
 
         Returns:
             清除是否成功

@@ -1,4 +1,10 @@
-import logging
+#!/usr/bin/env python3
+"""
+HookTrader - 带钩子的交易员示例实现
+
+这是一个展示如何使用BaseTrader钩子机制的示例交易员实现。
+它演示了在决策前后的自定义逻辑执行。
+"""
 
 from core.exceptions import DecisionLogicError
 from strategies.base_trader import BaseTrader
@@ -6,19 +12,14 @@ from strategies.base_trader import BaseTrader
 
 class HookTrader(BaseTrader):
     """
-    一个具体的交易者实现，用于演示 pre/post decision hooks 的用法。
+    带钩子的交易员示例实现
+    演示了如何使用BaseTrader的钩子机制来扩展功能
     """
 
     def __init__(self, config=None):
         super().__init__(config)
         self.pre_hook_called = False
         self.post_hook_called = False
-        self.logger = logging.getLogger(self.__class__.__name__)
-
-    def _validate_data(self, data):
-        """简单的数据验证。"""
-        if "price" not in data:
-            raise ValueError("Missing 'price' in data")
 
     def _core_decision_logic(self, data, market_data=None, portfolio=None):
         """
@@ -39,11 +40,11 @@ class HookTrader(BaseTrader):
             return {"action": "hold"}
 
     def _pre_decision_hooks(self, data):
-        """在决策前记录一条日志。"""
+        """在决策前记录一条日志"""
         self.logger.info(f"HookTrader: Pre-decision hook called with data: {data}")
         self.pre_hook_called = True
 
     def _post_decision_hooks(self, data, decision):
-        """在决策后记录决策结果。"""
+        """在决策后记录决策结果"""
         self.logger.info(f"HookTrader: Post-decision hook called with decision: {decision}")
         self.post_hook_called = True

@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """
-AI 进化框架主运行脚本
-
-该脚本负责设置和执行整个AI策略的进化流程，包括：
+AI 框架主程序
+该脚本负责设置和运行整个AI策略框架，包括：
 1.  加载配置和市场数据。
-2.  创建用于回测和训练的交易环境 (TradingEnv)。
-3.  定义遗传算法的参数空间和策略创建逻辑。
-4.  实例化并运行 AI 进化框架 (AIEvolutionaryFramework)，该框架使用进化优化器
+2.  构建用于训练的交易环境 (TradingEnv)。
+3.  实现遗传算法的策略构建和验证。
+4.  运行并进化 AI 框架 (AIEvolutionaryFramework)，该框架使用
     (EvolutionaryOptimizer) 来寻找最优的交易策略。
 """
 
@@ -27,8 +26,8 @@ logger = get_logger("AIRunner")
 
 
 def main():
-    """主函数，用于设置和运行AI进化框架"""
-    logger.info("🚀 启动 AI 进化框架...")
+    """主函数，用于设置和运行AI框架"""
+    logger.info("🚀 开始运行 AI 框架...")
 
     try:
         # 1. 初始化配置管理器
@@ -36,8 +35,8 @@ def main():
         config = get_config()
 
         # 2. 加载数据
-        logger.info("📊 加载数据...")
-        # 使用本地数据源而非API数据源
+        logger.info("📈 加载数据...")
+        # 本程序使用本地数据源加载数据
         data_loader = get_loader(singleton=True, source="local")
         market_data = data_loader.load_all_historical_data()
         if market_data.empty:
@@ -45,20 +44,20 @@ def main():
             return
         logger.info(f"✅ 数据加载完成，共 {len(market_data)} 条记录。")
 
-        # 3. 实例化核心组件
-        logger.info("🛠️ 实例化核心组件...")
+        # 3. 实现核心组件
+        logger.info("🧠 初始化核心组件...")
         ssot_evaluator = SSOTEvaluator(config)
 
-        # 定义环境创建函数
+        # 环境构建函数
         def env_creator(data_slice):
             return TradingEnv(data=data_slice)
 
-        # 创建一个临时环境以获取 state_size 和 action_size
+        # 构建一个临时环境以获取 state_size 和 action_size
         temp_env = env_creator(market_data.iloc[:2])  # 使用少量数据进行初始化
         state_size = temp_env.observation_space.shape[0]
         action_size = temp_env.action_space.n
 
-        # 定义策略创建函数
+        # 策略构建函数
         def strategy_creator(params):
             return GeneticTrader(state_size, action_size, params)
 
@@ -69,8 +68,8 @@ def main():
             "crossover_rate": (0.6, 0.9),
         }
 
-        # 4. 实例化进化优化器
-        logger.info("🧬 实例化进化优化器...")
+        # 4. 实现进化优化器
+        logger.info("🧬 初始化进化优化器...")
         optimizer = EvolutionaryOptimizer(
             param_space=param_space,
             strategy_creator=strategy_creator,
@@ -80,11 +79,13 @@ def main():
             generations=config.get("ai_framework.generations", 20),
         )
 
-        # 5. 实例化AI进化框架
-        logger.info("🤖 实例化 AI 核心组件...")
+        # 5. 实现AI框架
+        logger.info("🧠 初始化AI核心组件...")
         backtest_engine = BacktestEngine(config)
         hyperparameter_optimizer = HyperparameterOptimizer(
-            backtest_engine=backtest_engine, evaluator=ssot_evaluator
+            strategy_creator=strategy_creator,
+            env_creator=env_creator,
+            n_trials=config.get("ai_framework.n_trials", 100),
         )
         ai_framework = AIEvolutionaryFramework(
             backtest_engine=backtest_engine,
@@ -94,9 +95,9 @@ def main():
         )
 
         # 6. 运行进化周期
-        logger.info("🏃‍♂️ 开始进化周期...")
+        logger.info("🌱 开始进化周期...")
         ai_framework.run_evolutionary_cycle()
-        logger.info("✅ 进化周期成功完成。")
+        logger.info("✅ 进化周期已完成。")
 
     except Exception as e:
         logger.error(f"❌ 在进化周期中发生错误: {e}", exc_info=True)

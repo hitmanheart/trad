@@ -215,7 +215,7 @@ class UnifiedDataTypeManager:
 class DataTypeRegistry:
     """数据类型注册表
 
-    提供数据类型的注册和查询功能，兼容旧版本API。
+    提供数据类型的注册和查询功能, 兼容旧版本API.
     """
 
     def __init__(self):

@@ -2,7 +2,7 @@
 """
 数据类型迁移监控模块
 
-监控迁移过程中的关键指标：
+监控迁移过程中的关键指标:
 1. 兼容性层使用情况
 2. 弃用警告统计
 3. 性能指标监控
@@ -56,11 +56,11 @@ class AlertRule:
 
     name: str
     metric_name: str
-    condition: str  # 条件表达式，如 "> 100", "< 0.95"
+    condition: str  # 条件表达式, 如 "> 100", "< 0.95"
     threshold: float
     level: AlertLevel
     message_template: str
-    cooldown_seconds: int = 300  # 冷却时间，防止重复告警
+    cooldown_seconds: int = 300  # 冷却时间, 防止重复告警
     enabled: bool = True
 
 
@@ -105,7 +105,7 @@ class MigrationMonitor:
                 condition=">",
                 threshold=100.0,
                 level=AlertLevel.WARNING,
-                message_template="弃用警告频率过高: {value:.1f}/分钟，可能影响性能",
+                message_template="弃用警告频率过高: {value:.1f}/分钟, 可能影响性能",
             ),
             AlertRule(
                 name="compatibility_layer_error_rate",
@@ -336,9 +336,10 @@ class MigrationMonitor:
 
                 with self._lock:
                     # 清理过期指标数据
-                    for _metric_name, points in self.metrics.items():
+                    for metric_name, points in self.metrics.items():
                         while points and points[0].timestamp < cutoff_time:
                             points.popleft()
+                        logger.debug(f"Cleaned expired data for metric {metric_name}")
 
                     # 清理过期告警历史
                     self.alert_history = [

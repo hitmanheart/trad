@@ -6,13 +6,15 @@
 简化UI逻辑，提供清晰的状态展示界面。
 """
 
+from collections.abc import Callable
+
 import streamlit as st
 
-from services.unified_data_status_service import (
+from core.services.unified_data_status_service import (
     DataStatusInfo,
     DataStatusLevel,
+    GapAnalysisResult,
     UnifiedDataStatusService,
-    UnifiedGapAnalysisResult as GapAnalysisResult,
 )
 
 
@@ -202,8 +204,8 @@ class DataStatusDisplay:
             st.info("✅ 未发现数据缺口，数据完整性良好")
 
     def render_quick_status_check(
-        self, symbols: list, data_type: str = "stock_daily", container_key: str = None
-    ) -> DataStatusInfo:
+        self, symbols: list[str], data_type: str = "stock_daily", container_key: str | None = None
+    ) -> DataStatusInfo | None:
         """渲染快速状态检查
 
         Args:
@@ -263,8 +265,8 @@ class DataStatusDisplay:
     def render_action_buttons(
         self,
         status_info: DataStatusInfo,
-        on_download_click: callable = None,
-        on_refresh_click: callable = None,
+        on_download_click: Callable | None = None,
+        on_refresh_click: Callable | None = None,
     ) -> dict[str, bool]:
         """渲染操作按钮
 
@@ -354,7 +356,7 @@ class DataStatusDisplay:
                     st.write(f"**缺失天数:** {status_info.total_missing_days}")
 
     def _render_gap_details(
-        self, gaps: list, sample_size: int = 20, total_gaps: int = None
+        self, gaps: list, sample_size: int = 20, total_gaps: int | None = None
     ) -> None:
         """渲染缺口详细信息
 
@@ -467,10 +469,12 @@ class DataStatusDisplay:
 
 
 # 便捷函数
-def create_status_display(status_service: UnifiedDataStatusService = None) -> DataStatusDisplay:
+def create_status_display(
+    status_service: Optional[UnifiedDataStatusService] = None,
+) -> DataStatusDisplay:
     """创建数据状态显示组件实例"""
     if status_service is None:
-        from services.unified_data_status_service import unified_data_status_service
+        from core.services.unified_data_status_service import unified_data_status_service
 
         status_service = unified_data_status_service
 

@@ -12,7 +12,7 @@ from strategies.risk.risk_manager import RiskManager
 
 class EnvironmentThresholdMapper:
     """
-    环境-阈值映射(ETM)层：根据市场状态动态调整风险阈值
+    环境-阈值映射器(ETM)，根据市场环境动态调整风险阈值。
     """
 
     def __init__(
@@ -26,15 +26,15 @@ class EnvironmentThresholdMapper:
         smoothing_window: int = 5,
     ):
         """
-        初始化环境-阈值映射器
+        初始化环境阈值映射器
 
         Args:
             risk_manager: 风险管理器实例
             market_env_judge: 市场环境判断器实例
             evaluator: 评估器实例
-            var_scaler_bounds: VaR缩放系数的上下界
-            single_name_scaler_bounds: 单票集中度缩放系数的上下界
-            strong_sector_boost: 强板块个股的单票集中度提升比例
+            var_scaler_bounds: VaR缩放系数的上下限
+            single_name_scaler_bounds: 单票集中度缩放系数的上下限
+            strong_sector_boost: 强势行业个股集中度额外提升
             smoothing_window: 平滑窗口大小
         """
         self.logger = get_logger(self.__class__.__name__)
@@ -51,11 +51,11 @@ class EnvironmentThresholdMapper:
         self.single_name_scaler_model = Ridge(alpha=1.0)
         self.scaler = StandardScaler()
 
-        # 历史缩放系数，用于平滑
+        # 存储缩放系数历史，用于平滑
         self.history_var_scalers = []
         self.history_single_name_scalers = []
 
-        # 开关控制
+        # 开关状态
         self.enabled = True
         self.logger.info("EnvironmentThresholdMapper initialized")
 
@@ -76,8 +76,7 @@ class EnvironmentThresholdMapper:
 
     def _get_portfolio_features(self) -> dict[str, float]:
         """
-        获取组合当前风险状态特征
-
+        获取组合风险特征
         Returns:
             包含组合风险特征的字典
         """
@@ -91,10 +90,10 @@ class EnvironmentThresholdMapper:
 
     def _get_sector_features(self) -> dict[str, dict[str, float]]:
         """
-        获取板块特征
+        获取行业特征
 
         Returns:
-            板块特征字典
+            行业特征字典
         """
         sector_features = {}
         sector_data = {}  # Placeholder for where sector data would be fetched
@@ -162,7 +161,6 @@ class EnvironmentThresholdMapper:
     def get_adjusted_thresholds(self) -> dict[str, float]:
         """
         获取调整后的风险阈值
-
         Returns:
             调整后的风险阈值字典
         """
@@ -179,10 +177,10 @@ class EnvironmentThresholdMapper:
 
     def get_sector_boosts(self) -> dict[str, float]:
         """
-        获取板块加成系数
+        获取行业加成系数
 
         Returns:
-            板块加成系数字典
+            行业加成系数字典
         """
         if not self.enabled:
             return {}
@@ -214,8 +212,7 @@ class EnvironmentThresholdMapper:
 
     def toggle_enabled(self, enabled: bool) -> None:
         """
-        开关环境-阈值映射功能
-
+        开关环境阈值映射器功能
         Args:
             enabled: 是否启用
         """

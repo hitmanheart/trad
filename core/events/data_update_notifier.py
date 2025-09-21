@@ -1,29 +1,30 @@
-"""数据更新通知器模块
+"""数据更新通知器
 
-基于现有事件驱动架构实现数据更新通知功能。
-复用core.event_driven_architecture的EventBus和EventPublisher。
-移至events包避免循环依赖和pandas依赖问题。
+用于发布数据更新事件的组件。
 """
 
 import logging
 from typing import Any
 
-from core.event_driven_architecture import EventPublisher, EventType, event_bus
+from core.events.event_publisher import EventPublisher
+from core.events.event_types import EventType
 
 
 class DataUpdateNotifier:
     """数据更新通知器
 
-    功能：
-    1. 发布数据更新事件
-    2. 支持按数据类型和标的分类通知
-    3. 集成审计日志和追踪ID
+    负责发布数据更新事件的组件。
     """
 
-    def __init__(self, source: str = "unified_data_downloader"):
-        self.logger = logging.getLogger(__name__)
-        self._publisher = EventPublisher(event_bus, source)
+    def __init__(self, source: str = "unknown") -> None:
+        """初始化数据更新通知器
+
+        Args:
+            source: 事件来源标识
+        """
+        self._publisher = EventPublisher()
         self._source = source
+        self.logger = logging.getLogger(__name__)
 
     def notify_data_updated(
         self,
@@ -36,9 +37,9 @@ class DataUpdateNotifier:
 
         Args:
             data_type: 数据类型 (stock, index, etc.)
-            symbols: 更新的标的列表
-            trace_id: 追踪ID，用于审计链路
-            metadata: 额外元数据
+            symbols: 更新的股票列表
+            trace_id: 跟踪ID，用于审计追踪
+            metadata: 额外数据
         """
         event_data = {
             "data_type": data_type,
@@ -64,7 +65,7 @@ def get_data_update_notifier(source: str = "unified_data_downloader") -> DataUpd
     """获取数据更新通知器实例
 
     Args:
-        source: 事件源标识
+        source: 事件来源标识
 
     Returns:
         DataUpdateNotifier实例

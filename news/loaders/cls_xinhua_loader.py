@@ -1,4 +1,4 @@
-# g:\gp\trad\news\loaders\cls_xinhua_loader.py
+# G:\gp\trad\news\loaders\cls_xinhua_loader.py
 
 import datetime
 import logging
@@ -8,59 +8,22 @@ import feedparser
 import requests
 from bs4 import BeautifulSoup
 
-from news.analyzers.news_policy_baseloader import BaseNewsLoader
+from news.loaders.base_news_loader import BaseNewsLoader
 
 logger = logging.getLogger(__name__)
 
-# 财联社API配置 - 使用备用RSS源
-CLS_RSS_CONFIG = {
-    "cls_main": {
-        "url": "https://www.cls.cn/rss",
-        "name": "财联社主要新闻",
-        "weight": 0.8,
-    },
-    "cls_telegraph": {
-        "url": "https://www.cls.cn/telegraph/rss",
-        "name": "财联社电报",
-        "weight": 0.85,
-    },
-}
-
-# 备用API配置（如果RSS不可用）
-CLS_API_CONFIG = {
-    "public_api": {
-        "url": "https://www.cls.cn/api/sw",
-        "params": {"app": "web", "lastTime": 0, "refresh_type": 1},
-    },
-}
-
-XINHUA_CONFIG = {
-    "rss_urls": [
-        "http://www.news.cn/rss/finance.xml",
-        "http://www.news.cn/rss/fortune.xml",
-    ]
-}
-
 
 class CLSXinhuaNewsLoader(BaseNewsLoader):
-    """财联社和新华社权威新闻获取"""
+    """财联社和新华社新闻加载器"""
 
-    def __init__(self, cache_ttl: int = 180):
-        try:
-            # 使用容器内的Redis地址
-            from cache.redis_cache import RedisCache
-
-            self.cache = RedisCache(host="redis", port=6379, default_ttl=cache_ttl)
-        except Exception as e:
-            logger.warning(f"Redis缓存初始化失败，将使用内存缓存: {e}")
-            self.cache = None
-            # 使用简单的内存缓存作为备选
-            self._memory_cache = {}
+    def __init__(self):
+        super().__init__()
+        self.cls_base_url = "https://www.cls.cn"
+        self.xinhua_rss_url = "http://www.news.cn/rss/finance.xml"
         self.session = requests.Session()
         self.session.headers.update(
             {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
             }
         )
 
@@ -73,8 +36,8 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
         limit: int = 50,
     ) -> list[dict[str, Any]]:
         """
-        获取财联社和新华社新闻.
-        由于这两个是实时性源，start_date和end_date可能不适用.
+        获取财联社和新华社新闻数据
+        由于这两个是实时性机构，start_date和end_date参数可能不适用于历史数据查询
         """
         news_list = []
         try:
@@ -99,74 +62,36 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
         keywords: list[str] | None = None,
         limit: int = 25,
     ) -> list[dict[str, Any]]:
-        """获取财联社新闻 - 优先使用RSS源"""
-        cache_key = f"cls_news_{stock_codes}_{keywords}_{limit}"
-        cached_news = None
-        if self.cache:
-            try:
-                cached_news = self.cache.get(cache_key)
-                if cached_news:
-                    return cached_news
-            except Exception as e:
-                logger.warning(f"缓存读取失败: {e}")
-        elif hasattr(self, "_memory_cache") and cache_key in self._memory_cache:
-            cached_news = self._memory_cache[cache_key]
-            if cached_news:
-                return cached_news
-
+        """获取财联社新闻"""
         news_list = []
+        try:
+            # 构建搜索URL
+            search_url = f"{self.cls_base_url}/api/sw"
+            params = {
+                "app": "CailianpressWeb",
+                "os": "web",
+                "sv": "7.7.5",
+                "sign": "",
+                "rn": limit,
+                "hasFirstVipArticle": 1,
+                "channel": "all",
+                "keyword": " ".join(keywords) if keywords else "",
+            }
 
-        # 首先尝试RSS源
-        for source_key, config in CLS_RSS_CONFIG.items():
-            try:
-                logger.info(f"尝试获取财联社RSS源: {config['name']}")
-                feed = feedparser.parse(config["url"])
-                logger.info(f"财联社RSS({source_key})解析到 {len(feed.entries)} 条条目")
+            response = self.session.get(search_url, params=params, timeout=10)
+            response.raise_for_status()
+            data = response.json()
 
-                for entry in feed.entries:
-                    parsed_item = self._parse_rss_entry(entry, stock_codes, keywords)
-                    if parsed_item:
-                        parsed_item["source"] = config["name"]
-                        parsed_item["weight"] = config["weight"]
-                        news_list.append(parsed_item)
+            if data.get("code") == 0 and "data" in data:
+                articles = data["data"].get("roll_data", [])
+                for article in articles[:limit]:
+                    news_item = self._parse_cls_article(article)
+                    if news_item and self._filter_by_keywords(news_item, keywords):
+                        news_list.append(news_item)
 
-            except Exception as e:
-                logger.warning(f"财联社RSS源({source_key})获取失败: {e}")
+        except Exception as e:
+            logger.error(f"获取财联社新闻时发生错误: {e}")
 
-        # 如果RSS源没有获取到足够数据，尝试API
-        if len(news_list) < limit // 2:
-            logger.info("RSS源数据不足，尝试财联社API")
-            for category, config in CLS_API_CONFIG.items():
-                try:
-                    response = self.session.get(
-                        config["url"], params=config.get("params", {}), timeout=10
-                    )
-                    response.raise_for_status()
-                    response_json = response.json()
-                    logger.info(f"财联社API({category})响应状态: {response.status_code}")
-
-                    # 处理API响应数据
-                    data = response_json.get("data", [])
-                    if isinstance(data, list) and data:
-                        logger.info(f"财联社API({category})获取到{len(data)}条数据")
-                        for item in data:
-                            parsed_item = self._parse_cls_item(item, stock_codes, keywords)
-                            if parsed_item:
-                                news_list.append(parsed_item)
-                    else:
-                        logger.warning(f"财联社API({category})返回数据格式异常")
-
-                except Exception as e:
-                    logger.warning(f"财联社API({category})请求失败: {e}")
-
-        news_list = news_list[:limit]
-        if self.cache:
-            try:
-                self.cache.set(cache_key, news_list)
-            except Exception as e:
-                logger.warning(f"缓存写入失败: {e}")
-        elif hasattr(self, "_memory_cache"):
-            self._memory_cache[cache_key] = news_list
         return news_list
 
     def fetch_xinhua_news(
@@ -176,262 +101,126 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
         limit: int = 25,
     ) -> list[dict[str, Any]]:
         """获取新华社RSS新闻"""
-        cache_key = f"xinhua_news_{stock_codes}_{keywords}_{limit}"
-        cached_news = None
-        if self.cache:
-            try:
-                cached_news = self.cache.get(cache_key)
-                if cached_news:
-                    return cached_news
-            except Exception as e:
-                logger.warning(f"缓存读取失败: {e}")
-
         news_list = []
-        for url in XINHUA_CONFIG["rss_urls"]:
-            try:
-                feed = feedparser.parse(url)
-                for entry in feed.entries:
-                    parsed_item = self._parse_rss_entry(entry, stock_codes, keywords)
-                    if parsed_item:
-                        news_list.append(parsed_item)
-            except Exception as e:
-                logger.error(f"获取新华社RSS源({url})失败: {e}")
+        try:
+            feed = feedparser.parse(self.xinhua_rss_url)
 
-        news_list = news_list[:limit]
-        if self.cache:
-            try:
-                self.cache.set(cache_key, news_list)
-            except Exception as e:
-                logger.warning(f"缓存写入失败: {e}")
+            for entry in feed.entries[:limit]:
+                news_item = self._parse_xinhua_entry(entry)
+                if news_item and self._filter_by_keywords(news_item, keywords):
+                    news_list.append(news_item)
+
+        except Exception as e:
+            logger.error(f"获取新华社新闻时发生错误: {e}")
+
         return news_list
 
-    def _parse_cls_item(
-        self, item: dict[str, Any], stock_codes: list[str] | None, keywords: list[str] | None
-    ) -> dict[str, Any] | None:
-        """解析财联社新闻项"""
+    def _parse_cls_article(self, article: dict) -> dict[str, Any] | None:
+        """解析财联社文章"""
         try:
-            title = item.get("title", "") or item.get("content", "")[:50]
-            content = item.get("content", "")
-            text_content = (title + content).lower()
-
-            related_stocks = []
-            if stock_codes:
-                for code in stock_codes:
-                    if code in text_content or self._get_stock_name(code).lower() in text_content:
-                        related_stocks.append(code)
-                if not related_stocks:
-                    return None
-
-            if keywords:
-                if not any(keyword.lower() in text_content for keyword in keywords):
-                    return None
-
             return {
-                "title": title,
-                "content": content,
-                "date": datetime.datetime.fromtimestamp(item.get("ctime", 0)),
+                "title": article.get("title", ""),
+                "content": article.get("content", ""),
+                "url": f"{self.cls_base_url}/detail/{article.get('id', '')}",
+                "date": self._parse_cls_date(article.get("ctime", "")),
                 "source": "财联社",
-                "source_weight": 0.95,
-                "link": f"https://www.cls.cn/detail/{item.get('id', '')}",
-                "symbols": related_stocks,
-                "category": item.get("category", "财经"),
-                "importance": item.get("level", 1),
+                "author": article.get("author", ""),
+                "tags": article.get("tags", []),
             }
         except Exception as e:
-            logger.warning(f"解析财联社新闻项失败: {e}")
+            logger.error(f"解析财联社文章时发生错误: {e}")
             return None
 
-    def _fetch_people_news(
-        self,
-        rss_url: str,
-        stock_codes: list[str] | None = None,
-        keywords: list[str] | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-        limit: int = 30,
-    ) -> list[dict[str, Any]]:
-        """获取人民网权威新闻"""
-        # This method seems to be a duplicate of fetch_xinhua_news logic.
-        # I will assume it's for a different RSS feed.
-        news_list = []
+    def _parse_xinhua_entry(self, entry) -> dict[str, Any] | None:
+        """解析新华社RSS条目"""
         try:
-            feed = feedparser.parse(rss_url)
-            for entry in feed.entries:
-                parsed_item = self._parse_rss_entry(entry, stock_codes, keywords)
-                if parsed_item:
-                    news_list.append(parsed_item)
-        except Exception as e:
-            logger.error(f"获取人民网新闻失败: {e}")
-        return news_list[:limit]
-
-    def _parse_rss_entry(
-        self, entry: Any, stock_codes: list[str] | None, keywords: list[str] | None
-    ) -> dict[str, Any] | None:
-        """解析RSS新闻条目"""
-        try:
-            title = entry.title
-            content = (
-                BeautifulSoup(entry.summary, "html.parser").get_text()
-                if hasattr(entry, "summary")
-                else ""
-            )
-            text = (title + content).lower()
-
-            pub_date_parsed = entry.get("published_parsed")
-            if pub_date_parsed:
-                pub_date = datetime.datetime(*pub_date_parsed[:6])
-            else:
-                pub_date = datetime.datetime.now()
-
-            related_stocks = []
-            if stock_codes:
-                for code in stock_codes:
-                    if code in text or self._get_stock_name(code).lower() in text:
-                        related_stocks.append(code)
-                if not related_stocks:
-                    return None
-
-            if keywords:
-                if not any(keyword.lower() in text for keyword in keywords):
-                    return None
-
             return {
-                "date": pub_date,
-                "title": title,
-                "content": content,
-                "source": "新华社/人民网",
-                "source_weight": 0.98,
-                "link": entry.link if hasattr(entry, "link") else "",
-                "symbols": related_stocks,
-                "category": "权威发布",
-                "importance": 5,
+                "title": entry.title,
+                "content": self._clean_html(entry.summary),
+                "url": entry.link,
+                "date": self._parse_rss_date(entry.published),
+                "source": "新华社",
+                "author": "",
+                "tags": [tag.term for tag in getattr(entry, "tags", [])],
             }
         except Exception as e:
-            logger.warning(f"解析RSS条目失败: {e}")
+            logger.error(f"解析新华社RSS条目时发生错误: {e}")
             return None
 
-    def _fallback_to_sina(
-        self, stock_codes: list[str], keywords: list[str], limit: int
-    ) -> list[dict[str, Any]]:
-        """降级到新浪财经RSS"""
-        # This method seems incomplete in the original file.
-        # I will implement a basic version.
-        logger.info("降级到新浪财经RSS")
-        news_list = []
+    def _parse_cls_date(self, date_str: str) -> datetime.datetime:
+        """解析财联社日期格式"""
         try:
-            # Example RSS, might need a proper one
-            sina_rss_url = "http://rss.sina.com.cn/finance.xml"
-            feed = feedparser.parse(sina_rss_url)
-            for entry in feed.entries:
-                parsed_item = self._parse_rss_entry(entry, stock_codes, keywords)
-                if parsed_item:
-                    news_list.append(parsed_item)
+            if isinstance(date_str, int):
+                return datetime.datetime.fromtimestamp(date_str)
+            elif isinstance(date_str, str):
+                # 尝试多种日期格式
+                formats = [
+                    "%Y-%m-%d %H:%M:%S",
+                    "%Y/%m/%d %H:%M:%S",
+                    "%Y-%m-%d",
+                ]
+                for fmt in formats:
+                    try:
+                        return datetime.datetime.strptime(date_str, fmt)
+                    except ValueError:
+                        continue
         except Exception as e:
-            logger.error(f"降级到新浪财经RSS失败: {e}")
-        return news_list[:limit]
+            logger.error(f"解析财联社日期时发生错误: {e}")
 
-    def _get_stock_name(self, stock_code: str) -> str:
-        """获取股票名称 - 示例"""
-        # This should ideally come from a proper data source
-        stock_map = {
-            "000001": "平安银行",
-            "600519": "贵州茅台",
-            "000858": "五粮液",
-            "000002": "万科A",
-            "600036": "招商银行",
-            "601318": "中国平安",
-            "600030": "中信证券",
-            "000651": "格力电器",
-            "002415": "海康威视",
-            "000333": "美的集团",
-            "600887": "伊利股份",
-            "000725": "京东方A",
-        }
-        return stock_map.get(stock_code, "")
+        return datetime.datetime.now()
 
-    def get_real_time_news(
-        self,
-        stock_codes: list[str] | None = None,
-        keywords: list[str] | None = None,
-        limit: int = 20,
-    ) -> list[dict[str, Any]]:
-        """获取实时权威新闻"""
-        authoritative_keywords = [
-            "证监会",
-            "银保监会",
-            "财政部",
-            "发改委",
-            "国务院",
-            "A股",
-            "股市",
-            "政策",
-            "监管",
-            "降准",
-            "降息",
-            "IPO",
-            "退市",
-            "注册制",
-        ]
-
-        final_keywords = list(keywords) if keywords else []
-        final_keywords.extend(authoritative_keywords)
-        final_keywords = list(set(final_keywords))  # remove duplicates
-
-        # Fetch news with the combined keywords
-        all_news = self.fetch_news_data(
-            stock_codes=stock_codes, keywords=final_keywords, limit=limit * 2
-        )  # fetch more to sort and limit
-
-        # Sort by date
-        all_news.sort(key=lambda x: x.get("date", datetime.datetime.min), reverse=True)
-
-        return all_news[:limit]
-
-    def fetch_latest_news(
-        self, start_date: str | None = None, end_date: str | None = None, **kwargs
-    ) -> list[dict[str, Any]]:
-        """
-        获取最新的新闻数据（实现BaseNewsLoader的抽象方法）
-
-        :param start_date: 开始日期，格式 YYYY-MM-DD HH:MM:SS
-        :param end_date: 结束日期，格式 YYYY-MM-DD HH:MM:SS
-        :param kwargs: 其他参数，如limit等
-        :return: 新闻列表
-        """
-        limit = kwargs.get("limit", 50)
-        stock_codes = kwargs.get("stock_codes")
-        keywords = kwargs.get("keywords")
-
-        return self.fetch_news_data(
-            stock_codes=stock_codes,
-            keywords=keywords,
-            start_date=start_date,
-            end_date=end_date,
-            limit=limit,
-        )
-
-    def test_connectivity(self) -> dict[str, bool]:
-        """测试权威新闻源连通性"""
-        results: dict[str, bool] = {}
-
-        # 测试财联社
+    def _parse_rss_date(self, date_str: str) -> datetime.datetime:
+        """解析RSS日期格式"""
         try:
-            response = self.session.post(
-                CLS_API_CONFIG["telegraph"]["url"],
-                json=CLS_API_CONFIG["telegraph"].get("params", {}),
-                timeout=10,
-            )
-            results["财联社"] = response.status_code == 200 and "data" in response.json()
-        except Exception as e:
-            logger.warning(f"测试财联社连通性失败: {e}")
-            results["财联社"] = False
+            # RSS通常使用RFC 2822格式
+            import email.utils
 
-        # 测试新华社/人民网
+            timestamp = email.utils.parsedate_to_datetime(date_str)
+            return timestamp
+        except Exception as e:
+            logger.error(f"解析RSS日期时发生错误: {e}")
+            return datetime.datetime.now()
+
+    def _clean_html(self, html_content: str) -> str:
+        """清理HTML内容"""
+        if not html_content:
+            return ""
+
         try:
-            response = requests.get(XINHUA_CONFIG["rss_urls"][0], timeout=10)
-            results["新华社/人民网"] = response.status_code == 200
+            soup = BeautifulSoup(html_content, "html.parser")
+            return soup.get_text().strip()
         except Exception as e:
-            logger.warning(f"测试新华社/人民网连通性失败: {e}")
-            results["新华社/人民网"] = False
+            logger.error(f"清理HTML内容时发生错误: {e}")
+            return html_content
 
-        return results
+    def _filter_by_keywords(self, news_item: dict, keywords: list[str] | None) -> bool:
+        """根据关键词过滤新闻"""
+        if not keywords:
+            return True
+
+        content = f"{news_item.get('title', '')} {news_item.get('content', '')}".lower()
+        return any(keyword.lower() in content for keyword in keywords)
+
+    def get_supported_sources(self) -> list[str]:
+        """获取支持的新闻源"""
+        return ["财联社", "新华社"]
+
+    def validate_config(self) -> bool:
+        """验证配置"""
+        try:
+            # 测试财联社API连接
+            response = self.session.get(f"{self.cls_base_url}/api/sw", timeout=5)
+            if response.status_code != 200:
+                logger.warning("财联社API连接测试失败")
+                return False
+
+            # 测试新华社RSS连接
+            feed = feedparser.parse(self.xinhua_rss_url)
+            if not feed.entries:
+                logger.warning("新华社RSS连接测试失败")
+                return False
+
+            return True
+        except Exception as e:
+            logger.error(f"配置验证失败: {e}")
+            return False

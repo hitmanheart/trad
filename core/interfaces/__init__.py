@@ -1,6 +1,6 @@
 """核心接口定义包
 
-本包定义了系统核心组件的抽象接口，建立清晰的依赖边界：
+本包定义了系统核心组件的抽象接口, 建立清晰的依赖边界:
 - 数据管理接口 (IDataManager)
 - 技术指标接口 (IIndicatorCalculator)
 - 缓存接口 (ICacheManager)
@@ -10,7 +10,7 @@
 - 缺口分析服务接口 (IGapAnalysisService)
 - 数据编排服务接口 (IDataOrchestrationService)
 
-通过接口抽象实现依赖反转，消除循环依赖问题。
+通过接口抽象实现依赖反转, 消除循环依赖问题.
 """
 
 from .i_cache_manager import ICacheManager
@@ -49,11 +49,11 @@ from .i_data_service_registry import (
 from .i_data_validation_framework import IDataValidationFramework
 from .i_dependency_container import IDependencyContainer
 from .i_gap_analysis_service import (
+    GapAnalysisResult,
     GapDataType,
     GapInfo,
     GateDecision,
     IGapAnalysisService,
-    UnifiedGapAnalysisResult,
 )
 from .i_indicator_calculator import IIndicatorCalculator
 from .i_news_data_service import INewsDataService, NewsType
@@ -80,7 +80,7 @@ __all__ = [
     "GateDecision",
     "GapDataType",
     "GapInfo",
-    "UnifiedGapAnalysisResult",
+    "GapAnalysisResult",
     "IDataOrchestrationService",
     "OrchestrationMode",
     "ExecutionStatus",
@@ -108,4 +108,6 @@ __all__ = [
     "ServiceRegistrationInfo",
     "IServiceAdapter",
     "ServiceHealthStatus",
+    "ServiceLifecycleState",
+    "TaskStatus",
 ]

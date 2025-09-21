@@ -1,7 +1,7 @@
 """统一数据管理器工厂
 
-提供统一的数据管理器创建和配置接口，简化依赖注入和实例管理。
-支持多种创建模式：单例、独立实例、测试实例等。
+提供统一的数据管理器创建和配置接口, 简化依赖注入和实例管理.
+支持多种创建模式: 单例、独立实例、测试实例等.
 """
 
 import logging
@@ -14,7 +14,7 @@ from trad_data.loader.data_loader import DataLoader
 class DataManagerFactory:
     """数据管理器工厂类
 
-    统一管理所有数据管理器的创建和配置，提供：
+    统一管理所有数据管理器的创建和配置, 提供:
     - 单例模式管理
     - 测试实例创建
     - 配置注入
@@ -55,7 +55,7 @@ class DataManagerFactory:
     def get_enhanced_data_manager(
         cls, singleton: bool = True, instance_key: str | None = None, **kwargs
     ) -> UnifiedDataManager:
-        """获取增强数据管理器实例（已废弃，请使用get_unified_data_manager）
+        """获取增强数据管理器实例（已废弃, 请使用get_unified_data_manager）
 
         Args:
             singleton: 是否使用单例模式
@@ -68,7 +68,7 @@ class DataManagerFactory:
         import warnings
 
         warnings.warn(
-            "get_enhanced_data_manager() 已废弃，请使用 get_unified_data_manager()",
+            "get_enhanced_data_manager() 已废弃, 请使用 get_unified_data_manager()",
             DeprecationWarning,
             stacklevel=2,
         )
@@ -91,9 +91,9 @@ class DataManagerFactory:
             DataLoader实例
         """
         if singleton and not instance_key:
-            # 使用DataLoader的单例模式，但需要处理source参数
+            # 使用DataLoader的单例模式, 但需要处理source参数
             if kwargs:
-                # 如果有参数（如source），需要重置实例以应用新参数
+                # 如果有参数（如source）, 需要重置实例以应用新参数
                 DataLoader.reset_instance()
                 DataLoader._instance = DataLoader(**kwargs)
             return DataLoader.get_instance()
@@ -157,7 +157,7 @@ class DataManagerFactory:
         """重置实例缓存
 
         Args:
-            instance_key: 要重置的实例键名，None表示重置所有
+            instance_key: 要重置的实例键名, None表示重置所有
         """
         if instance_key:
             if instance_key in cls._instances:

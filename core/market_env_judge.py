@@ -60,7 +60,7 @@ class MarketEnvJudge:
                 cluster = self.kmeans.fit_predict(features)[0]
                 state = self.state_map.get(cluster, "sideways")
             else:
-                # 样本数量不足，使用fallback逻辑
+                # 样本数量不足, 使用fallback逻辑
                 if price_change > 0.05:
                     state = "bull"
                 elif price_change < -0.05:

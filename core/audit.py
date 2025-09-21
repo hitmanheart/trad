@@ -1,9 +1,9 @@
 """审计日志模块
 
-统一审计日志格式标准：
+统一审计日志格式标准:
 1. 所有审计日志必须包含trace_id用于链路追踪
-2. 统一的日志结构：timestamp, trace_id, stage, event, data, level
-3. 支持不同级别的审计日志：INFO, WARN, ERROR
+2. 统一的日志结构: timestamp, trace_id, stage, event, data, level
+3. 支持不同级别的审计日志: INFO, WARN, ERROR
 4. 提供便捷方法用于异常审计和操作审计
 """
 
@@ -46,9 +46,9 @@ class AuditLogger:
     ) -> str:
         """
         记录审计日志
-        - 兼容旧签名：log(stage, data)
-        - 新签名：log(stage=..., event=..., data=..., trace_id=..., level=...)
-        返回：trace_id，便于调用方串联上下文
+        - 兼容旧签名: log(stage, data)
+        - 新签名: log(stage=..., event=..., data=..., trace_id=..., level=...)
+        返回: trace_id, 便于调用方串联上下文
         """
         # 兼容旧签名（第二个位置参数是 data 字典）
         if data is None and isinstance(event, dict):

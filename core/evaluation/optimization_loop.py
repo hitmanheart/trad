@@ -11,34 +11,34 @@ logger = get_logger(__name__)
 
 class OptimizationLoop:
     """
-    编排反馈分析和参数调整，形成一个完整的自优化循环。
+    编排反馈分析和参数调整, 形成一个完整的自优化循环.
     """
 
     def __init__(
         self, feedback_analyzer: FeedbackAnalyzer, parameter_adjuster: DynamicParameterAdjuster
     ):
         """
-        初始化优化循环。
+        初始化优化循环.
 
         Args:
-            feedback_analyzer (FeedbackAnalyzer): 用于分析历史表现的反馈分析器。
-            parameter_adjuster (DynamicParameterAdjuster): 用于根据市场和反馈调整参数的调整器。
+            feedback_analyzer (FeedbackAnalyzer): 用于分析历史表现的反馈分析器.
+            parameter_adjuster (DynamicParameterAdjuster): 用于根据市场和反馈调整参数的调整器.
         """
         self.feedback_analyzer = feedback_analyzer
         self.parameter_adjuster = parameter_adjuster
 
     def run_cycle(self, trace_id: str | None = None):
         """
-        执行一个完整的优化周期。
+        执行一个完整的优化周期.
 
-        1. 从日志中分析反馈。
-        2. 将分析结果传递给参数调整器。
-        3. （未来）生成并应用新的参数建议。
+        1. 从日志中分析反馈.
+        2. 将分析结果传递给参数调整器.
+        3. （未来）生成并应用新的参数建议.
 
         Args:
-            trace_id (str, optional): 如果提供，则只分析与此追踪ID相关的周期。
+            trace_id (str, optional): 如果提供, 则只分析与此追踪ID相关的周期.
         """
-        logger.info(f"开始执行优化周期 (Trace ID: {trace_id or 'All'})。")
+        logger.info(f"开始执行优化周期 (Trace ID: {trace_id or 'All'}). ")
 
         # 1. 分析反馈
         logs = self.feedback_analyzer.load_logs()
@@ -51,11 +51,11 @@ class OptimizationLoop:
         # 3. 将见解融入参数调整器
         if insights:
             self.parameter_adjuster.incorporate_feedback(insights)
-            logger.info("优化周期执行完毕。参数调整器已更新反馈见解。")
+            logger.info("优化周期执行完毕. 参数调整器已更新反馈见解. ")
         else:
-            logger.info("未从分析中提取到有效见解，参数调整器未更新。")
+            logger.info("未从分析中提取到有效见解, 参数调整器未更新. ")
 
-        # 4. (占位) 基于更新后的内部状态，生成新的参数建议
+        # 4. (占位) 基于更新后的内部状态, 生成新的参数建议
         # new_params = self.parameter_adjuster.suggest_parameters(current_market_condition)
         # logger.info(f"生成新的参数建议: {new_params}")
 
@@ -63,8 +63,8 @@ class OptimizationLoop:
         self, rebalance_cycles: dict, gating_decisions: dict
     ) -> dict[str, Any]:
         """
-        从分析结果中提取结构化的见解。
-        （此为简化实现，未来可扩展）
+        从分析结果中提取结构化的见解.
+        （此为简化实现, 未来可扩展）
         """
         insights: dict[str, Any] = {
             "rebalance_feedback": {},

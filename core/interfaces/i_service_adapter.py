@@ -2,7 +2,7 @@
 """
 服务适配器接口定义
 
-定义服务适配器的标准接口，用于服务治理框架中的适配器模式实现。
+定义服务适配器的标准接口, 用于服务治理框架中的适配器模式实现.
 """
 
 from abc import ABC, abstractmethod
@@ -49,7 +49,7 @@ class ServiceHealthStatus:
 class IServiceAdapter(ABC):
     """服务适配器接口
 
-    定义服务适配器的标准接口，用于将遗留服务适配到新的服务治理框架中。
+    定义服务适配器的标准接口, 用于将遗留服务适配到新的服务治理框架中.
     """
 
     @abstractmethod
@@ -99,7 +99,7 @@ class IServiceAdapter(ABC):
 
     @abstractmethod
     def shutdown(self) -> None:
-        """关闭适配器，清理资源"""
+        """关闭适配器, 清理资"""
         pass
 
     @property

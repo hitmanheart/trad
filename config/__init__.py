@@ -52,6 +52,13 @@ from .unified_config_v2 import (
     legacy_adapter,
 )
 
+# 保持向后兼容的导入
+try:
+    from .config_manager import ConfigManager
+except ImportError:
+    # 如果旧的ConfigManager不存在，创建一个兼容的替代
+    ConfigManager = LegacyConfigAdapter
+
 
 # 向后兼容函数
 def get_risk_config():
@@ -73,6 +80,7 @@ __all__ = [
     "RiskManagementConfig",
     # 配置管理器
     "UnifiedConfigManagerV2",
+    "ConfigManager",
     # 主要访问函数
     "get_unified_config",
     "get_data_source_config",

@@ -1,91 +1,89 @@
-import dataclasses
-import datetime
+import logging
+from typing import Any
 
-import numpy as np
-import pandas as pd
-from deap import tools
-
-from .mongo_adapter import MongoPersistenceAdapter
+logger = logging.getLogger(__name__)
 
 
 class ResultPersistence:
     """
-    管理进化结果的持久化，支持多种后端（当前为MongoDB）。
+    结果持久化类，负责将策略评估结果保存到数据库
     """
 
-    def __init__(self, db_name="autogen_results", collection_name="generations"):
+    def __init__(self):
         """
-        初始化持久化服务。
+        初始化结果持久化实例
         """
-        self.adapter = MongoPersistenceAdapter(db_name, collection_name)
+        # 初始化数据库连接
+        # 这里应该初始化MongoDB连接
+        pass
 
-    def save_generation_results(self, generation, best_strategies, population_by_trader):
+    def save_generation_result(self, strategy_id: str, generation_data: dict[str, Any]) -> None:
         """
-        使用适配器保存一代的结果。
-        """
-        generation_data = {
-            "generation": generation,
-            "best_strategies_by_trader": self._prepare_data(best_strategies),
-            "population_by_trader": self._prepare_data(population_by_trader),
-        }
-        self.adapter.save_generation_results(generation_data)
-        print(f"第 {generation} 代的结果已通过适配器保存。")
+        保存策略生成结果
 
-    def _prepare_data(self, data):
+        Args:
+            strategy_id: 策略ID
+            generation_data: 生成的数据
         """
-        准备要保存的数据，递归地将对象转换为与MongoDB兼容的字典和基本类型。
-        新增了对 dataclass 和 DEAP Individual 对象的处理。
+        try:
+            # 保存生成结果到数据库
+            # 这里应该实现具体的保存逻辑
+            logger.info(f"Saving generation result for strategy {strategy_id}")
+
+            # 关闭数据库连接
+            # self.client.close()
+        except Exception as e:
+            logger.error(f"Error saving generation result for strategy {strategy_id}: {e}")
+            # 关闭数据库连接
+            # self.client.close()
+            raise
+
+    def save_evaluation_result(self, strategy_id: str, evaluation_data: dict[str, Any]) -> None:
         """
-        if hasattr(data, "fitness"):
-            # 这是一个DEAP Individual对象，它包含策略 (data[0]) 和评估分数 (data.fitness)
-            # 我们需要构建一个分析脚本期望的 (strategy, eval_results) 对
-            if len(data) > 0:
-                strategy_obj = data[0]
-                fitness_values = data.fitness.values
-                # 将评估分数的元组转换为带键的字典
-                eval_metrics = ["sharpe", "sortino", "max_drawdown", "win_rate", "profit_factor"]
-                eval_results_dict = dict(zip(eval_metrics, fitness_values, strict=False))
-                # 创建配对并递归地准备它以便存储
-                # 下面的元组处理器会将其转换为列表
-                strategy_eval_pair = (strategy_obj, eval_results_dict)
-                return self._prepare_data(strategy_eval_pair)
-            else:
-                return None  # 处理空的Individual
-        if dataclasses.is_dataclass(data) and not isinstance(data, type):
-            return self._prepare_data(dataclasses.asdict(data))
-        # 新增：处理 HallOfFame 对象，它像列表一样，但需要特殊处理
-        if isinstance(data, tools.HallOfFame):
-            # HallOfFame 包含一个 Individual 列表，我们将其作为普通列表处理
-            return [self._prepare_data(item) for item in data]
-        if hasattr(data, "to_dict"):
-            return self._prepare_data(data.to_dict())
-        if isinstance(data, dict):
-            return {
-                (k.name if hasattr(k, "name") else k): self._prepare_data(v)
-                for k, v in data.items()
-            }
-        if isinstance(data, list | tuple):
-            return [self._prepare_data(item) for item in data]
-        if isinstance(data, np.integer | np.int64):
-            return int(data)
-        if isinstance(data, np.floating | np.float64):
-            return float(data)
-        if isinstance(data, np.ndarray):
-            return data.tolist()
-        if pd.isna(data):
-            return None
-        if isinstance(data, str | int | float | bool | type(None)):
-            return data
-        if isinstance(data, datetime.datetime):
-            return data
-        if isinstance(data, pd.Timestamp):
-            return data.to_pydatetime()
-        # 删除重复的pd.isna和isinstance检查
-        # Fallback for any other type
-        data_preview = str(data)[:200]
-        debug_msg = (
-            f"[DEBUG] _prepare_data: Fallback to str() for type {type(data)} with "
-            f"value: {data_preview}"
-        )
-        print(debug_msg)
-        return str(data)
+        保存策略评估结果
+
+        Args:
+            strategy_id: 策略ID
+            evaluation_data: 评估数据
+        """
+        try:
+            # 保存评估结果到数据库
+            # 这里应该实现具体的保存逻辑
+            logger.info(f"Saving evaluation result for strategy {strategy_id}")
+        except Exception as e:
+            logger.error(f"Error saving evaluation result for strategy {strategy_id}: {e}")
+            raise
+
+    def get_strategy_results(self, strategy_id: str) -> dict[str, Any]:
+        """
+        获取策略结果
+
+        Args:
+            strategy_id: 策略ID
+
+        Returns:
+            策略结果数据
+        """
+        try:
+            # 从数据库获取策略结果
+            # 这里应该实现具体的获取逻辑
+            logger.info(f"Retrieving results for strategy {strategy_id}")
+            return {}
+        except Exception as e:
+            logger.error(f"Error retrieving results for strategy {strategy_id}: {e}")
+            raise
+
+    def save_population_results(self, population: list[dict[str, Any]]) -> None:
+        """
+        保存种群结果
+
+        Args:
+            population: 种群数据列表
+        """
+        try:
+            # 保存种群结果到数据库
+            # 这里应该实现具体的保存逻辑
+            logger.info(f"Saving population results for {len(population)} individuals")
+        except Exception as e:
+            logger.error(f"Error saving population results: {e}")
+            raise

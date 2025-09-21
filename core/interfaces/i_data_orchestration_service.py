@@ -1,7 +1,7 @@
 """数据编排服务接口定义
 
-定义统一的数据编排抽象接口，负责协调各种数据服务的执行流程。
-通过接口抽象实现编排层的纯化，消除对具体实现的依赖。
+定义统一的数据编排抽象接口, 负责协调各种数据服务的执行流程.
+通过接口抽象实现编排层的纯化, 消除对具体实现的依赖.
 """
 
 from abc import ABC, abstractmethod
@@ -68,7 +68,7 @@ class OrchestrationResult:
 class IDataOrchestrationService(ABC):
     """数据编排服务接口
 
-    定义统一的数据编排抽象，支持：
+    定义统一的数据编排抽象, 支持:
     - 多服务协调执行
     - 依赖关系管理
     - 条件执行和错误处理
@@ -174,7 +174,7 @@ class IDataOrchestrationService(ABC):
             steps: 编排步骤列表
 
         Returns:
-            验证结果字典，包含is_valid和error_messages
+            验证结果字典, 包含is_valid和error_messages
         """
         pass
 

@@ -18,11 +18,11 @@ class ValuationDeviationConfig:
     # 时间窗口配置
     short_term_days: int = 20  # 短期时间窗口
     medium_term_days: int = 60  # 中期时间窗口
-    long_term_days: int = 252  # 长期时间窗口（1年）
+    long_term_days: int = 252  # 长期时间窗口，约一年
 
-    # 分位数阈值
-    undervalued_percentile: float = 0.2  # 低估阈值（20分位数）
-    overvalued_percentile: float = 0.8  # 高估阈值（80分位数）
+    # 分位数配置
+    undervalued_percentile: float = 0.2  # 低估分位数，20分位数
+    overvalued_percentile: float = 0.8  # 高估分位数，80分位数
 
     # 权重配置
     pe_weight: float = 0.3
@@ -31,11 +31,11 @@ class ValuationDeviationConfig:
     pcf_weight: float = 0.15
     fund_flow_weight: float = 0.15
 
-    # 资金行为阈值
+    # 资金行为配置
     significant_inflow_threshold: float = 0.05  # 5%的显著资金流入
     significant_outflow_threshold: float = -0.05  # 5%的显著资金流出
 
-    # 偏差修复预期
+    # 偏差修正配置
     min_deviation_score: float = 3.0  # 最小偏差分数
     max_deviation_score: float = 10.0  # 最大偏差分数
 
@@ -45,9 +45,9 @@ class ValuationDeviationDetector:
 
     核心功能：
     1. 计算PE/PB等估值指标的历史分位数
-    2. 识别短期估值偏差机会
-    3. 结合资金行为分析评估修复概率
-    4. 生成估值偏差评分
+    2. 识别短期估值偏差信号
+    3. 结合资金行为判断是否修正预期
+    4. 综合估值偏差评估
     """
 
     def __init__(
@@ -63,17 +63,15 @@ class ValuationDeviationDetector:
         logger.info("估值偏差检测器初始化完成")
 
     def calculate_valuation_percentiles(
-        self, symbol: str, valuation_data: pd.DataFrame, current_date: str = None
+        self, symbol: str, valuation_data: pd.DataFrame, current_date: str | None = None
     ) -> dict:
         """计算估值指标的历史分位数
-
         Args:
             symbol: 股票代码
-            valuation_data: 估值数据，包含pe_ratio, pb_ratio, ps_ratio, pcf_ratio等列
+            valuation_data: 估值数据，包含pe_ratio, pb_ratio, ps_ratio, pcf_ratio等
             current_date: 当前日期，默认为最新日期
-
         Returns:
-            包含各估值指标分位数的字典
+            包含历史分位数的字典
         """
         try:
             if current_date is None:
@@ -114,7 +112,7 @@ class ValuationDeviationDetector:
 
                 period_data = valuation_data[valuation_data.index >= start_date]
 
-                if len(period_data) < 10:  # 数据点太少，跳过
+                if len(period_data) < 10:  # 数据量太少，跳过
                     continue
 
                 period_percentiles = {}
@@ -179,10 +177,9 @@ class ValuationDeviationDetector:
         symbol: str,
         valuation_data: pd.DataFrame,
         fund_flow_data: pd.DataFrame | None = None,
-        current_date: str = None,
+        current_date: str | None = None,
     ) -> dict:
-        """检测估值偏差机会
-
+        """检测估值偏差信号
         Args:
             symbol: 股票代码
             valuation_data: 估值数据
@@ -201,7 +198,7 @@ class ValuationDeviationDetector:
             if "error" in percentile_result:
                 return percentile_result
 
-            # 2. 识别估值偏差
+            # 2. 识别估值偏差信号
             deviation_signals = self._identify_deviation_signals(percentile_result)
 
             # 3. 分析资金行为
@@ -239,7 +236,7 @@ class ValuationDeviationDetector:
         """识别估值偏差信号"""
         signals = {"undervalued_signals": [], "overvalued_signals": [], "neutral_signals": []}
 
-        # 分析短期分位数（主要关注）
+        # 取短期分位数，主要关注
         short_term = percentile_result["percentiles"].get("short_term", {})
 
         for metric in ["pe_percentile", "pb_percentile", "ps_percentile", "pcf_percentile"]:
@@ -274,21 +271,26 @@ class ValuationDeviationDetector:
                     )
 
         # 计算信号强度
-        signals["undervalued_strength"] = (
-            np.mean([s["signal_strength"] for s in signals["undervalued_signals"]])
-            if signals["undervalued_signals"]
-            else 0
-        )
-        signals["overvalued_strength"] = (
-            np.mean([s["signal_strength"] for s in signals["overvalued_signals"]])
-            if signals["overvalued_signals"]
-            else 0
-        )
+        if signals["undervalued_signals"]:
+            undervalued_strength = float(
+                np.mean([s["signal_strength"] for s in signals["undervalued_signals"]])
+            )
+        else:
+            undervalued_strength = 0.0
+        signals["undervalued_strength"] = undervalued_strength
+
+        if signals["overvalued_signals"]:
+            overvalued_strength = float(
+                np.mean([s["signal_strength"] for s in signals["overvalued_signals"]])
+            )
+        else:
+            overvalued_strength = 0.0
+        signals["overvalued_strength"] = overvalued_strength
 
         return signals
 
     def _analyze_fund_behavior(
-        self, symbol: str, fund_flow_data: pd.DataFrame | None, current_date: str
+        self, symbol: str, fund_flow_data: pd.DataFrame | None, current_date: str | None
     ) -> dict:
         """分析资金行为"""
         if fund_flow_data is None or fund_flow_data.empty:
@@ -305,7 +307,7 @@ class ValuationDeviationDetector:
             else:
                 net_inflow_ratio = 0
 
-            # 判断资金流向趋势
+            # 判断资金流入趋势
             if net_inflow_ratio >= self.config.significant_inflow_threshold:
                 inflow_trend = "strong_inflow"
                 behavior_score = min(
@@ -377,7 +379,7 @@ class ValuationDeviationDetector:
         # 综合评分
         total_score = valuation_score + fund_adjustment
 
-        # 标准化到配置范围
+        # 限制数值范围
         normalized_score = np.clip(
             total_score, -self.config.max_deviation_score, self.config.max_deviation_score
         )
@@ -390,19 +392,19 @@ class ValuationDeviationDetector:
         """生成投资建议"""
         if deviation_score >= 6:
             action = "strong_buy"
-            reason = "显著低估，资金面配合"
+            reason = "明显低估，资金流入"
         elif deviation_score >= 3:
             action = "buy"
-            reason = "存在低估机会"
+            reason = "存在低估信号"
         elif deviation_score <= -6:
             action = "strong_sell"
-            reason = "显著高估，资金面恶化"
+            reason = "明显高估，资金流出"
         elif deviation_score <= -3:
             action = "sell"
             reason = "存在高估风险"
         else:
             action = "hold"
-            reason = "估值相对合理"
+            reason = "估值相对中性"
 
         return {"action": action, "reason": reason, "score": deviation_score}
 
@@ -426,8 +428,8 @@ class ValuationDeviationDetector:
 
         for symbol in symbols:
             try:
-                # 这里需要根据实际数据源获取数据
-                # 暂时返回占位符，实际使用时需要集成数据加载器
+                # 这里需要根据实际情况获取数据
+                # 暂时使用模拟数据演示功能
                 result = self.detect_valuation_deviation(symbol, **kwargs)
                 results[symbol] = result
             except Exception as e:
@@ -469,7 +471,7 @@ if __name__ == "__main__":
         symbol="000001", valuation_data=valuation_data, fund_flow_data=fund_flow_data
     )
 
-    print("估值偏差检测结果:")
+    print("估值偏差检测结果")
     print(f"偏差评分: {result.get('deviation_score', 'N/A')}")
     print(f"投资建议: {result.get('investment_suggestion', {})}")
     print(f"置信度: {result.get('confidence_level', 'N/A')}")

@@ -44,7 +44,7 @@ def get_meta_manager(data_type: str, **kwargs) -> DataMetaManager:
 
     Args:
         data_type: 数据类型 ('fund_data'/'fund', 'stock', 'news', 'policy')
-                  支持新旧键名，推荐使用 'fund_data'
+        支持新旧键名，推荐使用 'fund_data'
         **kwargs: 传递给管理器的额外参数
 
     Returns:

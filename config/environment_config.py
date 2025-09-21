@@ -166,7 +166,7 @@ class EnvironmentConfig:
             config_items={
                 "TRAD_DATA_ROOT": ConfigItem(
                     key="TRAD_DATA_ROOT",
-                    value="./data",
+                    value="./trad_data",
                     source=ConfigSource.DEFAULT,
                     description="数据根目录",
                     required=True,

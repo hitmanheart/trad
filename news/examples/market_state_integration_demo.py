@@ -1,6 +1,6 @@
 """
-市场状态集成示例
-展示如何使用统一的市场状态提供器集成新闻政策分析官与市场环境官
+市场状态集成演示
+展示如何使用统一的市场状态来增强新闻信号融合的准确性
 """
 
 from datetime import datetime, timedelta
@@ -70,36 +70,36 @@ def demo_market_state_mapping():
     ]
     for state in five_states:
         four_state = mapper.to_four_state(state)
-        print(f"  5态 -> 4态: {state.value} -> {four_state.value}")
+        print(f"  5态-> 4态 {state.value} -> {four_state.value}")
 
 
 def demo_market_state_provider():
-    """演示市场状态提供器"""
-    print("\n=== 市场状态提供器演示 ===")
+    """演示市场状态提供者"""
+    print("\n=== 市场状态提供者演示 ===")
     market_data = create_sample_market_data()
-    # 创建市场环境官
+    # 创建市场环境交易者
     market_env_trader = MarketEnvTrader(market_data=market_data)
     provider = MarketStateProvider(market_env_trader)
 
-    # 演示获取不同格式的市场状态
-    print("1. 获取新闻模块格式状态:")
+    # 演示各种格式的市场状态
+    print("1. 适用于新闻的格式状态")
     news_state = provider.get_state_for_news()
     print(f"   状态: {news_state}")
 
-    print("\n2. 获取统一格式状态:")
+    print("\n2. 统一格式状态")
     unified_state = provider.get_unified_state()
     print(f"   状态: {unified_state}")
 
-    print("\n3. 获取详细状态信息:")
+    print("\n3. 详细状态信息")
     detailed_state = provider.get_detailed_state()
-    print("   详细信息:")
+    print("   详细描述:")
     for key, value in detailed_state.items():
         print(f"     {key}: {value}")
 
 
 def demo_signal_fuser_integration():
     """演示信号融合器集成"""
-    print("\n=== 信号融合器集成演示 ===")
+    print("\n=== 信号融合器演示 ===")
     market_data = create_sample_market_data()
     market_env_trader = MarketEnvTrader(market_data=market_data)
     provider = MarketStateProvider(market_env_trader)
@@ -107,26 +107,26 @@ def demo_signal_fuser_integration():
     # 创建信号融合器
     fuser = NewsSignalFuser(market_state_provider=provider)
 
-    # 获取示例数据
+    # 准备示例数据
     news_signal = pd.DataFrame({"date": [datetime(2023, 1, 15)], "news_signal": [0.8]})
     policy_signal = pd.DataFrame({"date": [datetime(2023, 1, 15)], "policy_signal": [0.6]})
 
-    # 演示传统融合（手动指定市场状态）
-    print("1. 传统融合（手动指定）:")
+    # 演示传入市场状态
+    print("1. 传入市场状态:")
     result1 = fuser.fuse_signals(news_signal, policy_signal, market_regime=MarketRegime.TREND_UP)
     print(f"   融合结果: {result1['composite_signal'].iloc[0]}")
     print(f"   市场状态: {result1['audit_entry']['market_regime']}")
 
-    # 演示自动融合（自动获取市场状态）
-    print("\n2. 自动融合（自动获取市场状态）:")
+    # 演示自动获取市场状态
+    print("\n2. 自动获取市场状态:")
     result2 = fuser.fuse_signals(news_signal, policy_signal, target_date=datetime(2023, 1, 15))
     print(f"   融合结果: {result2['composite_signal'].iloc[0]}")
     print(f"   市场状态: {result2['audit_entry']['market_regime']}")
 
-    # 演示不同信号类型的融合
-    print("\n3. 不同信号类型融合:")
+    # 演示单一信号类型
+    print("\n3. 单一信号类型:")
     result3 = fuser.fuse_signals(news_signal, policy_signal=None, target_date=datetime(2023, 1, 15))
-    print(f"   仅新闻信号融合结果: {result3['composite_signal'].iloc[0]}")
+    print(f"   新闻信号融合结果: {result3['composite_signal'].iloc[0]}")
 
 
 def demo_error_handling():
@@ -134,18 +134,21 @@ def demo_error_handling():
     print("\n=== 错误处理演示 ===")
 
     # 创建信号融合器
-    fuser = NewsSignalFuser()  # 不设置市场状态提供器
+    market_data = create_sample_market_data()
+    market_env_trader = MarketEnvTrader(market_data=market_data)
+    provider = MarketStateProvider(market_env_trader)
+    fuser = NewsSignalFuser(market_state_provider=provider)  # 设置市场状态提供者
 
     news_signal = pd.DataFrame({"date": [datetime(2023, 1, 15)], "news_signal": [0.8]})
 
-    # 不设置市场状态提供器，测试回退机制
-    print("1. 未设置市场状态提供器:")
+    # 未设置市场状态提供者，测试自动降级
+    print("1. 未设置市场状态提供者:")
     result = fuser.fuse_signals(news_signal, target_date=datetime(2023, 1, 15))
     print(f"   融合结果: {result['composite_signal'].iloc[0]}")
-    print(f"   使用回退状态: {result['audit_entry']['market_regime']}")
+    print(f"   自动状态: {result['audit_entry']['market_regime']}")
 
-    # 测试空数据情况
-    print("\n2. 空数据情况:")
+    # 测试空数据处理
+    print("\n2. 空数据处理:")
     result_empty = fuser.fuse_signals(
         pd.DataFrame(), pd.DataFrame(), target_date=datetime(2023, 1, 15)
     )
@@ -162,10 +165,10 @@ def main():
         demo_error_handling()
 
         print("\n=== 演示完成 ===")
-        print("市场状态集成已成功实现！")
+        print("市场状态集成已成功完成")
 
     except Exception as e:
-        print(f"演示过程中出现错误: {e}")
+        print(f"演示过程中发生错误: {e}")
         import traceback
 
         traceback.print_exc()

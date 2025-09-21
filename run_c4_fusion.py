@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-C4 融合/调度脚本
-基于C3角色策略生成融合后的交易计划
+C4 仲裁器脚本
+用于融合C3角色策略的交易决策
 """
 
 import json
@@ -22,11 +22,11 @@ def load_strategies(c3_dir: Path) -> dict[str, pd.DataFrame]:
         strategies["trend"] = pd.read_parquet(trend_file)
         print(f"加载趋势策略: {len(strategies['trend'])} 条记录")
 
-    # 加载机会型策略
+    # 加载机会主义策略
     opportunistic_file = c3_dir / "strategies_opportunistic.parquet"
     if opportunistic_file.exists():
         strategies["opportunistic"] = pd.read_parquet(opportunistic_file)
-        print(f"加载机会型策略: {len(strategies['opportunistic'])} 条记录")
+        print(f"加载机会主义策略: {len(strategies['opportunistic'])} 条记录")
 
     # 加载合并策略
     combined_file = c3_dir / "strategies_combined.parquet"
@@ -42,7 +42,7 @@ def calculate_fusion_weights(strategies: dict[str, pd.DataFrame]) -> pd.DataFram
     if "combined" in strategies:
         base_df = strategies["combined"].copy()
     else:
-        # 如果没有合并策略，手动合并
+        # 如果没有合并策略，则合并所有策略
         all_strategies = []
         for name, df in strategies.items():
             df_copy = df.copy()
@@ -50,7 +50,7 @@ def calculate_fusion_weights(strategies: dict[str, pd.DataFrame]) -> pd.DataFram
             all_strategies.append(df_copy)
         base_df = pd.concat(all_strategies, ignore_index=True)
 
-    # 确保必要的列存在
+    # 确保必要列存在
     if "target_weight" not in base_df.columns:
         base_df["target_weight"] = 0.02  # 默认权重2%
     if "confidence" not in base_df.columns:
@@ -62,7 +62,7 @@ def calculate_fusion_weights(strategies: dict[str, pd.DataFrame]) -> pd.DataFram
     for symbol in base_df["symbol"].unique():
         symbol_strategies = base_df[base_df["symbol"] == symbol]
 
-        # 计算加权平均权重
+        # 计算加权平均
         total_confidence = symbol_strategies["confidence"].sum()
         if total_confidence > 0:
             weighted_target = (
@@ -93,7 +93,7 @@ def calculate_fusion_weights(strategies: dict[str, pd.DataFrame]) -> pd.DataFram
             rationale_parts.append(f"{hold_signals}个持有信号")
 
         rationale = (
-            f"融合决策: {', '.join(rationale_parts)}，"
+            f"综合分析: {', '.join(rationale_parts)}，"
             f"平均置信度{symbol_strategies['confidence'].mean():.2f}"
         )
 
@@ -113,21 +113,21 @@ def calculate_fusion_weights(strategies: dict[str, pd.DataFrame]) -> pd.DataFram
 
 def apply_risk_constraints(plan_df: pd.DataFrame) -> pd.DataFrame:
     """应用风险约束"""
-    # 总权重约束（不超过95%）
+    # 总权重约束，不超过95%
     total_weight = plan_df["target_weight"].sum()
     if total_weight > 0.95:
         scale_factor = 0.95 / total_weight
         plan_df["target_weight"] *= scale_factor
         print(f"应用总权重约束，缩放因子: {scale_factor:.3f}")
 
-    # 单个股票权重约束（不超过10%）
+    # 单个股票权重约束，不超过10%
     max_single_weight = 0.10
     over_weight_mask = plan_df["target_weight"] > max_single_weight
     if over_weight_mask.any():
         plan_df.loc[over_weight_mask, "target_weight"] = max_single_weight
         print(f"调整{over_weight_mask.sum()}只股票的权重至{max_single_weight:.1%}")
 
-    # 最小权重过滤（低于0.5%的设为0）
+    # 小权重过滤，低于0.5%的设为0
     min_weight = 0.005
     small_weight_mask = plan_df["target_weight"] < min_weight
     if small_weight_mask.any():
@@ -179,7 +179,7 @@ def main():
     c4_dir = latest_run / "C4_arbiter"
     c4_dir.mkdir(parents=True, exist_ok=True)
 
-    print("开始C4融合/调度任务")
+    print("开始C4仲裁任务")
     print("输入目录:", str(c3_dir))
     print("输出目录:", str(c4_dir))
 
@@ -197,10 +197,10 @@ def main():
     print("\n应用风险约束...")
     fusion_plan = apply_risk_constraints(fusion_plan)
 
-    # 保存融合计划
+    # 保存决策方案
     plan_file = c4_dir / "plan.parquet"
     fusion_plan.to_parquet(plan_file, index=False)
-    print(f"\n融合计划保存至: {plan_file}")
+    print(f"\n决策方案保存至: {plan_file}")
 
     # 生成统计报告
     stats = generate_fusion_stats(fusion_plan, strategies)
@@ -208,11 +208,11 @@ def main():
     with open(stats_file, "w", encoding="utf-8") as f:
         json.dump(stats, f, ensure_ascii=False, indent=2)
 
-    print(f"融合统计保存至: {stats_file}")
+    print(f"统计报告保存至: {stats_file}")
 
-    # 打印结果摘要
-    print("\nC4融合/调度完成")
-    print("融合结果摘要:")
+    # 打印最终摘要
+    print("\nC4仲裁完成")
+    print("决策摘要:")
     print(f"- 总股票数: {stats['total_symbols']}")
     print(f"- 总权重: {stats['total_weight']:.1%}")
     print(f"- 买入信号: {stats['action_distribution']['buy']}")

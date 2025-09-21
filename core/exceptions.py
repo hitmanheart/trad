@@ -54,12 +54,6 @@ class TradingSystemError(Exception):
             "details": self.details,
         }
 
-
-class DataSourceError(TradingSystemError):
-    """数据源相关错误"""
-
-    pass
-
     def to_json(self) -> str:
         """Convert exception to JSON string."""
         return json.dumps(self.to_dict(), ensure_ascii=False, indent=2)
@@ -136,7 +130,7 @@ class DataIntegrityException(DataException):
 
 
 class DataSourceException(DataException):
-    """数据源异常"""
+    """数据异常"""
 
     @property
     def severity(self) -> ErrorSeverity:
@@ -153,33 +147,6 @@ class DownloadException(TradingSystemError):
 
 class GapAnalysisException(TradingSystemError):
     """缺口分析异常"""
-
-    @property
-    def severity(self) -> ErrorSeverity:
-        return ErrorSeverity.MEDIUM
-
-
-class UnknownGapDataTypeError(GapAnalysisException):
-    """未知数据类型错误"""
-
-    def __init__(
-        self,
-        data_type: str,
-        available_types: list[str],
-        trace_id: str | None = None,
-        context: dict[str, Any] | None = None,
-    ):
-        available_types_str = ", ".join(available_types)
-        message = f"未知的数据类型 '{data_type}'。可用类型: {available_types_str}"
-
-        super().__init__(
-            message=message,
-            error_code="UNKNOWN_GAP_DATA_TYPE",
-            context=context,
-            trace_id=trace_id,
-        )
-        self.data_type = data_type
-        self.available_types = available_types
 
     @property
     def severity(self) -> ErrorSeverity:
@@ -369,7 +336,7 @@ def handle_exception(
     """统一异常处理函数
 
     - 根据异常类型与错误码选择日志级别
-    - 追加上下文，方便观测与排障
+    - 追加上下文, 方便观测与排障
     """
     if logger is None:
         logger = logging.getLogger("exception")
@@ -392,7 +359,7 @@ def convert_exception(
     error_code: int = 500,
     additional_details: dict[str, Any] | None = None,
 ) -> TradingSystemError:
-    """将普通异常转换为交易系统异常，保持统一的异常结构。"""
+    """将普通异常转换为交易系统异常, 保持统一的异常结构."""
     if isinstance(e, TradingSystemError):
         return e
 

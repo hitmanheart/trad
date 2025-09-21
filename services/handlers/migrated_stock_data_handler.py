@@ -2,8 +2,8 @@
 """
 迁移后的股票数据处理器
 
-使用DataServiceCoordinator重构的股票数据处理器，保持向后兼容的接口。
-这是从旧StockDataHandler到新架构的过渡版本。
+使用DataServiceCoordinator重构的股票数据处理器, 保持向后兼容的接口.
+这是从旧StockDataHandler到新架构的过渡版本.
 """
 
 import logging
@@ -12,14 +12,14 @@ from typing import Any
 
 from core.data.data_integrity_service import IntegrityLevel
 from core.data.data_service_adapter import StockDataServiceAdapter
-from core.data.data_validation_framework import ValidationLevel
+from infra.persistence.data_validation_framework import ValidationLevel
 
 
 class MigratedStockDataHandler:
     """迁移后的股票数据处理器
 
-    使用DataServiceCoordinator架构重构，但保持与原StockDataHandler相同的接口。
-    这是一个过渡版本，用于逐步迁移现有代码。
+    使用DataServiceCoordinator架构重构, 但保持与原StockDataHandler相同的接口.
+    这是一个过渡版本, 用于逐步迁移现有代码.
     """
 
     def __init__(
@@ -40,7 +40,7 @@ class MigratedStockDataHandler:
             validation_level=validation_level, integrity_level=integrity_level
         )
 
-        # 保持与原版本相同的属性名，便于兼容
+        # 保持与原版本相同的属性名, 便于兼容
         self.stock_data_dir = self.adapter.data_dir
 
         self.logger.info("迁移后的股票数据处理器初始化完成")
@@ -76,7 +76,7 @@ class MigratedStockDataHandler:
         """验证股票数据
 
         Args:
-            data_path: 数据路径（可选，默认使用配置的路径）
+            data_path: 数据路径（可选, 默认使用配置的路径）
 
         Returns:
             Dict[str, Any]: 验证结果
@@ -131,7 +131,7 @@ class MigratedStockDataHandler:
         try:
             self.logger.info(f"开始分析股票数据缺口: {len(symbols)} 只股票")
 
-            # 使用适配器获取缺口，然后转换格式
+            # 使用适配器获取缺口, 然后转换格式
             gap_plans = self.adapter.get_data_gaps(symbols, start_date, end_date)
 
             # 转换为原版本的格式
@@ -152,7 +152,7 @@ class MigratedStockDataHandler:
 
         except Exception as e:
             self.logger.error(f"股票数据缺口分析失败: {e}")
-            # 返回空缺口，表示无法分析
+            # 返回空缺口, 表示无法分析
             return {symbol: [] for symbol in symbols}
 
     def get_coverage_status(
@@ -205,8 +205,7 @@ class MigratedStockDataHandler:
             summary = self.adapter.get_data_summary()
 
             self.logger.info(
-                f"股票数据概要获取完成: {summary.get('total_files', 0)} 个文件, "
-                f"{summary.get('data_size_mb', 0)} MB"
+                f"股票数据概要获取完成: {summary.get('total_files', 0)} 个文件, {summary.get('data_size_mb', 0)} MB"
             )
             return summary
 
@@ -223,34 +222,34 @@ class MigratedStockDataHandler:
                 "error": str(e),
             }
 
-    # 为了完全兼容，提供原版本的别名方法
+    # 为了完全兼容, 提供原版本的别名方法
     async def download_stock_data(
         self, symbols: list[str], start_date: datetime, end_date: datetime, **kwargs
     ) -> dict[str, Any]:
-        """下载股票数据 - 别名方法，保持向后兼容"""
+        """下载股票数据 - 别名方法, 保持向后兼容"""
         return await self.download_data(symbols, start_date, end_date, **kwargs)
 
     def validate_stock_data(self, data_path: str = "") -> dict[str, Any]:
-        """验证股票数据 - 别名方法，保持向后兼容"""
+        """验证股票数据 - 别名方法, 保持向后兼容"""
         return self.validate_data(data_path)
 
     def analyze_stock_gaps(
         self, symbols: list[str], start_date: datetime, end_date: datetime
     ) -> dict[str, list[tuple]]:
-        """分析股票数据缺口 - 别名方法，保持向后兼容"""
+        """分析股票数据缺口 - 别名方法, 保持向后兼容"""
         return self.get_data_gaps(symbols, start_date, end_date)
 
     def get_stock_coverage_status(
         self, symbols: list[str], start_date: datetime, end_date: datetime
     ) -> dict[str, dict[str, Any]]:
-        """获取股票覆盖状态 - 别名方法，保持向后兼容"""
+        """获取股票覆盖状态 - 别名方法, 保持向后兼容"""
         return self.get_coverage_status(symbols, start_date, end_date)
 
     def get_stock_data_summary(self) -> dict[str, Any]:
-        """获取股票数据概要 - 别名方法，保持向后兼容"""
+        """获取股票数据概要 - 别名方法, 保持向后兼容"""
         return self.get_data_summary()
 
-    # 提供访问底层组件的方法，便于高级用户使用
+    # 提供访问底层组件的方法, 便于高级用户使用
     def get_adapter(self) -> StockDataServiceAdapter:
         """获取底层的数据服务适配器
 
@@ -268,7 +267,7 @@ class MigratedStockDataHandler:
         return self.adapter.coordinator
 
 
-# 为了便于迁移，提供工厂函数
+# 为了便于迁移, 提供工厂函数
 def create_migrated_stock_handler(
     validation_level: ValidationLevel = ValidationLevel.NORMAL,
     integrity_level: IntegrityLevel = IntegrityLevel.STANDARD,
@@ -287,40 +286,40 @@ def create_migrated_stock_handler(
 
 # 迁移指南注释
 """
-迁移指南：
+迁移指南:
 
-1. 替换现有的StockDataHandler：
+1. 替换现有的StockDataHandler:
 
    # 旧代码
-   from services.handlers.stock_data_handler import StockDataHandler
+   from core.services.handlers.stock_data_handler import StockDataHandler
    handler = StockDataHandler()
 
    # 迁移代码
-   from services.handlers.migrated_stock_data_handler import MigratedStockDataHandler
+   from core.services.handlers.migrated_stock_data_handler import MigratedStockDataHandler
    handler = MigratedStockDataHandler()
 
    # 或者使用工厂函数
-   from services.handlers.migrated_stock_data_handler import create_migrated_stock_handler
+   from core.services.handlers.migrated_stock_data_handler import create_migrated_stock_handler
    handler = create_migrated_stock_handler()
 
-2. 接口完全兼容：
+2. 接口完全兼容:
    - 所有原有方法保持不变
    - 参数和返回值格式完全一致
    - 错误处理方式保持一致
 
-3. 性能提升：
+3. 性能提升:
    - 统一的缓存机制
-   - 更好的资源管理
+   - 更好的资管理
    - 减少重复的组件初始化
 
-4. 扩展功能：
+4. 扩展功能:
    - 通过get_adapter()访问更多功能
    - 通过get_coordinator()访问底层协调器
    - 支持更灵活的配置选项
 
-5. 逐步迁移策略：
-   - 第一阶段：使用MigratedStockDataHandler替换StockDataHandler
-   - 第二阶段：逐步使用适配器的新功能
-   - 第三阶段：直接使用DataServiceCoordinator
-   - 第四阶段：移除旧的Handler类
+5. 逐步迁移策略:
+   - 第一阶段: 使用MigratedStockDataHandler替换StockDataHandler
+   - 第二阶段: 逐步使用适配器的新功能
+   - 第三阶段: 直接使用DataServiceCoordinator
+   - 第四阶段: 移除旧的Handler类
 """

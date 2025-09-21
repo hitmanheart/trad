@@ -102,8 +102,8 @@ def validate_and_resolve_conflicts(
                 max_val, min_val = max(values), min(values)
                 if min_val != 0 and (max_val - min_val) / min_val > 0.05:  # 5% 阈值
                     logger.warning(
-                        f"Data conflict on {date} for {col}: "
-                        f"values={values}, sources={sources_with_data}"
+                        f"Data conflict on {date} for {col}: values={values}, "
+                        f"sources={sources_with_data}"
                     )
 
     return result_df

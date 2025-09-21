@@ -1,6 +1,6 @@
 """应用程序启动引导模块
 
-提供应用程序启动和初始化的统一入口，演示依赖注入架构的使用。
+提供应用程序启动和初始化的统一入口, 演示依赖注入架构的使用.
 """
 
 import logging
@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 class ApplicationBootstrap:
     """应用程序启动引导类
 
-    负责应用程序的启动、配置加载和服务初始化。
+    负责应用程序的启动、配置加载和服务初始化.
     """
 
     _instance: Optional["ApplicationBootstrap"] = None
@@ -156,7 +156,7 @@ class ApplicationBootstrap:
                     self._config = json.load(f)
                 logger.info(f"从文件加载配置: {config_path}")
             except Exception as e:
-                logger.warning(f"加载配置文件失败: {e}，使用默认配置")
+                logger.warning(f"加载配置文件失败: {e}, 使用默认配置")
                 self._config = self._get_default_config()
         else:
             self._config = self._get_default_config()
@@ -178,7 +178,7 @@ class ApplicationBootstrap:
         """验证服务状态
 
         Returns:
-            bool: 所有服务都健康时返回True，否则返回False
+            bool: 所有服务都健康时返回True, 否则返回False
         """
         try:
             app_config = get_app_config()
@@ -199,7 +199,7 @@ class ApplicationBootstrap:
                     service = container.resolve(service_type)
                     if hasattr(service, "health_check"):
                         health_result = service.health_check()
-                        # 检查健康状态，支持多种格式：HealthStatus对象、
+                        # 检查健康状态, 支持多种格式: HealthStatus对象、
                         # {'healthy': True} 或 {'status': 'healthy'}
                         if hasattr(health_result, "healthy"):
                             # HealthStatus对象
@@ -276,15 +276,15 @@ class ApplicationBootstrap:
         return status
 
     def _cleanup_resources(self) -> None:
-        """清理资源"""
+        """清理资"""
         try:
             # 清理缓存
             cache_manager = self._services.get("cache_manager")
             if cache_manager and hasattr(cache_manager, "clear"):
                 cache_manager.clear()
-            logger.info("资源清理完成")
+            logger.info("资清理完成")
         except Exception as e:
-            logger.error(f"资源清理失败: {e}")
+            logger.error(f"资清理失败: {e}")
             raise
 
     def shutdown(self) -> None:
@@ -295,11 +295,11 @@ class ApplicationBootstrap:
         try:
             logger.info("开始关闭应用程序...")
 
-            # 清理资源
+            # 清理资
             try:
                 self._cleanup_resources()
             except Exception as cleanup_error:
-                logger.error(f"资源清理时发生错误: {cleanup_error}")
+                logger.error(f"资清理时发生错误: {cleanup_error}")
 
             # 重置状态
             self._initialized = False
@@ -309,7 +309,7 @@ class ApplicationBootstrap:
             logger.info("应用程序关闭完成")
         except Exception as e:
             logger.error(f"关闭应用程序时发生错误: {e}")
-            # 即使出现异常，也要确保状态被重置
+            # 即使出现异常, 也要确保状态被重置
             self.is_running = False
             self.start_time = None
 

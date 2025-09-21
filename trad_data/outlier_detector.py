@@ -11,14 +11,14 @@ class OutlierDetector:
     配置示例：
     {
         "method": "iqr",                 # 默认方法：iqr | z_score
-        "threshold": 1.5,                # 当 method==iqr 时为 IQR 倍数；"
-        "# 当 method==z_score 时为 Z 分数阈值"
+        "threshold": 1.5,                # 当 method==iqr 时为 IQR 倍数；当
+                                         # method==z_score 时为 Z 分数阈值
         "columns": ["C"],               # 可选：仅检测这些列；未提供时检测所有数值列
         "override": [                    # 可选：对特定列覆盖方法与阈值
             {"field": "A", "method": "z_score", "threshold": 3.0}
         ],
-        "handle_method": "clip"         # 可选：clip 表示对检测到的异常值按阈值裁剪；"
-        "# 未提供则只报告不修改数据"
+        "handle_method": "clip"         # 可选：clip 表示对检测到的异常值按阈值裁剪；
+                                        # 未提供则只报告不修改数据
     }
     """
 

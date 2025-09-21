@@ -1,7 +1,7 @@
 """命令总线接口定义
 
-定义统一的命令总线抽象接口，支持同步命令分发和处理。
-通过命令模式实现业务逻辑解耦，提供极薄的内存命令总线实现。
+定义统一的命令总线抽象接口, 支持同步命令分发和处理.
+通过命令模式实现业务逻辑解耦, 提供极薄的内存命令总线实现.
 """
 
 import logging
@@ -18,7 +18,7 @@ TResult = TypeVar("TResult")
 class Command(ABC):
     """命令基类
 
-    所有命令必须继承此基类，提供统一的命令标识和载荷结构。
+    所有命令必须继承此基类, 提供统一的命令标识和载荷结构.
     """
 
     @property
@@ -27,7 +27,7 @@ class Command(ABC):
         """命令类型标识
 
         Returns:
-            命令类型字符串，用于路由到对应处理器
+            命令类型字符串, 用于路由到对应处理器
         """
         pass
 
@@ -35,7 +35,7 @@ class Command(ABC):
 class CommandHandler(ABC):
     """命令处理器基类
 
-    定义命令处理的统一接口，所有处理器必须继承此基类。
+    定义命令处理的统一接口, 所有处理器必须继承此基类.
     """
 
     @abstractmethod
@@ -46,7 +46,7 @@ class CommandHandler(ABC):
             command: 待处理的命令实例
 
         Returns:
-            处理结果，类型由具体处理器决定
+            处理结果, 类型由具体处理器决定
 
         Raises:
             CommandHandlerError: 处理失败时抛出
@@ -57,7 +57,7 @@ class CommandHandler(ABC):
 class ICommandBus(ABC):
     """命令总线接口
 
-    定义统一的命令分发抽象，支持：
+    定义统一的命令分发抽象, 支持:
     - 命令处理器注册
     - 同步命令分发
     - 错误处理和日志记录
@@ -108,7 +108,7 @@ class ICommandBus(ABC):
 class SyncInMemoryCommandBus(ICommandBus):
     """同步内存命令总线实现
 
-    极薄的同步命令总线实现，提供：
+    极薄的同步命令总线实现, 提供:
     - 内存中的处理器注册表
     - 同步命令分发
     - 基础日志记录

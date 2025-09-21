@@ -1,7 +1,7 @@
 """
 仪表盘页面（类化 + 方法拆分 + 通用组件 + 薄Facade）
-对外仍保留 render_dashboard() 作为兼容入口
-仅添加所需类与私有方法，不移除现有能力
+- 对外仍保留 render_dashboard() 作为兼容入口
+- 仅添加所需类与私有方法，不移除现有能力
 """
 
 from __future__ import annotations

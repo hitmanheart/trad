@@ -1,7 +1,7 @@
 """数据访问门面实现
 
-基于命令总线的数据访问门面实现，通过命令分发实现数据下载操作。
-封装复杂的命令创建和分发逻辑，提供简洁的业务接口。
+基于命令总线的数据访问门面实现, 通过命令分发实现数据下载操作.
+封装复杂的命令创建和分发逻辑, 提供简洁的业务接口.
 """
 
 import logging
@@ -17,7 +17,7 @@ from core.interfaces.i_command_bus import ICommandBus
 class DataAccessFacadeImpl(IDataAccessFacade):
     """数据访问门面实现
 
-    基于命令总线的门面实现，封装数据下载相关操作：
+    基于命令总线的门面实现, 封装数据下载相关操作:
     - 统一数据下载
     - 基金缺口数据下载
     - 下载状态查询
@@ -43,23 +43,22 @@ class DataAccessFacadeImpl(IDataAccessFacade):
     ) -> bool | dict:
         """触发统一数据下载
 
-        通过命令总线分发统一下载命令，实现数据下载操作。
+        通过命令总线分发统一下载命令, 实现数据下载操作.
 
         Args:
-            symbols: 股票代码列表，None表示使用默认配置
+            symbols: 股票代码列表, None表示使用默认配置
             dry_run: 是否为试运行模式
             use_full_market: 是否使用全市场数据
-            data_type: 数据类型，None表示使用默认类型
+            data_type: 数据类型, None表示使用默认类型
 
         Returns:
-            下载结果，成功返回True或结果字典，失败返回False
+            下载结果, 成功返回True或结果字典, 失败返回False
 
         Raises:
             DataAccessError: 数据访问失败时抛出
         """
         self._logger.info(
-            f"开始统一数据下载: symbols={symbols}, dry_run={dry_run}, "
-            f"use_full_market={use_full_market}"
+            f"开始统一数据下载: symbols={symbols}, dry_run={dry_run}, use_full_market={use_full_market}"
         )
 
         try:
@@ -95,10 +94,10 @@ class DataAccessFacadeImpl(IDataAccessFacade):
     def fund_gap_download(self, gaps: dict) -> bool:
         """触发基金缺口数据下载
 
-        通过命令总线分发基金缺口下载命令，实现缺口数据下载操作。
+        通过命令总线分发基金缺口下载命令, 实现缺口数据下载操作.
 
         Args:
-            gaps: 缺口数据字典，包含需要下载的缺口信息
+            gaps: 缺口数据字典, 包含需要下载的缺口信息
 
         Returns:
             下载是否成功
@@ -134,7 +133,7 @@ class DataAccessFacadeImpl(IDataAccessFacade):
         """获取数据下载状态
 
         Returns:
-            下载状态信息字典，包含最近的下载操作记录
+            下载状态信息字典, 包含最近的下载操作记录
         """
         return {
             "facade_status": "active",
