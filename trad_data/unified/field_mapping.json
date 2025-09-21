@@ -1,0 +1,58 @@
+{
+  "_comment": "统一字段池映射配置 - 标准字段与实际数据源字段的对应关系",
+  "version": "v0.1.0",
+  "standard_fields": {
+    "price": ["open", "high", "low", "close", "pre_close"],
+    "volume": ["volume", "vol", "turnover"],
+    "value": ["amount", "turnover_value"],
+    "time": ["trade_date", "date", "datetime", "timestamp"],
+    "adj": ["adj_factor", "adjust_factor"],
+    "basic": ["code", "name", "ts_code", "symbol"]
+  },
+  "source_mappings": {
+    "tushare": {
+      "open": "open",
+      "high": "high",
+      "low": "low",
+      "close": "close",
+      "volume": "vol",
+      "amount": "amount",
+      "pre_close": "pre_close",
+      "trade_date": "trade_date",
+      "ts_code": "ts_code"
+    },
+    "akshare": {
+      "open": "开盘",
+      "high": "最高",
+      "low": "最低",
+      "close": "收盘",
+      "volume": "成交量",
+      "amount": "成交额",
+      "pre_close": "昨收",
+      "trade_date": "日期",
+      "code": "代码"
+    },
+    "baostock": {
+      "open": "open",
+      "high": "high",
+      "low": "low",
+      "close": "close",
+      "volume": "volume",
+      "amount": "amount",
+      "pre_close": "preclose",
+      "trade_date": "date",
+      "code": "code"
+    }
+  },
+  "validation_rules": {
+    "required_fields": ["open", "high", "low", "close", "volume"],
+    "price_range": {"min": 0.01, "max": 10000},
+    "volume_range": {"min": 0, "max": 1e12},
+    "date_format": "%Y-%m-%d"
+  },
+  "fallback_values": {
+    "missing_price": null,
+    "missing_volume": 0,
+    "invalid_date": null
+  }
+}
