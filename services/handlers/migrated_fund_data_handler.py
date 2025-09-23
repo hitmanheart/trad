@@ -72,7 +72,8 @@ class MigratedFundDataHandler:
             fund_types = kwargs.get("fund_types", list(self.fund_data_types.keys()))
 
             self.logger.info(
-                f"开始下载基金数据: {len(symbols)} 只股票, {len(fund_types)} 种类型, {start_date} 到 {end_date}"
+                f"开始下载基金数据: {len(symbols)} 只股票, {len(fund_types)} 种类型, "
+                f"{start_date} 到 {end_date}"
             )
 
             # 使用适配器的下载方法
@@ -239,7 +240,8 @@ class MigratedFundDataHandler:
                     }
 
             self.logger.info(
-                f"基金数据概要获取完成: {summary.get('total_files', 0)} 个文件, {summary.get('data_size_mb', 0)} MB"
+                f"基金数据概要获取完成: {summary.get('total_files', 0)} 个文件, "
+                f"{summary.get('data_size_mb', 0)} MB"
             )
             return summary
 

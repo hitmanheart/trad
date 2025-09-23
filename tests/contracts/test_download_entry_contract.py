@@ -6,6 +6,7 @@ DownloadEntry组件契约测试
 
 import unittest
 from unittest.mock import MagicMock, patch
+
 import streamlit as st
 
 from ui.components.download_entry import DownloadEntry

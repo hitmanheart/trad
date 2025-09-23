@@ -78,8 +78,10 @@ class TrainingCoordinator:
             criterion = nn.MSELoss()
             optimizer = optim.Adam(model.parameters())
 
-            # åå»ºç¤ºä¾æ°æ®
-            # X: 100 ä¸ªæ ·æ¬ï¼æ¯ä¸ªæ ·æ¬ 10 ä¸ªç¹å¾?            # y: 100 ä¸ªç®æ å?            X = torch.randn(100, 10)
+            # 创建示例数据用于演示
+            # X: 100个样本，每个样本10个特征
+            # y: 100个目标值
+            X = torch.randn(100, 10)
             y = torch.randn(100, 1)
             dataset = TensorDataset(X, y)
             train_loader = DataLoader(dataset, batch_size=10, shuffle=True)

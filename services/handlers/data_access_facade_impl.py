@@ -58,7 +58,8 @@ class DataAccessFacadeImpl(IDataAccessFacade):
             DataAccessError: 数据访问失败时抛出
         """
         self._logger.info(
-            f"开始统一数据下载: symbols={symbols}, dry_run={dry_run}, use_full_market={use_full_market}"
+            f"开始统一数据下载: symbols={symbols}, dry_run={dry_run}, "
+            f"use_full_market={use_full_market}"
         )
 
         try:

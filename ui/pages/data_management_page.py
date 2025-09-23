@@ -21,7 +21,7 @@ from ui.services.shared_resources import (
     get_unified_config_manager,
     get_unified_data_downloader,
 )
-from ui.services.task_dispatcher import clear_task, get_task_status, submit_background_task
+from ui.services.task_dispatcher import clear_task, get_task_status
 from ui.services.unified_status_query_service import unified_status_service
 from ui.utils.smart_refresh_manager import RefreshTrigger
 
@@ -1007,7 +1007,7 @@ class DataManagementPage(BasePage):
             # 使用统一下载入口组件初始化进度状态
             progress_key = "news_download_progress"
             DownloadEntry.initialize_progress_state(progress_key, f"新闻数据({source})")
-            
+
             # 更新分析结果到进度状态
             st.session_state[progress_key].update({
                 "total": limit,
@@ -1154,7 +1154,7 @@ class DataManagementPage(BasePage):
     def _render_news_download_progress(self):
         """渲染新闻下载进度"""
         from ui.components.progress_renderer import ProgressRenderer
-        
+
         # 使用统一的进度渲染组件
         ProgressRenderer.render_news_progress(
             progress_key="news_download_progress",
@@ -1853,7 +1853,7 @@ class DataManagementPage(BasePage):
         from core.audit import generate_trace_id
 
         trace_id = generate_trace_id()
-        
+
         def download_worker():
             """统一下载工作函数"""
             try:
@@ -1890,7 +1890,7 @@ class DataManagementPage(BasePage):
             data_name="统一数据下载",
             trace_id=trace_id
         )
-        
+
         st.success("数据下载已启动，请稍等片刻查看进度...")
         self.refresh_manager.refresh_on_user_action("download_progress")
 
@@ -1904,7 +1904,7 @@ class DataManagementPage(BasePage):
             return
 
         trace_id = generate_trace_id()
-        
+
         def retry_download_worker():
             """重试下载工作函数"""
             try:
@@ -1914,7 +1914,7 @@ class DataManagementPage(BasePage):
                 if not result:
                     raise Exception(f"{data_type} 下载失败")
                 return True
-            except Exception as e:
+            except Exception:
                 # 尝试容错模式
                 try:
                     tolerance_result = self.data_adapter.trigger_unified_download(
@@ -1928,7 +1928,7 @@ class DataManagementPage(BasePage):
                     else:
                         raise Exception(f"{data_type} 容错模式仍失败")
                 except Exception as tolerance_error:
-                    raise Exception(f"容错模式失败: {tolerance_error}")
+                    raise Exception(f"容错模式失败: {tolerance_error}") from tolerance_error
 
         # 使用统一下载入口组件处理重试逻辑
         DownloadEntry.handle_download_retry(
@@ -2120,7 +2120,7 @@ class DataManagementPage(BasePage):
     def _render_dual_download_progress(self):
         """渲染双进度条显示"""
         from ui.components.progress_renderer import ProgressRenderer
-        
+
         # 使用统一的进度渲染组件
         ProgressRenderer.render_dual_progress(
             stock_progress_key="stock_download_progress",
@@ -2131,17 +2131,17 @@ class DataManagementPage(BasePage):
         # 保持原有的自动刷新逻辑
         stock_progress = st.session_state.get("stock_download_progress")
         fund_progress = st.session_state.get("fund_download_progress")
-        
+
         if stock_progress and stock_progress["status"] in ["completed", "error"]:
             self.refresh_manager.refresh_on_user_action("stock_download_finished")
-        
+
         if fund_progress and fund_progress["status"] in ["completed", "error"]:
             self.refresh_manager.refresh_on_user_action("fund_download_finished")
 
     def _render_single_progress(self, progress_key: str, data_name: str):
         """渲染单个进度条 - 使用统一的ProgressRenderer组件"""
         from ui.components.progress_renderer import ProgressRenderer
-        
+
         ProgressRenderer.render_single_progress(
             progress_key=progress_key,
             data_name=data_name,

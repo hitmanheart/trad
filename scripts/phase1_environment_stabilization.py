@@ -209,7 +209,8 @@ filterwarnings =
                 with open(snapshot_file, "w", encoding="utf-8") as f:
                     f.write(f"# 环境快照 - {sys.version}\n")
                     f.write(
-                        f"# 创建时间: {subprocess.run(['date'], capture_output=True, text=True).stdout}\n"
+                        f"# 创建时间: "
+                        f"{subprocess.run(['date'], capture_output=True, text=True).stdout}\n"
                     )
                     f.write(result.stdout)
 

@@ -14,7 +14,9 @@ from core.data.cache_strategy_manager import (
     CacheLevel,
     CachePriority,
     CacheStrategy,
+    get_cache_strategy_manager,
 )
+from core.events.cache_event_manager import get_cache_event_manager
 from core.logging.log_config import get_logger
 
 

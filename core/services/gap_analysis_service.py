@@ -1325,44 +1325,51 @@ class GapAnalysisService(UnifiedBaseManager):
         if gaps_count >= self.gate_thresholds["max_gaps_warn"]:
             return (
                 GateDecision.WARN,
-                f"Large number of gaps ({gaps_count}), exceeds warn threshold {self.gate_thresholds['max_gaps_warn']}",
+                f"Large number of gaps ({gaps_count}), exceeds warn threshold "
+                f"{self.gate_thresholds['max_gaps_warn']}",
             )
 
         if estimated_time >= self.gate_thresholds["max_time_block_minutes"]:
             return (
                 GateDecision.BLOCK,
-                f"Estimated download time {estimated_time:.1f} minutes, exceeds block threshold {self.gate_thresholds['max_time_block_minutes']} minutes",
+                f"Estimated download time {estimated_time:.1f} minutes, exceeds block threshold "
+                f"{self.gate_thresholds['max_time_block_minutes']} minutes",
             )
 
         if estimated_time >= self.gate_thresholds["max_time_warn_minutes"]:
             return (
                 GateDecision.WARN,
-                f"Estimated download time {estimated_time:.1f} minutes, exceeds warn threshold {self.gate_thresholds['max_time_warn_minutes']} minutes",
+                f"Estimated download time {estimated_time:.1f} minutes, exceeds warn threshold "
+                f"{self.gate_thresholds['max_time_warn_minutes']} minutes",
             )
 
         if estimated_volume >= self.gate_thresholds["max_volume_block_mb"]:
             return (
                 GateDecision.BLOCK,
-                f"Estimated download volume {estimated_volume}MB, exceeds block threshold {self.gate_thresholds['max_volume_block_mb']}MB",
+                f"Estimated download volume {estimated_volume}MB, exceeds block threshold "
+                f"{self.gate_thresholds['max_volume_block_mb']}MB",
             )
 
         if estimated_volume >= self.gate_thresholds["max_volume_warn_mb"]:
             return (
                 GateDecision.WARN,
-                f"Estimated download volume {estimated_volume}MB, exceeds warn threshold {self.gate_thresholds['max_volume_warn_mb']}MB",
+                f"Estimated download volume {estimated_volume}MB, "
+                f"exceeds warn threshold {self.gate_thresholds['max_volume_warn_mb']}MB",
             )
 
         max_gap_days = max((gap.gap_days for gap in gaps), default=0)
         if max_gap_days >= self.gate_thresholds["max_symbol_gap_days_block"]:
             return (
                 GateDecision.BLOCK,
-                f"Single symbol gap spans {max_gap_days} days, exceeds block threshold {self.gate_thresholds['max_symbol_gap_days_block']}",
+                f"Single symbol gap spans {max_gap_days} days, "
+                f"exceeds block threshold {self.gate_thresholds['max_symbol_gap_days_block']}",
             )
 
         if max_gap_days >= self.gate_thresholds["max_symbol_gap_days_warn"]:
             return (
                 GateDecision.WARN,
-                f"Single symbol gap spans {max_gap_days} days, exceeds warn threshold {self.gate_thresholds['max_symbol_gap_days_warn']}",
+                f"Single symbol gap spans {max_gap_days} days, "
+                f"exceeds warn threshold {self.gate_thresholds['max_symbol_gap_days_warn']}",
             )
 
         return GateDecision.PASS, "Gate policy passed"

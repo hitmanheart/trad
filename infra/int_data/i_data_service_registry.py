@@ -42,7 +42,8 @@ class ServiceRegistrationInfo:
         self.service_factory = service_factory
         self.config = config or {}
         self.dependencies = dependencies or []
-        self.priority = priority  # 优先级, 数字越大优先级越        self.state = ServiceLifecycleState.REGISTERED
+        self.priority = priority  # 优先级, 数字越大优先级越高
+        self.state = ServiceLifecycleState.REGISTERED
         self.instance: IDataService | None = None
         self.error_message: str | None = None
         self.registration_time: float | None = None
@@ -51,7 +52,8 @@ class ServiceRegistrationInfo:
 
 class IDataServiceRegistry(ABC):
     """数据服务注册表接口
-    提供服务的注册、发现、生命周期管理功能    支持依赖注入、健康检查、服务优先级等高级特性"""
+    提供服务的注册、发现、生命周期管理功能
+    支持依赖注入、健康检查、服务优先级等高级特性"""
 
     @abstractmethod
     def register_service(
@@ -69,10 +71,11 @@ class IDataServiceRegistry(ABC):
         Args:
             service_id: 服务唯一标识
             service_type: 服务类型（如download、validation、gap_analysis等）
-            data_types: 支持的数据类型列            service_factory: 服务工厂（类或工厂函数）
+            data_types: 支持的数据类型列表
+            service_factory: 服务工厂（类或工厂函数）
             config: 服务配置
             dependencies: 依赖的其他服务ID列表
-            priority: 服务优先
+            priority: 服务优先级
         Returns:
             是否注册成功
         """
@@ -101,7 +104,8 @@ class IDataServiceRegistry(ABC):
 
         Args:
             service_type: 服务类型
-            data_type: 数据类型（可选, 用于筛选支持特定数据类型的服务            service_id: 特定服务ID（可选, 用于获取特定服务
+            data_type: 数据类型（可选, 用于筛选支持特定数据类型的服务）
+            service_id: 特定服务ID（可选, 用于获取特定服务）
         Returns:
             服务实例, 如果未找到返回None
         """
@@ -118,7 +122,8 @@ class IDataServiceRegistry(ABC):
             data_type: 数据类型（可选）
 
         Returns:
-            服务实例列表, 按优先级排"""
+            服务实例列表, 按优先级排序
+        """
         pass
 
     @abstractmethod
@@ -175,7 +180,7 @@ class IDataServiceRegistry(ABC):
     def get_supported_data_types(self) -> list[DataType]:
         """获取所有已注册服务支持的数据类
         Returns:
-            支持的数据类型列"""
+            支持的数据类型列表"""
         pass
 
     @abstractmethod

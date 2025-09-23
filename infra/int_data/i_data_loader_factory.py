@@ -1,10 +1,42 @@
 """数据加载器工厂接口定义
-定义数据加载器工厂的抽象接口, 支持依赖注入和解耦设计"""
+
+定义数据加载器和管理器的工厂接口, 实现数据层的可扩展性.
+"""
 
 from abc import ABC, abstractmethod
-from typing import Any, Optional
 
-from .i_data_loader import IDataLoader
+# 延迟导入避免循环依赖
+from typing import TYPE_CHECKING, Any, Optional
+
+import pandas as pd
+
+if TYPE_CHECKING:
+    from .i_data_manager import IDataManager
+
+
+class IDataLoader(ABC):
+    """数据加载器接口
+    定义数据加载的基本接口, 支持多种数据源的统一加载"""
+
+    @abstractmethod
+    def load_from_source(self, **kwargs) -> pd.DataFrame:
+        """从数据源加载数据
+        Args:
+            **kwargs: 数据加载参数
+
+        Returns:
+            加载的数据DataFrame"""
+        pass
+
+    @abstractmethod
+    def validate_data(self, data: pd.DataFrame) -> bool:
+        """验证数据格式和完整性
+        Args:
+            data: 待验证的数据
+
+        Returns:
+            数据是否有效"""
+        pass
 
 
 class IDataLoaderFactory(ABC):
@@ -81,7 +113,8 @@ class IDataManagerFactory(ABC):
     ) -> Optional["IDataManager"]:
         """创建数据管理器实例
         Args:
-            manager_type: 管理器类            config: 配置参数
+            manager_type: 管理器类
+            config: 配置参数
             **kwargs: 其他参数
 
         Returns:
@@ -94,7 +127,8 @@ class IDataManagerFactory(ABC):
     ) -> Optional["IDataManager"]:
         """获取单例数据管理器
         Args:
-            manager_type: 管理器类            **kwargs: 配置参数
+            manager_type: 管理器类
+            **kwargs: 配置参数
 
         Returns:
             单例管理器实例"""

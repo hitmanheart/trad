@@ -3,12 +3,14 @@ ProgressRenderer 组件契约定义
 
 定义进度渲染组件的接口契约和数据结构。
 """
-from typing import Any, Dict, Literal, Optional, TypedDict
+from typing import Literal, TypedDict
 
 
 class ProgressInfo(TypedDict, total=False):
     """进度信息数据结构"""
-    status: Literal["pending", "running", "retrying", "completed", "error", "tolerance_mode", "skipped"]
+    status: Literal[
+        "pending", "running", "retrying", "completed", "error", "tolerance_mode", "skipped"
+    ]
     current_step: str
     progress: int  # 0-100
     downloaded: int
@@ -19,17 +21,17 @@ class ProgressInfo(TypedDict, total=False):
 
 class ProgressRendererContract:
     """ProgressRenderer 契约接口"""
-    
+
     @staticmethod
     def render_single_progress(
-        progress_key: str, 
+        progress_key: str,
         data_name: str,
         show_clear_button: bool = False,
-        clear_button_key: Optional[str] = None
+        clear_button_key: str | None = None
     ) -> None:
         """
         渲染单个进度条
-        
+
         契约要求:
         - progress_key 必须是有效的 session_state 键名
         - data_name 用于显示标识，不能为空
@@ -41,12 +43,12 @@ class ProgressRendererContract:
     @staticmethod
     def render_dual_progress(
         stock_progress_key: str = "stock_download_progress",
-        fund_progress_key: str = "fund_download_progress", 
+        fund_progress_key: str = "fund_download_progress",
         clear_button_key: str = "clear_dual_progress"
     ) -> None:
         """
         渲染双进度条布局
-        
+
         契约要求:
         - 必须创建两列布局
         - 每列独立渲染对应的进度
@@ -61,7 +63,7 @@ class ProgressRendererContract:
     ) -> None:
         """
         渲染新闻下载进度
-        
+
         契约要求:
         - 保持与原有新闻进度渲染的UI布局一致
         - 必须包含三列布局：状态、下载数量、清除按钮
@@ -75,7 +77,7 @@ PROGRESS_RENDERER_IO_MATRIX = {
     "render_single_progress": {
         "inputs": {
             "progress_key": "str - session_state键名",
-            "data_name": "str - 显示名称", 
+            "data_name": "str - 显示名称",
             "show_clear_button": "bool - 是否显示清除按钮",
             "clear_button_key": "Optional[str] - 清除按钮键名"
         },
@@ -101,7 +103,7 @@ PROGRESS_RENDERER_IO_MATRIX = {
             "clear_button_key": "str - 清除按钮键名"
         },
         "outputs": {
-            "return": "None - 直接渲染到streamlit", 
+            "return": "None - 直接渲染到streamlit",
             "side_effects": "可能删除session_state中的进度数据"
         }
     }

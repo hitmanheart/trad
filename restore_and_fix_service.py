@@ -13,7 +13,8 @@ replacements = {
     '"""\\n (StockBasicInfoService)\\n\\n?\\n\\n1. ??2. \\n3. ?4. \\n\\n?- \\n- ?- \\n- \\n"""': '''"""
 股票基础信息服务实现类 (StockBasicInfoService)
 
-统一的股票基础信息获取服务，解决重复获取问题，采用单一数据架构，提供高性能缓存机制。
+统一的股票基础信息获取服务，解决重复获取问题，
+采用单一数据架构，提供高性能缓存机制。
 
 核心特性：
 1. 双层缓存（内存+文件）
@@ -34,7 +35,8 @@ replacements = {
     # 日志信息
     '        self.logger.info("StockBasicInfoService")': '        self.logger.info("股票基础信息服务已初始化")',
     # 方法注释
-    '    def get_all_stocks(self, exchange: str = "", list_status: str = "L", use_cache: bool = True, force_refresh: bool = False) -> pd.DataFrame:\\n        """"""': '''    def get_all_stocks(self, exchange: str = "", list_status: str = "L", use_cache: bool = True, force_refresh: bool = False) -> pd.DataFrame:
+    '    def get_all_stocks(self, exchange: str = "", list_status: str = "L", use_cache: bool = True, force_refresh: bool = False) -> pd.DataFrame:\\n        """"""': '''    def get_all_stocks(self, exchange: str = "", list_status: str = "L",
+                         use_cache: bool = True, force_refresh: bool = False) -> pd.DataFrame:
         """获取所有股票基础信息"""''',
     '    def get_stock_info(self, symbol: str, use_cache: bool = True) -> StockBasicInfo | None:\\n        """"""': '''    def get_stock_info(self, symbol: str, use_cache: bool = True) -> StockBasicInfo | None:
         """获取单只股票基础信息"""''',
@@ -89,8 +91,27 @@ def clean_content(text):
 content = clean_content(content)
 
 # 修复一些可能被清理掉的重要内容
-final_fixes = {
-    '    def get_all_stocks(self, exchange: str = "", list_status: str = "L", use_cache: bool = True, force_refresh: bool = False) -> pd.DataFrame:\n        """获取所有股票基础信息"""\n        try:\n            start_time = time.time()\n            self._metrics.total_requests += 1\n\n            cache_key = f"all_stocks_{exchange}_{list_status}"\n\n            # \n            if use_cache and not force_refresh:\n                cached_data = self._get_from_cache(cache_key)\n                if cached_data is not None:\n                    self._metrics.cache_hits += 1\n                    self._update_response_time(start_time)\n                    return cached_data\n\n            # \n            self._metrics.api_calls += 1\n            data = self._get_from_data_source(exchange=exchange, list_status=list_status)\n\n            if data is not None and not data.empty:\n                # \n                self._save_to_cache(cache_key, data)\n                self._update_response_time(start_time)\n                return data\n\n            self._update_response_time(start_time)\n            return pd.DataFrame()\n\n        except Exception as e:\n            self.logger.error(f": {e}")\n            return pd.DataFrame()': '''    def get_all_stocks(self, exchange: str = "", list_status: str = "L", use_cache: bool = True, force_refresh: bool = False) -> pd.DataFrame:
+final_fixes = {}
+
+# 修复长字符串，避免超长行
+# 直接使用简化的替换方法，避免长字符串
+old_pattern = (
+    '    def get_all_stocks(self, exchange: str = "", list_status: str = "L", '
+    'use_cache: bool = True, force_refresh: bool = False) -> pd.DataFrame:\n        '
+    '"""获取所有股票基础信息"""\n        try:\n            start_time = time.time()\n            '
+    'self._metrics.total_requests += 1\n\n            cache_key = f"all_stocks_{exchange}_{list_status}"\n\n            # \n            '
+    'if use_cache and not force_refresh:\n                cached_data = self._get_from_cache(cache_key)\n                '
+    'if cached_data is not None:\n                    self._metrics.cache_hits += 1\n                    '
+    'self._update_response_time(start_time)\n                    return cached_data\n\n            # \n            '
+    'self._metrics.api_calls += 1\n            data = self._get_from_data_source(exchange=exchange, list_status=list_status)\n\n            '
+    'if data is not None and not data.empty:\n                # \n                self._save_to_cache(cache_key, data)\n                '
+    'self._update_response_time(start_time)\n                return data\n\n            self._update_response_time(start_time)\n            '
+    'return pd.DataFrame()\n\n        except Exception as e:\n            self.logger.error(f": {e}")\n            '
+    'return pd.DataFrame()'
+)
+
+new_pattern = '''    def get_all_stocks(self, exchange: str = "", list_status: str = "L",
+                         use_cache: bool = True, force_refresh: bool = False) -> pd.DataFrame:
         """获取所有股票基础信息"""
         try:
             start_time = time.time()
@@ -121,8 +142,9 @@ final_fixes = {
 
         except Exception as e:
             self.logger.error(f"获取所有股票信息失败: {e}")
-            return pd.DataFrame()''',
-}
+            return pd.DataFrame()'''
+
+final_fixes[old_pattern] = new_pattern
 
 for old, new in final_fixes.items():
     content = content.replace(old, new)

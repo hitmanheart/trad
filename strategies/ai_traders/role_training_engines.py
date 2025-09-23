@@ -552,7 +552,8 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine):
 
             # 模拟机会主义预测结果
             predictions = {
-                "opportunity_type": "mean_reversion",  # 机会类型：mean_reversion/arbitrage/volatility
+                "opportunity_type": "mean_reversion",  # 机会类型：
+                # mean_reversion/arbitrage/volatility
                 "opportunity_strength": 0.8,  # 机会强度 [0, 1]
                 "confidence": 0.85,  # 预测置信度
                 "signal": "buy",  # 交易信号：buy/sell/hold

@@ -59,7 +59,8 @@ class NewsDataHandler:
             news_types = kwargs.get("news_types", list(self.news_data_types.keys()))
 
             self.logger.info(
-                f"开始下载新闻数据: {len(symbols)} 只股票, {len(news_types)} 种类型, {start_date} 到 {end_date}"
+                f"开始下载新闻数据: {len(symbols)} 只股票, {len(news_types)} 种类型, "
+                f"{start_date} 到 {end_date}"
             )
 
             # 使用现有的NewsDataDownloader

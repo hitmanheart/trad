@@ -3,12 +3,13 @@ ProgressRenderer 契约测试
 
 验证 ProgressRenderer 组件是否符合契约定义。
 """
+from unittest.mock import MagicMock, patch
+
 import pytest
 import streamlit as st
-from unittest.mock import patch, MagicMock
 
-from ui.components.progress_renderer import ProgressRenderer
 from contracts.progress_renderer_contract import ProgressInfo
+from ui.components.progress_renderer import ProgressRenderer
 
 
 class TestProgressRendererContract:
@@ -49,7 +50,7 @@ class TestProgressRendererContract:
         
         # 测试方法存在性
         assert hasattr(ProgressRenderer, 'render_single_progress')
-        assert callable(getattr(ProgressRenderer, 'render_single_progress'))
+        assert callable(ProgressRenderer.render_single_progress)
         
         # 测试方法签名
         import inspect
@@ -84,7 +85,7 @@ class TestProgressRendererContract:
         
         # 测试方法存在性
         assert hasattr(ProgressRenderer, 'render_dual_progress')
-        assert callable(getattr(ProgressRenderer, 'render_dual_progress'))
+        assert callable(ProgressRenderer.render_dual_progress)
         
         # 测试方法签名
         import inspect
@@ -135,7 +136,7 @@ class TestProgressRendererContract:
         
         # 测试方法存在性
         assert hasattr(ProgressRenderer, 'render_news_progress')
-        assert callable(getattr(ProgressRenderer, 'render_news_progress'))
+        assert callable(ProgressRenderer.render_news_progress)
         
         # 测试方法签名
         import inspect

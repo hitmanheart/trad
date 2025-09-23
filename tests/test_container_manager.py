@@ -340,7 +340,8 @@ class TestContainerManager:
                     return
 
                 self.logger.info(
-                    f"等待容器就绪... MongoDB: {mongo_ready}, Redis: {redis_ready} (重试 {retry_count + 1}/{max_retries})"
+                    f"等待容器就绪... MongoDB: {mongo_ready}, Redis: {redis_ready} "
+                    f"(重试 {retry_count + 1}/{max_retries})"
                 )
 
             except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as e:
@@ -351,7 +352,8 @@ class TestContainerManager:
 
         total_time = time.time() - start_time
         raise TimeoutError(
-            f"等待容器就绪超时: {context.test_id} (实际耗时: {total_time:.2f}s, 重试次数: {retry_count})"
+            f"等待容器就绪超时: {context.test_id} "
+            f"(实际耗时: {total_time:.2f}s, 重试次数: {retry_count})"
         )
 
     def _reset_database_state(self, context: ContainerContext) -> None:
@@ -387,7 +389,9 @@ class TestContainerManager:
             reset_duration = time.time() - start_time
             monitor.record_database_operation("database_reset", reset_duration)
             self.logger.info(
-                f"数据库重置完成: {context.test_id}，策略: {reset_strategy if not self._in_docker else 'docker'}，耗时 {reset_duration:.2f}s"
+                f"数据库重置完成: {context.test_id}，策略: "
+                f"{reset_strategy if not self._in_docker else 'docker'}，"
+                f"耗时 {reset_duration:.2f}s"
             )
 
         except Exception as e:
@@ -406,7 +410,9 @@ class TestContainerManager:
                 f"{context.container_prefix}_mongo",
                 "mongosh",
                 "--eval",
-                "db.adminCommand('listCollections').cursor.firstBatch.forEach(function(collection) { db[collection.name].deleteMany({}); })",
+                "db.adminCommand('listCollections').cursor."
+                "firstBatch.forEach(function(collection) { "
+                "db[collection.name].deleteMany({}); })",
             ]
             subprocess.run(collections_cmd, check=True, capture_output=True, timeout=10)
 
@@ -473,7 +479,8 @@ class TestContainerManager:
                 f"{context.container_prefix}_redis",
                 "redis-cli",
                 "EVAL",
-                "for i, name in ipairs(redis.call('KEYS', 'test:*')) do redis.call('DEL', name); end",
+                "for i, name in ipairs(redis.call('KEYS', 'test:*')) "
+                "do redis.call('DEL', name); end",
                 "0",
             ]
             subprocess.run(redis_cmd, capture_output=True, timeout=5)

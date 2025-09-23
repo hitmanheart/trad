@@ -192,17 +192,20 @@ class PortfolioTracker:
                 self.positions[symbol] -= quantity
                 self.cash += trade_value - commission
 
-        # 清理零持仓        self.positions = {k: v for k, v in self.positions.items() if v != 0}
+        # 清理零持仓
+        self.positions = {k: v for k, v in self.positions.items() if v != 0}
 
         logger.info(
-            f"根据交易记录更新投资组合完成，持仓股票数量: {len(self.positions)}, 现金余额: {self.cash:.2f}"
+            f"根据交易记录更新投资组合完成，持仓股票数量: {len(self.positions)}, "
+            f"现金余额: {self.cash:.2f}"
         )
 
     def create_snapshot(self, market_prices: dict) -> dict:
-        "创建投资组合快照"
+        """创建投资组合快照"""
         timestamp = datetime.now()
 
-        # 计算持仓价值        position_values = {}
+        # 计算持仓价值
+        position_values = {}
         total_position_value = 0.0
 
         for symbol, quantity in self.positions.items():
@@ -263,7 +266,8 @@ def main():
         # 4. 更新投资组合
         portfolio = PortfolioTracker(
             initial_cash=850000.0
-        )  # C5的现金余额作为初始现金?        portfolio.update_from_fills(fills)
+        )  # C5的现金余额作为初始现金?
+        portfolio.update_from_fills(fills)
 
         # 5. 创建投资组合快照
         snapshot = portfolio.create_snapshot(engine.market_prices)
@@ -276,7 +280,8 @@ def main():
             fills_df.to_parquet(fills_file, index=False)
             logger.info(f"交易记录已保存? {fills_file}")
 
-        # 保存投资组合快照，如果positions为空，则添加占位符?        snapshot_for_save = snapshot.copy()
+        # 保存投资组合快照，如果positions为空，则添加占位符
+        snapshot_for_save = snapshot.copy()
         if not snapshot_for_save["positions"]:
             # 如果positions为空，则添加占位符
             snapshot_for_save["positions"] = {

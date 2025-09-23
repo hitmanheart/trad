@@ -71,7 +71,10 @@ class INewsDataService(ABC):
     def get_download_status_interface(self) -> dict[str, Any]:
         """获取下载状
         Returns:
-            状态信息字典, 包含            - status: TaskStatus 任务状            - progress: int 进度百分            - current_task: str 当前任务
+            状态信息字典, 包含
+            - status: TaskStatus 任务状
+            - progress: int 进度百分
+            - current_task: str 当前任务
             - total_tasks: int 总任务数
             - completed_tasks: int 已完成任务数
             - error_count: int 错误数量

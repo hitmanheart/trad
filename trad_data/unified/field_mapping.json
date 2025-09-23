@@ -7,7 +7,7 @@
     "value": ["amount", "turnover_value"],
     "time": ["trade_date", "date", "datetime", "timestamp"],
     "adj": ["adj_factor", "adjust_factor"],
-    "basic": ["code", "name", "ts_code", "symbol"]
+    "basic": ["symbol", "name", "ts_code", "code"]
   },
   "source_mappings": {
     "tushare": {
@@ -19,7 +19,7 @@
       "amount": "amount",
       "pre_close": "pre_close",
       "trade_date": "trade_date",
-      "ts_code": "ts_code"
+      "ts_code": "symbol"
     },
     "akshare": {
       "open": "开盘",
@@ -30,7 +30,7 @@
       "amount": "成交额",
       "pre_close": "昨收",
       "trade_date": "日期",
-      "code": "代码"
+      "code": "symbol"
     },
     "baostock": {
       "open": "open",
@@ -41,7 +41,7 @@
       "amount": "amount",
       "pre_close": "preclose",
       "trade_date": "date",
-      "code": "code"
+      "code": "symbol"
     }
   },
   "validation_rules": {

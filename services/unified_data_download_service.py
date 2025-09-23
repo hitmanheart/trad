@@ -490,7 +490,9 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
             duration = (datetime.now() - start_time).total_seconds()
             _ = "completed" if not failed_symbols else "failed"
             self.logger.info(
-                f"下载完成, 耗时: {duration:.2f}秒, 成功: {len(symbols_to_download) - len(failed_symbols)}, 失败: {len(failed_symbols)}"
+                f"下载完成, 耗时: {duration:.2f}秒, "
+                f"成功: {len(symbols_to_download) - len(failed_symbols)}, "
+                f"失败: {len(failed_symbols)}"
             )
 
             # 更新任务状态

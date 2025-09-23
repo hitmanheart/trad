@@ -6,19 +6,24 @@ Git上传验证脚本 - 基于备份脚本的排除规则
 
 from pathlib import Path
 
+# 导入备份工具
+from create_backup import ProjectBackup
+
 
 def validate_git_upload():
-    "éªè¯Gitä¸ä¼ æä»¶æ¯å¦ç¬¦åå¤ä»½èæ¬çæé¤è§å?"
-    print("ð Gitä¸ä¼ æä»¶éªè¯å·¥å·")
+    """验证Git上传文件是否符合备份脚本的排除规则"""
+    print("🚀 Git上传文件验证工作")
     print("=" * 50)
 
-    # è·ååºè¯¥ä¸ä¼ çæä»¶åè¨ï¼åºäºå¤ä»½èæ¬è§åï¼?    backup_tool = StrictProjectBackup(".")
+    # 获取应该上传的文件列表，基于备份脚本
+    backup_tool = ProjectBackup()
     expected_files = set(backup_tool.get_files_to_backup())
 
-    # è·åGitå½åè·è¸ªçæä»?    git_tracked_files = get_git_tracked_files()
+    # 获取Git跟踪的文件
+    git_tracked_files = get_git_tracked_files()
 
-    print(f"ð å¤ä»½èæ¬åå«æä»¶æ? {len(expected_files)}")
-    print(f"ð Gitå½åè·è¸ªæä»¶æ? {len(git_tracked_files)}")
+    print(f"✅ 备份脚本包含文件数: {len(expected_files)}")
+    print(f"🔄 Git跟踪文件数: {len(git_tracked_files)}")
 
     # 检查不应该被Git跟踪的文件
     problematic_files = git_tracked_files - expected_files
@@ -37,7 +42,7 @@ def validate_git_upload():
 
 
 def get_git_tracked_files():
-    "è·åGitå½åè·è¸ªçæææä»?"
+    """获取Git跟踪的所有文件"""
     import subprocess
 
     try:
@@ -48,23 +53,23 @@ def get_git_tracked_files():
             files = result.stdout.strip().split("\n")
             return set(Path(file) for file in files if file.strip())
         else:
-            print(f"â?è·åGitè·è¸ªæä»¶å¤±è´¥: {result.stderr}")
+            print(f"⚠️ 获取Git跟踪文件失败: {result.stderr}")
             return set()
 
     except Exception as e:
-        print(f"â?æ§èGitå½ä»¤å¤±è´¥: {e}")
+        print(f"⚠️ 执行Git命令失败: {e}")
         return set()
 
 
 def create_git_upload_guide():
-    "åå»ºGitä¸ä¼ æå"
-    print("\nð Gitä¸ä¼ æä½æå")
+    """创建Git上传指南"""
+    print("\n🚀 Git上传作业指南")
     print("=" * 50)
-    print("1. é¦åä®å¤.gitignoreæä»¶:")
+    print("1. 首先更新.gitignore文件:")
     print("   echo '/data/' >> .gitignore")
     print("   echo '/backups/' >> .gitignore")
     print("   echo '/docker_data/' >> .gitignore")
-    print("\n2. ä»Gitä¸­ç§»é¤ä¸åºè¯¥è·è¸ªçæä»?")
+    print("\n2. 从Git中移除不应该跟踪的文件:")
     print("   git rm -r --cached data/")
     print("   git rm -r --cached backups/")
     print("   git rm -r --cached docker_data/")
@@ -74,6 +79,11 @@ def create_git_upload_guide():
     print("\n4. 在Trae IDE中使用源代码管理器提交时:")
     print("   - 只会显示应该上传的文件")
     print("   - 避免了很多不上传文件的Ruff检查")
+
+
+def validate_git_files():
+    """验证Git文件配置"""
+    return validate_git_upload()
 
 
 def main():

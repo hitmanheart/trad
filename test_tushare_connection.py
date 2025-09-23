@@ -71,7 +71,8 @@ def test_tushare_connection():
             if len(daily_data) > 0:
                 print(f"✅ {ts_code} {desc}: {len(daily_data)} 条记录")
                 print(
-                    f"   日期范围: {daily_data['trade_date'].min()} - {daily_data['trade_date'].max()}"
+                    f"   日期范围: {daily_data['trade_date'].min()} - "
+                    f"{daily_data['trade_date'].max()}"
                 )
             else:
                 print(f"⚠️  {ts_code} {desc}: 无数据")

@@ -14,7 +14,9 @@ import pandas as pd
 class CacheStrategy(Enum):
     """缓存策略枚举"""
 
-    MEMORY_ONLY = "memory_only"  # 仅内存缓    FILE_ONLY = "file_only"  # 仅文件缓    MEMORY_FILE = "memory_file"  # 内存+文件双层缓存
+    MEMORY_ONLY = "memory_only"  # 仅内存缓存
+    FILE_ONLY = "file_only"  # 仅文件缓存
+    MEMORY_FILE = "memory_file"  # 内存+文件双层缓存
 
 
 @dataclass
@@ -26,7 +28,8 @@ class StockBasicInfo:
     exchange: str  # 交易所
     market: str  # 市场类型
     list_date: str | None = None  # 上市日期
-    delist_date: str | None = None  # 退市日    industry: str | None = None  # 行业
+    delist_date: str | None = None  # 退市日期
+    industry: str | None = None  # 行业
     area: str | None = None  # 地区
     status: str = "L"  # 上市状态: L上市, D退市, P暂停
 
@@ -35,18 +38,23 @@ class StockBasicInfo:
 class CacheMetrics:
     """缓存性能指标"""
 
-    hit_rate: float  # 缓存命中    total_requests: int  # 总请求数
-    cache_hits: int  # 缓存命中    cache_misses: int  # 缓存未命中数
-    last_update: datetime  # 最后更新时    cache_size: int  # 缓存大小
+    hit_rate: float  # 缓存命中率
+    total_requests: int  # 总请求数
+    cache_hits: int  # 缓存命中数
+    cache_misses: int  # 缓存未命中数
+    last_update: datetime  # 最后更新时间
+    cache_size: int  # 缓存大小
 
 
 class IStockBasicInfoService(ABC):
     """股票基础信息服务接口
 
     提供统一的股票基础信息获取功能, 支持:
-    - 高性能双层缓存（内文件    - 多数据备用机制
+    - 高性能双层缓存（内存+文件）
+    - 多数据源备用机制
     - 缓存性能监控
-    - 数据一致性保"""
+    - 数据一致性保证
+    """
 
     @abstractmethod
     def get_all_stocks(
@@ -68,7 +76,8 @@ class IStockBasicInfoService(ABC):
             股票基础信息DataFrame
 
         Raises:
-            DataSourceError: 数据获取失            CacheError: 缓存操作失败
+            DataSourceError: 数据获取失败
+            CacheError: 缓存操作失败
         """
         pass
 

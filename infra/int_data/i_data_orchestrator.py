@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """
 数据编排器接口
-定义纯编排层抽象, 只负责协调调用, 不包含具体业务逻辑编排器通过服务注册表获取具体服务实例, 实现松耦合架构"""
+定义纯编排层抽象, 只负责协调调用, 不包含具体业务逻辑
+编排器通过服务注册表获取具体服务实例, 实现松耦合架构
+"""
 
 from abc import ABC, abstractmethod
 from datetime import datetime
@@ -81,7 +83,8 @@ class IDataCoverageService(IDataService, Protocol):
 
 class IDataOrchestrator(ABC):
     """数据编排器接口
-    纯编排层, 只负责协调调用各种数据服务, 不包含具体业务逻辑    通过服务注册表获取服务实例, 实现松耦合架构"""
+    纯编排层, 只负责协调调用各种数据服务, 不包含具体业务逻辑
+    通过服务注册表获取服务实例, 实现松耦合架构"""
 
     @abstractmethod
     def orchestrate_data_download(
@@ -99,7 +102,8 @@ class IDataOrchestrator(ABC):
         Args:
             data_types: 数据类型列表
             symbols: 股票代码列表
-            start_date: 开始日            end_date: 结束日期
+            start_date: 开始日
+            end_date: 结束日期
             operation_type: 操作类型
             dry_run: 是否为dry-run模式
             trace_id: 跟踪ID

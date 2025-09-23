@@ -367,7 +367,10 @@ class UnifiedDataStatusService:
                 )
 
         # 生成缓存键
-        cache_key = f"{data_type}_{hash(tuple(sorted(symbols)))}_{window_start}_{window_end}_{enable_integrity_check}"
+        cache_key = (
+            f"{data_type}_{hash(tuple(sorted(symbols)))}_{window_start}_"
+            f"{window_end}_{enable_integrity_check}"
+        )
 
         # 检查缓存
         if use_cache:

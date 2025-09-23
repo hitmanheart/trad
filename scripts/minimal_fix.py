@@ -54,7 +54,8 @@ def check_minimal_baseline():
 
     # 2. 导入规则检查(允许部分违规,但不能有循环依赖)
     success, output = run_command(
-        "python scripts/check_import_rules.py 2>/dev/null | grep -i 'circular' || echo 'no_circular'",
+        "python scripts/check_import_rules.py 2>/dev/null | grep -i 'circular' || "
+        "echo 'no_circular'",
         "循环依赖检查",
     )
 

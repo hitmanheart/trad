@@ -398,7 +398,8 @@ class DataTypeRegistry:
                             )
                         elif not callable(getattr(handler, method_name)):
                             issues.append(
-                                f"处理器 {config.handler_class.__name__} 的 {method_name} 不是可调用对象"
+                                f"处理器 {config.handler_class.__name__} 的 "
+                                f"{method_name} 不是可调用对象"
                             )
 
                 except Exception as e:

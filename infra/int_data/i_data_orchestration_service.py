@@ -1,10 +1,12 @@
 """数据编排服务接口定义
 
-定义统一的数据编排抽象接口, 负责协调各种数据服务的执行流程通过接口抽象实现编排层的纯化, 消除对具体实现的依赖"""
+定义统一的数据编排抽象接口, 负责协调各种数据服务的执行流程。
+通过接口抽象实现编排层的纯化, 消除对具体实现的依赖。
+"""
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
@@ -15,14 +17,18 @@ class OrchestrationMode(Enum):
     SEQUENTIAL = "sequential"  # 顺序执行
     PARALLEL = "parallel"  # 并行执行
     CONDITIONAL = "conditional"  # 条件执行
-    PIPELINE = "pipeline"  # 流水线执
+    PIPELINE = "pipeline"  # 流水线执行
 
 
 class ExecutionStatus(Enum):
-    """执行状态枚"""
+    """执行状态枚举"""
 
-    PENDING = "pending"  # 待执    RUNNING = "running"  # 执行    COMPLETED = "completed"  # 已完    FAILED = "failed"  # 失败
-    CANCELLED = "cancelled"  # 已取    SKIPPED = "skipped"  # 已跳
+    PENDING = "pending"  # 待执行
+    RUNNING = "running"  # 执行中
+    COMPLETED = "completed"  # 已完成
+    FAILED = "failed"  # 失败
+    CANCELLED = "cancelled"  # 已取消
+    SKIPPED = "skipped"  # 已跳过
 
 
 @dataclass
@@ -34,11 +40,11 @@ class OrchestrationStep:
     service_name: str
     method_name: str
     parameters: dict[str, Any]
-    dependencies: list[str] = None  # 依赖的步骤ID列表
+    dependencies: list[str] = field(default_factory=list)  # 依赖的步骤ID列表
     condition: Callable | None = None  # 执行条件函数
     retry_count: int = 0
     timeout_seconds: int = 300
-    metadata: dict[str, Any] = None
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -62,9 +68,14 @@ class OrchestrationResult:
 class IDataOrchestrationService(ABC):
     """数据编排服务接口
 
-    定义统一的数据编排抽象, 支持    - 多服务协调执    - 依赖关系管理
-    - 条件执行和错误处    - 并行和串行执行模    - 执行进度跟踪
-    - 回滚和恢复机"""
+    定义统一的数据编排抽象, 支持:
+    - 多服务协调执行
+    - 依赖关系管理
+    - 条件执行和错误处理
+    - 并行和串行执行模式
+    - 执行进度跟踪
+    - 回滚和恢复机制
+    """
 
     @abstractmethod
     def create_orchestration(
@@ -95,7 +106,7 @@ class IDataOrchestrationService(ABC):
 
         Args:
             orchestration_id: 编排任务ID
-            dry_run: 是否为预演模
+            dry_run: 是否为预演模式
         Returns:
             编排执行结果
         """
@@ -103,12 +114,13 @@ class IDataOrchestrationService(ABC):
 
     @abstractmethod
     def get_orchestration_status(self, orchestration_id: str) -> dict[str, Any]:
-        """获取编排任务状
+        """获取编排任务状态
         Args:
             orchestration_id: 编排任务ID
 
         Returns:
-            编排任务状态信"""
+            编排任务状态信息
+        """
         pass
 
     @abstractmethod
@@ -166,9 +178,10 @@ class IDataOrchestrationService(ABC):
 
     @abstractmethod
     def get_service_health(self) -> dict[str, Any]:
-        """获取已注册服务的健康状
+        """获取已注册服务的健康状态
         Returns:
-            服务健康状态字"""
+            服务健康状态字典
+        """
         pass
 
     @abstractmethod
@@ -180,11 +193,12 @@ class IDataOrchestrationService(ABC):
         use_cache: bool = False,
         trace_id: str | None = None,
     ) -> str:
-        """创建数据下载编排任务（预定义模板
+        """创建数据下载编排任务（预定义模板）
         Args:
             stock_symbols: 股票代码列表
             index_symbols: 指数代码列表
-            enable_integrity_check: 是否启用完整性检            use_cache: 是否使用缓存
+            enable_integrity_check: 是否启用完整性检查
+            use_cache: 是否使用缓存
             trace_id: 追踪ID
 
         Returns:
@@ -196,10 +210,11 @@ class IDataOrchestrationService(ABC):
     def create_gap_analysis_orchestration(
         self, data_types: list[str], use_full_market: bool = True, trace_id: str | None = None
     ) -> str:
-        """创建缺口分析编排任务（预定义模板
+        """创建缺口分析编排任务（预定义模板）
         Args:
             data_types: 数据类型列表
-            use_full_market: 是否使用全市场数            trace_id: 追踪ID
+            use_full_market: 是否使用全市场数据
+            trace_id: 追踪ID
 
         Returns:
             编排任务ID
@@ -213,7 +228,8 @@ class IDataOrchestrationService(ABC):
         """获取编排执行历史
 
         Args:
-            limit: 返回记录数限            status_filter: 状态过滤条
+            limit: 返回记录数限制
+            status_filter: 状态过滤条件
         Returns:
             编排执行历史记录列表
         """

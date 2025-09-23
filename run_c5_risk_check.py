@@ -12,10 +12,10 @@ import pandas as pd
 
 
 def load_fusion_plan(c4_dir: Path) -> pd.DataFrame:
-    "å è½½C4èåè®å"
+    "加载C4融合计划"
     plan_file = c4_dir / "plan.parquet"
     if not plan_file.exists():
-        raise FileNotFoundError(f"èåè®åæä»¶ä¸å­å? {plan_file}")
+        raise FileNotFoundError(f"融合计划文件不存在? {plan_file}")
 
     plan_df = pd.read_parquet(plan_file)
     print(f"加载融合计划: {len(plan_df)} 条记录")
@@ -26,10 +26,10 @@ def get_mock_positions() -> dict[str, float]:
     "获取模拟持仓数据"
     # 模拟一些持仓数据
     positions = {
-        "000001.SZ": 0.05,  # å¹³å®é¶è 5%
-        "000002.SZ": 0.03,  # ä¸ç§A 3%
-        "600000.SH": 0.04,  # æµ¦åé¶è 4%
-        "600036.SH": 0.02,  # æåé¶è 2%
+        "000001.SZ": 0.05,  # 平安银行 5%
+        "000002.SZ": 0.03,  # 万科A 3%
+        "600000.SH": 0.04,  # 浦发银行 4%
+        "600036.SH": 0.02,  # 浦发银行 2%
     }
     return positions
 
@@ -47,12 +47,13 @@ def get_mock_cash_info() -> dict[str, float]:
 def apply_position_limits(
     plan_df: pd.DataFrame, current_positions: dict[str, float]
 ) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
-    "åºç¨æä»éå¶"
+    "应用持仓限制"
     risk_rejects: list[dict[str, Any]] = []
 
-    # åä¸ªèç¥¨æä»éå¶ï¼ä¸è¶è10%ï¼?    max_single_position = 0.10
+    # 单个股票持仓限制，不超过10%
+    max_single_position = 0.10
 
-    # èä¸éä¸­åº¦éå¶ï¼æ¨æï¼?    # æ³¨éææªä½ç¨çåémax_sector_exposure
+    # 行业集中度限制，暂未使用
     # max_sector_exposure = 0.30
 
     for idx, row in plan_df.iterrows():
@@ -68,13 +69,14 @@ def apply_position_limits(
                     "rule": "single_position_limit",
                     "original_weight": target_weight,
                     "limit": max_single_position,
-                    "reason": f"ç®æ æé{target_weight:.2%}è¶èåèéå¶{max_single_position:.2%}",
+                    "reason": f"目标权重{target_weight:.2%}超过持仓限制{max_single_position:.2%}",
                 }
             )
             plan_df.at[idx, "target_weight"] = max_single_position
-            plan_df.at[idx, "rationale"] += f" [é£æ§è°æ´: éå¶è³{max_single_position:.2%}]"
+            plan_df.at[idx, "rationale"] += f" [风控调整: 限制至{max_single_position:.2%}]"
 
-        # æ£æ¥æå°äº¤æéé¢ï¼éåèå°äº¤æï¼?        min_trade_amount = 10000  # æå°äº¤æéé¢?ä¸å
+        # 检查最小交易金额，低于则不交易
+        min_trade_amount = 10000  # 最小交易金额1万元
         cash_info = get_mock_cash_info()
         trade_amount = abs(target_weight - current_weight) * cash_info["total_market_value"]
 
@@ -88,9 +90,10 @@ def apply_position_limits(
                     "reason": f"交易金额{trade_amount:.0f}元低于最低限制{min_trade_amount}元",
                 }
             )
-            # å¦æäº¤æéé¢å¤ªå°ï¼äæå½åæé?            plan_df.at[idx, "target_weight"] = current_weight
+            # 如果交易金额太小，则保持原状
+            plan_df.at[idx, "target_weight"] = current_weight
             plan_df.at[idx, "action"] = "hold"
-            plan_df.at[idx, "rationale"] += " [é£æ§è°æ´: äº¤æéé¢èå°ï¼äæç°ç¶]"
+            plan_df.at[idx, "rationale"] += " [风控调整: 交易金额太小，不调整]"
 
     return plan_df, risk_rejects
 
@@ -98,17 +101,20 @@ def apply_position_limits(
 def apply_cash_limits(
     plan_df: pd.DataFrame, cash_info: dict[str, float]
 ) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
-    "åºç¨ç°ééå¶"
+    "应用现金限制"
     risk_rejects: list[dict[str, Any]] = []
 
-    # è®ç®éè¦çæ»ç°é?    buy_positions = plan_df[plan_df["action"] == "buy"]
+    # 买入总权重不超过可用现金
+    buy_positions = plan_df[plan_df["action"] == "buy"]
     total_buy_weight = buy_positions["target_weight"].sum()
     total_portfolio_value = cash_info["total_cash"] + cash_info["total_market_value"]
     required_cash = total_buy_weight * total_portfolio_value
 
-    # æ£æ¥ç°éåè¶³æ?    available_cash = cash_info["available_cash"]
+    # 检查现金是否足够
+    available_cash = cash_info["available_cash"]
     if required_cash > available_cash:
-        # ææ¯ä¾ç¼©åä¹°å¥è®¢å?        scale_factor = available_cash / required_cash * 0.95  # ç?%ç¼å²
+        # 如果现金不足，则按比例缩小买入权重
+        scale_factor = available_cash / required_cash * 0.95  # 95%折扣
 
         for idx, row in plan_df.iterrows():
             if row["action"] == "buy":
@@ -122,12 +128,12 @@ def apply_cash_limits(
                         "original_weight": original_weight,
                         "scaled_weight": scaled_weight,
                         "scale_factor": scale_factor,
-                        "reason": f"ç°éä¸è¶³ï¼æ{scale_factor:.2%}æ¯ä¾ç¼©åä¹°å¥",
+                        "reason": f"现金不足，按{scale_factor:.2%}折扣买入",
                     }
                 )
 
                 plan_df.at[idx, "target_weight"] = scaled_weight
-                plan_df.at[idx, "rationale"] += f" [é£æ§è°æ´: ç°ééå¶ï¼ç¼©åè³{scaled_weight:.2%}]"
+                plan_df.at[idx, "rationale"] += f" [风控调整: 现金不足，折扣至{scaled_weight:.2%}]"
 
     return plan_df, risk_rejects
 
@@ -135,10 +141,11 @@ def apply_cash_limits(
 def apply_risk_concentration_limits(
     plan_df: pd.DataFrame,
 ) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
-    "åºç¨é£é©éä¸­åº¦éå?"
+    "应用风险集中度限制"
     risk_rejects: list[dict[str, Any]] = []
 
-    # æ»æä»éå¶ï¼ä¸è¶è?5%ï¼?    max_total_position = 0.95
+    # 总持仓不超过95%
+    max_total_position = 0.95
     total_weight = plan_df["target_weight"].sum()
 
     if total_weight > max_total_position:
@@ -155,18 +162,19 @@ def apply_risk_concentration_limits(
                     "original_weight": original_weight,
                     "scaled_weight": scaled_weight,
                     "scale_factor": scale_factor,
-                    "reason": f"æ»æä»{total_weight:.2%}è¶éï¼æ{scale_factor:.2%}ç¼©å",
+                    "reason": f"总持仓{total_weight:.2%}超过限制，按{scale_factor:.2%}折扣",
                 }
             )
 
             plan_df.at[idx, "target_weight"] = scaled_weight
-            plan_df.at[idx, "rationale"] += f" [é£æ§è°æ´: æ»ä»ä½éå¶ï¼ç¼©åè³{scaled_weight:.2%}]"
+            plan_df.at[idx, "rationale"] += f" [风控调整: 总持仓限制，折扣至{scaled_weight:.2%}]"
 
-    # æ´»è·èç¥¨æ°ééå¶ï¼ä¸è¶è50åªï¼
+    # 活跃股票不超过50只
     max_active_stocks = 50
-    active_stocks = plan_df[plan_df["target_weight"] > 0.005]  # æéå¤§äº0.5%çè§ä¸ºæ´»è·?
+    active_stocks = plan_df[plan_df["target_weight"] > 0.005]  # 大于0.5%视为活跃
     if len(active_stocks) > max_active_stocks:
-        # ææéæåºï¼äçå?0å?        top_stocks = active_stocks.nlargest(max_active_stocks, "target_weight")
+        # 只保留权重最大的50只
+        top_stocks = active_stocks.nlargest(max_active_stocks, "target_weight")
 
         for idx, row in plan_df.iterrows():
             if row["target_weight"] > 0.005 and idx not in top_stocks.index:
@@ -181,7 +189,7 @@ def apply_risk_concentration_limits(
 
                 plan_df.at[idx, "target_weight"] = 0.0
                 plan_df.at[idx, "action"] = "hold"
-                plan_df.at[idx, "rationale"] += " [é£æ§è°æ´: æ´»è·èç¥¨æ°ééå¶]"
+                plan_df.at[idx, "rationale"] += " [风控调整: 活跃股票限制]"
 
     return plan_df, risk_rejects
 
@@ -189,7 +197,7 @@ def apply_risk_concentration_limits(
 def generate_risk_stats(
     plan_df: pd.DataFrame, risk_rejects: list[dict[str, Any]]
 ) -> dict[str, Any]:
-    "çæé£æ§ç»è®æ¥å"
+    "生成风控统计数据"
     stats: dict[str, Any] = {
         "timestamp": datetime.now().isoformat(),
         "total_symbols": len(plan_df),
@@ -211,7 +219,8 @@ def generate_risk_stats(
         "risk_check_passed": True,
     }
 
-    # ç»è®åç±»é£æ§è§åçè§¦åæ¬æ?    rejection_stats = stats["risk_rejections"]
+    # 统计风控规则触发情况
+    rejection_stats = stats["risk_rejections"]
     rule_stats = rejection_stats["by_rule"]
 
     for reject in risk_rejects:
@@ -224,7 +233,7 @@ def generate_risk_stats(
 
 
 def main():
-    # è·åææ°çtest_runç®å½
+    # 路径指向test_run目录
     test_run_dir = Path("/app/runs")
     latest_run = sorted(test_run_dir.glob("test_run_*"))[-1]
 
@@ -240,10 +249,11 @@ def main():
     try:
         plan_df = load_fusion_plan(c4_dir)
     except FileNotFoundError as e:
-        print(f"éè¯¯: {e}")
+        print(f"错误: {e}")
         return False
 
-    # 获取当前持仓和现金信息    current_positions = get_mock_positions()
+    # 获取当前持仓和现金信息
+    current_positions = get_mock_positions()
     cash_info = get_mock_cash_info()
 
     print(f"\n当前持仓: {len(current_positions)} 只股票")

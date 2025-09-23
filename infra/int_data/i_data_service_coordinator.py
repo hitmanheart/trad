@@ -18,7 +18,8 @@ from .i_data_operation_service import OperationType
 
 class IDataServiceCoordinator(ABC):
     """数据服务协调器接口
-    统一的数据服务入口, 整合数据验证、缺口分析、完整性检查等功能    支持多种数据类型的处理, 提供一致的接口"""
+    统一的数据服务入口, 整合数据验证、缺口分析、完整性检查等功能
+    支持多种数据类型的处理, 提供一致的接口"""
 
     @abstractmethod
     def coordinate_data_download_interface(

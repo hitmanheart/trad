@@ -552,7 +552,8 @@ class DataPreprocessing:
             test_data = sorted_data.iloc[n_train + n_val :]
 
             logger.info(
-                f"数据分割完成 - 训练集: {len(train_data)}, 验证集: {len(val_data)}, 测试集: {len(test_data)}"
+                f"数据分割完成 - 训练集: {len(train_data)}, 验证集: {len(val_data)}, "
+                f"测试集: {len(test_data)}"
             )
 
             return train_data, val_data, test_data

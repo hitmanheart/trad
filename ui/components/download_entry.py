@@ -5,10 +5,11 @@
 消除各页面中重复的下载入口逻辑。
 """
 
-import time
 import threading
+import time
+from collections.abc import Callable
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any
 
 import streamlit as st
 
@@ -23,7 +24,7 @@ class DownloadEntry:
     def render_download_button(
         button_text: str,
         button_key: str,
-        download_config: Dict[str, Any],
+        download_config: dict[str, Any],
         on_confirm: Callable[[], None],
         disabled: bool = False,
         button_type: str = "primary"
@@ -57,7 +58,7 @@ class DownloadEntry:
         progress_key: str,
         data_name: str,
         initial_step: str = "初始化下载任务..."
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         初始化进度状态
         
@@ -99,7 +100,7 @@ class DownloadEntry:
         download_func: Callable[[], Any],
         progress_key: str,
         data_name: str,
-        trace_id: Optional[str] = None
+        trace_id: str | None = None
     ) -> None:
         """
         启动后台下载任务
@@ -179,7 +180,7 @@ class DownloadEntry:
         download_func: Callable[[], Any],
         progress_key: str,
         data_name: str,
-        trace_id: Optional[str] = None
+        trace_id: str | None = None
     ) -> threading.Thread:
         """
         启动线程下载任务
@@ -257,7 +258,7 @@ class DownloadEntry:
     @staticmethod
     def render_download_confirmation(
         title: str,
-        download_items: List[str],
+        download_items: list[str],
         button_text: str = "🚀 开始下载",
         button_key: str = "confirm_download"
     ) -> bool:
@@ -284,7 +285,7 @@ class DownloadEntry:
     @staticmethod
     def update_download_history(
         history_key: str,
-        record: Dict[str, Any],
+        record: dict[str, Any],
         max_records: int = 10
     ) -> None:
         """

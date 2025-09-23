@@ -26,7 +26,8 @@ class ImportPathUpdater(ast.NodeTransformer):
             "core.data.catalog_service": "infra.persistence.catalog_service",
             "core.data.data_integrity_service": "infra.persistence.data_integrity_service",
             "core.data.data_validation_framework": "infra.persistence.data_validation_framework",
-            "core.data.unified_data_access_service": "infra.persistence.unified_data_access_service",
+            "core.data.unified_data_access_service":
+                "infra.persistence.unified_data_access_service",
             "core.data.cache_strategy_manager": "infra.persistence.cache_strategy_manager",
             "core.data.data_service_coordinator": "infra.persistence.data_service_coordinator",
             "core.data.data_orchestrator": "infra.persistence.data_orchestrator",
@@ -139,7 +140,7 @@ def update_file_imports(file_path: Path) -> tuple[bool, str]:
         return False, f"处理失败: {e}"
 
 
-def find_python_files(root_dir: Path, exclude_patterns: set[str] = None) -> list[Path]:
+def find_python_files(root_dir: Path, exclude_patterns: set[str] | None = None) -> list[Path]:
     """查找所有Python文件"""
     if exclude_patterns is None:
         exclude_patterns = {

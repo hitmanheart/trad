@@ -385,7 +385,8 @@ class TestRewardSystemE2EIntegration:
 
         print(f"Performance test completed in {calculation_time:.2f} seconds")
         print(
-            f"Processed {len(results)} reward functions with {len(large_test_data['returns'])} data points"
+            f"Processed {len(results)} reward functions with "
+            f"{len(large_test_data['returns'])} data points"
         )
 
     def test_reward_system_error_resilience(self, setup_test_environment):

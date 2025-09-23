@@ -15,25 +15,33 @@ class OperationType(Enum):
     FULL_LOAD = "full_load"  # 全量加载
     INCREMENTAL = "incremental"  # 增量更新
     UNIFIED_DOWNLOAD = "unified_download"  # 统一下载（基于缺口分析）
-    STATUS_CHECK = "status_check"  # 状态检
+    STATUS_CHECK = "status_check"  # 状态检查
 
 
 class TaskStatus(Enum):
-    """任务状态枚"""
+    """任务状态枚举"""
 
-    PENDING = "pending"  # 待执    RUNNING = "running"  # 执行    COMPLETED = "completed"  # 已完    FAILED = "failed"  # 失败
-    CANCELLED = "cancelled"  # 已取
+    PENDING = "pending"  # 待执行
+    RUNNING = "running"  # 执行中
+    COMPLETED = "completed"  # 已完成
+    FAILED = "failed"  # 失败
+    CANCELLED = "cancelled"  # 已取消
 
 
 class IDataOperationService(ABC):
     """数据操作服务接口
 
-    定义统一的数据操作抽象, 支持    - 数据状态检    - 批量数据获取和更    - 任务管理和进度跟    - 智能决策（全增量    - 异步任务执行
+    定义统一的数据操作抽象, 支持:
+    - 数据状态检查
+    - 批量数据获取和更新
+    - 任务管理和进度跟踪
+    - 智能决策（全增量）
+    - 异步任务执行
     """
 
     @abstractmethod
     def check_data_status(self) -> dict[str, Any]:
-        """检查数据状
+        """检查数据状态
         Returns:
             数据状态信息字典, 包含各类数据的完整性、最新日期等
         """
@@ -44,7 +52,7 @@ class IDataOperationService(ABC):
         """获取股票代码列表
 
         Args:
-            use_full_market: 是否使用全市场数
+            use_full_market: 是否使用全市场数据
         Returns:
             股票代码列表
         """
@@ -70,7 +78,8 @@ class IDataOperationService(ABC):
         """异步触发增量数据更新
 
         Args:
-            data_status: 数据状态信息, None时自动检            trace_id: 追踪ID
+            data_status: 数据状态信息, None时自动检查
+            trace_id: 追踪ID
 
         Returns:
             是否成功启动任务
@@ -84,7 +93,8 @@ class IDataOperationService(ABC):
         """触发统一数据下载（基于缺口分析）
 
         Args:
-            dry_run: 是否为预演模            trace_id: 追踪ID
+            dry_run: 是否为预演模式
+            trace_id: 追踪ID
 
         Returns:
             执行结果信息字典
@@ -100,11 +110,12 @@ class IDataOperationService(ABC):
         use_cache: bool = False,
         trace_id: str | None = None,
     ) -> dict[str, Any]:
-        """编排统一数据分析和下
+        """编排统一数据分析和下载
         Args:
             stock_symbols: 股票代码列表
             index_symbols: 指数代码列表
-            enable_integrity_check: 是否启用完整性检            use_cache: 是否使用缓存
+            enable_integrity_check: 是否启用完整性检查
+            use_cache: 是否使用缓存
             trace_id: 追踪ID
 
         Returns:
@@ -114,11 +125,12 @@ class IDataOperationService(ABC):
 
     @abstractmethod
     def check_task_status(self, task_id: str | None = None) -> dict[str, Any]:
-        """检查任务状
+        """检查任务状态
         Args:
-            task_id: 任务ID, None时返回当前活跃任务状
+            task_id: 任务ID, None时返回当前活跃任务状态
         Returns:
-            任务状态信息字"""
+            任务状态信息字典
+        """
         pass
 
     @abstractmethod
@@ -126,7 +138,7 @@ class IDataOperationService(ABC):
         """停止任务
 
         Args:
-            task_id: 任务ID, None时停止当前活跃任
+            task_id: 任务ID, None时停止当前活跃任务
         Returns:
             是否成功停止
         """
@@ -139,7 +151,8 @@ class IDataOperationService(ABC):
         """获取操作历史
 
         Args:
-            operation_type: 操作类型过滤, None时返回所有类            limit: 返回记录数限
+            operation_type: 操作类型过滤, None时返回所有类型
+            limit: 返回记录数限制
         Returns:
             操作历史记录列表
         """

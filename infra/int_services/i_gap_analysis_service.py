@@ -63,7 +63,10 @@ class UnifiedGapAnalysisResult:
 class IGapAnalysisService(ABC):
     """缺口分析服务接口
 
-    定义统一的缺口分析抽象, 支持    - 多种数据类型的缺口检    - 智能缓存和刷新策    - Gate策略保护机制
+    定义统一的缺口分析抽象, 支持
+    - 多种数据类型的缺口检
+    - 智能缓存和刷新策
+    - Gate策略保护机制
     - 标准化的统计口径
     - 完整的审计追"""
 
@@ -82,7 +85,10 @@ class IGapAnalysisService(ABC):
         Args:
             symbols: 指定的标的代码列表, None时根据use_full_market决定范围
             data_type: 数据类型
-            use_full_market: 是否使用全市场数            force_refresh: 是否强制刷新, 忽略缓            trace_id: 追踪ID, 用于审计日志贯            start_date: 开始日期, YYYY-MM-DD格式
+            use_full_market: 是否使用全市场数
+            force_refresh: 是否强制刷新, 忽略缓
+            trace_id: 追踪ID, 用于审计日志贯
+            start_date: 开始日期, YYYY-MM-DD格式
             end_date: 结束日期, YYYY-MM-DD格式
 
         Returns:

@@ -428,7 +428,8 @@ class BackgroundServicePage(BasePage):
                                 )
                             else:
                                 st.warning(
-                                    f"部分配置应用失败：{success_count}/{total_count} 个服务配置应用成功"
+                                    f"部分配置应用失败：{success_count}/{total_count} "
+                                    f"个服务配置应用成功"
                                 )
 
                                 # 显示失败的服务

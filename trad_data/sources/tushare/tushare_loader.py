@@ -161,13 +161,32 @@ class TushareLoader(BaseDataLoader):
         return symbol
 
     def load_stock_daily(
-        self, stock_code: str, start_date: str, end_date: str, **kwargs
+        self, symbol: str, start_date: str, end_date: str, adjust: str = "qfq", **kwargs
     ) -> pd.DataFrame | None:
         """
         从Tushare获取A股日线行情数据。
+
+        Args:
+            symbol (str): 股票代码，6位数字格式，如 '000001'
+            start_date (str): 开始日期，格式为 'YYYYMMDD'
+            end_date (str): 结束日期，格式为 'YYYYMMDD'
+            adjust (str): 复权类型，默认为 'qfq'（前复权）
+            **kwargs: 其他参数
+
+        Returns:
+            pd.DataFrame | None: 包含以下字段的DataFrame：
+                - symbol: 股票代码（统一格式，如 '000001'）
+                - trade_date: 交易日期（格式：'YYYYMMDD'）
+                - open: 开盘价
+                - high: 最高价
+                - low: 最低价
+                - close: 收盘价
+                - vol: 成交量
+                - amount: 成交额
+
         当请求的数据范围无数据时，自动尝试获取最近30天的数据。
         """
-        ts_code = self._to_ts_symbol(stock_code)
+        ts_code = self._to_ts_symbol(symbol)
         max_attempts = self.rate_limit_retry_count
 
         # 转换日期格式：YYYY-MM-DD -> YYYYMMDD
@@ -251,12 +270,12 @@ class TushareLoader(BaseDataLoader):
         return self.load_stock_daily(symbol, start_date, end_date, **kwargs)
 
     def load_stock_minute(
-        self, stock_code: str, start_date: str, end_date: str, freq: str = "1min", **kwargs
+        self, symbol: str, start_date: str, end_date: str, freq: str = "1min", **kwargs
     ) -> pd.DataFrame | None:
         """
         从Tushare获取A股分钟级行情数据。
         """
-        ts_code = self._to_ts_symbol(stock_code)
+        ts_code = self._to_ts_symbol(symbol)
         max_attempts = self.rate_limit_retry_count
 
         # 转换日期格式：YYYY-MM-DD -> YYYYMMDD
@@ -307,27 +326,38 @@ class TushareLoader(BaseDataLoader):
         return None
 
     def load_index_daily(
-        self, index_code: str, start_date: str, end_date: str, **kwargs
+        self, symbol: str, start_date: str, end_date: str, **kwargs
     ) -> pd.DataFrame | None:
-        """加载指数日线数据"""
-        return self._load_index_data_impl(index_code, start_date, end_date, **kwargs)
+        """
+        加载指数日线数据。
+        
+        Args:
+            symbol: 指数代码，支持格式：000001.SH, 399001.SZ 等
+            start_date: 开始日期，格式：YYYY-MM-DD
+            end_date: 结束日期，格式：YYYY-MM-DD
+            **kwargs: 其他参数
+            
+        Returns:
+            包含symbol字段的DataFrame或None
+        """
+        return self._load_index_data_impl(symbol, start_date, end_date, **kwargs)
 
     def load_index_data(
-        self, index_code: str, start_date: str, end_date: str, frequency: str = "daily", **kwargs
+        self, symbol: str, start_date: str, end_date: str, frequency: str = "daily", **kwargs
     ) -> pd.DataFrame | None:
         """加载指数数据（兼容接口）"""
         if frequency == "daily":
-            return self.load_index_daily(index_code, start_date, end_date, **kwargs)
+            return self.load_index_daily(symbol, start_date, end_date, **kwargs)
         else:
             raise ValueError(f"不支持的频率: {frequency}")
 
     def _load_index_data_impl(
-        self, index_code: str, start_date: str, end_date: str, **kwargs
+        self, symbol: str, start_date: str, end_date: str, **kwargs
     ) -> pd.DataFrame | None:
         """
         从Tushare获取指数日线行情数据。
         """
-        ts_code = self._to_ts_symbol(index_code)
+        ts_code = self._to_ts_symbol(symbol)
         max_attempts = self.rate_limit_retry_count
 
         # 转换日期格式：YYYY-MM-DD -> YYYYMMDD
@@ -398,8 +428,8 @@ class TushareLoader(BaseDataLoader):
                     logger.warning("No stock basic data returned from Tushare")
                     return pd.DataFrame()
 
-                # 转换股票代码格式为标准格式
-                df["symbol"] = df["ts_code"].str.replace(r"\.[A-Z]+$", "", regex=True)
+                # 使用完整ts_code作为symbol，与load_stock_daily/load_stock_minute保持一致
+                df["symbol"] = df["ts_code"]
 
                 # 重命名列名以符合标准格式
                 df = df.rename(

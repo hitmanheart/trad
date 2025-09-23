@@ -18,7 +18,7 @@ class TestDataManagementPageIntegration(unittest.TestCase):
         if hasattr(st, 'session_state'):
             for key in list(st.session_state.keys()):
                 del st.session_state[key]
-        
+
         self.page = DataManagementPage()
         self.page.data_adapter = MagicMock()
         self.page.refresh_manager = MagicMock()
@@ -33,13 +33,13 @@ class TestDataManagementPageIntegration(unittest.TestCase):
             "estimated_time": "10分钟",
             "data_volume": "100MB"
         }
-        
+
         # 调用方法
         self.page._start_news_download(100, "所有可用源")
-        
+
         # 验证DownloadEntry.initialize_progress_state被调用
         mock_init_progress.assert_called_once_with(
-            "news_download_progress", 
+            "news_download_progress",
             "新闻数据(所有可用源)"
         )
 
@@ -54,7 +54,7 @@ class TestDataManagementPageIntegration(unittest.TestCase):
             symbols=["000001", "000002"],
             index_symbols=["000300", "000905"]
         )
-        
+
         # 验证DownloadEntry.start_background_download被调用
         mock_start_bg.assert_called_once()
         call_args = mock_start_bg.call_args
@@ -68,10 +68,10 @@ class TestDataManagementPageIntegration(unittest.TestCase):
     def test_download_with_retry_uses_download_entry(self, mock_handle_retry, mock_check_timeout):
         """测试_download_with_retry使用DownloadEntry组件处理重试逻辑"""
         mock_check_timeout.return_value = False  # 没有超时
-        
+
         # 调用方法
         self.page._download_with_retry("stock", "stock_progress")
-        
+
         # 验证DownloadEntry方法被调用
         mock_check_timeout.assert_called_once_with("stock_progress")
         mock_handle_retry.assert_called_once()
@@ -85,10 +85,10 @@ class TestDataManagementPageIntegration(unittest.TestCase):
     def test_download_with_retry_respects_timeout(self, mock_check_timeout):
         """测试_download_with_retry尊重超时冷却时间"""
         mock_check_timeout.return_value = True  # 有超时
-        
+
         # 调用方法
         self.page._download_with_retry("stock", "stock_progress")
-        
+
         # 验证超时检查被调用，且refresh_manager被触发
         mock_check_timeout.assert_called_once_with("stock_progress")
         self.page.refresh_manager.refresh_on_user_action.assert_called_once_with("retry_waiting")
@@ -99,7 +99,7 @@ class TestDataManagementPageIntegration(unittest.TestCase):
         self.page.data_adapter.trigger_news_download.return_value = {
             "error": "网络连接失败"
         }
-        
+
         with patch('streamlit.error') as mock_error:
             self.page._start_news_download(100, "百度经济热点")
             mock_error.assert_called_with("分析失败: 网络连接失败")
@@ -109,8 +109,10 @@ class TestDataManagementPageIntegration(unittest.TestCase):
         """测试简化下载的工作函数逻辑"""
         # 模拟成功的下载
         self.page.data_adapter.trigger_unified_download.return_value = True
-        
-        with patch('ui.components.download_entry.DownloadEntry.start_background_download') as mock_start_bg:
+
+        with patch(
+            'ui.components.download_entry.DownloadEntry.start_background_download'
+        ) as mock_start_bg:
             self.page._start_simplified_download(
                 stock_needs_download=True,
                 fund_needs_download=True,
@@ -118,13 +120,13 @@ class TestDataManagementPageIntegration(unittest.TestCase):
                 symbols=["000001"],
                 index_symbols=[]
             )
-            
+
             # 获取传递给DownloadEntry的工作函数
             download_func = mock_start_bg.call_args[1]["download_func"]
-            
+
             # 执行工作函数
             result = download_func()
-            
+
             # 验证结果
             self.assertTrue(result)
             # 验证股票和基金下载被调用

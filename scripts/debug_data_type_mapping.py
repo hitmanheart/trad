@@ -35,7 +35,8 @@ def debug_data_type_mapping():
             try:
                 info = manager.get_core_type_info(data_type)
                 print(
-                    f"✅ 数据类型 {data_type.value} 信息获取成功: {info.display_name if info else 'None'}"
+                    f"✅ 数据类型 {data_type.value} 信息获取成功: "
+                    f"{info.display_name if info else 'None'}"
                 )
             except Exception as e:
                 print(f"❌ 数据类型 {data_type.value} 信息获取失败: {e}")
