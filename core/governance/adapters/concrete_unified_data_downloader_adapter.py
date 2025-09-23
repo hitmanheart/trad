@@ -4,11 +4,12 @@ import logging
 from datetime import datetime
 from typing import Any
 
+from infra.interfaces.i_config_manager import IConfigManager
+
 from core.governance.adapters.base_unified_data_downloader_adapter import (
     BaseUnifiedDataDownloaderAdapter,
 )
 from core.service_interfaces.unified_data_downloader import UnifiedDataDownloader
-from infra.interfaces.i_config_manager import IConfigManager
 
 
 class ConcreteUnifiedDataDownloaderAdapter(BaseUnifiedDataDownloaderAdapter):

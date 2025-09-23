@@ -182,9 +182,7 @@ class PositionSizer:
                 return -(portfolio_return - 0.5 * self.risk_aversion * portfolio_variance)
 
             # 约束条件
-            constraints = [
-                {"type": "eq", "fun": lambda w: np.sum(w) - 1.0}  # 权重和为1
-            ]
+            constraints = [{"type": "eq", "fun": lambda w: np.sum(w) - 1.0}]  # 权重和为1
 
             # 边界条件
             bounds = [(self.min_weight, self.max_weight) for _ in range(n_assets)]

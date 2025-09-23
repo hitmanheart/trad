@@ -16,7 +16,6 @@ from typing import Any
 
 import pandas as pd
 
-from core.services.gap_analysis_service import get_gap_analysis_service
 from infra.int_data.i_data_integrity_service import (
     IntegrityCheckLevel,
     IntegrityCheckReport,
@@ -45,7 +44,8 @@ class DataIntegrityService:
 
     def __init__(self, config_manager=None):
         self.config_manager = config_manager
-        self.gap_analysis_service = get_gap_analysis_service()
+        # 延迟导入避免循环依赖
+        self.gap_analysis_service = None
         self.validation_framework = DataValidationFramework()
         self.data_validator = DataValidator()
 
@@ -56,6 +56,14 @@ class DataIntegrityService:
             "missing_data_threshold": 0.1,  # 缺失数据阈值
             "outlier_threshold": 0.05,  # 异常值阈值
         }
+
+    def _get_gap_analysis_service(self):
+        """延迟获取gap_analysis_service，避免循环导入"""
+        if self.gap_analysis_service is None:
+            from core.services.gap_analysis_service import get_gap_analysis_service
+
+            self.gap_analysis_service = get_gap_analysis_service()
+        return self.gap_analysis_service
 
     def check_data_integrity(
         self,
@@ -98,15 +106,15 @@ class DataIntegrityService:
                 passed_count += 1
 
         # 生成报告
-        report = IntegrityReport(
-            timestamp=start_time.isoformat(),
+        report = IntegrityCheckReport(
             check_level=level,
-            total_symbols=len(symbols),
-            passed_symbols=passed_count,
-            failed_symbols=failed_count,
+            total_files=len(symbols),
+            valid_files=passed_count,
+            invalid_files=failed_count,
             issues=issues,
+            check_duration=(datetime.now() - start_time).total_seconds(),
+            timestamp=start_time.isoformat(),
             summary=self._generate_summary(issues),
-            recommendations=self._generate_recommendations(issues),
         )
 
         logger.info(f"数据完整性检查完成: {passed_count}/{len(symbols)} 通过")
@@ -125,7 +133,7 @@ class DataIntegrityService:
         issues.extend(file_issues)
 
         # 如果文件不存在, 跳过后续检查
-        if any(issue.category == "file_missing" for issue in file_issues):
+        if any(issue.issue_type == "file_missing" for issue in file_issues):
             return issues
 
         # 2. 标准检查: 数据有效性
@@ -157,9 +165,9 @@ class DataIntegrityService:
             if not csv_files:
                 issues.append(
                     IntegrityIssue(
-                        level="error",
-                        category="file_missing",
-                        message=f"股票 {symbol} 目录存在但无CSV文件",
+                        issue_type="file_missing",
+                        severity="error",
+                        description=f"股票 {symbol} 目录存在但无CSV文件",
                         symbol=symbol,
                         file_path=symbol_dir,
                     )
@@ -170,9 +178,9 @@ class DataIntegrityService:
             if not flat_files:
                 issues.append(
                     IntegrityIssue(
-                        level="error",
-                        category="file_missing",
-                        message=f"股票 {symbol} 无数据文件",
+                        issue_type="file_missing",
+                        severity="error",
+                        description=f"股票 {symbol} 无数据文件",
                         symbol=symbol,
                         file_path=data_dir,
                     )
@@ -196,9 +204,9 @@ class DataIntegrityService:
                 if file_size < self.default_config["file_size_threshold"]:
                     issues.append(
                         IntegrityIssue(
-                            level="warning",
-                            category="data_invalid",
-                            message=f"文件过小: {file_size} 字节",
+                            issue_type="data_invalid",
+                            severity="warning",
+                            description=f"文件过小: {file_size} 字节",
                             symbol=symbol,
                             file_path=file_path,
                         )
@@ -211,9 +219,9 @@ class DataIntegrityService:
                     if df.empty:
                         issues.append(
                             IntegrityIssue(
-                                level="error",
-                                category="data_invalid",
-                                message="数据文件为空",
+                                issue_type="data_invalid",
+                                severity="error",
+                                description="数据文件为空",
                                 symbol=symbol,
                                 file_path=file_path,
                             )
@@ -225,9 +233,9 @@ class DataIntegrityService:
                     if missing_columns:
                         issues.append(
                             IntegrityIssue(
-                                level="error",
-                                category="data_invalid",
-                                message=f"缺少必要列: {missing_columns}",
+                                issue_type="data_invalid",
+                                severity="error",
+                                description=f"缺少必要列: {missing_columns}",
                                 symbol=symbol,
                                 file_path=file_path,
                             )
@@ -236,9 +244,9 @@ class DataIntegrityService:
                 except Exception as e:
                     issues.append(
                         IntegrityIssue(
-                            level="error",
-                            category="data_invalid",
-                            message=f"无法读取数据文件: {str(e)}",
+                            issue_type="data_invalid",
+                            severity="error",
+                            description=f"无法读取数据文件: {str(e)}",
                             symbol=symbol,
                             file_path=file_path,
                         )
@@ -247,9 +255,9 @@ class DataIntegrityService:
         except Exception as e:
             issues.append(
                 IntegrityIssue(
-                    level="error",
-                    category="data_invalid",
-                    message=f"数据有效性检查失败: {str(e)}",
+                    issue_type="data_invalid",
+                    severity="error",
+                    description=f"数据有效性检查失败: {str(e)}",
                     symbol=symbol,
                 )
             )
@@ -281,9 +289,9 @@ class DataIntegrityService:
                         if missing_ratio > self.default_config["missing_data_threshold"]:
                             issues.append(
                                 IntegrityIssue(
-                                    level="warning",
-                                    category="quality_low",
-                                    message=f"缺失数据比例过高: {missing_ratio:.2%}",
+                                    issue_type="quality_low",
+                                    severity="warning",
+                                    description=f"缺失数据比例过高: {missing_ratio:.2%}",
                                     symbol=symbol,
                                     file_path=file_path,
                                     details={"missing_ratio": missing_ratio},
@@ -295,9 +303,9 @@ class DataIntegrityService:
                         for issue in validation_result["issues"]:
                             issues.append(
                                 IntegrityIssue(
-                                    level="warning",
-                                    category="quality_low",
-                                    message=f"数据质量问题: {issue}",
+                                    issue_type="quality_low",
+                                    severity="warning",
+                                    description=f"数据质量问题: {issue}",
                                     symbol=symbol,
                                     file_path=file_path,
                                 )
@@ -306,9 +314,9 @@ class DataIntegrityService:
                 except Exception as e:
                     issues.append(
                         IntegrityIssue(
-                            level="warning",
-                            category="quality_low",
-                            message=f"数据质量检查失败: {str(e)}",
+                            issue_type="quality_low",
+                            severity="warning",
+                            description=f"数据质量检查失败: {str(e)}",
                             symbol=symbol,
                             file_path=file_path,
                         )
@@ -338,9 +346,9 @@ class DataIntegrityService:
                         if symbol in issue_msg:
                             issues.append(
                                 IntegrityIssue(
-                                    level="warning",
-                                    category="metadata_inconsistent",
-                                    message=issue_msg,
+                                    issue_type="metadata_inconsistent",
+                                    severity="warning",
+                                    description=issue_msg,
                                     symbol=symbol,
                                     file_path=metadata_path,
                                 )
@@ -386,15 +394,15 @@ class DataIntegrityService:
         """
         summary = {
             "total_issues": len(issues),
-            "error_count": len([i for i in issues if i.level == "error"]),
-            "warning_count": len([i for i in issues if i.level == "warning"]),
-            "info_count": len([i for i in issues if i.level == "info"]),
+            "error_count": len([i for i in issues if i.severity == "error"]),
+            "warning_count": len([i for i in issues if i.severity == "warning"]),
+            "info_count": len([i for i in issues if i.severity == "info"]),
             "categories": {},
         }
 
         # 按类别统计
         for issue in issues:
-            category = issue.category
+            category = issue.issue_type
             if category not in summary["categories"]:
                 summary["categories"][category] = 0
             summary["categories"][category] += 1
@@ -410,7 +418,7 @@ class DataIntegrityService:
         # 统计问题类型
         issue_categories = {}
         for issue in issues:
-            category = issue.category
+            category = issue.issue_type
             if category not in issue_categories:
                 issue_categories[category] = 0
             issue_categories[category] += 1
@@ -468,12 +476,12 @@ class DataIntegrityService:
         )
 
         # 判断是否可以显示"无需下载"
-        critical_issues = [issue for issue in report.issues if issue.level == "error"]
+        critical_issues = [issue for issue in report.issues if issue.severity == "error"]
         valid = len(critical_issues) == 0
 
         result = {
             "valid": valid,
-            "issues": [issue.message for issue in report.issues],
+            "issues": [issue.description for issue in report.issues],
             "recommendations": report.recommendations,
             "summary": report.summary,
         }

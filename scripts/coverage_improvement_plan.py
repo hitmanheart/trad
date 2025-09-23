@@ -284,16 +284,16 @@ class CoverageAnalyzer:
         for module in high_priority_modules:
             module_name = module["name"].replace("/", "_").replace(".py", "")
             test_content = f'''
-# 示例测试用例：{module['name']}
-# 当前覆盖率：{module['current_coverage']:.1f}%
-# 目标覆盖率：{module['target_coverage']:.1f}%
+# 示例测试用例：{module["name"]}
+# 当前覆盖率：{module["current_coverage"]:.1f}%
+# 目标覆盖率：{module["target_coverage"]:.1f}%
 
 import unittest
 from unittest.mock import Mock, patch
 import pytest
 
-class Test{module_name.title().replace('_', '')}(unittest.TestCase):
-    """测试 {module['name']} 模块"""
+class Test{module_name.title().replace("_", "")}(unittest.TestCase):
+    """测试 {module["name"]} 模块"""
 
     def setUp(self):
         """测试前置设置"""

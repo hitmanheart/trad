@@ -16,7 +16,7 @@ def test_backtest_imports():
             print("✅ 回测引擎文件存在")
         else:
             print("❌ 回测引擎文件不存在")
-            return False
+            raise AssertionError("回测引擎文件不存在")
 
         # 检查核心模块
         core_path = os.path.join("core", "data")
@@ -24,7 +24,7 @@ def test_backtest_imports():
             print("✅ core.data 目录存在")
         else:
             print("❌ core.data 目录不存在")
-            return False
+            raise AssertionError("core.data 目录不存在")
 
         # 检查services目录
         services_path = os.path.join("core", "services")
@@ -32,14 +32,14 @@ def test_backtest_imports():
             print("✅ core.services 目录存在")
         else:
             print("❌ core.services 目录不存在")
-            return False
+            raise AssertionError("core.services 目录不存在")
 
         print("\n回测功能基础结构正常")
-        return True
+        assert True  # 测试通过
 
     except Exception as e:
         print(f"❌ 回测功能测试失败: {e}")
-        return False
+        raise AssertionError(f"回测功能测试失败: {e}") from e
 
 
 def test_import_fixes():
@@ -62,17 +62,17 @@ def test_import_fixes():
                 # 检查是否还有旧的导入语句
                 if "from services." in content and "from core.services." not in content:
                     print(f"❌ {file_path} 仍有未修复的导入")
-                    return False
+                    raise AssertionError(f"导入修复失败: {file_path} 仍有未修复的导入")
                 else:
                     print(f"✅ {file_path} 导入修复正常")
             else:
                 print(f"! {file_path} 文件不存在")
 
-        return True
+        assert True  # 所有检查通过
 
     except Exception as e:
         print(f"❌ 导入修复测试失败: {e}")
-        return False
+        raise AssertionError(f"导入修复测试失败: {e}") from e
 
 
 def test_syntax_check():
@@ -94,15 +94,15 @@ def test_syntax_check():
                     print(f"✅ {file_path} 语法正确")
                 except py_compile.PyCompileError as e:
                     print(f"❌ {file_path} 语法错误: {e}")
-                    return False
+                    raise AssertionError(f"语法错误: {file_path} - {e}") from e
             else:
                 print(f"! {file_path} 文件不存在")
 
-        return True
+        assert True  # 所有语法检查通过
 
     except Exception as e:
         print(f"❌ 语法检查失败: {e}")
-        return False
+        raise AssertionError(f"语法检查失败: {e}") from e
 
 
 if __name__ == "__main__":
@@ -116,9 +116,9 @@ if __name__ == "__main__":
     syntax_ok = test_syntax_check()
 
     print("\n=== 总结 ===")
-    print(f'回测结构: {"正常" if backtest_ok else "异常"}')
-    print(f'导入修复: {"正常" if import_ok else "异常"}')
-    print(f'语法检查: {"正常" if syntax_ok else "异常"}')
+    print(f"回测结构: {'正常' if backtest_ok else '异常'}")
+    print(f"导入修复: {'正常' if import_ok else '异常'}")
+    print(f"语法检查: {'正常' if syntax_ok else '异常'}")
 
     overall_ok = backtest_ok and import_ok and syntax_ok
-    print(f'整体状态: {"正常" if overall_ok else "异常"}')
+    print(f"整体状态: {'正常' if overall_ok else '异常'}")

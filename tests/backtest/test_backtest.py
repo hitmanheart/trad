@@ -12,10 +12,10 @@ def test_backtest_imports():
         print("✅ 回测结果分析器导入成功")
 
         print("\n回测功能核心模块导入正常")
-        return True
+        assert True  # 导入成功
     except Exception as e:
         print(f"❌ 回测功能导入失败: {e}")
-        return False
+        raise AssertionError(f"回测功能导入失败: {e}") from e
 
 
 def test_core_data_interfaces():
@@ -32,10 +32,10 @@ def test_core_data_interfaces():
         else:
             print("❌ core.data.interfaces 目录不存在")
 
-        return True
+        assert True  # 测试完成
     except Exception as e:
         print(f"❌ core.data 测试失败: {e}")
-        return False
+        raise AssertionError(f"core.data 测试失败: {e}") from e
 
 
 if __name__ == "__main__":
@@ -46,5 +46,5 @@ if __name__ == "__main__":
     interfaces_ok = test_core_data_interfaces()
 
     print("\n=== 总结 ===")
-    print(f'回测功能: {"正常" if backtest_ok else "异常"}')
-    print(f'Core接口: {"正常" if interfaces_ok else "异常"}')
+    print(f"回测功能: {'正常' if backtest_ok else '异常'}")
+    print(f"Core接口: {'正常' if interfaces_ok else '异常'}")

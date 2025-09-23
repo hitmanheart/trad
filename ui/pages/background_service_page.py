@@ -9,7 +9,6 @@
 """
 
 import json
-import time
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -23,6 +22,7 @@ from core.services.background_service_manager import (
     get_service_manager,
 )
 from ui.base.ui_base import BasePage
+from ui.utils.smart_refresh_manager import RefreshTrigger, get_smart_refresh_manager
 from utils.error_handler import error_handler
 
 logger = get_logger(__name__)
@@ -39,6 +39,7 @@ class BackgroundServicePage(BasePage):
         """初始化后台服务管理页面"""
         super().__init__(page_id="background_service", title="🔧 后台服务管理")
         self.service_manager = get_service_manager()
+        self.refresh_manager = get_smart_refresh_manager()
 
         # 初始化会话状态
         if "service_auto_refresh" not in st.session_state:
@@ -151,8 +152,12 @@ class BackgroundServicePage(BasePage):
 
         # 自动刷新逻辑
         if st.session_state.service_auto_refresh:
-            time.sleep(st.session_state.service_refresh_interval)
-            st.rerun()
+            self.refresh_manager.request_refresh(
+                trigger=RefreshTrigger.PERIODIC,
+                current_state={"source": "service_overview"},
+                delay=st.session_state.service_refresh_interval,
+            )
+            return
 
     def _render_service_control(self) -> None:
         """渲染服务控制标签页"""
@@ -223,7 +228,8 @@ class BackgroundServicePage(BasePage):
                             st.success(f"服务 {service_info['display_name']} 启动成功")
                         else:
                             st.error(f"服务 {service_info['display_name']} 启动失败")
-                        time.sleep(1)
+                        self.refresh_manager.refresh_on_user_action("service_control")
+                        return
                         st.rerun()
 
             with col2:
@@ -238,7 +244,8 @@ class BackgroundServicePage(BasePage):
                             st.success(f"服务 {service_info['display_name']} 停止成功")
                         else:
                             st.error(f"服务 {service_info['display_name']} 停止失败")
-                        time.sleep(1)
+                        self.refresh_manager.refresh_on_user_action("service_logs")
+                        return
                         st.rerun()
 
             with col3:
@@ -253,7 +260,8 @@ class BackgroundServicePage(BasePage):
                             st.success(f"服务 {service_info['display_name']} 重启成功")
                         else:
                             st.error(f"服务 {service_info['display_name']} 重启失败")
-                        time.sleep(1)
+                        self.refresh_manager.refresh_on_user_action("service_metrics")
+                        return
                         st.rerun()
 
             with col4:
@@ -430,7 +438,8 @@ class BackgroundServicePage(BasePage):
                                     if not success
                                 ]
                                 if failed_services:
-                                    st.error(f"应用失败的服务: {', '.join(failed_services)}")
+                                    failed_services_str = ", ".join(failed_services)
+                                    st.error(f"应用失败的服务: {failed_services_str}")
 
                             # 刷新页面以显示新配置
                             st.rerun()

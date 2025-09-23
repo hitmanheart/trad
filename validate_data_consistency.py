@@ -5,13 +5,13 @@
 对比已有-应有-差距三项数字的一致性
 """
 
-import sys
-
-sys.path.insert(0, "/app")
-
 import os
+import sys
 from datetime import datetime
 from pathlib import Path
+
+# 将项目路径添加到系统路径中
+sys.path.insert(0, "/app")
 
 from config.path_manager import get_path_manager
 from core.services.gap_analysis_service import get_gap_analysis_service

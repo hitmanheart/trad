@@ -215,11 +215,11 @@ class DataContract:
                 errors.append(f"字段 {field_name} 长度超限, 最大长度 {rules['max_length']}")
 
         # 数值范围检查
-        if "min_value" in rules and isinstance(value, (int, float)):
+        if "min_value" in rules and isinstance(value, int | float):
             if value < rules["min_value"]:
                 errors.append(f"字段 {field_name} 值过小, 最小值 {rules['min_value']}")
 
-        if "max_value" in rules and isinstance(value, (int, float)):
+        if "max_value" in rules and isinstance(value, int | float):
             if value > rules["max_value"]:
                 errors.append(f"字段 {field_name} 值过大, 最大值 {rules['max_value']}")
 
@@ -234,13 +234,118 @@ class DataContract:
         """验证约束条件"""
         errors = []
 
-        for constraint_name, constraint_rule in self.constraints.items():
+        for constraint_name, constraint_config in self.constraints.items():
             try:
-                # 这里可以扩展更复杂的约束验证逻辑
-                if not self._evaluate_constraint(data, constraint_rule):
-                    errors.append(f"约束条件失败: {constraint_name}")
+                if constraint_name == "unique_fields":
+                    # 检查字段值的唯一性（需要外部数据源支持）
+                    pass
+                elif constraint_name == "conditional_required":
+                    # 条件必需字段
+                    condition_field = constraint_config.get("condition_field")
+                    condition_value = constraint_config.get("condition_value")
+                    required_fields = constraint_config.get("required_fields", [])
+
+                    if condition_field in data and data[condition_field] == condition_value:
+                        for field in required_fields:
+                            if field not in data or data[field] is None:
+                                errors.append(
+                                    f"条件必需字段缺失: {field} "
+                                    f"(当 {condition_field}={condition_value} 时)"
+                                )
+                elif constraint_name == "cross_field_validation":
+                    # 跨字段验证
+                    validation_rules = constraint_config.get("rules", [])
+                    for rule in validation_rules:
+                        rule_type = rule.get("type")
+                        if rule_type == "field_comparison":
+                            field1 = rule.get("field1")
+                            field2 = rule.get("field2")
+                            operator = rule.get("operator", "==")
+
+                            if field1 in data and field2 in data:
+                                val1, val2 = data[field1], data[field2]
+                                if not self._compare_values(val1, val2, operator):
+                                    errors.append(f"跨字段验证失败: {field1} {operator} {field2}")
+                        elif rule_type == "sum_validation":
+                            fields = rule.get("fields", [])
+                            expected_sum = rule.get("expected_sum")
+                            tolerance = rule.get("tolerance", 0)
+
+                            if all(field in data for field in fields):
+                                actual_sum = sum(
+                                    data[field]
+                                    for field in fields
+                                    if isinstance(data[field], int | float)
+                                )
+                                if abs(actual_sum - expected_sum) > tolerance:
+                                    errors.append(
+                                        f"字段求和验证失败: 期望 {expected_sum}, 实际 {actual_sum}"
+                                    )
+                elif constraint_name == "business_rules":
+                    # 业务规则验证
+                    rules = constraint_config.get("rules", [])
+                    for rule in rules:
+                        rule_name = rule.get("name", "未命名规则")
+                        rule_errors = self._validate_business_rule(data, rule)
+                        if rule_errors:
+                            errors.extend([f"{rule_name}: {err}" for err in rule_errors])
+
             except Exception as e:
-                errors.append(f"约束条件评估错误 {constraint_name}: {str(e)}")
+                errors.append(f"约束验证异常 {constraint_name}: {e}")
+
+        return errors
+
+    def _compare_values(self, val1: Any, val2: Any, operator: str) -> bool:
+        """比较两个值"""
+        try:
+            if operator == "==":
+                return val1 == val2
+            elif operator == "!=":
+                return val1 != val2
+            elif operator == ">":
+                return val1 > val2
+            elif operator == ">=":
+                return val1 >= val2
+            elif operator == "<":
+                return val1 < val2
+            elif operator == "<=":
+                return val1 <= val2
+            else:
+                return False
+        except (TypeError, ValueError):
+            return False
+
+    def _validate_business_rule(self, data: dict[str, Any], rule: dict[str, Any]) -> list[str]:
+        """验证业务规则"""
+        errors = []
+        rule_type = rule.get("type")
+
+        if rule_type == "range_check":
+            field = rule.get("field")
+            min_val = rule.get("min_value")
+            max_val = rule.get("max_value")
+
+            if field in data and isinstance(data[field], int | float):
+                value = data[field]
+                if min_val is not None and value < min_val:
+                    errors.append(f"字段 {field} 值 {value} 小于最小值 {min_val}")
+                if max_val is not None and value > max_val:
+                    errors.append(f"字段 {field} 值 {value} 大于最大值 {max_val}")
+
+        elif rule_type == "pattern_match":
+            field = rule.get("field")
+            pattern = rule.get("pattern")
+
+            if field in data and isinstance(data[field], str):
+                import re
+
+                if not re.match(pattern, data[field]):
+                    errors.append(f"字段 {field} 不匹配模式 {pattern}")
+
+        elif rule_type == "custom_function":
+            function_name = rule.get("function")
+            # 这里可以扩展为支持自定义验证函数
+            errors.append(f"自定义函数验证暂未实现: {function_name}")
 
         return errors
 

@@ -97,10 +97,11 @@ async def main() -> None:
         # 修复导入错误，使用正确的模块路径
         from autogen.evaluator import StrategyEvaluator as Evaluator
         from autogen.generator import EvolutionGenerator as StrategyGenerator
-        from autogen.persistence.mongo_adapter import MongoAdapter as MongoPersistenceAdapter
 
         # 构建一个组件
-        from core.governance.evolution_monitor import EvolutionMonitor
+        from autogen.monitor import EvolutionMonitor
+        from autogen.persistence.file_adapter import FileSystemAdapter
+        from autogen.persistence.mongo_adapter import MongoAdapter as MongoPersistenceAdapter
 
         generator = StrategyGenerator()
 
@@ -113,7 +114,9 @@ async def main() -> None:
         persistence = MongoPersistenceAdapter(
             "mongodb://localhost:27017", "autogen_db", "evolution_results"
         )
-        monitor = EvolutionMonitor()
+        # 创建监控适配器和监控器
+        monitor_adapter = FileSystemAdapter(base_path="autogen/output/monitoring")
+        monitor = EvolutionMonitor(adapter=monitor_adapter)
 
         zoned_evolution_runner = ZonedEvolutionRunner(generator, evaluator, persistence, monitor)
 

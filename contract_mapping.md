@@ -117,7 +117,7 @@ result = self.unified_service.analyze_gaps_for_download(
     symbols=symbols, data_type="stock", use_full_market=False
 )
 
-# 重构后测试代码  
+# 重构后测试代码
 result = self.gap_service.analyze_gaps(
     symbols=symbols,
     data_type=GapDataType.STOCK_DAILY,
@@ -142,7 +142,7 @@ result = self.gap_service.analyze_gaps(
 
 ### 单元测试
 - [ ] 参数转换正确性
-- [ ] 返回值映射完整性  
+- [ ] 返回值映射完整性
 - [ ] 错误处理兼容性
 - [ ] 默认值行为一致性
 

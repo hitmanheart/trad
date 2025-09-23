@@ -220,13 +220,15 @@ class TestDataServiceCoordinator(unittest.TestCase):
                     if self.validation_service:
                         is_valid = self.validation_service.validate(data)
                         if not is_valid:
-                            return False
+                            raise AssertionError("Data validation failed")
 
                     # 处理有效数据
                     if self.data_service:
-                        return self.data_service.process(data)
+                        result = self.data_service.process(data)
+                        assert result is not None, "Data processing failed"
+                        return result
 
-                    return True
+                    assert True  # 处理完成
 
             coordinator = DataServiceCoordinator(
                 data_service=self.mock_data_service, validation_service=self.mock_validation_service

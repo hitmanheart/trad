@@ -80,6 +80,15 @@ Test：docker compose exec app sh -lc "pytest -q"
 
 CI 必须为绿。
 
+持续集成 (CI)
+- CI 文件统一为 .github/workflows/ci.yml。
+- CI 定义的质量闸门（lint、mypy、pytest+coverage、契约测、E2E、变异测试、import-linter）必须全部通过，否则禁止合并。
+- CI 报告 (coverage.xml、变异测试结果、E2E 日志) 必须存档到构建工件中。
+- 所有提示词 (智能体、个人 ruler、项目 ruler) 必须与 CI 要求保持一致，发现偏差必须先调整 ruler 再开发。
+
+
+CI 必须使用容器内执行模式 (.github/workflows/ci.yml)，所有检查均在 docker compose exec app 内运行。
+
 代码与提交
 
 禁止重命名/移动/删除现有文件/方法，若确需 → 提交 RFC（说明影响面、迁移与回滚计划）。
@@ -107,3 +116,46 @@ README 必须使用“精确旧块→新块”的最小替换，锚点 = 小节�
 每 3 小时生成一次 README 快照（分钟级文件名），保存到 docs/ 目录。
 
 任务栏禁止重置，所有新任务必须合并进现有任务栏，并可按需求调整顺序
+
+
+持续集成（CI）标准
+
+触发：所有 push 与 pull_request。
+
+失败即阻断合并（Blocking）：任一质量闸门失败（含阈值不足/契约测失败/循环依赖/语法类错误）禁止合并。
+
+基本检查：
+
+语法/规范：ruff check --select E,F,B,I,UP 0 错误；
+
+类型：mypy --strict 0 错误；
+
+单测：pytest -q --cov=. --cov-branch；
+
+覆盖阈值：行≥85%；核心子包分支≥70%；
+
+变异测试（烟斗级）：mutmut 运行并输出击杀率；若低于 60%，标红（可在早期以“警告模式”运行，2 周后转“阻断模式”）；
+
+依赖/架构：import-linter 合同 0 违规；
+
+契约/产物：契约测试 & E2E 通过，产物（模型/报告/指标）成功落盘或落库。
+
+环境：CI 执行方式：
+固定为容器内执行（docker compose exec app sh -lc "<cmd>"），与本地一致。
+示例：docker compose up -d && docker compose exec app sh -lc "<CI cmd>"。
+
+报告归档：覆盖率（XML/HTML）、变异测试报告、E2E 日志、契约测日志，归档到 CI 工件（Artifacts）。
+
+测试目录与产物约定
+
+目录：
+
+契约测：tests/contracts/
+
+单元/组件：tests/unit/, tests/component/
+
+端到端：tests/e2e/test_minimal_pipeline.py（至少一条“最小闭环”金路径；可按模块增设）
+
+契约定义：/contracts/（schema、I/O 矩阵、DTO 类型）
+
+产物：模型/报表/指标统一落在 /artifacts/<模块>/<日期>/ 或 DB（需有审计字段与 trace_id）

@@ -38,6 +38,7 @@ from .contracts import (
 
 # 核心异常
 from .exceptions import (
+    BaseError,
     ConfigurationError,
     ServiceError,
     ValidationError,
@@ -62,7 +63,7 @@ __all__ = [
     "ServiceContract",
     "ValidationResult",
     # 核心异常
-    "KernelError",
+    "BaseError",
     "ValidationError",
     "ConfigurationError",
     "ServiceError",

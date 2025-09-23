@@ -67,8 +67,8 @@ class ReliableNewsLoader(BaseNewsLoader):
             for i in range(min(limit, 10)):
                 news_item = {
                     "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "title": f"可靠新闻标题 {i+1}",
-                    "content": f"这是第 {i+1} 条可靠新闻的内容，来自权威新闻源。",
+                    "title": f"可靠新闻标题 {i + 1}",
+                    "content": f"这是第 {i + 1} 条可靠新闻的内容，来自权威新闻源。",
                     "source": "可靠新闻源",
                     "news_id": str(i),
                     "category": "综合新闻",
@@ -99,8 +99,8 @@ class ReliableNewsLoader(BaseNewsLoader):
             for i in range(min(limit, 8)):
                 news_item = {
                     "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "title": f"财经新闻标题 {i+1}",
-                    "content": f"这是第 {i+1} 条财经新闻的内容，涵盖市场动态和经济分析。",
+                    "title": f"财经新闻标题 {i + 1}",
+                    "content": f"这是第 {i + 1} 条财经新闻的内容，涵盖市场动态和经济分析。",
                     "source": "可靠财经新闻源",
                     "news_id": f"fin_{i}",
                     "category": "财经",
@@ -131,8 +131,8 @@ class ReliableNewsLoader(BaseNewsLoader):
             for i in range(min(limit, 6)):
                 news_item = {
                     "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "title": f"科技新闻标题 {i+1}",
-                    "content": f"这是第 {i+1} 条科技新闻的内容，报道最新的技术发展和创新。",
+                    "title": f"科技新闻标题 {i + 1}",
+                    "content": f"这是第 {i + 1} 条科技新闻的内容，报道最新的技术发展和创新。",
                     "source": "可靠科技新闻源",
                     "news_id": f"tech_{i}",
                     "category": "科技",

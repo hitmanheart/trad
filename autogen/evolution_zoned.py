@@ -3,24 +3,16 @@
 """
 
 import logging
+from typing import Any
 
 import pandas as pd
 
 from autogen.data_partitioner import DataPartitioner
 from autogen.generated_strategy import GeneratedStrategy
-from core.enums import MarketEnv, TraderType
+from core.enums import TraderType
+from core.mapping.unified_mapper import MarketEnv
 
 logger = logging.getLogger(__name__)
-
-
-class ZonedEvolutionResult:
-    """
-    分区域进化结果
-    """
-
-    def __init__(self, env_type: MarketEnv, strategies: list[GeneratedStrategy]):
-        self.env_type = env_type
-        self.strategies = strategies
 
 
 class ZonedEvolutionManager:
@@ -28,7 +20,7 @@ class ZonedEvolutionManager:
     分区域进化管理器
     """
 
-    def __init__(self, generator, evaluator, persistence, monitor):
+    def __init__(self, generator: Any, evaluator: Any, persistence: Any, monitor: Any) -> None:
         """
         初始化分区域进化管理器
 
@@ -42,167 +34,130 @@ class ZonedEvolutionManager:
         self.evaluator = evaluator
         self.persistence = persistence
         self.monitor = monitor
-        self.partitioner = DataPartitioner()
+        self.partitioner = DataPartitioner()  # type: ignore
 
     def execute_zoned_evolution(
-        self,
-        data: pd.DataFrame,
-        symbol: str = "000001.SH",
-        max_generations: int = 50,
-        population_size: int = 30,
-        parallel: bool = True,
-    ) -> list[ZonedEvolutionResult]:
+        self, data: pd.DataFrame, zones: list[dict[str, Any]]
+    ) -> list[GeneratedStrategy]:
         """
         执行分区域进化
 
         Args:
             data: 历史市场数据
-            symbol: 股票代码
-            max_generations: 每个环境的进化代数
-            population_size: 种群大小
-            parallel: 是否并行执行
+            zones: 区域配置列表
 
         Returns:
-            List[ZonedEvolutionResult]: 每个环境的进化结果
+            list[GeneratedStrategy]: 生成的策略列表
         """
         try:
             # 1. 数据分区
             logger.info("Starting data partitioning...")
-            partitions = self.partitioner.partition_by_environment(data, symbol)
-            if not self.partitioner.validate_partitions(partitions):
+            partitions = self.partitioner.partition_by_environment(data, "default")
+            if hasattr(
+                self.partitioner, "validate_partitions"
+            ) and not self.partitioner.validate_partitions(partitions):
                 raise ValueError("Data partition validation failed")
-            logger.info(f"Successfully created {len(partitions)} environment partitions")
+            logger.info("Successfully created partitions for environment evolution")
 
             # 2. 分区域进化
-            if parallel and len(partitions) > 1:
-                results = self._run_parallel_evolution(
-                    partitions, max_generations, population_size, symbol
-                )
-            else:
-                results = self._run_sequential_evolution(
-                    partitions, max_generations, population_size, symbol
-                )
+            results = self._run_sequential_evolution(data, zones)
             logger.info(f"Successfully registered {len(results)} environment expert strategies")
             return results
         except Exception as e:
             logger.error(f"Zoned evolution execution failed: {e}")
             raise
 
-    def _run_parallel_evolution(
-        self,
-        partitions: dict[str, pd.DataFrame],
-        max_generations: int,
-        population_size: int,
-        symbol: str,
-    ) -> list[ZonedEvolutionResult]:
-        """
-        并行执行各区域进化
-
-        Args:
-            partitions: 分区数据
-            max_generations: 进化代数
-            population_size: 种群大小
-            symbol: 股票代码
-
-        Returns:
-            List[ZonedEvolutionResult]: 进化结果
-        """
-        # 实现并行进化逻辑
-        # 这里只是一个示例实现
-        results = []
-        for env_type_str, env_data in partitions.items():
-            env_type = MarketEnv(env_type_str)
-            # 为每个环境类型创建一个独立的进化过程
-            strategies = self._evolve_in_environment(
-                env_data, env_type, max_generations, population_size, symbol
-            )
-            results.append(ZonedEvolutionResult(env_type, strategies))
-        return results
-
     def _run_sequential_evolution(
-        self,
-        partitions: dict[str, pd.DataFrame],
-        max_generations: int,
-        population_size: int,
-        symbol: str,
-    ) -> list[ZonedEvolutionResult]:
+        self, data: pd.DataFrame, zones: list[dict[str, Any]]
+    ) -> list[GeneratedStrategy]:
         """
         顺序执行各区域进化
 
         Args:
-            partitions: 分区数据
-            max_generations: 进化代数
-            population_size: 种群大小
-            symbol: 股票代码
+            data: 历史数据
+            zones: 区域配置列表
 
         Returns:
-            List[ZonedEvolutionResult]: 进化结果
+            list[GeneratedStrategy]: 生成的策略列表
         """
-        # 实现顺序进化逻辑
-        # 这里只是一个示例实现
         results = []
-        for env_type_str, env_data in partitions.items():
-            env_type = MarketEnv(env_type_str)
-            # 为每个环境类型创建一个独立的进化过程
-            strategies = self._evolve_in_environment(
-                env_data, env_type, max_generations, population_size, symbol
-            )
-            results.append(ZonedEvolutionResult(env_type, strategies))
+        for zone in zones:
+            env_type = MarketEnv(zone.get("env_type", "NORMAL_MARKET"))
+            strategy = self._evolve_in_environment(data, env_type)
+            results.append(strategy)
         return results
 
     def _evolve_in_environment(
-        self,
-        env_data: pd.DataFrame,
-        env_type: MarketEnv,
-        max_generations: int,
-        population_size: int,
-        symbol: str,
-    ) -> list[GeneratedStrategy]:
+        self, data: pd.DataFrame, env_type: MarketEnv, max_generations: int = 50
+    ) -> GeneratedStrategy:
         """
         在特定环境中执行进化
 
         Args:
-            env_data: 环境数据
+            data: 环境数据
             env_type: 环境类型
             max_generations: 进化代数
-            population_size: 种群大小
-            symbol: 股票代码
 
         Returns:
-            List[GeneratedStrategy]: 生成的策略列表
+            GeneratedStrategy: 生成的最佳策略
         """
         # 设置特定于环境的交易者类型
-        trader_type = self._map_env_to_trader_type(env_type)
+        self._get_trader_type_for_env(env_type)
 
         # 初始化种群
-        population = self.generator.initialize_population(trader_type, population_size)
+        population = self.generator.initialize_population(size=100)
 
-        # 执行进化循环
+        # 获取对应的交易者类型
+        self._get_trader_type_for_env(env_type)
+
+        # 进化循环
         for generation in range(max_generations):
             # 评估种群
-            evaluated_population = []
-            for individual in population:
-                # 评估个体
-                evaluation = self.evaluator.evaluate(
-                    individual.config, trader_type, {symbol: env_data}, env_data[["market_env"]], []
+            fitness_scores = [
+                self.evaluator.evaluate(individual, data) for individual in population
+            ]
+
+            # 选择下一代 - 适配到现有接口
+            strategies = [individual.strategy for individual in population]
+            self.generator.select_parents(strategies, fitness_scores)
+
+            # 变异 - 适配到现有接口
+            population = [self.generator.mutate(individual) for individual in population]
+
+            # 记录监控信息 - 兼容现有monitor接口
+            if hasattr(self.monitor, "record_generation"):
+                self.monitor.record_generation(generation, population, fitness_scores)
+            else:
+                # 关键指标监控
+                avg_fitness = sum(fitness_scores) / len(fitness_scores)
+                max_fitness = max(fitness_scores)
+                logger.info(
+                    f"Generation {generation}: avg_fitness={avg_fitness:.4f}, "
+                    f"max_fitness={max_fitness:.4f}, population_size={len(population)}"
                 )
-                evaluated_population.append((individual, evaluation))
 
-            # 选择下一代
-            population = self.generator.select_next_generation(
-                evaluated_population, population_size
-            )
+        # 返回最佳策略
+        best_idx = fitness_scores.index(max(fitness_scores))
+        best_individual = population[best_idx]
 
-            # 变异
-            population = self.generator.mutate_population(population, trader_type)
+        # 创建GeneratedStrategyConfig对象
+        from autogen.generated_strategy import GeneratedStrategyConfig
 
-            # 记录监控信息
-            self.monitor.record_generation(trader_type, generation, evaluated_population)
+        config = GeneratedStrategyConfig(
+            id=f"zoned_{env_type.value}_{best_idx}",
+            name=f"ZonedStrategy_{env_type.value}",
+            version="1.0",
+            description=f"Generated strategy for {env_type.value} environment",
+            parameters=getattr(best_individual, "parameters", {}),
+            indicators=getattr(best_individual, "indicators", {}),
+            decision_logic=getattr(best_individual, "decision_logic", {}),
+            risk_management=getattr(best_individual, "risk_management", {}),
+        )
 
-        # 返回最终种群作为策略
-        return population
+        # 创建GeneratedStrategy对象
+        return GeneratedStrategy(config)
 
-    def _map_env_to_trader_type(self, env_type: MarketEnv) -> TraderType:
+    def _get_trader_type_for_env(self, env_type: MarketEnv) -> TraderType:
         """
         将环境类型映射到交易者类型
 
@@ -213,11 +168,16 @@ class ZonedEvolutionManager:
             TraderType: 对应的交易者类型
         """
         # 实现环境类型到交易者类型的映射
-        # 这里只是一个示例实现
         mapping = {
-            MarketEnv.BULL: TraderType.BULL,
-            MarketEnv.BEAR: TraderType.BEAR,
-            MarketEnv.SIDEWAYS: TraderType.SIDEWAYS,
-            MarketEnv.NORMAL: TraderType.NORMAL,
+            MarketEnv.BULL_MARKET: TraderType.TREND,
+            MarketEnv.BEAR_MARKET: TraderType.STABLE,
+            MarketEnv.SHOCK_MARKET: TraderType.OPPORTUNISTIC,
+            MarketEnv.NORMAL_MARKET: TraderType.EXPLORER,
+            # 兼容原有枚举值
+            MarketEnv.TREND_UP: TraderType.TREND,
+            MarketEnv.TREND_DOWN: TraderType.STABLE,
+            MarketEnv.VOLATILE: TraderType.OPPORTUNISTIC,
+            MarketEnv.RANGE_BOUND: TraderType.OPPORTUNISTIC,
+            MarketEnv.NEUTRAL: TraderType.EXPLORER,
         }
-        return mapping.get(env_type, TraderType.NORMAL)
+        return mapping.get(env_type, TraderType.EXPLORER)

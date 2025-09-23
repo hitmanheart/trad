@@ -6,7 +6,7 @@
 """
 
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 import streamlit as st
@@ -14,11 +14,16 @@ import streamlit as st
 from config import get_config
 from config.config_manager import ConfigManager
 from core.logging.log_config import get_logger
-from core.system_status import SystemStatus
 from ui.base_page import BasePage
+from ui.page_registry import render_page
+from ui.services.shared_resources import get_system_status_service, get_unified_config_manager
 from utils.error_handler import error_handler
 
 logger = get_logger(__name__)
+
+
+if TYPE_CHECKING:
+    from core.system_status import SystemStatus
 
 
 class SystemOverviewPage(BasePage):
@@ -30,13 +35,33 @@ class SystemOverviewPage(BasePage):
     def __init__(self) -> None:
         """初始化系统概览页面"""
         super().__init__(page_id="system_overview", title="⚙️ 系统概览")
-        self.config = get_config()
-        self.config_manager = ConfigManager()
-        self.system_status = SystemStatus()
+        self.config: dict[str, Any] | None = None
+        self.config_manager: ConfigManager | None = None
+        self.system_status: SystemStatus | None = None
+
+    def initialize_once(self) -> None:
+        super().initialize_once()
+        if self.config_manager is None:
+            try:
+                self.config_manager = get_unified_config_manager()
+            except Exception:
+                self.config_manager = ConfigManager()
+        if self.config is None:
+            try:
+                self.config = self.config_manager.get_config()
+            except Exception:
+                self.config = get_config()
+        try:
+            self.system_status = get_system_status_service()
+        except Exception:
+            from core.system_status import SystemStatus  # fallback
+
+            self.system_status = SystemStatus()
 
     @error_handler
     def render(self) -> None:
         """渲染系统概览页面"""
+        self.ensure_initialized()
         st.title(self.title)
 
         # 创建标签页
@@ -1015,8 +1040,7 @@ class SystemOverviewPage(BasePage):
 @error_handler
 def render_system_overview() -> None:
     """渲染系统概览页面（兼容旧入口）"""
-    page = SystemOverviewPage()
-    page.render()
+    render_page(SystemOverviewPage)
 
 
 if __name__ == "__main__":

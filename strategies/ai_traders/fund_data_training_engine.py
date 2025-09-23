@@ -10,6 +10,13 @@ from torch.utils.data import DataLoader, TensorDataset
 from core.unified_data_manager import get_unified_data_manager
 from strategies.fund_behavior_analyzer import FundBehaviorAnalyzer
 
+from .training_utils import (
+    DataPreprocessing,
+    FeatureEngineering,
+    TechnicalIndicators,
+    log_execution_time,
+    safe_divide,
+)
 from .unified_training_engine import (
     TrainingConfig,
     TrainingMode,
@@ -150,7 +157,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         根据训练模式返回不同格式的数据：
         - 监督学习：返回(train_loader, val_loader)
         - 强化学习：返回DataFrame用于创建环境
-        - 混合模式：返回包含两种格式的元组
+        - 混合模式：返回两种格式的元组
         """
         logger.info(f"准备训练数据，模式: {self.config.mode.value}")
 
@@ -192,11 +199,12 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         else:
             raise ValueError(f"不支持的训练模式: {self.config.mode}")
 
+    @log_execution_time
     def _feature_engineering(self, data: pd.DataFrame) -> pd.DataFrame:
         """
         资金数据特征工程
 
-        提取多维度特征：
+        使用共享工具函数进行特征工程，包括：
         1. 基础资金流向特征
         2. 技术指标特征
         3. 行为模式特征
@@ -208,52 +216,112 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         if "date" in data.columns:
             data = data.sort_values(["symbol", "date"]).reset_index(drop=True)
 
-        # 1. 基础资金流向特征
+        # 1. 基础资金流向特征 - 使用共享工具函数
         if "net_flow" in data.columns:
-            data["net_flow_ma5"] = (
-                data.groupby("symbol")["net_flow"].rolling(5).mean().reset_index(0, drop=True)
+            # 使用FeatureEngineering创建滚动特征
+            rolling_features = FeatureEngineering.create_rolling_features(
+                data, columns=["net_flow"], windows=[5, 20], functions=["mean", "std"]
             )
-            data["net_flow_ma20"] = (
-                data.groupby("symbol")["net_flow"].rolling(20).mean().reset_index(0, drop=True)
-            )
-            data["net_flow_std5"] = (
-                data.groupby("symbol")["net_flow"].rolling(5).std().reset_index(0, drop=True)
-            )
+            # 合并滚动特征
+            for col in rolling_features.columns:
+                if col not in data.columns and "net_flow" in col:
+                    data[col] = rolling_features[col]
 
-        # 2. 融资融券特征
+        # 2. 融资融券特征 - 使用共享工具函数
         if "margin_balance" in data.columns:
+            # 计算变化率
             data["margin_change"] = data.groupby("symbol")["margin_balance"].pct_change()
-            data["margin_ma10"] = (
-                data.groupby("symbol")["margin_balance"]
-                .rolling(10)
-                .mean()
-                .reset_index(0, drop=True)
-            )
 
-        # 3. 大宗交易特征
+            # 使用共享工具函数创建移动平均
+            ma_features = TechnicalIndicators.calculate_moving_averages(
+                data["margin_balance"], windows=[10]
+            )
+            data["margin_ma10"] = ma_features.get("ma_10", pd.Series(index=data.index, dtype=float))
+
+        # 3. 大宗交易特征 - 使用安全除法
         if "block_trade_volume" in data.columns:
-            data["block_trade_ratio"] = data["block_trade_volume"] / (
-                data.get("total_volume", 1) + 1e-8
-            )
-            data["block_trade_ma5"] = (
-                data.groupby("symbol")["block_trade_volume"]
-                .rolling(5)
-                .mean()
-                .reset_index(0, drop=True)
+            data["block_trade_ratio"] = safe_divide(
+                data["block_trade_volume"],
+                data.get("total_volume", pd.Series(1, index=data.index)) + 1e-8,
             )
 
-        # 4. 北向资金特征
+            # 使用共享工具函数创建滚动特征
+            block_rolling = FeatureEngineering.create_rolling_features(
+                data, columns=["block_trade_volume"], windows=[5], functions=["mean"]
+            )
+            data["block_trade_ma5"] = block_rolling.get(
+                "block_trade_volume_rolling_5_mean", pd.Series(index=data.index, dtype=float)
+            )
+
+        # 4. 北向资金特征 - 使用共享工具函数
         if "north_flow" in data.columns:
-            data["north_flow_ma3"] = (
-                data.groupby("symbol")["north_flow"].rolling(3).mean().reset_index(0, drop=True)
+            # 创建滚动平均和动量特征
+            north_rolling = FeatureEngineering.create_rolling_features(
+                data, columns=["north_flow"], windows=[3], functions=["mean"]
             )
-            data["north_flow_momentum"] = data.groupby("symbol")["north_flow"].diff()
+            data["north_flow_ma3"] = north_rolling.get(
+                "north_flow_rolling_3_mean", pd.Series(index=data.index, dtype=float)
+            )
 
-        # 5. 生成标签（用于监督学习）
+            # 创建滞后特征（动量）
+            lag_features = FeatureEngineering.create_lag_features(
+                data, columns=["north_flow"], lags=[1]
+            )
+            data["north_flow_momentum"] = data["north_flow"] - lag_features.get(
+                "north_flow_lag_1", pd.Series(index=data.index, dtype=float)
+            )
+
+        # 5. 技术指标特征 - 使用共享工具函数
+        if "close" in data.columns:
+            # 计算RSI
+            data["rsi"] = TechnicalIndicators.calculate_rsi(data["close"], period=14)
+
+            # 计算MACD
+            macd_line, signal_line, histogram = TechnicalIndicators.calculate_macd(data["close"])
+            data["macd"] = macd_line
+            data["macd_signal"] = signal_line
+            data["macd_histogram"] = histogram
+
+            # 计算布林带
+            upper_band, middle_band, lower_band = TechnicalIndicators.calculate_bollinger_bands(
+                data["close"]
+            )
+            data["bb_upper"] = upper_band
+            data["bb_middle"] = middle_band
+            data["bb_lower"] = lower_band
+            data["bb_width"] = safe_divide(upper_band - lower_band, middle_band)
+            data["bb_position"] = safe_divide(data["close"] - lower_band, upper_band - lower_band)
+
+        # 6. 波动率特征 - 使用共享工具函数
+        if "close" in data.columns:
+            volatility_features = TechnicalIndicators.calculate_volatility(
+                data["close"], windows=[5, 20], method="std"
+            )
+            for vol_col, vol_series in volatility_features.items():
+                data[vol_col] = vol_series
+
+        # 7. 比率特征 - 使用共享工具函数
+        ratio_features = FeatureEngineering.create_ratio_features(
+            data,
+            numerator_cols=["net_flow", "north_flow"],
+            denominator_cols=["total_volume"] if "total_volume" in data.columns else ["close"],
+            suffix="ratio",
+        )
+        for ratio_col in ratio_features.columns:
+            if ratio_col not in data.columns and "ratio" in ratio_col:
+                data[ratio_col] = ratio_features[ratio_col]
+
+        # 8. 异常值检测 - 使用共享工具函数
+        if "net_flow" in data.columns:
+            data["net_flow_anomaly"] = FeatureEngineering.detect_anomalies(
+                data["net_flow"], method="zscore", threshold=3.0, window=20
+            )
+
+        # 9. 生成标签（用于监督学习）
         data = self._generate_labels(data)
 
-        # 填充缺失值
-        data = data.fillna(method="ffill").fillna(0)
+        # 10. 数据预处理 - 使用共享工具函数
+        data = DataPreprocessing.handle_missing_values(data, method="forward_fill")
 
         logger.info(f"特征工程完成，特征维度: {data.shape[1]}")
         return data

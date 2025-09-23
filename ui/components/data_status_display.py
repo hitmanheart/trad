@@ -470,7 +470,7 @@ class DataStatusDisplay:
 
 # 便捷函数
 def create_status_display(
-    status_service: Optional[UnifiedDataStatusService] = None,
+    status_service: UnifiedDataStatusService | None = None,
 ) -> DataStatusDisplay:
     """创建数据状态显示组件实例"""
     if status_service is None:

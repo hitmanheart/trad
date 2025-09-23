@@ -42,19 +42,22 @@ class TestConfigValidator(unittest.TestCase):
         try:
             from core.config.config_validator import validate_config_structure
 
-            result = validate_config_structure(self.test_config)
-            self.assertTrue(result)
+            # 成功场景：无异常即通过
+            validate_config_structure(self.test_config)
 
         except ImportError:
             # 如果模块不存在，创建基本验证逻辑
             def validate_config_structure(config):
                 if not isinstance(config, dict):
-                    return False
+                    raise AssertionError("Config must be a dictionary")
                 required_keys = ["cache", "data", "services"]
-                return all(key in config for key in required_keys)
+                missing_keys = [key for key in required_keys if key not in config]
+                if missing_keys:
+                    raise AssertionError(f"Missing required keys: {missing_keys}")
+                assert True  # 验证通过
 
-            result = validate_config_structure(self.test_config)
-            self.assertTrue(result)
+            # 成功场景：无异常即通过
+            validate_config_structure(self.test_config)
 
     def test_validate_config_structure_invalid(self):
         """测试无效配置结构验证"""
@@ -78,14 +81,18 @@ class TestConfigValidator(unittest.TestCase):
             # 基本验证逻辑
             def validate_config_structure(config):
                 if not isinstance(config, dict):
-                    return False
+                    raise AssertionError("Config must be a dictionary")
                 required_keys = ["cache", "data", "services"]
-                return all(key in config for key in required_keys)
+                missing_keys = [key for key in required_keys if key not in config]
+                if missing_keys:
+                    raise AssertionError(f"Missing required keys: {missing_keys}")
+                assert True  # 验证通过
 
             for invalid_config in invalid_configs:
                 with self.subTest(config=invalid_config):
-                    result = validate_config_structure(invalid_config)
-                    self.assertFalse(result)
+                    # 失败场景：期望抛出AssertionError
+                    with self.assertRaises(AssertionError):
+                        validate_config_structure(invalid_config)
 
     def test_validate_cache_config(self):
         """测试缓存配置验证"""
@@ -108,30 +115,33 @@ class TestConfigValidator(unittest.TestCase):
             # 测试有效配置
             for config in valid_cache_configs:
                 with self.subTest(config=config):
-                    result = validate_cache_config(config)
-                    self.assertTrue(result)
+                    # 成功场景：无异常即通过
+                    validate_cache_config(config)
 
             # 测试无效配置
             for config in invalid_cache_configs:
                 with self.subTest(config=config):
-                    result = validate_cache_config(config)
-                    self.assertFalse(result)
+                    # 失败场景：期望抛出AssertionError
+                    with self.assertRaises(AssertionError):
+                        validate_cache_config(config)
 
         except ImportError:
             # 基本验证逻辑
             def validate_cache_config(config):
                 if not isinstance(config, dict):
-                    return False
+                    raise AssertionError("Cache config must be a dictionary")
                 if "type" not in config:
-                    return False
+                    raise AssertionError("Cache config must have 'type' field")
                 valid_types = ["memory", "redis", "file"]
-                return config["type"] in valid_types
+                if config["type"] not in valid_types:
+                    raise AssertionError(f"Invalid cache type: {config['type']}")
+                assert True  # 验证通过
 
             # 测试有效配置
             for config in valid_cache_configs:
                 with self.subTest(config=config):
-                    result = validate_cache_config(config)
-                    self.assertTrue(result)
+                    # 成功场景：无异常即通过
+                    validate_cache_config(config)
 
     def test_validate_data_config(self):
         """测试数据配置验证"""
@@ -154,29 +164,32 @@ class TestConfigValidator(unittest.TestCase):
             # 测试有效配置
             for config in valid_data_configs:
                 with self.subTest(config=config):
-                    result = validate_data_config(config)
-                    self.assertTrue(result)
+                    # 成功场景：无异常即通过
+                    validate_data_config(config)
 
             # 测试无效配置
             for config in invalid_data_configs:
                 with self.subTest(config=config):
-                    result = validate_data_config(config)
-                    self.assertFalse(result)
+                    # 失败场景：期望抛出AssertionError
+                    with self.assertRaises(AssertionError):
+                        validate_data_config(config)
 
         except ImportError:
             # 基本验证逻辑
             def validate_data_config(config):
                 if not isinstance(config, dict):
-                    return False
+                    raise AssertionError("Data config must be a dictionary")
                 if "batch_size" not in config:
-                    return False
-                return config["batch_size"] > 0
+                    raise AssertionError("Data config must have 'batch_size' field")
+                if config["batch_size"] <= 0:
+                    raise AssertionError(f"Invalid batch_size: {config['batch_size']}")
+                assert True  # 验证通过
 
             # 测试有效配置
             for config in valid_data_configs:
                 with self.subTest(config=config):
-                    result = validate_data_config(config)
-                    self.assertTrue(result)
+                    # 成功场景：无异常即通过
+                    validate_data_config(config)
 
     def test_validate_services_config(self):
         """测试服务配置验证"""
@@ -200,30 +213,33 @@ class TestConfigValidator(unittest.TestCase):
             # 测试有效配置
             for config in valid_service_configs:
                 with self.subTest(config=config):
-                    result = validate_services_config(config)
-                    self.assertTrue(result)
+                    # 成功场景：无异常即通过
+                    validate_services_config(config)
 
             # 测试无效配置
             for config in invalid_service_configs:
                 with self.subTest(config=config):
-                    result = validate_services_config(config)
-                    self.assertFalse(result)
+                    # 失败场景：期望抛出AssertionError
+                    with self.assertRaises(AssertionError):
+                        validate_services_config(config)
 
         except ImportError:
             # 基本验证逻辑
             def validate_services_config(config):
                 if not isinstance(config, dict):
-                    return False
+                    raise AssertionError("Services config must be a dictionary")
                 if "enabled" not in config or "port" not in config:
-                    return False
+                    raise AssertionError("Services config must have 'enabled' and 'port' fields")
                 port = config["port"]
-                return isinstance(port, int) and 1 <= port <= 65535
+                if not isinstance(port, int) or not (1 <= port <= 65535):
+                    raise AssertionError(f"Invalid port: {port}")
+                assert True  # 验证通过
 
             # 测试有效配置
             for config in valid_service_configs:
                 with self.subTest(config=config):
-                    result = validate_services_config(config)
-                    self.assertTrue(result)
+                    # 成功场景：无异常即通过
+                    validate_services_config(config)
 
     def test_load_and_validate_config_file(self):
         """测试从文件加载和验证配置"""
@@ -269,24 +285,28 @@ class TestConfigValidator(unittest.TestCase):
             from core.config.config_validator import validate_config_with_schema
 
             # 测试有效配置
-            result = validate_config_with_schema(self.test_config, schema)
-            self.assertTrue(result)
+            # 成功场景：无异常即通过
+            validate_config_with_schema(self.test_config, schema)
 
             # 测试无效配置
             invalid_config = {"cache": {}}  # 缺少必需字段
-            result = validate_config_with_schema(invalid_config, schema)
-            self.assertFalse(result)
+            # 失败场景：期望抛出AssertionError
+            with self.assertRaises(AssertionError):
+                validate_config_with_schema(invalid_config, schema)
 
         except ImportError:
             # 基本模式验证
             def validate_config_with_schema(config, schema):
                 if not isinstance(config, dict):
-                    return False
+                    raise AssertionError("Config must be a dictionary")
                 required = schema.get("required", [])
-                return all(key in config for key in required)
+                missing_keys = [key for key in required if key not in config]
+                if missing_keys:
+                    raise AssertionError(f"Missing required keys: {missing_keys}")
+                assert True  # 验证通过
 
-            result = validate_config_with_schema(self.test_config, schema)
-            self.assertTrue(result)
+            # 成功场景：无异常即通过
+            validate_config_with_schema(self.test_config, schema)
 
     def test_get_validation_errors(self):
         """测试获取验证错误详情"""
@@ -330,8 +350,8 @@ class TestConfigValidator(unittest.TestCase):
             validator = ConfigValidator()
 
             # 测试验证方法
-            result = validator.validate(self.test_config)
-            self.assertTrue(result)
+            # 成功场景：无异常即通过
+            validator.validate(self.test_config)
 
             # 测试错误收集
             invalid_config = {}
@@ -351,21 +371,23 @@ class TestConfigValidator(unittest.TestCase):
                     self.errors = []
                     if not isinstance(config, dict):
                         self.errors.append("配置必须是字典类型")
-                        return False
+                        raise AssertionError("配置必须是字典类型")
 
                     required_sections = ["cache", "data", "services"]
                     for section in required_sections:
                         if section not in config:
                             self.errors.append(f"缺少必需的配置节: {section}")
 
-                    return len(self.errors) == 0
+                    if self.errors:
+                        raise AssertionError(f"验证失败: {self.errors}")
+                    assert True  # 验证通过
 
                 def get_errors(self):
                     return self.errors
 
             validator = ConfigValidator()
-            result = validator.validate(self.test_config)
-            self.assertTrue(result)
+            # 成功场景：无异常即通过
+            validator.validate(self.test_config)
 
 
 class TestConfigValidatorIntegration(unittest.TestCase):

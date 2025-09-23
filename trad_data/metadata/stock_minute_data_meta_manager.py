@@ -347,7 +347,7 @@ class StockMinuteDataMetaManager(DataMetaManager):
                             pd.to_datetime(df_head[col].iloc[0])
                             date_column = col
                             break
-                        except Exception:
+                        except (ValueError, TypeError):
                             continue
 
             if not date_column:

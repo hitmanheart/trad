@@ -388,7 +388,7 @@ class ProjectBackup:
         # 输出备份信息
         backup_size = backup_path.stat().st_size
         print(f"备份创建完成: {backup_path}")
-        print(f"备份文件大小: {backup_size / (1024*1024):.2f} MB")
+        print(f"备份文件大小: {backup_size / (1024 * 1024):.2f} MB")
 
         return str(backup_path)
 
@@ -399,7 +399,7 @@ class ProjectBackup:
             for backup_file in self.backup_dir.iterdir():
                 if backup_file.is_file() and backup_file.suffix == ".zip":
                     size = backup_file.stat().st_size
-                    print(f"  {backup_file.name} ({size / (1024*1024):.2f} MB)")
+                    print(f"  {backup_file.name} ({size / (1024 * 1024):.2f} MB)")
         else:
             print("  备份目录不存在")
 

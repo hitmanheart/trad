@@ -10,6 +10,20 @@ from infra.int_services.i_gap_analysis_service import GateDecision
 from ui.pages.data_management_page import DataManagementPage
 
 
+def _immediate_submit(task_key, func, *args, **kwargs):
+    """同步执行后台任务以便测试观察结果。"""
+    result = func(*args, **kwargs)
+
+    class _ImmediateFuture:
+        def done(self) -> bool:
+            return True
+
+        def result(self):
+            return result
+
+    return _ImmediateFuture()
+
+
 # 基本测试函数
 def test_data_management_page_init():
     """测试数据管理页面初始化"""
@@ -27,6 +41,18 @@ def test_download_unified_data():
 
     mock_adapter_class = MagicMock()
 
+    def immediate_submit(task_key, func, *args, **kwargs):
+        result = func(*args, **kwargs)
+
+        class _ImmediateFuture:
+            def done(self) -> bool:
+                return True
+
+            def result(self):
+                return result
+
+        return _ImmediateFuture()
+
     with (
         patch("streamlit.spinner"),
         patch("streamlit.success"),
@@ -35,6 +61,7 @@ def test_download_unified_data():
         patch("streamlit.columns", return_value=[MagicMock(), MagicMock(), MagicMock()]),
         patch("streamlit.write"),
         patch("streamlit.button", return_value=False),
+        patch("ui.pages.data_management_page.submit_background_task", side_effect=immediate_submit),
     ):
         # 创建模拟适配器实例
 
@@ -319,7 +346,10 @@ def test_get_stock_symbols_for_download_exception():
             # 模拟异常
             mock_factory.get_stock_pool_manager.side_effect = Exception("测试异常")
 
-            with patch("core.data.stock_pool.stock_pool_factory.StockPoolFactory", mock_factory):
+            with patch(
+                "trad_data.stock_pool_factory.StockPoolManagerFactory.get_instance",
+                return_value=mock_factory,
+            ):
                 # 测试异常处理
                 symbols = page._get_stock_symbols_for_download()
 

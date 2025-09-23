@@ -298,7 +298,7 @@ class UnifiedCacheManager:
             return result
         elif isinstance(obj, dict):
             return {key: self._serialize_for_json(value) for key, value in obj.items()}
-        elif isinstance(obj, (list, tuple)):
+        elif isinstance(obj, list | tuple):
             return [self._serialize_for_json(item) for item in obj]
         else:
             return obj

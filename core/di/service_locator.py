@@ -21,6 +21,22 @@ class ServiceLocator:
         self._container = container
         self._cache = {}
 
+    def _get_service_key(self, service_type: type, name: str | None = None) -> str:
+        """获取服务键"""
+        # 处理Union类型和其他特殊类型
+        if hasattr(service_type, "__qualname__"):
+            return f"{service_type.__module__}.{service_type.__qualname__}:{name or ''}"
+        elif hasattr(service_type, "__name__"):
+            return (
+                f"{getattr(service_type, '__module__', 'unknown')}."
+                f"{service_type.__name__}:{name or ''}"
+            )
+        else:
+            # 对于Union类型等特殊类型，使用字符串表示
+            return (
+                f"{getattr(service_type, '__module__', 'unknown')}.{str(service_type)}:{name or ''}"
+            )
+
     def get(self, service_type: type[T], name: str | None = None) -> T:
         """获取服务实例
 
@@ -72,7 +88,7 @@ class ServiceLocator:
         Returns:
             服务实例
         """
-        key = f"{service_type.__module__}.{service_type.__qualname__}:{name or ''}"
+        key = self._get_service_key(service_type, name)
         if key not in self._cache:
             self._cache[key] = self.get(service_type, name)
         return self._cache[key]

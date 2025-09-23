@@ -12,6 +12,8 @@
 - 系统资源监控
 """
 
+from __future__ import annotations
+
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -21,6 +23,7 @@ import streamlit as st
 from core.backtest_training_control_center import BacktestTrainingControlCenter
 from core.system_status import SystemStatus
 from ui.base_page import BasePage
+from ui.services.shared_resources import get_system_status_service
 from utils.error_handler import error_handler
 
 
@@ -29,9 +32,19 @@ class BacktestTrainingPage(BasePage):
 
     def __init__(self) -> None:
         super().__init__(page_id="backtest_training", title="🎯 回测训练管控中心")
-        self.system_status = SystemStatus()
+        self.system_status: SystemStatus | None = None
         # 初始化控制中心（使用简化模式）
         self.control_center = BacktestTrainingControlCenter()
+
+    def initialize_once(self) -> None:
+        super().initialize_once()
+        if self.system_status is None:
+            try:
+                self.system_status = get_system_status_service()
+            except Exception:
+                from core.system_status import SystemStatus as _SystemStatus  # fallback
+
+                self.system_status = _SystemStatus()
 
     @error_handler
     def render(self) -> None:

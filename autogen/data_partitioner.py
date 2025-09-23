@@ -6,7 +6,7 @@ import logging
 
 import pandas as pd
 
-from core.enums import MarketEnv
+from core.mapping.unified_mapper import MarketEnv
 
 logger = logging.getLogger(__name__)
 

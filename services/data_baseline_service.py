@@ -19,7 +19,7 @@ import hashlib
 import json
 import logging
 from dataclasses import dataclass, fields
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any
 
@@ -28,6 +28,7 @@ import pandas as pd
 from cache.baseline.baseline_result_cache import BaselineResultCache
 from cache.stock.stock_pool_cache import StockPoolFileCache
 from core.audit import audit_logger
+from services.calendar_service import CalendarSource, get_calendar_service
 from trad_data.data_type_definitions import DataType
 from trad_data.loader.data_loader import DataLoader
 from trad_data.stock_pool_manager import StockPoolManager
@@ -439,6 +440,34 @@ class DataBaselineService:
             self.logger.error(f"获取股票生命周期信息失败: {e}")
             return {}
 
+    def check_health(self) -> None:
+        """Run lightweight checks to ensure dependencies are functional."""
+
+        issues: list[str] = []
+
+        if self.stock_pool_manager is None:
+            issues.append("StockPoolManager is not initialised")
+
+        try:
+            _ = self.get_baseline_cache_stats()
+        except Exception as exc:
+            issues.append(f"Baseline cache unavailable: {exc}")
+
+        try:
+            today = datetime.now().date()
+            sample_start = (today - timedelta(days=7)).strftime("%Y-%m-%d")
+            sample_end = today.strftime("%Y-%m-%d")
+            trading_days = self._get_trading_days(sample_start, sample_end)
+            if not trading_days:
+                issues.append("Trading calendar returned an empty result")
+        except Exception as exc:
+            issues.append(f"Trading calendar check failed: {exc}")
+
+        if issues:
+            message = "; ".join(issues)
+            self.logger.error(f"DataBaselineService health check failed: {message}")
+            raise RuntimeError(message)
+
     def get_stock_pool_cache_stats(self) -> dict[str, Any]:
         """获取股票池缓存统计信息"""
         return self._stock_pool_file_cache.get_cache_stats()
@@ -452,27 +481,36 @@ class DataBaselineService:
         return self._stock_pool_file_cache.is_cache_valid()
 
     def _get_trading_days(self, start_date: str, end_date: str) -> list[str]:
-        """获取交易日列表
+        """Load trading days from the calendar service and reject degraded results."""
 
-        使用统一的交易日历服务, 支持多级数据和缓存.
-        """
         cache_key = (start_date, end_date)
         if cache_key in self._trading_days_cache:
             return self._trading_days_cache[cache_key]
 
         try:
-            # 使用统一的交易日历服务
-            from core.services.calendar_service import get_trading_days
+            calendar_service = get_calendar_service()
+            result = calendar_service.get_trading_days(start_date, end_date)
 
-            result = get_trading_days(start_date, end_date)
-            self._trading_days_cache[cache_key] = result
+            if not result.trading_days:
+                raise RuntimeError(
+                    f"Trading calendar returned an empty result: start={start_date}, end={end_date}"
+                )
 
-            self.logger.debug(f"获取交易日列表: {start_date} ~ {end_date}, 共 {len(result)} 天")
-            return result
+            if result.source == CalendarSource.WORKDAY_FALLBACK:
+                raise RuntimeError("Trading calendar is in workday-fallback mode")
 
-        except Exception as e:
-            self.logger.error(f"获取交易日列表失败: {e}")
-            return []
+            self._trading_days_cache[cache_key] = result.trading_days
+            self.logger.debug(
+                "Loaded trading days %s ~ %s, count=%d",
+                start_date,
+                end_date,
+                len(result.trading_days),
+            )
+            return result.trading_days
+
+        except Exception as exc:
+            self.logger.error(f"Failed to fetch trading days: {exc}")
+            raise
 
     def _filter_stocks_by_status(
         self, all_stocks: dict[str, StockLifecycle], include_delisted: bool, include_suspended: bool

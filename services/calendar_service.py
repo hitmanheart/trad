@@ -11,6 +11,7 @@
 import logging
 import sqlite3
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -151,6 +152,18 @@ class TradingCalendarService:
                 error_message=f"服务异常, 使用工作日近似: {str(e)}",
             )
 
+    def check_health(self) -> None:
+        """Validate that the calendar service returns reliable trading days."""
+
+        today = datetime.now().date()
+        start = (today - timedelta(days=7)).strftime("%Y-%m-%d")
+        end = today.strftime("%Y-%m-%d")
+        result = self.get_trading_days(start, end)
+        if not result.trading_days:
+            raise RuntimeError("Trading calendar returned an empty result; check the data source")
+        if result.source == CalendarSource.WORKDAY_FALLBACK:
+            raise RuntimeError("Trading calendar is running in workday-fallback mode")
+
     def is_trading_day(self, check_date: str) -> bool:
         """检查指定日期是否为交易日
 
@@ -234,7 +247,8 @@ class TradingCalendarService:
         try:
             with sqlite3.connect(self.db_path) as conn:
                 cursor = conn.cursor()
-                cursor.execute("""
+                cursor.execute(
+                    """
                     CREATE TABLE IF NOT EXISTS trading_calendar (
                         trade_date DATE PRIMARY KEY,
                         is_trading_day INTEGER NOT NULL,
@@ -242,13 +256,16 @@ class TradingCalendarService:
                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
-                """)
+                """
+                )
 
                 # 创建索引
-                cursor.execute("""
+                cursor.execute(
+                    """
                     CREATE INDEX IF NOT EXISTS idx_trade_date
                     ON trading_calendar(trade_date)
-                """)
+                """
+                )
 
                 conn.commit()
                 logger.debug("交易日历数据库初始化完成")

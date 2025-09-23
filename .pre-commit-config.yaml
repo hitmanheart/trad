@@ -38,20 +38,20 @@ repos:
         args: [--markdown-linebreak-ext=md]
       - id: check-merge-conflict
       - id: check-added-large-files
-        args: ['--maxkb=1024']
+        args: ["--maxkb=1024"]
       # - id: check-yaml  # 如 YAML 复杂、含 anchors，可能误报，可按需开启
 
   # ---------------------------
   # 1) Python：先格式化 + 自动修复（轻量）
   # ---------------------------
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.5.7
+    rev: v0.13.0
     hooks:
       - id: ruff-format
         name: Ruff Formatting
       - id: ruff
         name: Ruff Lint (auto-fix subset)
-        args: ['--fix', '--config', 'pyproject.toml']
+        args: ["--fix", "--config", "pyproject.toml"]
 
   # ---------------------------
   # 2) 前端/文档：Prettier 仅做格式化（不阻断）
@@ -62,7 +62,7 @@ repos:
     hooks:
       - id: prettier
         files: '\\.(js|jsx|ts|tsx|json|css|scss|md|yaml|yml)$'
-        args: ['--write']
+        args: ["--write"]
 
   # ---------------------------
   # 3) Markdown 质量（先放宽）
@@ -71,7 +71,7 @@ repos:
     rev: v0.39.0
     hooks:
       - id: markdownlint
-        args: ['--disable', 'MD013,MD033,MD034']
+        args: ["--disable", "MD013,MD033,MD034"]
 
   # ---------------------------
   # 4) 安全扫描（优先使用远程 Bandit；保留你原有行为）
@@ -81,8 +81,8 @@ repos:
     hooks:
       - id: bandit
         name: Security Issues Scanner
-        args: ['-c', 'pyproject.toml', '--exit-zero', '--format', 'json']
-        exclude: 'tests|examples|ui|docs|tushare_api_docs'
+        args: ["-c", "pyproject.toml", "--exit-zero", "--format", "json"]
+        exclude: "tests|examples|ui|docs|tushare_api_docs"
 
   # ---------------------------
   # 4.1) 安全扫描（本地 Bandit 冗余，避免网络失败导致功能缺失）
@@ -107,4 +107,15 @@ repos:
     hooks:
       - id: gitlint
         stages: [commit-msg]
-        args: ['--msg-filename']
+        args: ["--msg-filename"]
+
+  # ✅ 新增本地钩子：激活 scripts/check_tests_changed.py
+  - repo: local
+    hooks:
+      - id: check-tests-changed
+        name: Check tests changed with source changes
+        entry: python scripts/check_tests_changed.py
+        language: system
+        types: [python]
+        pass_filenames: false
+        stages: [pre-commit]

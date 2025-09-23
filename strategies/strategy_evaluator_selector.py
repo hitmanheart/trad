@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from core.evaluation.ssot_evaluator import SSOTEvaluator
+from contracts.ievaluator import IEvaluator
 from core.logging.log_config import get_logger
 from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
 from strategies.market_env_judge import MarketEnvJudge
@@ -21,7 +21,7 @@ class StrategySelector:
 
     def __init__(
         self,
-        evaluator: SSOTEvaluator,
+        evaluator: IEvaluator,
         market_judge: MarketEnvJudge,
         evolutionary_framework: AIEvolutionaryFramework,
     ):
@@ -29,7 +29,7 @@ class StrategySelector:
         初始化策略评估器和选择器
 
         参数:
-            evaluator: SSOTEvaluator 实例，用于执行评估
+            evaluator: IEvaluator 实例，用于执行评估（统一接口）
             market_judge: MarketEnvJudge 实例，用于判断市场环境
             evolutionary_framework: AIEvolutionaryFramework 实例，用于处理AI策略
         """
@@ -368,7 +368,7 @@ class StrategySelector:
 
 
 def create_strategy_selector(
-    evaluator: SSOTEvaluator,
+    evaluator: IEvaluator,
     market_judge: MarketEnvJudge,
     evolutionary_framework: AIEvolutionaryFramework,
 ) -> StrategySelector:
@@ -376,7 +376,7 @@ def create_strategy_selector(
     创建策略选择器实例
 
     Args:
-        evaluator: 评估器实例
+        evaluator: IEvaluator统一接口评估器实例
         market_judge: 市场判断器实例
         evolutionary_framework: AI进化框架实例
 

@@ -2,6 +2,22 @@
 
 > **📖 文档定位**: 本文档(README2.md)专注于技术实现细节、操作指南和开发规范；项目整体架构和规划请参考 [README.md](./README.md)
 
+
+## UI 性能优化任务
+
+- [x] 任务一：重构页面初始化生命周期，避免重复重载重型依赖
+
+### 任务一：重构页面初始化生命周期
+
+- 新增 `ui/page_registry.py` 统一缓存页面实例，结合 `BasePage.ensure_initialized()` 控制一次性初始化。
+- 将 `DataManagementPage` 与 `SystemOverviewPage` 的重型依赖搬迁到 `initialize_once()`，保留延迟加载占位属性，渲染入口通过 `render_page()` 复用实例。
+- 细化 `_init_downloader`、优化服务和 Catalog 初始化逻辑，仅在首次渲染时触发，确保 Streamlit 重绘不再重复耗时操作。
+
+- [x] 任务二：接入缓存机制，共享 Catalog 与系统状态数据
+- [x] 任务三：移除阻塞式等待，改用非阻塞刷新流程
+- [x] 任务四：优化 Catalog 数据构建逻辑与缓存策略
+- [x] 任务五：统一后台任务执行与状态同步模式
+
 # 项目目录结构
 
 ## 目录结构
@@ -128,6 +144,33 @@
 ## 手动配置
 
 如果不使用Docker，请按照以下步骤配置环境：
+
+
+### 任务二：接入缓存机制，共享 Catalog 与系统状态数据
+
+- 新增 `ui/services/shared_resources.py`，使用 `st.cache_resource` 共享 Catalog、GapAnalysis、SystemStatus、数据下载适配器等实例。
+- 新增 `ui/services/catalog_cache.py`，通过 `st.cache_data` 缓存 Catalog UI 数据模型，并提供统一清理接口。
+- `DataManagementPage` 与 `SystemOverviewPage` 改为调用共享资源；页面渲染前执行 `ensure_initialized()`，强制刷新时同步清理 Streamlit 缓存并复用服务。
+
+
+### 任务三：移除阻塞式等待，改用非阻塞刷新流程
+
+- 重写 `SmartRefreshManager.request_refresh`，去掉 `time.sleep`，统一通过 `st.experimental_rerun()` 控制刷新频率。
+- `DataManagementPage` 和 `BackgroundServicePage` 全面替换 `time.sleep/st.rerun` 逻辑，依赖刷新管理器或共享缓存刷新；新闻与基金下载改为状态轮询 + 刷新请求。
+- 多线程触发的后台任务改用刷新管理器通知 UI，避免阻塞页面线程。
+
+
+### 任务四：优化 Catalog 数据构建逻辑与缓存策略
+
+- 为 `CatalogUIDataService` 引入 `_coverage_cache`、访问辅助方法 `_get_coverage_info` 等，复用 TTL 缓存并限制符号采样（`MAX_SYMBOL_SAMPLE`/`MAX_DETAILED_ITEMS`）。
+- `get_ui_data_model` 及各统计函数改为直接读取覆盖摘要，跳过全量遍历；详细覆盖列表按记录量排序后取前 50 条。
+- `clear_cache` 同步清理覆盖缓存，`get_cache_info` 增加命中率与缓存概况。
+
+### 任务五：统一后台任务执行与状态同步模式
+
+- 新增 `ui/services/task_dispatcher.py` 提供共享的线程池封装，通过 `submit_background_task/get_task_status` 管理任务生命周期。
+- `DataManagementPage` 的统一/资金下载与重试路径改为异步提交，结合 `SmartRefreshManager` 跟进进度并移除线程 + sleep；测试用例使用同步 stub。
+- `BackgroundServicePage` 自动刷新逻辑改用刷新管理器，去除阻塞等待，按状态清理任务缓存。
 
 ### 1. 创建虚拟环境
 ```bash
@@ -482,7 +525,7 @@ class CatalogService:
 def create_catalog_service() -> CatalogService
 def get_catalog_service() -> CatalogService
 
-# 容器解析接口  
+# 容器解析接口
 container.resolve(CatalogService)
 container.get_service("catalog_service")
 ```
@@ -1333,6 +1376,17 @@ collected 177 items
 ## 数据库
 - **MongoDB**: 文档数据库，用于存储结构化和非结构化数据
 - **Redis**: 内存数据库，用于缓存和高速数据访问
+
+## 监控与持久化
+- **监控持久化系统**: 基于适配器模式的统一监控数据存储架构
+  - **BaseAdapter**: 抽象基类，定义统一的持久化接口规范
+  - **MongoAdapter**: MongoDB持久化适配器，支持文档型监控数据存储
+  - **FileSystemAdapter**: 文件系统适配器，提供本地文件存储能力
+  - **监控指标收集**: 实时收集系统运行指标和性能数据
+  - **干预动作触发**: 基于监控数据的智能干预机制
+  - **数据查询分析**: 支持监控数据的高效查询和统计分析
+  - **契约测试**: 完整的适配器接口契约验证
+  - **集成测试**: 端到端监控持久化工作流程验证
 
 ## 容器化
 - **Docker**: 容器化平台，确保环境一致性

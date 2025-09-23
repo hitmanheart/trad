@@ -1,5 +1,7 @@
 """测试导入功能的pytest测试"""
 
+import pytest
+
 #!/usr/bin/env python3
 """测试导入问题的脚本"""
 

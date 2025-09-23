@@ -13,11 +13,12 @@ Catalog UI数据服务
 """
 
 from datetime import date, datetime
+from itertools import islice
 from typing import Any
 
 from core.config.unified_data_type_manager import unified_data_type_manager
 from core.logging.log_config import get_logger
-from core.services.gap_analysis_service import GapAnalysisResult, GapAnalysisService
+from core.services.gap_analysis_service import GapAnalysisService
 from infra.persistence.catalog_service import CatalogService
 from trad_data.data_type_definitions import DataType
 from ui.models.catalog_ui_data_model import (
@@ -28,6 +29,9 @@ from ui.models.catalog_ui_data_model import (
     FundDataStatistics,
     create_empty_ui_data_model,
 )
+
+MAX_SYMBOL_SAMPLE = 500
+MAX_DETAILED_ITEMS = 50
 
 
 class CatalogUIDataService:
@@ -56,6 +60,7 @@ class CatalogUIDataService:
         self._cache_metadata: dict[str, dict[str, Any]] = {}  # 缓存元数据
         self._cache_hit_count = 0
         self._cache_miss_count = 0
+        self._coverage_cache: dict[str, tuple[datetime, dict[str, Any]]] = {}
 
         # 使用统一数据类型管理器，消除字符串映射层
 
@@ -138,293 +143,131 @@ class CatalogUIDataService:
 
         return model
 
-    # 移除_map_ui_type_to_backend方法，UI层直接使用DataType枚举
-
-    # 移除_get_backend_types_for_ui_types方法，UI层直接传递DataType枚举
+    # Legacy mapping helpers removed; the UI now provides DataType enums directly.
 
     def _get_catalog_version(self) -> str:
-        """获取Catalog版本信息"""
+        """Return a fingerprint or version string for the catalog if available."""
         try:
-            # 获取Catalog的整体指纹或版本信息
-            # 这里假设CatalogService有相应方法
             return getattr(self.catalog_service, "get_catalog_fingerprint", lambda: "unknown")()
-        except Exception as e:
-            self.logger.warning(f"获取Catalog版本失败: {e}")
+        except Exception as exc:  # noqa: BLE001
+            self.logger.warning("Failed to fetch catalog version: %s", exc)
             return f"error_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
 
     def _build_stock_statistics(self) -> DataTypeStatistics:
-        """构建股票数据统计"""
-        try:
-            # 获取股票覆盖信息 - 使用统一类型管理器
-            catalog_string = unified_data_type_manager.get_catalog_string(DataType.STOCK)
-            coverage_info = self.catalog_service.get_data_type_coverage(
-                catalog_string,
-                start_date=None,  # 获取全部范围
-                end_date=None,
-            )
+        """Aggregate coverage statistics for stock data."""
+        stats = DataTypeStatistics(data_type=DataType.STOCK)
 
-            stats = DataTypeStatistics(data_type=DataType.STOCK)
-
-            if coverage_info:
-                # coverage_info是字典格式，包含symbol_coverage字段
-                stats.covered_symbols = coverage_info.get("symbols_count", 0)
-                stats.total_file_size = (
-                    coverage_info.get("total_size_mb", 0) * 1024 * 1024
-                )  # 转换为字节
-
-                # 从symbol_coverage中统计记录数和日期范围
-                symbol_coverage = coverage_info.get("symbol_coverage", {})
-                total_records = 0
-                date_starts = []
-                date_ends = []
-
-                for _symbol, symbol_info in symbol_coverage.items():
-                    total_records += symbol_info.get("total_records", 0)
-
-                    # 处理日期范围
-                    covered_ranges = symbol_info.get("covered_ranges", [])
-                    for range_info in covered_ranges:
-                        if range_info.get("start_date"):
-                            date_starts.append(range_info["start_date"])
-                        if range_info.get("end_date"):
-                            date_ends.append(range_info["end_date"])
-
-                stats.actual_records = total_records
-
-                if date_starts:
-                    stats.date_range_start = min(date_starts)
-                if date_ends:
-                    stats.date_range_end = max(date_ends)
-
-                # 获取预期的股票总数（这里需要从配置或其他服务获取）
-                stats.total_symbols = self._get_expected_stock_count()
-                stats.total_expected_records = self._calculate_expected_records(
-                    DataType.STOCK,
-                    stats.total_symbols,
-                    stats.date_range_start,
-                    stats.date_range_end,
-                )
-
+        coverage_info = self._get_coverage_info(DataType.STOCK)
+        if not coverage_info:
             return stats
 
-        except Exception as e:
-            self.logger.error(f"构建股票统计失败: {e}", exc_info=True)
-            return DataTypeStatistics(data_type=DataType.STOCK)
+        summary = coverage_info.get("summary") or coverage_info.get("statistics") or {}
+        stats.total_symbols = (
+            summary.get("total_symbols") or summary.get("symbols_count") or stats.total_symbols
+        )
+        stats.covered_symbols = summary.get("covered_symbols") or stats.total_symbols
+        stats.total_file_size = int(
+            summary.get("total_size_bytes") or (summary.get("total_size_mb") or 0) * 1024 * 1024
+        )
+        stats.actual_records = summary.get("total_records", stats.actual_records)
+
+        if summary.get("date_range_start"):
+            stats.date_range_start = self._parse_date(summary.get("date_range_start"))
+        if summary.get("date_range_end"):
+            stats.date_range_end = self._parse_date(summary.get("date_range_end"))
+
+        symbol_coverage = coverage_info.get("symbol_coverage", {}) or {}
+        if symbol_coverage:
+            total_records, starts, ends = self._summarize_symbol_coverage(symbol_coverage)
+            if not stats.actual_records:
+                stats.actual_records = total_records
+            if not stats.date_range_start and starts:
+                stats.date_range_start = self._parse_date(min(starts))
+            if not stats.date_range_end and ends:
+                stats.date_range_end = self._parse_date(max(ends))
+            if not stats.total_symbols:
+                stats.total_symbols = len(symbol_coverage)
+            if not stats.covered_symbols:
+                stats.covered_symbols = len(
+                    [info for info in symbol_coverage.values() if info.get("total_records")]
+                )
+
+        stats.total_expected_records = self._calculate_expected_records(
+            DataType.STOCK, stats.total_symbols, stats.date_range_start, stats.date_range_end
+        )
+
+        return stats
 
     def _build_fund_statistics(self) -> FundDataStatistics:
-        """构建资金数据统计"""
+        """Aggregate coverage information for fund related datasets."""
         fund_stats = FundDataStatistics()
 
-        # 使用统一的基金数据类型
         try:
-            fund_data_stats = self._build_single_fund_type_statistics(DataType.FUND_DATA)
-            fund_stats.fund_data = fund_data_stats
-        except Exception as e:
-            self.logger.error(f"构建基金数据统计失败: {e}", exc_info=True)
+            fund_stats.fund_data = self._build_single_fund_type_statistics(DataType.FUND_DATA)
+        except Exception:  # noqa: BLE001
+            self.logger.error("Failed to build fund data statistics", exc_info=True)
             fund_stats.fund_data = DataTypeStatistics(data_type=DataType.FUND_DATA)
 
         return fund_stats
 
     def _build_single_fund_type_statistics(self, data_type: DataType) -> DataTypeStatistics:
-        """构建单个资金类型统计"""
-        # 使用统一类型管理器获取catalog字符串
-        catalog_string = unified_data_type_manager.get_catalog_string(data_type)
-        # 使用get_entries_by_data_type获取CatalogEntry对象列表
-        entries = self.catalog_service.get_entries_by_data_type(catalog_string)
-
+        """Aggregate coverage information for a single fund-oriented data type."""
         stats = DataTypeStatistics(data_type=data_type)
 
-        if entries:
-            symbols = set()
-            total_records = 0
-            total_size = 0
-            date_starts = []
-            date_ends = []
-
-            for entry in entries:
-                symbols.add(entry.symbol)
-                total_records += entry.records or 0
-                total_size += entry.file_size or 0
-                if entry.date_start:
-                    date_starts.append(entry.date_start)
-                if entry.date_end:
-                    date_ends.append(entry.date_end)
-
-            stats.covered_symbols = len(symbols)
-            stats.actual_records = total_records
-            stats.total_file_size = total_size
-
-            if date_starts:
-                stats.date_range_start = min(date_starts)
-            if date_ends:
-                stats.date_range_end = max(date_ends)
-
-            # 获取预期数量
-            stats.total_symbols = self._get_expected_fund_count(data_type)
-            stats.total_expected_records = self._calculate_expected_records(
-                data_type, stats.total_symbols, stats.date_range_start, stats.date_range_end
+        coverage_info = self._get_coverage_info(data_type)
+        if coverage_info:
+            summary = coverage_info.get("summary") or coverage_info.get("statistics") or {}
+            stats.total_symbols = (
+                summary.get("total_symbols") or summary.get("symbols_count") or stats.total_symbols
+            )
+            stats.covered_symbols = summary.get("covered_symbols") or stats.total_symbols
+            stats.actual_records = summary.get("total_records", stats.actual_records)
+            stats.total_file_size = int(
+                summary.get("total_size_bytes") or (summary.get("total_size_mb") or 0) * 1024 * 1024
             )
 
+            if summary.get("date_range_start"):
+                stats.date_range_start = self._parse_date(summary.get("date_range_start"))
+            if summary.get("date_range_end"):
+                stats.date_range_end = self._parse_date(summary.get("date_range_end"))
+
+            symbol_coverage = coverage_info.get("symbol_coverage", {}) or {}
+            if symbol_coverage:
+                total_records, starts, ends = self._summarize_symbol_coverage(symbol_coverage)
+                if not stats.actual_records:
+                    stats.actual_records = total_records
+                if not stats.date_range_start and starts:
+                    stats.date_range_start = self._parse_date(min(starts))
+                if not stats.date_range_end and ends:
+                    stats.date_range_end = self._parse_date(max(ends))
+
+        stats.total_expected_records = self._calculate_expected_records(
+            data_type, stats.total_symbols, stats.date_range_start, stats.date_range_end
+        )
         return stats
 
-    def _build_index_statistics(self) -> DataTypeStatistics:
-        """构建指数数据统计"""
-        try:
-            # 使用统一类型管理器获取catalog字符串
-            catalog_string = unified_data_type_manager.get_catalog_string(DataType.INDEX_DAILY)
-            coverage_info = self.catalog_service.get_data_type_coverage(
-                catalog_string, start_date=None, end_date=None
-            )
-
-            stats = DataTypeStatistics(data_type=DataType.INDEX_DAILY)
-
-            if coverage_info:
-                # coverage_info是字典格式，包含symbol_coverage字段
-                stats.covered_symbols = coverage_info.get("symbols_count", 0)
-                stats.total_file_size = (
-                    coverage_info.get("total_size_mb", 0) * 1024 * 1024
-                )  # 转换为字节
-
-                # 从symbol_coverage中统计记录数和日期范围
-                symbol_coverage = coverage_info.get("symbol_coverage", {})
-                total_records = 0
-                date_starts = []
-                date_ends = []
-
-                for _symbol, symbol_info in symbol_coverage.items():
-                    total_records += symbol_info.get("total_records", 0)
-
-                    # 处理日期范围
-                    covered_ranges = symbol_info.get("covered_ranges", [])
-                    for range_info in covered_ranges:
-                        if range_info.get("start_date"):
-                            date_starts.append(range_info["start_date"])
-                        if range_info.get("end_date"):
-                            date_ends.append(range_info["end_date"])
-
-                stats.actual_records = total_records
-
-                if date_starts:
-                    stats.date_range_start = min(date_starts)
-                if date_ends:
-                    stats.date_range_end = max(date_ends)
-
-                stats.total_symbols = self._get_expected_index_count()
-                stats.total_expected_records = self._calculate_expected_records(
-                    DataType.INDEX_DAILY,
-                    stats.total_symbols,
-                    stats.date_range_start,
-                    stats.date_range_end,
-                )
-
-            return stats
-
-        except Exception as e:
-            self.logger.error(f"构建指数统计失败: {e}", exc_info=True)
-            return DataTypeStatistics(data_type=DataType.INDEX_DAILY)
-
-    def _get_gap_analysis_summary(
-        self, data_types: list[DataType] | None = None
-    ) -> GapAnalysisResult | None:
-        """获取Gap分析汇总
-
-        Args:
-            data_types: 数据类型列表，None时使用默认类型
-        """
-        try:
-            # 如果未指定数据类型，使用默认的服务层支持类型
-            if data_types is None:
-                # 使用统一数据类型管理器获取主要数据类型
-                primary_types = unified_data_type_manager.get_primary_types()
-                # 过滤出当前支持的数据类型
-                data_types = [
-                    dt
-                    for dt in primary_types
-                    if dt in [DataType.STOCK, DataType.FUND_DATA, DataType.INDEX_DAILY]
-                ]
-
-            self.logger.info(f"Gap分析数据类型: {[t.value for t in data_types]}")
-
-            # 直接调用批量分析方法
-            results = self.gap_analysis_service.analyze_all_data_types(
-                data_types=data_types, use_full_market=True, force_refresh=False
-            )
-
-            # analyze_all_data_types返回Dict[str, GapAnalysisResult]
-            # 这里需要合并多个结果或选择主要结果
-            if results and len(results) > 0:
-                # 返回第一个结果作为汇总，或者可以实现更复杂的合并逻辑
-                return list(results.values())[0]
-            else:
-                return None
-
-        except AttributeError as e:
-            self.logger.error(f"Gap分析服务方法不存在: {e}", exc_info=True)
-            return None
-        except Exception as e:
-            self.logger.error(f"获取Gap分析汇总失败: {e}", exc_info=True)
-            return None
-
     def _build_detailed_coverage(self) -> dict[DataType, list[DataCoverageInfo]]:
-        """构建详细覆盖信息"""
-        detailed_coverage = {}
+        """Return detailed coverage entries for a subset of data types."""
+        detailed: dict[DataType, list[DataCoverageInfo]] = {}
 
-        # 使用统一数据类型管理器获取支持的数据类型
         primary_types = unified_data_type_manager.get_primary_types()
-        all_data_types = [
-            dt
-            for dt in primary_types
-            if dt in [DataType.STOCK, DataType.FUND_DATA, DataType.INDEX_DAILY]
+        supported_types = [
+            data_type
+            for data_type in primary_types
+            if data_type in (DataType.STOCK, DataType.FUND_DATA, DataType.INDEX_DAILY)
         ]
 
-        for data_type in all_data_types:
-            try:
-                coverage_list = []
-                catalog_string = unified_data_type_manager.get_catalog_string(data_type)
-                coverage_data = self.catalog_service.get_data_type_coverage(
-                    catalog_string, start_date=None, end_date=None
-                )
+        for data_type in supported_types:
+            coverage_info = self._get_coverage_info(data_type)
+            if not coverage_info:
+                continue
+            entries = self._build_detailed_entries(
+                data_type, coverage_info, limit=MAX_DETAILED_ITEMS
+            )
+            if entries:
+                detailed[data_type] = entries
 
-                # coverage_data是字典格式，包含symbol_coverage字段
-                if coverage_data and "symbol_coverage" in coverage_data:
-                    symbol_coverage = coverage_data["symbol_coverage"]
-
-                    for symbol, symbol_info in symbol_coverage.items():
-                        # 从covered_ranges中提取信息
-                        covered_ranges = symbol_info.get("covered_ranges", [])
-
-                        # 如果有多个范围，为每个范围创建一个条目
-                        if covered_ranges:
-                            for range_info in covered_ranges:
-                                coverage_info = DataCoverageInfo(
-                                    data_type=data_type,
-                                    symbol=symbol,
-                                    date_start=range_info.get("start_date"),
-                                    date_end=range_info.get("end_date"),
-                                    record_count=range_info.get("record_count", 0),
-                                    file_size=range_info.get("file_size", 0),
-                                    last_updated=range_info.get("last_updated"),
-                                    status=self._determine_coverage_status_from_dict(range_info),
-                                )
-                                coverage_list.append(coverage_info)
-                        else:
-                            # 如果没有范围信息，创建一个基本条目
-                            coverage_info = DataCoverageInfo(
-                                data_type=data_type,
-                                symbol=symbol,
-                                record_count=symbol_info.get("total_records", 0),
-                                file_size=symbol_info.get("file_size_mb", 0) * 1024 * 1024,
-                                status=DataStatusLevel.NORMAL,
-                            )
-                            coverage_list.append(coverage_info)
-
-                detailed_coverage[data_type] = coverage_list
-
-            except Exception as e:
-                self.logger.error(f"构建{data_type}详细覆盖失败: {e}", exc_info=True)
-                detailed_coverage[data_type] = []
-
-        return detailed_coverage
+        return detailed
 
     def _determine_coverage_status(self, catalog_entry) -> DataStatusLevel:
         """根据Catalog条目确定覆盖状态"""
@@ -657,12 +500,124 @@ class CatalogUIDataService:
 
         return True
 
-    def clear_cache(self, cache_key_pattern: str | None = None) -> None:
-        """清空缓存
+    def _get_coverage_info(self, data_type: DataType) -> dict[str, Any] | None:
+        """Return catalog coverage info with TTL-based caching."""
 
-        Args:
-            cache_key_pattern: 缓存键模式，None时清空所有缓存
-        """
+        cache_key = data_type.value
+        cached = self._coverage_cache.get(cache_key)
+        if cached:
+            cached_time, payload = cached
+            if (datetime.now() - cached_time).total_seconds() < self._cache_ttl_seconds:
+                return payload
+
+        try:
+            catalog_string = unified_data_type_manager.get_catalog_string(data_type)
+            coverage = self.catalog_service.get_data_type_coverage(
+                catalog_string, start_date=None, end_date=None
+            )
+            if coverage is not None:
+                self._coverage_cache[cache_key] = (datetime.now(), coverage)
+            return coverage
+        except Exception as exc:  # noqa: BLE001
+            self.logger.error(f"获取 {data_type} 覆盖信息失败: {exc}", exc_info=True)
+            return None
+
+    def _summarize_symbol_coverage(
+        self,
+        symbol_coverage: dict[str, Any],
+        limit: int = MAX_SYMBOL_SAMPLE,
+    ) -> tuple[int, list[str], list[str]]:
+        """Aggregate record counts and date ranges with optional sampling."""
+
+        if not symbol_coverage:
+            return 0, [], []
+
+        items = list(symbol_coverage.items())
+        items.sort(key=lambda kv: kv[1].get("total_records", 0), reverse=True)
+
+        total_records = 0
+        date_starts: list[str] = []
+        date_ends: list[str] = []
+
+        for _index, (_symbol, info) in enumerate(islice(items, limit)):
+            total_records += info.get("total_records", 0)
+            for range_info in info.get("covered_ranges", []) or []:
+                if range_info.get("start_date"):
+                    date_starts.append(range_info["start_date"])
+                if range_info.get("end_date"):
+                    date_ends.append(range_info["end_date"])
+
+        return total_records, date_starts, date_ends
+
+    def _build_detailed_entries(
+        self,
+        data_type: DataType,
+        coverage_info: dict[str, Any],
+        *,
+        limit: int = MAX_DETAILED_ITEMS,
+    ) -> list[DataCoverageInfo]:
+        """Create detailed coverage entries from raw coverage info."""
+
+        symbol_coverage: dict[str, Any] = coverage_info.get("symbol_coverage", {}) or {}
+        if not symbol_coverage:
+            return []
+
+        items = list(symbol_coverage.items())
+        items.sort(key=lambda kv: kv[1].get("total_records", 0), reverse=True)
+
+        entries: list[DataCoverageInfo] = []
+        for symbol, info in islice(items, limit):
+            entry = DataCoverageInfo(
+                data_type=data_type,
+                symbol=symbol,
+                date_start=self._parse_date(info.get("start_date")),
+                date_end=self._parse_date(info.get("end_date")),
+                record_count=info.get("total_records", 0),
+                file_size=int(info.get("total_size_bytes", 0)),
+                last_updated=self._parse_datetime(info.get("last_updated")),
+                status=self._map_status(info.get("status")),
+            )
+            entries.append(entry)
+        return entries
+
+    @staticmethod
+    def _parse_date(value: Any) -> date | None:
+        if not value:
+            return None
+        if isinstance(value, date):
+            return value
+        try:
+            return datetime.fromisoformat(value).date()
+        except Exception:  # noqa: BLE001
+            return None
+
+    @staticmethod
+    def _parse_datetime(value: Any) -> datetime | None:
+        if not value:
+            return None
+        if isinstance(value, datetime):
+            return value
+        try:
+            return datetime.fromisoformat(value)
+        except Exception:  # noqa: BLE001
+            return None
+
+    @staticmethod
+    def _map_status(status: Any) -> DataStatusLevel:
+        if isinstance(status, DataStatusLevel):
+            return status
+        mapping = {
+            "complete": DataStatusLevel.COMPLETE,
+            "partial": DataStatusLevel.PARTIAL,
+            "missing": DataStatusLevel.MISSING,
+            "error": DataStatusLevel.ERROR,
+        }
+        if isinstance(status, str):
+            return mapping.get(status.lower(), DataStatusLevel.MISSING)
+        return DataStatusLevel.MISSING
+
+    def clear_cache(self, cache_key_pattern: str | None = None) -> None:
+        """清空缓存"""
         try:
             if cache_key_pattern is None:
                 cleared_count = len(self._cache)
@@ -670,23 +625,33 @@ class CatalogUIDataService:
                 self._cache_metadata.clear()
                 self._cache_hit_count = 0
                 self._cache_miss_count = 0
-                self.logger.info(f"UI数据服务缓存已全部清空，清理了{cleared_count}个缓存项")
+                self._coverage_cache.clear()
+                self.logger.info(f"UI数据服务缓存已全部清空，共清理{cleared_count}条记录")
             else:
-                # 按模式清理缓存
-                keys_to_remove = [key for key in self._cache.keys() if cache_key_pattern in key]
+                keys_to_remove = [
+                    key for key in list(self._cache.keys()) if cache_key_pattern in key
+                ]
                 for key in keys_to_remove:
                     del self._cache[key]
                     if key in self._cache_metadata:
                         del self._cache_metadata[key]
-                self.logger.info(f"按模式'{cache_key_pattern}'清理了{len(keys_to_remove)}个缓存项")
+                coverage_keys = [
+                    key for key in list(self._coverage_cache.keys()) if cache_key_pattern in key
+                ]
+                for key in coverage_keys:
+                    self._coverage_cache.pop(key, None)
+                self.logger.info(
+                    f"按模式'{cache_key_pattern}'清理了{len(keys_to_remove)}条缓存记录，覆盖缓存:{len(coverage_keys)}条"
+                )
         except Exception as e:
-            self.logger.error(f"清空缓存失败: {e}", exc_info=True)
+            self.logger.error(f"清理缓存失败: {e}", exc_info=True)
 
     def get_cache_info(self) -> dict[str, Any]:
         """获取详细缓存信息"""
         try:
             cache_info = {
                 "cache_count": len(self._cache),
+                "coverage_cache_count": len(self._coverage_cache),
                 "cache_hit_count": self._cache_hit_count,
                 "cache_miss_count": self._cache_miss_count,
                 "hit_rate": self._cache_hit_count
@@ -736,7 +701,6 @@ class CatalogUIDataService:
                         keys_to_remove.append(cache_key)
                         break
 
-            # 移除匹配的缓存项
             for key in keys_to_remove:
                 if key in self._cache:
                     del self._cache[key]

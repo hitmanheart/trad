@@ -86,8 +86,9 @@ def start_strategy_generation(args):
     """Start strategy generation workflow"""
     logger.info("Starting strategy generation workflow...")
     try:
-        from core.app_config import get_app_config
         from infra.interfaces import IStrategyService
+
+        from core.app_config import get_app_config
 
         # Get application configuration and dependency injection container
         app_config = get_app_config()

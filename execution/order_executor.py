@@ -69,7 +69,7 @@ class OrderExecutor:
                 logger.error(f"订单缺少必要字段: {field}")
                 return False
 
-        if not isinstance(order["quantity"], (int, float)) or not (
+        if not isinstance(order["quantity"], int | float) or not (
             self.min_order_size <= order["quantity"] <= self.max_order_size
         ):
             logger.error(f"订单数量无效: {order['quantity']}")

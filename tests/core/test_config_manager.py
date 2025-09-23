@@ -263,13 +263,14 @@ class TestConfigManager(unittest.TestCase):
             manager = ConfigManager(config_file=self.config_file)
 
             # 测试验证方法
-            is_valid = manager.validate()
-            self.assertTrue(is_valid)
+            # 成功场景：无异常即通过
+            manager.validate()
 
             # 测试无效配置
             manager.set("database.port", "invalid_port")
-            is_valid = manager.validate()
-            self.assertFalse(is_valid)
+            # 失败场景：期望抛出AssertionError
+            with self.assertRaises(AssertionError):
+                manager.validate()
 
         except ImportError:
             # 基本验证实现
@@ -308,18 +309,18 @@ class TestConfigManager(unittest.TestCase):
                     required_sections = ["app", "database", "cache"]
                     for section in required_sections:
                         if section not in self.config:
-                            return False
+                            raise AssertionError(f"Missing required section: {section}")
 
                     # 验证数据库端口
                     db_port = self.get("database.port")
                     if not isinstance(db_port, int) or db_port <= 0:
-                        return False
+                        raise AssertionError(f"Invalid database port: {db_port}")
 
-                    return True
+                    assert True  # 验证通过
 
             manager = ConfigManager(config_file=self.config_file)
-            is_valid = manager.validate()
-            self.assertTrue(is_valid)
+            # 成功场景：无异常即通过
+            manager.validate()
 
     def test_config_merge(self):
         """测试配置合并"""

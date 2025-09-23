@@ -5,17 +5,28 @@ from typing import Any
 
 import streamlit as st
 
-from services.data_download_adapter import DataDownloadAdapter
-from services.unified_data_downloader import UnifiedDataDownloader  # 保持向后兼容
 from trad_data.metadata.manager_factory import MetaManagerFactory
 from ui.base_page import BasePage
-from ui.components.catalog_data_status_display import CatalogDataStatusDisplay
-
-# 导入基于Catalog的新架构组件
-from ui.services.catalog_ui_data_service import CatalogUIDataService
+from ui.page_registry import render_page
+from ui.services.catalog_cache import clear_catalog_ui_model_cache, get_catalog_ui_model
 from ui.services.optimized_status_service import OptimizedStatusService
+from ui.services.shared_resources import (
+    get_catalog_display,
+    get_catalog_ui_service,
+    get_data_download_adapter,
+    get_data_status_checker_service,
+    get_refresh_manager,
+    get_system_status_service,
+    get_unified_config_manager,
+    get_unified_data_downloader,
+)
+from ui.services.task_dispatcher import clear_task, get_task_status, submit_background_task
 from ui.services.unified_status_query_service import unified_status_service
-from ui.utils.smart_refresh_manager import RefreshTrigger, get_smart_refresh_manager
+from ui.utils.smart_refresh_manager import RefreshTrigger
+
+# 向后兼容：为测试提供可补丁的工厂别名
+DataDownloadAdapter = get_data_download_adapter
+UnifiedDataDownloader = get_unified_data_downloader
 
 
 class DataManagementPage(BasePage):
@@ -24,93 +35,42 @@ class DataManagementPage(BasePage):
     def __init__(self):
         super().__init__(title="🗃️ 数据管理", page_id="data_management")
 
-        # 初始化logger
         import logging
 
         self.logger = logging.getLogger(__name__)
 
-        # 初始化统一数据类型管理器（边界注入点）
+        # 延迟初始化属性
+        self.unified_type_manager = None
+        self.meta_managers: dict[str, Any] = {}
+        self.stock_downloader = None
+        self.data_adapter = None
+        self.config_manager = None
+        self.data_dir = "/app/data"
+        self.system_status = None
+        self.data_status_checker = None
+        self.catalog_ui_service = None
+        self.catalog_display = None
+        self.use_catalog_architecture = False
+        self.optimized_status_service = None
+        self.refresh_manager = None
 
-        from core.config.unified_data_type_manager import unified_data_type_manager
+    def initialize_once(self) -> None:
+        super().initialize_once()
 
-        self.unified_type_manager = unified_data_type_manager
+        if self.unified_type_manager is None:
+            from core.config.unified_data_type_manager import unified_data_type_manager
 
-        self.meta_managers = self._initialize_meta_managers()
+            self.unified_type_manager = unified_data_type_manager
 
-        # 初始化股票数据下载器
-
-        self.stock_downloader = None  # 保持向后兼容
-
-        self.data_adapter = None  # 新的统一适配器
+        if not self.meta_managers:
+            self.meta_managers = self._initialize_meta_managers()
 
         self._init_downloader()
-
-        # 初始化配置管理器和系统状态
-
-        try:
-            from config.unified_config import UnifiedConfigManager
-
-            self.config_manager = UnifiedConfigManager()
-
-            self.data_dir = self.config_manager.get_config().get("data_dir", "/app/data")
-
-        except Exception:
-            self.config_manager = None
-
-            self.data_dir = "/app/data"
-
-        # 初始化系统状态和数据状态检查器
-
-        try:
-            from core.system_status import SystemStatus
-
-            self.system_status = SystemStatus()
-
-        except Exception:
-            self.system_status = None
-
-        try:
-            from ui.utils.data_status_checker import DataStatusChecker
-
-            self.data_status_checker = DataStatusChecker()
-
-        except Exception:
-            self.data_status_checker = None
-
-        # 初始化基于Catalog的新架构服务
-
-        try:
-            from core.services.gap_analysis_service import GapAnalysisService
-            from infra.persistence.catalog_service import CatalogService
-
-            # 初始化依赖服务
-
-            catalog_service = CatalogService()
-
-            gap_analysis_service = GapAnalysisService()
-
-            # 初始化UI服务
-
-            self.catalog_ui_service = CatalogUIDataService(catalog_service, gap_analysis_service)
-
-            self.catalog_display = CatalogDataStatusDisplay()
-
-            self.use_catalog_architecture = True  # 启用新架构
-
-        except Exception as e:
-            st.warning(f"Catalog架构初始化失败，回退到原有架构: {e}")
-
-            self.catalog_ui_service = None
-
-            self.catalog_display = None
-
-            self.use_catalog_architecture = False  # 回退到原有架构
-
-        # 初始化优化的状态服务和刷新管理器（在data_adapter初始化后）
-
+        self._ensure_config_manager()
+        self._ensure_system_status()
+        self._ensure_data_status_checker()
+        self._ensure_catalog_services()
         self._init_optimized_services()
-
-        # 设置统一状态查询服务的数据适配器
 
         if self.data_adapter:
             unified_status_service.set_data_adapter(self.data_adapter)
@@ -147,31 +107,59 @@ class DataManagementPage(BasePage):
 
         return managers
 
+    def _ensure_config_manager(self) -> None:
+        """确保统一配置管理器只初始化一次"""
+        try:
+            self.config_manager = get_unified_config_manager()
+            self.data_dir = self.config_manager.get_config().get("data_dir", "/app/data")
+        except Exception:
+            self.config_manager = None
+            self.data_dir = "/app/data"
+
+    def _ensure_system_status(self) -> None:
+        """确保系统状态服务只初始化一次"""
+        try:
+            self.system_status = get_system_status_service()
+        except Exception:
+            self.system_status = None
+
+    def _ensure_data_status_checker(self) -> None:
+        """确保数据状态检查器只初始化一次"""
+        try:
+            self.data_status_checker = get_data_status_checker_service()
+        except Exception:
+            self.data_status_checker = None
+
+    def _ensure_catalog_services(self) -> None:
+        """确保 Catalog 相关服务只初始化一次"""
+        if self.catalog_ui_service is not None and self.catalog_display is not None:
+            return
+        try:
+            self.catalog_ui_service = get_catalog_ui_service()
+            self.catalog_display = get_catalog_display()
+            self.use_catalog_architecture = True
+        except Exception as e:
+            self.catalog_ui_service = None
+            self.catalog_display = None
+            self.use_catalog_architecture = False
+            st.warning(f"Catalog架构初始化失败，回退到原有架构: {e}")
+
     def _init_optimized_services(self):
         """初始化优化的状态服务和刷新管理器"""
 
         try:
-            # 确保data_adapter已初始化
-
-            if self.data_adapter:
+            if self.data_adapter and self.optimized_status_service is None:
                 self.optimized_status_service = OptimizedStatusService(self.data_adapter)
-
-            else:
-                self.optimized_status_service = None
-
-            # 初始化智能刷新管理器
-
-            self.refresh_manager = get_smart_refresh_manager()
-
+            if self.refresh_manager is None:
+                self.refresh_manager = get_refresh_manager()
         except Exception as e:
-            print(f"初始化优化服务失败: {e}")
-
+            self.logger.warning(f"初始化优化服务失败: {e}")
             self.optimized_status_service = None
-
             self.refresh_manager = None
 
     def render(self):
         """渲染数据管理页面"""
+        self.ensure_initialized()
 
         st.title("📊 数据管理中心")
 
@@ -301,15 +289,24 @@ class DataManagementPage(BasePage):
                 ):
                     # 清理缓存并强制刷新
 
-                    self.catalog_ui_service.clear_cache()
+                    if self.catalog_ui_service:
+                        self.catalog_ui_service.clear_cache()
+                    clear_catalog_ui_model_cache()
 
                     st.success("缓存已清理，正在重新加载数据...")
 
-                    st.rerun()
+                    st.experimental_rerun()
+
+            fund_task_state = get_task_status("fund_download")
+            if fund_task_state and fund_task_state.get("state") in {"completed", "error"}:
+                clear_task("fund_download")
 
             with col3:
                 if st.button("📋 缓存信息", key="cache_info_catalog", help="查看当前缓存状态"):
-                    cache_info = self.catalog_ui_service.get_cache_info()
+                    cache_info = {}
+                    if self.catalog_ui_service:
+                        cache_info = self.catalog_ui_service.get_cache_info()
+                    cache_info.setdefault("streamlit_cache_ttl", "120s")
 
                     with st.expander("缓存详情", expanded=True):
                         st.json(cache_info)
@@ -318,9 +315,14 @@ class DataManagementPage(BasePage):
                 if st.button(
                     "🔄 增量刷新", key="incremental_refresh_catalog", help="触发增量数据刷新"
                 ):
-                    success = self.catalog_ui_service.trigger_catalog_refresh("incremental")
+                    success = (
+                        self.catalog_ui_service.trigger_catalog_refresh("incremental")
+                        if self.catalog_ui_service
+                        else False
+                    )
 
                     if success:
+                        clear_catalog_ui_model_cache()
                         st.success("已触发增量刷新，请稍后查看数据更新")
 
                     else:
@@ -328,9 +330,14 @@ class DataManagementPage(BasePage):
 
             with col5:
                 if st.button("🔄 全量刷新", key="full_refresh_catalog", help="触发全量数据刷新"):
-                    success = self.catalog_ui_service.trigger_catalog_refresh("full")
+                    success = (
+                        self.catalog_ui_service.trigger_catalog_refresh("full")
+                        if self.catalog_ui_service
+                        else False
+                    )
 
                     if success:
+                        clear_catalog_ui_model_cache()
                         st.success("已触发全量刷新，请稍后查看数据更新")
 
                     else:
@@ -338,14 +345,7 @@ class DataManagementPage(BasePage):
 
             # 获取统一的数据模型（支持强制刷新）
 
-            force_refresh = st.session_state.get("force_refresh_triggered", False)
-
-            if force_refresh:
-                st.session_state["force_refresh_triggered"] = False
-
-            data_model = self.catalog_ui_service.get_ui_data_model(
-                include_detailed_coverage=True, force_refresh=force_refresh
-            )
+            data_model = get_catalog_ui_model(include_detailed=True)
 
             # 使用新的展示组件渲染完整仪表板
 
@@ -550,7 +550,7 @@ class DataManagementPage(BasePage):
         if st.button("刷新统计", key="refresh_statistics"):
             st.success("统计信息已刷新")
 
-            st.rerun()
+            st.experimental_rerun()
 
     def _refresh_all_caches(self):
         """刷新所有缓存"""
@@ -1059,128 +1059,105 @@ class DataManagementPage(BasePage):
         """执行新闻数据下载"""
 
         try:
-            if "news_download_progress" not in st.session_state:
-                st.error("下载状态未初始化")
-
+            progress_state = st.session_state.get("news_download_progress")
+            if not progress_state:
+                st.error("新闻下载进度尚未初始化")
                 return
 
-            adapter = st.session_state.news_download_progress.get("adapter")
-
+            adapter = progress_state.get("adapter")
             if not adapter:
-                st.error("数据适配器未初始化")
-
+                st.error("新闻下载适配器未就绪")
                 return
 
-            progress_bar = st.progress(0)
+            progress_state.setdefault("started_at", time.time())
+            progress_state.setdefault("triggered", False)
 
-            status_text = st.empty()
-
-            # 准备数据源列表
-
-            if source == "所有可用源":
-                sources = None  # 使用所有可用数据源
-
-            elif source == "百度经济热点":
-                sources = ["baidu_economic"]
-
-            else:
-                sources = [source.lower().replace(" ", "_")]
-
-            status_text.text("正在启动下载任务...")
-
-            # 执行实际下载
-
-            success = adapter.trigger_news_download(sources=sources, days_back=1095)  # 3年数据
-
-            if success:
-                # 监控下载进度
-
-                max_wait_time = 300  # 最大等待5分钟
-
-                start_time = time.time()
-
-                while time.time() - start_time < max_wait_time:
-                    task_status = adapter.get_task_status()
-
-                    if "error" in task_status:
-                        st.error(f"获取状态失败: {task_status['error']}")
-
-                        break
-
-                    progress = task_status.get("progress", 0)
-
-                    current_source = task_status.get("current_source", "N/A")
-
-                    completed = task_status.get("completed_sources", 0)
-
-                    total = task_status.get("total_sources", 1)
-
-                    progress_bar.progress(progress / 100)
-
-                    status_text.text(f"正在处理: {current_source} ({completed}/{total})")
-
-                    # 更新会话状态
-
-                    st.session_state.news_download_progress.update(
-                        {
-                            "progress": progress,
-                            "current_step": f"处理数据源: {current_source}",
-                            "downloaded": completed,
-                        }
-                    )
-
-                    if task_status.get("status") == "completed":
-                        total_news = task_status.get("total_news", 0)
-
-                        st.session_state.news_download_progress["status"] = "completed"
-
-                        st.session_state.news_download_progress["current_step"] = "下载完成"
-
-                        # 添加到历史记录
-
-                        download_record = {
-                            "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                            "source": source,
-                            "count": total_news,
-                            "status": "成功",
-                        }
-
-                        st.session_state.news_download_history.append(download_record)
-
-                        # 保持最近10条记录
-
-                        if len(st.session_state.news_download_history) > 10:
-                            st.session_state.news_download_history = (
-                                st.session_state.news_download_history[-10:]
-                            )
-
-                        st.success(f"成功下载 {total_news} 条新闻数据")
-
-                        break
-
-                    time.sleep(2)  # 每2秒检查一次状态
-
+            if not progress_state["triggered"]:
+                if source == "全部数据源":
+                    sources = None
+                elif source == "百度经济带":
+                    sources = ["baidu_economic"]
+                elif source:
+                    sources = [source.lower().replace(" ", "_")]
                 else:
-                    st.warning("下载任务超时，请检查任务状态")
+                    sources = None
 
-            else:
-                st.error("下载任务启动失败")
+                progress_state["current_step"] = "开始执行新闻数据下载..."
+                triggered = adapter.trigger_news_download(sources=sources, days_back=1095)
+                if not triggered:
+                    st.error("触发新闻下载失败")
+                    progress_state["status"] = "error"
+                    return
+                progress_state["triggered"] = True
 
-                st.session_state.news_download_progress["status"] = "error"
+            task_status = adapter.get_task_status() or {}
+            if "error" in task_status:
+                st.error(f"下载失败: {task_status['error']}")
+                progress_state["status"] = "error"
+                self.refresh_manager.refresh_on_error(task_status)
+                return
+
+            progress = task_status.get("progress", progress_state.get("progress", 0))
+            current_source = task_status.get("current_source", "N/A")
+            completed = task_status.get("completed_sources", 0)
+            total = task_status.get("total_sources", max(limit, 1))
+
+            st.progress(min(progress, 100) / 100)
+            st.write(f"当前进度: {current_source} ({completed}/{total})")
+
+            progress_state.update(
+                {
+                    "status": task_status.get("status", "running"),
+                    "progress": progress,
+                    "current_step": f"正在处理数据源: {current_source}",
+                    "downloaded": completed,
+                    "total": total,
+                }
+            )
+
+            if task_status.get("status") == "completed":
+                total_news = task_status.get("total_news", 0)
+                progress_state["status"] = "completed"
+                progress_state["current_step"] = "下载完成"
+
+                if "news_download_history" not in st.session_state:
+                    st.session_state.news_download_history = []
+
+                download_record = {
+                    "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "source": source,
+                    "count": total_news,
+                    "status": "成功",
+                }
+                st.session_state.news_download_history.append(download_record)
+                if len(st.session_state.news_download_history) > 10:
+                    st.session_state.news_download_history = st.session_state.news_download_history[
+                        -10:
+                    ]
+
+                st.success(f"成功下载 {total_news} 条新闻数据")
+                return
+
+            if time.time() - progress_state["started_at"] >= 300:
+                st.warning("新闻下载超时，请稍后重试")
+                progress_state["status"] = "timeout"
+                return
+
+            self.refresh_manager.refresh_if_download_progress_changed(task_status)
 
         except Exception as e:
-            st.error(f"下载过程中出错: {e}")
-
+            st.error(f"新闻下载过程中出现异常: {e}")
             import traceback
 
             st.error(f"详细错误: {traceback.format_exc()}")
 
-            if "news_download_progress" in st.session_state:
-                st.session_state.news_download_progress["status"] = "error"
+            progress_state = st.session_state.get("news_download_progress")
+            if progress_state is not None:
+                progress_state["status"] = "error"
+                progress_state.setdefault("errors", []).append(str(e))
 
-                st.session_state.news_download_progress["errors"].append(str(e))
-
-                # 记录错误
+                if "news_download_history" not in st.session_state:
+                    st.session_state.news_download_history = []
 
                 download_record = {
                     "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -1189,7 +1166,6 @@ class DataManagementPage(BasePage):
                     "status": "失败",
                     "error": str(e),
                 }
-
                 st.session_state.news_download_history.append(download_record)
 
     def _render_news_download_progress(self):
@@ -1224,18 +1200,17 @@ class DataManagementPage(BasePage):
             if st.button("清除进度", key="clear_news_progress"):
                 del st.session_state.news_download_progress
 
-                st.rerun()
+                st.experimental_rerun()
 
         # 当前步骤
 
         st.write(f"**当前步骤**: {progress_data['current_step']}")
 
         # 如果完成，自动清除进度（延迟5秒）
-
+        # 自动刷新提示，由刷新管理器控制节奏
         if progress_data["status"] in ["completed", "error"]:
-            import time
-
-            time.sleep(2)  # 显示结果2秒后自动清除
+            self.refresh_manager.refresh_on_user_action("news_download_finished")
+            return
 
     def _render_single_stock_query(self):
         """渲染单只股票查询功能"""
@@ -1507,26 +1482,15 @@ class DataManagementPage(BasePage):
         """初始化数据下载器"""
 
         try:
-            from config.unified_config import UnifiedConfigManager
-
-            # 初始化新的统一数据下载适配器
-
-            self.data_adapter = DataDownloadAdapter()
-
-            # 保持旧的下载器以确保向后兼容
-
-            config_manager = UnifiedConfigManager()
-
-            self.stock_downloader = UnifiedDataDownloader(
-                config_manager=config_manager
-            )  # 保持向后兼容
-
-            # 记录初始化成功
-
-            print("数据下载器初始化完成（新旧架构并存）")
-
+            if self.data_adapter is None:
+                self.data_adapter = DataDownloadAdapter()
+            if self.stock_downloader is None:
+                self.stock_downloader = UnifiedDataDownloader()
+            self.logger.debug("数据下载器已就绪（共享实例）")
         except Exception as e:
             st.error(f"初始化数据下载器失败: {str(e)}")
+            self.data_adapter = None
+            self.stock_downloader = None
 
     def _download_unified_data(self):
         """重构后的统一数据下载方法 - 使用统一数据状态服务"""
@@ -1537,6 +1501,20 @@ class DataManagementPage(BasePage):
             return
 
         # 导入统一数据状态服务
+
+        task_state = get_task_status("unified_download")
+        if task_state:
+            if task_state.get("state") == "running":
+                st.info("后台统一下载任务正在执行中...")
+                self.refresh_manager.refresh_if_download_progress_changed(task_state)
+                return
+            message = (
+                "后台统一下载已完成"
+                if task_state.get("state") == "completed"
+                else f"后台任务失败: {task_state.get('error', '未知错误')}"
+            )
+            (st.success if task_state.get("state") == "completed" else st.error)(message)
+            clear_task("unified_download")
 
         try:
             from services.unified_data_status_service import (
@@ -1917,8 +1895,6 @@ class DataManagementPage(BasePage):
     ):
         """启动简化的下载流程"""
 
-        import threading
-
         from core.audit import audit_logger, generate_trace_id
 
         trace_id = generate_trace_id()
@@ -1984,148 +1960,85 @@ class DataManagementPage(BasePage):
             finally:
                 st.session_state["download_task_running"] = False
 
-        # 启动后台线程
-
-        download_thread = threading.Thread(target=download_worker)
-
-        download_thread.daemon = True
-
-        download_thread.start()
-
+        submit_background_task("unified_download", download_worker)
         st.success("数据下载已启动，请稍等片刻查看进度...")
-
-        time.sleep(1)
-
-        st.rerun()
+        self.refresh_manager.refresh_on_user_action("download_progress")
+        return
 
     def _download_with_retry(self, data_type: str, progress_key: str):
-        """带重试机制的数据下载方法
-
-
-
-
-
-
-
-        Args:
-
-
-
-            data_type: 数据类型 ('stock' 或 'fund_data')
-
-
-
-            progress_key: 进度状态键名
-
-
-
-        """
-
-        # 生成trace_id用于审计日志贯通
+        """带重试的统一数据下载流程。"""
 
         from core.audit import generate_trace_id
 
+        progress_state = st.session_state.setdefault(progress_key, {})
+        next_retry_at = progress_state.get("next_retry_at")
+        if next_retry_at and time.time() < next_retry_at:
+            self.refresh_manager.refresh_on_user_action("retry_waiting")
+            return
+
         trace_id = generate_trace_id()
-
         max_retries = 3
+        retry_interval = 30  # 秒
 
-        retry_interval = 30  # 30秒重试间隔
+        start_attempt = progress_state.get("retry_count", 0)
 
-        for attempt in range(max_retries + 1):  # 0, 1, 2, 3 (总共4次尝试)
+        for attempt in range(start_attempt, max_retries + 1):
             try:
-                # 更新状态为运行中
-
                 if attempt == 0:
-                    st.session_state[progress_key]["status"] = "running"
-
-                    st.session_state[progress_key]["current_step"] = f"正在更新{data_type}数据..."
-
+                    progress_state["status"] = "running"
+                    progress_state["current_step"] = f"{data_type} 下载中..."
                 else:
-                    st.session_state[progress_key]["status"] = "retrying"
-
-                    st.session_state[progress_key]["retry_count"] = attempt
-
-                    st.session_state[progress_key]["current_step"] = f"第{attempt}次重试中..."
-
-                # 执行下载
+                    progress_state["status"] = "retrying"
+                    progress_state["retry_count"] = attempt
+                    progress_state["current_step"] = f"第 {attempt} 次重试: {data_type}"
 
                 result = self.data_adapter.trigger_unified_download(
                     use_full_market=True, data_type=data_type, trace_id=trace_id
                 )
 
-                # 检查下载结果
-
                 if result:
-                    st.session_state[progress_key]["status"] = "completed"
+                    progress_state["status"] = "completed"
+                    progress_state["progress"] = 100
+                    progress_state["current_step"] = f"{data_type} 下载完成"
+                    progress_state.pop("next_retry_at", None)
+                    return
 
-                    st.session_state[progress_key]["progress"] = 100
+                raise Exception(f"{data_type} 下载失败")
 
-                    st.session_state[progress_key]["current_step"] = f"{data_type}数据更新完成"
-
-                    return  # 成功，退出重试循环
-
-                else:
-                    raise Exception(f"{data_type}数据下载返回失败结果")
-
-            except Exception as e:
-                error_msg = str(e)
+            except Exception as exc:  # noqa: BLE001
+                error_msg = str(exc)
 
                 if attempt < max_retries:
-                    # 还有重试机会
+                    progress_state["status"] = "retrying"
+                    progress_state["retry_count"] = attempt + 1
+                    progress_state["current_step"] = f"准备重试: {error_msg}"
+                    progress_state["next_retry_at"] = time.time() + retry_interval
+                    self.refresh_manager.refresh_on_user_action("retry_waiting")
+                    return
 
-                    st.session_state[progress_key]["status"] = "retrying"
-
-                    st.session_state[progress_key]["retry_count"] = attempt
-
-                    st.session_state[progress_key]["current_step"] = f"下载失败: {error_msg}"
-
-                    # 等待重试间隔
-
-                    time.sleep(retry_interval)
-
-                else:
-                    # 重试次数用完，切换到容错模式
-
-                    st.session_state[progress_key]["retry_count"] = max_retries
-
-                    try:
-                        # 尝试容错模式下载
-
-                        st.session_state[progress_key]["status"] = "tolerance_mode"
-
-                        st.session_state[progress_key]["current_step"] = "切换到容错模式下载..."
-
-                        # 使用容错模式参数
-
-                        tolerance_result = self.data_adapter.trigger_unified_download(
-                            use_full_market=True,
-                            data_type=data_type,
-                            fail_fast=False,  # 容错模式
-                            error_handling="tolerant",
-                        )
-
-                        if tolerance_result:
-                            st.session_state[progress_key]["status"] = "completed"
-
-                            st.session_state[progress_key]["progress"] = 100
-
-                            st.session_state[progress_key]["current_step"] = (
-                                f"{data_type}数据容错模式完成"
-                            )
-
-                        else:
-                            st.session_state[progress_key]["status"] = "error"
-
-                            st.session_state[progress_key]["current_step"] = (
-                                f"{data_type}数据容错模式也失败"
-                            )
-
-                    except Exception as tolerance_error:
-                        st.session_state[progress_key]["status"] = "error"
-
-                        st.session_state[progress_key]["current_step"] = (
-                            f"容错模式失败: {str(tolerance_error)}"
-                        )
+                progress_state["retry_count"] = max_retries
+                try:
+                    progress_state["status"] = "tolerance_mode"
+                    progress_state["current_step"] = "进入容错模式下载..."
+                    tolerance_result = self.data_adapter.trigger_unified_download(
+                        use_full_market=True,
+                        data_type=data_type,
+                        fail_fast=False,
+                        error_handling="tolerant",
+                    )
+                    if tolerance_result:
+                        progress_state["status"] = "completed"
+                        progress_state["progress"] = 100
+                        progress_state["current_step"] = f"{data_type} 已经通过容错模式下载完成"
+                    else:
+                        progress_state["status"] = "error"
+                        progress_state["current_step"] = f"{data_type} 容错模式仍失败"
+                except Exception as tolerance_error:  # noqa: BLE001
+                    progress_state["status"] = "error"
+                    progress_state["current_step"] = f"容错模式失败: {tolerance_error}"
+                finally:
+                    progress_state.pop("next_retry_at", None)
+                return
 
     def _download_fund_data(self):
         """下载资金数据"""
@@ -2225,15 +2138,12 @@ class DataManagementPage(BasePage):
 
                 # 自动刷新页面以更新进度
 
-                time.sleep(2)
-
-                st.rerun()
+                self.refresh_manager.refresh_if_download_progress_changed(task_status)
+                return
 
             else:
                 if st.button("确认开始下载", key="confirm_fund_download"):
                     # 异步启动下载任务
-
-                    import threading
 
                     def start_download():
                         """在后台线程中启动下载"""
@@ -2277,18 +2187,17 @@ class DataManagementPage(BasePage):
                             )
 
                     # 启动后台下载
+                    import threading
 
                     download_thread = threading.Thread(target=start_download)
-
                     download_thread.daemon = True
 
                     download_thread.start()
 
                     st.success("资金数据下载已启动，请稍等片刻查看进度...")
 
-                    time.sleep(1)
-
-                    st.rerun()
+                    self.refresh_manager.refresh_if_download_progress_changed(task_status)
+                    return
 
             # 显示资金下载进度（如果有）
 
@@ -2298,9 +2207,8 @@ class DataManagementPage(BasePage):
                 # 如果正在下载，自动刷新页面
 
                 if st.session_state["fund_download_progress"].get("status") == "running":
-                    time.sleep(1)
-
-                    st.rerun()
+                    self.refresh_manager.refresh_if_download_progress_changed(task_status)
+                    return
 
         except Exception as e:
             st.error(f"下载资金数据失败: {str(e)}")
@@ -2355,7 +2263,7 @@ class DataManagementPage(BasePage):
                 if "fund_download_progress" in st.session_state:
                     del st.session_state["fund_download_progress"]
 
-                st.rerun()
+                st.experimental_rerun()
 
     def _render_single_progress(self, progress_key: str, data_name: str):
         """渲染单个进度条"""
@@ -2456,6 +2364,4 @@ class DataManagementPage(BasePage):
 def render_data_management_page():
     """渲染数据管理页面的入口函数"""
 
-    page = DataManagementPage()
-
-    page.render()
+    render_page(DataManagementPage)

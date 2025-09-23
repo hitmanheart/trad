@@ -9,6 +9,7 @@
 
 import json
 import logging
+from abc import ABC, abstractmethod
 from enum import Enum, auto
 from typing import Any
 
@@ -36,7 +37,7 @@ class TraderStatus(Enum):
     ERROR = auto()
 
 
-class BaseTrader:
+class BaseTrader(ABC):
     """
     交易员基类，为所有具体交易策略提供一个统一的结构和生命周期管理
     该基类采用模板方法模式，定义了决策制定的骨架，同时允许子类通过
@@ -65,6 +66,8 @@ class BaseTrader:
 
             self.config: dict[str, Any] = config or {}
             self.name: str = self.config.get("name", self.__class__.__name__)
+            self.version: str = self.config.get("version", "1.0.0")
+            self.parameters: dict[str, Any] = self.config.get("parameters", {})
             self.logger = logging.getLogger(self.name)
 
             self.status: TraderStatus = TraderStatus.CREATED
@@ -145,8 +148,15 @@ class BaseTrader:
             self.logger.debug("Executing pre-decision hooks...")
             self._pre_decision_hooks(data)
 
+            self.logger.debug("Preparing data...")
+            processed_data = self.prepare_data(data)
+
+            self.logger.debug("Generating signals...")
+            signals = self.generate_signals(processed_data)
+
             self.logger.debug("Executing core decision logic...")
             trade_decision = self._core_decision_logic(data, market_data, portfolio)
+            trade_decision["signals"] = signals
 
             self.logger.debug("Executing post-decision hooks...")
             self._post_decision_hooks(data, trade_decision)
@@ -170,6 +180,30 @@ class BaseTrader:
             self._transition_to(TraderStatus.ERROR)
             return self.generate_empty_decision(f"Unhandled exception: {e}")
 
+    def prepare_data(self, data: Any) -> Any:
+        """
+        数据预处理钩子方法，子类可以重写以实现自定义数据预处理
+
+        Args:
+            data: 原始数据
+
+        Returns:
+            预处理后的数据
+        """
+        return data
+
+    def generate_signals(self, data: Any) -> dict[str, Any]:
+        """
+        生成交易信号钩子方法，子类可以重写以实现自定义信号生成
+
+        Args:
+            data: 预处理后的数据
+
+        Returns:
+            dict: 交易信号字典
+        """
+        return {"default_signal": "hold"}
+
     def _validate_data(self, data: Any) -> None:
         """
         钩子方法：验证输入数据。子类可以重写以实现自定义验证
@@ -179,6 +213,7 @@ class BaseTrader:
         if isinstance(data, dict) and not data:
             raise DataValidationError("Input data dictionary cannot be empty")
 
+    @abstractmethod
     def _core_decision_logic(
         self, data: Any, market_data: Any = None, portfolio: Any = None
     ) -> dict[str, Any]:
@@ -187,14 +222,17 @@ class BaseTrader:
         """
         raise NotImplementedError("Subclasses must implement the _core_decision_logic method")
 
+    @abstractmethod
     def _pre_decision_hooks(self, data: Any) -> None:
         """钩子方法：在核心决策之前执行"""
         pass
 
+    @abstractmethod
     def _post_decision_hooks(self, data: Any, decision: dict[str, Any]) -> None:
         """钩子方法：在核心决策之后执行"""
         pass
 
+    @abstractmethod
     def _update_state(self, trade_decision: dict[str, Any]) -> None:
         """钩子方法：更新内部状态"""
         pass

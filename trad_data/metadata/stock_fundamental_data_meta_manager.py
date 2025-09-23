@@ -353,7 +353,8 @@ class StockFundamentalDataMetaManager(DataMetaManager):
                         else:
                             date = datetime.strptime(date_str, "%Y%m%d")
                         return (date, date)
-                except ValueError:
+                except ValueError as e:
+                    self.logger.debug(f"日期解析失败: {e}")
                     continue
 
         return None
@@ -386,7 +387,7 @@ class StockFundamentalDataMetaManager(DataMetaManager):
                             pd.to_datetime(df_head[col].iloc[0])
                             date_column = col
                             break
-                        except Exception:
+                        except (ValueError, TypeError):
                             continue
 
             if not date_column:

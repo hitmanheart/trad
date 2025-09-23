@@ -4,7 +4,7 @@ Trader Manager Module
 
 from typing import Any
 
-from traders.base_trader import BaseTrader
+from strategies.base_trader import BaseTrader
 
 
 class TraderManager:

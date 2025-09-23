@@ -15,6 +15,7 @@ import infra.persistence.data_integrity_service as data_integrity_service
 
 # 导入IntegrityLevel到data_integrity_service模块中
 from infra.int_data.i_data_integrity_service import IntegrityCheckLevel
+
 data_integrity_service.IntegrityLevel = IntegrityCheckLevel
 
 # 编排层全局实例 - 暂时设为None，避免导入错误

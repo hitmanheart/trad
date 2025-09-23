@@ -5,11 +5,18 @@ from unittest.mock import MagicMock
 
 import numpy as np
 
-from core.evaluation.ssot_evaluator import SSOTEvaluator
+from contracts.evaluation_contracts import EvaluatorType
+from core.enums import TraderType
+
+# 导入新的奖励函数抽象层
+from core.evaluation import (
+    EnhancedRewardMechanism,
+    RewardFunctionFactory,
+)
+from core.evaluation.unified_evaluator_factory import create_evaluator
 from core.logging.log_config import get_logger
 from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
-from strategies.evolutionary_optimizer import RewardMechanism
-from strategies.strategy_evaluator_selector import StrategySelector
+from strategies.strategy_evaluator_selector import create_strategy_selector
 from strategies.training_manager import TrainingManager
 
 logger = get_logger(__name__)
@@ -36,13 +43,17 @@ class TrainingEvaluatorSelector:
         self.evaluation_results_path = os.path.join(self.models_path, "evaluation_results.json")
         self.best_models_path = os.path.join(self.models_path, "best_models.json")
 
-        self.reward_mechanism = RewardMechanism()
-        self._initialize_default_rewards()
+        # 使用新的增强版奖励机制，保持向后兼容
+        self.reward_mechanism = EnhancedRewardMechanism()
+        self._initialize_enhanced_rewards()
 
         if self.market_judge is None:
             raise ValueError("MarketEnvJudge is not initialized in TrainingManager")
 
-        self.evaluator = SSOTEvaluator(reward_mechanism=self.reward_mechanism)
+        # 创建统一评估器，使用SSOT类型以保持兼容性
+        self.evaluator = create_evaluator(
+            EvaluatorType.SSOT, config={"reward_mechanism": self.reward_mechanism}
+        )
 
         # Mock dependencies for AIEvolutionaryFramework, as they are not used
         # in the selector directly
@@ -56,17 +67,41 @@ class TrainingEvaluatorSelector:
             hyperparameter_optimizer=mock_hyperparameter_optimizer,
             evolutionary_optimizer=mock_evolutionary_optimizer,
         )
-        self.selector = StrategySelector(
-            self.evaluator, self.market_judge, self.evolutionary_framework
+
+        # 使用工厂函数创建策略选择器
+        self.selector = create_strategy_selector(
+            evaluator=self.evaluator,
+            market_judge=self.market_judge,
+            evolutionary_framework=self.evolutionary_framework,
         )
 
         self.best_models: dict[str, Any] = {}
 
-    def _initialize_default_rewards(self):
+    def _initialize_enhanced_rewards(self):
         """
-        初始化默认奖励函数
+        使用新的奖励函数抽象层初始化奖励函数
+        支持交易者类型差异化配置
         """
+        # 创建奖励函数工厂
+        factory = RewardFunctionFactory()
 
+        # 为不同交易者类型创建差异化奖励函数
+        trader_types = [
+            TraderType.STABLE,
+            TraderType.TREND,
+            TraderType.OPPORTUNISTIC,
+            TraderType.EXPLORER,
+        ]
+
+        for trader_type in trader_types:
+            # 使用工厂创建该交易者类型的预设奖励函数
+            reward_functions = factory.create_trader_type_rewards(trader_type)
+
+            # 注册到增强版奖励机制中
+            for reward_func in reward_functions:
+                self.reward_mechanism.register_reward_function(reward_func)
+
+        # 保持向后兼容：添加传统函数式奖励函数
         def risk_adjusted_return_reward(
             returns: list[float], risk_free_rate: float = 0.02
         ) -> float:
@@ -97,6 +132,7 @@ class TrainingEvaluatorSelector:
                 return 1.0 if total_profit > 0 else 0.0
             return total_profit / total_loss
 
+        # 添加传统奖励函数（向后兼容）
         self.reward_mechanism.add_reward_function(risk_adjusted_return_reward, weight=0.3)
         self.reward_mechanism.add_reward_function(sharpe_ratio_reward, weight=0.25)
         self.reward_mechanism.add_reward_function(max_drawdown_penalty, weight=0.2)

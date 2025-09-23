@@ -136,6 +136,31 @@ class ErrorRecoveryStrategy:
             ErrorCategory.CONFIGURATION: self._recover_config_error,
         }
 
+    def can_recover(self, category: ErrorCategory, context: ErrorContext) -> bool:
+        """判断是否可以恢复指定类型的错误"""
+        # 网络错误通常可以恢复
+        if category == ErrorCategory.NETWORK:
+            return True
+
+        # 数据错误和配置错误通常需要人工干预
+        if category in (ErrorCategory.DATA, ErrorCategory.CONFIGURATION):
+            return False
+
+        # 认证错误不可恢复
+        if category == ErrorCategory.AUTHENTICATION:
+            return False
+
+        # 系统错误通常不可恢复
+        if category == ErrorCategory.SYSTEM:
+            return False
+
+        # 业务逻辑错误可能可以恢复
+        if category == ErrorCategory.BUSINESS_LOGIC:
+            return True
+
+        # 未知错误默认不可恢复
+        return False
+
     def recover(self, context: ErrorContext) -> bool:
         """尝试恢复错误"""
         classifier = ErrorClassifier()

@@ -45,6 +45,17 @@ class BasePage(ABC):
         self.page_id = page_id
         self.title = title
         self.performance_metrics: dict = {}
+        self._initialized_once = False
+
+    def initialize_once(self) -> None:
+        """执行仅需一次的初始化逻辑（子类可覆盖）"""
+        return None
+
+    def ensure_initialized(self) -> None:
+        """确保一次性初始化已执行"""
+        if not self._initialized_once:
+            self.initialize_once()
+            self._initialized_once = True
 
     @abstractmethod
     def render(self) -> None:

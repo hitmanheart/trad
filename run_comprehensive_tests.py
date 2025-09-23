@@ -227,8 +227,7 @@ class TestRunner:
         for suite in self.test_results["test_suites"]:
             status = "✓" if suite["success"] else "✗"
             print(
-                f"  {status} {suite['file']} - "
-                f"{suite['tests_run']}个测试({suite['duration']:.2f}s)"
+                f"  {status} {suite['file']} - {suite['tests_run']}个测试({suite['duration']:.2f}s)"
             )
 
             if suite["failures"] > 0 or suite["errors"] > 0:

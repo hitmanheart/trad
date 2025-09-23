@@ -106,14 +106,13 @@ class ResultAnalyzer:
         report += "### Best Strategy\n"
         report += f"- **Strategy ID**: {best_strategy['strategy_id']}\n"
         report += (
-            f"- **Sharpe Ratio**: " f"{best_strategy['performance_metrics']['sharpe_ratio']:.3f}\n"
+            f"- **Sharpe Ratio**: {best_strategy['performance_metrics']['sharpe_ratio']:.3f}\n"
         )
         report += (
-            f"- **Total Return**: " f"{best_strategy['performance_metrics']['total_return']:.2%}\n"
+            f"- **Total Return**: {best_strategy['performance_metrics']['total_return']:.2%}\n"
         )
         report += (
-            f"- **Max Drawdown**: "
-            f"{best_strategy['performance_metrics']['max_drawdown']:.2%}\n\n"
+            f"- **Max Drawdown**: {best_strategy['performance_metrics']['max_drawdown']:.2%}\n\n"
         )
 
         return report

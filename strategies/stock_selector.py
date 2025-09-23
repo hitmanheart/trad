@@ -222,9 +222,8 @@ class StockSelector:
                     else:
                         # 震荡市：选择突破股
                         if (
-                            (price_ma_ratio > 1.03 or price_ma_ratio < 0.97)  # 价格突破3%
-                            and volume_ma_ratio > 1.5
-                        ):  # 成交量明显放大
+                            price_ma_ratio > 1.03 or price_ma_ratio < 0.97
+                        ) and volume_ma_ratio > 1.5:  # 价格突破3%  # 成交量明显放大
                             selected_stocks.append(symbol)
 
                 except Exception as e:

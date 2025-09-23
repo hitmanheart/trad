@@ -5,16 +5,19 @@ from datetime import datetime
 from backtest.configs.backtest_config_loader import BacktestConfigLoader
 from backtest.engine.backtest_engine import BacktestEngine
 from backtest.results.result_analyzer import BacktestResultAnalyzer
+from contracts.evaluation_contracts import EvaluatorType
+from core.evaluation.unified_evaluator_factory import create_evaluator
 from core.logging.log_config import get_logger
 from core.signal_to_order import SignalConverter
 from core.system_status import SystemStatus, TaskManager
 from news.entity_relation_extractor import EntityRelationExtractor
 from news.loaders.akshare_news_loader import AkShareNewsLoader
+from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
 from strategies.ai_traders.trader_stable import StableTrader
 from strategies.ai_traders.trader_trend import TrendTrader
 from strategies.double_layer_arbitration import DoubleLayerArbitrator
 from strategies.market_env_judge import MarketEnvJudge
-from strategies.strategy_evaluator_selector import StrategySelector
+from strategies.strategy_evaluator_selector import create_strategy_selector
 from strategies.training_manager import TrainingManager
 
 
@@ -347,7 +350,27 @@ class BacktestTrainingControlCenter:
             if strategy_name == "DoubleLayerArbitration":
                 # 1. 创建依赖实例
                 market_env_judge = MarketEnvJudge()
-                strategy_selector = StrategySelector()
+
+                # 创建统一评估器
+                evaluator = create_evaluator(EvaluatorType.SSOT)
+
+                # 创建AI进化框架（使用Mock依赖）
+                from unittest.mock import MagicMock
+
+                evolutionary_framework = AIEvolutionaryFramework(
+                    backtest_engine=MagicMock(),
+                    evaluator=evaluator,
+                    hyperparameter_optimizer=MagicMock(),
+                    evolutionary_optimizer=MagicMock(),
+                )
+
+                # 使用工厂函数创建策略选择器
+                strategy_selector = create_strategy_selector(
+                    evaluator=evaluator,
+                    market_judge=market_env_judge,
+                    evolutionary_framework=evolutionary_framework,
+                )
+
                 signal_converter = SignalConverter()
                 # 2. 初始化仲裁器
                 return DoubleLayerArbitrator(

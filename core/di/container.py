@@ -3,11 +3,13 @@
 提供服务注册、解析和依赖管理功能。"""
 
 import inspect
+import logging
 import threading
 from collections.abc import Callable
 from enum import Enum
 from typing import Any, TypeVar
 
+logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
 
@@ -100,7 +102,16 @@ class Container:
 
     def _get_key(self, interface: type, name: str | None = None) -> str:
         """获取注册键"""
-        return f"{interface.__module__}.{interface.__qualname__}:{name or ''}"
+        # 处理Union类型和其他特殊类型
+        if hasattr(interface, "__qualname__"):
+            return f"{interface.__module__}.{interface.__qualname__}:{name or ''}"
+        elif hasattr(interface, "__name__"):
+            return (
+                f"{getattr(interface, '__module__', 'unknown')}.{interface.__name__}:{name or ''}"
+            )
+        else:
+            # 对于Union类型等特殊类型，使用字符串表示
+            return f"{getattr(interface, '__module__', 'unknown')}.{str(interface)}:{name or ''}"
 
     def register(
         self,
@@ -110,6 +121,7 @@ class Container:
         name: str | None = None,
         instance: Any = None,
         factory: Callable[["Container"], Any] | None = None,
+        allow_override: bool = False,
     ) -> None:
         """注册组件"""
         with self._lock:
@@ -117,17 +129,58 @@ class Container:
 
             # 检查是否已注册
             if key in self._registrations:
-                raise ValueError(f"组件 {interface.__name__} 已注册")
+                if not allow_override:
+                    logger.warning(f"组件 '{interface.__name__}' 已注册，拒绝重复注册")
+                    raise ValueError(f"组件 {interface.__name__} 已注册")
+                # 如果允许覆盖，清理旧的单例实例
+                if key in self._singletons:
+                    logger.debug(f"清理组件 '{interface.__name__}' 的旧单例实例")
+                    del self._singletons[key]
+                logger.info(f"覆盖注册组件 '{interface.__name__}'")
 
             # 创建注册信息
             registration = ComponentRegistration(
                 interface, implementation, scope, name, instance, factory
             )
             self._registrations[key] = registration
+            logger.debug(f"成功注册组件 '{interface.__name__}' (allow_override={allow_override})")
 
             # 如果是单例实例, 直接缓存
             if scope == LifecycleScope.SINGLETON and instance is not None:
                 self._singletons[key] = instance
+
+    def register_instance(
+        self,
+        interface: type,
+        instance: Any,
+        name: str | None = None,
+        allow_override: bool = False,
+    ) -> None:
+        """注册实例（兼容方法）"""
+        self.register(
+            interface=interface,
+            instance=instance,
+            scope=LifecycleScope.SINGLETON,
+            name=name,
+            allow_override=allow_override,
+        )
+
+    def register_factory(
+        self,
+        interface: type,
+        factory: Callable[["Container"], Any],
+        scope: LifecycleScope = LifecycleScope.TRANSIENT,
+        name: str | None = None,
+        allow_override: bool = False,
+    ) -> None:
+        """注册工厂方法（兼容方法）"""
+        self.register(
+            interface=interface,
+            factory=factory,
+            scope=scope,
+            name=name,
+            allow_override=allow_override,
+        )
 
     def resolve(self, interface: type[T], name: str | None = None) -> T:
         """解析组件"""
@@ -323,8 +376,7 @@ class Container:
                         )
                         # 修复行过长问题
                         error_msg = (
-                            f"无法解析组件 {registration.interface.__name__} 的依赖 "
-                            f"{param_name}"
+                            f"无法解析组件 {registration.interface.__name__} 的依赖 {param_name}"
                         )
                         # 修复B904异常处理问题
                         raise DependencyResolutionError(error_msg) from None

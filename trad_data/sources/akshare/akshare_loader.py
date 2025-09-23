@@ -4,7 +4,6 @@ Akshare Data Loader
 
 import akshare as ak
 import pandas as pd
-
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -108,15 +107,13 @@ class AkshareLoader:
                 }
             )
 
-            logger.info(
-                f"Akshare north flow data fetch completed. " f"Retrieved {len(result)} records"
-            )
+            logger.info(f"Akshare north flow data fetch completed. Retrieved {len(result)} records")
             return result
         except Exception as e:
             logger.error(f"Failed to fetch north flow data: {e}")
             return pd.DataFrame()
 
-    def fetch_fund_data(self) -> Dict[str, pd.DataFrame]:
+    def fetch_fund_data(self) -> dict[str, pd.DataFrame]:
         """Fetch fund related data.
 
         Returns:
@@ -134,7 +131,7 @@ class AkshareLoader:
             result["fund_portfolio"] = fund_portfolio
 
             logger.info(
-                f"Akshare fund data fetch completed. " f"Retrieved data for {len(fund_list)} funds"
+                f"Akshare fund data fetch completed. Retrieved data for {len(fund_list)} funds"
             )
             return result
         except Exception as e:

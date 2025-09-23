@@ -16,7 +16,7 @@ try:
     app_config_module = importlib.import_module("core.app_config")
     get_service = app_config_module.get_service
 
-    bootstrap_module = importlib.import_module("core.bootstrap")
+    bootstrap_module = importlib.import_module("core.bootstrap_legacy")
     start_application = getattr(bootstrap_module, "start_application", lambda: None)
     shutdown_application = getattr(bootstrap_module, "shutdown_application", lambda: None)
 

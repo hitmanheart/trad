@@ -170,15 +170,24 @@ class TushareLoader(BaseDataLoader):
         ts_code = self._to_ts_symbol(stock_code)
         max_attempts = self.rate_limit_retry_count
 
+        # 转换日期格式：YYYY-MM-DD -> YYYYMMDD
+        formatted_start_date = start_date.replace("-", "") if start_date else start_date
+        formatted_end_date = end_date.replace("-", "") if end_date else end_date
+
         for attempt in range(max_attempts):
             try:
                 logger.info(
                     f"Fetching daily stock data for {ts_code} "
                     f"from Tushare... (Attempt {attempt + 1}/{max_attempts})"
                 )
-                logger.debug(f"Requesting data range: {start_date} to {end_date}")
+                logger.debug(
+                    f"Requesting data range: {start_date} to {end_date} "
+                    f"(formatted: {formatted_start_date} to {formatted_end_date})"
+                )
                 self._wait_rate_limit()
-                df = self.pro.daily(ts_code=ts_code, start_date=start_date, end_date=end_date)
+                df = self.pro.daily(
+                    ts_code=ts_code, start_date=formatted_start_date, end_date=formatted_end_date
+                )
 
                 if df.empty:
                     logger.warning(
@@ -250,6 +259,10 @@ class TushareLoader(BaseDataLoader):
         ts_code = self._to_ts_symbol(stock_code)
         max_attempts = self.rate_limit_retry_count
 
+        # 转换日期格式：YYYY-MM-DD -> YYYYMMDD
+        formatted_start_date = start_date.replace("-", "") if start_date else start_date
+        formatted_end_date = end_date.replace("-", "") if end_date else end_date
+
         for attempt in range(max_attempts):
             try:
                 logger.info(
@@ -258,7 +271,10 @@ class TushareLoader(BaseDataLoader):
                 )
                 self._wait_rate_limit()
                 df = ts.pro_bar(
-                    ts_code=ts_code, start_date=start_date, end_date=end_date, freq=freq
+                    ts_code=ts_code,
+                    start_date=formatted_start_date,
+                    end_date=formatted_end_date,
+                    freq=freq,
                 )
 
                 if df.empty:
@@ -314,6 +330,10 @@ class TushareLoader(BaseDataLoader):
         ts_code = self._to_ts_symbol(index_code)
         max_attempts = self.rate_limit_retry_count
 
+        # 转换日期格式：YYYY-MM-DD -> YYYYMMDD
+        formatted_start_date = start_date.replace("-", "") if start_date else start_date
+        formatted_end_date = end_date.replace("-", "") if end_date else end_date
+
         for attempt in range(max_attempts):
             try:
                 logger.info(
@@ -321,7 +341,9 @@ class TushareLoader(BaseDataLoader):
                     f"from Tushare... (Attempt {attempt + 1}/{max_attempts})"
                 )
                 self._wait_rate_limit()
-                df = self.pro.index_daily(ts_code=ts_code, start_date=start_date, end_date=end_date)
+                df = self.pro.index_daily(
+                    ts_code=ts_code, start_date=formatted_start_date, end_date=formatted_end_date
+                )
 
                 if df.empty:
                     logger.warning(f"No daily index data returned from Tushare for {ts_code}")

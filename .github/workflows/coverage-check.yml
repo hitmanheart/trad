@@ -1,0 +1,54 @@
+name: 覆盖率检查
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+jobs:
+  coverage-check:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: 检出代码
+      uses: actions/checkout@v4
+
+    - name: 设置 Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.11'
+
+    - name: 安装依赖
+      run: |
+        python -m pip install --upgrade pip
+        pip install pytest pytest-cov coverage
+
+    - name: 运行覆盖率测试
+      run: |
+        python -m pytest tests/unit/core/services/test_gap_analysis_service.py \
+          --cov=core.services.gap_analysis_service \
+          --cov-report=term-missing \
+          --cov-report=xml \
+          --cov-fail-under=30 \
+          -q
+
+    - name: 检查覆盖率结果
+      if: failure()
+      run: |
+        echo "❌ 覆盖率检查失败"
+        echo "💡 当前要求："
+        echo "  - 最低覆盖率阈值：30%"
+        echo "  - 目标覆盖率：85%（长期目标）"
+        echo "📊 改进建议："
+        echo "  1. 查看覆盖率报告识别未覆盖代码"
+        echo "  2. 添加单元测试覆盖关键逻辑"
+        echo "  3. 参考 scripts/coverage_improvement_plan.py"
+        exit 1
+
+    - name: 上传覆盖率报告
+      if: always()
+      uses: actions/upload-artifact@v3
+      with:
+        name: coverage-report
+        path: coverage.xml

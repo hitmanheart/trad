@@ -36,9 +36,7 @@ class HealthStatus:
     def __repr__(self) -> str:
         # 修复行过长问题
         details = self.details
-        return (
-            f"HealthStatus(healthy={self.healthy}, message='{self.message}', " f"details={details})"
-        )
+        return f"HealthStatus(healthy={self.healthy}, message='{self.message}', details={details})"
 
     # 预定义的常用状态
     @classmethod

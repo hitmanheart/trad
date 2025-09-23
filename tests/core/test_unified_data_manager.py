@@ -179,7 +179,7 @@ class TestUnifiedDataManager(unittest.TestCase):
 
             result = manager.load_stock_data(symbol="INVALID.SZ")
 
-            self.assertFalse(result)  # 修改期望值为False，因为实际实现返回False而不是None
+            self.assertIsNone(result)
 
     def test_load_stock_data_exception_handling(self):
         """测试异常处理"""

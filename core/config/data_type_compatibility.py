@@ -162,7 +162,7 @@ def compatible_data_access(func):
             for key, value in kwargs.items():
                 if key == "data_type" and isinstance(value, str):
                     new_kwargs[key] = manager.normalize_key(value)
-                elif key == "data_types" and isinstance(value, (list, tuple)):
+                elif key == "data_types" and isinstance(value, list | tuple):
                     new_kwargs[key] = [
                         manager.normalize_key(dt) if isinstance(dt, str) else dt for dt in value
                     ]

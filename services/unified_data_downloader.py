@@ -18,25 +18,22 @@
 
 import sys
 from datetime import datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
-if TYPE_CHECKING:
-    from core.services.task_manager import TaskManager
-
 # 确保项目根目录在 sys.path 中
 sys.path.insert(0, "/app")
 
+from config.path_manager import get_path_manager
 from core.audit import audit_logger
 from core.base.unified_base_manager import UnifiedBaseManager
 from core.data_manager_factory import get_loader
 from core.interfaces import DataTypeEnum, DownloadMode, IDataDownloadService
 from core.services.gap_analysis_service import GapAnalysisService
-from core.system_status import SystemStatus, TaskManager
-
-# DataSourceManager已废弃, 使用统一数据管理器
-# from trad_data.loader.data_source_manager import DataSourceManager
+from core.services.task_manager import TaskManager
+from core.system_status import SystemStatus
 from core.unified_data_manager import get_unified_data_manager
 from infra.persistence.catalog_service import CatalogService
 from infra.persistence.data_validation_framework import DataValidationFramework
@@ -46,8 +43,10 @@ from ui.utils.data_status_checker import DataStatusChecker
 from utils.error_handler import error_handler
 
 if TYPE_CHECKING:
-    # 已在上方导入
-    pass
+    from core.services.task_manager import TaskManager
+
+# DataSourceManager已废弃, 使用统一数据管理器
+# from trad_data.loader.data_source_manager import DataSourceManager
 
 
 class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
@@ -83,7 +82,6 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         self.data_validator = DataValidationFramework()
 
         # 初始化路径管理器
-        from config.path_manager import get_path_manager
 
         self.path_manager = get_path_manager()
 
@@ -109,8 +107,6 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
 
         # 资金数据存储目录
         data_dir = self.get_config_value("data_dir", "/app/data")
-        from pathlib import Path
-
         self.fund_data_dir = Path(data_dir) / "trad_data" / "unified" / "raw" / "fund"
         self.fund_data_dir.mkdir(parents=True, exist_ok=True)
 
@@ -927,7 +923,6 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
             fund_data: 基金数据字典, 包含各类型的DataFrame
         """
         from datetime import datetime
-        from pathlib import Path
 
         # 基金数据保存目录
         fund_data_dir = Path("/app/trad_data/unified/raw/fund")

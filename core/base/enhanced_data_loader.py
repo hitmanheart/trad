@@ -41,7 +41,9 @@ class EnhancedDataLoader(BaseDataLoader):
         import warnings
 
         warnings.warn(
-            "EnhancedDataLoader已弃用, 请使用BaseDataLoader", DeprecationWarning, stacklevel=2
+            "EnhancedDataLoader已弃用, 请使用BaseDataLoader",
+            DeprecationWarning,
+            stacklevel=2,
         )
 
         super().__init__(config, **kwargs)

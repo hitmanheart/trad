@@ -29,11 +29,11 @@ try:
 except ImportError:
     # 向后兼容: 如果基础管理器不存在, 创建一个空基类
     class EnhancedBaseManager:
-        def __init__(self, *args, **kwargs):
-            pass
+        def __init__(self, config: dict = None, *args, **kwargs):
+            self.config = config or {}
 
         def get_config_value(self, key: str, default=None):
-            return default
+            return self.config.get(key, default)
 
 
 class BaseDataLoader(EnhancedBaseManager, ABC):
@@ -164,7 +164,7 @@ class BaseDataLoader(EnhancedBaseManager, ABC):
             **kwargs: 其他参数
 
         Returns:
-            加载的数据DataFrame
+            加载的数据DataFrame，失败时返回None
         """
         import time
 
@@ -184,8 +184,9 @@ class BaseDataLoader(EnhancedBaseManager, ABC):
                         f"加载数据最终失败 {symbol} (已尝试 {self.max_retries + 1} 次): {e}"
                     )
 
+        # 统一异常处理：记录最后异常但返回None，保持与load_data方法一致
         if last_exception:
-            raise last_exception
+            self.logger.debug(f"重试机制最终失败，返回None: {last_exception}")
         return None
 
     @abstractmethod

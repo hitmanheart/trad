@@ -72,11 +72,11 @@ class ValidationError(BaseError):
         validation_rule: str | None = None,
         **kwargs,
     ):
-        context = kwargs.get("context", {})
+        context = kwargs.pop("context", {})
         if field_name:
             context["field_name"] = field_name
-        if field_value is not None:
-            context["field_value"] = field_value
+        # 总是添加field_value到context，即使为None
+        context["field_value"] = field_value
         if validation_rule:
             context["validation_rule"] = validation_rule
 
@@ -92,7 +92,7 @@ class ConfigurationError(BaseError):
     def __init__(
         self, message: str, config_key: str | None = None, config_value: Any = None, **kwargs
     ):
-        context = kwargs.get("context", {})
+        context = kwargs.pop("context", {})
         if config_key:
             context["config_key"] = config_key
         if config_value is not None:
@@ -114,7 +114,7 @@ class DataError(BaseError):
         data_source: str | None = None,
         **kwargs,
     ):
-        context = kwargs.get("context", {})
+        context = kwargs.pop("context", {})
         if data_type:
             context["data_type"] = data_type
         if data_source:
@@ -136,7 +136,7 @@ class ServiceError(BaseError):
         operation: str | None = None,
         **kwargs,
     ):
-        context = kwargs.get("context", {})
+        context = kwargs.pop("context", {})
         if service_name:
             context["service_name"] = service_name
         if operation:
@@ -158,7 +158,7 @@ class CacheError(BaseError):
         cache_type: str | None = None,
         **kwargs,
     ):
-        context = kwargs.get("context", {})
+        context = kwargs.pop("context", {})
         if cache_key:
             context["cache_key"] = cache_key
         if cache_type:
@@ -180,7 +180,7 @@ class DatabaseError(BaseError):
         operation: str | None = None,
         **kwargs,
     ):
-        context = kwargs.get("context", {})
+        context = kwargs.pop("context", {})
         if table_name:
             context["table_name"] = table_name
         if operation:
@@ -198,7 +198,7 @@ class NetworkError(BaseError):
     def __init__(
         self, message: str, url: str | None = None, status_code: int | None = None, **kwargs
     ):
-        context = kwargs.get("context", {})
+        context = kwargs.pop("context", {})
         if url:
             context["url"] = url
         if status_code:
@@ -220,7 +220,7 @@ class AuthenticationError(BaseError):
         auth_method: str | None = None,
         **kwargs,
     ):
-        context = kwargs.get("context", {})
+        context = kwargs.pop("context", {})
         if user_id:
             context["user_id"] = user_id
         if auth_method:
@@ -243,7 +243,7 @@ class AuthorizationError(BaseError):
         action: str | None = None,
         **kwargs,
     ):
-        context = kwargs.get("context", {})
+        context = kwargs.pop("context", {})
         if user_id:
             context["user_id"] = user_id
         if resource:
@@ -267,7 +267,7 @@ class TimeoutError(BaseError):
         operation: str | None = None,
         **kwargs,
     ):
-        context = kwargs.get("context", {})
+        context = kwargs.pop("context", {})
         if timeout_seconds:
             context["timeout_seconds"] = timeout_seconds
         if operation:
@@ -289,7 +289,7 @@ class ResourceError(BaseError):
         resource_id: str | None = None,
         **kwargs,
     ):
-        context = kwargs.get("context", {})
+        context = kwargs.pop("context", {})
         if resource_type:
             context["resource_type"] = resource_type
         if resource_id:
@@ -312,7 +312,7 @@ class BusinessLogicError(BaseError):
         entity_id: str | None = None,
         **kwargs,
     ):
-        context = kwargs.get("context", {})
+        context = kwargs.pop("context", {})
         if business_rule:
             context["business_rule"] = business_rule
         if entity_type:

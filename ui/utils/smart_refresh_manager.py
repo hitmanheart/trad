@@ -149,13 +149,11 @@ class SmartRefreshManager:
 
         try:
             if delay > 0:
-                time.sleep(delay)
+                self.logger.debug(f"Queueing refresh with delay {delay}s (executed immediately).")
 
-            # 更新会话状态中的刷新计数
             st.session_state.smart_refresh_manager["refresh_count"] += 1
-
-            self.logger.debug(f"执行页面刷新，触发器: {trigger.value}")
-            st.rerun()
+            self.logger.debug(f"执行页面刷新，触发来自: {trigger.value}")
+            st.experimental_rerun()
             return True
 
         except Exception as e:

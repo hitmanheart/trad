@@ -9,11 +9,14 @@ import pandas as pd
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import get_system_config
+from contracts.evaluation_contracts import EvaluatorType
+from core.evaluation.unified_evaluator_factory import create_evaluator
 from core.logging.log_config import get_logger
 from core.signal_to_order import SignalConverter
+from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
 from strategies.double_layer_arbitration import DoubleLayerArbitrator
 from strategies.market_env_judge import MarketEnvJudge
-from strategies.strategy_evaluator_selector import StrategySelector
+from strategies.strategy_evaluator_selector import create_strategy_selector
 
 # 获取日志记录器
 logger = get_logger("reproduce_decision")
@@ -60,7 +63,7 @@ def reproduce_decision(trace_id: str) -> dict:
     stage = log_entry.get("stage")
     if stage != "generate_trading_signals":
         logger.error(
-            f"此案例只是模拟 'generate_trading_signals' 阶段的决策，" f"但日志的阶段是'{stage}'。"
+            f"此案例只是模拟 'generate_trading_signals' 阶段的决策，但日志的阶段是'{stage}'。"
         )
         return {
             "trace_id": trace_id,
@@ -92,7 +95,20 @@ def reproduce_decision(trace_id: str) -> dict:
     try:
         # 初始化组件
         market_env_judge = MarketEnvJudge()
-        strategy_selector = StrategySelector(market_env_judge)
+
+        # 创建统一评估器
+        evaluator = create_evaluator(EvaluatorType.SSOT)
+
+        # 创建AI进化框架
+        evolutionary_framework = AIEvolutionaryFramework()
+
+        # 使用工厂函数创建策略选择器
+        strategy_selector = create_strategy_selector(
+            evaluator=evaluator,
+            market_judge=market_env_judge,
+            evolutionary_framework=evolutionary_framework,
+        )
+
         system_config = get_system_config()
         signal_converter = SignalConverter(
             fee_rate=system_config.get("trading", {}).get("fee_rate", 0.001),

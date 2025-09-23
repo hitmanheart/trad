@@ -92,7 +92,7 @@ class ServiceGovernanceConfigValidator:
         # 验证检查间隔
         if "check_interval" in config:
             interval = config["check_interval"]
-            if not isinstance(interval, (int, float)) or interval <= 0:
+            if not isinstance(interval, int | float) or interval <= 0:
                 self.errors.append(
                     ValidationError("health_monitoring.check_interval", "必须是正数", interval)
                 )
@@ -135,7 +135,7 @@ class ServiceGovernanceConfigValidator:
         # 验证启动超时
         if "startup_timeout" in config:
             timeout = config["startup_timeout"]
-            if not isinstance(timeout, (int, float)) or timeout <= 0:
+            if not isinstance(timeout, int | float) or timeout <= 0:
                 self.errors.append(
                     ValidationError("service_orchestration.startup_timeout", "必须是正数", timeout)
                 )
@@ -209,7 +209,7 @@ class ServiceGovernanceConfigValidator:
         # 验证刷新间隔
         if "flush_interval" in config:
             interval = config["flush_interval"]
-            if not isinstance(interval, (int, float)) or interval <= 0:
+            if not isinstance(interval, int | float) or interval <= 0:
                 self.errors.append(
                     ValidationError("audit_logging.flush_interval", "必须是正数", interval)
                 )

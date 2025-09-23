@@ -2,17 +2,27 @@
 line-length = 100
 target-version = "py310"
 fix = true
-unsafe-fixes = false
 exclude = [
-  "data", "datasets", "build", "dist", "docs/_build", "node_modules", "ui/dist", "ui/.next",
-  ".venv", "venv", ".mypy_cache", ".pytest_cache", ".ruff_cache",
-  "migrations"
+  "data",
+  "datasets",
+  "build",
+  "dist",
+  "docs/_build",
+  "node_modules",
+  "ui/dist",
+  "ui/.next",
+  ".venv",
+  "venv",
+  ".mypy_cache",
+  ".pytest_cache",
+  ".ruff_cache",
+  "migrations",
 ]
 
 [tool.ruff.lint]
-# 先聚焦核心规则，避免一次性报出上百条
+# 选择要启用的规则
 select = ["E", "F", "B", "I", "UP"]
-ignore = ["E501", "F821"]  # 长行先不阻断（由 formatter 处理），忽略类型注解中的前向引用
+ignore = ["E501", "F821"]           # 长行先不阻断（由 formatter 处理），忽略类型注解中的前向引用
 
 [tool.ruff.lint.isort]
 # import 排序策略
@@ -25,11 +35,12 @@ target-version = ["py310"]
 skip-string-normalization = true
 
 [tool.bandit]
-skips = ["B101"]  # assert 使用先不阻断
+skips = ["B101"] # assert 使用先不阻断
 
 [tool.pytest.ini_options]
 minversion = "7.0"
-addopts = "-q"
+# ⚠️ 已修改：增加覆盖率与分支覆盖参数，保证与 CI 一致
+addopts = "-q -ra --cov=. --cov-branch --no-header --disable-warnings"
 testpaths = ["tests"]
 
 [tool.mypy]
@@ -38,4 +49,22 @@ ignore_missing_imports = true
 warn_unused_ignores = true
 warn_redundant_casts = true
 warn_unused_configs = true
-exclude = '(build|dist|venv|.venv|node_modules|migrations)'
+exclude = '(build|dist|venv|.venv|node_modules|migrations|contracts)'
+
+[tool.coverage.run]
+branch = true
+source = ["."]
+omit = [
+  "tests/*",
+  "venv/*",
+  ".venv/*",
+  "build/*",
+  "dist/*",
+  "node_modules/*",
+  "migrations/*",
+]
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = true
+skip_covered = false

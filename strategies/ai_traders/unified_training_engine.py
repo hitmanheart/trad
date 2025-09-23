@@ -27,6 +27,44 @@ class ModelType(Enum):
     PYTORCH = "pytorch"  # PyTorch模型
     STABLE_BASELINES = "sb3"  # Stable-Baselines3模型
     CUSTOM = "custom"  # 自定义模型
+    NEURAL_NETWORK = "neural_network"  # 神经网络模型
+
+    @classmethod
+    def from_string(cls, value: str) -> "ModelType":
+        """从字符串创建ModelType实例
+
+        Args:
+            value: 模型类型字符串
+
+        Returns:
+            ModelType: 对应的枚举值
+
+        Raises:
+            ValueError: 当输入的字符串不匹配任何枚举值时
+        """
+        # 标准化输入：转小写并处理常见别名
+        normalized_value = value.lower().strip()
+
+        # 直接匹配枚举值
+        for model_type in cls:
+            if model_type.value == normalized_value:
+                return model_type
+
+        # 处理常见别名
+        alias_mapping = {
+            "rl": cls.STABLE_BASELINES,  # 强化学习默认使用SB3
+            "reinforcement_learning": cls.STABLE_BASELINES,
+            "nn": cls.NEURAL_NETWORK,
+            "neural": cls.NEURAL_NETWORK,
+            "torch": cls.PYTORCH,
+        }
+
+        if normalized_value in alias_mapping:
+            return alias_mapping[normalized_value]
+
+        # 如果都不匹配，抛出异常
+        valid_values = [mt.value for mt in cls] + list(alias_mapping.keys())
+        raise ValueError(f"无效的模型类型: '{value}'. 有效值: {valid_values}")
 
 
 @dataclass
@@ -149,32 +187,34 @@ class UnifiedTrainingEngine(ABC):
 
     def train(self, **kwargs) -> TrainingResult:
         """
-        执行统一训练流程。
+        统一训练入口，根据配置的训练模式执行相应的训练流程。
+
         Returns:
             TrainingResult: 训练结果
         """
         try:
             logger.info(f"开始训练 {self.trader_id}，模式: {self.config.mode.value}")
 
-            # 准备数据
+            # 准备训练数据
             data = self.prepare_training_data(**kwargs)
 
-            # 构建模型
-            self.model = self.create_model(**kwargs)
-
-            # 根据训练模式执行相应的训练逻辑
+            # 根据训练模式执行相应的训练流程
             if self.config.mode == TrainingMode.REINFORCEMENT_LEARNING:
+                if not isinstance(data, pd.DataFrame):
+                    raise ValueError("强化学习模式需要DataFrame格式的数据")
                 result = self._train_rl(data, **kwargs)
             elif self.config.mode == TrainingMode.SUPERVISED_LEARNING:
+                if not isinstance(data, tuple) or len(data) != 2:
+                    raise ValueError("监督学习模式需要(train_loader, val_loader)格式的数据")
                 result = self._train_sl(data, **kwargs)
             elif self.config.mode == TrainingMode.HYBRID:
                 result = self._train_hybrid(data, **kwargs)
             else:
-                raise ValueError(f"未知的训练模式: {self.config.mode}")
+                raise ValueError(f"不支持的训练模式: {self.config.mode}")
 
             if result.success:
                 self.is_trained = True
-                self.training_history = result.history
+                self.model = result.model
                 logger.info(f"训练完成: {self.trader_id}")
             else:
                 logger.error(f"训练失败: {self.trader_id}, 错误: {result.error_message}")
@@ -182,67 +222,110 @@ class UnifiedTrainingEngine(ABC):
             return result
 
         except Exception as e:
-            error_msg = f"训练过程中出现异常: {str(e)}"
-            logger.error(error_msg)
+            error_msg = f"训练过程中发生异常: {str(e)}"
+            logger.error(error_msg, exc_info=True)
             return TrainingResult(success=False, error_message=error_msg)
 
     def _train_rl(self, data: pd.DataFrame, **kwargs) -> TrainingResult:
         """
-        强化学习训练逻辑。
-        Args:
-            data: 训练数据
-
-        Returns:
-            TrainingResult: 训练结果
+        强化学习训练流程
         """
         try:
-            # 构建环境
-            self.create_environment(data, **kwargs)
+            logger.info("执行强化学习训练")
 
-            if not self.environment:
-                return TrainingResult(success=False, error_message="强化学习环境构建失败")
+            # 创建环境
+            self.create_environment(data, **kwargs)
+            if self.environment is None:
+                return TrainingResult(success=False, error_message="环境创建失败")
+
+            # 创建模型
+            if self.model is None:
+                self.model = self.create_model(**kwargs)
 
             # 执行强化学习训练
-            result = self._execute_rl_training(**kwargs)
-            return result
+            return self._execute_rl_training(**kwargs)
 
         except Exception as e:
-            return TrainingResult(success=False, error_message=f"强化学习训练失败: {str(e)}")
+            error_msg = f"强化学习训练失败: {str(e)}"
+            logger.error(error_msg, exc_info=True)
+            return TrainingResult(success=False, error_message=error_msg)
 
     def _train_sl(self, data: tuple[DataLoader, DataLoader], **kwargs) -> TrainingResult:
         """
-        监督学习训练逻辑。
-        Args:
-            data: (train_loader, val_loader) 元组
-
-        Returns:
-            TrainingResult: 训练结果
+        监督学习训练流程
         """
         try:
+            logger.info("执行监督学习训练")
+
             train_loader, val_loader = data
 
+            # 创建模型
+            if self.model is None:
+                self.model = self.create_model(**kwargs)
+
             # 执行监督学习训练
-            result = self._execute_sl_training(train_loader, val_loader, **kwargs)
-            return result
+            return self._execute_sl_training(train_loader, val_loader, **kwargs)
 
         except Exception as e:
-            return TrainingResult(success=False, error_message=f"监督学习训练失败: {str(e)}")
+            error_msg = f"监督学习训练失败: {str(e)}"
+            logger.error(error_msg, exc_info=True)
+            return TrainingResult(success=False, error_message=error_msg)
 
     def _train_hybrid(self, data: Any, **kwargs) -> TrainingResult:
         """
-        混合训练逻辑。
-        子类可以重新实现此方法来定义自定义的混合训练策略。
-        Args:
-            data: 训练数据
-
-        Returns:
-            TrainingResult: 训练结果
+        混合训练流程：监督学习预训练 + 强化学习微调
         """
-        # 默认实现：先监督学习预训练，再强化学习微调
-        logger.info("执行混合训练，监督学习预训练 + 强化学习微调")
+        try:
+            logger.info("执行混合训练：监督学习预训练 + 强化学习微调")
 
-        # 这里需要子类进一步实现
-        return TrainingResult(success=False, error_message="混合训练模式需要子类实现具体逻辑")
+            # 第一阶段：监督学习预训练
+            if isinstance(data, tuple) and len(data) == 2:
+                sl_result = self._train_sl(data, **kwargs)
+                if not sl_result.success:
+                    return sl_result
+
+                # 第二阶段：强化学习微调
+                # 需要从监督学习数据中提取DataFrame用于RL
+                rl_data = self._extract_rl_data_from_sl(data, **kwargs)
+                if rl_data is not None:
+                    rl_result = self._train_rl(rl_data, **kwargs)
+                    if rl_result.success:
+                        # 合并训练结果
+                        combined_metrics = {**sl_result.metrics, **rl_result.metrics}
+                        combined_history = {**sl_result.history, **rl_result.history}
+                        return TrainingResult(
+                            success=True,
+                            model=rl_result.model,  # 使用RL微调后的模型
+                            metrics=combined_metrics,
+                            history=combined_history,
+                            metadata={"sl_result": sl_result, "rl_result": rl_result},
+                        )
+                    else:
+                        # RL失败，返回SL结果
+                        logger.warning("强化学习微调失败，返回监督学习结果")
+                        return sl_result
+                else:
+                    logger.warning("无法从监督学习数据中提取RL数据，仅使用监督学习结果")
+                    return sl_result
+            else:
+                return TrainingResult(
+                    success=False, error_message="混合训练模式需要监督学习格式的数据"
+                )
+
+        except Exception as e:
+            error_msg = f"混合训练失败: {str(e)}"
+            logger.error(error_msg, exc_info=True)
+            return TrainingResult(success=False, error_message=error_msg)
+
+    def _extract_rl_data_from_sl(
+        self, sl_data: tuple[DataLoader, DataLoader], **kwargs
+    ) -> pd.DataFrame | None:
+        """
+        从监督学习数据中提取强化学习所需的DataFrame数据
+        子类可以重写此方法以实现特定的数据转换逻辑
+        """
+        logger.info("从监督学习数据中提取强化学习数据（默认实现返回None）")
+        return None
 
     @abstractmethod
     def _execute_rl_training(self, **kwargs) -> TrainingResult:
@@ -289,6 +372,78 @@ class UnifiedTrainingEngine(ABC):
         pass
 
     # ==================== 模型管理接口 ====================
+
+    def save_model(self, model_path: str, **kwargs) -> bool:
+        """
+        保存训练好的模型
+        Args:
+            model_path: 模型保存路径
+        Returns:
+            bool: 保存是否成功
+        """
+        try:
+            if self.model is None:
+                logger.error("没有可保存的模型")
+                return False
+
+            if isinstance(self.model, nn.Module):
+                # PyTorch模型
+                torch.save(
+                    {
+                        "model_state_dict": self.model.state_dict(),
+                        "config": self.config,
+                        "trader_id": self.trader_id,
+                        "training_history": self.training_history,
+                    },
+                    model_path,
+                )
+            elif hasattr(self.model, "save"):
+                # Stable-Baselines3模型
+                self.model.save(model_path)
+            else:
+                logger.error(f"不支持的模型类型: {type(self.model)}")
+                return False
+
+            logger.info(f"模型已保存到: {model_path}")
+            return True
+
+        except Exception as e:
+            logger.error(f"保存模型失败: {str(e)}", exc_info=True)
+            return False
+
+    def load_model(self, model_path: str, **kwargs) -> bool:
+        """
+        加载训练好的模型
+        Args:
+            model_path: 模型路径
+        Returns:
+            bool: 加载是否成功
+        """
+        try:
+            if self.config.model_type == ModelType.PYTORCH:
+                # PyTorch模型
+                checkpoint = torch.load(model_path, map_location=self.config.device)
+                if self.model is None:
+                    self.model = self.create_model(**kwargs)
+                self.model.load_state_dict(checkpoint["model_state_dict"])
+                self.training_history = checkpoint.get("training_history", {})
+            elif self.config.model_type == ModelType.STABLE_BASELINES:
+                # Stable-Baselines3模型
+                from stable_baselines3 import PPO
+
+                model_class = kwargs.get("model_class", PPO)
+                self.model = model_class.load(model_path)
+            else:
+                logger.error(f"不支持的模型类型: {self.config.model_type}")
+                return False
+
+            self.is_trained = True
+            logger.info(f"模型已从 {model_path} 加载")
+            return True
+
+        except Exception as e:
+            logger.error(f"加载模型失败: {str(e)}", exc_info=True)
+            return False
 
     def get_model_info(self) -> dict[str, Any]:
         """

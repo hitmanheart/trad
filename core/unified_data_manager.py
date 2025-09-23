@@ -138,7 +138,7 @@ class UnifiedDataManager(UnifiedBaseManager):
             force_refresh: 是否强制刷新
 
         Returns:
-            股票数据DataFrame
+            股票数据DataFrame，若无数据则返回None
         """
         try:
             # 直接使用数据加载器加载数据
@@ -148,7 +148,7 @@ class UnifiedDataManager(UnifiedBaseManager):
 
             if data is None or data.empty:
                 self.logger.warning(f"股票数据为空, 跳过保存: {symbol}")
-                return False
+                return None
 
             # 数据预处理
             data = self._preprocess_data(data)
@@ -677,6 +677,7 @@ class UnifiedDataManager(UnifiedBaseManager):
         try:
             # 导入datetime模块
             from datetime import datetime, timedelta
+
             # 已在上方导入, 移除重复导入
 
             # 处理默认日期

@@ -2,71 +2,42 @@
 
 
 """
-
-
-GapAnalysisService - 统一缺口分析服务
-
-
-
-
-
-设计目标:
-
-
-1. 统一缺口分析逻辑, 消除DataGapPlanner、UnifiedDataStatusService、UnifiedDataDownloader中的重复代码
-
-
-2. 基于MetaManagerFactory架构, 充分利用现有元数据管理能力
-
-
-3. 提供标准化的统计口径和参数契约
-
-
-4. 支持多种数据类型（股票、资金等）的统一缺口分析
-
-
-5. 集成Gate策略, 防止异常缺口数据影响系统稳定性
-
-
-6. 完整的审计日志和可观察性
-
-
-
-
+GapAnalysisService - 数据缺口分析服务
 
 核心功能:
 
+1. 数据缺口检测: 与 DataGapPlanner、UnifiedDataStatusService 和 UnifiedDataDownloader 协作
 
-- 统一的缺口分析接口
+2. 元数据管理: 通过 MetaManagerFactory 实现
 
+3. 数据基线: 依赖 DataBaselineService
 
-- 基于MetaManager的快速状态检查
+4. 缺口优先级评估: 根据缺口大小和业务影响评估优先级
 
+5. 下载门禁控制: Gate 控制策略
 
-- 标准化的返回格式和统计口径
+6. 缓存优化: 避免重复计算
 
+依赖组件:
 
-- 智能缓存和刷新策略
-
-
-- Gate策略保护机制
-
-
-- 完整的审计追踪
-
+- DataBaselineService: 提供基准数据覆盖范围
+- MetaManager: 元数据管理
+- CatalogService: 数据目录服务
+- UnifiedDataStatusService: 统一数据状态服务
+- Gate: 下载门禁控制
+- CacheManager: 缓存管理
 
 """
 
 import hashlib
 import sys
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
-# 确保项目根目录在 sys.path 中
-
+# 添加 sys.path 配置
 
 sys.path.insert(0, "/app")
 
@@ -79,10 +50,11 @@ from core.config.data_type_compatibility import (
     compatible_data_access,
 )
 from core.config.unified_data_type_manager import unified_data_type_manager
-from core.exceptions import ValidationError
+from core.exceptions import GapAnalysisException, ValidationError
 from core.services.universe_resolver import AssetType, UniverseResolver
 from infra.persistence.cache_strategy_manager import cache_strategy_manager
 from infra.persistence.data_consistency_manager import get_data_consistency_manager
+from services.calendar_service import CalendarSource, get_calendar_service
 from services.data_baseline_service import (
     DataBaseline,
     DataType as BaselineDataType,
@@ -91,45 +63,39 @@ from services.data_baseline_service import (
 from trad_data.data_type_definitions import DataType as GapDataType
 from trad_data.metadata.manager_factory import MetaManagerFactory
 
-# 移除TradingCalendar依赖, 使用内部_get_trading_days方法
-
 
 class GateDecision(Enum):
-    """Gate策略决策结果"""
+    """门禁决策"""
 
-    PASS = "pass"  # 通过, 正常处理
+    PASS = "pass"  # 通过，可以继续下载
 
-    WARN = "warn"  # 警告, 降级处理
+    WARN = "warn"  # 警告，降级处理
 
-    BLOCK = "block"  # 阻断, 拒绝处理
+    BLOCK = "block"  # 阻止，禁止下载
 
 
 @dataclass
 class GapInfo:
-    """标准化的缺口信息"""
+    """缺口信息"""
 
     symbol: str
 
     data_type: str
 
-    start_date: str  # YYYY-MM-DD格式
+    start_date: str  # YYYY-MM-DD
 
-    end_date: str  # YYYY-MM-DD格式
+    end_date: str  # YYYY-MM-DD
 
     gap_days: int  # 缺口天数
 
     priority: str = "normal"  # normal, high, critical
 
-    metadata: dict[str, Any] = None  # 额外的元数据信息
-
-    def __post_init__(self):
-        if self.metadata is None:
-            self.metadata = {}
+    metadata: dict[str, Any] = field(default_factory=dict)  # 元数据
 
 
 @dataclass
 class GapAnalysisResult:
-    """标准化的缺口分析结果"""
+    """缺口分析结果"""
 
     data_type: str
 
@@ -156,11 +122,11 @@ class GapAnalysisResult:
     cache_hit: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        """转换为字典格式, 兼容现有接口"""
+        """转换为字典"""
 
         result = asdict(self)
 
-        # 转换gaps为字典列表, 保持向后兼容
+        # gaps格式转换
 
         result["gaps"] = [
             {
@@ -179,37 +145,27 @@ class GapAnalysisResult:
 
 
 class GapAnalysisService(UnifiedBaseManager):
-    """统一缺口分析服务
+    """数据缺口分析服务
 
+    与以下组件协作:
 
+    1. DataGapPlanner: 缺口规划器
 
+    2. UnifiedDataStatusService 和 UnifiedDataDownloader: 统一数据状态服务和下载器
 
+    3. DataBaselineService: 数据基线服务
 
-    基于MetaManagerFactory架构, 提供统一的缺口分析能力:
-
-
-    1. 替代DataGapPlanner中的重复逻辑
-
-
-    2. 统一UnifiedDataStatusService和UnifiedDataDownloader的缺口计算
-
-
-    3. 提供标准化的统计口径和参数契约
-
-
-    4. 集成Gate策略保护机制
-
-
+    4. Gate: 下载门禁控制
     """
 
     def _initialize(self, **kwargs) -> None:
         """初始化GapAnalysisService"""
 
-        # 初始化数据根目录 - 使用PathManager确保路径一致性
+        # 导入 - PathManager路径管理器
 
         from config.path_manager import get_path_manager
 
-        # 优先使用PathManager的路径配置, 确保与系统其他组件一致
+        # PathManager路径管理器初始化
 
         try:
             path_manager = get_path_manager()
@@ -217,43 +173,41 @@ class GapAnalysisService(UnifiedBaseManager):
             self.data_root = path_manager.get_data_dir("raw")
 
         except Exception:
-            # 降级到配置文件或默认路径
-
             self.data_root = Path(
                 self.get_config_value("data_directory", "/app/data/trad_data/unified/raw")
             )
 
-        # 初始化核心组件
+        # 元数据管理器
 
         self.meta_factory = MetaManagerFactory()
 
-        # 移除直接依赖StockPoolManager, 统一通过DataBaselineService获取股票池数据
+        # StockPoolManager, DataBaselineService初始化
 
-        # self.stock_pool_manager = StockPoolManager(self.config_manager)  # 已移除
+        # self.stock_pool_manager = StockPoolManager(self.config_manager)
 
         self.universe_resolver = UniverseResolver(self.config_manager)
 
-        # 集成数据基准服务（统一股票池数据获取入口）
+        # 数据基线服务
 
         self.data_baseline_service = get_data_baseline_service()
 
-        # 数据口径管理器
+        # 数据一致性管理器
 
         self.data_consistency_manager = get_data_consistency_manager()
 
-        # 使用统一缓存策略管理器
+        # 缓存管理器
 
         self.cache_manager = cache_strategy_manager.get_cache_manager("gap_analysis")
 
-        # 统计口径标准化契约
+        # 标准化合约配置
 
         self._load_standardized_contract()
 
-        # Gate策略配置
+        # Gate门禁控制
 
         self._load_gate_strategy_config()
 
-        # 集成CatalogService作为统一数据（方案B: 彻底重构）
+        # CatalogService: 数据目录服务
 
         from config.path_manager import get_path_manager
         from infra.persistence.catalog_service import CatalogService
@@ -262,64 +216,106 @@ class GapAnalysisService(UnifiedBaseManager):
 
         self.catalog_service = CatalogService(path_manager)
 
+        self._last_dependency_health_check: datetime | None = None
+        self._dependency_health_interval = timedelta(minutes=5)
+
+    def _ensure_dependency_health(self, trace_id: str, force_refresh: bool = False) -> None:
+        """确保基线服务和日历服务在分析前是健康的"""
+        now = datetime.now()
+        if (
+            not force_refresh
+            and self._last_dependency_health_check
+            and (now - self._last_dependency_health_check) < self._dependency_health_interval
+        ):
+            return
+
+        try:
+            self.data_baseline_service.check_health()
+        except Exception as exc:
+            error_msg = f"DataBaselineService健康检查失败: {exc}"
+            self.logger.error(error_msg)
+            audit_logger.log(
+                stage="gap_analysis_dependencies",
+                event="baseline_unhealthy",
+                data={"error": str(exc)},
+                trace_id=trace_id,
+            )
+            raise GapAnalysisException(error_msg) from exc
+
+        try:
+            calendar_service = get_calendar_service()
+            calendar_service.check_health()
+        except Exception as exc:
+            error_msg = f"交易日历服务健康检查失败: {exc}"
+            self.logger.error(error_msg)
+            audit_logger.log(
+                stage="gap_analysis_dependencies",
+                event="calendar_unhealthy",
+                data={"error": str(exc)},
+                trace_id=trace_id,
+            )
+            raise GapAnalysisException(error_msg) from exc
+
+        self._last_dependency_health_check = now
+
     def _load_standardized_contract(self) -> None:
-        """加载统计口径标准化契约"""
+        """加载标准化合约配置"""
 
-        # 资金数据文件组织: 交易日口径
+        # 基金数据组织方式: 按交易日组织
 
-        self.fund_data_organization = "trading_day"  # 用户确认: 交易日口径
+        self.fund_data_organization = "trading_day"  # 基金数据按交易日组织
 
-        # 全市场与近3年策略: 从当前日期回溯3年内的所有交易日
+        # 全市场回看年限: 3年
 
-        self.full_market_lookback_years = 3  # 用户确认: 近3年定义
+        self.full_market_lookback_years = 3  # 全市场回看3年
 
-        # 数据类型配置
+        # 基金数据类型
 
         self.fund_data_types = self.get_config_value(
             "fund_data.fund_data_types", ["margin", "block_trade", "moneyflow", "hsgt_flow"]
         )
 
-        # 估算参数（基于历史经验优化）
+        # 估算参数
 
         self.estimation_params = {
             "stock": {
-                "kb_per_trading_day": 50,  # 股票数据: 价格、成交量等基础数据
-                "seconds_per_trading_day": 2,  # 下载时间估算
+                "kb_per_trading_day": 50,  # 每个交易日约50KB
+                "seconds_per_trading_day": 2,  # 每个交易日约2秒
             },
             "fund": {
-                "kb_per_trading_day": 200,  # 资金数据: 融资融券、大宗交易、资金流向等
-                "seconds_per_trading_day": 3,  # 资金数据下载相对较慢
+                "kb_per_trading_day": 200,  # 基金数据每交易日约200KB
+                "seconds_per_trading_day": 3,  # 每个交易日约3秒
             },
             "index": {
-                "kb_per_trading_day": 30,  # 指数数据: 开高低收成交量等, 数据量较小
-                "seconds_per_trading_day": 1,  # 指数数据下载最快
+                "kb_per_trading_day": 30,  # 指数数据每交易日约30KB
+                "seconds_per_trading_day": 1,  # 每个交易日约1秒
             },
         }
 
     def _load_gate_strategy_config(self) -> None:
-        """加载Gate策略配置"""
+        """加载门禁控制策略配置"""
 
-        # Gate策略阈值（用户授权AI确定最佳策略）
+        # Gate(AI门禁控制策略配置
 
         self.gate_thresholds = {
-            # 缺口数量阈值
+            # 最大缺口数量阈值
             "max_gaps_warn": self.get_config_value("gap_analysis.gate.max_gaps_warn", 1000),
             "max_gaps_block": self.get_config_value("gap_analysis.gate.max_gaps_block", 5000),
-            # 估算时间阈值（分钟）
+            # 时间阈值(分钟)
             "max_time_warn_minutes": self.get_config_value(
                 "gap_analysis.gate.max_time_warn_minutes", 60
             ),
             "max_time_block_minutes": self.get_config_value(
                 "gap_analysis.gate.max_time_block_minutes", 180
             ),
-            # 估算数据量阈值（MB）
+            # 数据量阈值(MB)
             "max_volume_warn_mb": self.get_config_value(
                 "gap_analysis.gate.max_volume_warn_mb", 1024
             ),
             "max_volume_block_mb": self.get_config_value(
                 "gap_analysis.gate.max_volume_block_mb", 5120
             ),
-            # 单个标的缺口天数阈值
+            # 单股票最大缺口天数阈值
             "max_symbol_gap_days_warn": self.get_config_value(
                 "gap_analysis.gate.max_symbol_gap_days_warn", 365
             ),
@@ -339,39 +335,18 @@ class GapAnalysisService(UnifiedBaseManager):
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> GapAnalysisResult:
-        """统一的缺口分析接口
-
-
-
-
+        """
+        分析数据缺口
 
         Args:
-
-
-            symbols: 指定的标的代码列表, None时根据use_full_market决定范围
-
-
-            data_type: 数据类型, 支持新旧键名 (FUND_DATA/FUND, STOCK等)
-
-
-            use_full_market: 是否使用全市场数据（仅对股票数据有效, 资金数据始终全市场）
-
-
-            force_refresh: 是否强制刷新, 忽略缓存
-
-
-            trace_id: 追踪ID, 用于审计日志贯通
-
-
-
-
+            symbols: 股票代码列表，如果为None则使用use_full_market参数
+            data_type: 数据类型 (FUND_DATA/FUND, STOCK)
+            use_full_market: 是否使用全市场数据(包含ST和退市股票)
+            force_refresh: 是否强制刷新，忽略缓存
+            trace_id: 追踪ID，如果为None则自动生成
 
         Returns:
-
-
-            GapAnalysisResult: 标准化的缺口分析结果
-
-
+            GapAnalysisResult: 缺口分析结果
         """
 
         if trace_id is None:
@@ -379,8 +354,10 @@ class GapAnalysisService(UnifiedBaseManager):
 
         analysis_start_time = datetime.now()
 
+        self._ensure_dependency_health(trace_id, force_refresh=force_refresh)
+
         try:
-            # 验证日期范围参数
+            # 日期范围验证
 
             if start_date and end_date:
                 try:
@@ -392,13 +369,13 @@ class GapAnalysisService(UnifiedBaseManager):
                         raise ValidationError("开始日期不能晚于结束日期")
 
                 except ValueError as e:
-                    raise ValidationError(f"日期格式无效: {str(e)}") from e
+                    raise ValidationError(f"日期格式错误: {str(e)}") from e
 
-            # 入口Guard校验
+            # 参数验证
 
             self._validate_input_parameters(symbols, data_type, use_full_market)
 
-            # 特殊处理: 空symbols列表返回空结果
+            # 如果symbols为空列表，直接返回空结果
 
             if symbols is not None and len(symbols) == 0:
                 return GapAnalysisResult(
@@ -407,12 +384,12 @@ class GapAnalysisService(UnifiedBaseManager):
                     total_gaps=0,
                     gaps=[],
                     estimated_time_minutes=0.0,
-                    estimated_volume_mb=0.0,
+                    estimated_volume_mb=0,
                     gate_decision=GateDecision.PASS,
-                    gate_message="无需分析: 标的列表为空",
+                    gate_message="输入股票列表为空",
                     diagnosis={
                         "status": "success",
-                        "message": "标的列表为空, 无需进行缺口分析",
+                        "message": "输入股票列表为空，无需分析",
                         "suggestions": [],
                     },
                     trace_id=trace_id,
@@ -420,59 +397,54 @@ class GapAnalysisService(UnifiedBaseManager):
                     cache_hit=False,
                 )
 
-            # 获取基准数据用于缓存键生成
+            # 基线数据计算
 
             baseline = None
 
             baseline_summary_hash = None
 
             try:
-                # 为缓存键生成获取基准摘要哈希
+                # 根据数据类型转换为基线数据类型
 
                 if data_type in [GapDataType.STOCK, GapDataType.FUND_DATA, GapDataType.INDEX_DAILY]:
                     baseline_data_type_str = self._convert_to_baseline_data_type(
                         data_type, trace_id
                     )
 
-                    # 将字符串转换回BaselineDataType枚举
+                    # 转换为BaselineDataType
 
                     baseline_data_type = BaselineDataType(baseline_data_type_str)
 
-                    # 使用配置化的时间窗口获取基准摘要（仅用于缓存键）
+                    # 计算日期范围
 
-                    end_date = datetime.now().date()
+                    end_date_obj = datetime.now().date()
 
                     try:
-                        # 使用配置化的时间窗口（默认7天用于基准摘要）
+                        # 计算基线日期范围
 
                         start_date_str, end_date_str = calculate_date_range(
-                            end_date=end_date, data_type="baseline_summary"
+                            end_date=end_date_obj, data_type=None
                         )
 
-                        # 验证日期范围有效性
+                        # 验证日期范围
 
                         if start_date_str and end_date_str:
                             start_date_obj = datetime.strptime(start_date_str, "%Y-%m-%d").date()
 
-                            end_date_obj = datetime.strptime(end_date_str, "%Y-%m-%d").date()
+                            end_date_parsed = datetime.strptime(end_date_str, "%Y-%m-%d").date()
 
-                            if start_date_obj > end_date_obj:
-                                raise ValidationError("开始日期不能晚于结束日期")
+                            if start_date_obj > end_date_parsed:
+                                raise ValidationError("基线开始日期不能晚于结束日期")
 
                         self.logger.info(
-                            f"使用配置化时间窗口获取基准摘要: {start_date_str} to {end_date_str}"
+                            f"计算基线数据日期范围: {start_date_str} to {end_date_str}"
                         )
 
                     except Exception as e:
-                        # 向后兼容: 配置加载失败时使用默认值
-
-                        start_date_fallback = end_date - timedelta(days=7)
-
-                        start_date_str = start_date_fallback.strftime("%Y-%m-%d")
-
-                        end_date_str = end_date.strftime("%Y-%m-%d")
-
-                        self.logger.warning(f"配置化时间窗口加载失败, 使用默认7天窗口: {e}")
+                        error_msg = f"计算基线数据日期范围失败: {e}"
+                        self.logger.error(error_msg)
+                        # 不再使用降级模式，直接抛出异常
+                        raise GapAnalysisException(error_msg) from e
 
                     baseline = self.data_baseline_service.calculate_baseline(
                         data_type=baseline_data_type,
@@ -486,11 +458,23 @@ class GapAnalysisService(UnifiedBaseManager):
                     baseline_summary_hash = self._generate_baseline_summary_hash(baseline)
 
             except Exception as e:
-                self.logger.warning(f"获取基准摘要哈希失败: {e}, 使用默认缓存键")
+                error_msg = f"基线数据计算失败: {e}"
+                self.logger.error(error_msg)
+                audit_logger.log(
+                    stage="gap_analysis_unified",
+                    event="baseline_calculation_failed",
+                    data={
+                        "error": str(e),
+                        "data_type": data_type.value,
+                        "symbols_count": len(symbols) if symbols else 0,
+                        "fallback_disabled": True,
+                    },
+                    trace_id=trace_id,
+                )
+                # 不再使用降级模式，直接抛出异常
+                raise GapAnalysisException(error_msg) from e
 
-                baseline_summary_hash = None
-
-            # 检查缓存（使用包含基准摘要哈希的缓存键）
+            # Generate cache key键
 
             cache_key = self._generate_cache_key(
                 symbols, data_type, use_full_market, baseline_summary_hash
@@ -502,7 +486,7 @@ class GapAnalysisService(UnifiedBaseManager):
                 if cached_result:
                     cached_result.cache_hit = True
 
-                    # 记录缓存命中审计日志
+                    # 记录缓存命中日志
 
                     audit_logger.log(
                         stage="gap_analysis_cache",
@@ -518,7 +502,7 @@ class GapAnalysisService(UnifiedBaseManager):
 
                     return cached_result
 
-            # 获取目标标的列表
+            # 解析目标股票
 
             target_symbols = self._resolve_target_symbols(symbols, data_type, use_full_market)
 
@@ -528,44 +512,39 @@ class GapAnalysisService(UnifiedBaseManager):
                 symbols=target_symbols, data_type=data_type, trace_id=trace_id
             )
 
-            # 执行缺口分析
+            # 分析缺口
 
             gaps = self._analyze_gaps_for_symbols(
                 target_symbols, data_type, trace_id, use_full_market
             )
 
-            # 检查gaps是否为GapAnalysisResult类型
+            # 如果返回的是GapAnalysisResult，直接返回
 
             if isinstance(gaps, GapAnalysisResult):
                 return gaps
 
-            # 计算估算指标
+            # 估算下载时间和数据量
 
             estimated_time = self._estimate_download_time(gaps, data_type)
 
             estimated_volume = self._estimate_data_volume(gaps, data_type)
 
-            # Gate策略检查
+            # 应用Gate门禁策略
 
             gate_decision, gate_message = self._apply_gate_strategy(
                 gaps, estimated_time, estimated_volume
             )
 
-            # 根据Gate决策调整结果
+            # Gate门禁处理
+            # 移除降级处理逻辑，警告时也直接返回结果
 
-            if gate_decision == GateDecision.WARN:
-                gaps = self._apply_warn_degradation(gaps)
-
-            elif gate_decision == GateDecision.BLOCK:
-                gaps = []  # 阻断时清空缺口
-
-            # 生成诊断信息（包含元数据完整性检查结果）
+            # 生成诊断信息
 
             diagnosis = self._generate_diagnosis(target_symbols, gaps, data_type, use_full_market)
 
             diagnosis["metadata_integrity"] = metadata_integrity
 
-            # 构建结果
+            # 构造结果
 
             result = GapAnalysisResult(
                 data_type=data_type.value,
@@ -586,7 +565,7 @@ class GapAnalysisService(UnifiedBaseManager):
 
             self._cache_result(cache_key, result)
 
-            # 记录缓存存储审计日志
+            # 记录缓存存储日志
 
             audit_logger.log(
                 stage="gap_analysis_cache",
@@ -604,20 +583,20 @@ class GapAnalysisService(UnifiedBaseManager):
                 trace_id=trace_id,
             )
 
-            # 记录审计日志
+            # 记录分析完成日志
 
             self._log_gap_analysis_audit(result, trace_id)
 
             return result
 
         except ValueError as e:
-            # 股票基础信息获取失败的特定处理
+            # 参数错误处理
 
             error_msg = str(e)
 
-            self.logger.error(f"缺口分析失败: {error_msg}")
+            self.logger.error(f"参数错误: {error_msg}")
 
-            # 记录错误审计日志
+            # 记录错误日志
 
             audit_logger.log(
                 stage="rebalance_signals",
@@ -632,7 +611,7 @@ class GapAnalysisService(UnifiedBaseManager):
                 trace_id=trace_id,
             )
 
-            # 返回错误状态的结果, 而不是抛出异常
+            # 返回错误结果
 
             return GapAnalysisResult(
                 data_type=data_type.value,
@@ -640,17 +619,16 @@ class GapAnalysisService(UnifiedBaseManager):
                 total_gaps=0,
                 gaps=[],
                 estimated_time_minutes=0.0,
-                estimated_volume_mb=0.0,
+                estimated_volume_mb=0,
                 gate_decision=GateDecision.BLOCK,
-                gate_message=f"股票基础信息获取失败: {error_msg}",
+                gate_message=f"参数错误: {error_msg}",
                 diagnosis={
                     "status": "error",
                     "message": error_msg,
                     "suggestions": [
-                        "检查数据配置是否正确",
-                        "确认网络连接正常",
-                        "检查tushare token是否有效",
-                        "尝试重启数据服务",
+                        "检查输入参数是否正确",
+                        "确认Tushare/AKShare token是否有效",
+                        "确认数据源配置是否正确",
                     ],
                 },
                 trace_id=trace_id,
@@ -659,18 +637,18 @@ class GapAnalysisService(UnifiedBaseManager):
             )
 
         except ValidationError:
-            # ValidationError需要直接抛出, 不进行处理
+            # ValidationError直接抛出
 
             raise
 
         except Exception as e:
-            # 其他异常的处理
+            # 其他异常处理
 
             error_msg = str(e)
 
-            self.logger.error(f"缺口分析发生未预期异常: {error_msg}")
+            self.logger.error(f"缺口分析失败: {error_msg}")
 
-            # 记录错误审计日志
+            # 记录错误日志
 
             audit_logger.log(
                 stage="rebalance_signals",
@@ -685,7 +663,7 @@ class GapAnalysisService(UnifiedBaseManager):
                 trace_id=trace_id,
             )
 
-            # 返回错误状态的结果, 而不是抛出异常
+            # 返回错误结果
 
             return GapAnalysisResult(
                 data_type=data_type.value,
@@ -693,17 +671,16 @@ class GapAnalysisService(UnifiedBaseManager):
                 total_gaps=0,
                 gaps=[],
                 estimated_time_minutes=0.0,
-                estimated_volume_mb=0.0,
+                estimated_volume_mb=0,
                 gate_decision=GateDecision.BLOCK,
-                gate_message=f"缺口分析发生异常: {error_msg}",
+                gate_message=f"分析失败: {error_msg}",
                 diagnosis={
                     "status": "error",
                     "message": error_msg,
                     "error_type": type(e).__name__,
                     "suggestions": [
-                        "检查系统日志获取详细错误信息",
-                        "确认相关服务运行正常",
-                        "检查数据连接状态",
+                        "检查网络连接是否正常",
+                        "确认数据源服务是否可用",
                         "联系技术支持",
                     ],
                 },
@@ -715,53 +692,53 @@ class GapAnalysisService(UnifiedBaseManager):
     def _validate_input_parameters(
         self, symbols: list[str] | None, data_type: GapDataType, use_full_market: bool
     ) -> None:
-        """入口Guard校验"""
+        """参数验证"""
 
         if symbols is not None and not isinstance(symbols, list):
-            raise ValueError("symbols参数必须是列表类型或None")
+            raise ValueError("symbols必须是列表或None")
 
-        # 空symbols列表不再抛出异常, 而是在后续处理中返回None
+        # 如果symbols不为None但为空列表
 
         # if symbols is not None and len(symbols) == 0:
 
-        #     raise ValueError("symbols列表不能为空, 请传入None使用默认股票池")
+        #     raise ValueError("symbols列表不能为空")
 
         if not isinstance(data_type, GapDataType):
-            raise ValueError(f"不支持的数据类型: {data_type}")
+            raise ValueError(f"无效的数据类型: {data_type}")
 
     def _resolve_target_symbols(
         self, symbols: list[str] | None, data_type: GapDataType, use_full_market: bool
     ) -> list[str]:
-        """解析目标标的列表（集成UniverseResolver统一处理）"""
+        """解析目标股票(UniverseResolver)"""
 
         if symbols is not None:
             return symbols
 
         try:
-            # 根据数据类型获取标的列表
+            # 根据数据类型解析股票列表
 
             if data_type == GapDataType.STOCK:
-                # 股票数据: 根据use_full_market参数决定范围
+                # 股票数据: 根据use_full_market参数决定是否包含ST和退市股票
 
                 if use_full_market:
-                    # 全市场A股（含ST、退市整理期）
+                    # 包含ST和退市股票(全市场)
 
                     return self.universe_resolver.get_symbols_by_type(
                         AssetType.STOCK, include_st=True, include_delisted=True
                     )
 
                 else:
-                    # 过滤后的股票池（排除ST和退市股票）
+                    # 不包含ST和退市股票(活跃股票)
 
                     return self.universe_resolver.get_symbols_by_type(
                         AssetType.STOCK, include_st=False, include_delisted=False
                     )
 
             elif data_type == GapDataType.FUND_DATA:
-                # 资金数据始终使用全市场A股数据, 优先复用DataBaselineService的股票池缓存
+                # 基金数据: 尝试从DataBaselineService获取
 
                 try:
-                    # 通过DataBaselineService获取缓存的股票池, 避免重复网络请求
+                    # DataBaselineService, 获取基金数据股票列表
 
                     baseline_data_type = BaselineDataType.FUND_DATA
 
@@ -769,7 +746,7 @@ class GapAnalysisService(UnifiedBaseManager):
 
                     end_date = datetime.now().date()
 
-                    start_date = end_date - timedelta(days=7)  # 近7天基准足够获取股票池
+                    start_date = end_date - timedelta(days=7)  # 使用7天数据
 
                     baseline = self.data_baseline_service.calculate_baseline(
                         data_type=baseline_data_type,
@@ -781,16 +758,16 @@ class GapAnalysisService(UnifiedBaseManager):
 
                     if baseline and baseline.stock_details:
                         self.logger.info(
-                            f"资金数据复用DataBaselineService股票池: "
-                            f"{len(baseline.stock_details)} 只股票"
+                            f"DataBaselineService获取到基金数据股票列表 "
+                            f"{len(baseline.stock_details)} 只"
                         )
 
                         return list(baseline.stock_details.keys())
 
                     else:
-                        # 降级到UniverseResolver
-
-                        self.logger.warning("DataBaselineService股票池为空, 降级到UniverseResolver")
+                        self.logger.warning(
+                            "DataBaselineService未获取到基金数据股票列表，使用UniverseResolver"
+                        )
 
                         return self.universe_resolver.get_symbols_by_type(
                             AssetType.STOCK, include_st=True, include_delisted=True
@@ -798,29 +775,27 @@ class GapAnalysisService(UnifiedBaseManager):
 
                 except Exception as e:
                     self.logger.warning(
-                        f"复用DataBaselineService股票池失败: {e}, 降级到UniverseResolver"
+                        f"DataBaselineService获取基金数据股票列表失败: {e}, 使用UniverseResolver"
                     )
-
-                    # 降级到原有逻辑
 
                     return self.universe_resolver.get_symbols_by_type(
                         AssetType.STOCK, include_st=True, include_delisted=True
                     )
 
             elif data_type == GapDataType.INDEX_DAILY:
-                # 指数数据: 获取大盘指数列表
+                # 指数数据: 获取指数列表
 
                 return self.universe_resolver.get_symbols_by_type(AssetType.INDEX)
 
             elif data_type in [GapDataType.STOCK_TECHNICAL, GapDataType.STOCK_FUNDAMENTAL]:
-                # 技术指标数据: 使用股票池, 但返回指标类型作为"标的"
+                # 技术指标和基本面数据: 返回指标类型列表
 
                 indicator_types = {
                     GapDataType.STOCK_TECHNICAL: "technical",
                     GapDataType.STOCK_FUNDAMENTAL: "fundamental",
                 }
 
-                # 对于指标数据, 返回指标类型列表而不是股票代码
+                # 技术指标和基本面数据类型暂未实现
 
                 return list(indicator_types.values())
 
@@ -830,58 +805,17 @@ class GapAnalysisService(UnifiedBaseManager):
                 return []
 
         except ValueError as e:
-            # 股票基础信息获取失败的特定异常, 直接向上传播
+            # 参数错误
 
-            self.logger.error(f"股票基础信息获取失败: {e}")
+            self.logger.error(f"解析目标股票时参数错误: {e}")
 
             raise e
 
         except Exception as e:
-            self.logger.error(f"解析目标标的列表失败: {e}")
-
-            # 其他异常: 降级到通过DataBaselineService获取股票池数据
-
-            if data_type in [GapDataType.STOCK, GapDataType.FUND_DATA]:
-                try:
-                    # 使用DataBaselineService获取股票池数据, 避免重复获取
-
-                    # 生成新的trace_id用于审计日志
-
-                    fallback_trace_id = generate_trace_id()
-
-                    baseline_data_type_str = self._convert_to_baseline_data_type(
-                        data_type, fallback_trace_id
-                    )
-
-                    # 将字符串转换回BaselineDataType枚举
-
-                    baseline_data_type = BaselineDataType(baseline_data_type_str)
-
-                    # 获取近期基准数据以获取股票池
-
-                    from datetime import datetime, timedelta
-
-                    end_date = datetime.now().date()
-
-                    start_date = end_date - timedelta(days=30)  # 近30天基准
-
-                    baseline = self.data_baseline_service.calculate_baseline(
-                        data_type=baseline_data_type,
-                        start_date=start_date.strftime("%Y-%m-%d"),
-                        end_date=end_date.strftime("%Y-%m-%d"),
-                        include_delisted=True,
-                        include_suspended=True,
-                    )
-
-                    return list(baseline.stock_details.keys()) if baseline.stock_details else []
-
-                except Exception as baseline_error:
-                    self.logger.error(f"通过DataBaselineService获取股票池失败: {baseline_error}")
-
-                    return []
-
-            else:
-                return []
+            error_msg = f"解析目标股票时发生错误: {e}"
+            self.logger.error(error_msg)
+            # 不再使用降级模式，直接抛出异常
+            raise GapAnalysisException(error_msg) from e
 
     def _analyze_gaps_for_symbols(
         self,
@@ -890,37 +824,24 @@ class GapAnalysisService(UnifiedBaseManager):
         trace_id: str,
         use_full_market: bool = True,
     ) -> list[GapInfo]:
-        """为指定标的列表分析缺口（集成DataBaselineService提供准确基准）"""
+        """通过DataBaselineService分析缺口"""
 
         if not symbols:
             return []
 
-        gaps = []
-
-        # 获取全局分析时间窗口（近3年）
-
         global_end_date = datetime.now().date()
-
         global_start_date = global_end_date - timedelta(days=self.full_market_lookback_years * 365)
 
         try:
-            # 使用DataBaselineService计算数据基准
-
             baseline_data_type_str = self._convert_to_baseline_data_type(data_type, trace_id)
-
-            # 将字符串转换回BaselineDataType枚举
-
             baseline_data_type = BaselineDataType(baseline_data_type_str)
-
             baseline = self.data_baseline_service.calculate_baseline(
                 data_type=baseline_data_type,
                 start_date=global_start_date.strftime("%Y-%m-%d"),
                 end_date=global_end_date.strftime("%Y-%m-%d"),
-                include_delisted=True,  # 包含退市股票以获得完整基准
-                include_suspended=True,  # 包含停牌股票
+                include_delisted=True,
+                include_suspended=True,
             )
-
-            # 记录基准计算审计日志
 
             audit_logger.log(
                 stage="gap_analysis_baseline",
@@ -935,578 +856,78 @@ class GapAnalysisService(UnifiedBaseManager):
                 trace_id=trace_id,
             )
 
-        except Exception as e:
-            self.logger.error(f"数据基准计算失败: {e}")
-
-            # 记录审计日志
-
+        except Exception as exc:
+            error_msg = f"基线数据计算失败: {exc}"
+            self.logger.error(error_msg)
             audit_logger.log(
                 stage="gap_analysis_unified",
                 event="baseline_calculation_failed",
                 data={
-                    "error": str(e),
+                    "error": str(exc),
                     "data_type": data_type.value,
                     "symbols_count": len(symbols) if symbols else 0,
+                    "fallback_disabled": True,
                 },
                 trace_id=trace_id,
             )
+            raise GapAnalysisException(error_msg) from exc
 
-            # 降级到传统模式进行缺口分析
+        gaps: list[GapInfo] = []
 
-            self.logger.warning(f"基准计算失败, 降级到传统模式: {e}")
-
-            trading_days = self._get_trading_days(
-                global_start_date.strftime("%Y-%m-%d"), global_end_date.strftime("%Y-%m-%d")
-            )
-
-            gaps = self._analyze_gaps_legacy_mode(symbols, data_type, trading_days, trace_id)
-
-            # 构建降级模式的结果
-
-            diagnosis = {
-                "status": "warning",
-                "message": f"降级模式: 基准计算失败, 使用传统缺口分析. 发现{len(gaps)}个缺口",
-                "fallback_reason": str(e),
-                "suggestions": [
-                    "检查DataBaselineService服务状态",
-                    "确认数据连接正常",
-                    "降级模式结果可能不够精确, 建议修复基准服务后重新分析",
-                ],
-            }
-
-            return GapAnalysisResult(
-                data_type=data_type.value,
-                total_symbols=len(symbols),
-                total_gaps=len(gaps),
-                gaps=gaps,
-                estimated_time_minutes=0.0,
-                estimated_volume_mb=0.0,
-                gate_decision=GateDecision.PASS,
-                gate_message="降级模式: 基准服务不可用, 使用传统分析",
-                diagnosis=diagnosis,
-                trace_id=trace_id,
-                analysis_timestamp=datetime.now().isoformat(),
-                cache_hit=False,
-            )
-
-        # 使用统一的基准数据进行缺口分析
-
-        return self._analyze_gaps_with_unified_baseline(
-            symbols, baseline_data_type, baseline, trace_id, use_full_market
-        )
-
-    def _convert_to_baseline_data_type(
-        self, gap_data_type: GapDataType, trace_id: str | None = None
-    ) -> str:
-        """转换缺口分析数据类型到基准服务数据类型
-
-
-
-
-
-        Args:
-
-
-            gap_data_type: 缺口分析数据类型
-
-
-            trace_id: 追踪ID, 用于审计日志串联
-
-
-
-
-
-        Returns:
-
-
-            基准服务数据类型的字符串值
-
-
-        """
-
-        if trace_id is None:
-            trace_id = generate_trace_id()
-
-        # 使用数据口径管理器进行类型转换和一致性验证
-
-        try:
-            result = self.data_consistency_manager.convert_gap_to_baseline_type(gap_data_type)
-
-            # 验证转换结果的一致性
-
-            consistency_check = self.data_consistency_manager.validate_type_consistency(
-                source_type=gap_data_type,
-                target_type=result,
-                service_pair=("gap_analysis", "data_baseline"),
-            )
-
-            # 记录数据类型转换审计日志
-
-            audit_logger.log(
-                stage="type_conversion",
-                event="gap_to_baseline_type",
-                data={
-                    "input_type": gap_data_type.name if gap_data_type else None,
-                    "result_type": result,
-                    "consistency_level": consistency_check.level.value,
-                    "consistency_valid": consistency_check.is_valid,
-                    "consistency_message": consistency_check.message,
-                },
-                trace_id=trace_id,
-            )
-
-            return result
-
-        except Exception as e:
-            # 降级到原有映射逻辑
-
-            self.logger.warning(f"数据口径管理器转换失败, 降级到原有逻辑: {e}")
-
-            mapping = {
-                GapDataType.STOCK: "stock",
-                GapDataType.STOCK_DAILY: "stock_daily",
-                GapDataType.FUND_DATA: "fund_data",
-                GapDataType.INDEX_DAILY: "index_daily",
-            }
-
-            result = mapping.get(gap_data_type, "stock")
-
-            # 记录降级审计日志
-
-            audit_logger.log(
-                stage="type_conversion",
-                event="gap_to_baseline_type_fallback",
-                data={
-                    "input_type": gap_data_type.name if gap_data_type else None,
-                    "result_type": result,
-                    "fallback_reason": str(e),
-                    "mapping_used": gap_data_type in mapping,
-                },
-                trace_id=trace_id,
-            )
-
-            return result
-
-    # 注意: _convert_gap_to_catalog_data_type方法已移除
-
-    # 现在直接使用unified_type_manager.get_catalog_string(data_type)
-
-    def _check_metadata_integrity(
-        self,
-        symbols: list[str],
-        data_type: GapDataType,
-        start_date: str | None = None,
-        end_date: str | None = None,
-        trace_id: str | None = None,
-    ) -> dict[str, Any]:
-        """检查元数据完整性
-
-
-
-
-
-        Args:
-
-
-            symbols: 标的代码列表
-
-
-            data_type: 数据类型
-
-
-            start_date: 开始日期（可选）
-
-
-            end_date: 结束日期（可选）
-
-
-            trace_id: 追踪ID
-
-
-
-
-
-        Returns:
-
-
-            Dict: 元数据完整性检查结果
-
-
-        """
-
-        if trace_id is None:
-            trace_id = generate_trace_id()
-
-        start_time = datetime.now()
-
-        # 检查缓存
-
-        cache_key = f"metadata_integrity_{data_type.name}_{len(symbols)}_{start_date}_{end_date}"
-
-        if hasattr(self, "_metadata_cache") and cache_key in self._metadata_cache:
-            cached_result = self._metadata_cache[cache_key].copy()
-
-            cached_result["cache_hit"] = True
-
-            return cached_result
-
-        result = {
-            "status": "success",  # 添加status字段
-            "is_valid": True,
-            "total_symbols": len(symbols),
-            "valid_symbols": [],
-            "invalid_symbols": [],
-            "valid_count": 0,
-            "invalid_count": 0,
-            "symbol_status": {},
-            "error": None,
-            "fallback_mode": False,
-            "cache_hit": False,
-            "execution_time_seconds": 0.0,
-        }
-
-        try:
-            # 获取元数据管理器
-
-            meta_manager = self.meta_factory.get_manager(data_type)
-
-            # 获取可用标的列表
-
-            available_symbols = set(meta_manager.get_available_symbols())
-
-            # 获取日期范围信息
-
-            date_ranges = meta_manager.get_date_range()
-
-            # 检查每个标的的元数据完整性
-
-            for symbol in symbols:
-                symbol_status = {
-                    "has_metadata": symbol in available_symbols,
-                    "date_range_valid": True,
-                    "date_coverage_valid": True,
-                }
-
-                if symbol in available_symbols:
-                    # 检查日期范围有效性
-
-                    if symbol in date_ranges:
-                        symbol_range = date_ranges[symbol]
-
-                        if (
-                            not symbol_range
-                            or not symbol_range.get("start")
-                            or not symbol_range.get("end")
-                        ):
-                            symbol_status["date_range_valid"] = False
-
-                        # 检查日期覆盖（如果指定了日期范围）
-
-                        if start_date and end_date and hasattr(meta_manager, "check_date_coverage"):
-                            coverage_result = meta_manager.check_date_coverage()
-
-                            symbol_status["date_coverage_valid"] = coverage_result.get(
-                                symbol, False
-                            )
-
-                    else:
-                        symbol_status["date_range_valid"] = False
-
-                # 更新统计
-
-                if all(symbol_status.values()):
-                    result["valid_symbols"].append(symbol)
-
-                    result["valid_count"] += 1
-
-                else:
-                    result["invalid_symbols"].append(symbol)
-
-                    result["invalid_count"] += 1
-
-                    result["is_valid"] = False
-
-                result["symbol_status"][symbol] = symbol_status
-
-            # 根据结果设置状态
-
-            if result["invalid_count"] == 0:
-                result["status"] = "success"
-
-            elif result["valid_count"] > 0:
-                result["status"] = "partial_invalid"
-
-            else:
-                result["status"] = "all_invalid"
-
-        except Exception as e:
-            self.logger.warning(f"元数据完整性检查失败, 进入降级模式: {e}")
-
-            result["error"] = str(e)
-
-            result["fallback_mode"] = True
-
-            result["is_valid"] = False
-
-            # 降级模式: 假设所有标的都有效
-
-            for symbol in symbols:
-                result["symbol_status"][symbol] = {
-                    "has_metadata": True,
-                    "date_range_valid": True,
-                    "date_coverage_valid": True,
-                }
-
-                result["valid_symbols"].append(symbol)
-
-                result["valid_count"] += 1
-
-            result["status"] = "error"
-
-            result["fallback_used"] = True
-
-        # 计算执行时间
-
-        end_time = datetime.now()
-
-        result["execution_time_seconds"] = (end_time - start_time).total_seconds()
-
-        result["check_duration_ms"] = result["execution_time_seconds"] * 1000
-
-        # 缓存结果
-
-        if not hasattr(self, "_metadata_cache"):
-            self._metadata_cache = {}
-
-        self._metadata_cache[cache_key] = result.copy()
-
-        # 记录审计日志
-
-        audit_logger.log(
-            stage="metadata_integrity_check",
-            event="check_completed",
-            data={
-                "data_type": data_type.name,
-                "total_symbols": result["total_symbols"],
-                "valid_symbols": result["valid_symbols"],
-                "invalid_symbols": result["invalid_symbols"],
-                "is_valid": result["is_valid"],
-                "execution_time_seconds": result["execution_time_seconds"],
-                "fallback_mode": result["fallback_mode"],
-            },
-            trace_id=trace_id,
-        )
-
-        return result
-
-    def _analyze_gaps_with_unified_baseline(
-        self,
-        symbols: list[str],
-        data_type: GapDataType,
-        baseline: DataBaseline,
-        trace_id: str,
-        use_full_market: bool = True,
-    ) -> GapAnalysisResult:
-        """使用统一基准数据进行缺口分析
-
-
-
-
-
-        基于DataBaselineService提供的股票生命周期管理, 进行统一的缺口计算.
-
-
-        股票的停牌、退市、新上市等状态已在基准数据构建时充分考虑,
-
-
-        缺口计算只需基于已经设计好的基准数据进行.
-
-
-        """
-
-        gaps = []
-
-        # 使用MetaManager进行快速状态检查
-
-        # meta_manager = self.meta_factory.get_manager(data_type.value)
-
-        # 只分析在基准数据中有记录的股票
-
-        valid_symbols = [s for s in symbols if s in baseline.stock_details]
-
-        audit_logger.log(
-            stage="gap_analysis_unified",
-            event="baseline_filtering",
-            data={
-                "requested_symbols": len(symbols),
-                "valid_symbols": len(valid_symbols),
-                "filtered_out": len(symbols) - len(valid_symbols),
-                "data_type": data_type.value,
-            },
-            trace_id=trace_id,
-        )
-
-        for symbol in valid_symbols:
-            try:
-                stock_detail = baseline.stock_details[symbol]
-
-                lifecycle = stock_detail["lifecycle"]
-
-                expected_records = stock_detail["expected_records"]
-
-                active_trading_days = stock_detail["active_trading_days"]
-
-                # 如果该股票在分析期间无预期记录, 跳过
-
-                if expected_records == 0 or active_trading_days == 0:
-                    self.logger.debug(
-                        f"标的{symbol}在分析期间无预期记录 "
-                        f"(expected={expected_records}, active_days={active_trading_days}), 跳过"
-                    )
-
-                    continue
-
-                # 获取实际数据覆盖状态（传入lifecycle用于资产信息）
-
-                actual_coverage = self._get_actual_data_coverage(symbol, data_type, lifecycle)
-
-                # 基于基准数据和实际覆盖计算缺口
-
-                symbol_gaps = self._calculate_unified_gaps(
-                    symbol, baseline, actual_coverage, data_type, lifecycle
-                )
-
-                gaps.extend(symbol_gaps)
-
-            except Exception as e:
-                # 单个标的分析失败不影响整体流程
-
-                self.logger.warning(f"标的{symbol}缺口分析失败: {e}")
-
-                audit_logger.log(
-                    stage="gap_analysis_unified",
-                    event="symbol_analysis_error",
-                    data={
-                        "symbol": symbol,
-                        "error": str(e),
-                        "data_type": data_type.value,
-                        "error_type": type(e).__name__,
-                    },
-                    trace_id=trace_id,
-                )
-
+        for symbol in symbols:
+            lifecycle = baseline.stock_details.get(symbol, {}).get("lifecycle")
+            if lifecycle is None:
+                self.logger.debug(f"股票{symbol}没有生命周期信息，跳过")
                 continue
 
-        # 计算估算指标
+            actual_coverage = self._get_actual_data_coverage(symbol, data_type, lifecycle)
 
-        estimated_time = self._estimate_download_time(gaps, data_type)
+            symbol_gaps = self._calculate_unified_gaps(
+                symbol=symbol,
+                baseline=baseline,
+                actual_coverage=actual_coverage,
+                data_type=data_type,
+                lifecycle=lifecycle,
+            )
 
-        estimated_volume = self._estimate_data_volume(gaps, data_type)
+            if symbol_gaps:
+                gaps.extend(symbol_gaps)
 
-        # 应用Gate策略检查
-
-        gate_decision, gate_message = self._apply_gate_strategy(
-            gaps, estimated_time, estimated_volume
-        )
-
-        # 生成诊断信息
-
-        diagnosis = self._generate_diagnosis(valid_symbols, gaps, data_type, use_full_market)
-
-        # 记录统一分析完成审计日志
-
-        audit_logger.log(
-            stage="gap_analysis_unified",
-            event="analysis_completed",
-            data={
-                "data_type": data_type.value,
-                "total_symbols": len(symbols),
-                "analyzed_symbols": len(valid_symbols),
-                "total_gaps": len(gaps),
-                "filtered_gaps": len(gaps),
-                "gate_decision": gate_decision.value,
-                "estimated_time_minutes": estimated_time,
-                "estimated_volume_mb": estimated_volume,
-            },
-            trace_id=trace_id,
-        )
-
-        return GapAnalysisResult(
-            data_type=data_type.value,
-            total_symbols=len(symbols),
-            total_gaps=len(gaps),
-            gaps=gaps,
-            estimated_time_minutes=estimated_time,
-            estimated_volume_mb=estimated_volume,
-            gate_decision=gate_decision,
-            gate_message=gate_message,
-            diagnosis=diagnosis,
-            trace_id=trace_id,
-            analysis_timestamp=datetime.now().isoformat(),
-            cache_hit=False,
-        )
+        return gaps
 
     def _calculate_unified_gaps(
         self,
         symbol: str,
-        baseline: Any,  # DataBaseline对象
+        baseline: Any,  # DataBaseline
         actual_coverage: dict[str, Any],
         data_type: GapDataType,
-        lifecycle: Any,  # StockLifecycle对象
+        lifecycle: Any,  # StockLifecycle
     ) -> list[GapInfo]:
-        """统一的缺口计算方法
+        """
+        统一缺口计算
 
-
-
-
-
-        基于DataBaselineService提供的基准数据进行缺口计算.
-
-
-        股票生命周期管理已在基准数据中完成, 此处只需对比基准与实际覆盖.
-
-
-
-
+        通过DataBaselineService计算缺口
 
         Args:
-
-
             symbol: 股票代码
-
-
-            baseline: 数据基准对象
-
-
-            actual_coverage: 实际数据覆盖信息
-
-
+            baseline: 基线数据
+            actual_coverage: 实际数据覆盖情况
             data_type: 数据类型
-
-
-            lifecycle: 股票生命周期对象
-
-
-
-
+            lifecycle: 股票生命周期
 
         Returns:
-
-
-            该标的的缺口列表
-
-
+            list[GapInfo]: 缺口信息列表
         """
 
         gaps = []
 
-        # 获取该股票的基准信息
+        # 获取股票详情
 
         stock_detail = baseline.stock_details[symbol]
 
         expected_records = stock_detail["expected_records"]
 
-        # 获取基准数据中该股票的活跃交易日
+        # 计算基线活跃交易日
 
         baseline_active_days = []
 
@@ -1517,27 +938,27 @@ class GapAnalysisService(UnifiedBaseManager):
         if not baseline_active_days:
             return gaps
 
-        # 解析实际覆盖的日期
+        # 解析实际数据覆盖日期
 
         covered_dates = self._parse_actual_coverage_dates(actual_coverage, baseline_active_days)
 
-        # 找出缺失的交易日（基准中有, 实际覆盖中没有）
+        # 计算缺失日期
 
         missing_dates = [day for day in baseline_active_days if day not in covered_dates]
 
         if missing_dates:
-            # 将连续的缺失日期合并为缺口范围
+            # 合并连续日期为日期范围
 
             gap_ranges = self._merge_consecutive_dates(missing_dates)
 
             for start_date, end_date in gap_ranges:
                 gap_days = len([d for d in missing_dates if start_date <= d <= end_date])
 
-                # 统一的优先级判断逻辑
+                # 确定缺口优先级
 
                 priority = self._determine_gap_priority(gap_days)
 
-                # 构建统一的缺口信息
+                # 构造缺口信息
 
                 gap_info = GapInfo(
                     symbol=symbol,
@@ -1562,7 +983,7 @@ class GapAnalysisService(UnifiedBaseManager):
     def _parse_actual_coverage_dates(
         self, actual_coverage: dict[str, Any], baseline_active_days: list[str]
     ) -> set[str]:
-        """解析实际覆盖的日期集合"""
+        """解析实际数据覆盖日期"""
 
         covered_dates = set()
 
@@ -1578,7 +999,7 @@ class GapAnalysisService(UnifiedBaseManager):
             while current <= end:
                 date_str = current.strftime("%Y-%m-%d")
 
-                # 只记录在基准活跃日中的覆盖日期
+                # 只保留基线活跃日期中的覆盖日期
 
                 if date_str in baseline_active_days:
                     covered_dates.add(date_str)
@@ -1588,7 +1009,7 @@ class GapAnalysisService(UnifiedBaseManager):
         return covered_dates
 
     def _determine_gap_priority(self, gap_days: int) -> str:
-        """统一的缺口优先级判断逻辑"""
+        """"""
 
         if gap_days > 365:
             return "critical"
@@ -1610,7 +1031,7 @@ class GapAnalysisService(UnifiedBaseManager):
         baseline_active_days: int,
         actual_covered_days: int,
     ) -> dict[str, Any]:
-        """构建统一的缺口元数据"""
+        """"""
 
         return {
             "analysis_method": "unified_baseline",
@@ -1633,165 +1054,50 @@ class GapAnalysisService(UnifiedBaseManager):
             },
         }
 
-    def _analyze_gaps_legacy_mode(
-        self, symbols: list[str], data_type: GapDataType, trading_days: list[str], trace_id: str
-    ) -> list[GapInfo]:
-        """降级模式: 使用原有逻辑进行缺口分析"""
-
-        gaps = []
-
-        # 获取全局分析时间窗口
-
-        global_end_date = datetime.now().date()
-
-        global_start_date = global_end_date - timedelta(days=self.full_market_lookback_years * 365)
-
-        # 使用MetaManager进行快速状态检查
-
-        # 注释掉未使用的变量
-
-        # meta_manager = self.meta_factory.get_manager(data_type.value)
-
-        for symbol in symbols:
-            try:
-                # Phase 1: 退市感知窗口裁剪（原有逻辑）
-
-                # 根据标的生命周期裁剪时间窗口
-
-                clipped_start, clipped_end = (
-                    self.universe_resolver.clip_time_window_by_asset_lifecycle(
-                        symbol,
-                        global_start_date.strftime("%Y-%m-%d"),
-                        global_end_date.strftime("%Y-%m-%d"),
-                    )
-                )
-
-                # 如果裁剪后窗口为空, 跳过该标的
-
-                if clipped_start >= clipped_end:
-                    self.logger.debug(f"标的{symbol}的有效时间窗口为空, 跳过缺口分析")
-
-                    continue
-
-                # 获取裁剪后的交易日历
-
-                clipped_trading_days = self._get_trading_days(clipped_start, clipped_end)
-
-                if not clipped_trading_days:
-                    continue
-
-                # 获取标的在裁剪窗口内的数据覆盖状态
-
-                # 使用统一的覆盖状态获取方法
-
-                try:
-                    # 获取标的资产信息
-
-                    asset_info = self.universe_resolver._get_asset_info(symbol)
-
-                    coverage_info = self._get_actual_data_coverage(symbol, data_type, asset_info)
-
-                except Exception as coverage_error:
-                    self.logger.warning(
-                        f"获取标的{symbol}覆盖状态失败: {coverage_error}, 假设无数据"
-                    )
-
-                    coverage_info = {"files": [], "date_range": None}
-
-                # 分析缺口
-
-                symbol_gaps = self._identify_gaps_from_coverage(
-                    symbol, coverage_info, clipped_trading_days, data_type
-                )
-
-                # 为缺口添加退市感知元数据
-
-                for gap in symbol_gaps:
-                    gap.metadata = gap.metadata or {}
-
-                    gap.metadata.update(
-                        {
-                            "window_clipped": clipped_start
-                            != global_start_date.strftime("%Y-%m-%d")
-                            or clipped_end != global_end_date.strftime("%Y-%m-%d"),
-                            "original_window": {
-                                "start": global_start_date.strftime("%Y-%m-%d"),
-                                "end": global_end_date.strftime("%Y-%m-%d"),
-                            },
-                            "clipped_window": {"start": clipped_start, "end": clipped_end},
-                        }
-                    )
-
-                gaps.extend(symbol_gaps)
-
-            except Exception as e:
-                # 单个标的分析失败不影响整体流程
-
-                audit_logger.log(
-                    stage="rebalance_signals",
-                    event="symbol_gap_analysis_error",
-                    data={
-                        "symbol": symbol,
-                        "error": str(e),
-                        "data_type": data_type.value,
-                        "error_type": type(e).__name__,
-                    },
-                    trace_id=trace_id,
-                )
-
-                continue
-
-        return gaps
-
     def _get_trading_days(self, start_date: str, end_date: str) -> list[str]:
-        """获取交易日列表
-
-
-
-
-
-        Args:
-
-
-            start_date: 开始日期 (YYYY-MM-DD)
-
-
-            end_date: 结束日期 (YYYY-MM-DD)
-
-
-
-
-
-        Returns:
-
-
-            交易日列表
-
-
-        """
+        """."""
 
         try:
-            # 使用统一的交易日历服务
+            calendar_service = get_calendar_service()
+            result = calendar_service.get_trading_days(start_date, end_date)
 
-            from core.services.calendar_service import get_trading_days
+            if not result.trading_days:
+                audit_logger.log(
+                    stage="gap_analysis_dependencies",
+                    event="calendar_no_data",
+                    data={"start_date": start_date, "end_date": end_date},
+                )
+                raise GapAnalysisException(f": start={start_date}, end={end_date}")
 
-            return get_trading_days(start_date, end_date)
+            if result.source == CalendarSource.WORKDAY_FALLBACK:
+                audit_logger.log(
+                    stage="gap_analysis_dependencies",
+                    event="calendar_fallback_detected",
+                    data={
+                        "start_date": start_date,
+                        "end_date": end_date,
+                        "source": result.source.value,
+                    },
+                )
+                raise GapAnalysisException(", ")
 
-        except Exception as e:
+            return result.trading_days
+
+        except GapAnalysisException:
+            raise
+
+        except Exception as exc:
             audit_logger.log(
-                stage="rebalance_signals", event="trading_days_error", data={"error": str(e)}
+                stage="gap_analysis_dependencies",
+                event="calendar_service_error",
+                data={"error": str(exc), "start_date": start_date, "end_date": end_date},
             )
-
-            return []
-
-    # 已移除: _get_symbol_coverage_from_filesystem 方法
-
-    # 重构说明: 统一使用CatalogService作为数据, 不再直接扫描文件系统
+            raise GapAnalysisException(f": {exc}") from exc
 
     def _get_actual_data_coverage(
         self, symbol: str, data_type: GapDataType, asset_info: Any
     ) -> dict[str, Any]:
-        """获取实际数据覆盖状态（基于CatalogService的重构版本）
+        """(CatalogService
 
 
 
@@ -1800,13 +1106,13 @@ class GapAnalysisService(UnifiedBaseManager):
         Args:
 
 
-            symbol: 股票代码
+            symbol:
 
 
-            data_type: 数据类型
+            data_type:
 
 
-            asset_info: 股票资产信息
+            asset_info:
 
 
 
@@ -1815,12 +1121,12 @@ class GapAnalysisService(UnifiedBaseManager):
         Returns:
 
 
-            实际数据覆盖信息
+
 
 
         """
 
-        # 基于资产信息确定有效的时间窗口
+        # ?
 
         if hasattr(asset_info, "list_date") and asset_info.list_date:
             start_date = max(
@@ -1841,7 +1147,7 @@ class GapAnalysisService(UnifiedBaseManager):
         else:
             end_date = datetime.now().date()
 
-        # 使用CatalogService获取数据覆盖状态（方案C: 统一类型管理）
+        # CatalogService(C: )
 
         catalog_data_type = unified_data_type_manager.get_catalog_string(data_type)
 
@@ -1859,23 +1165,23 @@ class GapAnalysisService(UnifiedBaseManager):
         trading_days: list[str],
         data_type: GapDataType,
     ) -> list[GapInfo]:
-        """从覆盖信息中识别缺口"""
+        """"""
 
         gaps = []
 
-        # 边界情况处理: 如果没有交易日历数据, 无法分析缺口
+        # : ,
 
         if not trading_days:
-            self.logger.debug(f"标的{symbol}无交易日历数据, 跳过缺口分析")
+            self.logger.debug(f"{symbol}? ")
 
             return gaps
 
-        # 解析覆盖的日期范围
+        # ?
 
         covered_ranges = coverage_info.get("covered_ranges", [])
 
         if not covered_ranges:
-            # 完全没有数据, 整个时间窗口都是缺口
+            # ,
 
             gap_days = len(trading_days)
 
@@ -1893,7 +1199,7 @@ class GapAnalysisService(UnifiedBaseManager):
 
             return gaps
 
-        # 找出未覆盖的日期范围
+        #
 
         covered_dates = set()
 
@@ -1910,12 +1216,12 @@ class GapAnalysisService(UnifiedBaseManager):
 
                 current += timedelta(days=1)
 
-        # 识别缺口
+        #
 
         missing_dates = [day for day in trading_days if day not in covered_dates]
 
         if missing_dates:
-            # 将连续的缺失日期合并为缺口范围
+            # ?
 
             gap_ranges = self._merge_consecutive_dates(missing_dates)
 
@@ -1941,7 +1247,7 @@ class GapAnalysisService(UnifiedBaseManager):
         return gaps
 
     def _merge_consecutive_dates(self, dates: list[str]) -> list[tuple[str, str]]:
-        """将连续的日期合并为日期范围"""
+        """合并连续日期"""
 
         if not dates:
             return []
@@ -1960,12 +1266,12 @@ class GapAnalysisService(UnifiedBaseManager):
             prev_date = datetime.strptime(dates[i - 1], "%Y-%m-%d").date()
 
             if (current_date - prev_date).days <= 1:
-                # 连续日期, 扩展范围
+                # 连续日期，扩展结束日期
 
                 end = dates[i]
 
             else:
-                # 非连续, 结束当前范围, 开始新范围
+                # 非连续日期，保存当前范围
 
                 ranges.append((start, end))
 
@@ -1980,7 +1286,7 @@ class GapAnalysisService(UnifiedBaseManager):
         return ranges
 
     def _estimate_download_time(self, gaps: list[GapInfo], data_type: GapDataType) -> float:
-        """估算下载时间（分钟）"""
+        """估算下载时间(分钟)"""
 
         total_seconds = 0
 
@@ -1992,7 +1298,7 @@ class GapAnalysisService(UnifiedBaseManager):
         return total_seconds / 60  # 转换为分钟
 
     def _estimate_data_volume(self, gaps: list[GapInfo], data_type: GapDataType) -> int:
-        """估算数据量（MB）"""
+        """估算数据量(MB)"""
 
         total_kb = 0
 
@@ -2006,106 +1312,60 @@ class GapAnalysisService(UnifiedBaseManager):
     def _apply_gate_strategy(
         self, gaps: list[GapInfo], estimated_time: float, estimated_volume: int
     ) -> tuple[GateDecision, str]:
-        """应用Gate策略"""
+        """Evaluate the gap set against gate thresholds."""
 
-        # 检查缺口数量
-
-        if len(gaps) >= self.gate_thresholds["max_gaps_block"]:
+        gaps_count = len(gaps)
+        if gaps_count >= self.gate_thresholds["max_gaps_block"]:
             return (
                 GateDecision.BLOCK,
-                f"缺口数量过多({len(gaps)}), "
-                f"超过阻断阈值({self.gate_thresholds['max_gaps_block']})",
+                f"Too many gaps ({gaps_count}), exceeds block threshold "
+                f"{self.gate_thresholds['max_gaps_block']}",
             )
 
-        elif len(gaps) >= self.gate_thresholds["max_gaps_warn"]:
+        if gaps_count >= self.gate_thresholds["max_gaps_warn"]:
             return (
                 GateDecision.WARN,
-                f"缺口数量较多({len(gaps)}), 超过警告阈值({self.gate_thresholds['max_gaps_warn']})",
+                f"Large number of gaps ({gaps_count}), exceeds warn threshold {self.gate_thresholds['max_gaps_warn']}",
             )
-
-        # 检查估算时间
 
         if estimated_time >= self.gate_thresholds["max_time_block_minutes"]:
             return (
                 GateDecision.BLOCK,
-                f"估算时间过长({estimated_time:.1f}分钟), 超过阻断阈值("
-                f"{self.gate_thresholds['max_time_block_minutes']}分钟)",
+                f"Estimated download time {estimated_time:.1f} minutes, exceeds block threshold {self.gate_thresholds['max_time_block_minutes']} minutes",
             )
 
-        elif estimated_time >= self.gate_thresholds["max_time_warn_minutes"]:
+        if estimated_time >= self.gate_thresholds["max_time_warn_minutes"]:
             return (
                 GateDecision.WARN,
-                f"估算时间较长({estimated_time:.1f}分钟), 超过警告阈值("
-                f"{self.gate_thresholds['max_time_warn_minutes']}分钟)",
+                f"Estimated download time {estimated_time:.1f} minutes, exceeds warn threshold {self.gate_thresholds['max_time_warn_minutes']} minutes",
             )
-
-        # 检查估算数据量
 
         if estimated_volume >= self.gate_thresholds["max_volume_block_mb"]:
             return (
                 GateDecision.BLOCK,
-                f"估算数据量过大({estimated_volume}MB), 超过阻断阈值("
-                f"{self.gate_thresholds['max_volume_block_mb']}MB)",
+                f"Estimated download volume {estimated_volume}MB, exceeds block threshold {self.gate_thresholds['max_volume_block_mb']}MB",
             )
 
-        elif estimated_volume >= self.gate_thresholds["max_volume_warn_mb"]:
+        if estimated_volume >= self.gate_thresholds["max_volume_warn_mb"]:
             return (
                 GateDecision.WARN,
-                f"估算数据量较大({estimated_volume}MB), 超过警告阈值("
-                f"{self.gate_thresholds['max_volume_warn_mb']}MB)",
+                f"Estimated download volume {estimated_volume}MB, exceeds warn threshold {self.gate_thresholds['max_volume_warn_mb']}MB",
             )
-
-        # 检查单个标的缺口天数
-
-        max_gap_days = max(gap.days for gap in gaps)
-
-        if max_gap_days >= self.gate_thresholds["max_symbol_gap_days_block"]:
-            return (
-                GateDecision.BLOCK,
-                f"单个标的缺口天数过多({max_gap_days}天), 超过阻断阈值("
-                f"{self.gate_thresholds['max_symbol_gap_days_block']}天)",
-            )
-
-        elif max_gap_days >= self.gate_thresholds["max_symbol_gap_days_warn"]:
-            return (
-                GateDecision.WARN,
-                f"单个标的缺口天数较多({max_gap_days}天), 超过警告阈值("
-                f"{self.gate_thresholds['max_symbol_gap_days_warn']}天)",
-            )
-
-        elif estimated_volume >= self.gate_thresholds["max_volume_warn_mb"]:
-            return (
-                GateDecision.WARN,
-                f"估算数据量较大({estimated_volume}MB), "
-                f"超过警告阈值({self.gate_thresholds['max_volume_warn_mb']}MB)",
-            )
-
-        # 检查单个标的缺口天数
 
         max_gap_days = max((gap.gap_days for gap in gaps), default=0)
-
         if max_gap_days >= self.gate_thresholds["max_symbol_gap_days_block"]:
             return (
                 GateDecision.BLOCK,
-                f"单个标的缺口天数过多({max_gap_days}天), "
-                f"超过阻断阈值({self.gate_thresholds['max_symbol_gap_days_block']}天)",
+                f"Single symbol gap spans {max_gap_days} days, exceeds block threshold {self.gate_thresholds['max_symbol_gap_days_block']}",
             )
 
-        elif max_gap_days >= self.gate_thresholds["max_symbol_gap_days_warn"]:
+        if max_gap_days >= self.gate_thresholds["max_symbol_gap_days_warn"]:
             return (
                 GateDecision.WARN,
-                f"单个标的缺口天数较多({max_gap_days}天), "
-                f"超过警告阈值({self.gate_thresholds['max_symbol_gap_days_warn']}天)",
+                f"Single symbol gap spans {max_gap_days} days, exceeds warn threshold {self.gate_thresholds['max_symbol_gap_days_warn']}",
             )
 
-        return GateDecision.PASS, "通过Gate策略检查"
-
-    def _apply_warn_degradation(self, gaps: list[GapInfo]) -> list[GapInfo]:
-        """应用警告级别的降级策略"""
-
-        # 降级策略: 只保留高优先级和关键优先级的缺口
-
-        return [gap for gap in gaps if gap.priority in ["high", "critical"]]
+        return GateDecision.PASS, "Gate policy passed"
 
     def _generate_diagnosis(
         self,
@@ -2114,7 +1374,7 @@ class GapAnalysisService(UnifiedBaseManager):
         data_type: GapDataType,
         use_full_market: bool,
     ) -> dict[str, Any]:
-        """生成诊断信息"""
+        """Summarise analysis outcome for UI/monitoring."""
 
         if not target_symbols:
             return self._diagnose_empty_stock_pool(data_type, use_full_market)
@@ -2122,36 +1382,26 @@ class GapAnalysisService(UnifiedBaseManager):
         if not gaps:
             return {
                 "status": "success",
-                "message": f"{data_type.value}数据完整, 无缺口",
+                "message": f"{data_type.value} data is complete with no gaps",
                 "suggestions": [],
             }
 
-        # 分析缺口分布
-
-        gap_by_priority = {}
-
+        gap_by_priority: dict[str, int] = {}
         for gap in gaps:
-            priority = gap.priority
+            gap_by_priority[gap.priority] = gap_by_priority.get(gap.priority, 0) + 1
 
-            if priority not in gap_by_priority:
-                gap_by_priority[priority] = 0
-
-            gap_by_priority[priority] += 1
-
-        suggestions = []
-
+        suggestions: list[str] = []
         if gap_by_priority.get("critical", 0) > 0:
-            suggestions.append("发现关键缺口, 建议优先处理")
-
+            suggestions.append("Critical gaps detected, handle immediately")
         if gap_by_priority.get("high", 0) > 10:
-            suggestions.append("高优先级缺口较多, 建议分批处理")
-
+            suggestions.append("High-priority gaps are numerous, consider staged downloads")
         if len(gaps) > 100:
-            suggestions.append("缺口数量较多, 建议检查数据稳定性")
+            suggestions.append("Many gaps detected, review data stability and downloader capacity")
 
+        status = "warning" if suggestions else "info"
         return {
-            "status": "warning" if suggestions else "info",
-            "message": f"发现{len(gaps)}个{data_type.value}数据缺口",
+            "status": status,
+            "message": f"Detected {len(gaps)} {data_type.value} gaps",
             "gap_distribution": gap_by_priority,
             "suggestions": suggestions,
         }
@@ -2159,44 +1409,38 @@ class GapAnalysisService(UnifiedBaseManager):
     def _diagnose_empty_stock_pool(
         self, data_type: GapDataType, use_full_market: bool
     ) -> dict[str, Any]:
-        """诊断股票池为空的原因"""
+        """Explain why the target symbol universe is empty."""
 
         diagnosis = {
             "status": "warning",
-            "message": "股票池为空, 无法进行缺口分析",
+            "message": "Symbol universe is empty; gap analysis cannot proceed",
             "suggestions": [],
         }
 
-        # 检查本地数据文件
-
         stock_basic_dir = self.data_root / "stock" / "basic"
-
         has_local_files = stock_basic_dir.exists() and any(stock_basic_dir.glob("*.csv"))
 
         if not has_local_files:
-            diagnosis["message"] += ". 本地股票基本信息文件不存在"
-
+            diagnosis["message"] += ". Local stock-basic files are missing"
             diagnosis["suggestions"].extend(
                 [
-                    "1. 首先下载股票基本信息: 在数据管理页面选择'批量更新'→'股票基本信息'",
-                    "2. 或者使用在线数据: 检查网络连接, 确保可以访问Tushare/AKShare等数据",
-                    "3. 检查DataLoader配置: 确认数据配置正确",
+                    "1. In the data management page run 'Bulk Update -> Stock Basic Information'",
+                    "2. Verify upstream data sources (Tushare / AKShare) are reachable",
+                    "3. Confirm DataLoader configuration is correct",
                 ]
             )
-
         else:
-            diagnosis["message"] += ". 本地文件存在但可能格式不正确或为空"
-
+            diagnosis["message"] += ". Local files exist but may be malformed"
             diagnosis["suggestions"].extend(
                 [
-                    "1. 检查本地股票基本信息文件格式和内容",
-                    "2. 重新下载股票基本信息数据",
-                    "3. 检查StockPoolManager的过滤条件是否过于严格",
+                    "1. Inspect local stock-basic files for format/content issues",
+                    "2. Re-download stock-basic information",
+                    "3. Review StockPoolManager filters to ensure they are not too strict",
                 ]
             )
 
         if not use_full_market and data_type == GapDataType.STOCK:
-            diagnosis["suggestions"].append("4. 尝试使用'全量市场数据'选项, 避免过滤条件影响")
+            diagnosis["suggestions"].append("4. Enable full-market mode to avoid over-filtering")
 
         return diagnosis
 
@@ -2207,80 +1451,37 @@ class GapAnalysisService(UnifiedBaseManager):
         use_full_market: bool,
         baseline_summary_hash: str | None = None,
     ) -> str:
-        """生成统一格式的缓存键
+        """Generate cache key for gap-analysis results."""
 
-
-
-
-
-        使用UnifiedCacheKeyManager确保缓存与数据指纹强绑定:
-
-
-        - baseline_digest: 基准摘要哈希
-
-
-        - catalog_snapshot: 目录快照摘要
-
-
-        - business_params: 业务参数（symbols、data_type、use_full_market）
-
-
-        """
+        catalog_digest = None
+        try:
+            snapshot = self.catalog_service.get_current_snapshot()
+            if snapshot:
+                catalog_digest = getattr(snapshot, "snapshot_digest", None)
+        except Exception as exc:
+            self.logger.debug(f"Unable to obtain catalog snapshot digest: {exc}")
 
         try:
-            # 获取统一缓存键管理器
-
-            cache_manager = get_cache_key_manager()
-
-            # 获取目录快照摘要
-
-            catalog_snapshot = None
-
-            try:
-                # 获取当前数据类型的目录快照
-
-                current_snapshot = self.catalog_service.get_current_snapshot()
-
-                if current_snapshot:
-                    catalog_snapshot = current_snapshot.snapshot_digest
-
-            except Exception as e:
-                self.logger.warning(f"获取目录快照失败: {e}")
-
-            # 构建业务参数
-
-            business_params = {"data_type": data_type.value, "use_full_market": use_full_market}
-
-            # 处理symbols参数
+            manager = get_cache_key_manager(namespace="gap_analysis")
+            parts: list[str] = [data_type.value, "full" if use_full_market else "filtered"]
 
             if symbols:
-                # 对自定义符号列表进行排序, 确保一致性
-
-                business_params["symbols"] = sorted(symbols)
-
-                business_params["symbols_count"] = len(symbols)
-
+                symbols_hash = hashlib.sha256("|".join(sorted(symbols)).encode()).hexdigest()[:12]
+                parts.append(f"symbols_{symbols_hash}")
             else:
-                business_params["symbols"] = None
+                parts.append("symbols_none")
 
-                business_params["symbols_count"] = 0
+            parts.append(f"baseline_{baseline_summary_hash or 'none'}")
 
-            # 生成统一缓存键
+            if catalog_digest:
+                parts.append(f"catalog_{catalog_digest}")
 
-            cache_key = cache_manager.generate_cache_key(
-                cache_type="gap_analysis",
-                baseline_digest=baseline_summary_hash,
-                catalog_snapshot=catalog_snapshot,
-                business_params=business_params,
+            return manager.generate_key(*parts, prefix="gap")
+        except Exception as exc:
+            self.logger.warning(
+                "Unified cache key generation failed, falling back to legacy format: %s",
+                exc,
             )
-
-            return cache_key
-
-        except Exception as e:
-            self.logger.error(f"生成统一缓存键失败: {e}")
-
-            # 降级到原有逻辑
-
             return self._generate_legacy_cache_key(
                 symbols, data_type, use_full_market, baseline_summary_hash
             )
@@ -2292,21 +1493,14 @@ class GapAnalysisService(UnifiedBaseManager):
         use_full_market: bool,
         baseline_summary_hash: str | None = None,
     ) -> str:
-        """生成传统格式缓存键（降级使用）"""
-
-        # 符号键生成
+        """Generate legacy cache key for compatibility."""
 
         if symbols:
             sorted_symbols = sorted(symbols)
-
             symbols_hash = hashlib.sha256("|".join(sorted_symbols).encode()).hexdigest()[:8]
-
             symbols_key = f"custom_{len(symbols)}_{symbols_hash}"
-
         else:
             symbols_key = "full" if use_full_market else "filtered"
-
-        # 构建缓存键组件
 
         key_components = [
             "gap_analysis_legacy",
@@ -2317,48 +1511,32 @@ class GapAnalysisService(UnifiedBaseManager):
 
         cache_key = ":".join(key_components)
 
-        # 如果键过长, 使用哈希压缩
-
         if len(cache_key) > 200:
             key_hash = hashlib.sha256(cache_key.encode()).hexdigest()[:16]
-
             cache_key = f"gap_analysis_legacy:{data_type.value}:compressed_{key_hash}"
 
         return cache_key
 
     def _generate_baseline_summary_hash(self, baseline: DataBaseline | None) -> str | None:
-        """生成基准摘要哈希
-
-
-
-
+        """
+        生成基线数据摘要哈希
 
         Args:
-
-
-            baseline: 数据基准对象
-
-
-
-
+            baseline: 基线数据
 
         Returns:
-
-
-            基准摘要的MD5哈希值, 如果baseline为None则返回None
-
-
+            str | None: 基线数据摘要哈希(12位)，如果baseline为None则返回None
         """
 
         if baseline is None:
             return None
 
         try:
-            # 获取基准摘要
+            # 获取基线数据摘要
 
             summary = self.data_baseline_service.get_baseline_summary(baseline)
 
-            # 提取关键字段用于哈希计算
+            # 提取关键字段
 
             key_fields = {
                 "data_type": summary["data_type"],
@@ -2370,32 +1548,30 @@ class GapAnalysisService(UnifiedBaseManager):
                 "end_date": summary["end_date"],
             }
 
-            # 生成哈希
+            # 生成摘要字符串
 
             summary_str = "|".join(f"{k}:{v}" for k, v in sorted(key_fields.items()))
 
             return hashlib.sha256(summary_str.encode()).hexdigest()[:12]
 
         except Exception as e:
-            self.logger.warning(f"生成基准摘要哈希失败: {e}")
+            self.logger.warning(f"生成基线数据摘要哈希失败: {e}")
 
             return None
 
-    # 注意: _convert_to_baseline_data_type方法已在第665行定义, 此处删除重复定义
-
     def _get_cached_result(self, cache_key: str) -> GapAnalysisResult | None:
         """获取缓存结果"""
-
-        return self.cache_manager.get(cache_key)
+        if self.cache_manager:
+            return self.cache_manager.get(cache_key)
+        return None
 
     def _cache_result(self, cache_key: str, result: GapAnalysisResult) -> None:
         """缓存结果"""
-
-        self.cache_manager.set(cache_key, result)
+        if self.cache_manager:
+            self.cache_manager.set(cache_key, result)
 
     def _log_gap_analysis_audit(self, result: GapAnalysisResult, trace_id: str) -> None:
         """记录缺口分析审计日志"""
-
         audit_logger.log(
             stage="rebalance_signals",
             event="gap_analysis_complete",
@@ -2421,6 +1597,27 @@ class GapAnalysisService(UnifiedBaseManager):
             trace_id=trace_id,
         )
 
+    def _convert_to_baseline_data_type(self, data_type: GapDataType, trace_id: str) -> str:
+        """将GapDataType转换为BaselineDataType字符串"""
+        type_mapping = {
+            GapDataType.STOCK: "stock_daily",
+            GapDataType.FUND_DATA: "fund_data",
+            GapDataType.INDEX_DAILY: "index_daily",
+            GapDataType.STOCK_TECHNICAL: "stock_technical",
+            GapDataType.STOCK_FUNDAMENTAL: "stock_fundamental",
+        }
+        return type_mapping.get(data_type, "stock_daily")
+
+    def _check_metadata_integrity(
+        self, symbols: list[str], data_type: GapDataType, trace_id: str
+    ) -> dict[str, Any]:
+        """检查元数据完整性"""
+        # 简化实现，实际项目中需要根据具体需求实现
+        return {
+            "status": "unknown",
+            "message": "元数据完整性检查未实现",
+        }
+
     def analyze_all_data_types(
         self,
         symbols: list[str] | None = None,
@@ -2429,45 +1626,20 @@ class GapAnalysisService(UnifiedBaseManager):
         force_refresh: bool = False,
         trace_id: str | None = None,
     ) -> dict[str, GapAnalysisResult]:
-        """批量分析多种数据类型的缺口情况
+        """
+        分析所有数据类型的缺口
 
-
-
-
-
-        这是UI层调用的主要接口, 支持同时分析多种数据类型的缺口情况.
-
-
-
-
+        用于UI界面，批量分析多种数据类型的缺口
 
         Args:
-
-
-            symbols: 指定的标的代码列表, None时根据use_full_market决定范围
-
-
-            data_types: 要分析的数据类型列表, None时使用默认类型
-
-
+            symbols: 股票代码列表，如果为None则使用use_full_market参数
+            data_types: 数据类型列表，如果为None则使用默认类型
             use_full_market: 是否使用全市场数据
-
-
-            force_refresh: 是否强制刷新, 忽略缓存
-
-
-            trace_id: 追踪ID, 用于审计日志贯通
-
-
-
-
+            force_refresh: 是否强制刷新，忽略缓存
+            trace_id: 追踪ID，如果为None则自动生成
 
         Returns:
-
-
-            Dict[str, GapAnalysisResult]: 以数据类型为键的分析结果字典
-
-
+            Dict[str, GapAnalysisResult]: 各数据类型的分析结果
         """
 
         if trace_id is None:
@@ -2475,7 +1647,9 @@ class GapAnalysisService(UnifiedBaseManager):
 
         analysis_start_time = datetime.now()
 
-        # 默认分析的数据类型
+        self._ensure_dependency_health(trace_id, force_refresh=force_refresh)
+
+        # 默认数据类型
 
         if data_types is None:
             data_types = [GapDataType.STOCK, GapDataType.FUND_DATA, GapDataType.INDEX_DAILY]
@@ -2483,7 +1657,7 @@ class GapAnalysisService(UnifiedBaseManager):
         results = {}
 
         try:
-            # 记录批量分析开始的审计日志
+            # 记录开始日志
 
             audit_logger.log(
                 stage="rebalance_signals",
@@ -2497,13 +1671,13 @@ class GapAnalysisService(UnifiedBaseManager):
                 trace_id=trace_id,
             )
 
-            # 逐个分析每种数据类型
+            # 逐个分析各数据类型
 
             for data_type in data_types:
                 try:
                     self.logger.info(f"开始分析数据类型: {data_type.value}")
 
-                    # 调用单个数据类型的分析方法
+                    # 执行缺口分析
 
                     result = self.analyze_gaps(
                         symbols=symbols,
@@ -2517,18 +1691,18 @@ class GapAnalysisService(UnifiedBaseManager):
 
                     self.logger.info(
                         f"数据类型 {data_type.value} 分析完成: "
-                        f"标的数={result.total_symbols}, 缺口数={result.total_gaps}, "
-                        f"Gate决策={result.gate_decision.value}"
+                        f"股票数{result.total_symbols}, 缺口数{result.total_gaps}, "
+                        f"Gate={result.gate_decision.value}"
                     )
 
                 except Exception as e:
-                    # 单个数据类型分析失败时, 记录错误但继续分析其他类型
+                    # 记录单个数据类型分析错误
 
                     error_msg = f"数据类型 {data_type.value} 分析失败: {str(e)}"
 
                     self.logger.error(error_msg)
 
-                    # 创建错误结果
+                    # 返回错误结果
 
                     error_result = GapAnalysisResult(
                         data_type=data_type.value,
@@ -2536,7 +1710,7 @@ class GapAnalysisService(UnifiedBaseManager):
                         total_gaps=0,
                         gaps=[],
                         estimated_time_minutes=0.0,
-                        estimated_volume_mb=0.0,
+                        estimated_volume_mb=0,
                         gate_decision=GateDecision.BLOCK,
                         gate_message=f"分析失败: {str(e)}",
                         diagnosis={
@@ -2544,9 +1718,9 @@ class GapAnalysisService(UnifiedBaseManager):
                             "message": error_msg,
                             "error_type": type(e).__name__,
                             "suggestions": [
-                                "检查该数据类型的配置是否正确",
-                                "确认相关数据可用",
-                                "查看详细日志获取更多信息",
+                                "检查网络连接是否正常",
+                                "确认数据源服务是否可用",
+                                "联系技术支持",
                             ],
                         },
                         trace_id=trace_id,
@@ -2556,7 +1730,7 @@ class GapAnalysisService(UnifiedBaseManager):
 
                     results[data_type.value] = error_result
 
-            # 记录批量分析完成的审计日志
+            # 记录完成日志
 
             total_symbols = sum(r.total_symbols for r in results.values())
 
@@ -2602,9 +1776,9 @@ class GapAnalysisService(UnifiedBaseManager):
             return results
 
         except Exception as e:
-            # 批量分析过程中的系统级异常
+            # 系统级错误处理
 
-            error_msg = f"批量分析发生系统异常: {str(e)}"
+            error_msg = f"批量分析失败: {str(e)}"
 
             self.logger.error(error_msg)
 
@@ -2620,7 +1794,7 @@ class GapAnalysisService(UnifiedBaseManager):
                 trace_id=trace_id,
             )
 
-            # 返回所有数据类型的错误结果
+            # 返回系统错误结果
 
             error_results = {}
 
@@ -2631,17 +1805,17 @@ class GapAnalysisService(UnifiedBaseManager):
                     total_gaps=0,
                     gaps=[],
                     estimated_time_minutes=0.0,
-                    estimated_volume_mb=0.0,
+                    estimated_volume_mb=0,
                     gate_decision=GateDecision.BLOCK,
-                    gate_message=f"系统异常: {str(e)}",
+                    gate_message=f"系统错误: {str(e)}",
                     diagnosis={
                         "status": "system_error",
                         "message": error_msg,
                         "error_type": type(e).__name__,
                         "suggestions": [
-                            "检查系统资使用情况",
-                            "确认所有依赖服务正常运行",
-                            "联系技术支持获取帮助",
+                            "检查系统日志",
+                            "联系技术支持",
+                            "重启服务",
                         ],
                     },
                     trace_id=trace_id,
@@ -2651,22 +1825,6 @@ class GapAnalysisService(UnifiedBaseManager):
 
             return error_results
 
-    def clear_cache(self) -> None:
-        """清空缓存"""
-
-        self.cache_manager.clear()
-
-        audit_logger.log(
-            stage="rebalance_signals",
-            event="gap_analysis_cache_cleared",
-            data={"message": "缓存已清空"},
-        )
-
-    def get_cache_stats(self) -> dict[str, Any]:
-        """获取缓存统计信息"""
-
-        return self.cache_manager.get_stats()
-
     def analyze_all_gaps(
         self,
         symbols: list[str] | None = None,
@@ -2675,18 +1833,19 @@ class GapAnalysisService(UnifiedBaseManager):
         force_refresh: bool = False,
         trace_id: str | None = None,
     ) -> dict[str, GapAnalysisResult]:
-        """analyze_all_data_types的别名方法, 保持向后兼容性
+        """analyze_all_data_types的别名方法
 
+        用于向后兼容
 
+        Args:
+            symbols: 股票代码列表，如果为None则使用use_full_market参数
+            data_types: 数据类型列表，如果为None则使用默认类型
+            use_full_market: 是否使用全市场数据
+            force_refresh: 是否强制刷新，忽略缓存
+            trace_id: 追踪ID，如果为None则自动生成
 
-
-
-        这是为了兼容现有测试代码中使用的方法名.
-
-
-        实际功能完全委托给analyze_all_data_types方法.
-
-
+        Returns:
+            Dict[str, GapAnalysisResult]: 各数据类型的分析结果
         """
 
         return self.analyze_all_data_types(
@@ -2698,7 +1857,7 @@ class GapAnalysisService(UnifiedBaseManager):
         )
 
 
-# 单例模式
+# 全局实例
 
 
 _gap_analysis_service_instance = None
@@ -2713,3 +1872,23 @@ def get_gap_analysis_service() -> GapAnalysisService:
         _gap_analysis_service_instance = GapAnalysisService()
 
     return _gap_analysis_service_instance
+
+    def clear_cache(self) -> None:
+        """清除缓存"""
+
+        if self.cache_manager:
+            self.cache_manager.clear()
+
+        audit_logger.log(
+            stage="rebalance_signals",
+            event="gap_analysis_cache_cleared",
+            data={"message": "缺口分析缓存已清除"},
+        )
+
+    def get_cache_stats(self) -> dict[str, Any]:
+        """获取缓存统计信息"""
+
+        if self.cache_manager:
+            stats = self.cache_manager.get_stats()
+            return stats if isinstance(stats, dict) else {}
+        return {}

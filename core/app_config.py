@@ -62,10 +62,17 @@ class AppConfig:
             config: 配置字典, 包含各组件的配置参数
         """
         if self._initialized:
-            logger.warning("应用程序已经初始化, 跳过重复初始化")
+            # 增强重复初始化日志，提供更多上下文信息
+            init_state = self._check_initialization_state()
+            logger.info(
+                f"应用程序已初始化，跳过重复初始化 - "
+                f"容器注册数: {init_state['registrations_count']}, "
+                f"单例数: {init_state['singletons_count']}"
+            )
             return
 
         config = config or {}
+        logger.info(f"开始初始化应用程序配置，配置项: {list(config.keys())}")
 
         try:
             # 确保编排层已初始化
@@ -99,10 +106,25 @@ class AppConfig:
             logger.error(f"应用程序初始化失败: {e}")
             raise
 
+    def _check_initialization_state(self) -> dict:
+        """检查初始化状态，返回详细信息"""
+        return {
+            "initialized": self._initialized,
+            "registrations_count": len(self._container._registrations),
+            "singletons_count": len(self._container._singletons),
+            "has_config_manager": "config_manager" in self._container._registrations,
+            "has_cache_manager": "cache_manager" in self._container._registrations,
+            "has_db_manager": "db_manager" in self._container._registrations,
+        }
+
+    def get_initialization_state(self) -> dict:
+        """获取当前初始化状态（公开接口）"""
+        return self._check_initialization_state()
+
     def _register_config_manager(self, config: dict) -> None:
         """注册配置管理器"""
-        self._container.register_instance(IConfigManager, ConfigManager())
-        logger.debug("已注册配置管理器")
+        self._container.register_instance(IConfigManager, ConfigManager(), allow_override=True)
+        logger.debug("已注册配置管理器，支持覆盖模式")
 
     def _register_cache_managers(self, config: dict) -> None:
         """注册缓存管理器"""
@@ -116,6 +138,7 @@ class AppConfig:
                     max_size=config.get("max_size", 1000),
                     default_ttl=config.get("default_ttl", 3600),
                 ),
+                allow_override=True,
             )
         elif cache_type == "redis":
             # Redis缓存
@@ -126,6 +149,7 @@ class AppConfig:
                     port=config.get("redis_port", 6379),
                     db=config.get("redis_db", 0),
                 ),
+                allow_override=True,
             )
         else:
             # 多级缓存（默认）
@@ -141,6 +165,7 @@ class AppConfig:
                     if config.get("redis")
                     else None,
                 ),
+                allow_override=True,
             )
 
         logger.debug(f"已注册缓存管理器: {cache_type}")
@@ -151,10 +176,10 @@ class AppConfig:
 
         if data_source == "loader":
             # 使用DataLoader实现
-            self._container.register(IDataManager, DataLoaderImpl)
+            self._container.register(IDataManager, DataLoaderImpl, allow_override=True)
         else:
             # 使用EnhancedDataManager实现（默认）
-            self._container.register(IDataManager, EnhancedDataManagerImpl)
+            self._container.register(IDataManager, EnhancedDataManagerImpl, allow_override=True)
 
         logger.debug(f"已注册数据管理器: {data_source}")
 
@@ -169,10 +194,13 @@ class AppConfig:
                 lambda container: CachedIndicatorCalculator(
                     TechnicalIndicatorCalculator(), container.resolve(ICacheManager)
                 ),
+                allow_override=True,
             )
         else:
             # 使用基础指标计算器
-            self._container.register(IIndicatorCalculator, TechnicalIndicatorCalculator)
+            self._container.register(
+                IIndicatorCalculator, TechnicalIndicatorCalculator, allow_override=True
+            )
 
         logger.debug(f"已注册技术指标计算器, 缓存: {use_cache}")
 
@@ -186,7 +214,7 @@ class AppConfig:
             service_locator.set_config(self)
 
             # 延迟导入避免循环依赖
-            from core.data.data_integrity_service import DataIntegrityService
+            from core.data import DataIntegrityService
             from core.services.gap_analysis_service import get_gap_analysis_service
             from infra.persistence.data_validation_framework import (
                 DataValidationFramework,
@@ -195,29 +223,41 @@ class AppConfig:
             from services.unified_data_downloader import UnifiedDataDownloader
 
             # 注册统一数据下载器
-            self._container.register(IUnifiedDataDownloader, UnifiedDataDownloader)
+            self._container.register(
+                IUnifiedDataDownloader, UnifiedDataDownloader, allow_override=True
+            )
 
             # 注册数据完整性服务
-            self._container.register(IDataIntegrityService, DataIntegrityService)
+            self._container.register(
+                IDataIntegrityService, DataIntegrityService, allow_override=True
+            )
 
             # 注册数据验证框架
             self._container.register(
-                IDataValidationFramework, lambda: DataValidationFramework(ValidationLevel.NORMAL)
+                IDataValidationFramework,
+                lambda: DataValidationFramework(ValidationLevel.NORMAL),
+                allow_override=True,
             )
 
             # 注册缺口分析服务（使用工厂函数）
-            self._container.register(IGapAnalysisService, lambda: get_gap_analysis_service())
+            self._container.register(
+                IGapAnalysisService, lambda: get_gap_analysis_service(), allow_override=True
+            )
 
             # 注册新的编排层组件
             # 注册服务注册表（使用全局实例）
-            self._container.register_instance(IDataServiceRegistry, data_service_registry)
+            self._container.register_instance(
+                IDataServiceRegistry, data_service_registry, allow_override=True
+            )
 
             # 注册数据编排器（使用全局实例）
-            self._container.register_instance(IDataOrchestrator, data_orchestrator)
+            self._container.register_instance(
+                IDataOrchestrator, data_orchestrator, allow_override=True
+            )
 
             # 注册数据服务协调器（使用向后兼容适配器）
             self._container.register_instance(
-                IDataServiceCoordinator, data_service_coordinator_adapter
+                IDataServiceCoordinator, data_service_coordinator_adapter, allow_override=True
             )
 
             # 注册策略生成服务（延迟注册，避免循环依赖）
@@ -226,10 +266,12 @@ class AppConfig:
 
                 return StrategyGenerationService()
 
-            self._container.register(IStrategyService, _register_strategy_service)
+            self._container.register(
+                IStrategyService, _register_strategy_service, allow_override=True
+            )
 
             # 注册新闻数据服务
-            self._container.register(INewsDataService, NewsDataDownloader)
+            self._container.register(INewsDataService, NewsDataDownloader, allow_override=True)
 
             logger.debug("已注册业务服务")
 
@@ -261,7 +303,7 @@ class AppConfig:
 
             # 注册命令总线实例
             command_bus = SyncInMemoryCommandBus()
-            self._container.register_instance(ICommandBus, command_bus)
+            self._container.register_instance(ICommandBus, command_bus, allow_override=True)
 
             # 注册命令处理器到命令总线
             unified_handler = create_unified_download_handler(self._container)
@@ -272,7 +314,7 @@ class AppConfig:
 
             # 注册数据访问门面
             facade = create_data_access_facade(command_bus)
-            self._container.register_instance(IDataAccessFacade, facade)
+            self._container.register_instance(IDataAccessFacade, facade, allow_override=True)
 
             logger.debug("已注册命令总线和数据访问门面")
 

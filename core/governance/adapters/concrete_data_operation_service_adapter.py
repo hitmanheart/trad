@@ -4,11 +4,12 @@ import logging
 from datetime import datetime
 from typing import Any
 
+from infra.interfaces.i_config_manager import IConfigManager
+
 from core.governance.adapters.base_data_operation_service_adapter import (
     BaseDataOperationServiceAdapter,
 )
 from core.service_interfaces.data_operation_service import DataOperationService
-from infra.interfaces.i_config_manager import IConfigManager
 
 
 class ConcreteDataOperationServiceAdapter(BaseDataOperationServiceAdapter):

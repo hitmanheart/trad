@@ -1,4 +1,3 @@
-
 """
 动态生成的策略类，基于配置参数动态构建策略逻辑
 """
@@ -19,6 +18,7 @@ class GeneratedStrategyConfig:
     动态生成策略的配置类，使用dataclass。
     策略逻辑由输入参数动态定义，包括使用哪些指标、如何组合它们以及交易逻辑。
     """
+
     id: str
     name: str
     version: str
@@ -74,8 +74,8 @@ class GeneratedStrategy:
 
         if not class_path:
             self.logger.warning(
-                f"Indicator '{indicator_name}' configuration missing 'indicator_class' field, " +
-                "skipping this indicator."
+                f"Indicator '{indicator_name}' configuration missing 'indicator_class' field, "
+                + "skipping this indicator."
             )
             return None
 
@@ -88,9 +88,7 @@ class GeneratedStrategy:
             module = importlib.import_module(module_path)
             indicator_class = getattr(module, class_name)
         except (ImportError, AttributeError, ValueError) as e:
-            self.logger.error(
-                f"Unable to load indicator class from path '{class_path}': {e}"
-            )
+            self.logger.error(f"Unable to load indicator class from path '{class_path}': {e}")
             return None
 
         try:
@@ -122,11 +120,7 @@ class GeneratedStrategy:
         # This is a simplified example
         # In practice, this would implement the actual decision logic
         # based on the indicator values and configuration
-        return {
-            "action": "hold",
-            "confidence": 0.5,
-            "reason": "Default decision"
-        }
+        return {"action": "hold", "confidence": 0.5, "reason": "Default decision"}
 
     def execute(self, data: pd.DataFrame, market_data=None, portfolio=None):
         """
@@ -145,8 +139,70 @@ class GeneratedStrategy:
             return decision
         except Exception as e:
             self.logger.error(f"Strategy execution failed: {e}")
-            return {
-                "action": "hold",
-                "confidence": 0.0,
-                "reason": f"Error: {e}"
-            }
+            return {"action": "hold", "confidence": 0.0, "reason": f"Error: {e}"}
+
+    def generate_signal(
+        self, timestamp: pd.Timestamp, market_snapshot: dict[str, Any], market_data: pd.DataFrame
+    ) -> dict[str, float]:
+        """
+        生成交易信号（兼容BaseStrategy接口）
+
+        Args:
+            timestamp: 当前时间戳
+            market_snapshot: 市场快照数据
+            market_data: 历史市场数据
+
+        Returns:
+            目标仓位字典 {symbol: target_position}
+        """
+        try:
+            # 调用核心决策逻辑
+            decision = self._core_decision_logic(market_data)
+
+            # 转换为BaseStrategy兼容的格式
+            target_positions = {}
+
+            # 从market_snapshot或market_data中获取symbol列表
+            symbols = list(market_snapshot.keys()) if market_snapshot else []
+            if not symbols and not market_data.empty:
+                # 尝试从market_data的列中提取symbol信息
+                symbols = [
+                    col
+                    for col in market_data.columns
+                    if col not in ["timestamp", "date", "open", "high", "low", "close", "volume"]
+                ]
+                if not symbols:
+                    symbols = ["default_symbol"]  # 默认symbol
+
+            # 根据决策结果设置目标仓位
+            for symbol in symbols:
+                if decision["action"] == "buy":
+                    target_positions[symbol] = decision.get("position_size", 0.1)
+                elif decision["action"] == "sell":
+                    target_positions[symbol] = -decision.get("position_size", 0.1)
+                else:  # hold
+                    target_positions[symbol] = 0.0
+
+            return target_positions
+
+        except Exception as e:
+            logger.error(f"生成交易信号时发生错误: {e}")
+            # 返回空仓位作为安全默认值
+            symbols = market_snapshot.keys() if market_snapshot else ["default_symbol"]
+            return {symbol: 0.0 for symbol in symbols}
+
+    def generate_signals(
+        self, timestamp: pd.Timestamp, market_snapshot: dict[str, Any], market_data: pd.DataFrame
+    ) -> dict[str, float]:
+        """
+        生成交易信号（BaseStrategy标准接口）
+
+        Args:
+            timestamp: 当前时间戳
+            market_snapshot: 市场快照数据
+            market_data: 历史市场数据
+
+        Returns:
+            目标仓位字典 {symbol: target_position}
+        """
+        return self.generate_signal(timestamp, market_snapshot, market_data)

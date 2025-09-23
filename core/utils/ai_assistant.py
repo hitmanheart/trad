@@ -95,7 +95,7 @@ class GPTAssistant:
                 return None
 
             user_prompt = (
-                f"请对以下股票数据进行{analysis_type}分析:\n" f"{json.dumps(stock_data, indent=2)}"
+                f"请对以下股票数据进行{analysis_type}分析:\n{json.dumps(stock_data, indent=2)}"
             )
 
             response = self._call_api(
@@ -251,7 +251,7 @@ class GPTAssistant:
                 return None
 
             user_prompt = (
-                f"请根据以下市场数据分析当前市场趋势:\n" f"{json.dumps(market_data, indent=2)}"
+                f"请根据以下市场数据分析当前市场趋势:\n{json.dumps(market_data, indent=2)}"
             )
 
             response = self._call_api(

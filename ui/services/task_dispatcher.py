@@ -1,0 +1,76 @@
+"""Background task dispatcher utilities for the UI layer."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from datetime import datetime
+from typing import Any
+
+import streamlit as st
+
+
+@st.cache_resource(show_spinner=False)
+def get_task_executor(max_workers: int = 4) -> ThreadPoolExecutor:
+    """Return a process-wide thread pool for background tasks."""
+    return ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="ui-task")
+
+
+def submit_background_task(task_key: str, func: Callable[..., Any], *args, **kwargs) -> Future:
+    """Submit a background task and keep track of it in session state."""
+
+    executor = get_task_executor()
+    future = executor.submit(func, *args, **kwargs)
+
+    tasks = st.session_state.setdefault("background_tasks", {})
+    tasks[task_key] = {
+        "future": future,
+        "submitted_at": datetime.now(),
+    }
+    return future
+
+
+def get_task_status(task_key: str) -> dict[str, Any] | None:
+    """Return the latest status snapshot for a background task."""
+
+    tasks = st.session_state.get("background_tasks", {})
+    task_info = tasks.get(task_key)
+    if not task_info:
+        return None
+
+    future: Future = task_info["future"]
+
+    if "state" not in task_info and future.done():
+        try:
+            task_info["result"] = future.result()
+            task_info["state"] = "completed"
+        except Exception as exc:  # noqa: BLE001
+            task_info["error"] = str(exc)
+            task_info["state"] = "error"
+
+    if "state" not in task_info:
+        task_info["state"] = "running"
+
+    return {
+        "state": task_info["state"],
+        "submitted_at": task_info["submitted_at"],
+        "result": task_info.get("result"),
+        "error": task_info.get("error"),
+        "future": task_info["future"],
+    }
+
+
+def clear_task(task_key: str) -> None:
+    """Remove a finished task from session state."""
+
+    tasks = st.session_state.get("background_tasks")
+    if not tasks:
+        return
+    tasks.pop(task_key, None)
+
+
+def clear_all_tasks() -> None:
+    """Clear all task bookkeeping from session state."""
+
+    if "background_tasks" in st.session_state:
+        st.session_state["background_tasks"].clear()

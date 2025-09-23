@@ -176,7 +176,7 @@ class AuditLogger:
         log_file = os.path.join(self.log_dir, f"audit_{datetime.now().strftime('%Y%m%d')}.jsonl")
         try:
             with open(log_file, "a", encoding="utf-8") as f:
-                f.write(json.dumps(log_entry, ensure_ascii=False) + "\n")
+                f.write(json.dumps(log_entry, ensure_ascii=False, default=str) + "\n")
         except Exception as e:
             print(f"写入审计日志失败: {e}")
 

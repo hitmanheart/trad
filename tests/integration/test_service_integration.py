@@ -1,35 +1,12 @@
-"""测试方法"""
-
-#!/usr/bin/env python3
-"""测试服务集成是否正常"""
-
-
-def test_stock_basic_info_service():
-    """测试股票基础信息服务"""
-    try:
-        from core.services.stock_basic_info_service import StockBasicInfoService
-
-        print("✅ 股票基础信息服务导入成功")
-
-        # 测试服务实例化
-        StockBasicInfoService()
-        print("✅ 股票基础信息服务实例化成功")
-
-        return True
-    except Exception as e:
-        print(f"❌ 股票基础信息服务测试失败: {e}")
-        return False
-
-
 def test_gap_analysis_service():
     """测试缺口分析服务"""
     try:
         print("✅ 缺口分析服务导入成功")
 
-        return True
+        assert True  # 测试通过
     except Exception as e:
         print(f"❌ 缺口分析服务测试失败: {e}")
-        return False
+        raise AssertionError(f"缺口分析服务测试失败: {e}") from e
 
 
 def test_unified_data_status_service():
@@ -37,10 +14,10 @@ def test_unified_data_status_service():
     try:
         print("✅ 统一数据状态服务导入成功")
 
-        return True
+        assert True  # 测试通过
     except Exception as e:
         print(f"❌ 统一数据状态服务测试失败: {e}")
-        return False
+        raise AssertionError(f"统一数据状态服务测试失败: {e}") from e
 
 
 def test_data_service_adapter():
@@ -48,31 +25,33 @@ def test_data_service_adapter():
     try:
         print("✅ 数据服务适配器导入成功")
 
-        return True
+        assert True  # 测试通过
     except Exception as e:
         print(f"❌ 数据服务适配器测试失败: {e}")
-        return False
+        raise AssertionError(f"数据服务适配器测试失败: {e}") from e
 
 
 def test_service_integration():
     """测试服务间集成"""
     try:
-        # 测试基本导入
+        # 测试基本导入 - 避免循环导入问题
         from core.services.gap_analysis_service import GapAnalysisService
         from core.services.stock_basic_info_service import StockBasicInfoService
 
-        print("✅ 核心服务集成导入正常")
+        print("✅ 核心服务类导入正常")
 
         # 测试服务实例化
-        StockBasicInfoService()
-        GapAnalysisService()
+        stock_service = StockBasicInfoService()
+        gap_service = GapAnalysisService()
 
         print("✅ 服务实例化正常")
+        print(f"✅ StockBasicInfoService: {type(stock_service).__name__}")
+        print(f"✅ GapAnalysisService: {type(gap_service).__name__}")
 
-        return True
+        assert True  # 测试通过
     except Exception as e:
         print(f"❌ 服务集成测试失败: {e}")
-        return False
+        raise AssertionError(f"服务集成测试失败: {e}") from e
 
 
 def test_import_paths():
@@ -96,40 +75,13 @@ def test_import_paths():
                 # 检查是否还有未修复的from services.导入
                 if "from services." in content and "from core.services." not in content:
                     print(f"❌ {file_path} 仍有未修复的导入")
-                    return False
+                    raise AssertionError(f"{file_path} 仍有未修复的导入")
                 else:
                     print(f"✅ {file_path} 导入修复正常")
             else:
                 print(f"⚠️ {file_path} 文件不存在")
 
-        return True
+        assert True  # 测试通过
     except Exception as e:
         print(f"❌ 导入路径测试失败: {e}")
-        return False
-
-
-if __name__ == "__main__":
-    print("=== 服务集成测试 ===")
-
-    # 测试各个服务
-    stock_ok = test_stock_basic_info_service()
-    gap_ok = test_gap_analysis_service()
-    status_ok = test_unified_data_status_service()
-    adapter_ok = test_data_service_adapter()
-
-    print("\n=== 导入路径测试 ===")
-    import_ok = test_import_paths()
-
-    print("\n=== 服务集成测试 ===")
-    integration_ok = test_service_integration()
-
-    print("\n=== 总结 ===")
-    print(f'股票基础信息服务: {"正常" if stock_ok else "异常"}')
-    print(f'缺口分析服务: {"正常" if gap_ok else "异常"}')
-    print(f'统一数据状态服务: {"正常" if status_ok else "异常"}')
-    print(f'数据服务适配器: {"正常" if adapter_ok else "异常"}')
-    print(f'导入路径修复: {"正常" if import_ok else "异常"}')
-    print(f'服务集成: {"正常" if integration_ok else "异常"}')
-
-    overall_status = all([stock_ok, gap_ok, status_ok, adapter_ok, import_ok, integration_ok])
-    print(f'整体状态: {"正常" if overall_status else "异常"}')
+        raise AssertionError(f"导入路径测试失败: {e}") from e

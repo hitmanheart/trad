@@ -5,12 +5,13 @@
 import logging
 from typing import TypeVar
 
+from infra.interfaces.data_catalog_service import IDataCatalogService
+
 from core.di.service_container import get_container
 from core.services.gap_analysis_service import GapAnalysisService
 
 # 导入类以便能够访问模块级函数
 from core.services.unified_data_downloader import UnifiedDataDownloader
-from infra.interfaces.data_catalog_service import IDataCatalogService
 
 T = TypeVar("T")
 

@@ -101,8 +101,7 @@ class MovingAverageTrader(BaseTrader):
                     "position": 0.0,
                     "confidence": 0.5,
                     "reason": (
-                        f"持有信号：短期MA({current_short:.2f})与长期MA"
-                        f"({current_long:.2f})无交叉"
+                        f"持有信号：短期MA({current_short:.2f})与长期MA({current_long:.2f})无交叉"
                     ),
                 }
 

@@ -703,9 +703,7 @@ class CatalogRefreshService:
             metadata_update = {"changes": changes, "snapshot_digest": new_snapshot.snapshot_digest}
             task.metadata.update(metadata_update)
 
-            change_info = (
-                f"变更: +{changes['added']} " f"~{changes['updated']} " f"-{changes['removed']}"
-            )
+            change_info = f"变更: +{changes['added']} ~{changes['updated']} -{changes['removed']}"
             logger.info(f"全量扫描完成, {change_info}")
 
         except Exception as e:
@@ -752,9 +750,7 @@ class CatalogRefreshService:
             metadata_update = {"changes": changes, "snapshot_digest": new_snapshot.snapshot_digest}
             task.metadata.update(metadata_update)
 
-            change_info = (
-                f"变更: +{changes['added']} " f"~{changes['updated']} " f"-{changes['removed']}"
-            )
+            change_info = f"变更: +{changes['added']} ~{changes['updated']} -{changes['removed']}"
             logger.info(f"增量刷新完成, {change_info}")
 
         except Exception as e:

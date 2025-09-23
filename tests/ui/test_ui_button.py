@@ -68,7 +68,8 @@ def test_ui_button():
 
                 print(f"  分析对象类型: {type(analysis).__name__}")
                 print(
-                    f"  分析对象属性: {[attr for attr in dir(analysis) if not attr.startswith('_')]}"
+                    f"  分析对象属性: "
+                    f"{[attr for attr in dir(analysis) if not attr.startswith('_')]}"
                 )
 
         print("\n--- 汇总信息 ---")
