@@ -1170,47 +1170,20 @@ class DataManagementPage(BasePage):
 
     def _render_news_download_progress(self):
         """渲染新闻下载进度"""
+        from ui.components.progress_renderer import ProgressRenderer
+        
+        # 使用统一的进度渲染组件
+        ProgressRenderer.render_news_progress(
+            progress_key="news_download_progress",
+            clear_button_key="clear_news_progress"
+        )
 
-        progress_data = st.session_state.news_download_progress
-
-        st.write("**下载进度**")
-
-        # 进度条
-
-        st.progress(progress_data["progress"] / 100)
-
-        # 状态信息
-
-        col1, col2, col3 = st.columns(3)
-
-        with col1:
-            if progress_data["status"] == "running":
-                st.info(f"🔄 进行中: {progress_data['progress']}%")
-
-            elif progress_data["status"] == "completed":
-                st.success(f"✅ 已完成: {progress_data['progress']}%")
-
-            else:
-                st.error(f"❌ 失败: {progress_data['progress']}%")
-
-        with col2:
-            st.write(f"**已下载**: {progress_data.get('downloaded', 0)} 条")
-
-        with col3:
-            if st.button("清除进度", key="clear_news_progress"):
-                del st.session_state.news_download_progress
-
-                st.experimental_rerun()
-
-        # 当前步骤
-
-        st.write(f"**当前步骤**: {progress_data['current_step']}")
-
-        # 如果完成，自动清除进度（延迟5秒）
-        # 自动刷新提示，由刷新管理器控制节奏
-        if progress_data["status"] in ["completed", "error"]:
-            self.refresh_manager.refresh_on_user_action("news_download_finished")
-            return
+        # 保持原有的自动刷新逻辑
+        if "news_download_progress" in st.session_state:
+            progress_data = st.session_state.news_download_progress
+            if progress_data["status"] in ["completed", "error"]:
+                self.refresh_manager.refresh_on_user_action("news_download_finished")
+                return
 
     def _render_single_stock_query(self):
         """渲染单只股票查询功能"""
@@ -2189,10 +2162,10 @@ class DataManagementPage(BasePage):
                     # 启动后台下载
                     import threading
 
-                    download_thread = threading.Thread(target=start_download)
-                    download_thread.daemon = True
+                    self.download_thread = threading.Thread(target=start_download)
+                    self.download_thread.daemon = True
 
-                    download_thread.start()
+                    self.download_thread.start()
 
                     st.success("资金数据下载已启动，请稍等片刻查看进度...")
 
@@ -2202,7 +2175,7 @@ class DataManagementPage(BasePage):
             # 显示资金下载进度（如果有）
 
             if "fund_download_progress" in st.session_state:
-                self._render_download_progress("fund")
+                self._render_single_progress("fund_download_progress", "基金数据")
 
                 # 如果正在下载，自动刷新页面
 
@@ -2220,145 +2193,34 @@ class DataManagementPage(BasePage):
 
     def _render_dual_download_progress(self):
         """渲染双进度条显示"""
+        from ui.components.progress_renderer import ProgressRenderer
+        
+        # 使用统一的进度渲染组件
+        ProgressRenderer.render_dual_progress(
+            stock_progress_key="stock_download_progress",
+            fund_progress_key="fund_download_progress",
+            clear_button_key="clear_dual_progress"
+        )
 
-        st.subheader("📊 数据更新进度")
-
-        # 创建两列布局
-
-        col1, col2 = st.columns(2)
-
-        with col1:
-            st.write("**📈 股票数据:**")
-
-            if "stock_download_progress" in st.session_state:
-                self._render_single_progress("stock_download_progress", "股票数据")
-
-            else:
-                st.info("未启动")
-
-        with col2:
-            st.write("**💰 资金数据:**")
-
-            if "fund_download_progress" in st.session_state:
-                self._render_single_progress("fund_download_progress", "资金数据")
-
-            else:
-                st.info("未启动")
-
-        # 提供清除进度的选项
-
-        stock_status = st.session_state.get("stock_download_progress", {}).get("status")
-
-        fund_status = st.session_state.get("fund_download_progress", {}).get("status")
-
-        if stock_status in ["completed", "error", "skipped"] and fund_status in [
-            "completed",
-            "error",
-            "skipped",
-        ]:
-            if st.button("清除进度信息", key="clear_dual_progress"):
-                if "stock_download_progress" in st.session_state:
-                    del st.session_state["stock_download_progress"]
-
-                if "fund_download_progress" in st.session_state:
-                    del st.session_state["fund_download_progress"]
-
-                st.experimental_rerun()
+        # 保持原有的自动刷新逻辑
+        stock_progress = st.session_state.get("stock_download_progress")
+        fund_progress = st.session_state.get("fund_download_progress")
+        
+        if stock_progress and stock_progress["status"] in ["completed", "error"]:
+            self.refresh_manager.refresh_on_user_action("stock_download_finished")
+        
+        if fund_progress and fund_progress["status"] in ["completed", "error"]:
+            self.refresh_manager.refresh_on_user_action("fund_download_finished")
 
     def _render_single_progress(self, progress_key: str, data_name: str):
-        """渲染单个进度条"""
-
-        if progress_key not in st.session_state:
-            return
-
-        progress_info = st.session_state[progress_key]
-
-        status = progress_info.get("status", "unknown")
-
-        current_step = progress_info.get("current_step", "未知状态")
-
-        progress = progress_info.get("progress", 0)
-
-        retry_count = progress_info.get("retry_count", 0)
-
-        max_retries = progress_info.get("max_retries", 3)
-
-        # 显示当前状态
-
-        if status == "running":
-            st.info(f"⏳ {current_step}")
-
-            if progress > 0:
-                st.progress(progress / 100.0)
-
-                st.text(f"进度: {progress}%")
-
-            else:
-                # 显示不确定进度条
-
-                st.progress(0.5)
-
-                st.text("处理中...")
-
-        elif status == "retrying":
-            st.warning(f"🔄 下载失败,重试中 {retry_count}/{max_retries}")
-
-            if progress > 0:
-                st.progress(progress / 100.0)
-
-                st.text(f"失败前进度: {progress}%")
-
-            else:
-                st.progress(0.3)
-
-                st.text(f"准备第 {retry_count} 次重试...")
-
-        elif status == "completed":
-            st.success(f"✅ {current_step}")
-
-            st.progress(1.0)
-
-        elif status == "error":
-            if retry_count >= max_retries:
-                st.error("❌ 重试失败，切换到容错模式")
-
-            else:
-                st.error(f"❌ {current_step}")
-
-            # 显示失败时的进度（如果有）
-
-            if progress > 0:
-                st.progress(progress / 100.0)
-
-                st.text(f"失败前进度: {progress}%")
-
-        elif status == "tolerance_mode":
-            st.warning("⚠️ 容错模式下载中...")
-
-            if progress > 0:
-                st.progress(progress / 100.0)
-
-                st.text(f"容错进度: {progress}%")
-
-        elif status == "skipped":
-            st.success(f"✅ {current_step}")
-
-        elif status == "pending":
-            st.info(f"⏳ {current_step}")
-
-        # 显示详细信息（如果有）
-
-        downloaded = progress_info.get("downloaded", 0)
-
-        total = progress_info.get("total", 0)
-
-        if total > 0:
-            st.text(f"已完成: {downloaded}/{total}")
-
-        # 显示重试信息
-
-        if retry_count > 0 and status not in ["completed", "skipped"]:
-            st.text(f"重试次数: {retry_count}/{max_retries}")
+        """渲染单个进度条 - 使用统一的ProgressRenderer组件"""
+        from ui.components.progress_renderer import ProgressRenderer
+        
+        ProgressRenderer.render_single_progress(
+            progress_key=progress_key,
+            data_name=data_name,
+            show_clear_button=False
+        )
 
 
 def render_data_management_page():

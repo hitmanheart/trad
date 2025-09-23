@@ -482,7 +482,8 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
             print("   📋 错误分析: 缺口数据格式问题")
             print("   🔍 调试建议: 检查数据文件是否存在且格式正确")
             print(
-                f"   📁 数据路径: {self.cm.get_config().get('data_dir', '/app/data')}/stocks/{symbol}.csv"
+                f"   📁 数据路径: "
+                f"{self.cm.get_config().get('data_dir', '/app/data')}/stocks/{symbol}.csv"
             )
             if "date_range={}" in error_str:
                 print("   ⚠️  具体问题: 日期范围为空, 可能是数据文件缺少date列或文件为空")
@@ -672,7 +673,8 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         Args:
             symbols: 指定股票代码列表, 如果为None则根据use_full_market参数决定范围
             dry_run: 是否为dry-run模式, 只分析不执行
-            use_full_market: 是否使用全量市场数据, True时获取所有A股（约4000+只）, False时使用基础股票池
+            use_full_market: 是否使用全量市场数据,
+            True时获取所有A股（约4000+只）, False时使用基础股票池
 
         Returns:
             dry_run模式返回分析结果字典, 否则返回是否成功的布尔值
@@ -1172,7 +1174,10 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         for data_type, df in fund_data.items():
             if isinstance(df, pd.DataFrame) and not df.empty:
                 # 构建文件名: {symbol}_{data_type}_{start_date}_{end_date}_{timestamp}.csv
-                filename = f"{symbol}_{data_type}_{start_date.replace('-', '')}_{end_date.replace('-', '')}_{timestamp}.csv"
+                filename = (
+                    f"{symbol}_{data_type}_{start_date.replace('-', '')}_"
+                    f"{end_date.replace('-', '')}_{timestamp}.csv"
+                )
                 file_path = symbol_dir / filename
 
                 try:
@@ -1209,7 +1214,8 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                 ]
 
                 print(
-                    f"📊 指定下载 {len(symbols)} 只股票资金数据, 日期范围: {start_date} 到 {end_date}"
+                    f"📊 指定下载 {len(symbols)} 只股票资金数据, "
+                    f"日期范围: {start_date} 到 {end_date}"
                 )
                 return self.trigger_fund_gap_based_download(gaps)
             else:
@@ -1967,11 +1973,41 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                 data_type=data_type_str,
             )
 
-            # 直接返回原始结果, 保持与测试期望一致
-            return result
+            # 统一返回格式，确保符合接口契约
+            if isinstance(result, bool):
+                return {
+                    "success": result,
+                    "message": "下载完成" if result else "下载失败",
+                    "symbols": symbols,
+                    "data_type": data_type_str,
+                    "dry_run": dry_run,
+                    "use_full_market": use_full_market,
+                    "trace_id": trace_id,
+                }
+            else:
+                # result 是 dict，确保包含必要字段
+                if "success" not in result:
+                    result["success"] = True
+                result.update({
+                    "symbols": symbols,
+                    "data_type": data_type_str,
+                    "dry_run": dry_run,
+                    "use_full_market": use_full_market,
+                    "trace_id": trace_id,
+                })
+                return result
         except Exception as e:
             self.logger.error(f"触发统一下载失败: {e}")
-            return False
+            return {
+                "success": False,
+                "error": str(e),
+                "message": f"下载失败: {e}",
+                "symbols": symbols,
+                "data_type": data_type_str,
+                "dry_run": dry_run,
+                "use_full_market": use_full_market,
+                "trace_id": trace_id,
+            }
 
     def get_download_progress(self, task_id: str = None) -> dict[str, Any]:
         """获取下载进度（IDataDownloadService接口实现）
