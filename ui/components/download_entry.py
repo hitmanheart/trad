@@ -68,7 +68,15 @@ class DownloadEntry:
             
         Returns:
             Dict[str, Any]: 初始化的进度状态
+            
+        Raises:
+            ValueError: 当progress_key或data_name为空时
         """
+        if not progress_key or not progress_key.strip():
+            raise ValueError("progress_key不能为空")
+        if not data_name or not data_name.strip():
+            raise ValueError("data_name不能为空")
+            
         progress_state = {
             "status": "running",
             "progress": 0,
