@@ -713,7 +713,7 @@ class BackgroundServiceManager:
 
         try:
             if service_type == ServiceType.DATA_UPDATE_SCHEDULER:
-                from core.data.data_update_scheduler import DataUpdateScheduler
+                from infra.jobs.data_update_scheduler import DataUpdateScheduler
 
                 return DataUpdateScheduler()
 

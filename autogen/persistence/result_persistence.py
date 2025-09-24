@@ -1,262 +1,82 @@
-import logging
-from datetime import datetime
-from typing import Any
+import dataclasses
+import datetime
 
-from pymongo import MongoClient
-from pymongo.collection import Collection
-from pymongo.database import Database
+import numpy as np
+import pandas as pd
+from deap import tools
 
-from .base_adapter import BaseAdapter
-
-logger = logging.getLogger(__name__)
+from .mongo_adapter import MongoPersistenceAdapter
 
 
-class ResultPersistence(BaseAdapter):
+class ResultPersistence:
     """
-    结果持久化类，负责将策略评估结果保存到数据库
-    实现BaseAdapter接口，提供MongoDB持久化功能
+    管理进化结果的持久化，支持多种后端（当前为MongoDB）。
     """
 
-    def __init__(
-        self,
-        connection_string: str = "mongodb://mongo:27017/",
-        database_name: str = "trading_evolution",
-        monitoring_collection: str = "monitoring_data",
-        results_collection: str = "generation_results",
-    ):
+    def __init__(self, db_name="autogen_results", collection_name="generations"):
         """
-        初始化结果持久化实例
-
-        Args:
-            connection_string: MongoDB连接字符串
-            database_name: 数据库名称
-            monitoring_collection: 监控数据集合名
-            results_collection: 结果数据集合名
+        初始化持久化服务。
         """
-        try:
-            self.client = MongoClient(connection_string)
-            self.db: Database = self.client[database_name]
-            self.monitoring_collection: Collection = self.db[monitoring_collection]
-            self.results_collection: Collection = self.db[results_collection]
-            logger.info(f"Connected to MongoDB: {database_name}")
-        except Exception as e:
-            logger.error(f"Failed to connect to MongoDB: {e}")
-            raise
+        self.adapter = MongoPersistenceAdapter(db_name, collection_name)
 
-    def save_monitoring_data(self, generation: int, metrics: dict[str, dict[str, Any]]) -> None:
+    def save_generation_results(self, generation, best_strategies, population_by_trader):
         """
-        保存监控数据（实现BaseAdapter接口）
-
-        Args:
-            generation: 代数
-            metrics: 监控指标数据
+        使用适配器保存一代的结果。
         """
-        try:
-            document = {
-                "generation": generation,
-                "timestamp": datetime.utcnow(),
-                "metrics": metrics,
-            }
-            result = self.monitoring_collection.insert_one(document)
-            logger.info(
-                f"Saved monitoring data for generation {generation}, ID: {result.inserted_id}"
-            )
-        except Exception as e:
-            logger.error(f"Error saving monitoring data for generation {generation}: {e}")
-            raise
+        generation_data = {
+            "generation": generation,
+            "best_strategies_by_trader": self._prepare_data(best_strategies),
+            "population_by_trader": self._prepare_data(population_by_trader),
+        }
+        self.adapter.save_generation_results(generation_data)
+        print(f"第 {generation} 代的结果已通过适配器保存。")
 
-    def save_generation_results(self, generation_data: dict[str, Any]) -> str:
+    def _prepare_data(self, data):
         """
-        保存单代进化结果（实现BaseAdapter接口）
-
-        Args:
-            generation_data: 包含代数、最佳策略和种群数据的字典
-
-        Returns:
-            str: 保存记录的唯一标识符
+        准备要保存的数据，递归地将对象转换为与MongoDB兼容的字典和基本类型。
+        新增了对 dataclass 和 DEAP Individual 对象的处理。
         """
-        try:
-            document = {**generation_data, "timestamp": datetime.utcnow()}
-            result = self.results_collection.insert_one(document)
-            logger.info(f"Saved generation results, ID: {result.inserted_id}")
-            return str(result.inserted_id)
-        except Exception as e:
-            logger.error(f"Error saving generation results: {e}")
-            raise
-
-    def get_monitoring_history(
-        self,
-        trader_type: str | None = None,
-        start_generation: int | None = None,
-        end_generation: int | None = None,
-    ) -> list[dict[str, Any]]:
-        """
-        获取监控历史数据（实现BaseAdapter接口）
-
-        Args:
-            trader_type: 交易者类型过滤
-            start_generation: 起始代数
-            end_generation: 结束代数
-
-        Returns:
-            List[Dict[str, Any]]: 监控历史数据列表
-        """
-        try:
-            query = {}
-            if start_generation is not None:
-                query["generation"] = {"$gte": start_generation}
-            if end_generation is not None:
-                if "generation" in query:
-                    query["generation"]["$lte"] = end_generation
-                else:
-                    query["generation"] = {"$lte": end_generation}
-
-            cursor = self.monitoring_collection.find(query).sort("generation", 1)
-            results = list(cursor)
-
-            # 如果指定了trader_type，过滤结果
-            if trader_type:
-                filtered_results = []
-                for result in results:
-                    if trader_type in result.get("metrics", {}):
-                        filtered_results.append(result)
-                results = filtered_results
-
-            logger.info(f"Retrieved {len(results)} monitoring records")
-            return results
-        except Exception as e:
-            logger.error(f"Error retrieving monitoring history: {e}")
-            raise
-
-    def get_generation_results(
-        self, generation: int | None = None, limit: int | None = None
-    ) -> list[dict[str, Any]]:
-        """
-        获取进化结果数据（实现BaseAdapter接口）
-
-        Args:
-            generation: 指定代数，None表示获取所有
-            limit: 限制返回数量
-
-        Returns:
-            List[Dict[str, Any]]: 进化结果数据列表
-        """
-        try:
-            query = {}
-            if generation is not None:
-                query["generation"] = generation
-
-            cursor = self.results_collection.find(query).sort("generation", -1)
-            if limit:
-                cursor = cursor.limit(limit)
-
-            results = list(cursor)
-            logger.info(f"Retrieved {len(results)} generation results")
-            return results
-        except Exception as e:
-            logger.error(f"Error retrieving generation results: {e}")
-            raise
-
-    def close(self) -> None:
-        """
-        关闭数据库连接（实现BaseAdapter接口）
-        """
-        if hasattr(self, "client"):
-            self.client.close()
-            logger.info("MongoDB connection closed")
-
-    def save_generation_result(self, strategy_id: str, generation_data: dict[str, Any]) -> None:
-        """
-        保存策略生成结果（兼容性方法）
-
-        Args:
-            strategy_id: 策略ID
-            generation_data: 生成的数据
-        """
-        try:
-            # 兼容旧接口，调用新的实现
-            enhanced_data = {"strategy_id": strategy_id, **generation_data}
-            self.save_generation_results(enhanced_data)
-            logger.info(f"Saved generation result for strategy {strategy_id}")
-        except Exception as e:
-            logger.error(f"Error saving generation result for strategy {strategy_id}: {e}")
-            raise
-
-    def save_evaluation_result(self, strategy_id: str, evaluation_data: dict[str, Any]) -> None:
-        """
-        保存策略评估结果
-
-        Args:
-            strategy_id: 策略ID
-            evaluation_data: 评估数据
-        """
-        try:
-            document = {
-                "strategy_id": strategy_id,
-                "evaluation_data": evaluation_data,
-                "timestamp": datetime.utcnow(),
-                "type": "evaluation",
-            }
-            result = self.results_collection.insert_one(document)
-            logger.info(
-                f"Saved evaluation result for strategy {strategy_id}, ID: {result.inserted_id}"
-            )
-        except Exception as e:
-            logger.error(f"Error saving evaluation result for strategy {strategy_id}: {e}")
-            raise
-
-    def get_strategy_results(self, strategy_id: str) -> dict[str, Any]:
-        """
-        获取策略结果
-
-        Args:
-            strategy_id: 策略ID
-
-        Returns:
-            策略结果数据
-        """
-        try:
-            query = {"strategy_id": strategy_id}
-            results = list(self.results_collection.find(query).sort("timestamp", -1))
-            logger.info(f"Retrieved {len(results)} results for strategy {strategy_id}")
-
-            if results:
-                # 返回最新的结果，但包含历史记录
-                latest_result = results[0]
-                latest_result["history"] = results[1:] if len(results) > 1 else []
-                return latest_result
+        if hasattr(data, "fitness"):
+            # 这是一个DEAP Individual对象，它包含策略 (data[0]) 和评估分数 (data.fitness)
+            # 我们需要构建一个分析脚本期望的 (strategy, eval_results) 对
+            if len(data) > 0:
+                strategy_obj = data[0]
+                fitness_values = data.fitness.values
+                # 将评估分数的元组转换为带键的字典
+                eval_metrics = ["sharpe", "sortino", "max_drawdown", "win_rate", "profit_factor"]
+                eval_results_dict = dict(zip(eval_metrics, fitness_values, strict=False))
+                # 创建配对并递归地准备它以便存储
+                # 下面的元组处理器会将其转换为列表
+                strategy_eval_pair = (strategy_obj, eval_results_dict)
+                return self._prepare_data(strategy_eval_pair)
             else:
-                return {}
-        except Exception as e:
-            logger.error(f"Error retrieving results for strategy {strategy_id}: {e}")
-            raise
-
-    def save_population_results(self, population: list[dict[str, Any]]) -> None:
-        """
-        保存种群结果
-
-        Args:
-            population: 种群数据列表
-        """
-        try:
-            documents = []
-            timestamp = datetime.utcnow()
-
-            for i, individual in enumerate(population):
-                document = {
-                    "individual_id": i,
-                    "individual_data": individual,
-                    "timestamp": timestamp,
-                    "type": "population",
-                }
-                documents.append(document)
-
-            if documents:
-                result = self.results_collection.insert_many(documents)
-                logger.info(
-                    f"Saved population results for {len(population)} individuals, "
-                    f"IDs: {result.inserted_ids}"
-                )
-        except Exception as e:
-            logger.error(f"Error saving population results: {e}")
-            raise
+                return None  # 处理空的Individual
+        if dataclasses.is_dataclass(data) and not isinstance(data, type):
+            return self._prepare_data(dataclasses.asdict(data))
+        # 新增：处理 HallOfFame 对象，它像列表一样，但需要特殊处理
+        if isinstance(data, tools.HallOfFame):
+            # HallOfFame 包含一个 Individual 列表，我们将其作为普通列表处理
+            return [self._prepare_data(item) for item in data]
+        if hasattr(data, "to_dict"):
+            return self._prepare_data(data.to_dict())
+        if isinstance(data, dict):
+            return {(k.name if hasattr(k, "name") else k): self._prepare_data(v) for k, v in data.items()}
+        if isinstance(data, (list, tuple)):
+            return [self._prepare_data(item) for item in data]
+        if isinstance(data, (np.integer, np.int64)):
+            return int(data)
+        if isinstance(data, (np.floating, np.float64)):
+            return float(data)
+        if isinstance(data, np.ndarray):
+            return data.tolist()
+        if isinstance(data, datetime.datetime):
+            return data
+        if isinstance(data, pd.Timestamp):
+            return data.to_pydatetime()
+        if pd.isna(data):
+            return None
+        if isinstance(data, (str, int, float, bool, type(None))):
+            return data
+        # Fallback for any other type
+        print(f"[DEBUG] _prepare_data: Fallback to str() for type {type(data)} with value: {str(data)[:200]}")
+        return str(data)

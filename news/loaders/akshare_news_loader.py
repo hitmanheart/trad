@@ -5,12 +5,12 @@ import akshare as ak
 import pandas as pd
 
 from core.logging.log_config import get_logger
-from news.analyzers.news_policy_baseloader import NewsPolicyBaseLoader
+from news.analyzers.news_policy_baseloader import BaseNewsLoader
 
 logger = get_logger(__name__)
 
 
-class AkShareNewsLoader(NewsPolicyBaseLoader):
+class AkShareNewsLoader(BaseNewsLoader):
     """
     AkShare新闻数据加载器，实现了NewsPolicyBaseLoader接口。
     """

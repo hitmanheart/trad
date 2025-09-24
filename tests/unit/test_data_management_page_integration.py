@@ -51,7 +51,7 @@ class TestDataManagementPageIntegration(unittest.TestCase):
             stock_needs_download=True,
             fund_needs_download=False,
             index_needs_download=True,
-            symbols=["000001", "000002"],
+            symbols=["000001.SZ", "000002.SZ"],
             index_symbols=["000300", "000905"]
         )
 
@@ -117,7 +117,7 @@ class TestDataManagementPageIntegration(unittest.TestCase):
                 stock_needs_download=True,
                 fund_needs_download=True,
                 index_needs_download=False,
-                symbols=["000001"],
+                symbols=["000001.SZ"],
                 index_symbols=[]
             )
 

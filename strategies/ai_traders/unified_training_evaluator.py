@@ -171,12 +171,12 @@ class UnifiedTrainingEvaluator:
         """
         try:
             # 延迟导入避免循环依赖
+            from core.evaluation.enhanced_reward_mechanism import EnhancedRewardMechanism
             from core.evaluation.ssot_evaluator import SSOTEvaluator
-            from strategies.evolutionary_optimizer import RewardMechanism
 
             if self._ssot_evaluator is None:
                 # 初始化SSOTEvaluator
-                reward_mechanism = RewardMechanism()
+                reward_mechanism = EnhancedRewardMechanism()
                 self._ssot_evaluator = SSOTEvaluator(reward_mechanism=reward_mechanism)
 
             # 转换配置格式

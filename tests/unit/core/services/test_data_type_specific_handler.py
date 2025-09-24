@@ -498,7 +498,7 @@ class TestIndexDataTypeHandler(unittest.TestCase):
     def test_is_major_index(self):
         """测试主要指数判断"""
         # 主要指数
-        self.assertTrue(self.handler._is_major_index("000001"))  # 上证指数
+        self.assertTrue(self.handler._is_major_index("000001.SH"))  # 上证指数
         self.assertTrue(self.handler._is_major_index("399001"))  # 深证成指
 
         # 非主要指数
@@ -510,7 +510,7 @@ class TestIndexDataTypeHandler(unittest.TestCase):
         self.assertTrue(self.handler._is_sector_index("399006"))
 
         # 非行业指数
-        self.assertFalse(self.handler._is_sector_index("000001"))
+        self.assertFalse(self.handler._is_sector_index("000001.SH"))
 
     def test_validate_data_specific(self):
         """测试指数数据特定验证"""

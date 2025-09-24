@@ -1,208 +1,149 @@
-"""
-动态生成的策略类，基于配置参数动态构建策略逻辑
-"""
-
 import importlib
-import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
-import pandas as pd
-
-logger = logging.getLogger(__name__)
+from strategies.base_trader import BaseTrader
 
 
 @dataclass
-class GeneratedStrategyConfig:
+class GeneratedStrategy(BaseTrader):
     """
-    动态生成策略的配置类，使用dataclass。
-    策略逻辑由输入参数动态定义，包括使用哪些指标、如何组合它们以及交易逻辑。
-    """
-
-    id: str
-    name: str
-    version: str
-    description: str
-    parameters: dict[str, Any]
-    indicators: dict[str, dict[str, Any]]
-    decision_logic: dict[str, Any]
-    risk_management: dict[str, Any]
-
-
-class GeneratedStrategy:
-    """
-    动态生成的策略类，基于配置参数动态构建策略逻辑
+    一个由配置驱动的通用策略模板，已重构为 dataclass。
+    该策略的逻辑由传入的参数动态定义，包括使用哪些指标、如何组合它们以及交易逻辑。
     """
 
-    def __init__(self, config: GeneratedStrategyConfig):
-        """
-        初始化动态生成的策略
+    parameters: dict[str, Any] = field(default_factory=dict)
+    symbols: list[str] = field(default_factory=list)
+    strategy_id: str = field(default="")
+    content: dict[str, Any] = field(default_factory=dict)
+    language: str = field(default="python")
+    env_affinity: dict[str, Any] = field(default_factory=dict)
+    creation_timestamp: Any = field(default=None)
+    last_updated_timestamp: Any = field(default=None)
 
-        Args:
-            config: 策略配置对象
-        """
-        self.config = config
-        self.logger = logging.getLogger(f"{__name__}.{config.name}")
-        self.indicators = self._initialize_indicators()
+    def __post_init__(self):
+        """在 dataclass 初始化后，配置并初始化基类。"""
+        config = {
+            "params": self.parameters,
+            "symbols": self.symbols,
+        }
+        super().__init__(config)
 
-    def _initialize_indicators(self) -> dict[str, Any]:
-        """
-        根据配置初始化技术指标
+    def initialize(self):
+        """根据策略配置初始化指标和规则。"""
+        super().initialize()
+        self.indicators = {}
+        self.buy_logic = self.parameters.get("buy_logic", {})
+        self.sell_logic = self.parameters.get("sell_logic", {})
 
-        Returns:
-            Dict[str, Any]: 指标实例字典
-        """
-        indicators = {}
-        for indicator_id, indicator_config in self.config.indicators.items():
-            indicator_instance = self._create_indicator_instance(indicator_config)
-            if indicator_instance:
-                indicators[indicator_id] = indicator_instance
-        return indicators
+        # 创建并初始化所有在策略中定义的指标实例
+        for indicator_config in self.parameters.get("indicators", []):
+            instance_id = indicator_config["id"]
+            self.indicators[instance_id] = self._create_indicator(indicator_config)
 
-    def _create_indicator_instance(self, config: dict[str, Any]) -> Any | None:
-        """
-        根据配置创建单个指标实例
-
-        Args:
-            config: 指标配置
-
-        Returns:
-            Optional[Any]: 指标实例或None（如果创建失败）
-        """
+    def _create_indicator(self, config: dict):
+        """根据配置动态创建指标实例。"""
         class_path = config.get("indicator_class")
         indicator_name = config.get("name")
 
         if not class_path:
-            self.logger.warning(
-                f"Indicator '{indicator_name}' configuration missing 'indicator_class' field, "
-                + "skipping this indicator."
-            )
+            self.logger.warning(f"指标 '{indicator_name}' 的配置中缺少 'indicator_class' 字段，将跳过该指标。")
             return None
 
-        indicator_params = {
-            k: v for k, v in config.items() if k not in ["id", "name", "indicator_class"]
-        }
+        indicator_params = {k: v for k, v in config.items() if k not in ["id", "name", "indicator_class"]}
 
         try:
             module_path, class_name = class_path.rsplit(".", 1)
             module = importlib.import_module(module_path)
             indicator_class = getattr(module, class_name)
         except (ImportError, AttributeError, ValueError) as e:
-            self.logger.error(f"Unable to load indicator class from path '{class_path}': {e}")
+            self.logger.error(f"无法从路径 '{class_path}' 加载指标类: {e}")
             return None
 
         try:
             return indicator_class(**indicator_params)
         except Exception as e:
-            self.logger.error(
-                f"Failed to create indicator '{indicator_name}' ({class_path}) instance: {e}"
-            )
+            self.logger.error(f"创建指标 '{indicator_name}' ({class_path}) 实例失败: {e}")
             return None
 
     def _core_decision_logic(self, data, market_data=None, portfolio=None):
-        """Execute strategy logic on each time slice."""
+        """在每个时间切片上执行策略逻辑。"""
         indicator_values = {}
         for instance_id, indicator in self.indicators.items():
-            try:
-                # Calculate indicator value
-                value = indicator.calculate(data)
-                indicator_values[instance_id] = value
-            except Exception as e:
-                self.logger.error(f"Indicator {instance_id} calculation failed: {e}")
-                continue
+            if indicator:
+                try:
+                    if hasattr(data, "get_history_data"):
+                        indicator_values[instance_id] = indicator.calculate(data.get_history_data())
+                    else:
+                        indicator_values[instance_id] = indicator.calculate(data)
+                except Exception as e:
+                    self.logger.warning(f"指标 {instance_id} 计算失败: {e}")
+                    indicator_values[instance_id] = None
 
-        # Apply decision logic based on indicator values
-        decision = self._apply_decision_logic(indicator_values, market_data, portfolio)
+        decision = None
+        symbols_to_check = []
+        if hasattr(data, "symbol"):
+            symbols_to_check = [data.symbol]
+        elif isinstance(data, dict) and "symbol" in data:
+            symbols_to_check = [data["symbol"]]
+
+        for symbol in symbols_to_check:
+            if self._evaluate_logic(self.buy_logic, indicator_values, symbol):
+                decision = {
+                    "action": "buy",
+                    "symbol": symbol,
+                    "position": 1.0,
+                    "amount": 100,  # Example amount
+                    "price": 0.0,  # Will be filled by execution engine
+                    "confidence": 0.8,  # Example confidence
+                }
+                break
+            elif self._evaluate_logic(self.sell_logic, indicator_values, symbol):
+                decision = {
+                    "action": "sell",
+                    "symbol": symbol,
+                    "position": 0.0,
+                    "amount": 100,  # Example amount
+                    "price": 0.0,  # Will be filled by execution engine
+                    "confidence": 0.8,  # Example confidence
+                }
+                break
+
         return decision
 
-    def _apply_decision_logic(self, indicator_values, market_data=None, portfolio=None):
-        """Apply configured decision logic."""
-        # This is a simplified example
-        # In practice, this would implement the actual decision logic
-        # based on the indicator values and configuration
-        return {"action": "hold", "confidence": 0.5, "reason": "Default decision"}
+    def _evaluate_logic(self, logic: dict, values: dict, symbol: str) -> bool:
+        """评估买入或卖出逻辑。"""
+        if not logic or not logic.get("conditions"):
+            return False
 
-    def execute(self, data: pd.DataFrame, market_data=None, portfolio=None):
-        """
-        执行策略
+        operator = logic.get("operator", "AND")
+        results = []
 
-        Args:
-            data: 市场数据
-            market_data: 市场环境数据（可选）
-            portfolio: 投资组合数据（可选）
+        for cond in logic["conditions"]:
+            instance_id, op, value = cond
+            current_value = values.get(instance_id)
 
-        Returns:
-            策略决策结果
-        """
-        try:
-            decision = self._core_decision_logic(data, market_data, portfolio)
-            return decision
-        except Exception as e:
-            self.logger.error(f"Strategy execution failed: {e}")
-            return {"action": "hold", "confidence": 0.0, "reason": f"Error: {e}"}
+            if isinstance(current_value, dict):
+                current_value = current_value.get(symbol)
 
-    def generate_signal(
-        self, timestamp: pd.Timestamp, market_snapshot: dict[str, Any], market_data: pd.DataFrame
-    ) -> dict[str, float]:
-        """
-        生成交易信号（兼容BaseStrategy接口）
+            if current_value is None:
+                continue
 
-        Args:
-            timestamp: 当前时间戳
-            market_snapshot: 市场快照数据
-            market_data: 历史市场数据
+            if op == "cross_above":
+                results.append(current_value > value)
+            elif op == "cross_below":
+                results.append(current_value < value)
+            elif op == "greater_than":
+                results.append(current_value > value)
+            elif op == "less_than":
+                results.append(current_value < value)
 
-        Returns:
-            目标仓位字典 {symbol: target_position}
-        """
-        try:
-            # 调用核心决策逻辑
-            decision = self._core_decision_logic(market_data)
+        if not results:
+            return False
 
-            # 转换为BaseStrategy兼容的格式
-            target_positions = {}
+        if operator == "AND":
+            return all(results)
+        elif operator == "OR":
+            return any(results)
 
-            # 从market_snapshot或market_data中获取symbol列表
-            symbols = list(market_snapshot.keys()) if market_snapshot else []
-            if not symbols and not market_data.empty:
-                # 尝试从market_data的列中提取symbol信息
-                symbols = [
-                    col
-                    for col in market_data.columns
-                    if col not in ["timestamp", "date", "open", "high", "low", "close", "volume"]
-                ]
-                if not symbols:
-                    symbols = ["default_symbol"]  # 默认symbol
-
-            # 根据决策结果设置目标仓位
-            for symbol in symbols:
-                if decision["action"] == "buy":
-                    target_positions[symbol] = decision.get("position_size", 0.1)
-                elif decision["action"] == "sell":
-                    target_positions[symbol] = -decision.get("position_size", 0.1)
-                else:  # hold
-                    target_positions[symbol] = 0.0
-
-            return target_positions
-
-        except Exception as e:
-            logger.error(f"生成交易信号时发生错误: {e}")
-            # 返回空仓位作为安全默认值
-            symbols = market_snapshot.keys() if market_snapshot else ["default_symbol"]
-            return {symbol: 0.0 for symbol in symbols}
-
-    def generate_signals(
-        self, timestamp: pd.Timestamp, market_snapshot: dict[str, Any], market_data: pd.DataFrame
-    ) -> dict[str, float]:
-        """
-        生成交易信号（BaseStrategy标准接口）
-
-        Args:
-            timestamp: 当前时间戳
-            market_snapshot: 市场快照数据
-            market_data: 历史市场数据
-
-        Returns:
-            目标仓位字典 {symbol: target_position}
-        """
-        return self.generate_signal(timestamp, market_snapshot, market_data)
+        return False

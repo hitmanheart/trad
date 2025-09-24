@@ -1,183 +1,307 @@
-"""
-分区域进化模块，根据市场环境将进化过程分区执行
+"""分区进化执行器 - 支持按市场环境独立进化策略功能：
+1. 在不同市场环境数据子集上独立运行遗传算法
+2. 为每个环境进化出专门优化的策略
+3. 自动注册环境专家策略
 """
 
 import logging
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from typing import Any
 
 import pandas as pd
 
-from autogen.data_partitioner import DataPartitioner
-from autogen.generated_strategy import GeneratedStrategy
-from core.enums import TraderType
-from core.mapping.unified_mapper import MarketEnv
+from autogen.data_partitioner import EnvironmentDataPartitioner
+from autogen.evaluator import StrategyEvaluator
+from strategies.evolutionary_optimizer import ParameterOptimizer as EvolutionaryOptimizer
+from strategies.strategy_manager import StrategyManager
 
 logger = logging.getLogger(__name__)
 
 
-class ZonedEvolutionManager:
-    """
-    分区域进化管理器
-    """
+@dataclass
+class ZonedEvolutionResult:
+    """分区进化结果"""
 
-    def __init__(self, generator: Any, evaluator: Any, persistence: Any, monitor: Any) -> None:
+    environment: str
+    strategy_id: str
+    performance_metrics: dict[str, float]
+    strategy_config: dict[str, Any]
+    success: bool
+    error_message: str | None = None
+
+
+class ZonedEvolutionRunner:
+    """分区进化执行器"""
+
+    def __init__(
+        self,
+        partitioner: EnvironmentDataPartitioner | None = None,
+        strategy_manager: StrategyManager | None = None,
+    ):
         """
-        初始化分区域进化管理器
-
+        初始化分区进化执行器
         Args:
-            generator: 策略生成器
-            evaluator: 策略评估器
-            persistence: 持久化适配器
-            monitor: 进化监控器
+            partitioner: 数据分区器实例
+            strategy_manager: 策略管理器实例
         """
-        self.generator = generator
-        self.evaluator = evaluator
-        self.persistence = persistence
-        self.monitor = monitor
-        self.partitioner = DataPartitioner()  # type: ignore
+        self.partitioner = partitioner or EnvironmentDataPartitioner()
+        if strategy_manager is None:
+            self.strategy_manager = StrategyManager(data_cache={}, load_strategies=False)
+        else:
+            self.strategy_manager = strategy_manager
 
-    def execute_zoned_evolution(
-        self, data: pd.DataFrame, zones: list[dict[str, Any]]
-    ) -> list[GeneratedStrategy]:
+        # 创建进化优化器所需的参数
+        def env_creator(data=None):
+            """环境创建函数"""
+            from environments.trading_env import TradingEnv
+
+            return TradingEnv(data=data) if data else TradingEnv()
+
+        def strategy_creator(params):
+            """策略创建函数"""
+            from strategies.genetic_trader import GeneticTrader
+
+            # 创建临时环境获取维度信息
+            temp_env = env_creator()
+            state_size = temp_env.observation_space.shape[0] * temp_env.observation_space.shape[1]
+            action_size = temp_env.action_space.n
+            return GeneticTrader(state_size=state_size, action_size=action_size, config=params)
+
+        # 定义参数空间
+        param_space = {
+            "learning_rate": {"type": "float", "low": 0.0001, "high": 0.01},
+            "batch_size": {"type": "int", "low": 16, "high": 128},
+            "hidden_size": {"type": "int", "low": 32, "high": 256},
+            "dropout_rate": {"type": "float", "low": 0.1, "high": 0.5},
+        }
+        self.evolution_optimizer = EvolutionaryOptimizer(
+            env_creator=env_creator,
+            strategy_creator=strategy_creator,
+            param_space=param_space,
+            n_jobs=1,
+        )
+
+        # 创建策略评估器
+        from backtest.engine.backtest_engine import BacktestEngine
+
+        backtest_engine = BacktestEngine()
+        fitness_weights = {
+            "stable": {
+                "sharpe_ratio": 0.4,
+                "max_drawdown": -0.3,
+                "total_return": 0.2,
+                "volatility": -0.1,
+            },
+            "trend": {
+                "sharpe_ratio": 0.3,
+                "max_drawdown": -0.2,
+                "total_return": 0.4,
+                "volatility": 0.1,
+            },
+            "opportunistic": {
+                "sharpe_ratio": 0.2,
+                "max_drawdown": -0.1,
+                "total_return": 0.5,
+                "volatility": 0.2,
+            },
+            "explorer": {
+                "sharpe_ratio": 0.25,
+                "max_drawdown": -0.15,
+                "total_return": 0.4,
+                "volatility": 0.1,
+            },
+        }
+        self.strategy_evaluator = StrategyEvaluator(backtesting_engine=backtest_engine, fitness_weights=fitness_weights)
+
+    def run_zoned_evolution(
+        self,
+        data: pd.DataFrame,
+        symbol: str = "000001.SH",
+        max_generations: int = 50,
+        population_size: int = 30,
+        parallel: bool = True,
+    ) -> list[ZonedEvolutionResult]:
         """
-        执行分区域进化
-
+        执行分区进化
         Args:
-            data: 历史市场数据
-            zones: 区域配置列表
-
+            data: 历史行情数据
+            symbol: 股票代码
+            max_generations: 每个环境的进化代数
+            population_size: 种群大小
+            parallel: 是否并行执行
         Returns:
-            list[GeneratedStrategy]: 生成的策略列表
+            List[ZonedEvolutionResult]: 各环境的进化结果
         """
         try:
             # 1. 数据分区
-            logger.info("Starting data partitioning...")
-            partitions = self.partitioner.partition_by_environment(data, "default")
-            if hasattr(
-                self.partitioner, "validate_partitions"
-            ) and not self.partitioner.validate_partitions(partitions):
-                raise ValueError("Data partition validation failed")
-            logger.info("Successfully created partitions for environment evolution")
+            logger.info("开始数据分区...")
+            partitions = self.partitioner.partition_by_environment(data, symbol)
+            if not self.partitioner.validate_partitions(partitions):
+                raise ValueError("数据分区验证失败")
+            logger.info(f"成功创建 {len(partitions)} 个环境分区")
 
-            # 2. 分区域进化
-            results = self._run_sequential_evolution(data, zones)
-            logger.info(f"Successfully registered {len(results)} environment expert strategies")
+            # 2. 分区进化
+            if parallel and len(partitions) > 1:
+                results = self._run_parallel_evolution(partitions, max_generations, population_size, symbol)
+            else:
+                results = self._run_sequential_evolution(partitions, max_generations, population_size, symbol)
+            logger.info(f"成功注册 {len(results)} 个环境专家策略")
             return results
         except Exception as e:
-            logger.error(f"Zoned evolution execution failed: {e}")
+            logger.error(f"分区进化执行失败: {e}")
             raise
 
     def _run_sequential_evolution(
-        self, data: pd.DataFrame, zones: list[dict[str, Any]]
-    ) -> list[GeneratedStrategy]:
-        """
-        顺序执行各区域进化
-
-        Args:
-            data: 历史数据
-            zones: 区域配置列表
-
-        Returns:
-            list[GeneratedStrategy]: 生成的策略列表
-        """
+        self,
+        partitions: dict[str, pd.DataFrame],
+        max_generations: int,
+        population_size: int,
+        symbol: str,
+    ) -> list[ZonedEvolutionResult]:
+        """顺序执行各环境进化"""
         results = []
-        for zone in zones:
-            env_type = MarketEnv(zone.get("env_type", "NORMAL_MARKET"))
-            strategy = self._evolve_in_environment(data, env_type)
-            results.append(strategy)
+        for env, env_data in partitions.items():
+            try:
+                logger.info(f"开始环境 {env} 的进化...")
+                if len(env_data) < 100:  # 确保有足够的数据
+                    logger.warning(f"环境 {env} 数据不足，跳过")
+                    continue
+                # 执行进化
+                evolved_strategy = self._evolve_single_environment(
+                    env, env_data, max_generations, population_size, symbol
+                )
+                results.append(evolved_strategy)
+                logger.info(f"环境 {env} 进化完成，策略ID: {evolved_strategy.strategy_id}")
+            except Exception as e:
+                logger.error(f"环境 {env} 进化失败: {e}")
+                results.append(
+                    ZonedEvolutionResult(
+                        environment=env,
+                        strategy_id="",
+                        performance_metrics={},
+                        strategy_config={},
+                        success=False,
+                        error_message=str(e),
+                    )
+                )
         return results
 
-    def _evolve_in_environment(
-        self, data: pd.DataFrame, env_type: MarketEnv, max_generations: int = 50
-    ) -> GeneratedStrategy:
-        """
-        在特定环境中执行进化
+    def _run_parallel_evolution(
+        self,
+        partitions: dict[str, pd.DataFrame],
+        max_generations: int,
+        population_size: int,
+        symbol: str,
+    ) -> list[ZonedEvolutionResult]:
+        """并行执行各环境进化"""
+        results = []
+        with ThreadPoolExecutor(max_workers=min(len(partitions), 4)) as executor:
+            # 提交所有环境进化任务
+            future_to_env = {
+                executor.submit(
+                    self._evolve_single_environment,
+                    env,
+                    env_data,
+                    max_generations,
+                    population_size,
+                    symbol,
+                ): env
+                for env, env_data in partitions.items()
+            }
+            # 收集结果
+            for future in as_completed(future_to_env):
+                env = future_to_env[future]
+                try:
+                    result = future.result()
+                    results.append(result)
+                    logger.info(f"环境 {env} 并行进化完成")
+                except Exception as e:
+                    logger.error(f"环境 {env} 并行进化失败: {e}")
+                    results.append(
+                        ZonedEvolutionResult(
+                            environment=env,
+                            strategy_id="",
+                            performance_metrics={},
+                            strategy_config={},
+                            success=False,
+                            error_message=str(e),
+                        )
+                    )
+        return results
 
-        Args:
-            data: 环境数据
-            env_type: 环境类型
-            max_generations: 进化代数
+    def _evolve_single_environment(
+        self,
+        environment: str,
+        env_data: pd.DataFrame,
+        max_generations: int,
+        population_size: int,
+        symbol: str,
+    ) -> ZonedEvolutionResult:
+        """为单个环境执行进化"""
+        try:
+            # 1. 执行进化优化
+            evolved_params = self.evolution_optimizer.run_optimization(
+                generations=max_generations,
+                population_size=population_size,
+            )
+            # 2. 评估进化后的策略
+            strategy_config = {
+                "symbol": symbol,
+                "params": evolved_params,
+                "environment": environment,
+            }
+            # 3. 注册策略
+            strategy_id = self.strategy_manager.register_strategy(strategy_config, environment=f"{environment}_expert")
+            # 4. 计算性能指标
+            performance_metrics = self._evaluate_strategy(strategy_config, env_data, symbol)
+            return ZonedEvolutionResult(
+                environment=environment,
+                strategy_id=strategy_id,
+                performance_metrics=performance_metrics,
+                strategy_config=strategy_config,
+                success=True,
+            )
+        except Exception as e:
+            logger.error(f"环境 {environment} 进化失败: {e}")
+            return ZonedEvolutionResult(
+                environment=environment,
+                strategy_id="",
+                performance_metrics={},
+                strategy_config={},
+                success=False,
+                error_message=str(e),
+            )
 
-        Returns:
-            GeneratedStrategy: 生成的最佳策略
-        """
-        # 设置特定于环境的交易者类型
-        self._get_trader_type_for_env(env_type)
-
-        # 初始化种群
-        population = self.generator.initialize_population(size=100)
-
-        # 获取对应的交易者类型
-        self._get_trader_type_for_env(env_type)
-
-        # 进化循环
-        for generation in range(max_generations):
-            # 评估种群
-            fitness_scores = [
-                self.evaluator.evaluate(individual, data) for individual in population
-            ]
-
-            # 选择下一代 - 适配到现有接口
-            strategies = [individual.strategy for individual in population]
-            self.generator.select_parents(strategies, fitness_scores)
-
-            # 变异 - 适配到现有接口
-            population = [self.generator.mutate(individual) for individual in population]
-
-            # 记录监控信息 - 兼容现有monitor接口
-            if hasattr(self.monitor, "record_generation"):
-                self.monitor.record_generation(generation, population, fitness_scores)
-            else:
-                # 关键指标监控
-                avg_fitness = sum(fitness_scores) / len(fitness_scores)
-                max_fitness = max(fitness_scores)
-                logger.info(
-                    f"Generation {generation}: avg_fitness={avg_fitness:.4f}, "
-                    f"max_fitness={max_fitness:.4f}, population_size={len(population)}"
-                )
-
-        # 返回最佳策略
-        best_idx = fitness_scores.index(max(fitness_scores))
-        best_individual = population[best_idx]
-
-        # 创建GeneratedStrategyConfig对象
-        from autogen.generated_strategy import GeneratedStrategyConfig
-
-        config = GeneratedStrategyConfig(
-            id=f"zoned_{env_type.value}_{best_idx}",
-            name=f"ZonedStrategy_{env_type.value}",
-            version="1.0",
-            description=f"Generated strategy for {env_type.value} environment",
-            parameters=getattr(best_individual, "parameters", {}),
-            indicators=getattr(best_individual, "indicators", {}),
-            decision_logic=getattr(best_individual, "decision_logic", {}),
-            risk_management=getattr(best_individual, "risk_management", {}),
-        )
-
-        # 创建GeneratedStrategy对象
-        return GeneratedStrategy(config)
-
-    def _get_trader_type_for_env(self, env_type: MarketEnv) -> TraderType:
-        """
-        将环境类型映射到交易者类型
-
-        Args:
-            env_type: 环境类型
-
-        Returns:
-            TraderType: 对应的交易者类型
-        """
-        # 实现环境类型到交易者类型的映射
-        mapping = {
-            MarketEnv.BULL_MARKET: TraderType.TREND,
-            MarketEnv.BEAR_MARKET: TraderType.STABLE,
-            MarketEnv.SHOCK_MARKET: TraderType.OPPORTUNISTIC,
-            MarketEnv.NORMAL_MARKET: TraderType.EXPLORER,
-            # 兼容原有枚举值
-            MarketEnv.TREND_UP: TraderType.TREND,
-            MarketEnv.TREND_DOWN: TraderType.STABLE,
-            MarketEnv.VOLATILE: TraderType.OPPORTUNISTIC,
-            MarketEnv.RANGE_BOUND: TraderType.OPPORTUNISTIC,
-            MarketEnv.NEUTRAL: TraderType.EXPLORER,
-        }
-        return mapping.get(env_type, TraderType.EXPLORER)
+    def _evaluate_strategy(
+        self, strategy_config: dict[str, Any], env_data: pd.DataFrame, symbol: str
+    ) -> dict[str, float]:
+        """评估策略性能"""
+        try:
+            # 准备数据
+            all_data = {symbol: env_data}
+            # 评估策略
+            evaluation = self.strategy_evaluator.evaluate(
+                strategy_config=strategy_config,
+                start_date=str(env_data.index[0].date()),
+                end_date=str(env_data.index[-1].date()),
+                all_data=all_data,
+            )
+            # 提取关键指标
+            general_perf = evaluation.get("general_performance", {})
+            return {
+                "total_return": general_perf.get("total_return", 0.0),
+                "sharpe_ratio": general_perf.get("sharpe_ratio", 0.0),
+                "max_drawdown": general_perf.get("max_drawdown", 0.0),
+                "win_rate": general_perf.get("win_rate", 0.0),
+                "novelty_score": general_perf.get("novelty_score", 0.0),
+            }
+        except Exception as e:
+            logger.error(f"策略评估失败: {e}")
+            return {
+                "total_return": 0.0,
+                "sharpe_ratio": 0.0,
+                "max_drawdown": 0.0,
+                "win_rate": 0.0,
+                "novelty_score": 0.0,
+            }

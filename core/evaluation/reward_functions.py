@@ -61,13 +61,26 @@ class SharpeRatioReward(BaseRewardFunction):
             raise ValueError("Invalid context for Sharpe ratio calculation")
 
         metrics = context.performance_metrics
-        returns = metrics.get("returns", 0.0)
-        volatility = metrics.get("volatility", 0.0)
-
-        if volatility <= 0:
-            return 0.0
-
-        sharpe = (returns - self.risk_free_rate) / volatility
+        
+        # 优先使用预计算的sharpe_ratio
+        if "sharpe_ratio" in metrics:
+            sharpe = metrics["sharpe_ratio"]
+        else:
+            # 回退到基于returns和volatility计算
+            returns = metrics.get("returns", [])
+            volatility = metrics.get("volatility", 0.0)
+            
+            if volatility <= 0 or not returns:
+                return 0.0
+            
+            # 如果returns是列表，计算平均收益率
+            if isinstance(returns, list):
+                mean_return = sum(returns) / len(returns) if returns else 0.0
+            else:
+                mean_return = returns
+            
+            sharpe = (mean_return - self.risk_free_rate) / volatility
+        
         # 归一化到0-1区间，使用sigmoid函数
         return 1.0 / (1.0 + math.exp(-sharpe))
 
@@ -224,3 +237,65 @@ class TraderTypeSpecificReward(BaseRewardFunction):
             return max(0.0, min(1.0, exploration_score))
 
         return 0.0
+
+
+class TotalReturnReward(BaseRewardFunction):
+    """总收益率奖励函数"""
+
+    def __init__(self):
+        super().__init__("total_return", RewardFunctionType.TOTAL_RETURN)
+
+    def calculate(self, context: RewardCalculationContext) -> float:
+        if not self.validate_context(context):
+            raise ValueError("Invalid context for total return calculation")
+
+        metrics = context.performance_metrics
+        total_return = metrics.get("total_return", 0.0)
+
+        # 使用tanh函数归一化到0-1区间
+        # tanh将(-∞, +∞)映射到(-1, 1)，然后调整到(0, 1)
+        return (math.tanh(total_return) + 1.0) / 2.0
+
+
+class SortinoRatioReward(BaseRewardFunction):
+    """索提诺比率奖励函数"""
+
+    def __init__(self, risk_free_rate: float = 0.0):
+        super().__init__("sortino_ratio", RewardFunctionType.SORTINO_RATIO)
+        self.risk_free_rate = risk_free_rate
+
+    def calculate(self, context: RewardCalculationContext) -> float:
+        if not self.validate_context(context):
+            raise ValueError("Invalid context for Sortino ratio calculation")
+
+        metrics = context.performance_metrics
+        
+        # 优先使用预计算的sortino_ratio
+        if "sortino_ratio" in metrics:
+            sortino = metrics["sortino_ratio"]
+        else:
+            # 回退到基于returns计算
+            returns = metrics.get("returns", [])
+            if not returns or len(returns) == 0:
+                return 0.0
+            
+            # 计算超额收益
+            excess_returns = [r - self.risk_free_rate for r in returns]
+            downside_returns = [r for r in excess_returns if r < 0]
+            
+            if len(downside_returns) == 0:
+                # 没有负收益时，如果平均超额收益为正则返回高分
+                avg_excess = sum(excess_returns) / len(excess_returns)
+                return 1.0 if avg_excess > 0 else 0.5
+            
+            # 计算下行标准差
+            downside_std = math.sqrt(sum(r**2 for r in downside_returns) / len(downside_returns))
+            if downside_std == 0:
+                return 0.5
+            
+            # 计算索提诺比率
+            avg_excess = sum(excess_returns) / len(excess_returns)
+            sortino = avg_excess / downside_std
+
+        # 使用sigmoid函数归一化到0-1区间
+        return 1.0 / (1.0 + math.exp(-sortino))

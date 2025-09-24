@@ -57,22 +57,57 @@ class SSOTEvaluatorAdapter(BaseEvaluator):
         """确保SSOTEvaluator已初始化"""
         if self._ssot_evaluator is None:
             # 延迟导入避免循环依赖
+            from contracts.reward_function_contracts import (
+                RewardCalculationContext,
+                RewardFunctionType,
+            )
+            from core.enums import TraderType
+            from core.evaluation.enhanced_reward_mechanism import EnhancedRewardMechanism
+            from core.evaluation.reward_factory import RewardFunctionFactory
             from core.evaluation.ssot_evaluator import SSOTEvaluator
-            from strategies.evolutionary_optimizer import RewardMechanism
 
             # 初始化奖励机制（如果未提供）
             if self._reward_mechanism is None:
-                self._reward_mechanism = RewardMechanism()
-                # 添加默认奖励函数
-                self._reward_mechanism.add_reward_function(
-                    lambda perf: perf.get("total_return", 0), weight=0.3
+                self._reward_mechanism = EnhancedRewardMechanism()
+                
+                # 使用新的奖励函数类替代lambda函数
+                factory = RewardFunctionFactory()
+                
+                # 创建TotalReturnReward实例
+                total_return_reward = factory.create_function(RewardFunctionType.TOTAL_RETURN)
+                
+                def total_return_wrapper(perf):
+                    return total_return_reward.calculate(
+                        RewardCalculationContext(
+                            trader_type=TraderType.STABLE,  # 默认交易者类型
+                            performance_metrics=perf
+                        )
+                    )
+                
+                self._reward_mechanism.add_reward_function(total_return_wrapper, weight=0.3)
+                
+                # 创建SharpeRatioReward实例
+                sharpe_reward = factory.create_function(RewardFunctionType.SHARPE_RATIO)
+                
+                def sharpe_wrapper(perf):
+                    return sharpe_reward.calculate(
+                        RewardCalculationContext(
+                            trader_type=TraderType.STABLE,
+                            performance_metrics=perf
+                        )
+                    )
+                
+                self._reward_mechanism.add_reward_function(sharpe_wrapper, weight=0.3)
+                
+                # 创建SortinoRatioReward实例
+                sortino_reward = factory.create_function(RewardFunctionType.SORTINO_RATIO)
+                sortino_wrapper = lambda perf: sortino_reward.calculate(
+                    RewardCalculationContext(
+                        trader_type=TraderType.STABLE,
+                        performance_metrics=perf
+                    )
                 )
-                self._reward_mechanism.add_reward_function(
-                    lambda perf: perf.get("sharpe_ratio", 0), weight=0.3
-                )
-                self._reward_mechanism.add_reward_function(
-                    lambda perf: perf.get("sortino_ratio", 0), weight=0.4
-                )
+                self._reward_mechanism.add_reward_function(sortino_wrapper, weight=0.4)
 
             self._ssot_evaluator = SSOTEvaluator(
                 reward_mechanism=self._reward_mechanism, **self._init_kwargs

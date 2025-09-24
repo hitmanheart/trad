@@ -892,46 +892,27 @@ class DataDownloadAdapter:
         """
 
         try:
-            # 使用工厂类获取正确配置的StockPoolManager实例
+            # 使用统一符号服务获取全市场股票列表
+            from contracts.symbol_service_contracts import SymbolServiceConfig
+            from services.unified_symbol_service import UnifiedSymbolService
 
-            from config.unified_config import UnifiedConfigManager
-            from trad_data.stock_pool_factory import StockPoolManagerFactory
+            config = SymbolServiceConfig(
+                use_lightweight_mode=False,  # 全市场模式
+                include_st_stocks=True,      # 包含ST股票
+                config_manager=getattr(self, "config_manager", None)
+            )
+            symbol_service = UnifiedSymbolService()
+            result = symbol_service.get_stock_symbols(config)
 
-            # 获取配置管理器和工厂实例
-
-            config_manager = UnifiedConfigManager()
-
-            factory = StockPoolManagerFactory.get_instance()
-
-            stock_pool_manager = factory.get_stock_pool_manager(config_manager)
-
-            all_stocks = stock_pool_manager.get_all_stocks_full()
-
-            if all_stocks.empty:
+            if not result.symbols:
                 self.logger.warning("获取到的全市场股票列表为空")
-
                 return []
 
-            # 提取股票代码列表
-
-            if "code" in all_stocks.columns:
-                symbols = all_stocks["code"].tolist()
-
-            elif "symbol" in all_stocks.columns:
-                symbols = all_stocks["symbol"].tolist()
-
-            else:
-                self.logger.error("股票数据中未找到代码字段")
-
-                return []
-
-            self.logger.info(f"获取到{len(symbols)}只全市场股票")
-
-            return symbols
+            self.logger.info(f"获取到{result.total_count}只全市场股票")
+            return result.symbols
 
         except Exception as e:
             self.logger.error(f"获取全市场股票列表失败: {e}")
-
             return []
 
     def _analyze_download_requirements(

@@ -90,7 +90,10 @@ class TestUnifiedTrainingEngineContract:
 
     def test_training_config_dataclass(self):
         """验证TrainingConfig数据类结构"""
-        config = TrainingConfig()
+        config = TrainingConfig(
+            mode=TrainingMode.HYBRID,
+            model_type=ModelType.NEURAL_NETWORK
+        )
 
         # 检查必要字段存在
         required_fields = [
@@ -104,13 +107,21 @@ class TestUnifiedTrainingEngineContract:
 
     def test_training_result_dataclass(self):
         """验证TrainingResult数据类结构"""
-        # 创建一个基本的TrainingResult实例
-        result = TrainingResult(success=True, metrics={}, model_path="", training_time=0.0)
+        # 创建一个基本的TrainingResult实例 - 使用实际的字段结构
+        result = TrainingResult(success=True, metrics={}, model_path="")
 
-        # 检查必要字段
-        required_fields = ["success", "metrics", "model_path", "training_time"]
+        # 检查必要字段 - 与实际TrainingResult定义保持一致
+        required_fields = ["success", "metrics", "model_path", "model", "history", "metadata", "error_message"]
         for field in required_fields:
             assert hasattr(result, field), f"TrainingResult缺少字段: {field}"
+
+        # 验证字段类型和默认值
+        assert isinstance(result.success, bool)
+        assert isinstance(result.metrics, dict)
+        assert isinstance(result.history, dict)
+        assert isinstance(result.metadata, dict)
+        assert result.model is None  # 默认值
+        assert result.error_message is None  # 默认值
 
 
 class TestRoleEngineContracts:
@@ -120,8 +131,8 @@ class TestRoleEngineContracts:
     def training_config(self):
         """训练配置fixture"""
         return TrainingConfig(
-            model_type=ModelType.NEURAL_NETWORK,
             mode=TrainingMode.HYBRID,  # 修正字段名：training_mode -> mode
+            model_type=ModelType.NEURAL_NETWORK,
             epochs=10,
             batch_size=32,
         )
@@ -312,34 +323,40 @@ class TestRoleSpecificConfigContract:
             assert 0.0 <= config.risk_tolerance <= 1.0
 
     def test_feature_weights_sum_to_one(self):
-        """验证特征权重总和接近1.0"""
-        engines = [
-            TrendTrainingEngine(TrainingConfig()),
-            OpportunisticTrainingEngine(TrainingConfig()),
-            StableTrainingEngine(TrainingConfig()),
-        ]
+        """验证特征权重总和为1"""
+        config = RoleSpecificConfig(
+            role_type=RoleType.TREND,
+            risk_tolerance=0.5,
+            holding_period_preference="medium",
+            feature_importance_weights={"momentum": 0.4, "volatility": 0.3, "volume": 0.3},
+            evaluation_metrics_weights={"return": 0.5, "risk": 0.3, "stability": 0.2},
+            model_complexity_preference="moderate",
+        )
 
-        for engine in engines:
-            weights = engine.role_config.feature_importance_weights
-            total_weight = sum(weights.values())
-            assert abs(total_weight - 1.0) < 0.1, (
-                f"{engine.__class__.__name__} 特征权重总和应接近1.0，实际: {total_weight}"
-            )
+        # 验证特征权重总和
+        total_weight = sum(config.feature_importance_weights.values())
+        assert abs(total_weight - 1.0) < 1e-6, f"特征权重总和应为1.0，实际为{total_weight}"
+
+        # 验证所有权重为正数
+        for weight in config.feature_importance_weights.values():
+            assert weight > 0, "所有特征权重应为正数"
 
     def test_evaluation_weights_sum_to_one(self):
-        """验证评估权重总和接近1.0"""
-        engines = [
-            TrendTrainingEngine(TrainingConfig()),
-            OpportunisticTrainingEngine(TrainingConfig()),
-            StableTrainingEngine(TrainingConfig()),
-        ]
+        """验证评估权重总和为1"""
+        config = RoleSpecificConfig(
+            role_type=RoleType.STABLE,
+            risk_tolerance=0.3,
+            feature_weights={"momentum": 0.2, "volatility": 0.4, "volume": 0.4},
+            evaluation_weights={"return": 0.4, "risk": 0.4, "stability": 0.2},
+        )
 
-        for engine in engines:
-            weights = engine.role_config.evaluation_metrics_weights
-            total_weight = sum(weights.values())
-            assert abs(total_weight - 1.0) < 0.1, (
-                f"{engine.__class__.__name__} 评估权重总和应接近1.0，实际: {total_weight}"
-            )
+        # 验证评估权重总和
+        total_weight = sum(config.evaluation_weights.values())
+        assert abs(total_weight - 1.0) < 1e-6, f"评估权重总和应为1.0，实际为{total_weight}"
+
+        # 验证所有权重为正数
+        for weight in config.evaluation_weights.values():
+            assert weight > 0, "所有评估权重应为正数"
 
 
 class TestFactoryFunctionContract:
@@ -347,7 +364,12 @@ class TestFactoryFunctionContract:
 
     def test_create_role_training_engine_factory(self):
         """验证create_role_training_engine工厂函数"""
-        config = TrainingConfig()
+        config = TrainingConfig(
+            mode=TrainingMode.HYBRID,
+            model_type=ModelType.NEURAL_NETWORK,
+            epochs=50,
+            batch_size=16,
+        )
 
         # 测试所有支持的角色类型
         role_engine_map = {
@@ -365,14 +387,20 @@ class TestFactoryFunctionContract:
 
     def test_factory_invalid_role_type(self):
         """验证工厂函数对无效角色类型的处理"""
-        config = TrainingConfig()
+        config = TrainingConfig(
+            mode=TrainingMode.HYBRID,
+            model_type=ModelType.NEURAL_NETWORK
+        )
 
         with pytest.raises(ValueError, match="不支持的角色类型"):
             create_role_training_engine("invalid_role", config)
 
     def test_factory_with_custom_role_config(self):
         """验证工厂函数支持自定义角色配置"""
-        config = TrainingConfig()
+        config = TrainingConfig(
+            mode=TrainingMode.HYBRID,
+            model_type=ModelType.NEURAL_NETWORK
+        )
         custom_role_config = RoleSpecificConfig(
             role_type=RoleType.TREND,
             risk_tolerance=0.8,

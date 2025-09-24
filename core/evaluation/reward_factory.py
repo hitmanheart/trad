@@ -20,6 +20,8 @@ from .reward_functions import (
     ProfitFactorReward,
     RiskAdjustedReturnReward,
     SharpeRatioReward,
+    SortinoRatioReward,
+    TotalReturnReward,
     TraderTypeSpecificReward,
     VolatilityPenaltyReward,
     WinRateReward,
@@ -40,6 +42,8 @@ class RewardFunctionFactory:
         RewardFunctionType.PROFIT_FACTOR: ProfitFactorReward,
         RewardFunctionType.WIN_RATE: WinRateReward,
         RewardFunctionType.VOLATILITY_PENALTY: VolatilityPenaltyReward,
+        RewardFunctionType.TOTAL_RETURN: TotalReturnReward,
+        RewardFunctionType.SORTINO_RATIO: SortinoRatioReward,
     }
 
     # 默认配置

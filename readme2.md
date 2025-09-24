@@ -216,7 +216,7 @@ TUSHARE_TOKEN=your_tushare_token
 - 所有数据源的输出均通过 `DataSourceMapper` 映射到统一的标准字段格式
 - 分钟级数据默认优先使用 Tushare `minute_bar` 接口，无权限时回退到 AkShare
 - 新闻数据源已替换原有的虚假实现，使用真实API调用
-- 字段映射定义位于：`trad_data/data_mapper.py` 和 `trad_data/sources/tushare/tushare_mapper.py`
+- 字段映射定义位于：`core/mapping/data_field_mapper.py` 和 `core/mapping/unified_mapper.py`
 
 # 服务注册表分层架构
 

@@ -32,8 +32,7 @@ from core.base.unified_base_manager import UnifiedBaseManager
 from core.data_manager_factory import get_loader
 from core.interfaces import DataTypeEnum, DownloadMode, IDataDownloadService
 from core.services.gap_analysis_service import GapAnalysisService
-from core.services.task_manager import TaskManager
-from core.system_status import SystemStatus
+from core.system_status import SystemStatus, TaskManager
 from core.unified_data_manager import get_unified_data_manager
 from infra.persistence.catalog_service import CatalogService
 from infra.persistence.data_validation_framework import DataValidationFramework
@@ -514,9 +513,132 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
             print("⚠️ 容错模式: 继续处理其他股票")
             return True
 
+    def _execute_gap_download_template(
+        self, 
+        gaps: list[dict], 
+        data_type: str, 
+        trace_id: str = None
+    ) -> bool:
+        """缺口下载模板方法 - 抽取共同逻辑消除重复代码
+        
+        Args:
+            gaps: 数据缺口列表
+            data_type: 数据类型 ("stock", "fund", "index")
+            trace_id: 跟踪ID
+            
+        Returns:
+            bool: 是否成功
+        """
+        if not gaps:
+            print(f"✅ 无{data_type}数据缺口, 跳过下载")
+            return True
+
+        # 数据类型配置映射
+        type_config = {
+            "stock": {
+                "stage": "rebalance_signals",
+                "display_name": "股票",
+                "data_getter": lambda symbol, start, end: self._get_dsm().get_stock_data(
+                    symbol=symbol, start_date=start, end_date=end
+                ),
+                "validator_saver": self._validate_and_save_stock_data
+            },
+            "fund": {
+                "stage": "fund_incremental_download", 
+                "display_name": "资金",
+                "data_getter": lambda symbol, start, end: self._get_dsm().get_fund_data(
+                    symbol=symbol, start_date=start, end_date=end, data_types=self.fund_data_types
+                ),
+                "validator_saver": self._validate_and_save_fund_data
+            },
+            "index": {
+                "stage": "index_gap_download",
+                "display_name": "指数", 
+                "data_getter": lambda symbol, start, end: self._get_dsm().get_index_data(
+                    symbol=symbol, start_date=start, end_date=end
+                ),
+                "validator_saver": self._validate_and_save_index_data
+            }
+        }
+        
+        config = type_config.get(data_type)
+        if not config:
+            raise ValueError(f"不支持的数据类型: {data_type}")
+
+        # 记录开始审计日志
+        audit_logger.log(
+            stage=config["stage"],
+            event="download_started",
+            data={
+                "gaps_count": len(gaps),
+                "symbols_sample": [gap.get("symbol") for gap in gaps[:10]],
+            },
+            trace_id=trace_id,
+        )
+
+        success_count = 0
+        failed_count = 0
+        display_name = config["display_name"]
+
+        print(f"📊 开始下载 {len(gaps)} 个{display_name}数据缺口")
+
+        # 逐个处理缺口 - 统一循环逻辑
+        for i, gap in enumerate(gaps, 1):
+            try:
+                symbol = gap.get("symbol")
+                date_range = gap.get("date_range", {})
+                start_date = date_range.get("start")
+                end_date = date_range.get("end")
+
+                if not all([symbol, start_date, end_date]):
+                    print(f"⚠️ 缺口信息不完整: {gap}")
+                    failed_count += 1
+                    continue
+
+                print(f"[{i}/{len(gaps)}] 下载 {symbol} {display_name}数据: "
+                      f"{start_date} 到 {end_date}")
+
+                # 获取数据 - 使用配置的数据获取器
+                data = config["data_getter"](symbol, start_date, end_date)
+
+                # 验证和保存数据 - 使用配置的验证保存器
+                if config["validator_saver"](symbol, data, start_date, end_date):
+                    success_count += 1
+                    print(f"✅ {symbol} {display_name}数据下载成功")
+                else:
+                    failed_count += 1
+                    print(f"⚠️ {symbol} {display_name}数据为空或无效")
+
+            except Exception as e:
+                failed_count += 1
+                print(f"❌ {symbol} {display_name}数据下载失败: {e}")
+                continue
+
+        # 记录完成审计日志 - 统一审计逻辑
+        audit_logger.log(
+            stage=config["stage"],
+            event="download_completed",
+            data={
+                "success_count": success_count,
+                "failed_count": failed_count,
+                "total_gaps": len(gaps),
+            },
+            trace_id=trace_id,
+        )
+
+        # 统一结果输出和返回逻辑
+        if success_count > 0:
+            print(f"✅ 成功下载 {success_count} 个{display_name}数据缺口")
+            if failed_count > 0:
+                print(f"⚠️ {failed_count} 个缺口下载失败")
+            return True
+        else:
+            print(f"❌ 没有成功下载任何{display_name}数据缺口")
+            return False
+
     @error_handler
     def trigger_gap_based_download(self, gaps: list[dict], trace_id: str = None) -> bool:
-        """基于缺口数据触发下载
+        """基于缺口数据触发下载 - 重构为调用模板方法
 
         Args:
             gaps: 数据缺口列表（可能是GapInfo对象列表或字典列表）
@@ -531,16 +653,6 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
 
             if trace_id is None:
                 trace_id = generate_trace_id()
-
-            if not gaps:
-                print("✅ 无数据缺口, 无需下载")
-                audit_logger.log(
-                    stage="rebalance_signals",
-                    event="no_gaps_found",
-                    data={"message": "数据完整, 无需下载"},
-                    trace_id=trace_id,
-                )
-                return True
 
             # 转换GapInfo对象为字典格式（兼容性处理）
             converted_gaps = []
@@ -557,92 +669,8 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                 else:  # 已经是字典格式
                     converted_gaps.append(gap)
 
-            gaps = converted_gaps  # 使用转换后的字典格式
-
-            # 记录开始审计日志 - 使用rebalance_signals stage
-            audit_logger.log(
-                stage="rebalance_signals",
-                event="gap_analysis_complete",
-                data={
-                    "before": {"total_gaps": len(gaps), "status": "gaps_detected"},
-                    "after": {"download_initiated": True, "fail_fast_mode": self.fail_fast},
-                    "parameters": {
-                        "gaps_summary": [
-                            {
-                                "symbol": gap.get("symbol"),
-                                "start_date": gap.get("date_range", {}).get("start"),
-                                "end_date": gap.get("date_range", {}).get("end"),
-                            }
-                            for gap in gaps[:10]
-                        ],  # 只记录前10个, 避免日志过长
-                    },
-                },
-                trace_id=trace_id,
-            )
-
-            # 启动任务管理器
-            if not self.task_manager:
-                self.task_manager = TaskManager(self.system_status)
-                self.task_manager.start()
-
-            successful_tasks = 0
-            failed_tasks = 0
-
-            # 为每个缺口添加任务
-            for gap in gaps:
-                symbol = gap.get("symbol")
-                date_range = gap.get("date_range", {})
-                start_date = date_range.get("start")
-                end_date = date_range.get("end")
-
-                if symbol and start_date and end_date:
-                    try:
-                        self.task_manager.add_task(
-                            "batch_data_loading",
-                            symbols=[symbol],
-                            start_date=start_date,
-                            end_date=end_date,
-                        )
-                        successful_tasks += 1
-                        print(f"✅ 已添加任务: {symbol} ({start_date} 到 {end_date})")
-
-                    except Exception as task_error:
-                        failed_tasks += 1
-                        should_continue = self._handle_download_error(symbol, task_error)
-                        if not should_continue:
-                            break
-                else:
-                    failed_tasks += 1
-                    error_msg = f"缺口数据不完整: symbol={symbol}, date_range={date_range}"
-                    should_continue = self._handle_download_error(
-                        symbol or "unknown", Exception(error_msg)
-                    )
-                    if not should_continue:
-                        break
-
-            # 记录完成审计日志 - 使用相同的trace_id
-            audit_logger.log(
-                stage="rebalance_signals",
-                event="download_execute",
-                data={
-                    "before": {"gaps_to_process": len(gaps)},
-                    "after": {"successful_tasks": successful_tasks, "failed_tasks": failed_tasks},
-                    "parameters": {"total_gaps": len(gaps), "fail_fast_mode": self.fail_fast},
-                },
-                trace_id=trace_id,
-            )
-
-            if successful_tasks > 0:
-                print(f"✅ 成功启动 {successful_tasks} 个缺口数据下载任务")
-                if failed_tasks > 0:
-                    print(f"⚠️ {failed_tasks} 个任务添加失败")
-
-                # 等待下载任务完成后进行数据验证
-                self._schedule_post_download_validation(gaps)
-                return True
-            else:
-                print("❌ 没有成功添加任何下载任务")
-                return False
+            # 调用模板方法处理股票数据缺口
+            return self._execute_gap_download_template(converted_gaps, "stock", trace_id)
 
         except Exception as e:
             print(f"❌ 基于缺口的下载失败: {e}")
@@ -1008,7 +1036,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
             }
 
     def trigger_fund_gap_based_download(self, gaps: list[dict]) -> bool:
-        """执行基于缺口的资金数据下载
+        """执行基于缺口的资金数据下载 - 重构为调用模板方法
 
         Args:
             gaps: 缺口列表
@@ -1016,74 +1044,8 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         Returns:
             是否成功
         """
-        if not gaps:
-            print("✅ 无资金数据缺口, 跳过下载")
-            return True
-
-        # 记录开始审计日志
-        audit_logger.log(
-            stage="fund_incremental_download",
-            event="download_started",
-            data={
-                "gaps_count": len(gaps),
-                "symbols_sample": [gap["symbol"] for gap in gaps[:10]],  # 前10个样本
-            },
-        )
-
-        success_count = 0
-        failed_count = 0
-
-        print(f"📊 开始下载 {len(gaps)} 个资金数据缺口")
-
-        # 逐个处理缺口
-        for i, gap in enumerate(gaps, 1):
-            symbol = gap["symbol"]
-            date_range = gap["date_range"]
-            start_date = date_range["start"]
-            end_date = date_range["end"]
-
-            try:
-                print(f"[{i}/{len(gaps)}] 下载 {symbol} 资金数据: {start_date} 到 {end_date}")
-
-                # 获取资金数据
-                fund_data = self._get_dsm().get_fund_data(
-                    symbol=symbol,
-                    start_date=start_date,
-                    end_date=end_date,
-                    data_types=self.fund_data_types,
-                )
-
-                # 验证和保存数据
-                if self._validate_and_save_fund_data(symbol, fund_data, start_date, end_date):
-                    success_count += 1
-                    print(f"✅ {symbol} 资金数据下载成功")
-                else:
-                    failed_count += 1
-                    print(f"⚠️ {symbol} 资金数据为空或无效")
-
-            except Exception as e:
-                failed_count += 1
-                print(f"❌ {symbol} 资金数据下载失败: {e}")
-                continue
-
-        # 记录完成审计日志
-        audit_logger.log(
-            stage="fund_incremental_download",
-            event="download_completed",
-            data={
-                "success_count": success_count,
-                "failed_count": failed_count,
-                "total_gaps": len(gaps),
-            },
-        )
-
-        # 输出结果
-        if success_count > 0:
-            print(f"✅ 资金数据增量下载完成: 成功 {success_count}/{len(gaps)} 个缺口")
-            return True
-        else:
-            print("❌ 未能成功下载任何资金数据")
-            return False
+        # 调用模板方法处理资金数据缺口
+        return self._execute_gap_download_template(gaps, "fund")
 
     def _validate_and_save_fund_data(
         self, symbol: str, fund_data: dict[str, pd.DataFrame], start_date: str, end_date: str
@@ -1722,7 +1684,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
 
     @error_handler
     def trigger_index_gap_based_download(self, gaps: list[dict]) -> bool:
-        """执行基于缺口的指数数据下载
+        """执行基于缺口的指数数据下载 - 重构为调用模板方法
 
         Args:
             gaps: 缺口列表, 每个缺口包含symbol和date_range信息
@@ -1731,73 +1693,8 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
             bool: 是否成功
         """
         try:
-            if not gaps:
-                print("✅ 无指数数据缺口, 跳过下载")
-                return True
-
-            print(f"🚀 开始基于缺口的指数数据下载, 共 {len(gaps)} 个缺口")
-
-            # 记录审计日志
-            audit_logger.log(
-                stage="index_gap_download",
-                event="download_started",
-                data={
-                    "gaps_count": len(gaps),
-                    "gaps_sample": gaps[:5],  # 记录前5个样本
-                },
-            )
-
-            success_count = 0
-            failed_count = 0
-
-            # 逐个处理缺口
-            for gap in gaps:
-                try:
-                    symbol = gap.get("symbol")
-                    date_range = gap.get("date_range", {})
-                    start_date = date_range.get("start")
-                    end_date = date_range.get("end")
-
-                    if not all([symbol, start_date, end_date]):
-                        print(f"⚠️ 缺口信息不完整: {gap}")
-                        failed_count += 1
-                        continue
-
-                    # 获取指数数据
-                    index_data = self._get_dsm().get_index_data(
-                        symbol=symbol, start_date=start_date, end_date=end_date
-                    )
-
-                    # 验证并保存指数数据
-                    if self._validate_and_save_index_data(symbol, index_data, start_date, end_date):
-                        success_count += 1
-                        print(f"✅ 成功处理指数 {symbol} 数据缺口")
-                    else:
-                        failed_count += 1
-                        print(f"❌ 指数 {symbol} 数据验证或保存失败")
-
-                except Exception as gap_error:
-                    failed_count += 1
-                    print(f"❌ 处理指数缺口失败 {gap}: {gap_error}")
-                    continue
-
-            # 记录完成审计日志
-            audit_logger.log(
-                stage="index_gap_download",
-                event="download_completed",
-                data={
-                    "success_count": success_count,
-                    "failed_count": failed_count,
-                    "total_gaps": len(gaps),
-                },
-            )
-
-            if success_count > 0:
-                print(f"✅ 指数数据下载完成: 成功 {success_count}/{len(gaps)} 个缺口")
-                return True
-            else:
-                print("❌ 未能成功处理任何指数数据缺口")
-                return False
+            # 调用模板方法处理指数数据缺口
+            return self._execute_gap_download_template(gaps, "index")
 
         except Exception as e:
             print(f"❌ 指数数据下载失败: {e}")

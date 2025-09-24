@@ -251,7 +251,7 @@ def test_baseline_calculation_failure_raises_exception(monkeypatch) -> None:
 
     # Mock other dependencies
     mock_universe_resolver = Mock()
-    mock_universe_resolver.get_symbols_by_type.return_value = ["000001", "000002"]
+    mock_universe_resolver.get_symbols_by_type.return_value = ["000001.SZ", "000002.SZ"]
     service.universe_resolver = mock_universe_resolver
 
     mock_catalog_service = Mock()
@@ -274,7 +274,9 @@ def test_baseline_calculation_failure_raises_exception(monkeypatch) -> None:
     # Test that exception is raised instead of using fallback
     with pytest.raises(GapAnalysisException, match="基线数据计算失败"):
         service._analyze_gaps_for_symbols(
-            symbols=["000001", "000002"], data_type=GapDataType.STOCK, trace_id="test-trace-id"
+            symbols=["000001.SZ", "000002.SZ"], 
+            data_type=GapDataType.STOCK, 
+            trace_id="test-trace-id"
         )
 
 
@@ -318,5 +320,5 @@ def test_date_range_calculation_failure_raises_exception(monkeypatch) -> None:
     with pytest.raises(GapAnalysisException, match="计算基线数据日期范围失败"):
         # This will trigger the date range calculation
         service.analyze_gaps(
-            symbols=["000001"], data_type=GapDataType.STOCK, trace_id="test-trace-id"
+            symbols=["000001.SZ"], data_type=GapDataType.STOCK, trace_id="test-trace-id"
         )

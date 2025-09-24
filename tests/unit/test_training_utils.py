@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 # 导入被测试的模块
-from strategies.ai_traders.training_utils import (
+from indicators import (
     DataPreprocessing,
     FeatureEngineering,
     ModelUtils,

@@ -126,8 +126,8 @@ class MockDataManager(IDataManager):
             # 返回所有股票基本信息
             return pd.DataFrame(
                 [
-                    {"symbol": "000001", "name": "Stock A", "industry": "Finance"},
-                    {"symbol": "000002", "name": "Stock B", "industry": "Technology"},
+                    {"symbol": "000001.SZ", "name": "Stock A", "industry": "Finance"},
+                    {"symbol": "000002.SZ", "name": "Stock B", "industry": "Technology"},
                 ]
             )
 
@@ -200,7 +200,7 @@ class TestIDataManagerContract:
         """测试获取股票数据的契约"""
         # 测试基本调用
         result = data_manager.get_stock_data(
-            symbol="000001", start_date="2023-01-01", end_date="2023-01-10"
+            symbol="000001.SZ", start_date="2023-01-01", end_date="2023-01-10"
         )
 
         assert result is not None
@@ -210,13 +210,13 @@ class TestIDataManagerContract:
 
         # 测试不同频率
         result_1min = data_manager.get_stock_data(
-            symbol="000001", start_date="2023-01-01", end_date="2023-01-01", frequency="1min"
+            symbol="000001.SZ", start_date="2023-01-01", end_date="2023-01-01", frequency="1min"
         )
         assert result_1min is not None
 
         # 测试datetime参数
         result_dt = data_manager.get_stock_data(
-            symbol="000001", start_date=datetime(2023, 1, 1), end_date=datetime(2023, 1, 10)
+            symbol="000001.SZ", start_date=datetime(2023, 1, 1), end_date=datetime(2023, 1, 10)
         )
         assert result_dt is not None
 
@@ -234,19 +234,19 @@ class TestIDataManagerContract:
     def test_get_financial_data_contract(self, data_manager):
         """测试获取财务数据的契约"""
         # 测试年报数据
-        result = data_manager.get_financial_data(symbol="000001", report_type="annual")
+        result = data_manager.get_financial_data(symbol="000001.SZ", report_type="annual")
 
         assert result is not None
         assert isinstance(result, pd.DataFrame)
 
         # 测试季报数据
-        result_q = data_manager.get_financial_data(symbol="000001", report_type="quarterly")
+        result_q = data_manager.get_financial_data(symbol="000001.SZ", report_type="quarterly")
         assert result_q is not None
 
     def test_get_stock_basic_info_contract(self, data_manager):
         """测试获取股票基本信息的契约"""
         # 测试单个股票
-        result = data_manager.get_stock_basic_info(symbol="000001")
+        result = data_manager.get_stock_basic_info(symbol="000001.SZ")
         assert result is not None
         assert isinstance(result, dict)
         assert "symbol" in result
@@ -291,7 +291,7 @@ class TestIDataManagerContract:
     def test_clear_cache_contract(self, data_manager):
         """测试清空缓存的契约"""
         # 先获取一些数据以填充缓存
-        data_manager.get_stock_data("000001", "2023-01-01", "2023-01-10")
+        data_manager.get_stock_data("000001.SZ", "2023-01-01", "2023-01-10")
         data_manager.get_index_data("000001.SH", "2023-01-01", "2023-01-10")
 
         # 测试清空特定类型缓存
@@ -306,7 +306,7 @@ class TestIDataManagerContract:
         """测试参数灵活性"""
         # 测试kwargs参数传递
         result = data_manager.get_stock_data(
-            symbol="000001",
+            symbol="000001.SZ",
             start_date="2023-01-01",
             end_date="2023-01-10",
             adjust="qfq",  # 额外参数

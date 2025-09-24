@@ -399,7 +399,7 @@ class SystemOverviewPage(BasePage):
 
         with col1:
             if st.button("📈 更新股本数据", help="立即触发股本数据更新"):
-                from core.data.data_update_scheduler import DataUpdateTaskType
+                from infra.jobs.data_update_scheduler import DataUpdateTaskType
 
                 task_id = self.data_scheduler.trigger_manual_update(
                     DataUpdateTaskType.SHARE_CAPITAL,
@@ -415,7 +415,7 @@ class SystemOverviewPage(BasePage):
 
         with col2:
             if st.button("📊 更新基本面数据", help="立即触发基本面数据更新"):
-                from core.data.data_update_scheduler import DataUpdateTaskType
+                from infra.jobs.data_update_scheduler import DataUpdateTaskType
 
                 task_id = self.data_scheduler.trigger_manual_update(DataUpdateTaskType.DAILY_BASIC)
                 st.success(f"基本面数据更新任务已提交，任务ID: {task_id[:8]}...")
@@ -423,7 +423,7 @@ class SystemOverviewPage(BasePage):
 
         with col3:
             if st.button("💹 更新股价数据", help="立即触发股价数据更新"):
-                from core.data.data_update_scheduler import DataUpdateTaskType
+                from infra.jobs.data_update_scheduler import DataUpdateTaskType
 
                 task_id = self.data_scheduler.trigger_manual_update(DataUpdateTaskType.STOCK_PRICE)
                 st.success(f"股价数据更新任务已提交，任务ID: {task_id[:8]}...")
@@ -431,7 +431,7 @@ class SystemOverviewPage(BasePage):
 
         with col4:
             if st.button("📰 更新新闻数据", help="立即触发新闻数据更新"):
-                from core.data.data_update_scheduler import DataUpdateTaskType
+                from infra.jobs.data_update_scheduler import DataUpdateTaskType
 
                 task_id = self.data_scheduler.trigger_manual_update(DataUpdateTaskType.NEWS_DATA)
                 st.success(f"新闻数据更新任务已提交，任务ID: {task_id[:8]}...")
@@ -478,7 +478,7 @@ class SystemOverviewPage(BasePage):
         # 获取任务历史
         if st.button("🔍 查询历史"):
             try:
-                from core.data.data_update_scheduler import DataUpdateTaskType
+                from infra.jobs.data_update_scheduler import DataUpdateTaskType
 
                 task_type_map = {
                     "股本数据": DataUpdateTaskType.SHARE_CAPITAL,
@@ -525,8 +525,8 @@ class SystemOverviewPage(BasePage):
     def _update_scheduler_config(self, config: dict[str, Any]):
         """更新调度器配置（通过服务管理器）"""
         try:
-            from core.data.data_update_scheduler import DataUpdateSchedulerConfig
             from core.services.background_service_manager import get_service_manager
+            from infra.jobs.data_update_scheduler import DataUpdateSchedulerConfig
 
             service_manager = get_service_manager()
 

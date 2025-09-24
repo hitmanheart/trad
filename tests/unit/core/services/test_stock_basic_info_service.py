@@ -30,7 +30,7 @@ class TestStockBasicInfoService:
         self.test_stock_data = pd.DataFrame(
             {
                 "ts_code": ["000001.SZ", "000002.SZ", "600000.SH"],
-                "symbol": ["000001", "000002", "600000"],
+                "symbol": ["000001.SZ", "000002.SZ", "600000.SH"],
                 "name": ["平安银行", "万科A", "浦发银行"],
                 "area": ["深圳", "深圳", "上海"],
                 "industry": ["银行", "房地产", "银行"],
@@ -127,12 +127,12 @@ class TestStockBasicInfoService:
         self.service._memory_cache[cache_key] = self.test_stock_data
         self.service._cache_timestamp[cache_key] = datetime.now()
 
-        result = self.service.get_stock_info("000001")
+        result = self.service.get_stock_info("000001.SZ")
 
         # 验证结果
         assert result is not None
         assert isinstance(result, StockBasicInfo)
-        assert result.symbol == "000001"
+        assert result.symbol == "000001.SZ"
         assert result.name == "平安银行"
 
     def test_get_stock_info_not_found(self):

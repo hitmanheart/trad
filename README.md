@@ -24,7 +24,33 @@ docker compose logs -f app
 ```
 ### 数据源支持
 
-系统支持多种数据源，包括 Tushare、AkShare 等，所有数据源输出均映射到统一的标准字段格式。详细的API使用方法和字段映射请参考 [README2.md - 数据源配置](./README2.md#数据源配置)。
+系统支持多种数据源，包括 Tushare、AkShare 等，所有数据源输出均映射到统一的标准字段格式。
+
+#### Symbol格式标准
+
+系统采用统一的股票代码格式标准，确保不同数据源间的一致性：
+
+**标准格式**：`XXXXXX.XX`（6位数字 + 交易所后缀）
+- 深交所股票：`000001.SZ`、`000002.SZ`、`300001.SZ`
+- 上交所股票：`600000.SH`、`600036.SH`、`688001.SH`
+- 上交所指数：`000001.SH`（上证指数）、`000300.SH`（沪深300）
+- 深交所指数：`399001.SZ`（深证成指）、`399006.SZ`（创业板指）
+
+**数据源格式转换**：
+- **Tushare**：原生支持标准格式（`000001.SZ`）
+- **AkShare**：输入6位数字（`000001`），系统自动转换为标准格式
+- **Baostock**：输入6位数字（`000001`），内部转换为`sz.000001`格式，输出标准格式
+
+**使用示例**：
+```python
+# 推荐使用标准格式
+data = loader.get_stock_data("000001.SZ", "20240101", "20241231")
+
+# 也支持简化格式（系统自动转换）
+data = loader.get_stock_data("000001", "20240101", "20241231")
+```
+
+详细的API使用方法和字段映射请参考 [README2.md - 数据源配置](./README2.md#数据源配置)。
 
 ## 数据类型业务价值分析与优化建议
 
@@ -3124,6 +3150,55 @@ news_ingest → entity_extraction → relation_building → event_chaining →
 market_validation → feedback_loop → factor_adjustment
 ```
 
+#### 评估系统架构重构 (2025年1月)
+
+**重构背景**：原评估系统存在5层复杂架构（`EvaluatorFactory` → `EvaluatorAdapter` → `BaseEvaluator` → `UnifiedTrainingEvaluator` → 底层评估器），导致维护成本高、性能开销大、功能重复。
+
+**重构目标**：
+- 简化架构层次：从5层精简到2层（`UnifiedTrainingEvaluator` + 底层评估器）
+- 增强功能完整性：新增完整性能指标体系、强化学习专用评估、多种评估模式
+- 提升系统性能：减少中间层开销，提高评估效率
+- 保持向后兼容：确保现有业务无缝迁移
+
+**架构变更**：
+```
+原架构（5层）：
+EvaluatorFactory → EvaluatorAdapter → BaseEvaluator → UnifiedTrainingEvaluator → 底层评估器
+
+新架构（2层）：
+UnifiedTrainingEvaluator → 底层评估器
+```
+
+**业务影响分析**：
+- **高影响模块**：`AIEvolutionaryFramework`、主程序入口、策略生成服务（需适配新接口）
+- **中影响模块**：使用`EvaluatorFactory`的代码、适配器相关测试（需迁移到新架构）
+- **间接影响**：`StrategySelector`、契约测试（需更新测试用例）
+- **无影响模块**：直接使用底层评估器和`UnifiedTrainingEvaluator`的业务（无需修改）
+
+**功能增强**：
+1. **完整性能指标体系**：新增Sharpe比率、最大回撤、Calmar比率、信息比率等专业指标
+2. **强化学习专用评估**：支持Q-learning、Actor-Critic等强化学习算法评估
+3. **多种评估模式**：支持单次评估、批量评估、流式评估、并行评估
+4. **高级统计分析**：新增风险调整收益、下行风险、VaR等风险指标
+5. **可视化支持**：内置评估结果可视化和报告生成功能
+
+**迁移指南**：
+```python
+# 旧代码（需要迁移）
+from core.evaluation.evaluator_factory import EvaluatorFactory
+evaluator = EvaluatorFactory.create_evaluator("training")
+
+# 新代码（推荐使用）
+from core.evaluation.unified_training_evaluator import UnifiedTrainingEvaluator
+evaluator = UnifiedTrainingEvaluator()
+```
+
+**风险控制**：
+- 完整备份现有评估系统代码
+- 分阶段迁移，确保每个阶段都有回滚方案
+- 全面的回归测试和性能基准对比
+- 业务验证确保关键指标不退化
+
 #### 依赖关系图
 
 基于分层架构的系统依赖关系，严格遵循分层守则：
@@ -3856,7 +3931,7 @@ python dashboard.py
 
 #### 3.2 核心组件
 
-**CacheOperationTemplate** (`core/cache/cache_operation_template.py`):
+**UnifiedCacheManager** (`infra/persistence/cache_strategy_manager.py`):
 - `CacheMetricsCollector`: 缓存操作指标收集器，统计命中率、耗时等
 - `cache_operation_handler`: 装饰器，提供统一的错误处理和性能监控
 - `ConnectionManager`: 连接管理器，处理连接状态和降级策略
@@ -4678,6 +4753,26 @@ lookback_years = config_manager.get_lookback_years(DataType.STOCK)
 所有重构模块均通过完整的单元测试和集成测试验证，确保功能正确性和向后兼容性。
 
 ## 第三阶段编排层纯化重构完成
+
+### 2025年1月 - 评估系统架构重构完成
+
+**重构背景**: 原评估系统存在5层复杂架构，导致维护成本高、性能开销大、功能重复。
+
+**重构成果**:
+- ✅ **架构简化**: 从5层精简到2层（`UnifiedTrainingEvaluator` + 底层评估器）
+- ✅ **功能增强**: 新增完整性能指标体系、强化学习专用评估、多种评估模式
+- ✅ **性能提升**: 减少中间层开销，提高评估效率
+- ✅ **向后兼容**: 确保现有业务无缝迁移
+
+**业务影响**:
+- 高影响模块：`AIEvolutionaryFramework`、主程序入口、策略生成服务（需适配新接口）
+- 中影响模块：使用`EvaluatorFactory`的代码、适配器相关测试（需迁移到新架构）
+- 间接影响：`StrategySelector`、契约测试（需更新测试用例）
+- 无影响模块：直接使用底层评估器和`UnifiedTrainingEvaluator`的业务（无需修改）
+
+**迁移指南**: 提供完整的代码迁移示例和分阶段迁移计划，确保业务平滑过渡。
+
+**风险控制**: 完整备份、分阶段迁移、全面回归测试、性能基准对比、业务验证。
 
 ### 核心架构重构成果
 

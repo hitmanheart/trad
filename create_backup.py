@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-项目备份脚本
+项目全量备份工具
 
-根据BACKUP_USAGE.md的规范创建项目全量备份，自动排除不需要备份的临时文件、缓存文件、下载数据等。
+根据备份规范创建项目全量备份，自动排除不需要备份的临时文件、缓存文件、下载数据等。
 """
 
 import datetime
@@ -158,7 +158,6 @@ class ProjectBackup:
 
         # 特别需要备份的文件（完整路径匹配）
         self.include_files = {
-            "BACKUP_USAGE.md",  # 备份使用说明
             "README.md",  # 项目说明
             "requirements.txt",  # 依赖文件
             "Dockerfile",  # Docker配置

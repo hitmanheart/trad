@@ -1,89 +1,161 @@
-"""
-Trader Manager Module
+"""交易员管理器模块
+
+负责管理和协调不同类型的AI交易员，包括稳健型、趋势型、机会型等交易员的创建、配置和访问。
 """
 
 from typing import Any
 
-from strategies.base_trader import BaseTrader
+from core.logging.log_config import get_logger
+from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+from strategies.ai_traders.trader_stable import StableTrader
+from strategies.ai_traders.trader_trend import TrendTrader
+
+logger = get_logger(__name__)
 
 
 class TraderManager:
-    """Manages multiple traders and their lifecycle."""
-
-    def __init__(self):
-        self.traders: dict[str, BaseTrader] = {}
-        self.is_initialized = False
-
-    def add_trader(self, trader_id: str, trader: BaseTrader) -> None:
-        """Add a trader to the manager.
-
+    """交易员管理器
+    
+    负责管理和协调不同类型的AI交易员，提供统一的接口来创建、配置和访问交易员实例。
+    """
+    
+    def __init__(self, config: dict[str, Any]):
+        """初始化交易员管理器
+        
         Args:
-            trader_id: Unique identifier for the trader
-            trader: The trader instance to add
+            config: 配置字典，包含交易员的配置信息
         """
-        self.traders[trader_id] = trader
-
-    def remove_trader(self, trader_id: str) -> bool:
-        """Remove a trader from the manager.
-
+        self.config = config
+        self.traders: dict[str, StableTrader | TrendTrader | OpportunisticTrader] = {}
+        self.logger = logger
+        
+        # 初始化默认交易员
+        self._initialize_default_traders()
+    
+    def _initialize_default_traders(self):
+        """初始化默认的交易员实例"""
+        try:
+            # 获取交易员配置
+            trader_configs = self.config.get('traders', {})
+            
+            # 创建稳健型交易员
+            if 'stable' in trader_configs:
+                stable_config = trader_configs['stable']
+                stable_config['trader_id'] = 'stable_trader'
+                self.traders['stable'] = StableTrader(stable_config)
+                self.logger.info("已创建稳健型交易员")
+            
+            # 创建趋势型交易员
+            if 'trend' in trader_configs:
+                trend_config = trader_configs['trend']
+                trend_config['trader_id'] = 'trend_trader'
+                self.traders['trend'] = TrendTrader(trend_config)
+                self.logger.info("已创建趋势型交易员")
+            
+            # 创建机会型交易员
+            if 'opportunistic' in trader_configs:
+                opp_config = trader_configs['opportunistic']
+                opp_config['trader_id'] = 'opportunistic_trader'
+                self.traders['opportunistic'] = OpportunisticTrader(opp_config)
+                self.logger.info("已创建机会型交易员")
+            
+            # 如果没有配置，创建默认交易员
+            if not self.traders:
+                self._create_default_traders()
+                
+        except Exception as e:
+            self.logger.error(f"初始化交易员失败: {e}")
+            # 创建默认交易员作为后备
+            self._create_default_traders()
+    
+    def _create_default_traders(self):
+        """创建默认配置的交易员"""
+        try:
+            # 默认稳健型交易员配置
+            default_stable_config = {
+                'trader_id': 'default_stable_trader',
+                'version': '1.0.0',
+                'model_type': 'PPO',
+                'enable_fundamental': False
+            }
+            self.traders['default_trader'] = StableTrader(default_stable_config)
+            self.traders['stable'] = self.traders['default_trader']
+            
+            # 默认趋势型交易员配置
+            default_trend_config = {
+                'trader_id': 'default_trend_trader',
+                'version': '1.0.0',
+                'model_type': 'PPO',
+                'enable_fundamental': False
+            }
+            self.traders['trend'] = TrendTrader(default_trend_config)
+            
+            self.logger.info("已创建默认交易员配置")
+            
+        except Exception as e:
+            self.logger.error(f"创建默认交易员失败: {e}")
+    
+    def get_trader(self, trader_name: str) -> StableTrader | TrendTrader | OpportunisticTrader | None:
+        """获取指定名称的交易员
+        
         Args:
-            trader_id: The ID of the trader to remove
-
+            trader_name: 交易员名称
+            
         Returns:
-            True if trader was removed, False if not found
+            交易员实例，如果不存在则返回None
         """
-        if trader_id in self.traders:
-            del self.traders[trader_id]
+        trader = self.traders.get(trader_name)
+        if trader is None:
+            self.logger.warning(f"未找到交易员: {trader_name}，可用的交易员: {list(self.traders.keys())}")
+        return trader
+    
+    def add_trader(self, name: str, trader: StableTrader | TrendTrader | OpportunisticTrader):
+        """添加新的交易员
+        
+        Args:
+            name: 交易员名称
+            trader: 交易员实例
+        """
+        self.traders[name] = trader
+        self.logger.info(f"已添加交易员: {name}")
+    
+    def remove_trader(self, name: str) -> bool:
+        """移除交易员
+        
+        Args:
+            name: 交易员名称
+            
+        Returns:
+            是否成功移除
+        """
+        if name in self.traders:
+            del self.traders[name]
+            self.logger.info(f"已移除交易员: {name}")
             return True
-        return False
-
-    def get_trader(self, trader_id: str) -> BaseTrader | None:
-        """Get a trader by ID.
-
-        Args:
-            trader_id: The ID of the trader to retrieve
-
+        else:
+            self.logger.warning(f"尝试移除不存在的交易员: {name}")
+            return False
+    
+    def list_traders(self) -> list[str]:
+        """列出所有交易员名称
+        
         Returns:
-            The trader instance or None if not found
+            交易员名称列表
         """
-        return self.traders.get(trader_id)
-
-    def get_all_traders(self) -> dict[str, BaseTrader]:
-        """Get all traders.
-
+        return list(self.traders.keys())
+    
+    def get_trader_count(self) -> int:
+        """获取交易员数量
+        
         Returns:
-            A copy of the traders dictionary
+            交易员数量
+        """
+        return len(self.traders)
+    
+    def get_all_traders(self) -> dict[str, StableTrader | TrendTrader | OpportunisticTrader]:
+        """获取所有交易员
+        
+        Returns:
+            交易员字典
         """
         return self.traders.copy()
-
-    def initialize_all_traders(self, market_data: Any) -> None:
-        """Initialize all traders with market data.
-
-        Args:
-            market_data: Market data to initialize traders with
-        """
-        for trader in self.traders.values():
-            trader.initialize(market_data)
-        self.is_initialized = True
-
-    def execute_all_traders(self, market_data: Any) -> dict[str, Any]:
-        """Execute all traders with current market data.
-
-        Args:
-            market_data: Current market data
-
-        Returns:
-            Dictionary of execution results keyed by trader ID
-        """
-        results = {}
-        for trader_id, trader in self.traders.items():
-            try:
-                results[trader_id] = trader.execute(market_data)
-            except Exception as e:
-                results[trader_id] = {"error": str(e)}
-        return results
-
-    def reset_all_traders(self) -> None:
-        """Reset all traders to their initial state."""
-        for trader in self.traders.values():
-            trader.reset()

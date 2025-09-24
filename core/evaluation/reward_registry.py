@@ -228,11 +228,32 @@ class RewardFunctionRegistry(IRewardFunctionRegistry):
     def calculate_rewards(self, data: dict) -> dict[str, RewardResult]:
         """计算奖励（兼容性方法）"""
         # 将数据字典转换为RewardCalculationContext
+        # 处理旧格式数据（returns, prices, volumes等直接字段）
+        performance_metrics = data.get("performance_metrics", {})
+        historical_data = data.get("historical_data", {})
+        
+        # 如果存在直接的returns、prices等字段，将其移到historical_data中
+        if "returns" in data:
+            historical_data["returns"] = data["returns"]
+        if "prices" in data:
+            historical_data["prices"] = data["prices"]
+        if "volumes" in data:
+            historical_data["volumes"] = data["volumes"]
+        if "risk_free_rate" in data:
+            performance_metrics["risk_free_rate"] = data["risk_free_rate"]
+            
+        # 构建metadata
+        metadata = data.get("metadata", {})
+        if "symbol" in data:
+            metadata["symbol"] = data["symbol"]
+        if "period" in data:
+            metadata["period"] = data["period"]
+            
         context = RewardCalculationContext(
             trader_type=data["trader_type"],
-            performance_metrics=data.get("performance_metrics", {}),
-            historical_data=data.get("historical_data", {}),
-            metadata=data.get("metadata", {}),
+            performance_metrics=performance_metrics,
+            historical_data=historical_data,
+            metadata=metadata,
         )
         return self.calculate_total_reward(context)
 

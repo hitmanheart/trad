@@ -1,495 +1,398 @@
+import copy
 import logging
+import random
+import secrets
+from datetime import datetime
 from typing import Any
 
-import pandas as pd
+from autogen.generated_strategy import GeneratedStrategy
 
-from autogen.generated_strategy import GeneratedStrategy, GeneratedStrategyConfig
-
-from .evaluator import StrategyEvaluator
+from .search_space import StrategySearchSpace
 
 logger = logging.getLogger(__name__)
 
 
-class EvolutionGenerator:
+class StrategyGenerator:
     """
-    进化算法策略生成器
+    负责根据预定义的组件和规则，自动生成新的交易策略配置。
     """
 
-    def __init__(self, evaluator: StrategyEvaluator):
+    def __init__(self, search_space: StrategySearchSpace):
         """
-        初始化进化算法策略生成器
+        初始化生成器。
+        :param search_space: 一个定义了策略生成搜索空间的 StrategySearchSpace 对象。
         """
-        self.evaluator = evaluator
+        self.search_space = self._convert_search_space(search_space)
 
-    def initialize_population(self, trader_type: str, size: int) -> list[GeneratedStrategy]:
-        """
-        初始化种群
-
-        Args:
-            trader_type: 交易者类型
-            size: 种群大小
-
-        Returns:
-            初始种群
-        """
-        population = []
-
-        # 基于交易者类型定义参数范围
-        param_ranges = self._get_param_ranges_by_trader_type(trader_type)
-        indicator_pools = self._get_indicator_pools_by_trader_type(trader_type)
-
-        for i in range(size):
-            # 随机生成策略配置
-            config = self._generate_random_config(
-                strategy_id=f"{trader_type}_{i:03d}",
-                param_ranges=param_ranges,
-                indicator_pool=indicator_pools,
-            )
-
-            # 创建GeneratedStrategy实例
-            strategy = GeneratedStrategy(config)
-            population.append(strategy)
-
-        return population
-
-    def _get_param_ranges_by_trader_type(self, trader_type: str) -> dict[str, Any]:
-        """根据交易者类型获取参数范围"""
-        base_ranges = {
-            "position_size": (0.05, 0.3),
-            "stop_loss": (0.02, 0.1),
-            "take_profit": (0.05, 0.2),
-            "lookback_period": (5, 50),
-        }
-
-        type_specific = {
-            "STABLE": {
-                "risk_tolerance": (0.1, 0.3),
-                "rebalance_frequency": (5, 20),
-            },
-            "TREND": {
-                "trend_threshold": (0.02, 0.08),
-                "momentum_period": (10, 30),
-            },
-            "OPPORTUNISTIC": {
-                "volatility_threshold": (0.15, 0.4),
-                "quick_profit_target": (0.03, 0.12),
-            },
-            "EXPLORER": {
-                "exploration_rate": (0.2, 0.8),
-                "novelty_weight": (0.1, 0.5),
-            },
-        }
-
-        result = base_ranges.copy()
-        result.update(type_specific.get(trader_type, {}))
-        return result
-
-    def _get_indicator_pools_by_trader_type(self, trader_type: str) -> list[str]:
-        """根据交易者类型获取指标池"""
-        base_indicators = ["SMA", "EMA", "RSI", "MACD"]
-
-        type_specific = {
-            "STABLE": ["SMA", "EMA", "BB"],  # 稳定型偏好趋势指标
-            "TREND": ["MACD", "EMA", "ADX", "PSAR"],  # 趋势型偏好动量指标
-            "OPPORTUNISTIC": ["RSI", "STOCH", "CCI", "WILLIAMS"],  # 机会型偏好震荡指标
-            "EXPLORER": ["ATR", "OBV", "MFI", "TRIX"],  # 探索型偏好新颖指标
-        }
-
-        return type_specific.get(trader_type, base_indicators)
-
-    def _generate_random_config(
-        self, strategy_id: str, param_ranges: dict[str, Any], indicator_pool: list[str]
-    ) -> GeneratedStrategyConfig:
-        """生成随机策略配置"""
-        import random
-
-        from .generated_strategy import GeneratedStrategyConfig
-
-        # 随机选择参数值
-        parameters = {}
-        for param, range_val in param_ranges.items():
-            if isinstance(range_val, tuple) and len(range_val) == 2:
-                parameters[param] = random.uniform(range_val[0], range_val[1])
-            else:
-                parameters[param] = range_val
-
-        # 随机选择指标
-        num_indicators = random.randint(2, min(4, len(indicator_pool)))
-        selected_indicators = random.sample(indicator_pool, num_indicators)
-
+    def _convert_search_space(self, search_space_obj: StrategySearchSpace) -> dict:
+        """将 StrategySearchSpace 对象转换为生成器期望的字典格式。"""
         indicators = {}
-        for indicator in selected_indicators:
-            indicators[indicator] = {
-                "period": random.randint(5, 30),
-                "weight": random.uniform(0.1, 1.0),
+        # 合并所有指标空间
+        all_indicator_spaces = (
+            search_space_obj.entry_signals
+            + search_space_obj.exit_signals
+            + search_space_obj.stop_loss_rules
+            + search_space_obj.take_profit_rules
+        )
+        for ind_space in all_indicator_spaces:
+            indicators[ind_space.name] = {
+                "indicator_class": ind_space.indicator_class,
+                "params": {p.name: p.range for p in ind_space.parameters},
             }
 
-        # 生成决策逻辑
-        decision_logic = {
-            "entry_conditions": self._generate_entry_conditions(selected_indicators),
-            "exit_conditions": self._generate_exit_conditions(),
-            "position_sizing": "fixed",
-        }
-
-        return GeneratedStrategyConfig(
-            id=strategy_id,
-            name=f"Generated_{strategy_id}",
-            version="1.0",
-            description=f"Auto-generated strategy for {strategy_id}",
-            parameters=parameters,
-            indicators=indicators,
-            decision_logic=decision_logic,
-            risk_management={"max_drawdown": 0.15, "max_positions": 5},
-        )
-
-    def _generate_entry_conditions(self, indicators: list[str]) -> dict[str, Any]:
-        """生成入场条件"""
-        import random
-
-        selected_indicators = random.sample(indicators, min(3, len(indicators)))
-        conditions = {}
-
-        for indicator in selected_indicators:
-            if indicator == "RSI":
-                conditions[f"{indicator}_threshold"] = random.uniform(20, 80)
-            elif indicator in ["SMA", "EMA"]:
-                conditions[f"{indicator}_period"] = random.randint(5, 50)
-            else:
-                conditions[f"{indicator}_enabled"] = True
-
-        return {"logic": "AND", "conditions": conditions}
-
-    def _generate_exit_conditions(self) -> dict[str, Any]:
-        """生成出场条件"""
-        import random
+        # 预定义买卖条件
+        buy_conditions = [
+            ("RSI", "<", 30),
+            ("MACD", ">", 0),
+            ("CCI", "<", -100),
+        ]
+        sell_conditions = [
+            ("RSI", ">", 70),
+            ("MACD", "<", 0),
+            ("CCI", ">", 100),
+        ]
 
         return {
-            "stop_loss": random.uniform(0.02, 0.1),
-            "take_profit": random.uniform(0.05, 0.2),
-            "trailing_stop": random.choice([True, False]),
+            "indicators": indicators,
+            "buy_conditions": buy_conditions,
+            "sell_conditions": sell_conditions,
+            "symbols": ["AAPL", "GOOG", "MSFT"],  # Default symbols
         }
 
-    def _select_two_parents(
-        self, parents: list[GeneratedStrategy], fitness_scores: list[float]
-    ) -> tuple[GeneratedStrategy, GeneratedStrategy]:
-        """从父代中选择两个个体进行交叉"""
-        import random
+    def _resolve_conditions(
+        self, conditions_sample: list[tuple[str, str, Any]], indicator_map: dict[str, list[str]]
+    ) -> list[tuple[str, str, Any]]:
+        """解析条件中的指标引用"""
+        resolved = []
+        for cond in conditions_sample:
+            indicator_name, operator, value_or_indicator = cond
+            # 解析左侧指标
+            if indicator_name not in indicator_map:
+                continue  # 跳过不存在的指标
+            instance_id = secrets.choice(indicator_map[indicator_name])
 
-        if len(parents) >= 2:
-            selected = random.sample(parents, 2)
-            return selected[0], selected[1]
-        elif len(parents) == 1:
-            return parents[0], parents[0]
-        else:
-            # 应该不会到这里，但为了安全
-            raise ValueError("No parents available for crossover")
-
-    def evolve_population(self, population: list[GeneratedStrategy]) -> list[GeneratedStrategy]:
-        """
-        进化种群
-
-        Args:
-            population: 当前种群
-
-        Returns:
-            进化后的种群
-        """
-        if len(population) < 2:
-            return population
-
-        # 评估适应度 - 使用内部方法计算适应度
-        fitness_scores = []
-        for strategy in population:
-            # 使用内部方法计算适应度，暂时传入空的市场数据
-            import pandas as pd
-
-            empty_market_data = pd.DataFrame()
-            fitness = self._calculate_fitness(strategy, empty_market_data)
-            fitness_scores.append(fitness)
-
-        # 选择父代
-        parents = self.select_parents(population, fitness_scores)
-
-        # 生成新种群
-        new_population = []
-
-        # 保留精英个体（前20%）
-        elite_count = max(1, len(population) // 5)
-        sorted_indices = sorted(
-            range(len(population)), key=lambda i: fitness_scores[i], reverse=True
-        )
-        for i in range(elite_count):
-            new_population.append(population[sorted_indices[i]])
-
-        # 交叉和变异生成剩余个体
-        while len(new_population) < len(population):
-            if len(parents) >= 2:
-                parent1, parent2 = self._select_two_parents(parents, fitness_scores)
-                child1, child2 = self.crossover(parent1, parent2)
-
-                # 变异
-                child1 = self.mutate(child1)
-                child2 = self.mutate(child2)
-
-                new_population.extend([child1, child2])
+            # 解析右侧值或指标
+            if isinstance(value_or_indicator, str) and value_or_indicator in indicator_map:
+                value_instance_id = secrets.choice(indicator_map[value_or_indicator])
+                resolved.append((instance_id, operator, value_instance_id))
             else:
-                # 如果父代不足，复制现有个体并变异
-                parent = parents[0] if parents else population[0]
-                child = self.mutate(parent)
-                new_population.append(child)
+                # 字面量值
+                resolved.append((instance_id, operator, value_or_indicator))
+        return resolved
 
-        # 确保种群大小一致
-        return new_population[: len(population)]
-
-    def evaluate_fitness(
-        self, population: list[GeneratedStrategy], market_data: pd.DataFrame
-    ) -> list[float]:
+    def generate(self, strategy_id: str) -> GeneratedStrategy:
         """
-        评估种群适应度
-
-        Args:
-            population: 待评估的种群
-            market_data: 市场数据
-
-        Returns:
-            每个个体的适应度值
+        生成一个新的策略配置实例。
+        :param strategy_id: 新生成策略的唯一标识符。
+        :return: 一个 GeneratedStrategy 数据类的实例。
         """
-        return self._calculate_population_fitness(population, market_data)
+        max_attempts = 100  # 防止无限递归
+        for _ in range(max_attempts):
+            # 1. 生成指标实例配置
+            num_indicators = secrets.randbelow(min(len(self.search_space["indicators"]), 5)) + 1
+            indicator_names_to_use = random.sample(list(self.search_space["indicators"].keys()), num_indicators)
 
-    def _calculate_population_fitness(
-        self, population: list[GeneratedStrategy], market_data: pd.DataFrame
-    ) -> list[float]:
+            indicators_config = []
+            indicator_map = {}
+            for name in indicator_names_to_use:
+                indicator_data = self.search_space["indicators"][name]
+                instance_id = f"{name}_{secrets.token_hex(4)}"
+                indicator_params = {
+                    "name": name,
+                    "id": instance_id,
+                    "indicator_class": indicator_data.get("indicator_class"),
+                }
+                # 生成参数值
+                params_space = indicator_data.get("params", {})
+                for param_name, values in params_space.items():
+                    if not values:
+                        continue
+                    indicator_params[param_name] = secrets.choice(values)
+
+                indicators_config.append(indicator_params)
+                if name not in indicator_map:
+                    indicator_map[name] = []
+                indicator_map[name].append(instance_id)
+
+            # 2. 生成买卖条件
+            num_buy_conditions = secrets.randbelow(len(self.search_space.get("buy_conditions", []))) + 1
+            num_sell_conditions = secrets.randbelow(len(self.search_space.get("sell_conditions", []))) + 1
+            buy_conditions_sample = random.sample(self.search_space.get("buy_conditions", []), num_buy_conditions)
+            sell_conditions_sample = random.sample(self.search_space.get("sell_conditions", []), num_sell_conditions)
+
+            buy_conditions = self._resolve_conditions(buy_conditions_sample, indicator_map)
+            sell_conditions = self._resolve_conditions(sell_conditions_sample, indicator_map)
+
+            # 只有在条件不为空时才返回，否则继续尝试
+            if buy_conditions and sell_conditions:
+                # 构建策略内容
+                strategy_content = {
+                    "class": "autogen.generated_strategy.GeneratedStrategy",
+                    "symbols": self.search_space.get("symbols", ["AAPL", "GOOG"]),
+                    "params": {
+                        "indicators": indicators_config,
+                        "buy_logic": {"operator": "AND", "conditions": buy_conditions},
+                        "sell_logic": {"operator": "AND", "conditions": sell_conditions},
+                    },
+                }
+
+                return GeneratedStrategy(
+                    strategy_id=strategy_id,
+                    content=strategy_content,
+                    language="python",
+                    parameters=strategy_content["params"],
+                    symbols=self.search_space.get("symbols", ["AAPL", "GOOG"]),
+                )
+
+        # 如果尝试了最大次数仍未成功，生成一个简单的策略
+        logger.warning(f"Failed to generate valid strategy after {max_attempts} attempts, returning a simple one")
+        return GeneratedStrategy(
+            parameters={
+                "indicators": [],
+                "buy_logic": {"operator": "AND", "conditions": []},
+                "sell_logic": {"operator": "AND", "conditions": []},
+            },
+            symbols=self.search_space.get("symbols", ["AAPL", "GOOG"]),
+        )
+
+    def mutate(self, strategy: GeneratedStrategy, max_retries: int = 10) -> GeneratedStrategy:
         """
-        计算种群中所有策略的适应度
-
-        Args:
-            population: 策略种群
-            market_data: 市场数据
-
-        Returns:
-            适应度分数列表
+        对给定的策略进行变异，生成一个新的策略实例。
+        :param strategy: 要变异的原始策略。
+        :param max_retries: 在放弃之前尝试变异的最大次数。
+        :return: 一个新的、经过变异的 GeneratedStrategy 实例，如果失败则返回原策略副本。
         """
-        fitness_scores = []
+        for _ in range(max_retries):
+            mutated_strategy = copy.deepcopy(strategy)
+            params = mutated_strategy.parameters
 
-        for i, strategy in enumerate(population):
-            try:
-                fitness = self._calculate_fitness(strategy, market_data)
-                fitness_scores.append(fitness)
-                logger.debug(f"策略 {i} 适应度: {fitness:.4f}")
-            except Exception as e:
-                logger.error(f"计算策略 {i} 适应度时发生错误: {e}")
-                fitness_scores.append(0.1)  # 惩罚性低分
+            # 定义变异算子及其概率
+            mutation_operators = {
+                self._mutate_indicator_parameter: 0.4,
+                self._mutate_add_condition: 0.2,
+                self._mutate_remove_condition: 0.2,
+                self._mutate_env_affinity: 0.1,
+                self._mutate_add_indicator: 0.05,
+                self._mutate_remove_indicator: 0.05,
+            }
 
-        return fitness_scores
+            # 选择变异算子
+            operator_func = random.choices(
+                list(mutation_operators.keys()), weights=list(mutation_operators.values()), k=1
+            )[0]
 
-    def _calculate_fitness(self, strategy: GeneratedStrategy, market_data: pd.DataFrame) -> float:
-        """
-        计算策略适应度
+            # 执行变异
+            success = operator_func(mutated_strategy)
 
-        Args:
-            strategy: 策略实例
-            market_data: 市场数据
+            if success:
+                mutated_strategy.last_updated_timestamp = datetime.utcnow()
 
-        Returns:
-            适应度分数（0-1之间，越高越好）
-        """
-        try:
-            # 使用evaluator计算详细评估结果
-            from core.enums import TraderType
+                # 验证和修复条件
+                available_ids = [ind["id"] for ind in params.get("indicators", [])]
+                if params.get("buy_logic", {}).get("conditions"):
+                    params["buy_logic"]["conditions"] = self._validate_and_repair_conditions(
+                        params["buy_logic"]["conditions"], available_ids
+                    )
+                if params.get("sell_logic", {}).get("conditions"):
+                    params["sell_logic"]["conditions"] = self._validate_and_repair_conditions(
+                        params["sell_logic"]["conditions"], available_ids
+                    )
 
-            # 准备评估所需的数据格式
-            all_data = {"default_symbol": market_data}
-            market_env_history = market_data.copy()
-            population_phenotypes: list[Any] = []  # 空列表，因为这是单个策略评估
+                # 确保逻辑不为空
+                if params.get("buy_logic", {}).get("conditions") and params.get("sell_logic", {}).get("conditions"):
+                    # 更新内容
+                    strategy_content = {
+                        "class": "autogen.generated_strategy.GeneratedStrategy",
+                        "symbols": self.search_space.get("symbols", ["AAPL", "GOOG"]),
+                        "params": params,
+                    }
+                    mutated_strategy.content = strategy_content
+                    mutated_strategy.last_updated_timestamp = datetime.utcnow()
+                    return mutated_strategy
 
-            # 调用evaluator进行评估
-            evaluation_result = self.evaluator.evaluate(
-                strategy_config=strategy.config.__dict__,  # 使用__dict__而不是to_dict()
-                trader_type=TraderType.EXPLORER,  # 使用EXPLORER而不是GENETIC
-                all_data=all_data,
-                market_env_history=market_env_history,
-                population_phenotypes=population_phenotypes,
-            )
-
-            # 从评估结果中提取关键指标
-            general_perf = evaluation_result.get("general_performance", {})
-            contextual_perf = evaluation_result.get("contextual_performance", {})
-            novelty_score: float = evaluation_result.get("novelty_score", 0.0)
-
-            # 计算综合适应度分数
-            fitness_score = 0.0
-
-            # 基础性能权重 (60%)
-            fitness_score += general_perf.get("return", 0.0) * 0.2  # 收益率
-            fitness_score += (
-                max(0, 1 - general_perf.get("max_drawdown", 1.0)) * 0.15
-            )  # 最大回撤（转为正向指标）
-            fitness_score += general_perf.get("win_rate", 0.0) * 0.1  # 胜率
-            fitness_score += (
-                max(0, min(1, (general_perf.get("sharpe", 0.0) + 2) / 4)) * 0.15
-            )  # 夏普比率（归一化到0-1）
-
-            # 情境性能权重 (30%)
-            fitness_score += contextual_perf.get("alpha", 0.0) * 0.15  # 超额收益
-            fitness_score += contextual_perf.get("volatility_adaptation", 0.0) * 0.15
-
-            # 新颖性权重 (10%)
-            fitness_score += novelty_score * 0.1
-
-            # 确保适应度在合理范围内
-            fitness_score = float(max(0.0, min(1.0, fitness_score)))
-
-            return fitness_score
-
-        except Exception as e:
-            logger.error(f"计算适应度时发生错误: {e}")
-            # 返回较低的适应度分数作为惩罚
-            return 0.0
-
-    def select_parents(
-        self, population: list[GeneratedStrategy], fitness_scores: list[float]
-    ) -> list[GeneratedStrategy]:
-        """
-        选择父代
-
-        Args:
-            population: 当前种群
-            fitness_scores: 适应度分数
-
-        Returns:
-            选中的父代
-        """
-        # 轮盘赌选择
-        total_fitness = sum(fitness_scores)
-        if total_fitness <= 0:
-            # 如果所有适应度都为负或零，随机选择
-            return population[: min(len(population), 4)]
-
-        # 计算选择概率
-        selection_probs = [f / total_fitness for f in fitness_scores]
-
-        # 选择父代数量（种群的一半）
-        parent_count = max(2, len(population) // 2)
-        parents = []
-
-        import random
-
-        for _ in range(parent_count):
-            # 轮盘赌选择
-            rand_val = random.random()
-            cumulative_prob = 0.0  # 明确指定为float类型
-            for i, prob in enumerate(selection_probs):
-                cumulative_prob += prob
-                if rand_val <= cumulative_prob:
-                    parents.append(population[i])
-                    break
-
-        return parents if parents else population[:2]
-
-    def crossover(
-        self, parent1: GeneratedStrategy, parent2: GeneratedStrategy
-    ) -> tuple[GeneratedStrategy, GeneratedStrategy]:
-        """
-        交叉操作
-
-        Args:
-            parent1: 第一个父代
-            parent2: 第二个父代
-
-        Returns:
-            两个子代策略
-        """
-        # 获取父代配置
-        config1 = parent1.config.__dict__.copy()
-        config2 = parent2.config.__dict__.copy()
-
-        # 执行单点交叉
-        child1_config, child2_config = self._crossover_configs(config1, config2)
-
-        # 创建子代策略
-        from .generated_strategy import GeneratedStrategyConfig
-
-        child1 = GeneratedStrategy(GeneratedStrategyConfig(**child1_config))
-        child2 = GeneratedStrategy(GeneratedStrategyConfig(**child2_config))
-
-        return child1, child2
-
-    def _crossover_configs(
-        self, config1: dict[str, Any], config2: dict[str, Any]
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
-        """
-        配置交叉操作（基于现有genetic_trader.crossover模式）
-        """
-        child1_config = config1.copy()
-        child2_config = config2.copy()
-
-        # 随机选择交叉点
-        keys = list(config1.keys())
-        if len(keys) > 1:
-            import secrets
-
-            crossover_point = secrets.randbelow(len(keys) - 1) + 1
-            for i in range(crossover_point, len(keys)):
-                key = keys[i]
-                # 交换配置值
-                if key in config2:
-                    child1_config[key], child2_config[key] = config2[key], config1[key]
-
-        return child1_config, child2_config
-
-    def mutate(self, strategy: GeneratedStrategy) -> GeneratedStrategy:
-        """
-        变异操作
-
-        Args:
-            strategy: 待变异的策略
-
-        Returns:
-            变异后的策略
-        """
-        # 复制策略配置
-        config_dict = strategy.config.__dict__.copy()
-
-        # 变异参数
-        mutation_rate = 0.1  # 10%的参数发生变异
-        mutation_strength = 0.1  # 变异强度
-
-        import random
-
-        import numpy as np
-
-        # 对parameters字段进行变异
-        if "parameters" in config_dict and isinstance(config_dict["parameters"], dict):
-            mutated_params = config_dict["parameters"].copy()
-
-            for key, value in mutated_params.items():
-                if random.random() < mutation_rate:
-                    if isinstance(value, int | float):
-                        # 数值参数：添加高斯噪声
-                        noise = np.random.normal(0, abs(value) * mutation_strength)
-                        mutated_params[key] = value + noise
-                    elif isinstance(value, bool):
-                        # 布尔参数：随机翻转
-                        mutated_params[key] = not value
-                    elif isinstance(value, str):
-                        # 字符串参数：从预定义选项中随机选择
-                        options = self._get_string_options(key)
-                        if options and value in options:
-                            mutated_params[key] = random.choice(options)
-
-            config_dict["parameters"] = mutated_params
-
-        # 创建变异后的策略
-        from .generated_strategy import GeneratedStrategyConfig
-
-        mutated_config = GeneratedStrategyConfig(**config_dict)
-        return GeneratedStrategy(mutated_config)
-
-    def _get_string_options(self, param_name: str) -> list[str]:
-        """获取字符串参数的可选值"""
-        options_map = {
-            "signal_type": ["buy", "sell", "hold"],
-            "trend_direction": ["up", "down", "sideways"],
-            "market_regime": ["bull", "bear", "volatile"],
+        # 变异失败，返回原策略副本
+        strategy_content = {
+            "class": "autogen.generated_strategy.GeneratedStrategy",
+            "symbols": self.search_space.get("symbols", ["AAPL", "GOOG"]),
+            "params": copy.deepcopy(strategy.parameters),
         }
-        return options_map.get(param_name, [])
+        return GeneratedStrategy(
+            strategy_id=strategy.strategy_id,
+            content=strategy_content,
+            language="python",
+            parameters=copy.deepcopy(strategy.parameters),
+            env_affinity=copy.deepcopy(strategy.env_affinity),
+            creation_timestamp=strategy.creation_timestamp,
+            last_updated_timestamp=datetime.utcnow(),
+        )
+
+    def _mutate_indicator_parameter(self, strategy: GeneratedStrategy) -> bool:
+        """变异指标参数"""
+        params = strategy.parameters
+        indicators = params.get("indicators", [])
+        if not indicators:
+            return False
+
+        # 随机选择一个指标
+        indicator = random.choice(indicators)
+        indicator_name = indicator["name"]
+        if indicator_name not in self.search_space["indicators"]:
+            return False
+
+        # 获取可变异参数
+        param_space = self.search_space["indicators"][indicator_name]["params"]
+        mutable_params = [p for p in param_space if p in indicator]
+        if not mutable_params:
+            return False
+
+        # 随机选择一个参数进行变异
+        param_name = random.choice(mutable_params)
+        new_value = secrets.choice(param_space[param_name])
+        indicator[param_name] = new_value
+        return True
+
+    def _mutate_add_condition(self, strategy: GeneratedStrategy) -> bool:
+        """添加条件"""
+        params = strategy.parameters
+        # 随机选择添加买入或卖出条件
+        if random.choice([True, False]):
+            target = "buy_logic"
+            conditions_pool = self.search_space.get("buy_conditions", [])
+        else:
+            target = "sell_logic"
+            conditions_pool = self.search_space.get("sell_conditions", [])
+
+        if not conditions_pool:
+            return False
+
+        # 获取可用指标
+        indicator_map = {}
+        for ind in params.get("indicators", []):
+            if ind["name"] not in indicator_map:
+                indicator_map[ind["name"]] = []
+            indicator_map[ind["name"]].append(ind["id"])
+
+        # 随机选择条件
+        new_condition = random.choice(conditions_pool)
+        resolved_condition = self._resolve_conditions([new_condition], indicator_map)
+        if not resolved_condition:
+            return False
+
+        # 添加条件
+        if target not in params:
+            params[target] = {"operator": "AND", "conditions": []}
+        params[target]["conditions"].extend(resolved_condition)
+        return True
+
+    def _mutate_remove_condition(self, strategy: GeneratedStrategy) -> bool:
+        """移除条件"""
+        params = strategy.parameters
+        # 随机选择移除买入或卖出条件
+        if random.choice([True, False]):
+            target = "buy_logic"
+        else:
+            target = "sell_logic"
+
+        if target not in params or not params[target].get("conditions"):
+            return False
+
+        conditions = params[target]["conditions"]
+        if len(conditions) <= 1:  # 至少保留一个条件
+            return False
+
+        # 随机移除一个条件
+        conditions.remove(random.choice(conditions))
+        return True
+
+    def _mutate_env_affinity(self, strategy: GeneratedStrategy) -> bool:
+        """变异环境亲和度"""
+        env_labels = ["stable", "trend", "opportunistic", "explorer"]
+        # 随机调整一个环境的亲和度
+        if strategy.env_affinity:
+            env_to_mutate = random.choice(list(strategy.env_affinity.keys()))
+            new_value = random.uniform(0, 1)
+            strategy.env_affinity[env_to_mutate] = new_value
+            # 重新归一化
+            total = sum(strategy.env_affinity.values())
+            strategy.env_affinity = {k: v / total for k, v in strategy.env_affinity.items()}
+        else:
+            # 初始化亲和度
+            affinity_scores = {env: random.uniform(0, 1) for env in env_labels}
+            total = sum(affinity_scores.values())
+            strategy.env_affinity = {env: score / total for env, score in affinity_scores.items()}
+        return True
+
+    def _mutate_add_indicator(self, strategy: GeneratedStrategy) -> bool:
+        """添加指标"""
+        params = strategy.parameters
+        all_indicators = list(self.search_space["indicators"].keys())
+        if not all_indicators:
+            return False
+
+        new_indicator_name = random.choice(all_indicators)
+        indicator_data = self.search_space["indicators"][new_indicator_name]
+        instance_id = f"{new_indicator_name}_{secrets.token_hex(4)}"
+        new_indicator = {
+            "name": new_indicator_name,
+            "id": instance_id,
+            "indicator_class": indicator_data.get("indicator_class"),
+        }
+        # 生成参数值
+        params_space = indicator_data.get("params", {})
+        for param_name, values in params_space.items():
+            if values:
+                new_indicator[param_name] = secrets.choice(values)
+
+        params.setdefault("indicators", []).append(new_indicator)
+        return True
+
+    def _mutate_remove_indicator(self, strategy: GeneratedStrategy) -> bool:
+        """移除指标"""
+        params = strategy.parameters
+        indicators = params.get("indicators", [])
+        if len(indicators) <= 1:  # 至少保留一个指标
+            return False
+
+        # 随机移除一个指标
+        removed_indicator = random.choice(indicators)
+        indicators.remove(removed_indicator)
+
+        # 移除相关条件
+        removed_id = removed_indicator["id"]
+        for logic_type in ["buy_logic", "sell_logic"]:
+            if logic_type in params and params[logic_type].get("conditions"):
+                params[logic_type]["conditions"] = [
+                    cond for cond in params[logic_type]["conditions"] if removed_id not in str(cond)
+                ]
+        return True
+
+    def _validate_and_repair_conditions(
+        self, conditions: list[tuple[str, str, Any]], available_ids: list[str]
+    ) -> list[tuple[str, str, Any]]:
+        """验证和修复条件中的指标引用"""
+        if not conditions:
+            return []
+
+        repaired_conditions = []
+        for cond in conditions:
+            if len(cond) != 3:
+                continue
+
+            indicator_id, operator, value = cond
+            # 验证指标ID是否存在
+            if indicator_id not in available_ids:
+                continue
+
+            # 如果是指标引用，验证被引用指标是否存在
+            if isinstance(value, str) and value not in available_ids:
+                continue
+
+            repaired_conditions.append(cond)
+
+        # 确保至少有一个条件
+        if not repaired_conditions and available_ids:
+            # 添加一个简单的条件
+            indicator_id = random.choice(available_ids)
+            repaired_conditions.append((indicator_id, ">", 0))
+
+        return repaired_conditions

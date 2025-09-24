@@ -61,23 +61,7 @@ class UnifiedTrainingCoordinator:
         """协调训练过程"""
         pass
 ''',
-        "strategies/capital/event_response_templates.py": '''#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""
-事件响应模板
-"""
 
-class EventResponseTemplates:
-    """事件响应模板类"""
-
-    def __init__(self):
-        """初始化模板"""
-        self.templates = {}
-
-    def get_template(self, event_type):
-        """获取事件模板"""
-        return self.templates.get(event_type, {})
-''',
         "strategies/capital/fund_event_listener.py": '''#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """

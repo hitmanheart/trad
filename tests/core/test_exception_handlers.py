@@ -542,7 +542,7 @@ class TestIntegrationScenarios:
             strategy=ExceptionHandlingStrategy.FALLBACK,
             fallback_value=[],
         ) as ctx:
-            ctx.add_context("symbol", "000001")
+            ctx.add_context("symbol", "000001.SZ")
             ctx.add_context("date_range", "2024-01-01 to 2024-12-31")
 
             # 模拟数据处理失败

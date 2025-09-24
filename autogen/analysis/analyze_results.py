@@ -11,11 +11,11 @@ def clear_collection(db_name="autogen_results", collection_name="generations"):
         db = client[db_name]
         collection = db[collection_name]
         result = collection.delete_many({})
-        print(f"Cleared {result.deleted_count} documents from collection '{collection_name}'")
+        print(f"清除了 {result.deleted_count} 条文档，从集合 '{collection_name}'。")
     except pymongo.errors.ConnectionFailure as e:
-        print(f"Failed to connect to MongoDB: {e}")
+        print(f"无法连接到MongoDB: {e}")
     except Exception as e:
-        print(f"Error occurred while clearing collection: {e}")
+        print(f"清除集合时发生错误: {e}")
     finally:
         if "client" in locals() and client:
             client.close()
@@ -23,70 +23,68 @@ def clear_collection(db_name="autogen_results", collection_name="generations"):
 
 def analyze_latest_generation(db_name="autogen_results", collection_name="generations"):
     """
-    Connect to MongoDB, retrieve the latest generation data, and perform analysis.
+    连接到MongoDB，获取最新一代的数据，并进行分析。
     """
     try:
         client = pymongo.MongoClient("mongodb://mongo:27017/")
         db = client[db_name]
         collection = db[collection_name]
 
-        # Find the latest generation
+        # 找到最新的一代
         latest_generation_doc = collection.find_one(sort=[("generation", pymongo.DESCENDING)])
 
         if not latest_generation_doc:
-            print("No evolution results found in the database.")
+            print("在数据库中没有找到任何进化结果。")
             return
 
         generation = latest_generation_doc["generation"]
-        print(f"--- Analyzing Generation {generation} ---")
+        print(f"--- 分析第 {generation} 代 ---")
 
-        # Analyze best strategies and species for each trader type
+        # 分析每个交易员类型的最佳策略和种群
         for trader_type, data in latest_generation_doc["best_strategies_by_trader"].items():
-            print(f"\n=== Trader Type: {trader_type} ===")
+            print(f"\n=== 交易员类型: {trader_type} ===")
 
             if not data or not isinstance(data, list):
-                print(
-                    "  No best strategies found for this trader type or data format is incorrect."
-                )
+                print("  没有找到该交易员类型的最佳策略或数据格式不正确。")
                 continue
 
-            # data is a list, each element is a tuple [strategy_dict, eval_results]
-            # We analyze the first (best) strategy
+            # data 是一个列表，每个元素是一个包含 [strategy_dict, eval_results] 的列表
+            # 我们分析第一个（最佳）策略
             best_strategy_pair = data[0]
 
-            # Directly unpack through indexing
+            # 直接通过索引解包
             strategy_dict, eval_results = best_strategy_pair
 
             if not strategy_dict or not eval_results:
-                print("  Data structure incomplete, missing 'strategy' or 'evaluation'.")
+                print("  数据结构不完整，缺少 'strategy' 或 'evaluation'。")
                 continue
 
-            print("\n  [Best Strategy]")
+            print("\n  [最佳策略]")
             print(f"    ID: {strategy_dict.get('id')}")
-            print(f"    Trader Type: {strategy_dict.get('trader_type')}")
+            print(f"    交易员类型: {strategy_dict.get('trader_type')}")
 
-            print("\n    [Indicator Configuration]")
+            print("\n    [指标配置]")
             for indicator in strategy_dict.get("indicators", []):
                 print(f"      - {indicator.get('name')} (ID: {indicator.get('id')})")
-                print(f"        Parameters: {indicator.get('params')}")
+                print(f"        参数: {indicator.get('params')}")
 
-            print("\n    [Evaluation Results]")
+            print("\n    [评估结果]")
             performance = eval_results.get("performance", {})
             if performance:
                 df = pd.DataFrame.from_dict(performance, orient="index", columns=["Value"])
                 print(df)
 
                 if performance.get("total_trades", 0) == 0:
-                    print("\n  [Diagnosis]: Strategy did not produce any trades.")
+                    print("\n  [诊断]: 策略没有产生任何交易。")
                 else:
-                    print("\n  [Diagnosis]: Strategy produced trades.")
+                    print("\n  [诊断]: 策略产生了交易。")
             else:
-                print("    No valid evaluation results found.")
+                print("    没有找到有效的评估结果。")
 
     except pymongo.errors.ConnectionFailure as e:
-        print(f"Failed to connect to MongoDB: {e}")
+        print(f"无法连接到MongoDB: {e}")
     except Exception as e:
-        print(f"Error occurred during analysis: {e}")
+        print(f"分析过程中发生错误: {e}")
     finally:
         if "client" in locals() and client:
             client.close()

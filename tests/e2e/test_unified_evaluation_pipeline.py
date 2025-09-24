@@ -20,7 +20,6 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 import pytest
-from unified_training_evaluator import UnifiedTrainingEvaluator
 
 from contracts.evaluation_contracts import (
     EvaluationConfig,
@@ -28,6 +27,7 @@ from contracts.evaluation_contracts import (
     EvaluationRequest,
     EvaluatorType,
 )
+from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 
 
 class TestUnifiedEvaluationPipeline:

@@ -1,8 +1,8 @@
 from typing import Any
 
+from core.evaluation.enhanced_reward_mechanism import EnhancedRewardMechanism
 from core.evaluation.feedback_analyzer import FeedbackAnalyzer
 from core.performance_analyzer import PerformanceAnalyzer
-from strategies.evolutionary_optimizer import RewardMechanism
 
 
 class SSOTEvaluator:
@@ -16,7 +16,7 @@ class SSOTEvaluator:
 
     def __init__(
         self,
-        reward_mechanism: RewardMechanism,
+        reward_mechanism: EnhancedRewardMechanism,
         feedback_analyzer: FeedbackAnalyzer | None = None,
         performance_analyzer: PerformanceAnalyzer | None = None,
     ):
@@ -81,3 +81,28 @@ class SSOTEvaluator:
             self.correlate_decision_to_performance(trace_id)
 
         return self.correlation_results
+
+    def get_latest_performance_summary(self) -> dict[str, Any]:
+        """
+        获取最新的性能摘要。
+        
+        Returns:
+            包含最新性能指标的字典。
+        """
+        if not self.performance_analyzer:
+            return {"error": "PerformanceAnalyzer not initialized."}
+        
+        # 获取性能分析结果
+        analysis_results = self.performance_analyzer.get_analysis_results()
+        
+        # 提取关键性能指标作为摘要
+        summary = {
+            "timestamp": "placeholder_timestamp",  # 实际场景中使用真实时间戳
+            "total_return": analysis_results.get("total_return", 0.0),
+            "sharpe_ratio": analysis_results.get("sharpe_ratio", 0.0),
+            "max_drawdown": analysis_results.get("max_drawdown", 0.0),
+            "volatility": analysis_results.get("volatility", 0.0),
+            "win_rate": analysis_results.get("win_rate", 0.0),
+        }
+        
+        return summary

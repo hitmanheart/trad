@@ -16,13 +16,14 @@ from typing import Any
 
 import pandas as pd
 
-from .training_utils import (
+from indicators import (
     DataPreprocessing,
     FeatureEngineering,
     RiskMetrics,
     TechnicalIndicators,
     safe_divide,
 )
+
 from .unified_training_engine import (
     TrainingConfig,
     TrainingResult,
@@ -86,6 +87,34 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
 
         logger.info(f"训练数据准备完成，训练集: {len(train_data)}, 验证集: {len(val_data)}")
         return train_data, val_data
+
+    def create_model(self, **kwargs):
+        """
+        构建趋势型模型实例 - 最小实现
+        根据配置的模型类型来构建相应的模型
+        """
+        logger.info("开始构建趋势型模型（最小实现）")
+
+        try:
+            # 最小可运行实现：根据模型类型返回占位模型
+            if self.config.model_type == ModelType.REINFORCEMENT_LEARNING:
+                # 返回强化学习模型占位符
+                logger.info("创建趋势型强化学习模型占位符")
+                return None  # 实际实现中应返回PPO/A2C等RL模型
+            
+            elif self.config.model_type == ModelType.SUPERVISED_LEARNING:
+                # 返回监督学习模型占位符
+                logger.info("创建趋势型监督学习模型占位符")
+                return None  # 实际实现中应返回神经网络模型
+            
+            else:
+                # 默认返回强化学习模型
+                logger.info("使用默认趋势型强化学习模型")
+                return None
+
+        except Exception as e:
+            logger.error(f"趋势型模型构建失败: {e}")
+            raise ValueError(f"无法构建趋势型模型: {e}") from e
 
     def _trend_feature_engineering(self, data: pd.DataFrame) -> pd.DataFrame:
         """
@@ -328,6 +357,34 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine):
 
         logger.info(f"训练数据准备完成，训练集: {len(train_data)}, 验证集: {len(val_data)}")
         return train_data, val_data
+
+    def create_model(self, **kwargs):
+        """
+        构建机会主义模型实例 - 最小实现
+        根据配置的模型类型来构建相应的模型
+        """
+        logger.info("开始构建机会主义模型（最小实现）")
+
+        try:
+            # 最小可运行实现：根据模型类型返回占位模型
+            if self.config.model_type == ModelType.REINFORCEMENT_LEARNING:
+                # 返回强化学习模型占位符
+                logger.info("创建机会主义强化学习模型占位符")
+                return None  # 实际实现中应返回DQN/SAC等适合高频交易的RL模型
+            
+            elif self.config.model_type == ModelType.SUPERVISED_LEARNING:
+                # 返回监督学习模型占位符
+                logger.info("创建机会主义监督学习模型占位符")
+                return None  # 实际实现中应返回LSTM/Transformer等时序模型
+            
+            else:
+                # 默认返回强化学习模型
+                logger.info("使用默认机会主义强化学习模型")
+                return None
+
+        except Exception as e:
+            logger.error(f"机会主义模型构建失败: {e}")
+            raise ValueError(f"无法构建机会主义模型: {e}") from e
 
     def _opportunistic_feature_engineering(self, data: pd.DataFrame) -> pd.DataFrame:
         """
@@ -599,6 +656,34 @@ class StableTrainingEngine(UnifiedTrainingEngine):
 
         logger.info(f"训练数据准备完成，训练集: {len(train_data)}, 验证集: {len(val_data)}")
         return train_data, val_data
+
+    def create_model(self, **kwargs):
+        """
+        构建稳健型模型实例 - 最小实现
+        根据配置的模型类型来构建相应的模型
+        """
+        logger.info("开始构建稳健型模型（最小实现）")
+
+        try:
+            # 最小可运行实现：根据模型类型返回占位模型
+            if self.config.model_type == ModelType.REINFORCEMENT_LEARNING:
+                # 返回强化学习模型占位符
+                logger.info("创建稳健型强化学习模型占位符")
+                return None  # 实际实现中应返回PPO/TRPO等稳定的RL模型
+            
+            elif self.config.model_type == ModelType.SUPERVISED_LEARNING:
+                # 返回监督学习模型占位符
+                logger.info("创建稳健型监督学习模型占位符")
+                return None  # 实际实现中应返回集成模型或保守的神经网络
+            
+            else:
+                # 默认返回强化学习模型
+                logger.info("使用默认稳健型强化学习模型")
+                return None
+
+        except Exception as e:
+            logger.error(f"稳健型模型构建失败: {e}")
+            raise ValueError(f"无法构建稳健型模型: {e}") from e
 
     def _stable_feature_engineering(self, data: pd.DataFrame) -> pd.DataFrame:
         """

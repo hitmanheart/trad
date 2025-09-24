@@ -11,12 +11,12 @@ from typing import Any
 import akshare as ak
 
 from core.logging.log_config import get_logger
-from news.analyzers.news_policy_baseloader import NewsPolicyBaseLoader
+from news.analyzers.news_policy_baseloader import BaseNewsLoader
 
 logger = get_logger(__name__)
 
 
-class NBSNewsLoader(NewsPolicyBaseLoader):
+class NBSNewsLoader(BaseNewsLoader):
     """
     国家统计局新闻加载器
     基于AkShare的news_cctv接口，获取国家统计局相关新闻数据。

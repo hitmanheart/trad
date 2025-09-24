@@ -135,16 +135,20 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
             List[str]: 股票代码列表
         """
         try:
-            _, spm, _ = self._initialize_components()
-            all_stocks = spm.get_stock_pool()
+            # 使用统一符号服务获取股票列表
+            from contracts.symbol_service_contracts import SymbolServiceConfig
+            from services.unified_symbol_service import UnifiedSymbolService
 
-            if all_stocks.empty:
-                logger.warning("获取到的股票池为空")
-                return []
+            config = SymbolServiceConfig(
+                use_lightweight_mode=True,
+                include_st_stocks=False,
+                config_manager=self.config_manager
+            )
+            symbol_service = UnifiedSymbolService()
+            result = symbol_service.get_stock_symbols(config)
 
-            symbols = all_stocks["symbol"].tolist()
-            logger.info(f"获取股票代码列表成功: {len(symbols)} 只股票")
-            return symbols
+            logger.info(f"获取股票代码列表成功: {result.total_count} 只股票")
+            return result.symbols
 
         except Exception as e:
             logger.error(f"获取股票代码列表失败: {e}")

@@ -23,6 +23,8 @@ class RewardFunctionType(Enum):
     PROFIT_FACTOR = "profit_factor"
     WIN_RATE = "win_rate"
     VOLATILITY_PENALTY = "volatility_penalty"
+    TOTAL_RETURN = "total_return"
+    SORTINO_RATIO = "sortino_ratio"
     CUSTOM = "custom"
 
 
@@ -66,11 +68,15 @@ class RewardResult:
     function_name: str
     weight: float = 1.0
     weighted_value: float | None = None
+    confidence: float = 1.0  # 添加confidence字段，默认为1.0
+    components: dict[str, float] | None = None  # 添加components字段用于详细分解
     metadata: dict[str, Any] | None = None
 
     def __post_init__(self):
         if self.weighted_value is None:
             self.weighted_value = self.value * self.weight
+        if self.components is None:
+            self.components = {}
         if self.metadata is None:
             self.metadata = {}
 

@@ -181,6 +181,7 @@ hpo_results/
 *~
 .trae/
 .qoder/
+.cursor/
 
 # ---------------------------
 # OS Generated Files
@@ -192,6 +193,28 @@ hpo_results/
 .Trashes
 ehthumbs.db
 Thumbs.db
+
+# ---------------------------
+# Temporary and Backup Files
+# ---------------------------
+*.bak
+*.backup
+*.tmp
+*.temp
+*~
+.#*
+\#*#
+
+# ---------------------------
+# Miscellaneous Files
+# ---------------------------
+# 防止命令行误操作生成的文件
+"ts -*"
+ts\ *
+tatus
+# 其他可能的临时文件
+*.orig
+*.rej
 
 # ---------------------------
 # Secrets & Configuration

@@ -1,196 +1,112 @@
-"""
-MongoDB适配器，用于将进化结果保存到MongoDB数据库
-实现BaseAdapter接口，提供完整的监控和持久化功能
-"""
-
-import logging
+import json
+import os
 from datetime import datetime
-from typing import Any
 
-from bson import ObjectId
+import numpy as np
+import pandas as pd
+from bson.objectid import ObjectId
 from pymongo import MongoClient
-from pymongo.collection import Collection
-from pymongo.database import Database
-
-from .base_adapter import BaseAdapter
-
-logger = logging.getLogger(__name__)
 
 
-class MongoAdapter(BaseAdapter):
+class MongoPersistenceAdapter:
     """
-    MongoDB适配器，负责将进化结果保存到MongoDB数据库
-    实现BaseAdapter接口
+    用于将进化算法的结果持久化到 MongoDB 的适配器。
     """
 
-    def __init__(
-        self,
-        connection_string: str,
-        database_name: str,
-        collection_name: str = "generation_results",
-        monitoring_collection: str = "monitoring_data",
-    ):
+    def __init__(self, db_name="autogen_results", collection_name="generations"):
         """
-        初始化MongoDB适配器
-
+        初始化 MongoDB 连接。
         Args:
-            connection_string: MongoDB连接字符串
-            database_name: 数据库名称
-            collection_name: 结果集合名称
-            monitoring_collection: 监控数据集合名称
+            db_name (str): 数据库名称。
+            collection_name (str): 集合名称。
         """
-        try:
-            self.client = MongoClient(connection_string)
-            self.db: Database = self.client[database_name]
-            self.collection: Collection = self.db[collection_name]
-            self.monitoring_collection: Collection = self.db[monitoring_collection]
-            logger.info(f"MongoAdapter connected to {database_name}")
-        except Exception as e:
-            logger.error(f"Failed to initialize MongoAdapter: {e}")
-            raise
+        mongo_host = os.getenv("MONGO_HOST", "mongo")
+        mongo_port = int(os.getenv("MONGO_PORT", 27017))
+        self.client = MongoClient(mongo_host, mongo_port)
+        self.db = self.client[db_name]
+        self.collection = self.db[collection_name]
 
-    def save_monitoring_data(self, generation: int, metrics: dict[str, dict[str, Any]]) -> None:
+    def save_generation_results(self, generation_data):
         """
-        保存监控数据（实现BaseAdapter接口）
-
+        将单代的结果保存到 MongoDB。
         Args:
-            generation: 代数
-            metrics: 监控指标数据
-        """
-        try:
-            document = {
-                "generation": generation,
-                "timestamp": datetime.utcnow(),
-                "metrics": metrics,
-            }
-            result = self.monitoring_collection.insert_one(document)
-            logger.info(
-                f"MongoAdapter saved monitoring data for generation {generation}, "
-                f"ID: {result.inserted_id}"
-            )
-        except Exception as e:
-            logger.error(
-                f"MongoAdapter failed to save monitoring data for generation {generation}: {e}"
-            )
-            raise
-
-    def save_generation_results(self, generation_data: dict[str, Any]) -> str:
-        """
-        保存单代进化结果（实现BaseAdapter接口）
-
-        Args:
-            generation_data: 包含代数、最佳策略和种群数据的字典
-
+            generation_data (dict): 包含代数、最佳策略和种群数据的字典。
         Returns:
-            str: 保存记录的唯一标识符
+            ObjectId: 插入文档的 ID。
+        """
+        # 为MongoDB准备数据，确保所有数据都是可序列化的
+        data_to_insert = self._prepare_for_mongo(generation_data)
+        data_to_insert["saved_at"] = datetime.utcnow()
+        result = self.collection.insert_one(data_to_insert)
+        return result.inserted_id
+
+    def get_all_runs(self):
+        """
+        获取所有进化运行的摘要列表。
+        一个"运行"由具有相同 `run_id` 的所有代组成。
+        """
+        pipeline = [
+            {"$match": {"run_id": {"$ne": None}}},
+            {"$sort": {"saved_at": 1}},  # 按时间排序，以确定首次运行时间
+            {"$group": {"_id": "$run_id", "start_time": {"$first": "$saved_at"}, "generation_count": {"$sum": 1}}},
+            {
+                "$project": {
+                    "run_id": "$_id",
+                    "start_time": "$start_time",
+                    "generation_count": "$generation_count",
+                    "_id": 0,
+                }
+            },
+        ]
+        runs = list(self.collection.aggregate(pipeline))
+        return runs
+
+    def get_generations_by_run_id(self, run_id):
+        """
+        根据 run_id 获取所有代。
+        """
+        return list(self.collection.find({"run_id": run_id}))
+
+    def get_best_strategy_by_generation_id(self, generation_id):
+        """
+        根据 generation_id 获取最佳策略。
         """
         try:
-            document = {**generation_data, "timestamp": datetime.utcnow()}
-            result = self.collection.insert_one(document)
-            logger.info(f"MongoAdapter saved generation results, ID: {result.inserted_id}")
-            return str(result.inserted_id)
-        except Exception as e:
-            logger.error(f"MongoAdapter failed to save generation results: {e}")
-            raise
+            object_id = ObjectId(generation_id)
+        except Exception:
+            return None
+        generation = self.collection.find_one({"_id": object_id})
+        return generation.get("best_strategy") if generation else None
 
-    def get_monitoring_history(
-        self,
-        trader_type: str | None = None,
-        start_generation: int | None = None,
-        end_generation: int | None = None,
-    ) -> list[dict[str, Any]]:
+    def _prepare_for_mongo(self, data):
         """
-        获取监控历史数据（实现BaseAdapter接口）
-
-        Args:
-            trader_type: 交易者类型过滤
-            start_generation: 起始代数
-            end_generation: 结束代数
-
-        Returns:
-            List[Dict[str, Any]]: 监控历史数据列表
+        递归清理数据，以便安全地存入 MongoDB。
+        - 将numpy类型转换为python原生类型。
+        - 将无法直接序列化的对象转换为字符串。
         """
-        try:
-            query = {}
-            if start_generation is not None:
-                query["generation"] = {"$gte": start_generation}
-            if end_generation is not None:
-                if "generation" in query:
-                    query["generation"]["$lte"] = end_generation
-                else:
-                    query["generation"] = {"$lte": end_generation}
+        if isinstance(data, dict):
+            return {key: self._prepare_for_mongo(value) for key, value in data.items()}
+        elif isinstance(data, list):
+            return [self._prepare_for_mongo(item) for item in data]
+        elif hasattr(data, "to_dict"):
+            # 如果对象有 to_dict 方法，使用它
+            return self._prepare_for_mongo(data.to_dict())
+        elif isinstance(data, (np.integer, np.floating, np.bool_)):
+            return data.item()
+        elif isinstance(data, (np.ndarray, pd.Series)):
+            return data.tolist()
+        elif isinstance(data, (datetime, ObjectId)):
+            return data
+        else:
+            # 对于其他无法处理的类型，转换为字符串
+            try:
+                json.dumps(data)
+                return data
+            except (TypeError, OverflowError):
+                return str(data)
 
-            cursor = self.monitoring_collection.find(query).sort("generation", 1)
-            results = list(cursor)
-
-            # 如果指定了trader_type，过滤结果
-            if trader_type:
-                filtered_results = []
-                for result in results:
-                    if trader_type in result.get("metrics", {}):
-                        filtered_results.append(result)
-                results = filtered_results
-
-            logger.info(f"MongoAdapter retrieved {len(results)} monitoring records")
-            return results
-        except Exception as e:
-            logger.error(f"MongoAdapter failed to retrieve monitoring history: {e}")
-            raise
-
-    def get_generation_results(
-        self, generation: int | None = None, limit: int | None = None
-    ) -> list[dict[str, Any]]:
+    def close(self):
         """
-        获取进化结果数据（实现BaseAdapter接口）
-
-        Args:
-            generation: 指定代数，None表示获取所有
-            limit: 限制返回数量
-
-        Returns:
-            List[Dict[str, Any]]: 进化结果数据列表
-        """
-        try:
-            query = {}
-            if generation is not None:
-                query["generation"] = generation
-
-            cursor = self.collection.find(query).sort("generation", -1)
-            if limit:
-                cursor = cursor.limit(limit)
-
-            results = list(cursor)
-            logger.info(f"MongoAdapter retrieved {len(results)} generation results")
-            return results
-        except Exception as e:
-            logger.error(f"MongoAdapter failed to retrieve generation results: {e}")
-            raise
-
-    def save_generation_results_legacy(self, generation_data: dict[str, Any]) -> ObjectId:
-        """
-        保存单代结果到MongoDB（兼容性方法）
-
-        Args:
-            generation_data (dict):
-                包含代数、最佳策略和种群数据的字典
-
-        Returns:
-            ObjectId: 插入文档的ID
-        """
-        try:
-            document = {**generation_data, "timestamp": datetime.utcnow()}
-            result = self.collection.insert_one(document)
-            logger.info(
-                f"MongoAdapter saved generation data for generation "
-                f"{generation_data.get('generation', 'unknown')}, ID: {result.inserted_id}"
-            )
-            return result.inserted_id
-        except Exception as e:
-            logger.error(f"MongoAdapter failed to save generation data: {e}")
-            raise
-
-    def close(self) -> None:
-        """
-        关闭数据库连接
+        关闭 MongoDB 连接。
         """
         self.client.close()

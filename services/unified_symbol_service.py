@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""
+UnifiedSymbolService - 统一股票符号获取服务
+
+基于已有的Symbol格式标准，统一UI与服务端符号获取逻辑，
+封装StockPoolManager和UniverseResolver，提供一致的符号获取接口。
+"""
+
+import re
+from typing import Any
+
+from contracts.symbol_service_contracts import (
+    IUnifiedSymbolService,
+    SymbolResult,
+    SymbolServiceConfig,
+    SymbolType,
+)
+from core.base.unified_base_manager import UnifiedBaseManager
+from core.logging.log_config import get_logger
+from core.services.universe_resolver import UniverseResolver
+from trad_data.stock_pool_factory import StockPoolManagerFactory
+from trad_data.stock_pool_manager import StockPoolManager
+
+logger = get_logger(__name__)
+
+
+class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
+    """统一符号获取服务实现"""
+
+    def _initialize(self, **kwargs) -> None:
+        """初始化服务"""
+        self._stock_pool_manager: StockPoolManager | None = None
+        self._universe_resolver: UniverseResolver | None = None
+        self._symbol_pattern = re.compile(r"^\d{6}\.[A-Z]{2}$")  # 标准格式：XXXXXX.XX
+
+    def _get_stock_pool_manager(
+        self, config: SymbolServiceConfig | None = None
+    ) -> StockPoolManager:
+        """获取StockPoolManager实例"""
+        if self._stock_pool_manager is None or (config and config.config_manager):
+            factory = StockPoolManagerFactory.get_instance()
+            config_manager = config.config_manager if config else self.config_manager
+            self._stock_pool_manager = factory.get_stock_pool_manager(config_manager)
+        return self._stock_pool_manager
+
+    def _get_universe_resolver(self) -> UniverseResolver:
+        """获取UniverseResolver实例"""
+        if self._universe_resolver is None:
+            self._universe_resolver = UniverseResolver()
+        return self._universe_resolver
+
+    def get_stock_symbols(self, config: SymbolServiceConfig | None = None) -> SymbolResult:
+        """获取股票符号列表"""
+        try:
+            # 使用默认配置
+            if config is None:
+                from contracts.symbol_service_contracts import SymbolSource
+                config = SymbolServiceConfig(
+                    source=SymbolSource.STOCK_POOL_MANAGER,
+                    filter_st_stocks=True,
+                    lightweight_mode=False,
+                    config_manager=None
+                )
+
+            stock_pool_manager = self._get_stock_pool_manager(config)
+            
+            # 根据配置选择获取方式
+            if config.lightweight_mode:
+                stock_pool = stock_pool_manager.get_stock_pool(lightweight=True)
+            else:
+                stock_pool = stock_pool_manager.get_all_stocks_full()
+
+            if stock_pool is None or stock_pool.empty:
+                logger.warning("获取到的股票池为空")
+                return SymbolResult(
+                    symbols=[],
+                    symbol_type=SymbolType.STOCK,
+                    total_count=0,
+                    source="StockPoolManager",
+                    cached=False
+                )
+
+            # 提取符号列表
+            if "symbol" in stock_pool.columns:
+                symbols = stock_pool["symbol"].tolist()
+            elif "code" in stock_pool.columns:
+                symbols = stock_pool["code"].tolist()
+            else:
+                logger.error("股票数据中未找到符号字段")
+                return SymbolResult(
+                    symbols=[],
+                    symbol_type=SymbolType.STOCK,
+                    total_count=0,
+                    source="StockPoolManager",
+                    cached=False
+                )
+
+            # 过滤ST股票（如果配置要求）
+            if config.filter_st_stocks:
+                original_count = len(symbols)
+                symbols = [s for s in symbols if not self._is_st_stock(s, stock_pool)]
+                if len(symbols) < original_count:
+                    logger.info(f"过滤ST股票：{original_count} -> {len(symbols)}")
+
+            logger.info(f"获取股票符号成功：{len(symbols)}只")
+            return SymbolResult(
+                symbols=symbols,
+                symbol_type=SymbolType.STOCK,
+                total_count=len(symbols),
+                source="StockPoolManager",
+                cached=False
+            )
+
+        except Exception as e:
+            logger.error(f"获取股票符号失败: {e}")
+            raise RuntimeError(f"获取股票符号失败: {e}") from e
+
+    def get_index_symbols(self, config: SymbolServiceConfig | None = None) -> SymbolResult:
+        """获取指数符号列表"""
+        try:
+            # 使用默认配置
+            if config is None:
+                from contracts.symbol_service_contracts import SymbolSource
+                config = SymbolServiceConfig(
+                    source=SymbolSource.UNIVERSE_RESOLVER,
+                    filter_st_stocks=False,
+                    lightweight_mode=False,
+                    config_manager=None
+                )
+
+            universe_resolver = self._get_universe_resolver()
+            indices = universe_resolver.get_major_indices()
+            
+            symbols = [asset.symbol for asset in indices]
+            
+            logger.info(f"获取指数符号成功：{len(symbols)}个")
+            return SymbolResult(
+                symbols=symbols,
+                symbol_type=SymbolType.INDEX,
+                total_count=len(symbols),
+                source="UniverseResolver",
+                cached=False
+            )
+
+        except Exception as e:
+            logger.error(f"获取指数符号失败: {e}")
+            # 返回默认指数列表作为降级方案
+            default_indices = ["000001.SH", "399001.SZ", "399006.SZ", "000300.SH", "000905.SH"]
+            logger.warning(f"使用默认指数列表：{default_indices}")
+            return SymbolResult(
+                symbols=default_indices,
+                symbol_type=SymbolType.INDEX,
+                total_count=len(default_indices),
+                source="Default",
+                cached=False
+            )
+
+    def get_all_symbols(self, config: SymbolServiceConfig | None = None) -> SymbolResult:
+        """获取所有符号列表（股票+指数）"""
+        try:
+            stock_result = self.get_stock_symbols(config)
+            index_result = self.get_index_symbols(config)
+            
+            all_symbols = stock_result.symbols + index_result.symbols
+            
+            logger.info(f"获取所有符号成功：{len(all_symbols)}个（股票{len(stock_result.symbols)}+指数{len(index_result.symbols)}）")
+            return SymbolResult(
+                symbols=all_symbols,
+                symbol_type=SymbolType.ALL,
+                total_count=len(all_symbols),
+                source=f"{stock_result.source}+{index_result.source}",
+                cached=stock_result.cached and index_result.cached
+            )
+
+        except Exception as e:
+            logger.error(f"获取所有符号失败: {e}")
+            raise RuntimeError(f"获取所有符号失败: {e}") from e
+
+    def validate_symbol_format(self, symbol: str) -> bool:
+        """验证符号格式是否符合标准"""
+        if not symbol or not isinstance(symbol, str):
+            return False
+        return bool(self._symbol_pattern.match(symbol))
+
+    def get_service_status(self) -> dict[str, Any]:
+        """获取服务状态信息"""
+        try:
+            status = {
+                "service_name": "UnifiedSymbolService",
+                "initialized": True,
+                "stock_pool_manager_ready": self._stock_pool_manager is not None,
+                "universe_resolver_ready": self._universe_resolver is not None,
+                "symbol_format_pattern": self._symbol_pattern.pattern,
+            }
+
+            # 尝试获取基本统计信息
+            try:
+                stock_result = self.get_stock_symbols()
+                status["stock_count"] = stock_result.total_count
+                status["stock_source"] = stock_result.source
+            except Exception as e:
+                status["stock_count"] = 0
+                status["stock_error"] = str(e)
+
+            try:
+                index_result = self.get_index_symbols()
+                status["index_count"] = index_result.total_count
+                status["index_source"] = index_result.source
+            except Exception as e:
+                status["index_count"] = 0
+                status["index_error"] = str(e)
+
+            return status
+
+        except Exception as e:
+            logger.error(f"获取服务状态失败: {e}")
+            return {
+                "service_name": "UnifiedSymbolService",
+                "initialized": False,
+                "error": str(e)
+            }
+
+    def _is_st_stock(self, symbol: str, stock_pool) -> bool:
+        """判断是否为ST股票"""
+        try:
+            # 从股票池数据中查找股票名称
+            if "name" in stock_pool.columns:
+                stock_info = stock_pool[stock_pool["symbol"] == symbol]
+                if not stock_info.empty:
+                    name = stock_info.iloc[0]["name"]
+                    return "ST" in name or "*ST" in name
+            return False
+        except Exception:
+            return False

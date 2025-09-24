@@ -49,6 +49,9 @@ class EnhancedRewardMechanism:
 
     def add_reward_function(self, func: CallableABC, weight: float = 1.0):
         """添加传统奖励函数（向后兼容）"""
+        if weight < 0:
+            raise ValueError("Weight must be non-negative")
+        
         self.reward_functions.append(func)
         self.weights.append(weight)
         self.base_weights.append(weight)
@@ -188,6 +191,10 @@ class EnhancedRewardMechanism:
 
         self.registry.register(config, function)
         logger.info(f"Added new reward function: {function.get_name()} with weight {weight}")
+
+    def register_reward_function(self, function: IRewardFunction):
+        """注册奖励函数（新接口，兼容测试代码）"""
+        self.add_new_reward_function(function)
 
     def _calculate_new_system_reward(self, *args, **kwargs) -> float:
         """使用新系统计算奖励"""

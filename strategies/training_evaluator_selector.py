@@ -82,6 +82,9 @@ class TrainingEvaluatorSelector:
         使用新的奖励函数抽象层初始化奖励函数
         支持交易者类型差异化配置
         """
+        # 启用新系统，使用平衡预设和STABLE交易者类型
+        self.reward_mechanism.enable_new_system(preset="balanced", trader_type=TraderType.STABLE)
+        
         # 创建奖励函数工厂
         factory = RewardFunctionFactory()
 

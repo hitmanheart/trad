@@ -8,6 +8,7 @@ import streamlit as st
 from trad_data.metadata.manager_factory import MetaManagerFactory
 from ui.base_page import BasePage
 from ui.components.download_entry import DownloadEntry
+from ui.mixins import DownloadMixin
 from ui.page_registry import render_page
 from ui.services.catalog_cache import clear_catalog_ui_model_cache, get_catalog_ui_model
 from ui.services.optimized_status_service import OptimizedStatusService
@@ -30,11 +31,12 @@ DataDownloadAdapter = get_data_download_adapter
 UnifiedDataDownloader = get_unified_data_downloader
 
 
-class DataManagementPage(BasePage):
+class DataManagementPage(BasePage, DownloadMixin):
     """数据管理页面 - 统一的多数据类型元数据管理界面"""
 
     def __init__(self):
-        super().__init__(title="🗃️ 数据管理", page_id="data_management")
+        BasePage.__init__(self, title="🗃️ 数据管理", page_id="data_management")
+        DownloadMixin.__init__(self)
 
         import logging
 
@@ -555,30 +557,19 @@ class DataManagementPage(BasePage):
 
     def _refresh_all_caches(self):
         """刷新所有缓存"""
-        success_count = 0
+        # 使用DownloadMixin的统一缓存刷新逻辑
+        refresh_results = self._refresh_download_caches()
+        
+        success_count = refresh_results['success_count']
         total_count = len([m for m in self.meta_managers.values() if m is not None])
 
         progress_bar = st.progress(0)
         status_text = st.empty()
 
-        try:
-            # 刷新统一数据状态服务缓存
-            from services.unified_data_status_service import unified_data_status_service
-
-            unified_data_status_service.clear_cache()
-
-            # 刷新统一状态查询服务缓存
-            unified_status_service.invalidate_cache()
-
-            # 刷新其他缓存
-            if hasattr(self, "data_status_checker"):
-                self.data_status_checker.clear_cache()
-
-            if hasattr(self, "meta_manager"):
-                self.meta_manager.clear_cache()
-
-        except Exception as e:
-            st.error(f"刷新服务缓存失败: {str(e)}")
+        # 显示下载相关缓存刷新结果
+        if refresh_results['error_count'] > 0:
+            for error in refresh_results['errors']:
+                st.error(error)
 
         # 刷新meta_managers缓存
         for i, (data_type, manager) in enumerate(self.meta_managers.items()):
@@ -593,7 +584,7 @@ class DataManagementPage(BasePage):
                 progress_bar.progress((i + 1) / len(self.meta_managers))
 
         status_text.text("缓存刷新完成")
-        st.success(f"成功刷新 {success_count}/{total_count} 个缓存")
+        st.success(f"成功刷新 {success_count}/{total_count + 2} 个缓存")
 
     def _clean_expired_caches(self):
         """清理过期缓存"""
@@ -982,9 +973,9 @@ class DataManagementPage(BasePage):
     def _start_news_download(self, limit: int, source: str):
         """开始新闻数据下载"""
         try:
-            # 检查适配器是否初始化
-            if not hasattr(self, "data_adapter") or not self.data_adapter:
-                st.error("数据下载适配器未初始化")
+            # 使用统一的下载准备逻辑
+            validation_result = self._prepare_download("新闻数据下载")
+            if not validation_result.can_proceed:
                 return
 
             # 准备数据源列表
@@ -1451,9 +1442,9 @@ class DataManagementPage(BasePage):
     def _download_unified_data(self):
         """重构后的统一数据下载方法 - 使用统一数据状态服务"""
 
-        if not hasattr(self, "data_adapter") or not self.data_adapter:
-            st.error("数据下载适配器未初始化")
-
+        # 使用统一的下载准备逻辑
+        validation_result = self._prepare_download("统一数据下载")
+        if not validation_result.can_proceed:
             return
 
         # 导入统一数据状态服务
@@ -1603,68 +1594,51 @@ class DataManagementPage(BasePage):
         """获取用于下载的指数代码列表"""
 
         try:
-            # 从UniverseResolver获取大盘指数列表
+            # 使用统一符号服务获取指数列表
+            from contracts.symbol_service_contracts import SymbolServiceConfig
+            from services.unified_symbol_service import UnifiedSymbolService
 
-            from core.services.universe_resolver import UniverseResolver
+            config = SymbolServiceConfig(
+                config_manager=getattr(self, "config_manager", None)
+            )
+            symbol_service = UnifiedSymbolService()
+            result = symbol_service.get_index_symbols(config)
 
-            resolver = UniverseResolver()
-
-            indices = resolver.get_major_indices()
-
-            return [asset.symbol for asset in indices]
+            return result.symbols
 
         except Exception as e:
             st.error(f"获取指数列表失败: {str(e)}")
 
             # 返回默认指数列表
-
             return ["000001.SH", "399001.SZ", "399006.SZ", "000300.SH", "000905.SH"]
 
     def _get_stock_symbols_for_download(self) -> list[str]:
         """获取用于下载的股票代码列表"""
 
         try:
-            # 使用工厂类获取正确配置的StockPoolManager实例
+            # 使用统一符号服务获取股票列表
+            from contracts.symbol_service_contracts import SymbolServiceConfig
+            from services.unified_symbol_service import UnifiedSymbolService
 
-            from trad_data.stock_pool_factory import StockPoolManagerFactory
-
-            factory = StockPoolManagerFactory.get_instance()
-
-            spm = factory.get_stock_pool_manager(
+            config = SymbolServiceConfig(
+                use_lightweight_mode=True,
+                include_st_stocks=False,
                 config_manager=getattr(self, "config_manager", None)
             )
+            symbol_service = UnifiedSymbolService()
+            result = symbol_service.get_stock_symbols(config)
 
-            # 使用轻量级模式获取股票池，避免触发大量历史数据下载
-
-            stock_pool = spm.get_stock_pool(lightweight=True)
-
-            if stock_pool is not None and not stock_pool.empty:
-                symbols = stock_pool["symbol"].tolist()
-
-                if symbols:
-                    return symbols
-
-            # 尝试从配置获取股票池
-
-            if hasattr(self, "config_manager") and self.config_manager:
-                config = self.config_manager.get_config()
-
-                symbols = config.get("stock_pool", [])
-
-                if symbols:
-                    return symbols
+            if result.symbols:
+                return result.symbols
 
             # 股票池获取失败，返回空列表而不是硬编码股票池
-
             return []
 
         except Exception as e:
             # 记录异常但不使用硬编码股票池
-
             import streamlit as st
 
             st.error(f"获取股票池失败: {str(e)}")
-
             return []
 
     def _display_analysis_summary(self, analysis_result, data_name: str, sample_size: int = 5):
@@ -1744,14 +1718,8 @@ class DataManagementPage(BasePage):
 
     def _is_download_task_running(self) -> bool:
         """检查是否有下载任务正在运行（统一状态查询版本）"""
-
-        try:
-            # 使用统一状态查询服务，消除重复调用
-
-            return unified_status_service.is_any_download_running()
-
-        except Exception:
-            return False
+        # 使用DownloadMixin的统一任务状态判断逻辑
+        return self._is_any_download_running()
 
     def _display_running_task_status(self):
         """显示正在运行的任务状态（统一状态查询版本）"""
@@ -1942,9 +1910,9 @@ class DataManagementPage(BasePage):
     def _download_fund_data(self):
         """下载资金数据"""
 
-        if not hasattr(self, "data_adapter") or not self.data_adapter:
-            st.error("数据下载适配器未初始化")
-
+        # 使用统一的下载准备逻辑
+        validation_result = self._prepare_download("资金数据下载")
+        if not validation_result.can_proceed:
             return
 
         try:

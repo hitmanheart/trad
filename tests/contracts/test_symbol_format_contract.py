@@ -53,7 +53,7 @@ class TestSymbolFormatContract:
             loader.bs_connected = True
 
             # 测试load_stock_daily的symbol格式
-            daily_result = loader.load_stock_daily("000001", "20240101", "20240131")
+            daily_result = loader.load_stock_daily("000001.SZ", "20240101", "20240131")
             assert daily_result is not None, "load_stock_daily返回None"
             assert 'symbol' in daily_result.columns, "缺少symbol字段"
 
@@ -196,7 +196,7 @@ class TestSymbolFormatContract:
             loader = BaostockLoader()
             loader.bs_connected = True
 
-            result = loader.load_stock_daily("000001", "20240101", "20240131")
+            result = loader.load_stock_daily("000001.SZ", "20240101", "20240131")
             symbol = result['symbol'].iloc[0]
 
             # 回归测试：确保不是6位数字格式

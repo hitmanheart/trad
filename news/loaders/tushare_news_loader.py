@@ -5,12 +5,12 @@ import pandas as pd
 import tushare as ts
 
 from core.logging.log_config import get_logger
-from news.analyzers.news_policy_baseloader import NewsPolicyBaseLoader
+from news.analyzers.news_policy_baseloader import BaseNewsLoader
 
 logger = get_logger(__name__)
 
 
-class TushareNewsLoader(NewsPolicyBaseLoader):
+class TushareNewsLoader(BaseNewsLoader):
     """
     Tushare Pro新闻数据爬虫，继承自BaseNewsLoader
     注意：此爬虫需要购买Tushare Pro新闻数据服务，

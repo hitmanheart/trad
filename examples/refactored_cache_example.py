@@ -12,12 +12,6 @@ import time
 from collections import OrderedDict
 from typing import Any
 
-from core.cache.cache_operation_template import (
-    BatchOperationTemplate,
-    CacheOperationTemplate,
-    cache_operation_handler,
-)
-
 # 检测Redis和MongoDB的可用性
 try:
     import redis

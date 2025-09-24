@@ -18,7 +18,7 @@ from sklearn.preprocessing import StandardScaler
 
 from core.logging.log_config import get_logger
 from news.analyzers.news_policy_analyzer import NewsPolicyAnalyzer
-from news.analyzers.news_policy_baseloader import NewsPolicyBaseLoader
+from news.analyzers.news_policy_baseloader import BaseNewsLoader
 from news.entity_relation_extractor import EntityRelationExtractor
 from trad_data.data_processor import DataProcessor
 
@@ -46,7 +46,7 @@ class MarketEnvJudge:
 
     def __init__(
         self,
-        news_loader: NewsPolicyBaseLoader,
+        news_loader: BaseNewsLoader,
         entity_extractor: EntityRelationExtractor,
         config: dict | None = None,
     ):

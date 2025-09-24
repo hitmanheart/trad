@@ -24,7 +24,7 @@ from contracts.training_orchestrator_schema import (
 from core.data_manager_factory import get_loader
 from core.data_source_helper import get_preferred_data_source
 from core.logging.log_config import get_logger
-from news.analyzers.news_policy_baseloader import NewsPolicyBaseLoader
+from news.analyzers.news_policy_baseloader import BaseNewsLoader
 from news.entity_relation_extractor import EntityRelationExtractor
 from news.loaders.akshare_news_loader import AkShareNewsLoader
 from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
@@ -123,7 +123,7 @@ class TrainingManager(TrainingOrchestratorInterface):
         self,
         data_loader: DataLoader | None = None,
         stock_pool_manager: StockPoolManager | None = None,
-        news_loader: NewsPolicyBaseLoader | None = None,
+        news_loader: BaseNewsLoader | None = None,
         entity_extractor: EntityRelationExtractor | None = None,
     ) -> TrainingManager:
         # 从配置中获取首选数据源，避免重复创建
