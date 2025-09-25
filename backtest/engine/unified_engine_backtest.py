@@ -24,7 +24,6 @@ try:
     from strategies.ai_traders.unified_training_engine import TrainingConfig, UnifiedTrainingEngine
     from strategies.ai_traders.unified_training_evaluator import (
         EvaluationConfig,
-        EvaluationMode,
         UnifiedTrainingEvaluator,
     )
 except ImportError as e:
@@ -207,12 +206,21 @@ class UnifiedEngineBacktester:
             # 测试模型保存和加载逻辑（模拟）
             test_model_path = os.path.join(self.results_dir, "test_model.pkl")
             
-            # 模拟模型数据
+            # 模拟模型数据（用于测试）
             mock_model_data = {
-                'model_type': 'test_model',
-                'parameters': {'param1': 1.0, 'param2': 2.0},
-                'metadata': {'created_at': datetime.datetime.now().isoformat()}
+                "model_id": "test_model_001",
+                "model_type": "xgboost",
+                "training_date": "2023-01-01",
+                "performance_metrics": {
+                    "accuracy": 0.85,
+                    "precision": 0.82,
+                    "recall": 0.87,
+                    "f1_score": 0.84
+                }
             }
+            
+            # 测试模型持久化
+            self._test_model_persistence(mock_model_data)
             
             return {
                 'success': True,

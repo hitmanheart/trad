@@ -1,0 +1,242 @@
+import json
+import os
+
+from typing import Any, Dict, List, Optional
+from unittest.mock import MagicMock
+
+import numpy as np
+
+from core.evaluation.ssot_evaluator import SSOTEvaluator
+from core.logging.log_config import get_logger
+from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
+from strategies.evolutionary_optimizer import RewardMechanism
+from strategies.strategy_evaluator_selector import StrategySelector
+from strategies.training_manager import TrainingManager
+
+logger = get_logger(__name__)
+
+
+class TrainingEvaluatorSelector:
+    """
+    训练效果评估与模型选择自动化流程管理器
+    负责在训练完成后自动评估模型性能并选择最佳模型
+    """
+
+    def __init__(self, training_manager: TrainingManager):
+        """
+        初始化训练评估选择器
+        :param training_manager: 训练管理器实例
+        """
+        self.training_manager = training_manager
+        self.data_loader = training_manager.data_loader
+        self.stock_pool_manager = training_manager.stock_pool_manager
+        self.market_judge = training_manager.market_judge
+        self.traders = training_manager.traders
+        self.models_path = training_manager.models_path
+
+        self.evaluation_results_path = os.path.join(self.models_path, "evaluation_results.json")
+        self.best_models_path = os.path.join(self.models_path, "best_models.json")
+
+        self.reward_mechanism = RewardMechanism()
+        self._initialize_default_rewards()
+
+        if self.market_judge is None:
+            raise ValueError("MarketEnvJudge is not initialized in TrainingManager")
+
+        self.evaluator = SSOTEvaluator(reward_mechanism=self.reward_mechanism)
+
+        # Mock dependencies for AIEvolutionaryFramework, as they are not used in the selector directly
+        mock_backtest_engine = MagicMock()
+        mock_hyperparameter_optimizer = MagicMock()
+        mock_evolutionary_optimizer = MagicMock()
+
+        self.evolutionary_framework = AIEvolutionaryFramework(
+            backtest_engine=mock_backtest_engine,
+            evaluator=self.evaluator,
+            hyperparameter_optimizer=mock_hyperparameter_optimizer,
+            evolutionary_optimizer=mock_evolutionary_optimizer,
+        )
+        self.selector = StrategySelector(self.evaluator, self.market_judge, self.evolutionary_framework)
+
+        self.best_models: Dict[str, Any] = {}
+
+    def _initialize_default_rewards(self):
+        """
+        初始化默认奖励函数
+        """
+
+        def risk_adjusted_return_reward(returns: List[float], risk_free_rate: float = 0.02) -> float:
+            if not returns:
+                return 0.0
+            mean_return = np.mean(returns)
+            return mean_return - risk_free_rate
+
+        def sharpe_ratio_reward(returns: List[float], risk_free_rate: float = 0.02) -> float:
+            if len(returns) < 2:
+                return 0.0
+            std_dev = np.std(returns)
+            if std_dev == 0:
+                return 0.0
+            sharpe_ratio = (np.mean(returns) - risk_free_rate) / std_dev
+            return sharpe_ratio
+
+        def max_drawdown_penalty(max_drawdown: float) -> float:
+            return -min(max(max_drawdown, 0), 1)
+
+        def win_rate_reward(win_trades: int, total_trades: int) -> float:
+            if total_trades == 0:
+                return 0.0
+            return win_trades / total_trades
+
+        def profit_loss_ratio_reward(total_profit: float, total_loss: float) -> float:
+            if total_loss == 0:
+                return 1.0 if total_profit > 0 else 0.0
+            return total_profit / total_loss
+
+        self.reward_mechanism.add_reward_function(risk_adjusted_return_reward, weight=0.3)
+        self.reward_mechanism.add_reward_function(sharpe_ratio_reward, weight=0.25)
+        self.reward_mechanism.add_reward_function(max_drawdown_penalty, weight=0.2)
+        self.reward_mechanism.add_reward_function(win_rate_reward, weight=0.15)
+        self.reward_mechanism.add_reward_function(profit_loss_ratio_reward, weight=0.1)
+
+    def evaluate_training_results(self, test_start_date: str, test_end_date: str) -> Dict:
+        """
+        评估训练结果
+        :param test_start_date: 测试开始日期
+        :param test_end_date: 测试结束日期
+        :return: 评估结果字典
+        """
+        if not self.stock_pool_manager or not self.data_loader:
+            logger.error("TrainingManager 未正确设置，缺少 data_loader 或 stock_pool_manager。")
+            return {}
+
+        stock_pool = self.stock_pool_manager.get_stock_pool()
+        if not stock_pool:
+            logger.error("股票池为空，无法进行评估")
+            return {}
+
+        test_stocks = np.random.choice(stock_pool, size=min(len(stock_pool), 20), replace=False).tolist()
+
+        test_data = {}
+        for symbol in test_stocks:
+            try:
+                data = self.data_loader.load_stock_data(symbol, test_start_date, test_end_date)
+                if not data.empty:
+                    test_data[symbol] = data
+            except Exception as e:
+                logger.error(f"加载股票 {symbol} 数据失败: {e}")
+
+        if not test_data:
+            logger.error("无法加载测试数据，评估失败")
+            return {}
+
+        evaluation_results = {}
+        for name, trader in self.traders.items():
+            logger.info(f"评估 {name} 交易员模型")
+            try:
+                model_path = os.path.join(self.models_path, f"{name}_model.pkl")
+                if os.path.exists(model_path):
+                    trader.load_model(model_path)
+
+                trader.create_environment(test_data)
+                metrics = trader.evaluate(test_data)
+                evaluation_results[name] = metrics
+                logger.info(f"{name} 交易员模型评估结果: {metrics}")
+            except Exception as e:
+                logger.error(f"评估 {name} 交易员模型失败: {e}")
+                evaluation_results[name] = {"error": str(e)}
+
+        try:
+            with open(self.evaluation_results_path, "w") as f:
+                json.dump(evaluation_results, f, ensure_ascii=False, indent=4)
+            logger.info(f"评估结果已保存至: {self.evaluation_results_path}")
+        except Exception as e:
+            logger.error(f"保存评估结果失败: {e}")
+
+        return evaluation_results
+
+    def select_best_models(self, evaluation_results: Optional[Dict] = None) -> Dict:
+        """
+        选择最佳模型
+        :param evaluation_results: 评估结果字典，如果为None则从文件加载
+        :return: 最佳模型字典
+        """
+        logger.info("开始选择最佳模型")
+        if evaluation_results is None:
+            if os.path.exists(self.evaluation_results_path):
+                try:
+                    with open(self.evaluation_results_path) as f:
+                        evaluation_results = json.load(f)
+                except Exception as e:
+                    logger.error(f"加载评估结果失败: {e}")
+                    return {}
+            else:
+                logger.error("没有评估结果可供加载")
+                return {}
+
+        if not evaluation_results:
+            logger.error("评估结果为空，无法选择最佳模型")
+            return {}
+
+        valid_results = {name: metrics for name, metrics in evaluation_results.items() if "error" not in metrics}
+        if not valid_results:
+            logger.error("没有有效的评估结果")
+            return {}
+
+        strategy_performance = {}
+        for name, metrics in valid_results.items():
+            score = self.reward_mechanism.calculate_total_reward(metrics)
+            strategy_performance[name] = {"score": score, **metrics}
+
+        if not strategy_performance:
+            logger.error("无法计算策略得分")
+            return {}
+
+        sorted_strategies = sorted(strategy_performance.items(), key=lambda item: item[1]["score"], reverse=True)
+
+        if sorted_strategies:
+            best_name, best_perf = sorted_strategies[0]
+            self.best_models = {
+                "overall": best_name,
+                "performance": best_perf,
+                "ranking": {name: perf["score"] for name, perf in sorted_strategies},
+            }
+            logger.info(f"最佳模型: {best_name}, 得分: {best_perf['score']:.4f}")
+
+            try:
+                with open(self.best_models_path, "w") as f:
+                    json.dump(self.best_models, f, ensure_ascii=False, indent=4)
+                logger.info(f"最佳模型记录已保存至: {self.best_models_path}")
+            except Exception as e:
+                logger.error(f"保存最佳模型记录失败: {e}")
+        else:
+            logger.error("无法确定最佳模型")
+            self.best_models = {}
+
+        return self.best_models
+
+    def automated_evaluation_selection(self, test_start_date: str, test_end_date: str) -> Dict:
+        """
+        自动化评估和选择流程
+        :param test_start_date: 测试开始日期
+        :param test_end_date: 测试结束日期
+        :return: 最佳模型字典
+        """
+        logger.info("启动自动化评估和选择流程")
+        evaluation_results = self.evaluate_training_results(test_start_date, test_end_date)
+        if not evaluation_results:
+            logger.error("评估失败，无法进行模型选择")
+            return {}
+
+        best_models = self.select_best_models(evaluation_results)
+
+        if best_models and "overall" in best_models:
+            best_trader_name = best_models["overall"]
+            if best_trader_name in self.training_manager.traders:
+                self.training_manager.best_trader = self.training_manager.traders[best_trader_name]
+                logger.info(f"更新训练管理器的最佳交易员模型为: {best_trader_name}")
+            else:
+                logger.error(f"最佳交易员 {best_trader_name} 不存在于交易员列表中")
+
+        logger.info("自动化评估和选择流程完成")
+        return best_models

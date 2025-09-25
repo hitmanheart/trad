@@ -3,12 +3,12 @@ import time
 from threading import Thread
 
 import schedule
-from strategies.strategy_manager import StrategyManager
 
 from config import get_config
 from core.base.unified_base_manager import UnifiedBaseManager
 from core.governance.canary_policy import SharpeRatioPolicy
 from strategies.capital.canary_manager import CanaryManager
+from strategies.strategy_manager import StrategyManager
 from trad_data.performance_retriever import PerformanceRetriever
 
 logger = logging.getLogger(__name__)

@@ -38,7 +38,8 @@ def main():
     stock_pool_manager = StockPoolManager(config_manager=config_manager)
     # 只需要将data_loader注入到stock_pool_manager中
     stock_pool_manager.set_data_loader(data_loader)
-    market_data_provider = MarketDataProvider(data_loader)
+    # 初始化市场数据提供者（虽然未使用，但保持代码完整性）
+    MarketDataProvider(data_loader)
 
     # 1. 获取基础股票池
     print("DEBUG: 开始获取基础股票池")
@@ -122,3 +123,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

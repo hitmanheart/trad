@@ -151,7 +151,7 @@ class TestEnhancedRewardMechanismContract:
         try:
             mechanism.register_reward_function(None)
             # 如果没有抛出异常，检查是否有合理的处理
-            assert False, "Should have raised an exception for None input"
+            raise AssertionError("Should have raised an exception for None input")
         except (ValueError, TypeError, AttributeError):
             # 抛出异常是期望的行为
             assert True

@@ -1,3 +1,9 @@
+#!/usr/bin/env python3
+"""
+决策复现工具
+用于复现和分析历史交易决策
+"""
+
 import argparse
 import json
 import os
@@ -8,12 +14,12 @@ import pandas as pd
 # 将项目根目录添加到Python路径中
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from config import get_system_config
-from contracts.evaluation_contracts import EvaluatorType
-from core.evaluation.unified_evaluator_factory import create_evaluator
+# 直接导入UnifiedTrainingEvaluator，替换create_evaluator
+from core.config.system_config import get_system_config
 from core.logging.log_config import get_logger
-from core.signal_to_order import SignalConverter
+from core.signal_converter import SignalConverter
 from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
+from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from strategies.double_layer_arbitration import DoubleLayerArbitrator
 from strategies.market_env_judge import MarketEnvJudge
 from strategies.strategy_evaluator_selector import create_strategy_selector
@@ -96,8 +102,10 @@ def reproduce_decision(trace_id: str) -> dict:
         # 初始化组件
         market_env_judge = MarketEnvJudge()
 
-        # 创建统一评估器
-        evaluator = create_evaluator(EvaluatorType.SSOT)
+        # 直接实例化UnifiedTrainingEvaluator，替换create_evaluator调用
+        system_config = get_system_config()
+        reward_config = system_config.get("reward_mechanism", {})
+        evaluator = UnifiedTrainingEvaluator(reward_config)
 
         # 创建AI进化框架
         evolutionary_framework = AIEvolutionaryFramework()
@@ -109,7 +117,6 @@ def reproduce_decision(trace_id: str) -> dict:
             evolutionary_framework=evolutionary_framework,
         )
 
-        system_config = get_system_config()
         signal_converter = SignalConverter(
             fee_rate=system_config.get("trading", {}).get("fee_rate", 0.001),
             min_commission=system_config.get("trading", {}).get("min_commission", 5),

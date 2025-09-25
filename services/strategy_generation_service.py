@@ -1,9 +1,6 @@
 import logging
 from typing import Any
 
-# 延迟导入以避免循环依赖
-from strategies.strategy_manager import StrategyManager
-
 from backtest.engine.backtest_engine import BacktestEngine
 from core.evaluation.enhanced_reward_mechanism import EnhancedRewardMechanism
 from core.evaluation.ssot_evaluator import SSOTEvaluator
@@ -11,6 +8,9 @@ from core.interfaces import IStrategyService, StrategyType, TaskStatus
 from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
 from strategies.evolutionary_optimizer import ParameterOptimizer
 from strategies.hyperparameter_optimizer import HyperparameterOptimizer
+
+# 延迟导入以避免循环依赖
+from strategies.strategy_manager import StrategyManager
 
 logger = logging.getLogger(__name__)
 

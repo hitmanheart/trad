@@ -33,6 +33,7 @@ class ProjectBackup:
                 ".pytest_cache",  # pytest缓存
                 ".benchmarks",  # 基准测试缓存
                 ".mypy_cache",  # mypy类型检查缓存
+                ".ruff_cache",  # Ruff代码检查缓存
                 "docker_data",  # Docker数据目录
                 "data",  # 下载的股票数据
                 "logs",  # 日志文件
@@ -51,13 +52,14 @@ class ProjectBackup:
                 ".DS_Store",  # macOS系统文件
                 "Thumbs.db",  # Windows系统文件
                 "hpo_results",  # 超参数优化结果
-                ".ruff_cache",  # Ruff缓存
                 "reports",  # 报告目录（大部分）
                 "_audit_out",  # 审计输出目录
                 # 超参数优化结果
                 "coverage_html",  # 覆盖率报告
                 "htmlcov",  # 覆盖率报告
                 ".coverage_cache",  # 覆盖率缓存
+                ".grimp_cache",  # Grimp架构分析缓存
+                ".cursor",  # Cursor编辑器缓存
             },
             # 默认排除的文件类型（包括JSON文件）
             "files": {
@@ -79,8 +81,8 @@ class ProjectBackup:
                 "*.dll",  # Windows动态链接库
                 "*.exe",  # Windows可执行文件
                 "*.class",  # Java字节码
-                ".gitignore",  # Git忽略文件
-                ".gitattributes",  # Git属性文件
+                # ".gitignore",  # Git忽略文件 - 重要配置文件，应该备份
+                # ".gitattributes",  # Git属性文件 - 重要配置文件，应该备份
                 "*.lock",  # 锁文件
                 "*.cache",  # 缓存文件
                 "*.dat",  # 数据文件
@@ -169,6 +171,13 @@ class ProjectBackup:
             "LICENSE.txt",  # 许可证文件
             "CHANGELOG.txt",  # 变更日志文件
             "CONTRIBUTING.txt",  # 贡献指南文件
+            ".gitignore",  # Git忽略文件 - 重要的项目配置
+            ".gitattributes",  # Git属性文件 - 重要的项目配置
+            ".pre-commit-config.yaml",  # Pre-commit配置
+            "mypy.ini",  # MyPy配置
+            "setup.cfg",  # 项目配置
+            "pytest.ini",  # Pytest配置
+            "pytest.safe.ini",  # Pytest安全配置
         }
 
         # 特别需要备份的JSON文件（白名单）
@@ -195,6 +204,12 @@ class ProjectBackup:
             "news_entity_mapping.json",  # 新闻实体映射
             "news_topics.json",  # 新闻主题配置
             "signal_caps.json",  # 信号上限配置
+            "config_version_history.json",  # 配置版本历史
+            "integration_test_config.json",  # 集成测试配置
+            "minute_data_config.json",  # 分钟数据配置
+            "test_config.json",  # 测试配置
+            "*trader_config.json",  # 各种交易员配置
+            "*hpo*.json",  # 超参数优化相关配置
         }
 
     def should_exclude_dir(self, dir_path: Path) -> bool:

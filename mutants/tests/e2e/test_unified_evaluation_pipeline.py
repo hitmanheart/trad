@@ -147,11 +147,11 @@ class TestUnifiedEvaluationPipeline:
 
             # 验证性能指标
             assert result.overall_fitness == 0.75
-            assert result.base_metrics.total_return == 0.12
-            assert result.base_metrics.sharpe_ratio == 1.1
-            assert result.base_metrics.max_drawdown == 0.08
-            assert result.base_metrics.win_rate == 0.62
-            assert result.base_metrics.total_trades == 85
+            assert result.performance_metrics.total_return == 0.12
+            assert result.performance_metrics.sharpe_ratio == 1.1
+            assert result.performance_metrics.max_drawdown == 0.08
+            assert result.performance_metrics.win_rate == 0.62
+            assert result.performance_metrics.total_trades == 85
 
             # 验证时间戳
             assert result.evaluation_start_time is not None
@@ -205,9 +205,9 @@ class TestUnifiedEvaluationPipeline:
             assert result.evaluation_mode == EvaluationMode.VALIDATION
 
             # 验证性能指标
-            assert result.base_metrics.total_return == 0.08
-            assert result.base_metrics.annual_return == 0.16
-            assert result.base_metrics.calmar_ratio == 3.2
+            assert result.performance_metrics.total_return == 0.08
+            assert result.performance_metrics.annual_return == 0.16
+            assert result.performance_metrics.calmar_ratio == 3.2
 
             # 验证历史数据
             assert len(result.portfolio_history) == 3
@@ -291,19 +291,16 @@ class TestUnifiedEvaluationPipeline:
             assert result.evaluator_type == EvaluatorType.AUTOGEN
             assert result.evaluation_mode == EvaluationMode.TESTING
 
-            # 验证基础性能指标
-            base_metrics = result.base_metrics
-            assert base_metrics.total_return == 0.20
-            assert base_metrics.sharpe_ratio == 1.4
-            assert base_metrics.win_rate == 0.70
-            assert base_metrics.total_trades == 150
-
-            # 验证情境性能指标
-            contextual_metrics = result.contextual_metrics
-            assert contextual_metrics.alpha == 0.08
-            assert contextual_metrics.beta == 0.85
-            assert contextual_metrics.volatility_adaptation == 0.75
-            assert contextual_metrics.trade_efficiency == 0.85
+            # 验证性能指标
+            performance_metrics = result.performance_metrics
+            assert performance_metrics.total_return == 0.20
+            assert performance_metrics.sharpe_ratio == 1.4
+            assert performance_metrics.win_rate == 0.70
+            assert performance_metrics.total_trades == 150
+            assert performance_metrics.alpha == 0.08
+            assert performance_metrics.beta == 0.85
+            assert performance_metrics.volatility_adaptation == 0.75
+            assert performance_metrics.trade_efficiency == 0.85
 
             # 验证新颖性指标
             novelty_metrics = result.novelty_metrics
@@ -374,8 +371,7 @@ class TestUnifiedEvaluationPipeline:
                 "evaluation_mode",
                 "success",
                 "overall_fitness",
-                "base_metrics",
-                "contextual_metrics",
+                "performance_metrics",
                 "novelty_metrics",
                 "evaluation_start_time",
                 "evaluation_end_time",
@@ -385,8 +381,7 @@ class TestUnifiedEvaluationPipeline:
                 assert field in result_dict, f"缺少字段: {field}"
 
             # 验证嵌套结构
-            assert isinstance(result_dict["base_metrics"], dict)
-            assert isinstance(result_dict["contextual_metrics"], dict)
+            assert isinstance(result_dict["performance_metrics"], dict)
             assert isinstance(result_dict["novelty_metrics"], dict)
 
             # 验证可以JSON序列化
@@ -453,9 +448,9 @@ class TestUnifiedEvaluationPipeline:
         # 验证基础指标一致性
         for response in responses:
             result = response.result
-            assert result.base_metrics.total_return == 0.10
-            assert result.base_metrics.sharpe_ratio == 1.0
-            assert result.base_metrics.max_drawdown == 0.05
+            assert result.performance_metrics.total_return == 0.10
+            assert result.performance_metrics.sharpe_ratio == 1.0
+            assert result.performance_metrics.max_drawdown == 0.05
 
     def test_performance_benchmarks(self, evaluator, training_config):
         """测试性能基准"""

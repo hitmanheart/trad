@@ -5,7 +5,6 @@ from unittest.mock import MagicMock
 
 import numpy as np
 
-from contracts.evaluation_contracts import EvaluatorType
 from core.enums import TraderType
 
 # 导入新的奖励函数抽象层
@@ -13,9 +12,11 @@ from core.evaluation import (
     EnhancedRewardMechanism,
     RewardFunctionFactory,
 )
-from core.evaluation.unified_evaluator_factory import create_evaluator
 from core.logging.log_config import get_logger
 from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
+
+# 直接导入UnifiedTrainingEvaluator，替换工厂模式
+from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from strategies.strategy_evaluator_selector import create_strategy_selector
 from strategies.training_manager import TrainingManager
 
@@ -50,9 +51,9 @@ class TrainingEvaluatorSelector:
         if self.market_judge is None:
             raise ValueError("MarketEnvJudge is not initialized in TrainingManager")
 
-        # 创建统一评估器，使用SSOT类型以保持兼容性
-        self.evaluator = create_evaluator(
-            EvaluatorType.SSOT, config={"reward_mechanism": self.reward_mechanism}
+        # 直接创建统一评估器实例，传入奖励机制配置
+        self.evaluator = UnifiedTrainingEvaluator(
+            config={"reward_mechanism": self.reward_mechanism}
         )
 
         # Mock dependencies for AIEvolutionaryFramework, as they are not used

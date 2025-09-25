@@ -10,14 +10,19 @@
 2. 类型安全 - 使用严格的类型注解
 3. 可扩展性 - 支持新增指标和配置项
 4. 契约先行 - 明确输入输出格式
+
+注意：本文件已完成指标体系统一，移除了BasePerformanceMetrics和ContextualPerformanceMetrics
 """
 
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
+
+if TYPE_CHECKING:
+    from contracts.unified_evaluator_schema import PerformanceMetrics
 
 
 class EvaluatorType(Enum):
@@ -26,60 +31,33 @@ class EvaluatorType(Enum):
     SSOT = "ssot_evaluator"
     BACKTEST = "backtest_engine"
     AUTOGEN = "autogen_evaluator"
+    UNIFIED = "unified_evaluator"  # 统一评估器
 
 
 class EvaluationMode(Enum):
-    """评估模式枚举"""
+    """评估模式枚举 - 统一版本"""
 
+    # 基础评估模式
     TRAINING = "training"  # 训练期评估
     VALIDATION = "validation"  # 验证期评估
     TESTING = "testing"  # 测试期评估
     PRODUCTION = "production"  # 生产环境评估
+    
+    # RL评估模式（从unified_evaluator_schema.py整合）
+    BACKTEST = "backtest"  # 回测评估
+    FORWARD_TEST = "forward_test"  # 前向测试
+    CROSS_VALIDATION = "cross_validation"  # 交叉验证
+    MONTE_CARLO = "monte_carlo"  # 蒙特卡洛模拟
 
 
-@dataclass
-class BasePerformanceMetrics:
-    """基础性能指标"""
-
-    # 收益指标
-    total_return: float = 0.0
-    annual_return: float = 0.0
-
-    # 风险指标
-    max_drawdown: float = 0.0
-    volatility: float = 0.0
-
-    # 风险调整收益指标
-    sharpe_ratio: float = 0.0
-    calmar_ratio: float = 0.0
-
-    # 交易统计
-    win_rate: float = 0.0
-    profit_factor: float = 0.0
-    total_trades: int = 0
-    winning_trades: int = 0
-    losing_trades: int = 0
-
-
-@dataclass
-class ContextualPerformanceMetrics:
-    """情境性能指标"""
-
-    # 市场适应性
-    alpha: float = 0.0  # 超额收益
-    beta: float = 1.0  # 市场敏感度
-
-    # 环境适应性
-    volatility_adaptation: float = 0.5  # 波动率适应性
-    trend_adaptation: float = 0.5  # 趋势适应性
-
-    # 交易效率
-    trade_efficiency: float = 0.5
-    position_efficiency: float = 0.5
-
-    # 稳定性指标
-    consistency_score: float = 0.5
-    stability_score: float = 0.5
+class MetricType(Enum):
+    """指标类型枚举（从unified_evaluator_schema.py整合）"""
+    
+    RETURN = "return"  # 收益指标
+    RISK = "risk"  # 风险指标
+    EFFICIENCY = "efficiency"  # 效率指标
+    STABILITY = "stability"  # 稳定性指标
+    BEHAVIORAL = "behavioral"  # 行为指标
 
 
 @dataclass
@@ -139,7 +117,7 @@ class EvaluationConfig:
 
 @dataclass
 class EvaluationResult:
-    """统一评估结果"""
+    """统一评估结果 - 重构版本（仅使用22字段PerformanceMetrics）"""
 
     # 基础信息
     evaluator_type: EvaluatorType
@@ -147,12 +125,8 @@ class EvaluationResult:
     success: bool = True
     error_message: str | None = None
 
-    # 性能指标
-    base_metrics: BasePerformanceMetrics = field(default_factory=BasePerformanceMetrics)
-    contextual_metrics: ContextualPerformanceMetrics = field(
-        default_factory=ContextualPerformanceMetrics
-    )
-    novelty_metrics: NoveltyMetrics = field(default_factory=NoveltyMetrics)
+    # 性能指标（统一使用22字段PerformanceMetrics）
+    performance_metrics: "PerformanceMetrics" = field(default_factory=lambda: None)
 
     # 综合评分
     overall_fitness: float = 0.0
@@ -179,89 +153,14 @@ class EvaluationResult:
             self.metadata = {}
         if not self.debug_info:
             self.debug_info = {}
+        
+        # 如果performance_metrics为None，创建默认实例
+        if self.performance_metrics is None:
+            # 延迟导入避免循环依赖
+            from contracts.unified_evaluator_schema import PerformanceMetrics
+            self.performance_metrics = PerformanceMetrics()
 
-    # ==================== 业务系统兼容性字段（计算属性） ====================
-    # 为EvolutionMonitor、StrategySelector等业务系统提供扁平化字段访问
 
-    @property
-    def fitness(self) -> float:
-        """兼容字段：适应度分数（映射到overall_fitness）"""
-        return self.overall_fitness
-
-    @property
-    def sharpe_ratio(self) -> float:
-        """兼容字段：夏普比率（映射到base_metrics.sharpe_ratio）"""
-        return self.base_metrics.sharpe_ratio
-
-    @property
-    def total_return(self) -> float:
-        """兼容字段：总收益率（映射到base_metrics.total_return）"""
-        return self.base_metrics.total_return
-
-    @property
-    def max_drawdown(self) -> float:
-        """兼容字段：最大回撤（映射到base_metrics.max_drawdown）"""
-        return self.base_metrics.max_drawdown
-
-    @property
-    def win_rate(self) -> float:
-        """兼容字段：胜率（映射到base_metrics.win_rate）"""
-        return self.base_metrics.win_rate
-
-    @property
-    def trader_fitness(self) -> dict[str, float]:
-        """兼容字段：交易者适应度（基于现有指标计算）"""
-        return {
-            "fitness": self.overall_fitness,
-            "total_return": self.base_metrics.total_return,
-            "sharpe_ratio": self.base_metrics.sharpe_ratio,
-            "max_drawdown": self.base_metrics.max_drawdown,
-            "win_rate": self.base_metrics.win_rate,
-            "calmar_ratio": self.base_metrics.calmar_ratio,
-            "profit_factor": self.base_metrics.profit_factor,
-            "total_trades": self.base_metrics.total_trades,
-        }
-
-    @property
-    def general_performance(self) -> dict[str, float]:
-        """兼容字段：基础性能指标（映射到base_metrics的字典形式）"""
-        return {
-            "total_return": self.base_metrics.total_return,
-            "annual_return": self.base_metrics.annual_return,
-            "max_drawdown": self.base_metrics.max_drawdown,
-            "volatility": self.base_metrics.volatility,
-            "sharpe_ratio": self.base_metrics.sharpe_ratio,
-            "calmar_ratio": self.base_metrics.calmar_ratio,
-            "win_rate": self.base_metrics.win_rate,
-            "profit_factor": self.base_metrics.profit_factor,
-            "total_trades": self.base_metrics.total_trades,
-            "winning_trades": self.base_metrics.winning_trades,
-            "losing_trades": self.base_metrics.losing_trades,
-        }
-
-    @property
-    def contextual_performance(self) -> dict[str, float]:
-        """兼容字段：情境性能指标（映射到contextual_metrics的字典形式）"""
-        return {
-            "alpha": self.contextual_metrics.alpha,
-            "beta": self.contextual_metrics.beta,
-            "volatility_adaptation": self.contextual_metrics.volatility_adaptation,
-            "trend_adaptation": self.contextual_metrics.trend_adaptation,
-            "trade_efficiency": self.contextual_metrics.trade_efficiency,
-            "position_efficiency": self.contextual_metrics.position_efficiency,
-            "consistency_score": self.contextual_metrics.consistency_score,
-            "stability_score": self.contextual_metrics.stability_score,
-        }
-
-    @property
-    def novelty_score(self) -> float:
-        """兼容字段：新颖性分数（映射到novelty_metrics.novelty_score）"""
-        return self.novelty_metrics.novelty_score
-
-    @property
-    def diversity_score(self) -> float:
-        """兼容字段：多样性分数（映射到novelty_metrics.diversity_score）"""
-        return self.novelty_metrics.diversity_score
 
     # ==================== 原有方法保持不变 ====================
 
@@ -272,34 +171,7 @@ class EvaluationResult:
             "evaluation_mode": self.evaluation_mode.value,
             "success": self.success,
             "error_message": self.error_message,
-            "base_metrics": {
-                "total_return": self.base_metrics.total_return,
-                "annual_return": self.base_metrics.annual_return,
-                "max_drawdown": self.base_metrics.max_drawdown,
-                "volatility": self.base_metrics.volatility,
-                "sharpe_ratio": self.base_metrics.sharpe_ratio,
-                "calmar_ratio": self.base_metrics.calmar_ratio,
-                "win_rate": self.base_metrics.win_rate,
-                "profit_factor": self.base_metrics.profit_factor,
-                "total_trades": self.base_metrics.total_trades,
-                "winning_trades": self.base_metrics.winning_trades,
-                "losing_trades": self.base_metrics.losing_trades,
-            },
-            "contextual_metrics": {
-                "alpha": self.contextual_metrics.alpha,
-                "beta": self.contextual_metrics.beta,
-                "volatility_adaptation": self.contextual_metrics.volatility_adaptation,
-                "trend_adaptation": self.contextual_metrics.trend_adaptation,
-                "trade_efficiency": self.contextual_metrics.trade_efficiency,
-                "position_efficiency": self.contextual_metrics.position_efficiency,
-                "consistency_score": self.contextual_metrics.consistency_score,
-                "stability_score": self.contextual_metrics.stability_score,
-            },
-            "novelty_metrics": {
-                "novelty_score": self.novelty_metrics.novelty_score,
-                "diversity_score": self.novelty_metrics.diversity_score,
-                "innovation_index": self.novelty_metrics.innovation_index,
-            },
+            "performance_metrics": self.performance_metrics.to_dict() if self.performance_metrics else None,
             "overall_fitness": self.overall_fitness,
             "fitness_components": self.fitness_components,
             "portfolio_history": self.portfolio_history,

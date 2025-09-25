@@ -5,8 +5,6 @@ from datetime import datetime
 from backtest.configs.backtest_config_loader import BacktestConfigLoader
 from backtest.engine.backtest_engine import BacktestEngine
 from backtest.results.result_analyzer import BacktestResultAnalyzer
-from contracts.evaluation_contracts import EvaluatorType
-from core.evaluation.unified_evaluator_factory import create_evaluator
 from core.logging.log_config import get_logger
 from core.signal_to_order import SignalConverter
 from core.system_status import SystemStatus, TaskManager
@@ -15,6 +13,7 @@ from news.loaders.akshare_news_loader import AkShareNewsLoader
 from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
 from strategies.ai_traders.trader_stable import StableTrader
 from strategies.ai_traders.trader_trend import TrendTrader
+from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from strategies.double_layer_arbitration import DoubleLayerArbitrator
 from strategies.market_env_judge import MarketEnvJudge
 from strategies.strategy_evaluator_selector import create_strategy_selector
@@ -27,9 +26,7 @@ class BacktestTrainingControlCenter:
     提供统一的界面来管理回测任务和模型训练任务
     """
 
-    def __init__(
-        self, backtest_engine=None, training_manager=None, config_loader=None, data_manager=None
-    ):
+    def __init__(self, backtest_engine=None, training_manager=None, config_loader=None, data_manager=None):
         self.logger = get_logger("backtest_training_control_center")
         self.config_loader = config_loader or BacktestConfigLoader()
         # 通过统一装配工厂获取共享实例, 避免重复实例与状态分裂
@@ -103,8 +100,7 @@ class BacktestTrainingControlCenter:
         """
         print("\n===== 创建回测任务 =====")
         config_path = (
-            input("请输入配置文件路径 (默认为 default_backtest_config.yml): ")
-            or "configs/default_backtest_config.yml"
+            input("请输入配置文件路径 (默认为 default_backtest_config.yml): ") or "configs/default_backtest_config.yml"
         )
         print(f"使用默认配置: {config_path}")
 
@@ -149,9 +145,7 @@ class BacktestTrainingControlCenter:
         def backtest_task():
             try:
                 self.system_status.update_status(task_id, "running")
-                report_dir, report_path = self.backtest_engine.run_backtest(
-                    strategy_or_config=strategy, data=data
-                )
+                report_dir, report_path = self.backtest_engine.run_backtest(strategy_or_config=strategy, data=data)
                 self.system_status.update_status(
                     task_id, "completed", {"report_dir": report_dir, "report_path": report_path}
                 )
@@ -249,17 +243,12 @@ class BacktestTrainingControlCenter:
             print("当前没有已完成的回测任务")
             return
 
-        sorted_tasks = sorted(
-            completed_tasks.items(), key=lambda item: item[1]["update_time"], reverse=True
-        )
+        sorted_tasks = sorted(completed_tasks.items(), key=lambda item: item[1]["update_time"], reverse=True)
 
         print("| 任务ID | 完成时间 | 报告目录 |")
         print("|--------|----------|----------|")
         for task_id, task_info in sorted_tasks:
-            print(
-                f"| {task_id} | {task_info['update_time']} | "
-                f"{task_info['details'].get('report_dir', 'N/A')} |"
-            )
+            print(f"| {task_id} | {task_info['update_time']} | " f"{task_info['details'].get('report_dir', 'N/A')} |")
 
         task_id_to_view = input("\n输入任务ID查看详细结果 (或按Enter跳过): ")
         if task_id_to_view in completed_tasks:
@@ -290,9 +279,7 @@ class BacktestTrainingControlCenter:
             print("当前没有已完成的训练任务")
             return
 
-        sorted_tasks = sorted(
-            completed_tasks.items(), key=lambda item: item[1]["update_time"], reverse=True
-        )
+        sorted_tasks = sorted(completed_tasks.items(), key=lambda item: item[1]["update_time"], reverse=True)
 
         print("| 任务ID | 模型类型 | 完成时间 | 准确率 |")
         print("|--------|----------|----------|--------|")
@@ -352,7 +339,7 @@ class BacktestTrainingControlCenter:
                 market_env_judge = MarketEnvJudge()
 
                 # 创建统一评估器
-                evaluator = create_evaluator(EvaluatorType.SSOT)
+                evaluator = UnifiedTrainingEvaluator()
 
                 # 创建AI进化框架（使用Mock依赖）
                 from unittest.mock import MagicMock
@@ -391,15 +378,9 @@ class BacktestTrainingControlCenter:
                         entity_extractor=entity_extractor,
                     )
                 else:
-                    self.logger.error(
-                        "BacktestEngine未正确配置, 无法创建ConservativeTrader(StableTrader)"
-                    )
+                    self.logger.error("BacktestEngine未正确配置, 无法创建ConservativeTrader(StableTrader)")
                     return None
-            elif (
-                strategy_name == "TrendTrader"
-                and self.backtest_engine
-                and self.backtest_engine.config
-            ):
+            elif strategy_name == "TrendTrader" and self.backtest_engine and self.backtest_engine.config:
                 return TrendTrader(config=self.backtest_engine.config)
             else:
                 self.logger.error(f"未知策略或BacktestEngine未正确配置: {strategy_name}")

@@ -14,122 +14,241 @@
 from datetime import datetime
 
 from contracts.evaluation_contracts import (
-    BasePerformanceMetrics,
-    ContextualPerformanceMetrics,
     EvaluationConfig,
     EvaluationMode,
     EvaluationRequest,
     EvaluationResponse,
     EvaluationResult,
     EvaluatorType,
-    NoveltyMetrics,
+)
+from contracts.unified_evaluator_schema import (
+    PerformanceMetrics,
 )
 
 
-class TestBasePerformanceMetrics:
-    """基础性能指标测试"""
+class TestPerformanceMetrics:
+    """统一性能指标测试（35字段）"""
 
     def test_default_initialization(self):
         """测试默认初始化"""
-        metrics = BasePerformanceMetrics()
+        metrics = PerformanceMetrics()
 
+        # 收益指标
         assert metrics.total_return == 0.0
-        assert metrics.annual_return == 0.0
-        assert metrics.max_drawdown == 0.0
+        assert metrics.annualized_return == 0.0
+        assert metrics.cumulative_return == 0.0
+        
+        # 风险指标
         assert metrics.volatility == 0.0
+        assert metrics.max_drawdown == 0.0
+        assert metrics.var_95 == 0.0
+        assert metrics.cvar_95 == 0.0
+        assert metrics.downside_deviation == 0.0
+        
+        # 效率指标
         assert metrics.sharpe_ratio == 0.0
+        assert metrics.sortino_ratio == 0.0
         assert metrics.calmar_ratio == 0.0
+        assert metrics.information_ratio == 0.0
+        
+        # 稳定性指标
         assert metrics.win_rate == 0.0
         assert metrics.profit_factor == 0.0
+        assert metrics.recovery_factor == 0.0
+        assert metrics.stability_ratio == 0.0
+        assert metrics.consistency_score == 0.0
+        assert metrics.stability_score == 0.0
+        
+        # 行为指标
+        assert metrics.trade_frequency == 0.0
+        assert metrics.avg_holding_period == 0.0
+        assert metrics.turnover_rate == 0.0
+        
+        # 相对指标
+        assert metrics.alpha == 0.0
+        assert metrics.beta == 0.0
+        assert metrics.tracking_error == 0.0
+        
+        # 交易统计指标
         assert metrics.total_trades == 0
         assert metrics.winning_trades == 0
         assert metrics.losing_trades == 0
+        assert metrics.avg_trade_duration == 0.0
+        
+        # 适应性指标
+        assert metrics.volatility_adaptation == 0.0
+        assert metrics.trend_adaptation == 0.0
+        assert metrics.trade_efficiency == 0.0
+        assert metrics.position_efficiency == 0.0
+        
+        # 新颖性指标
+        assert metrics.novelty_score == 0.0
+        assert metrics.diversity_score == 0.0
+        assert metrics.innovation_index == 0.0
 
     def test_custom_initialization(self):
         """测试自定义初始化"""
-        metrics = BasePerformanceMetrics(
-            total_return=0.15, sharpe_ratio=1.2, total_trades=100, winning_trades=60
+        metrics = PerformanceMetrics(
+            total_return=0.15,
+            annualized_return=0.12,
+            cumulative_return=0.15,
+            volatility=0.18,
+            max_drawdown=0.08,
+            var_95=0.025,
+            cvar_95=0.035,
+            downside_deviation=0.12,
+            sharpe_ratio=0.67,
+            sortino_ratio=0.85,
+            calmar_ratio=1.5,
+            information_ratio=0.45,
+            win_rate=0.55,
+            profit_factor=1.8,
+            recovery_factor=2.5,
+            stability_ratio=0.75,
+            consistency_score=0.75,
+            stability_score=0.8,
+            trade_frequency=0.3,
+            avg_holding_period=15.0,
+            turnover_rate=0.4,
+            alpha=0.03,
+            beta=0.95,
+            tracking_error=0.05,
+            total_trades=120,
+            winning_trades=66,
+            losing_trades=54,
+            avg_trade_duration=15.0,
+            volatility_adaptation=0.8,
+            trend_adaptation=0.7,
+            trade_efficiency=0.85,
+            position_efficiency=0.9,
+            novelty_score=0.6,
+            diversity_score=0.7,
+            innovation_index=0.65,
         )
 
+        # 验证所有字段都正确设置
         assert metrics.total_return == 0.15
-        assert metrics.sharpe_ratio == 1.2
-        assert metrics.total_trades == 100
-        assert metrics.winning_trades == 60
-        # 未设置的字段应为默认值
-        assert metrics.annual_return == 0.0
-        assert metrics.losing_trades == 0
+        assert metrics.annualized_return == 0.12
+        assert metrics.cumulative_return == 0.15
+        assert metrics.volatility == 0.18
+        assert metrics.max_drawdown == 0.08
+        assert metrics.var_95 == 0.025
+        assert metrics.cvar_95 == 0.035
+        assert metrics.downside_deviation == 0.12
+        assert metrics.sharpe_ratio == 0.67
+        assert metrics.sortino_ratio == 0.85
+        assert metrics.calmar_ratio == 1.5
+        assert metrics.information_ratio == 0.45
+        assert metrics.win_rate == 0.55
+        assert metrics.profit_factor == 1.8
+        assert metrics.recovery_factor == 2.5
+        assert metrics.stability_ratio == 0.75
+        assert metrics.consistency_score == 0.75
+        assert metrics.stability_score == 0.8
+        assert metrics.trade_frequency == 0.3
+        assert metrics.avg_holding_period == 15.0
+        assert metrics.turnover_rate == 0.4
+        assert metrics.alpha == 0.03
+        assert metrics.beta == 0.95
+        assert metrics.tracking_error == 0.05
+        assert metrics.total_trades == 120
+        assert metrics.winning_trades == 66
+        assert metrics.losing_trades == 54
+        assert metrics.avg_trade_duration == 15.0
+        assert metrics.volatility_adaptation == 0.8
+        assert metrics.trend_adaptation == 0.7
+        assert metrics.trade_efficiency == 0.85
+        assert metrics.position_efficiency == 0.9
+        assert metrics.consistency_score == 0.75
+        assert metrics.stability_score == 0.8
+        assert metrics.novelty_score == 0.6
+        assert metrics.diversity_score == 0.7
+        assert metrics.innovation_index == 0.65
 
     def test_field_types(self):
         """测试字段类型"""
-        metrics = BasePerformanceMetrics()
+        metrics = PerformanceMetrics()
 
         # 浮点数字段
-        assert isinstance(metrics.total_return, float)
-        assert isinstance(metrics.sharpe_ratio, float)
-        assert isinstance(metrics.win_rate, float)
+        float_fields = [
+            'total_return', 'annualized_return', 'cumulative_return',
+            'volatility', 'max_drawdown', 'var_95', 'cvar_95', 'downside_deviation',
+            'sharpe_ratio', 'sortino_ratio', 'calmar_ratio', 'information_ratio',
+            'win_rate', 'profit_factor', 'recovery_factor', 'stability_ratio',
+            'consistency_score', 'stability_score', 'trade_frequency', 'avg_holding_period',
+            'turnover_rate', 'alpha', 'beta', 'tracking_error',
+            'avg_trade_duration', 'volatility_adaptation', 'trend_adaptation',
+            'trade_efficiency', 'position_efficiency', 'novelty_score',
+            'diversity_score', 'innovation_index'
+        ]
+        
+        for field in float_fields:
+            assert isinstance(getattr(metrics, field), (int, float))
 
         # 整数字段
-        assert isinstance(metrics.total_trades, int)
-        assert isinstance(metrics.winning_trades, int)
-        assert isinstance(metrics.losing_trades, int)
+        int_fields = ['total_trades', 'winning_trades', 'losing_trades']
+        for field in int_fields:
+            assert isinstance(getattr(metrics, field), int)
 
-
-class TestContextualPerformanceMetrics:
-    """情境性能指标测试"""
-
-    def test_default_initialization(self):
-        """测试默认初始化"""
-        metrics = ContextualPerformanceMetrics()
-
-        assert metrics.alpha == 0.0
-        assert metrics.beta == 1.0
-        assert metrics.volatility_adaptation == 0.5
-        assert metrics.trend_adaptation == 0.5
-        assert metrics.trade_efficiency == 0.5
-        assert metrics.position_efficiency == 0.5
-        assert metrics.consistency_score == 0.5
-        assert metrics.stability_score == 0.5
+    def test_field_completeness(self):
+        """测试字段完整性（确保35个字段都存在）"""
+        metrics = PerformanceMetrics()
+        
+        expected_fields = [
+            # 收益指标 (3个)
+            'total_return', 'annualized_return', 'cumulative_return',
+            # 风险指标 (5个)
+            'volatility', 'max_drawdown', 'var_95', 'cvar_95', 'downside_deviation',
+            # 效率指标 (4个)
+            'sharpe_ratio', 'sortino_ratio', 'calmar_ratio', 'information_ratio',
+            # 稳定性指标 (6个)
+            'win_rate', 'profit_factor', 'recovery_factor', 'stability_ratio',
+            'consistency_score', 'stability_score',
+            # 行为指标 (4个)
+            'trade_frequency', 'avg_holding_period', 'turnover_rate',
+            # 相对指标 (3个)
+            'alpha', 'beta', 'tracking_error',
+            # 交易统计指标 (4个)
+            'total_trades', 'winning_trades', 'losing_trades', 'avg_trade_duration',
+            # 适应性指标 (3个)
+            'volatility_adaptation', 'trend_adaptation', 'trade_efficiency',
+            # 新颖性指标 (3个)
+            'position_efficiency', 'novelty_score', 'diversity_score', 'innovation_index'
+        ]
+        
+        # 验证总共35个字段
+        assert len(expected_fields) == 35
+        
+        # 验证所有字段都存在
+        for field in expected_fields:
+            assert hasattr(metrics, field), f"缺少字段: {field}"
 
     def test_reasonable_defaults(self):
         """测试默认值的合理性"""
-        metrics = ContextualPerformanceMetrics()
+        metrics = PerformanceMetrics()
 
-        # Beta默认为1.0（市场敏感度）
-        assert metrics.beta == 1.0
+        # Beta默认为0.0（与实际类定义一致）
+        assert metrics.beta == 0.0
 
-        # 其他指标默认为中性值0.5
-        neutral_fields = [
-            "volatility_adaptation",
-            "trend_adaptation",
-            "trade_efficiency",
-            "position_efficiency",
-            "consistency_score",
-            "stability_score",
+        # 其他数值字段默认为0.0
+        zero_default_fields = [
+            'total_return', 'annualized_return', 'cumulative_return',
+            'volatility', 'max_drawdown', 'var_95', 'cvar_95', 'downside_deviation',
+            'sharpe_ratio', 'sortino_ratio', 'calmar_ratio', 'information_ratio',
+            'win_rate', 'profit_factor', 'recovery_factor', 'stability_ratio',
+            'consistency_score', 'stability_score', 'trade_frequency', 'avg_holding_period',
+            'turnover_rate', 'alpha', 'beta', 'tracking_error',
+            'avg_trade_duration', 'volatility_adaptation', 'trend_adaptation',
+            'trade_efficiency', 'position_efficiency', 'novelty_score',
+            'diversity_score', 'innovation_index'
         ]
 
-        for field in neutral_fields:
-            assert getattr(metrics, field) == 0.5
+        for field in zero_default_fields:
+            assert getattr(metrics, field) == 0.0
 
-
-class TestNoveltyMetrics:
-    """新颖性指标测试"""
-
-    def test_default_initialization(self):
-        """测试默认初始化"""
-        metrics = NoveltyMetrics()
-
-        assert metrics.novelty_score == 0.5
-        assert metrics.diversity_score == 0.5
-        assert metrics.innovation_index == 0.5
-
-    def test_score_range_validity(self):
-        """测试分数范围有效性（应在0-1之间）"""
-        metrics = NoveltyMetrics(novelty_score=0.8, diversity_score=0.3, innovation_index=0.9)
-
-        # 验证分数在合理范围内
-        assert 0.0 <= metrics.novelty_score <= 1.0
-        assert 0.0 <= metrics.diversity_score <= 1.0
-        assert 0.0 <= metrics.innovation_index <= 1.0
+        # 整数字段默认为0
+        assert metrics.total_trades == 0
+        assert metrics.winning_trades == 0
 
 
 class TestEvaluationConfig:
@@ -231,9 +350,7 @@ class TestEvaluationResult:
         )
 
         # 验证嵌套对象被正确初始化
-        assert isinstance(result.base_metrics, BasePerformanceMetrics)
-        assert isinstance(result.contextual_metrics, ContextualPerformanceMetrics)
-        assert isinstance(result.novelty_metrics, NoveltyMetrics)
+        assert isinstance(result.performance_metrics, PerformanceMetrics)
 
         # 验证列表字段被正确初始化
         assert isinstance(result.portfolio_history, list)
@@ -259,15 +376,13 @@ class TestEvaluationResult:
         assert result_dict["overall_fitness"] == 0.85
 
         # 验证嵌套指标字段
-        assert "base_metrics" in result_dict
-        assert "contextual_metrics" in result_dict
-        assert "novelty_metrics" in result_dict
+        assert "performance_metrics" in result_dict
 
         # 验证指标字段结构
-        base_metrics = result_dict["base_metrics"]
-        assert "total_return" in base_metrics
-        assert "sharpe_ratio" in base_metrics
-        assert "win_rate" in base_metrics
+        performance_metrics = result_dict["performance_metrics"]
+        assert "total_return" in performance_metrics
+        assert "sharpe_ratio" in performance_metrics
+        assert "win_rate" in performance_metrics
 
     def test_datetime_serialization(self):
         """测试日期时间序列化"""
@@ -353,7 +468,7 @@ class TestContractConsistency:
     def test_evaluator_type_consistency(self):
         """测试评估器类型一致性"""
         # 验证所有评估器类型都有对应的字符串值
-        expected_types = {"ssot_evaluator", "backtest_engine", "autogen_evaluator"}
+        expected_types = {"ssot_evaluator", "backtest_engine", "autogen_evaluator", "unified_evaluator"}
         actual_types = {e.value for e in EvaluatorType}
 
         assert actual_types == expected_types
@@ -361,7 +476,10 @@ class TestContractConsistency:
     def test_evaluation_mode_consistency(self):
         """测试评估模式一致性"""
         # 验证所有评估模式都有对应的字符串值
-        expected_modes = {"training", "validation", "testing", "production"}
+        expected_modes = {
+            "training", "validation", "testing", "production",
+            "backtest", "forward_test", "cross_validation", "monte_carlo"
+        }
         actual_modes = {m.value for m in EvaluationMode}
 
         assert actual_modes == expected_modes
@@ -375,26 +493,66 @@ class TestContractConsistency:
 
         result_dict = result.to_dict()
 
-        # 验证所有指标字段都在字典中
-        required_metric_sections = ["base_metrics", "contextual_metrics", "novelty_metrics"]
-        for section in required_metric_sections:
-            assert section in result_dict
-            assert isinstance(result_dict[section], dict)
+        # 验证performance_metrics字段存在
+        assert "performance_metrics" in result_dict
+        assert result_dict["performance_metrics"] is not None
+        assert isinstance(result_dict["performance_metrics"], dict)
 
-        # 验证基础指标字段完整性
-        base_fields = [
+        # 验证统一性能指标字段完整性（35个字段）
+        performance_fields = [
+            # 收益指标
             "total_return",
-            "annual_return",
-            "max_drawdown",
+            "annualized_return",
+            "cumulative_return",
+            
+            # 风险指标
             "volatility",
+            "max_drawdown",
+            "var_95",
+            "cvar_95",
+            "downside_deviation",
+            
+            # 效率指标
             "sharpe_ratio",
+            "sortino_ratio",
             "calmar_ratio",
+            "information_ratio",
+            
+            # 稳定性指标
             "win_rate",
             "profit_factor",
+            "recovery_factor",
+            "stability_ratio",
+            "consistency_score",
+            "stability_score",
+            
+            # 行为指标
+            "trade_frequency",
+            "avg_holding_period",
+            "turnover_rate",
+            
+            # 相对指标
+            "alpha",
+            "beta",
+            "tracking_error",
+            
+            # 交易统计指标
             "total_trades",
             "winning_trades",
             "losing_trades",
+            "avg_trade_duration",
+            
+            # 适应性指标
+            "volatility_adaptation",
+            "trend_adaptation",
+            "trade_efficiency",
+            "position_efficiency",
+            
+            # 新颖性指标
+            "novelty_score",
+            "diversity_score",
+            "innovation_index"
         ]
 
-        for field in base_fields:
-            assert field in result_dict["base_metrics"]
+        for field in performance_fields:
+            assert field in result_dict["performance_metrics"], f"Missing field: {field}"

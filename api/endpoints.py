@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.models.evolution_models import EvolutionRun, Generation, Strategy
-from autogen.persistence.mongo_adapter import MongoAdapter as MongoPersistenceAdapter
+from autogen.persistence.mongo_adapter import MongoPersistenceAdapter
 
 router = APIRouter()
 

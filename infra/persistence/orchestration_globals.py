@@ -41,38 +41,41 @@ def _register_core_services():
     """注册核心数据服务"""
     try:
         # 注册统一数据下载服务
-        unified_service = UnifiedDataDownloadService()
-        data_service_registry.register_service(
-            service_id="unified_data_downloader",
-            service_type="data_download",
-            data_types=unified_service.get_supported_data_types(),
-            service_factory=lambda **kwargs: unified_service,  # 接受任意关键字参数但忽略
-            config={
-                "description": "统一数据下载服务",
-                "supported_data_types": [
-                    dt.value for dt in unified_service.get_supported_data_types()
-                ],
-            },
-            priority=1,
-        )
-        logger.info("统一数据下载服务注册完成")
+        # TODO: 这些服务类已迁移，暂时注释掉相关代码
+        # unified_service = UnifiedDataDownloadService()
+        # data_service_registry.register_service(
+        #     service_id="unified_data_downloader",
+        #     service_type="data_download",
+        #     data_types=unified_service.get_supported_data_types(),
+        #     service_factory=lambda **kwargs: unified_service,  # 接受任意关键字参数但忽略
+        #     config={
+        #         "description": "统一数据下载服务",
+        #         "supported_data_types": [
+        #             dt.value for dt in unified_service.get_supported_data_types()
+        #         ],
+        #     },
+        #     priority=1,
+        # )
+        # logger.info("统一数据下载服务注册完成")
 
         # 注册新闻数据下载服务
-        news_service = NewsDataDownloadService()
-        data_service_registry.register_service(
-            service_id="news_data_downloader",
-            service_type="data_download",
-            data_types=news_service.get_supported_data_types(),
-            service_factory=lambda **kwargs: news_service,  # 接受任意关键字参数但忽略
-            config={
-                "description": "新闻数据下载服务",
-                "supported_data_types": [
-                    dt.value for dt in news_service.get_supported_data_types()
-                ],
-            },
-            priority=2,
-        )
-        logger.info("新闻数据下载服务注册完成")
+        # news_service = NewsDataDownloadService()
+        # data_service_registry.register_service(
+        #     service_id="news_data_downloader",
+        #     service_type="data_download",
+        #     data_types=news_service.get_supported_data_types(),
+        #     service_factory=lambda **kwargs: news_service,  # 接受任意关键字参数但忽略
+        #     config={
+        #         "description": "新闻数据下载服务",
+        #         "supported_data_types": [
+        #             dt.value for dt in news_service.get_supported_data_types()
+        #         ],
+        #     },
+        #     priority=2,
+        # )
+        # logger.info("新闻数据下载服务注册完成")
+        
+        logger.info("核心服务注册已跳过 - 组件已迁移到trad_backup")
 
     except Exception as e:
         logger.error(f"核心服务注册失败: {e}")

@@ -1,234 +1,231 @@
 """
-EvolutionGenerator 单元测试
+StrategyGenerator 单元测试
 """
 
-from unittest.mock import Mock
 
 import pandas as pd
 import pytest
 
-from autogen.generated_strategy import GeneratedStrategy, GeneratedStrategyConfig
-from autogen.generator import EvolutionGenerator
-from core.enums import TraderType
+from autogen.generated_strategy import GeneratedStrategy
+from autogen.generator import StrategyGenerator
+from autogen.search_space import IndicatorSpace, ParameterSpace, StrategySearchSpace
 
 
-class TestEvolutionGenerator:
-    """EvolutionGenerator 测试类"""
+class TestStrategyGenerator:
+    """StrategyGenerator 测试类"""
 
     @pytest.fixture
-    def mock_evaluator(self):
-        """创建模拟评估器"""
-        evaluator = Mock()  # 移除spec限制，允许动态添加属性
-        evaluator.evaluate.return_value = {
-            "general_performance": {
-                "return": 0.1,
-                "max_drawdown": 0.05,
-                "win_rate": 0.6,
-                "sharpe": 1.2,
+    def mock_search_space(self):
+        """创建模拟的搜索空间"""
+        return StrategySearchSpace(
+            entry_signals=[
+                IndicatorSpace(
+                    name="SMA",
+                    indicator_class="indicators.sma.SMA",
+                    parameters=[
+                        ParameterSpace(name="window", param_type="int", range=[5, 10, 20])
+                    ]
+                ),
+                IndicatorSpace(
+                    name="RSI",
+                    indicator_class="indicators.rsi.RSI",
+                    parameters=[
+                        ParameterSpace(name="period", param_type="int", range=[14, 21, 28])
+                    ]
+                )
+            ],
+            exit_signals=[
+                IndicatorSpace(
+                    name="SMA",
+                    indicator_class="indicators.sma.SMA",
+                    parameters=[
+                        ParameterSpace(name="window", param_type="int", range=[5, 10, 20])
+                    ]
+                )
+            ],
+            stop_loss_rules=[],
+            take_profit_rules=[]
+        )
+
+    @pytest.fixture
+    def mock_generated_strategy(self):
+        """创建模拟的GeneratedStrategy实例"""
+        # 创建一个具体的策略实例，而不是抽象类
+        strategy = GeneratedStrategy(
+            parameters={
+                "indicators": [
+                    {
+                        "id": "sma_1",
+                        "name": "sma",
+                        "indicator_class": "indicators.sma.SMA",
+                        "period": 20
+                    }
+                ],
+                "buy_logic": {"operator": "AND", "conditions": []},
+                "sell_logic": {"operator": "AND", "conditions": []},
             },
-            "contextual_performance": {"alpha": 0.02, "volatility_adaptation": 0.8},
-            "novelty_score": 0.5,
-        }
-        # 添加evaluate_fitness方法的mock
-        evaluator.evaluate_fitness.return_value = 0.75
-        return evaluator
+            symbols=["AAPL", "GOOG"],
+            strategy_id="test_strategy_001"
+        )
+        # 手动调用初始化方法
+        strategy.initialize()
+        return strategy
 
     @pytest.fixture
-    def generator(self, mock_evaluator):
-        """创建进化生成器实例"""
-        return EvolutionGenerator(evaluator=mock_evaluator)
+    def generator(self, mock_search_space):
+        """创建生成器实例"""
+        return StrategyGenerator(search_space=mock_search_space)
 
     @pytest.fixture
     def sample_market_data(self):
-        """创建示例市场数据"""
-        dates = pd.date_range("2023-01-01", periods=100, freq="D")
+        """创建样本市场数据"""
         return pd.DataFrame(
             {
-                "timestamp": dates,
-                "open": 100 + pd.Series(range(100)) * 0.1,
-                "high": 101 + pd.Series(range(100)) * 0.1,
-                "low": 99 + pd.Series(range(100)) * 0.1,
-                "close": 100.5 + pd.Series(range(100)) * 0.1,
-                "volume": 1000000,
+                "open": [100, 101, 102],
+                "high": [101, 102, 103],
+                "low": [99, 100, 101],
+                "close": [100.5, 101.5, 102.5],
+                "volume": [1000, 1100, 1200],
             }
         )
 
-    def test_initialize_population(self, generator, sample_market_data):
-        """测试种群初始化"""
-        population_size = 10
-        trader_type = TraderType.EXPLORER
+    def test_generate_strategy(self, generator):
+        """测试策略生成"""
+        # 生成策略
+        strategy = generator.generate("test_strategy_001")
 
-        population = generator.initialize_population(
-            trader_type=trader_type.value,  # 传递字符串值而不是枚举
-            size=population_size,
-        )
+        # 验证策略
+        assert isinstance(strategy, GeneratedStrategy)
+        assert strategy.strategy_id == "test_strategy_001"
+        assert strategy.parameters is not None
+        assert "indicators" in strategy.parameters
+        assert "buy_logic" in strategy.parameters
+        assert "sell_logic" in strategy.parameters
 
-        # 验证种群大小
-        assert len(population) == population_size
-
-        # 验证每个个体都是GeneratedStrategy实例
-        for individual in population:
-            assert isinstance(individual, GeneratedStrategy)
-            assert individual.config is not None
-
-    def test_calculate_fitness(self, generator, sample_market_data):
-        """测试适应度计算"""
-        # 创建测试策略
-        config = GeneratedStrategyConfig(
-            id="test_strategy",
-            name="TestStrategy",
-            version="1.0.0",
-            description="Test strategy",
-            parameters={"param1": 0.5},
-            indicators={"sma": {"period": 20}},
-            decision_logic={"entry": "sma_cross"},
-            risk_management={"max_position": 0.1},
-        )
-        strategy = GeneratedStrategy(config)
-
-        # 计算适应度
-        fitness = generator._calculate_fitness(strategy, sample_market_data)
-
-        # 验证适应度在合理范围内
-        assert 0.0 <= fitness <= 1.0
-        assert isinstance(fitness, float)
-
-    def test_calculate_population_fitness(self, generator, sample_market_data):
-        """测试种群适应度计算"""
-        # 创建小型种群
-        population = generator.initialize_population(trader_type=TraderType.EXPLORER.value, size=5)
-
-        # 计算种群适应度
-        fitness_scores = generator._calculate_population_fitness(population, sample_market_data)
-
-        # 验证结果
-        assert len(fitness_scores) == len(population)
-        for score in fitness_scores:
-            assert 0.0 <= score <= 1.0
-            assert isinstance(score, float)
-
-    def test_select_parents(self, generator, sample_market_data):
-        """测试父代选择"""
-        # 创建种群
-        population = generator.initialize_population(trader_type=TraderType.EXPLORER.value, size=10)
-
-        # 计算适应度
-        fitness_scores = generator._calculate_population_fitness(population, sample_market_data)
-
-        # 选择父代
-        parents = generator.select_parents(population, fitness_scores)
-
-        # 验证父代数量合理
-        assert len(parents) >= 2
-        assert len(parents) <= len(population)
-
-        # 验证父代都是原种群的成员
-        for parent in parents:
-            assert parent in population
-
-    def test_crossover(self, generator, sample_market_data):
-        """测试交叉操作"""
-        # 创建两个父代策略
-        population = generator.initialize_population(trader_type=TraderType.EXPLORER.value, size=2)
-
-        parent1, parent2 = population[0], population[1]
-
-        # 执行交叉
-        offspring1, offspring2 = generator.crossover(parent1, parent2)
-
-        # 验证子代
-        assert isinstance(offspring1, GeneratedStrategy)
-        assert isinstance(offspring2, GeneratedStrategy)
-        assert offspring1.config is not None
-        assert offspring2.config is not None
-
-        # 验证子代配置是父代的组合
-        offspring1_params = offspring1.config.parameters
-        offspring2_params = offspring2.config.parameters
-        parent1_params = parent1.config.parameters
-        parent2_params = parent2.config.parameters
-
-        # 子代参数应该来自父代之一
-        for key, value in offspring1_params.items():
-            if key in parent1_params or key in parent2_params:
-                assert (key in parent1_params and value == parent1_params[key]) or (
-                    key in parent2_params and value == parent2_params[key]
-                )
-
-        for key, value in offspring2_params.items():
-            if key in parent1_params or key in parent2_params:
-                assert (key in parent1_params and value == parent1_params[key]) or (
-                    key in parent2_params and value == parent2_params[key]
-                )
-
-    def test_mutate(self, generator, sample_market_data):
-        """测试变异操作"""
-        # 创建策略
-        population = generator.initialize_population(trader_type=TraderType.EXPLORER.value, size=1)
-
-        original_strategy = population[0]
-
+    def test_mutate_strategy(self, generator):
+        """测试策略变异"""
+        # 先生成一个策略
+        original_strategy = generator.generate("original_strategy")
+        
         # 执行变异
         mutated_strategy = generator.mutate(original_strategy)
 
         # 验证变异结果
         assert isinstance(mutated_strategy, GeneratedStrategy)
-        assert mutated_strategy.config is not None
+        assert mutated_strategy.parameters is not None
+        # 变异后的策略应该有所不同（至少时间戳不同）
+        assert mutated_strategy.last_updated_timestamp != original_strategy.last_updated_timestamp
 
-        # 验证变异策略与原策略不同（至少在某些参数上）
-        original_params = original_strategy.config.parameters
-        mutated_params = mutated_strategy.config.parameters
+    def test_multiple_strategy_generation(self, generator):
+        """测试多个策略生成"""
+        strategies = []
+        for i in range(5):
+            strategy = generator.generate(f"strategy_{i}")
+            strategies.append(strategy)
 
-        # 参数数量应该相同
-        assert len(mutated_params) == len(original_params)
+        # 验证所有策略都是有效的
+        assert len(strategies) == 5
+        for strategy in strategies:
+            assert isinstance(strategy, GeneratedStrategy)
+            assert strategy.parameters is not None
 
-    def test_evolve_population(self, generator, sample_market_data):
-        """测试种群进化"""
-        # 创建初始种群
-        initial_population = generator.initialize_population(
-            trader_type=TraderType.EXPLORER.value, size=10
-        )
+        # 验证策略ID的唯一性
+        strategy_ids = [s.strategy_id for s in strategies]
+        assert len(set(strategy_ids)) == len(strategy_ids)
 
-        # 执行进化
-        evolved_population = generator.evolve_population(population=initial_population)
+    def test_strategy_parameters_structure(self, generator):
+        """测试策略参数结构"""
+        strategy = generator.generate("test_params")
+        
+        # 验证参数结构
+        params = strategy.parameters
+        assert isinstance(params, dict)
+        
+        # 验证指标配置
+        if "indicators" in params:
+            indicators = params["indicators"]
+            assert isinstance(indicators, list)
+            for indicator in indicators:
+                assert "name" in indicator
+                assert "id" in indicator
 
-        # 验证进化结果
-        assert len(evolved_population) == len(initial_population)
+        # 验证买卖逻辑
+        if "buy_logic" in params:
+            buy_logic = params["buy_logic"]
+            assert "operator" in buy_logic
+            assert "conditions" in buy_logic
 
-        # 验证所有个体都是GeneratedStrategy实例
-        for individual in evolved_population:
-            assert isinstance(individual, GeneratedStrategy)
-            assert individual.config is not None
+        if "sell_logic" in params:
+            sell_logic = params["sell_logic"]
+            assert "operator" in sell_logic
+            assert "conditions" in sell_logic
 
-    def test_evaluate_fitness_interface(self, generator, sample_market_data):
-        """测试适应度评估接口"""
-        # 创建种群
-        population = generator.initialize_population(trader_type=TraderType.EXPLORER.value, size=5)
+    def test_mutation_operators(self, generator):
+        """测试变异算子"""
+        # 生成基础策略
+        base_strategy = generator.generate("base_for_mutation")
+        
+        # 执行多次变异，验证变异算子工作正常
+        mutation_results = []
+        for _ in range(10):
+            mutated = generator.mutate(base_strategy)
+            mutation_results.append(mutated)
 
-        # 调用公共接口
-        fitness_scores = generator.evaluate_fitness(population, sample_market_data)
+        # 验证所有变异结果都是有效的
+        for mutated in mutation_results:
+            assert isinstance(mutated, GeneratedStrategy)
+            assert mutated.parameters is not None
+            
+            # 验证基本结构完整性
+            params = mutated.parameters
+            if "buy_logic" in params and params["buy_logic"].get("conditions"):
+                assert len(params["buy_logic"]["conditions"]) > 0
+            if "sell_logic" in params and params["sell_logic"].get("conditions"):
+                assert len(params["sell_logic"]["conditions"]) > 0
 
-        # 验证结果
-        assert len(fitness_scores) == len(population)
-        for score in fitness_scores:
-            assert 0.0 <= score <= 1.0
-            assert isinstance(score, float)
-
-    def test_error_handling(self, generator, sample_market_data):
+    def test_error_handling(self, generator):
         """测试错误处理"""
-        # 测试空种群
-        empty_population = []
-        fitness_scores = generator._calculate_population_fitness(
-            empty_population, sample_market_data
+        # 测试空策略ID
+        try:
+            strategy = generator.generate("")
+            assert strategy is not None  # 应该能处理空ID
+        except Exception as e:
+            # 如果抛出异常，应该是可预期的异常类型
+            assert isinstance(e, (ValueError, TypeError))
+
+        # 测试变异空策略
+        empty_strategy = GeneratedStrategy(
+            strategy_id="empty",
+            parameters={},
+            symbols=[]
         )
-        assert fitness_scores == []
+        
+        try:
+            mutated = generator.mutate(empty_strategy)
+            assert mutated is not None
+        except Exception as e:
+            # 如果抛出异常，应该是可预期的异常类型
+            assert isinstance(e, (ValueError, KeyError, TypeError))
 
-        # 测试无效市场数据
-        invalid_data = pd.DataFrame()
-        population = generator.initialize_population(trader_type=TraderType.EXPLORER.value, size=2)
+    def test_search_space_conversion(self, generator):
+        """测试搜索空间转换"""
+        # 验证搜索空间已正确转换
+        assert hasattr(generator, 'search_space')
+        search_space = generator.search_space
+        
+        assert isinstance(search_space, dict)
+        assert "indicators" in search_space
+        assert "buy_conditions" in search_space
+        assert "sell_conditions" in search_space
 
-        # 应该能处理无效数据而不崩溃
-        fitness_scores = generator._calculate_population_fitness(population, invalid_data)
-        assert len(fitness_scores) == len(population)
-        for score in fitness_scores:
-            assert isinstance(score, float)
+    def test_strategy_content_structure(self, generator):
+        """测试策略内容结构"""
+        strategy = generator.generate("content_test")
+        
+        # 验证策略内容
+        assert hasattr(strategy, 'content')
+        if strategy.content:
+            content = strategy.content
+            assert isinstance(content, dict)
+            assert "class" in content
+            assert "params" in content

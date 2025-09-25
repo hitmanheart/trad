@@ -5,12 +5,16 @@ from typing import Any
 
 import streamlit as st
 
+# 新增：组件编排模式导入
+from contracts.ui_components import RenderContext
 from trad_data.metadata.manager_factory import MetaManagerFactory
 from ui.base_page import BasePage
+from ui.components.data_management.data_operations import DataOperationsComponent
+from ui.components.data_management.data_overview import DataOverviewComponent
+from ui.components.data_management.data_statistics import DataStatisticsComponent
 from ui.components.download_entry import DownloadEntry
 from ui.mixins import DownloadMixin
 from ui.page_registry import render_page
-from ui.services.catalog_cache import clear_catalog_ui_model_cache, get_catalog_ui_model
 from ui.services.optimized_status_service import OptimizedStatusService
 from ui.services.shared_resources import (
     get_catalog_display,
@@ -56,6 +60,11 @@ class DataManagementPage(BasePage, DownloadMixin):
         self.use_catalog_architecture = False
         self.optimized_status_service = None
         self.refresh_manager = None
+        
+        # 新增：子组件实例
+        self._data_overview_component = None
+        self._data_operations_component = None
+        self._data_statistics_component = None
 
     def initialize_once(self) -> None:
         super().initialize_once()
@@ -74,6 +83,9 @@ class DataManagementPage(BasePage, DownloadMixin):
         self._ensure_data_status_checker()
         self._ensure_catalog_services()
         self._init_optimized_services()
+        
+        # 新增：初始化子组件
+        self._initialize_components()
 
         if self.data_adapter:
             unified_status_service.set_data_adapter(self.data_adapter)
@@ -160,6 +172,40 @@ class DataManagementPage(BasePage, DownloadMixin):
             self.optimized_status_service = None
             self.refresh_manager = None
 
+    def _initialize_components(self) -> None:
+        """初始化子组件实例"""
+        if self._data_overview_component is None:
+            context = RenderContext(
+                data_adapter=self.data_adapter,
+                catalog_display=self.catalog_display,
+                optimized_status_service=self.optimized_status_service,
+                refresh_manager=self.refresh_manager,
+                use_catalog_architecture=self.use_catalog_architecture
+            )
+            self._data_overview_component = DataOverviewComponent(context)
+            
+        if self._data_operations_component is None:
+            context = RenderContext(
+                data_adapter=self.data_adapter,
+                meta_managers=self.meta_managers,
+                unified_type_manager=self.unified_type_manager,
+                stock_downloader=self.stock_downloader,
+                config_manager=self.config_manager,
+                data_dir=self.data_dir,
+                optimized_status_service=self.optimized_status_service,
+                refresh_manager=self.refresh_manager
+            )
+            self._data_operations_component = DataOperationsComponent(context)
+            
+        if self._data_statistics_component is None:
+            context = RenderContext(
+                data_adapter=self.data_adapter,
+                data_dir=self.data_dir,
+                optimized_status_service=self.optimized_status_service,
+                refresh_manager=self.refresh_manager
+            )
+            self._data_statistics_component = DataStatisticsComponent(context)
+
     def render(self):
         """渲染数据管理页面"""
         self.ensure_initialized()
@@ -177,15 +223,16 @@ class DataManagementPage(BasePage, DownloadMixin):
         tabs = st.tabs(["📈 数据概览", "🔧 数据操作", "📊 统计分析"])
 
         with tabs[0]:
-            # 使用Catalog架构渲染数据概览
-
-            self._render_catalog_data_overview()
+            # 使用DataOverviewComponent渲染数据概览
+            self._data_overview_component.render()
 
         with tabs[1]:
-            self._render_data_operations()
+            # 使用DataOperationsComponent渲染数据操作
+            self._data_operations_component.render()
 
         with tabs[2]:
-            self._render_data_statistics()
+            # 使用DataStatisticsComponent渲染统计分析
+            self._data_statistics_component.render()
 
     def _render_stock_pool_status_banner(self):
         """渲染股票基础信息状态告警横幅"""
@@ -274,701 +321,6 @@ class DataManagementPage(BasePage, DownloadMixin):
             # 异常情况，显示警告
 
             st.warning(f"⚠️ 股票基础信息状态检查异常: {str(e)}")
-
-    def _render_catalog_data_overview(self):
-        """渲染基于Catalog的数据概览"""
-
-        try:
-            # 添加强制刷新按钮和缓存控制
-
-            col1, col2, col3, col4, col5 = st.columns([2, 1, 1, 1, 1])
-
-            with col1:
-                st.subheader("📊 数据状态总览")
-
-            with col2:
-                if st.button(
-                    "🔄 强制刷新", key="force_refresh_catalog", help="强制刷新所有缓存数据"
-                ):
-                    # 清理缓存并强制刷新
-
-                    if self.catalog_ui_service:
-                        self.catalog_ui_service.clear_cache()
-                    clear_catalog_ui_model_cache()
-
-                    st.success("缓存已清理，正在重新加载数据...")
-
-                    st.experimental_rerun()
-
-            fund_task_state = get_task_status("fund_download")
-            if fund_task_state and fund_task_state.get("state") in {"completed", "error"}:
-                clear_task("fund_download")
-
-            with col3:
-                if st.button("📋 缓存信息", key="cache_info_catalog", help="查看当前缓存状态"):
-                    cache_info = {}
-                    if self.catalog_ui_service:
-                        cache_info = self.catalog_ui_service.get_cache_info()
-                    cache_info.setdefault("streamlit_cache_ttl", "120s")
-
-                    with st.expander("缓存详情", expanded=True):
-                        st.json(cache_info)
-
-            with col4:
-                if st.button(
-                    "🔄 增量刷新", key="incremental_refresh_catalog", help="触发增量数据刷新"
-                ):
-                    success = (
-                        self.catalog_ui_service.trigger_catalog_refresh("incremental")
-                        if self.catalog_ui_service
-                        else False
-                    )
-
-                    if success:
-                        clear_catalog_ui_model_cache()
-                        st.success("已触发增量刷新，请稍后查看数据更新")
-
-                    else:
-                        st.error("触发增量刷新失败，请检查后台服务")
-
-            with col5:
-                if st.button("🔄 全量刷新", key="full_refresh_catalog", help="触发全量数据刷新"):
-                    success = (
-                        self.catalog_ui_service.trigger_catalog_refresh("full")
-                        if self.catalog_ui_service
-                        else False
-                    )
-
-                    if success:
-                        clear_catalog_ui_model_cache()
-                        st.success("已触发全量刷新，请稍后查看数据更新")
-
-                    else:
-                        st.error("触发全量刷新失败，请检查后台服务")
-
-            # 获取统一的数据模型（支持强制刷新）
-
-            data_model = get_catalog_ui_model(include_detailed=True)
-
-            # 使用新的展示组件渲染完整仪表板
-
-            if hasattr(self.catalog_display, "render_dashboard"):
-                self.catalog_display.render_dashboard(data_model)
-
-            else:
-                # 如果没有render_dashboard方法，使用render_complete_status_dashboard
-
-                self.catalog_display.render_complete_status_dashboard(data_model)
-
-        except Exception as e:
-            st.error(f"Catalog数据概览渲染失败: {e}")
-
-    def _render_data_operations(self):
-        """渲染数据操作"""
-
-        st.subheader("🔧 数据操作")
-
-        # 创建子标签页
-
-        tabs = st.tabs(["📈 股票数据", "📰 新闻数据", "📜 政策数据"])
-
-        with tabs[0]:
-            self._render_stock_data_operations()
-
-        with tabs[1]:
-            self._render_news_data_operations()
-
-        with tabs[2]:
-            self._render_policy_data_operations()
-
-        # 数据下载区域
-
-        st.subheader("📥 数据下载")
-
-        # 统一的数据获取按钮
-
-        if st.button(
-            "获取近3年股票、资金和指数数据",
-            type="primary",
-            help="智能增量更新股票价格、资金流向和大盘指数数据",
-        ):
-            self._download_unified_data()
-
-        # 缓存管理和数据验证区域
-
-        st.subheader("🔧 系统操作")
-
-        col3, col4 = st.columns(2)
-
-        with col3:
-            st.subheader("缓存管理")
-
-            if st.button("刷新所有缓存"):
-                self._refresh_all_caches()
-
-            if st.button("清理过期缓存"):
-                self._clean_expired_caches()
-
-        with col4:
-            st.subheader("数据验证")
-
-            if st.button("验证数据完整性"):
-                self._validate_data_integrity()
-
-            if st.button("检查数据质量"):
-                self._check_data_quality()
-
-    def _render_stock_data_operations(self):
-        """渲染股票数据操作"""
-
-        st.subheader("📈 股票数据操作")
-
-        # 操作选项
-
-        operation = st.radio(
-            "选择操作类型", ["🔍 查询单只股票", "📦 批量更新", "🧹 数据清理"], key="stock_operation"
-        )
-
-        if operation == "🔍 查询单只股票":
-            self._render_single_stock_query()
-
-        elif operation == "📦 批量更新":
-            self._render_batch_update()
-
-        else:
-            st.info("数据清理功能开发中...")
-
-    def _render_news_data_operations(self):
-        """渲染新闻数据操作"""
-
-        st.subheader("📰 新闻数据操作")
-
-        # 数据源状态显示
-
-        st.write("**可用数据源状态：**")
-
-        col1, col2, col3 = st.columns(3)
-
-        with col1:
-            st.success("✅ 百度经济热点 (历史数据)")
-
-        with col2:
-            st.warning("⚠️ 东方财富 (需修复)")
-
-        with col3:
-            st.warning("⚠️ 权威新闻源 (需修复)")
-
-        st.divider()
-
-        # 新闻数据抓取操作
-
-        st.write("**新闻数据抓取**")
-
-        col1, col2 = st.columns([2, 1])
-
-        with col1:
-            # 抓取参数设置
-
-            news_limit = st.slider("抓取数量", min_value=5, max_value=100, value=20, step=5)
-
-            data_source = st.selectbox(
-                "选择数据源", ["百度经济热点", "所有可用源"], help="目前仅百度经济热点完全可用"
-            )
-
-        with col2:
-            st.write("")
-
-            st.write("")
-
-            # 抓取按钮
-
-            if st.button("🚀 开始抓取新闻", type="primary", use_container_width=True):
-                self._start_news_download(news_limit, data_source)
-
-        # 进度显示区域
-
-        if "news_download_progress" in st.session_state:
-            self._render_news_download_progress()
-
-        st.divider()
-
-        # 历史抓取记录
-
-        st.write("**最近抓取记录**")
-
-        if "news_download_history" in st.session_state and st.session_state.news_download_history:
-            for record in st.session_state.news_download_history[-3:]:
-                with st.expander(f"📅 {record['time']} - {record['source']} ({record['count']}条)"):
-                    st.write(f"**状态**: {record['status']}")
-
-                    if "error" in record:
-                        st.error(f"错误: {record['error']}")
-
-                    else:
-                        st.success(f"成功抓取 {record['count']} 条新闻")
-
-        else:
-            st.info("暂无抓取记录")
-
-    def _render_policy_data_operations(self):
-        """渲染政策数据操作"""
-
-        st.subheader("📜 政策数据操作")
-
-        st.info("政策数据操作功能开发中...")
-
-    def _render_data_statistics(self):
-        """渲染数据统计"""
-
-        st.subheader("📊 数据统计")
-
-        # 基本统计信息
-
-        col1, col2 = st.columns(2)
-
-        with col1:
-            # 统计各类数据文件数量
-
-            data_dir = getattr(self, "data_dir", "/app/data")
-
-            stock_count = self._count_files_in_subdirs(os.path.join(data_dir, "stock"))
-
-            news_count = self._count_files_in_subdirs(os.path.join(data_dir, "news"))
-
-            policy_count = self._count_files_in_subdirs(os.path.join(data_dir, "policy"))
-
-            fund_count = self._count_files_in_subdirs(os.path.join(data_dir, "fund"))
-
-            st.metric("股票数据文件", stock_count)
-
-            st.metric("新闻数据文件", news_count)
-
-        with col2:
-            st.metric("政策数据文件", policy_count)
-
-            st.metric("基金数据文件", fund_count)
-
-        # 刷新统计按钮
-
-        if st.button("刷新统计", key="refresh_statistics"):
-            st.success("统计信息已刷新")
-
-            st.experimental_rerun()
-
-    def _refresh_all_caches(self):
-        """刷新所有缓存"""
-        # 使用DownloadMixin的统一缓存刷新逻辑
-        refresh_results = self._refresh_download_caches()
-        
-        success_count = refresh_results['success_count']
-        total_count = len([m for m in self.meta_managers.values() if m is not None])
-
-        progress_bar = st.progress(0)
-        status_text = st.empty()
-
-        # 显示下载相关缓存刷新结果
-        if refresh_results['error_count'] > 0:
-            for error in refresh_results['errors']:
-                st.error(error)
-
-        # 刷新meta_managers缓存
-        for i, (data_type, manager) in enumerate(self.meta_managers.items()):
-            if manager:
-                try:
-                    status_text.text(f"正在刷新 {data_type} 缓存...")
-                    if hasattr(manager, "refresh_cache"):
-                        manager.refresh_cache()
-                    success_count += 1
-                except Exception as e:
-                    st.error(f"刷新{data_type}缓存失败: {str(e)}")
-                progress_bar.progress((i + 1) / len(self.meta_managers))
-
-        status_text.text("缓存刷新完成")
-        st.success(f"成功刷新 {success_count}/{total_count + 2} 个缓存")
-
-    def _clean_expired_caches(self):
-        """清理过期缓存"""
-
-        st.info("清理过期缓存功能开发中...")
-
-    def _validate_data_integrity(self):
-        """验证数据完整性"""
-
-        st.subheader("📊 数据完整性验证")
-
-        # 创建两列布局
-
-        col1, col2 = st.columns([2, 1])
-
-        with col1:
-            # 股票代码输入
-
-            symbols_input = st.text_area(
-                "股票代码 (每行一个或用逗号分隔)",
-                placeholder="例如：000001.SZ\n000002.SZ\n或 000001.SZ,000002.SZ",
-                height=100,
-            )
-
-            # 解析股票代码
-
-            symbols = []
-
-            if symbols_input.strip():
-                # 支持换行符和逗号分隔
-
-                raw_symbols = symbols_input.replace("\n", ",").split(",")
-
-                symbols = [s.strip().upper() for s in raw_symbols if s.strip()]
-
-        with col2:
-            # 验证级别选择
-
-            integrity_level = st.selectbox(
-                "验证级别",
-                options=["BASIC", "STANDARD", "COMPREHENSIVE"],
-                index=1,
-                help="BASIC: 基础检查\nSTANDARD: 标准检查\nCOMPREHENSIVE: 全面检查",
-            )
-
-            # 数据类型选择 - 使用统一数据类型管理器
-
-            from core.config.unified_data_type_manager import unified_data_type_manager
-            from trad_data.data_type_definitions import DataType
-
-            # 获取可用的数据类型选项
-
-            available_types = [DataType.STOCK, DataType.FUND_DATA]
-
-            type_options = {
-                dt: unified_data_type_manager.get_display_name(dt) for dt in available_types
-            }
-
-            selected_data_type = st.selectbox(
-                "数据类型",
-                options=list(type_options.keys()),
-                format_func=lambda x: type_options[x],
-                index=0,
-            )
-
-            # 转换为catalog字符串格式（用于后续处理）
-
-            data_type = unified_data_type_manager.get_catalog_string(selected_data_type)
-
-            # 验证按钮
-
-            validate_btn = st.button("🔍 开始验证", type="primary", disabled=len(symbols) == 0)
-
-        # 显示解析的股票代码
-
-        if symbols:
-            st.info(
-                f"将验证 {len(symbols)} 只股票: "
-                f"{', '.join(symbols[:5])}{'...' if len(symbols) > 5 else ''}"
-            )
-
-        # 执行验证
-
-        if validate_btn and symbols:
-            try:
-                # 导入数据完整性服务
-
-                from infra.int_data.i_data_integrity_service import (
-                    IntegrityCheckLevel as IntegrityLevel,
-                )
-                from infra.persistence.data_integrity_service import DataIntegrityService
-
-                # 创建完整性服务实例
-
-                integrity_service = DataIntegrityService(self.config_manager)
-
-                # 转换验证级别
-
-                level_map = {
-                    "BASIC": IntegrityLevel.BASIC,
-                    "STANDARD": IntegrityLevel.STANDARD,
-                    "COMPREHENSIVE": IntegrityLevel.STRICT,  # 使用STRICT替代COMPREHENSIVE
-                }
-
-                level = level_map[integrity_level]
-
-                # 显示进度
-
-                progress_bar = st.progress(0)
-
-                status_text = st.empty()
-
-                status_text.text(f"正在验证 {len(symbols)} 只股票的数据完整性...")
-
-                progress_bar.progress(0.1)
-
-                # 执行完整性检查
-
-                report = integrity_service.check_data_integrity(
-                    symbols=symbols, level=level, data_type=data_type
-                )
-
-                progress_bar.progress(1.0)
-
-                status_text.text("验证完成")
-
-                # 显示验证结果
-
-                st.success("✅ 数据完整性验证完成")
-
-                # 创建结果展示区域
-
-                result_col1, result_col2 = st.columns([1, 1])
-
-                with result_col1:
-                    # 总体统计
-
-                    st.metric("验证股票数", report.total_symbols)
-
-                    st.metric("通过验证", report.passed_symbols, delta=None)
-
-                    st.metric(
-                        "验证失败",
-                        report.failed_symbols,
-                        delta=None if report.failed_symbols == 0 else -report.failed_symbols,
-                    )
-
-                with result_col2:
-                    # 问题统计
-
-                    if report.summary:
-                        st.metric("发现问题", report.summary.get("total_issues", 0))
-
-                        st.metric("严重错误", report.summary.get("error_count", 0))
-
-                        st.metric("警告信息", report.summary.get("warning_count", 0))
-
-                # 详细问题列表
-
-                if report.issues:
-                    st.subheader("🔍 发现的问题")
-
-                    # 按严重程度分组显示
-
-                    error_issues = [i for i in report.issues if i.level == "error"]
-
-                    warning_issues = [i for i in report.issues if i.level == "warning"]
-
-                    info_issues = [i for i in report.issues if i.level == "info"]
-
-                    if error_issues:
-                        st.error(f"❌ 严重错误 ({len(error_issues)}个)")
-
-                        for issue in error_issues:
-                            st.write(f"• **{issue.symbol}**: {issue.message}")
-
-                    if warning_issues:
-                        st.warning(f"⚠️ 警告信息 ({len(warning_issues)}个)")
-
-                        for issue in warning_issues:
-                            st.write(f"• **{issue.symbol}**: {issue.message}")
-
-                    if info_issues:
-                        st.info(f"ℹ️ 提示信息 ({len(info_issues)}个)")
-
-                        for issue in info_issues:
-                            st.write(f"• **{issue.symbol}**: {issue.message}")
-
-                else:
-                    st.success("🎉 所有数据都通过了完整性验证！")
-
-                # 修复建议
-
-                if report.recommendations:
-                    st.subheader("💡 修复建议")
-
-                    for i, recommendation in enumerate(report.recommendations, 1):
-                        st.write(f"{i}. {recommendation}")
-
-                # 详细报告下载
-
-                if st.button("📥 下载详细报告"):
-                    import json
-                    from datetime import datetime
-
-                    # 生成报告数据
-
-                    report_data = {
-                        "timestamp": datetime.now().isoformat(),
-                        "validation_level": integrity_level,
-                        "data_type": data_type,
-                        "total_symbols": report.total_symbols,
-                        "passed_symbols": report.passed_symbols,
-                        "failed_symbols": report.failed_symbols,
-                        "summary": report.summary,
-                        "issues": [
-                            {
-                                "level": issue.level,
-                                "category": issue.category,
-                                "symbol": issue.symbol,
-                                "message": issue.message,
-                            }
-                            for issue in report.issues
-                        ],
-                        "recommendations": report.recommendations,
-                    }
-
-                    # 提供下载
-
-                    st.download_button(
-                        label="下载JSON报告",
-                        data=json.dumps(report_data, ensure_ascii=False, indent=2),
-                        file_name=f"data_integrity_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json",
-                        mime="application/json",
-                    )
-
-            except Exception as e:
-                st.error(f"数据完整性验证失败: {str(e)}")
-
-                self.logger.error(f"数据完整性验证失败: {e}", exc_info=True)
-
-    def _check_data_quality(self):
-        """检查数据质量"""
-
-        st.subheader("📈 数据质量检查")
-
-        # 创建两列布局
-
-        col1, col2 = st.columns([2, 1])
-
-        with col1:
-            # 股票代码输入
-
-            symbols_input = st.text_area(
-                "股票代码 (每行一个或用逗号分隔)",
-                placeholder="例如：000001.SZ\n000002.SZ\n或 000001.SZ,000002.SZ",
-                height=80,
-            )
-
-            # 解析股票代码
-
-            symbols = []
-
-            if symbols_input.strip():
-                raw_symbols = symbols_input.replace("\n", ",").split(",")
-
-                symbols = [s.strip().upper() for s in raw_symbols if s.strip()]
-
-        with col2:
-            # 质量检查选项
-
-            check_missing_data = st.checkbox("检查缺失数据", value=True)
-
-            check_outliers = st.checkbox("检查异常值", value=True)
-
-            check_duplicates = st.checkbox("检查重复数据", value=True)
-
-            # 检查按钮
-
-            check_btn = st.button("🔍 开始检查", type="primary", disabled=len(symbols) == 0)
-
-        # 显示解析的股票代码
-
-        if symbols:
-            st.info(
-                f"将检查 {len(symbols)} 只股票的数据质量: "
-                f"{', '.join(symbols[:5])}{'...' if len(symbols) > 5 else ''}"
-            )
-
-        # 执行质量检查
-
-        if check_btn and symbols:
-            try:
-                # 导入数据验证框架
-
-                from infra.persistence.data_validation_framework import DataValidationFramework
-
-                # 创建验证框架实例
-
-                validation_framework = DataValidationFramework(self.config_manager)
-
-                # 显示进度
-
-                progress_bar = st.progress(0)
-
-                status_text = st.empty()
-
-                quality_results = []
-
-                for i, symbol in enumerate(symbols):
-                    status_text.text(f"正在检查 {symbol} 的数据质量...")
-
-                    progress_bar.progress((i + 1) / len(symbols))
-
-                    try:
-                        # 执行数据质量检查
-
-                        result = validation_framework.validate_data_quality(
-                            symbol=symbol,
-                            check_missing=check_missing_data,
-                            check_outliers=check_outliers,
-                            check_duplicates=check_duplicates,
-                        )
-
-                        quality_results.append(
-                            {"symbol": symbol, "status": "success", "result": result}
-                        )
-
-                    except Exception as e:
-                        quality_results.append(
-                            {"symbol": symbol, "status": "error", "error": str(e)}
-                        )
-
-                status_text.text("质量检查完成")
-
-                # 显示检查结果
-
-                st.success("✅ 数据质量检查完成")
-
-                # 统计结果
-
-                success_count = len([r for r in quality_results if r["status"] == "success"])
-
-                error_count = len([r for r in quality_results if r["status"] == "error"])
-
-                col1, col2, col3 = st.columns(3)
-
-                with col1:
-                    st.metric("检查股票数", len(symbols))
-
-                with col2:
-                    st.metric("检查成功", success_count)
-
-                with col3:
-                    st.metric("检查失败", error_count)
-
-                # 详细结果展示
-
-                for result in quality_results:
-                    if result["status"] == "success":
-                        with st.expander(f"📊 {result['symbol']} - 质量检查结果"):
-                            quality_data = result["result"]
-
-                            if quality_data.get("issues"):
-                                st.warning(f"发现 {len(quality_data['issues'])} 个质量问题")
-
-                                for issue in quality_data["issues"]:
-                                    st.write(f"• {issue}")
-
-                            else:
-                                st.success("数据质量良好，未发现问题")
-
-                            # 显示统计信息
-
-                            if quality_data.get("statistics"):
-                                st.json(quality_data["statistics"])
-
-                    else:
-                        st.error(f"❌ {result['symbol']}: {result['error']}")
-
-            except Exception as e:
-                st.error(f"数据质量检查失败: {str(e)}")
-
-                self.logger.error(f"数据质量检查失败: {e}", exc_info=True)
 
     def _start_news_download(self, limit: int, source: str):
         """开始新闻数据下载"""

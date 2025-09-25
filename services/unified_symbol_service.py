@@ -27,7 +27,7 @@ logger = get_logger(__name__)
 class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
     """统一符号获取服务实现"""
 
-    def _initialize(self, **kwargs) -> None:
+    def _initialize(self, **kwargs: Any) -> None:
         """初始化服务"""
         self._stock_pool_manager: StockPoolManager | None = None
         self._universe_resolver: UniverseResolver | None = None
@@ -220,7 +220,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
                 "error": str(e)
             }
 
-    def _is_st_stock(self, symbol: str, stock_pool) -> bool:
+    def _is_st_stock(self, symbol: str, stock_pool: Any) -> bool:
         """判断是否为ST股票"""
         try:
             # 从股票池数据中查找股票名称

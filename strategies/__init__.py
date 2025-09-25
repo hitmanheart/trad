@@ -3,6 +3,9 @@
 from importlib import import_module
 from typing import Any
 
+# 导入子模块以支持直接访问
+from . import ai_traders
+
 # PEP 582: Lazy loading for submodules
 __all__ = [
     "BaseTrader",
@@ -15,6 +18,8 @@ __all__ = [
     "EvolutionManager",
     "RLAgent",
     "AdaptiveThresholdSystem",
+    "UnifiedTrainingEvaluator",
+    "ai_traders",
 ]
 
 _module_mapping = {
@@ -23,6 +28,7 @@ _module_mapping = {
     "GeneticTrader": "ai_traders.genetic_trader",
     "EvolutionManager": "ai_traders.reinforcement_learning",
     "RLAgent": "ai_traders.base_agent",
+    "UnifiedTrainingEvaluator": "ai_traders.unified_training_evaluator",
     "BaseTrader": "base_trader",
     "ExplorerTrader": "trader_explorer",
     "MarketEnvJudge": "market_env_judge",

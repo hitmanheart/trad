@@ -73,7 +73,7 @@ class UniverseResolver(UnifiedBaseManager):
         "399102.SZ": {"name": "创业板综", "exchange": "深交所"},
     }
 
-    def __init__(self, config_manager=None, stock_pool_manager=None):
+    def __init__(self, config_manager: Any = None, stock_pool_manager: Any = None) -> None:
         # 先初始化属性, 避免在_initialize中访问未定义的属性
         self.config_manager = config_manager
         self.stock_pool_manager = stock_pool_manager

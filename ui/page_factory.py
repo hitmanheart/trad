@@ -7,18 +7,20 @@ from typing import Any
 
 import streamlit as st
 
+from contracts.ui_components import ExtendedPageFactory, RenderContext, SubPageComponent
 from utils.error_handler import error_handler
 
 logger = logging.getLogger(__name__)
 
 
-class PageFactory:
-    """页面工厂类"""
+class PageFactory(ExtendedPageFactory):
+    """页面工厂类 - 支持子组件注册和管理"""
 
     def __init__(self):
         """初始化页面工厂"""
         self._pages: dict[str, Callable[[], Any]] = {}
         self._current_page: str | None = None
+        self._sub_components: dict[str, list[SubPageComponent]] = {}
         self._initialize_pages()
 
     def _initialize_pages(self) -> None:
@@ -71,6 +73,77 @@ class PageFactory:
         """注册页面"""
         self._pages[page_key] = render_func
         logger.info(f"注册页面: {page_key}")
+
+    def register_sub_component(self, parent_page: str, component: SubPageComponent) -> bool:
+        """
+        注册子组件到指定页面
+        
+        Args:
+            parent_page: 父页面名称
+            component: 子组件实例
+            
+        Returns:
+            bool: 注册是否成功
+        """
+        try:
+            if parent_page not in self._sub_components:
+                self._sub_components[parent_page] = []
+            
+            # 检查组件是否已注册
+            existing_names = [comp.metadata.name for comp in self._sub_components[parent_page]]
+            if component.metadata.name in existing_names:
+                logger.warning(f"组件 {component.metadata.name} 已在页面 {parent_page} 中注册")
+                return False
+            
+            # 激活组件
+            if component.activate():
+                self._sub_components[parent_page].append(component)
+                logger.info(f"成功注册子组件 {component.metadata.name} 到页面 {parent_page}")
+                return True
+            else:
+                logger.error(f"组件 {component.metadata.name} 激活失败")
+                return False
+        except Exception as e:
+            logger.error(f"注册子组件失败: {e}")
+            return False
+
+    def get_sub_components(self, page_name: str) -> list[SubPageComponent]:
+        """
+        获取指定页面的所有子组件
+        
+        Args:
+            page_name: 页面名称
+            
+        Returns:
+            List[SubPageComponent]: 子组件列表
+        """
+        return self._sub_components.get(page_name, [])
+
+    def render_with_sub_components(self, page_name: str, context: RenderContext) -> None:
+        """
+        渲染页面及其子组件
+        
+        Args:
+            page_name: 页面名称
+            context: 渲染上下文
+        """
+        # 获取页面的子组件
+        components = self.get_sub_components(page_name)
+        
+        if not components:
+            # 如果没有子组件，使用原有渲染方式
+            if page_name in self._pages:
+                self._pages[page_name]()
+            return
+        
+        # 渲染所有激活的子组件
+        for component in components:
+            if component.status.value == "active":
+                try:
+                    component.render(context)
+                except Exception as e:
+                    logger.error(f"渲染子组件 {component.metadata.name} 失败: {e}")
+                    st.error(f"组件 {component.metadata.display_name} 渲染失败")
 
     def get_page(self, page_key: str):
         """获取页面渲染函数"""

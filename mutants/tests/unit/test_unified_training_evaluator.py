@@ -79,8 +79,8 @@ class TestUnifiedTrainingEvaluator:
             assert response.is_success()
             assert response.result.evaluator_type == EvaluatorType.SSOT
             assert response.result.overall_fitness == 0.85
-            assert response.result.base_metrics.total_return == 0.15
-            assert response.result.base_metrics.sharpe_ratio == 1.2
+            assert response.result.performance_metrics.total_return == 0.15
+            assert response.result.performance_metrics.sharpe_ratio == 1.2
 
     def test_evaluate_with_backtest_engine(self, evaluator, sample_config):
         """测试回测引擎路由"""
@@ -110,9 +110,9 @@ class TestUnifiedTrainingEvaluator:
             # 验证响应
             assert response.is_success()
             assert response.result.evaluator_type == EvaluatorType.BACKTEST
-            assert response.result.base_metrics.total_return == 0.12
-            assert response.result.base_metrics.annual_return == 0.10
-            assert response.result.base_metrics.total_trades == 80
+            assert response.result.performance_metrics.total_return == 0.12
+            assert response.result.performance_metrics.annual_return == 0.10
+            assert response.result.performance_metrics.total_trades == 80
 
     def test_evaluate_with_autogen_evaluator(self, evaluator, sample_config):
         """测试AutoGen评估器路由"""
@@ -151,8 +151,8 @@ class TestUnifiedTrainingEvaluator:
             # 验证响应
             assert response.is_success()
             assert response.result.evaluator_type == EvaluatorType.AUTOGEN
-            assert response.result.base_metrics.total_return == 0.18
-            assert response.result.contextual_metrics.alpha == 0.05
+            assert response.result.performance_metrics.total_return == 0.18
+            assert response.result.performance_metrics.alpha == 0.05
             assert response.result.novelty_metrics.novelty_score == 0.75
 
     def test_invalid_evaluator_type(self, evaluator, sample_config):
@@ -321,11 +321,11 @@ class TestResultFormatting:
         assert formatted.success is True
 
         # 验证基础指标
-        assert formatted.base_metrics.total_return == 0.15
-        assert formatted.base_metrics.sharpe_ratio == 1.2
-        assert formatted.base_metrics.max_drawdown == 0.08
-        assert formatted.base_metrics.win_rate == 0.65
-        assert formatted.base_metrics.total_trades == 100
+        assert formatted.performance_metrics.total_return == 0.15
+        assert formatted.performance_metrics.sharpe_ratio == 1.2
+        assert formatted.performance_metrics.max_drawdown == 0.08
+        assert formatted.performance_metrics.win_rate == 0.65
+        assert formatted.performance_metrics.total_trades == 100
 
     def test_format_backtest_result(self, evaluator):
         """测试回测结果格式化"""
@@ -359,10 +359,10 @@ class TestResultFormatting:
         assert formatted.success is True
 
         # 验证基础指标
-        assert formatted.base_metrics.total_return == 0.12
-        assert formatted.base_metrics.annual_return == 0.10
-        assert formatted.base_metrics.volatility == 0.15
-        assert formatted.base_metrics.calmar_ratio == 1.67
+        assert formatted.performance_metrics.total_return == 0.12
+        assert formatted.performance_metrics.annual_return == 0.10
+        assert formatted.performance_metrics.volatility == 0.15
+        assert formatted.performance_metrics.calmar_ratio == 1.67
 
         # 验证历史数据
         assert len(formatted.portfolio_history) == 1
@@ -407,14 +407,14 @@ class TestResultFormatting:
         assert formatted.success is True
 
         # 验证基础指标
-        assert formatted.base_metrics.total_return == 0.18
-        assert formatted.base_metrics.sharpe_ratio == 1.3
-        assert formatted.base_metrics.win_rate == 0.68
+        assert formatted.performance_metrics.total_return == 0.18
+        assert formatted.performance_metrics.sharpe_ratio == 1.3
+        assert formatted.performance_metrics.win_rate == 0.68
 
         # 验证情境指标
-        assert formatted.contextual_metrics.alpha == 0.05
-        assert formatted.contextual_metrics.beta == 0.9
-        assert formatted.contextual_metrics.volatility_adaptation == 0.7
+        assert formatted.performance_metrics.alpha == 0.05
+        assert formatted.performance_metrics.beta == 0.9
+        assert formatted.performance_metrics.volatility_adaptation == 0.7
 
         # 验证新颖性指标
         assert formatted.novelty_metrics.novelty_score == 0.75
@@ -444,7 +444,7 @@ class TestEdgeCases:
 
         assert formatted.success is True
         assert formatted.overall_fitness == 0.0
-        assert formatted.base_metrics.total_return == 0.0
+        assert formatted.performance_metrics.total_return == 0.0
 
     def test_partial_result_handling(self, evaluator):
         """测试部分结果处理"""
@@ -466,11 +466,11 @@ class TestEdgeCases:
         formatted = evaluator._format_backtest_result(partial_result, config)
 
         assert formatted.success is True
-        assert formatted.base_metrics.total_return == 0.10
-        assert formatted.base_metrics.sharpe_ratio == 1.0
+        assert formatted.performance_metrics.total_return == 0.10
+        assert formatted.performance_metrics.sharpe_ratio == 1.0
         # 缺少的字段应使用默认值
-        assert formatted.base_metrics.max_drawdown == 0.0
-        assert formatted.base_metrics.volatility == 0.0
+        assert formatted.performance_metrics.max_drawdown == 0.0
+        assert formatted.performance_metrics.volatility == 0.0
 
     def test_none_request_handling(self, evaluator):
         """测试None请求处理"""

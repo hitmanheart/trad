@@ -1,0 +1,340 @@
+import uuid
+
+from datetime import date, datetime
+from typing import Any, ClassVar, Dict, List, Optional
+
+from .i_fee_model import IFeeModel
+from .i_order import IOrder, OrderStatus
+from .i_slippage_model import ISlippageModel
+from .i_trade import ITrade
+from .realistic_fee_model import RealisticFeeModel
+from .realistic_slippage_model import VolumeBasedSlippageModel
+
+
+class PaperTradingOrder(IOrder):
+    """
+    模拟订单实体，支持限价/市价（测试中使用限价），买/卖方向与基本字段。
+    """
+
+    def __init__(
+        self,
+        asset_id: str,
+        quantity: float,
+        limit_price: float,
+        order_type: str,
+        side: str,
+        timestamp: datetime,
+        order_id: Optional[str] = None,
+        tags: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        self.asset_id = asset_id
+        self.quantity = float(quantity)
+        self.limit_price = float(limit_price)
+        self.order_type = str(order_type).lower()
+        self.side = str(side).lower()
+        self.timestamp = timestamp
+        self.order_id = order_id or str(uuid.uuid4())
+        self.tags: Dict[str, Any] = tags or {}
+        self.status: OrderStatus = OrderStatus.PENDING
+        self.fee: float = 0.0
+        self.executed_price: float = 0.0
+        self.executed_quantity: float = 0.0
+
+    def fill(self, executed_price: float, executed_quantity: float, fee: float) -> None:
+        """按成交回填订单，支持一次性全成。"""
+        self.executed_price = float(executed_price)
+        self.executed_quantity = float(executed_quantity)
+        self.fee = float(fee)
+        # 简化：测试只覆盖一次性撮合
+        if abs(self.executed_quantity - self.quantity) < 1e-6:
+            self.status = OrderStatus.FILLED
+        else:
+            self.status = OrderStatus.PARTIALLY_FILLED
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "order_id": self.order_id,
+            "asset_id": self.asset_id,
+            "quantity": self.quantity,
+            "limit_price": self.limit_price,
+            "order_type": self.order_type,
+            "side": self.side,
+            "timestamp": self.timestamp.isoformat(),
+            "status": self.status.value,  # Use enum value
+            "tags": self.tags,
+            "fee": self.fee,
+            "executed_price": self.executed_price,
+            "executed_quantity": self.executed_quantity,
+        }
+
+    def validate(self) -> bool:
+        if not self.asset_id or self.quantity <= 0:
+            return False
+        if self.order_type == "limit" and (self.limit_price is None or self.limit_price <= 0):
+            return False
+        if self.order_type not in ["market", "limit"]:
+            return False
+        return self.side in ["buy", "sell"]
+
+
+class PaperTradingTrade(ITrade):
+    """模拟成交记录。"""
+
+    def __init__(
+        self,
+        order: IOrder,
+        executed_quantity: float,
+        executed_price: float,
+        execution_time: datetime,
+        trade_id: Optional[str] = None,
+        fees: Optional[float] = None,
+        slippage: Optional[float] = None,
+        pnl: Optional[float] = None,
+        tags: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        self.order = order
+        self.executed_quantity = float(executed_quantity)
+        self.executed_price = float(executed_price)
+        self.execution_time = execution_time
+        self.trade_id = trade_id or str(uuid.uuid4())
+        self.fees = float(fees or 0.0)
+        self.slippage = float(slippage or 0.0)
+        self.pnl = pnl
+        self.tags = tags or {}
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "trade_id": self.trade_id,
+            "order_id": self.order.order_id,
+            "asset_id": self.order.asset_id,
+            "executed_quantity": self.executed_quantity,
+            "executed_price": self.executed_price,
+            "execution_time": self.execution_time.isoformat(),
+            "fees": self.fees,
+            "slippage": self.slippage,
+            "pnl": self.pnl,
+            "tags": self.tags,
+        }
+
+    def get_fill_ratio(self) -> float:
+        return self.executed_quantity / float(self.order.quantity or 1.0)
+
+
+class PositionLot:
+    """持仓批次（用于T+1）。"""
+
+    def __init__(self, quantity: float, purchase_date: date, cost_price: float) -> None:
+        self.quantity = float(quantity)
+        self.purchase_date = purchase_date
+        self.cost_price = float(cost_price)
+
+
+class ConstantFeeModel(IFeeModel):
+    """常量费率模型：按成交额*fee_rate 收费（双边）。"""
+
+    def __init__(self, config: Optional[Dict[str, Any]] = None) -> None:
+        cfg = config or {}
+        self.fee_rate: float = float(cfg.get("fee_rate", 0.0))
+
+    def calculate_fee(self, trade: ITrade) -> float:
+        value = float(trade.executed_quantity) * float(trade.executed_price)
+        return round(value * self.fee_rate, 4)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"model_name": "ConstantFeeModel", "fee_rate": self.fee_rate}
+
+
+class ConstantSlippageModel(ISlippageModel):
+    """常量基点滑点：price_offset = price * bps/10000（买入+，卖出-）。"""
+
+    def __init__(self, config: Optional[Dict[str, Any]] = None) -> None:
+        cfg = config or {}
+        self.slippage_bps: float = float(cfg.get("slippage_bps", 0.0))
+
+    def calculate_slippage(self, order: IOrder, market_data: Dict[str, Any]) -> float:
+        price = float(order.limit_price)
+        offset = price * (self.slippage_bps / 10000.0)
+        side = str(getattr(order, "side", "")).lower()
+        if side == "sell":
+            offset = -offset
+        return round(offset, 4)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"model_name": "ConstantSlippageModel", "slippage_bps": self.slippage_bps}
+
+
+class PaperTradingPortfolio:
+    """简化版投资组合，支持T+1与资金、持仓更新。"""
+
+    def __init__(self, initial_capital: float = 0.0) -> None:
+        self.reset(initial_capital)
+
+    def reset(self, initial_capital: Optional[float] = None) -> None:
+        self.initial_capital = float(initial_capital or 0.0)
+        self.cash: float = float(initial_capital or 0.0)
+        self.positions: Dict[str, List[PositionLot]] = {}
+
+    def set_cash(self, amount: float) -> None:
+        self.cash = float(amount)
+
+    def get_cash(self) -> float:
+        return float(self.cash)
+
+    def add_position_lot(self, asset_id: str, quantity: float, cost_price: float, purchase_date: date) -> None:
+        lots = self.positions.setdefault(asset_id, [])
+        lots.append(PositionLot(quantity=quantity, purchase_date=purchase_date, cost_price=cost_price))
+
+    def get_total_position(self, asset_id: str) -> float:
+        lots = self.positions.get(asset_id, [])
+        return sum(lot.quantity for lot in lots)
+
+    def get_sellable_position(self, asset_id: str, current_date: date) -> float:
+        lots = self.positions.get(asset_id, [])
+        return sum(lot.quantity for lot in lots if lot.purchase_date < current_date)
+
+    def update_on_fill(self, trade: ITrade) -> None:
+        asset_id = trade.order.asset_id
+        qty = float(trade.executed_quantity)
+        price = float(trade.executed_price)
+        fee = float(trade.fees)
+        side = trade.order.side.lower()
+        if side == "buy":
+            self.cash -= qty * price + fee
+            self.add_position_lot(asset_id, qty, price, trade.execution_time.date())
+        elif side == "sell":
+            self.cash += qty * price - fee
+            remain = qty
+            lots = self.positions.get(asset_id, [])
+            new_lots: List[PositionLot] = []
+            for lot in lots:
+                if remain <= 1e-9:
+                    new_lots.append(lot)
+                    continue
+                take = min(lot.quantity, remain)
+                lot.quantity -= take
+                remain -= take
+                if lot.quantity > 1e-9:
+                    new_lots.append(lot)
+            self.positions[asset_id] = [lot for lot in new_lots if lot.quantity > 1e-9]
+            if not self.positions[asset_id]:
+                del self.positions[asset_id]
+
+
+class PaperTradingVenue:
+    """撮合场内：负责校验规则、撮合成交、记录订单与成交。"""
+
+    _instances: ClassVar[Dict[str, "PaperTradingVenue"]] = {}
+
+    @classmethod
+    def get_instance(
+        cls,
+        name: str,
+        config: Optional[Dict[str, Any]] = None,
+        _match_on_send: bool = False,
+    ) -> "PaperTradingVenue":
+        if name not in cls._instances:
+            cls._instances[name] = PaperTradingVenue(name=name, config=config or {}, _match_on_send=_match_on_send)
+        return cls._instances[name]
+
+    @classmethod
+    def clear_instances(cls) -> None:
+        cls._instances.clear()
+
+    def __init__(self, name: str, config: Dict[str, Any], _match_on_send: bool = False) -> None:
+        self.name = name
+        self.config = config or {}
+        self._match_on_send = bool(_match_on_send)
+        initial_capital = float(self.config.get("initial_capital", 1_000_000.0))
+        self.portfolio = PaperTradingPortfolio(initial_capital=initial_capital)
+        self.trades: List[PaperTradingTrade] = []
+        self.orders: Dict[str, PaperTradingOrder] = {}
+        self.now: datetime = datetime(1970, 1, 1)
+        self.prev_close: Dict[str, float] = {}
+
+        fee_cfg = self.config.get("fee", {})
+        fee_model_name = fee_cfg.get("model", "ConstantFeeModel")
+        fee_params = fee_cfg.get("params", fee_cfg) if isinstance(fee_cfg, dict) else {}
+        if fee_model_name == "RealisticFeeModel":
+            self.fee_model: IFeeModel = RealisticFeeModel(fee_params)
+        else:
+            self.fee_model = ConstantFeeModel(fee_params)
+
+        slp_cfg = self.config.get("slippage", {})
+        slp_model_name = slp_cfg.get("model", "ConstantSlippageModel")
+        slp_params = slp_cfg.get("params", slp_cfg) if isinstance(slp_cfg, dict) else {}
+        if slp_model_name == "VolumeBasedSlippageModel":
+            self.slippage_model: ISlippageModel = VolumeBasedSlippageModel(slp_params)
+        else:
+            self.slippage_model = ConstantSlippageModel(slp_params)
+
+    def set_time(self, now: datetime) -> None:
+        self.now = now
+
+    def set_previous_close_prices(self, mapping: Dict[str, float]) -> None:
+        self.prev_close = {k: float(v) for k, v in (mapping or {}).items()}
+
+    def get_order_status(self, order_id: str) -> Optional[PaperTradingOrder]:
+        return self.orders.get(order_id)
+
+    def _check_quantity_rules(self, order: PaperTradingOrder) -> Optional[str]:
+        if order.side == "buy":
+            if int(order.quantity) % 100 != 0:
+                return "Buy quantity must be a multiple of 100"
+        return None
+
+    def _check_t1_rule(self, order: PaperTradingOrder) -> Optional[str]:
+        if order.side != "sell":
+            return None
+        total_pos = self.portfolio.get_total_position(order.asset_id)
+        sellable = self.portfolio.get_sellable_position(order.asset_id, self.now.date())
+        if total_pos >= order.quantity and sellable < order.quantity:
+            return "T+1 rule violation: shares bought today cannot be sold today"
+        if total_pos < order.quantity:
+            return "Insufficient position"
+        return None
+
+    def _check_price_limit(self, order: PaperTradingOrder) -> Optional[str]:
+        prev = self.prev_close.get(order.asset_id)
+        if prev is None:
+            return None
+        upper = prev * 1.1
+        lower = prev * 0.9
+        if order.side == "buy" and order.limit_price > upper + 1e-8:
+            return "Order price exceeds price limit"
+        if order.side == "sell" and order.limit_price < lower - 1e-8:
+            return "Order price exceeds price limit"
+        return None
+
+    def send_order(self, order: PaperTradingOrder) -> str:
+        if not order.validate():
+            order.status = OrderStatus.REJECTED
+            order.tags["rejection_reason"] = "Invalid order"
+            self.orders[order.order_id] = order
+            return order.order_id
+
+        for checker in (self._check_quantity_rules, self._check_t1_rule, self._check_price_limit):
+            reason = checker(order)
+            if reason:
+                order.status = OrderStatus.REJECTED
+                order.tags["rejection_reason"] = reason
+                self.orders[order.order_id] = order
+                return order.order_id
+
+        price_offset = self.slippage_model.calculate_slippage(order, {})
+        exec_price = round(order.limit_price + price_offset, 4)
+
+        trade = PaperTradingTrade(
+            order=order,
+            executed_quantity=order.quantity,
+            executed_price=exec_price,
+            execution_time=self.now,
+        )
+        fee = self.fee_model.calculate_fee(trade)
+        trade.fees = fee
+        trade.slippage = round(price_offset, 4)
+
+        order.fill(exec_price, order.quantity, fee)
+        self.orders[order.order_id] = order
+        self.trades.append(trade)
+
+        return order.order_id

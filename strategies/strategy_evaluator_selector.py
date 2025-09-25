@@ -8,9 +8,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from contracts.ievaluator import IEvaluator
 from core.logging.log_config import get_logger
 from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
+
+# 导入UnifiedTrainingEvaluator
+from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from strategies.market_env_judge import MarketEnvJudge
 
 logger = get_logger(__name__)
@@ -21,7 +23,7 @@ class StrategySelector:
 
     def __init__(
         self,
-        evaluator: IEvaluator,
+        evaluator: UnifiedTrainingEvaluator,
         market_judge: MarketEnvJudge,
         evolutionary_framework: AIEvolutionaryFramework,
     ):
@@ -29,7 +31,7 @@ class StrategySelector:
         初始化策略评估器和选择器
 
         参数:
-            evaluator: IEvaluator 实例，用于执行评估（统一接口）
+            evaluator: UnifiedTrainingEvaluator 实例，用于执行评估（统一评估器）
             market_judge: MarketEnvJudge 实例，用于判断市场环境
             evolutionary_framework: AIEvolutionaryFramework 实例，用于处理AI策略
         """
@@ -180,11 +182,11 @@ class StrategySelector:
 
             # 基础指标
             total_return = (1 + returns).prod() - 1
-            annual_return = (1 + total_return) ** (252 / len(returns)) - 1
+            annualized_return = (1 + total_return) ** (252 / len(returns)) - 1
             volatility = returns.std() * np.sqrt(252)
 
             # 夏普比率
-            sharpe_ratio = annual_return / volatility if volatility > 0 else 0
+            sharpe_ratio = annualized_return / volatility if volatility > 0 else 0
 
             # 最大回撤
             cumulative_returns = (1 + returns).cumprod()
@@ -205,17 +207,17 @@ class StrategySelector:
                 profit_factor = 0
 
             # 稳定性指标（收益率标准差的倒数）
-            stability = 1 / (returns.std() + 1e-6)
+            stability_ratio = 1 / (returns.std() + 1e-6)
 
             return {
                 "total_return": total_return,
-                "annual_return": annual_return,
+                "annualized_return": annualized_return,
                 "volatility": volatility,
                 "sharpe_ratio": sharpe_ratio,
                 "max_drawdown": max_drawdown,
                 "win_rate": win_rate,
                 "profit_factor": profit_factor,
-                "stability": stability,
+                "stability_ratio": stability_ratio,
                 "total_trades": len(returns),
                 "winning_trades": len(winning_trades),
                 "losing_trades": len(losing_trades),
@@ -253,7 +255,7 @@ class StrategySelector:
                     * self.selection_criteria["profit_factor_weight"]
                 )
                 score += (
-                    min(metrics.get("stability", 0), 10)
+                    min(metrics.get("stability_ratio", 0), 10)
                     / 10
                     * self.selection_criteria["stability_weight"]
                 )
@@ -368,7 +370,7 @@ class StrategySelector:
 
 
 def create_strategy_selector(
-    evaluator: IEvaluator,
+    evaluator: UnifiedTrainingEvaluator,
     market_judge: MarketEnvJudge,
     evolutionary_framework: AIEvolutionaryFramework,
 ) -> StrategySelector:
@@ -376,7 +378,7 @@ def create_strategy_selector(
     创建策略选择器实例
 
     Args:
-        evaluator: IEvaluator统一接口评估器实例
+        evaluator: UnifiedTrainingEvaluator统一评估器实例
         market_judge: 市场判断器实例
         evolutionary_framework: AI进化框架实例
 

@@ -25,6 +25,7 @@ from indicators import (
 )
 
 from .unified_training_engine import (
+    ModelType,
     TrainingConfig,
     TrainingResult,
     UnifiedTrainingEngine,

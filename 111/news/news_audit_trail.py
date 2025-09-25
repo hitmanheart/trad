@@ -1,0 +1,166 @@
+"""
+新闻处理审计追踪
+
+记录新闻从获取、分析、信号生成到最终交易决策的全过程，用于调试、回溯和合规。
+"""
+
+import json
+import logging
+
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+# 配置日志
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+
+class NewsAuditTrail:
+    """新闻审计追踪记录器"""
+
+    def __init__(self, trace_id: str, db_connection: Optional[Any] = None):
+        """
+        初始化审计追踪实例。
+
+        Args:
+            trace_id (str): 唯一的追踪ID，用于关联单次处理流程中的所有日志。
+            db_connection (Optional[Any]): 数据库连接实例，用于持久化存储。
+        """
+        if not trace_id:
+            raise ValueError("trace_id 不能为空")
+
+        self.trace_id = trace_id
+        self.db_connection = db_connection
+        self.logs: List[Dict[str, Any]] = []
+        self.start_time = datetime.now()
+
+    def log_event(
+        self,
+        stage: str,
+        status: str,
+        details: Dict[str, Any],
+        event_time: Optional[datetime] = None,
+    ):
+        """
+        记录一个审计事件。
+
+        Args:
+            stage (str): 处理阶段 (e.g., 'fetch', 'sentiment_analysis', 'signal_fusion')。
+            status (str): 事件状态 ('SUCCESS', 'FAILURE', 'INFO')。
+            details (Dict[str, Any]): 事件相关的详细信息。
+            event_time (Optional[datetime]): 事件发生时间，默认为当前时间。
+        """
+        if not all([stage, status, details is not None]):
+            logger.warning("审计事件的关键字段（stage, status, details）不能为空")
+            return
+
+        event = {
+            "trace_id": self.trace_id,
+            "stage": stage,
+            "status": status,
+            "timestamp": (event_time or datetime.now()).isoformat(),
+            "details": details,
+        }
+        self.logs.append(event)
+        logger.info(f"审计日志: trace_id={self.trace_id}, stage={stage}, status={status}")
+
+        # 如果提供了数据库连接，则异步写入
+        if self.db_connection:
+            self._write_to_db(event)
+
+    def _write_to_db(self, event: Dict[str, Any]):
+        """
+        将事件写入数据库（模拟）。
+
+        Args:
+            event (Dict[str, Any]): 要写入的事件。
+        """
+        try:
+            # 模拟数据库写入操作
+            # self.db_connection.get_collection('audit_trails').insert_one(event)
+            logger.debug(f"事件已成功写入数据库: trace_id={event['trace_id']}")
+        except Exception as e:
+            logger.error(f"数据库写入失败: {e}", exc_info=True)
+
+    def get_logs(self) -> List[Dict[str, Any]]:
+        """
+        获取当前追踪实例的所有日志。
+
+        Returns:
+            List[Dict[str, Any]]: 日志列表。
+        """
+        return self.logs
+
+    def save_to_file(self, filepath: str):
+        """
+        将审计日志保存到文件。
+
+        Args:
+            filepath (str): 保存文件的路径。
+        """
+        try:
+            with open(filepath, "w", encoding="utf-8") as f:
+                json.dump(self.logs, f, ensure_ascii=False, indent=2)
+            logger.info(f"审计日志已保存到: {filepath}")
+        except OSError as e:
+            logger.error(f"无法写入审计日志文件 {filepath}: {e}", exc_info=True)
+
+    def __str__(self) -> str:
+        """
+        返回审计追踪的字符串表示。
+        """
+        duration = (datetime.now() - self.start_time).total_seconds()
+        return f"NewsAuditTrail(trace_id='{self.trace_id}', " f"log_count={len(self.logs)}, duration={duration:.2f}s)"
+
+
+# 示例用法
+def run_audit_trail_example():
+    """运行审计追踪示例"""
+    trace_id = f"trace_{datetime.now().strftime('%Y%m%d%H%M%S')}"
+    audit_trail = NewsAuditTrail(trace_id)
+
+    # 1. 抓取阶段
+    audit_trail.log_event(
+        "fetch_news",
+        "SUCCESS",
+        {"source": "Sina Finance", "count": 150, "duration_ms": 1200},
+    )
+
+    # 2. 情感分析阶段
+    analysis_details = {
+        "model": "bert-base-chinese",
+        "processed_count": 150,
+        "positive": 80,
+        "negative": 40,
+        "neutral": 30,
+        "errors": 0,
+    }
+    audit_trail.log_event("sentiment_analysis", "SUCCESS", analysis_details)
+
+    # 3. 信号融合阶段 - 失败示例
+    fusion_details = {
+        "error": "Market data provider timeout",
+        "fused_signals": 0,
+        "sources_attempted": ["sentiment", "technical", "market_regime"],
+    }
+    audit_trail.log_event("signal_fusion", "FAILURE", fusion_details)
+
+    # 4. 最终决策阶段
+    decision_details = {
+        "final_signal": "HOLD",
+        "reason": "Signal fusion failed, maintaining neutral position.",
+        "confidence": 0.5,
+    }
+    audit_trail.log_event("trading_decision", "INFO", decision_details)
+
+    # 打印和保存日志
+    print(audit_trail)
+    all_logs = audit_trail.get_logs()
+    print("\n--- 完整审计日志 ---")
+    print(json.dumps(all_logs, indent=2, ensure_ascii=False))
+
+    audit_trail.save_to_file(f"{trace_id}_audit_trail.json")
+
+
+if __name__ == "__main__":
+    run_audit_trail_example()

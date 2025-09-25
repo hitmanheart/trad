@@ -111,7 +111,10 @@ class TestUnifiedTrainingEngineContract:
         result = TrainingResult(success=True, metrics={}, model_path="")
 
         # 检查必要字段 - 与实际TrainingResult定义保持一致
-        required_fields = ["success", "metrics", "model_path", "model", "history", "metadata", "error_message"]
+        required_fields = [
+            "success", "metrics", "model_path", "model", "history", 
+            "metadata", "error_message"
+        ]
         for field in required_fields:
             assert hasattr(result, field), f"TrainingResult缺少字段: {field}"
 

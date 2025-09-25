@@ -32,23 +32,25 @@ from core.base.unified_base_manager import UnifiedBaseManager
 from core.data_manager_factory import get_loader
 from core.interfaces import DataTypeEnum, DownloadMode, IDataDownloadService
 from core.services.gap_analysis_service import GapAnalysisService
-from core.system_status import SystemStatus, TaskManager
+from core.system_status import SystemStatus
 from core.unified_data_manager import get_unified_data_manager
 from infra.persistence.catalog_service import CatalogService
 from infra.persistence.data_validation_framework import DataValidationFramework
+from services.unified_downloader.gap_download_mixin import GapDownloadMixin
+from services.unified_downloader.validation import DataValidator
 from trad_data.data_type_definitions import DataType as GapDataType
 from trad_data.stock_pool_manager import StockPoolManager
 from ui.utils.data_status_checker import DataStatusChecker
 from utils.error_handler import error_handler
 
 if TYPE_CHECKING:
-    from core.services.task_manager import TaskManager
+    pass
 
 # DataSourceManager已废弃, 使用统一数据管理器
 # from trad_data.loader.data_source_manager import DataSourceManager
 
 
-class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
+class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloadMixin):
     """统一数据下载服务类
 
     支持多种数据类型的统一下载管理:
@@ -79,6 +81,9 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
 
         # 初始化数据验证框架
         self.data_validator = DataValidationFramework()
+        
+        # 初始化统一数据验证器
+        self.unified_validator = DataValidator()
 
         # 初始化路径管理器
 
@@ -519,7 +524,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         data_type: str, 
         trace_id: str = None
     ) -> bool:
-        """缺口下载模板方法 - 抽取共同逻辑消除重复代码
+        """缺口下载模板方法 - 委托给GapDownloadMixin统一实现
         
         Args:
             gaps: 数据缺口列表
@@ -529,11 +534,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         Returns:
             bool: 是否成功
         """
-        if not gaps:
-            print(f"✅ 无{data_type}数据缺口, 跳过下载")
-            return True
-
-        # 数据类型配置映射
+        # 数据类型配置映射 - 适配UnifiedDataDownloader的具体方法
         type_config = {
             "stock": {
                 "stage": "rebalance_signals",
@@ -565,76 +566,15 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         if not config:
             raise ValueError(f"不支持的数据类型: {data_type}")
 
-        # 记录开始审计日志
-        audit_logger.log(
+        # 委托给GapDownloadMixin的统一实现
+        return self.execute_gap_download_template(
+            gaps=gaps,
+            data_getter=config["data_getter"],
+            validator_saver=config["validator_saver"],
             stage=config["stage"],
-            event="download_started",
-            data={
-                "gaps_count": len(gaps),
-                "symbols_sample": [gap.get("symbol") for gap in gaps[:10]],
-            },
-            trace_id=trace_id,
+            display_name=config["display_name"],
+            trace_id=trace_id
         )
-
-        success_count = 0
-        failed_count = 0
-        display_name = config["display_name"]
-
-        print(f"📊 开始下载 {len(gaps)} 个{display_name}数据缺口")
-
-        # 逐个处理缺口 - 统一循环逻辑
-        for i, gap in enumerate(gaps, 1):
-            try:
-                symbol = gap.get("symbol")
-                date_range = gap.get("date_range", {})
-                start_date = date_range.get("start")
-                end_date = date_range.get("end")
-
-                if not all([symbol, start_date, end_date]):
-                    print(f"⚠️ 缺口信息不完整: {gap}")
-                    failed_count += 1
-                    continue
-
-                print(f"[{i}/{len(gaps)}] 下载 {symbol} {display_name}数据: "
-                      f"{start_date} 到 {end_date}")
-
-                # 获取数据 - 使用配置的数据获取器
-                data = config["data_getter"](symbol, start_date, end_date)
-
-                # 验证和保存数据 - 使用配置的验证保存器
-                if config["validator_saver"](symbol, data, start_date, end_date):
-                    success_count += 1
-                    print(f"✅ {symbol} {display_name}数据下载成功")
-                else:
-                    failed_count += 1
-                    print(f"⚠️ {symbol} {display_name}数据为空或无效")
-
-            except Exception as e:
-                failed_count += 1
-                print(f"❌ {symbol} {display_name}数据下载失败: {e}")
-                continue
-
-        # 记录完成审计日志 - 统一审计逻辑
-        audit_logger.log(
-            stage=config["stage"],
-            event="download_completed",
-            data={
-                "success_count": success_count,
-                "failed_count": failed_count,
-                "total_gaps": len(gaps),
-            },
-            trace_id=trace_id,
-        )
-
-        # 统一结果输出和返回逻辑
-        if success_count > 0:
-            print(f"✅ 成功下载 {success_count} 个{display_name}数据缺口")
-            if failed_count > 0:
-                print(f"⚠️ {failed_count} 个缺口下载失败")
-            return True
-        else:
-            print(f"❌ 没有成功下载任何{display_name}数据缺口")
-            return False
 
     @error_handler
     def trigger_gap_based_download(self, gaps: list[dict], trace_id: str = None) -> bool:
@@ -806,7 +746,9 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                         if has_valid_data:
                             # 保存基金数据到文件系统
                             try:
-                                self._save_fund_data_to_files(symbol, fund_data)
+                                self._save_fund_data_to_files_enhanced(
+                                    symbol, fund_data, start_date, end_date
+                                )
                                 success_count += 1
                                 print(f"✅ 成功获取并保存 {symbol} 资金数据")
                             except Exception as save_error:
@@ -945,13 +887,25 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
             print(f"资金数据下载失败: {e}")
             return False
 
-    def _save_fund_data_to_files(self, symbol: str, fund_data: dict[str, pd.DataFrame]) -> None:
-        """将基金数据保存到文件系统
+    def _save_fund_data_to_files_legacy(
+        self, symbol: str, fund_data: dict[str, pd.DataFrame]
+    ) -> None:
+        """将基金数据保存到文件系统（已废弃，使用_save_fund_data_to_files_enhanced）
 
         Args:
             symbol: 股票代码
             fund_data: 基金数据字典, 包含各类型的DataFrame
+            
+        Deprecated:
+            此方法使用硬编码路径，已被_save_fund_data_to_files_enhanced替代
         """
+        import warnings
+        warnings.warn(
+            "_save_fund_data_to_files已废弃，请使用_save_fund_data_to_files_enhanced",
+            DeprecationWarning,
+            stacklevel=2
+        )
+        
         from datetime import datetime
 
         # 基金数据保存目录
@@ -1012,8 +966,9 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
 
             # 计算统计信息
             total_gaps = len(gaps)
-            estimated_time = total_gaps * 0.5  # 每个缺口约0.5分钟
-            estimated_volume = total_gaps * 2  # 每个缺口约2MB
+            # 使用gap_analysis_service返回的估算值，而不是重新计算
+            estimated_time = getattr(gap_result, "estimated_time_minutes", 0.0)
+            estimated_volume = getattr(gap_result, "estimated_volume_mb", 0)
 
             return {
                 "gaps": gaps,
@@ -1047,10 +1002,29 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         # 调用模板方法处理资金数据缺口
         return self._execute_gap_download_template(gaps, "fund")
 
+    def _validate_and_save_stock_data(
+        self, symbol: str, stock_data: pd.DataFrame, start_date: str, end_date: str
+    ) -> bool:
+        """验证和保存股票数据（委托给统一验证器）
+
+        Args:
+            symbol: 股票代码
+            stock_data: 股票数据DataFrame
+            start_date: 开始日期
+            end_date: 结束日期
+
+        Returns:
+            是否成功
+        """
+        # 使用初始化的统一验证器
+        return self.unified_validator.validate_and_save_stock_data(
+            symbol, stock_data, start_date, end_date
+        )
+
     def _validate_and_save_fund_data(
         self, symbol: str, fund_data: dict[str, pd.DataFrame], start_date: str, end_date: str
     ) -> bool:
-        """验证和保存资金数据
+        """验证和保存资金数据（委托给统一验证器）
 
         Args:
             symbol: 股票代码
@@ -1061,34 +1035,15 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         Returns:
             是否成功
         """
-        if not fund_data or not isinstance(fund_data, dict):
-            return False
-
-        # 检查是否有有效数据
-        has_valid_data = False
-        valid_data_types = []
-
-        for data_type, df in fund_data.items():
-            if isinstance(df, pd.DataFrame) and not df.empty:
-                has_valid_data = True
-                valid_data_types.append(data_type)
-
-        if not has_valid_data:
-            return False
-
-        # 保存数据到文件
-        try:
-            self._save_fund_data_to_files_enhanced(symbol, fund_data, start_date, end_date)
-            print(f"  📁 保存 {symbol} 资金数据: {', '.join(valid_data_types)}")
-            return True
-        except Exception as e:
-            print(f"保存 {symbol} 资金数据失败: {e}")
-            return False
+        # 使用初始化的统一验证器
+        return self.unified_validator.validate_and_save_fund_data(
+            symbol, fund_data, start_date, end_date
+        )
 
     def _validate_and_save_index_data(
         self, symbol: str, index_data: pd.DataFrame, start_date: str, end_date: str
     ) -> bool:
-        """验证和保存指数数据
+        """验证和保存指数数据（委托给统一验证器）
 
         Args:
             symbol: 指数代码
@@ -1099,25 +1054,15 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
         Returns:
             是否成功
         """
-        if index_data is None or not isinstance(index_data, pd.DataFrame) or index_data.empty:
-            return False
-
-        # 保存数据到文件
-        try:
-            # 使用UnifiedDataManager的保存方法
-            self._get_dsm().save_index_data_to_files(
-                symbol=symbol, data=index_data, start_date=start_date, end_date=end_date
-            )
-            print(f"  📈 保存 {symbol} 指数数据: {len(index_data)} 条记录")
-            return True
-        except Exception as e:
-            print(f"保存 {symbol} 指数数据失败: {e}")
-            return False
+        # 使用初始化的统一验证器
+        return self.unified_validator.validate_and_save_index_data(
+            symbol, index_data, start_date, end_date
+        )
 
     def _save_fund_data_to_files_enhanced(
         self, symbol: str, fund_data: dict[str, pd.DataFrame], start_date: str, end_date: str
     ) -> None:
-        """将资金数据保存到文件系统（增强版）
+        """将资金数据保存到文件系统（已迁移到统一验证器）
 
         Args:
             symbol: 股票代码
@@ -1125,30 +1070,10 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
             start_date: 开始日期
             end_date: 结束日期
         """
-        # 创建股票专用目录
-        symbol_dir = self.fund_data_dir / symbol
-        symbol_dir.mkdir(parents=True, exist_ok=True)
-
-        # 生成文件名时间戳
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-
-        # 保存各类型的资金数据
-        for data_type, df in fund_data.items():
-            if isinstance(df, pd.DataFrame) and not df.empty:
-                # 构建文件名: {symbol}_{data_type}_{start_date}_{end_date}_{timestamp}.csv
-                filename = (
-                    f"{symbol}_{data_type}_{start_date.replace('-', '')}_"
-                    f"{end_date.replace('-', '')}_{timestamp}.csv"
-                )
-                file_path = symbol_dir / filename
-
-                try:
-                    # 保存为CSV文件, 包含索引
-                    df.to_csv(file_path, index=True, encoding="utf-8")
-                    print(f"  📁 保存 {data_type} 数据到: {file_path}")
-                except Exception as e:
-                    print(f"  ❌ 保存 {data_type} 数据失败: {e}")
-                    raise e
+        # 委托给统一验证器
+        from .unified_downloader.validation import DataValidator
+        validator = DataValidator(self.config_manager)
+        validator._save_fund_data_to_files(symbol, fund_data, start_date, end_date)
 
     def download_specific_fund_data(
         self, symbols: list[str], start_date: str = None, end_date: str = None
@@ -2048,24 +1973,6 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService):
                 "estimated_network_requests": 0,
                 "error": str(e),
             }
-
-
-@error_handler
-def trigger_unified_download_legacy(config_manager, task_manager: "TaskManager") -> bool:
-    """向后兼容的统一触发函数
-
-    Args:
-        config_manager: 配置管理器
-        task_manager: 任务管理器
-
-    Returns:
-        bool: 是否成功
-    """
-    downloader = UnifiedDataDownloader(config_manager)
-    downloader.task_manager = task_manager
-    # 使用新的基于缺口的下载逻辑
-    result = downloader.trigger_unified_download()
-    return result if isinstance(result, bool) else False
 
 
 # 已废弃的legacy函数已删除
