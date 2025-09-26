@@ -56,7 +56,7 @@ class ResultPersistence(BaseAdapter):
             prepared_data = self._prepare_data(generation_data)
             return self.adapter.save_generation_results(prepared_data)
         except Exception as e:
-            raise PersistenceError(f"Failed to save generation results: {e}", e)
+            raise PersistenceError(f"Failed to save generation results: {e}", e) from e
 
     def save_monitoring_data(self, data: dict[str, Any]) -> str:
         """保存监控数据
@@ -71,7 +71,7 @@ class ResultPersistence(BaseAdapter):
             prepared_data = self._prepare_data(data)
             return self.adapter.save_monitoring_data(prepared_data)
         except Exception as e:
-            raise PersistenceError(f"Failed to save monitoring data: {e}", e)
+            raise PersistenceError(f"Failed to save monitoring data: {e}", e) from e
 
     def get_monitoring_history(
         self, 
@@ -83,7 +83,7 @@ class ResultPersistence(BaseAdapter):
         try:
             return self.adapter.get_monitoring_history(start_time, end_time, limit)
         except Exception as e:
-            raise PersistenceError(f"Failed to get monitoring history: {e}", e)
+            raise PersistenceError(f"Failed to get monitoring history: {e}", e) from e
 
     def get_generation_results(
         self, 
@@ -94,14 +94,14 @@ class ResultPersistence(BaseAdapter):
         try:
             return self.adapter.get_generation_results(run_id, generation_id)
         except Exception as e:
-            raise PersistenceError(f"Failed to get generation results: {e}", e)
+            raise PersistenceError(f"Failed to get generation results: {e}", e) from e
 
     def close(self) -> None:
         """关闭持久化连接"""
         try:
             self.adapter.close()
         except Exception as e:
-            raise PersistenceError(f"Failed to close persistence connection: {e}", e)
+            raise PersistenceError(f"Failed to close persistence connection: {e}", e) from e
 
     # 保留原有的便利方法用于向后兼容
     def save_generation_results_legacy(self, generation, best_strategies, population_by_trader):
@@ -146,7 +146,10 @@ class ResultPersistence(BaseAdapter):
         if hasattr(data, "to_dict"):
             return self._prepare_data(data.to_dict())
         if isinstance(data, dict):
-            return {(k.name if hasattr(k, "name") else k): self._prepare_data(v) for k, v in data.items()}
+            return {
+                (k.name if hasattr(k, "name") else k): self._prepare_data(v) 
+                for k, v in data.items()
+            }
         if isinstance(data, (list, tuple)):
             return [self._prepare_data(item) for item in data]
         if isinstance(data, (np.integer, np.int64)):
@@ -165,6 +168,7 @@ class ResultPersistence(BaseAdapter):
             return data
         # Fallback for any other type
         print(
-            f"[DEBUG] _prepare_data: Fallback to str() for type {type(data)} with value: {str(data)[:200]}"
+            f"[DEBUG] _prepare_data: Fallback to str() for type {type(data)} "
+            f"with value: {str(data)[:200]}"
         )
         return str(data)

@@ -188,8 +188,8 @@ class TestMACD:
         macd = MACD(fast_period=12, slow_period=26, signal_period=9)
         result = macd.calculate(price_data)
 
-        # 验证MACD相关列存在
-        expected_columns = ["macd_line", "macd_signal", "macd_histogram"]
+        # 验证MACD相关列存在 - 使用实际的动态列名
+        expected_columns = ["dif_12_26", "dea_12_26_9", "macd_12_26_9"]
         for col in expected_columns:
             assert col in result.columns
 
@@ -198,15 +198,16 @@ class TestMACD:
         macd = MACD()
         result = macd.calculate(price_data)
 
-        macd_line = result["macd_line"].dropna()
-        signal_line = result["macd_signal"].dropna()
+        # 使用实际的动态列名
+        macd_line = result["dif_12_26"].dropna()
+        signal_line = result["dea_12_26_9"].dropna()
 
         # 验证信号线是MACD线的平滑版本
         assert len(signal_line) <= len(macd_line)
 
         # 验证直方图计算
-        histogram = result["macd_histogram"].dropna()
-        expected_histogram = macd_line.iloc[-len(histogram) :] - signal_line
+        histogram = result["macd_12_26_9"].dropna()
+        expected_histogram = (macd_line.iloc[-len(histogram) :] - signal_line) * 2
 
         # 允许小的数值误差
         np.testing.assert_array_almost_equal(histogram.values, expected_histogram.values, decimal=6)
@@ -226,7 +227,9 @@ class TestMACD:
         for fast, slow, signal in params:
             macd = MACD(fast_period=fast, slow_period=slow, signal_period=signal)
             result = macd.calculate(data)
-            results.append(result["macd_line"].dropna())
+            # 使用实际的动态列名
+            dif_col = f"dif_{fast}_{slow}"
+            results.append(result[dif_col].dropna())
 
         # 验证不同参数产生不同结果
         assert not results[0].equals(results[1])
@@ -405,10 +408,10 @@ class TestIndicatorManager:
 
         result = manager.calculate_indicators(sample_ohlcv_data, indicators_config)
 
-        # 验证所有指标都被计算
+        # 验证所有指标都被计算 - 使用实际的动态列名
         assert "sma_20" in result.columns
         assert "rsi_14" in result.columns
-        assert "macd_line" in result.columns
+        assert "dif_12_26" in result.columns
 
     def test_indicator_caching(self, manager, sample_ohlcv_data):
         """测试指标缓存机制"""

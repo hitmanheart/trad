@@ -18,7 +18,7 @@ class TestMonitoringDataType:
         """测试无效访问"""
         with pytest.raises(AttributeError) as exc:
             _ = MonitoringDataType.INVALID
-        assert "MonitoringDataType" in str(exc.value)
+        assert "INVALID" in str(exc.value)
 
     def test_monitoring_data_type_completeness(self):
         """测试枚举完整性"""

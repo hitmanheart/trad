@@ -165,7 +165,9 @@ class AIEvolutionaryFramework:
             self.logger.error(f"RL模型构建失败: {e}")
             return None
     
-    def _convert_to_enhanced_rl_config(self, individual_config: EnhancedIndividualConfig) -> EnhancedRLModelConfig:
+    def _convert_to_enhanced_rl_config(
+        self, individual_config: EnhancedIndividualConfig
+    ) -> EnhancedRLModelConfig:
         """
         将个体配置转换为增强RL模型配置
         
@@ -190,7 +192,8 @@ class AIEvolutionaryFramework:
         # 处理网络架构
         if individual_config.network_arch:
             if 'hidden_sizes' in individual_config.network_arch:
-                config_dict['policy_kwargs']['net_arch'] = individual_config.network_arch['hidden_sizes']
+                config_dict['policy_kwargs']['net_arch'] = \
+                    individual_config.network_arch['hidden_sizes']
             
             if 'activation' in individual_config.network_arch:
                 activation_mapping = {
@@ -231,7 +234,8 @@ class AIEvolutionaryFramework:
             model_kwargs = config.to_stable_baselines3_kwargs()
             
             # 处理自定义特征提取器
-            if 'policy_kwargs' in model_kwargs and 'features_extractor_class' in model_kwargs['policy_kwargs']:
+            if ('policy_kwargs' in model_kwargs and 
+                'features_extractor_class' in model_kwargs['policy_kwargs']):
                 extractor_name = model_kwargs['policy_kwargs']['features_extractor_class']
                 if isinstance(extractor_name, str):
                     extractor_class = get_feature_extractor_class(extractor_name)
@@ -510,9 +514,12 @@ class AIEvolutionaryFramework:
             return max(0.0, min(1.0, 1.0 - clipped))
         if metric_name in {"recovery_factor", "profit_factor"}:
             return max(0.0, min(1.0, numeric_value / 5.0))
-        if metric_name in {"volatility", "var_95", "cvar_95", "downside_deviation", "std_reward", "value_loss", "policy_loss"}:
+        if metric_name in {"volatility", "var_95", "cvar_95", "downside_deviation", 
+                          "std_reward", "value_loss", "policy_loss"}:
             return 1.0 / (1.0 + max(numeric_value, 0.0))
-        if metric_name in {"win_rate", "stability_score", "consistency_score", "policy_entropy", "trade_efficiency", "position_efficiency", "volatility_adaptation", "trend_adaptation"}:
+        if metric_name in {"win_rate", "stability_score", "consistency_score", 
+                          "policy_entropy", "trade_efficiency", "position_efficiency", 
+                          "volatility_adaptation", "trend_adaptation"}:
             return max(0.0, min(1.0, numeric_value))
         if metric_name in {"total_trades", "winning_trades", "losing_trades"}:
             return max(0.0, min(1.0, numeric_value / 100.0))

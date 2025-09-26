@@ -16,7 +16,8 @@ class MongoPersistenceAdapter(BaseAdapter):
     用于将进化算法的结果持久化到 MongoDB 的适配器。
     """
 
-    def __init__(self, connection_string=None, database_name="autogen_results", collection_name="generations", db_name=None):
+    def __init__(self, connection_string=None, database_name="autogen_results", 
+                 collection_name="generations", db_name=None):
         """
         初始化 MongoDB 连接。
         Args:
@@ -60,7 +61,7 @@ class MongoPersistenceAdapter(BaseAdapter):
             return str(result.inserted_id)
             
         except Exception as e:
-            raise PersistenceError(f"Failed to save monitoring data: {e}", e)
+            raise PersistenceError(f"Failed to save monitoring data: {e}", e) from e
 
     def save_generation_results(self, generation_data: dict[str, Any]) -> str:
         """
@@ -77,7 +78,7 @@ class MongoPersistenceAdapter(BaseAdapter):
             result = self.collection.insert_one(data_to_insert)
             return str(result.inserted_id)
         except Exception as e:
-            raise PersistenceError(f"Failed to save generation results: {e}", e)
+            raise PersistenceError(f"Failed to save generation results: {e}", e) from e
 
     def get_monitoring_history(
         self, 
@@ -114,7 +115,7 @@ class MongoPersistenceAdapter(BaseAdapter):
             return list(cursor)
             
         except Exception as e:
-            raise PersistenceError(f"Failed to get monitoring history: {e}", e)
+            raise PersistenceError(f"Failed to get monitoring history: {e}", e) from e
 
     def get_generation_results(
         self, 
@@ -149,7 +150,7 @@ class MongoPersistenceAdapter(BaseAdapter):
             return list(self.collection.find(query).sort("saved_at", 1))
             
         except Exception as e:
-            raise PersistenceError(f"Failed to get generation results: {e}", e)
+            raise PersistenceError(f"Failed to get generation results: {e}", e) from e
 
     def get_all_runs(self):
         """
@@ -159,7 +160,8 @@ class MongoPersistenceAdapter(BaseAdapter):
         pipeline = [
             {"$match": {"run_id": {"$ne": None}}},
             {"$sort": {"saved_at": 1}},  # 按时间排序，以确定首次运行时间
-            {"$group": {"_id": "$run_id", "start_time": {"$first": "$saved_at"}, "generation_count": {"$sum": 1}}},
+            {"$group": {"_id": "$run_id", "start_time": {"$first": "$saved_at"}, 
+                          "generation_count": {"$sum": 1}}},
             {
                 "$project": {
                     "run_id": "$_id",
@@ -223,4 +225,4 @@ class MongoPersistenceAdapter(BaseAdapter):
         try:
             self.client.close()
         except Exception as e:
-            raise PersistenceError(f"Failed to close MongoDB connection: {e}", e)
+            raise PersistenceError(f"Failed to close MongoDB connection: {e}", e) from e

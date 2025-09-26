@@ -51,7 +51,7 @@ class FileSystemAdapter(BaseAdapter):
             self.monitoring_dir.mkdir(parents=True, exist_ok=True)
             self.generation_dir.mkdir(parents=True, exist_ok=True)
         except OSError as e:
-            raise PersistenceError(f"Failed to create directories: {e}", e)
+            raise PersistenceError(f"Failed to create directories: {e}", e) from e
 
     def save_monitoring_data(self, data: dict[str, Any]) -> str:
         """保存监控数据到文件系统
@@ -86,7 +86,7 @@ class FileSystemAdapter(BaseAdapter):
             return f"monitoring/{date_str}_monitoring.jsonl#{record_id}"
             
         except Exception as e:
-            raise PersistenceError(f"Failed to save monitoring data: {e}", e)
+            raise PersistenceError(f"Failed to save monitoring data: {e}", e) from e
 
     def save_generation_results(self, generation_data: dict[str, Any]) -> str:
         """保存代际进化结果到文件系统
@@ -121,7 +121,7 @@ class FileSystemAdapter(BaseAdapter):
             return f"generations/run_{run_id}_generations.jsonl#{record_id}"
             
         except Exception as e:
-            raise PersistenceError(f"Failed to save generation results: {e}", e)
+            raise PersistenceError(f"Failed to save generation results: {e}", e) from e
 
     def get_monitoring_history(
         self, 
@@ -185,7 +185,7 @@ class FileSystemAdapter(BaseAdapter):
             return results[:limit] if limit else results
             
         except Exception as e:
-            raise PersistenceError(f"Failed to get monitoring history: {e}", e)
+            raise PersistenceError(f"Failed to get monitoring history: {e}", e) from e
 
     def get_generation_results(
         self, 
@@ -222,7 +222,7 @@ class FileSystemAdapter(BaseAdapter):
             return results
             
         except Exception as e:
-            raise PersistenceError(f"Failed to get generation results: {e}", e)
+            raise PersistenceError(f"Failed to get generation results: {e}", e) from e
 
     def _read_generation_file(self, file_path: Path) -> list[dict[str, Any]]:
         """读取代际结果文件"""
