@@ -49,7 +49,7 @@ class EvolutionMonitor:
                 "sharpe_ratio": performance_metrics.sharpe_ratio,
                 "win_rate": performance_metrics.win_rate,
                 "max_drawdown": performance_metrics.max_drawdown,
-                "profit_loss_ratio": performance_metrics.profit_loss_ratio,
+                "profit_factor": performance_metrics.profit_factor,
                 "alpha": performance_metrics.alpha,
                 "beta": performance_metrics.beta,
                 "volatility": performance_metrics.volatility,

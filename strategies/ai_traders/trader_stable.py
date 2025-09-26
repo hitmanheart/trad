@@ -31,7 +31,7 @@ class TradingEnv(gym.Env):
     metadata: ClassVar[dict[str, list[str]]] = {"render.modes": ["human"]}
 
     def __init__(
-        self,
+        self, 
         data: pd.DataFrame,
         window_size: int,
         initial_balance: float,
@@ -61,7 +61,9 @@ class TradingEnv(gym.Env):
         # 基本面分析支持（可选启用，确保向后兼容）
         self.enable_fundamental = enable_fundamental
         self.fundamental_analyzer = fundamental_analyzer
-        self.symbol = data.get('symbol', '000001.SZ') if hasattr(data, 'get') else '000001.SZ'  # 默认股票代码
+        self.symbol = (
+            data.get('symbol', '000001.SZ') if hasattr(data, 'get') else '000001.SZ'
+        )  # 默认股票代码
         
         # 估值偏差分析支持（可选启用）
         self.enable_valuation_deviation = enable_valuation_deviation
@@ -81,18 +83,26 @@ class TradingEnv(gym.Env):
                 pb_weight=0.25,  # PB权重
                 ps_weight=0.25   # PS权重
             )
-            self.valuation_deviation_detector = ValuationDeviationDetector(valuation_config, self.fundamental_analyzer)
+            self.valuation_deviation_detector = ValuationDeviationDetector(
+                valuation_config, self.fundamental_analyzer
+            )
         
         # 基本面权重配置（支持不同交易员类型使用不同权重）
         self.fundamental_weight = max(0.0, min(0.3, fundamental_weight))  # 限制权重范围[0.0, 0.3]
         
         # 基于交易员类型的默认权重调整
         if trader_id and 'stable' in trader_id.lower():
-            self.fundamental_weight = fundamental_weight if fundamental_weight != 0.15 else 0.15  # StableTrader默认0.15
+            self.fundamental_weight = (
+                fundamental_weight if fundamental_weight != 0.15 else 0.15
+            )  # StableTrader默认0.15
         elif trader_id and 'opportunistic' in trader_id.lower():
-            self.fundamental_weight = fundamental_weight if fundamental_weight != 0.15 else 0.05  # OpportunisticTrader默认0.05
+            self.fundamental_weight = (
+                fundamental_weight if fundamental_weight != 0.15 else 0.05
+            )  # OpportunisticTrader默认0.05
         elif trader_id and ('trend' in trader_id.lower() or 'explorer' in trader_id.lower()):
-            self.fundamental_weight = fundamental_weight if fundamental_weight != 0.15 else 0.10  # 其他交易员默认0.10
+            self.fundamental_weight = (
+                fundamental_weight if fundamental_weight != 0.15 else 0.10
+            )  # 其他交易员默认0.10
 
         # Define feature names（技术指标特征）
         self.technical_features = [
@@ -150,7 +160,13 @@ class TradingEnv(gym.Env):
         """
         # 检测是否为多股票格式
         columns = data.columns.tolist()
-        prefixed_columns = [col for col in columns if '_' in col and any(col.endswith(suffix) for suffix in ['_open', '_high', '_low', '_close', '_volume'])]
+        prefixed_columns = [
+            col for col in columns if '_' in col and any(
+                col.endswith(suffix) for suffix in [
+                    '_open', '_high', '_low', '_close', '_volume'
+                ]
+            )
+        ]
         
         if not prefixed_columns:
             # 标准格式，直接返回
@@ -235,9 +251,11 @@ class TradingEnv(gym.Env):
         except Exception as e:
             logger.error(f"技术指标计算失败: {e}")
             # 如果计算失败，为所有技术指标列填充默认值
-            technical_cols = ['ma5', 'ma10', 'ma20', 'ma60', 'macd', 'macdsignal', 'macdhist', 
-                            'rsi14', 'slowk', 'slowd', 'fastj', 'upperband', 'middleband', 
-                            'lowerband', 'volume_ma5', 'volume_ma10']
+            technical_cols = [
+                'ma5', 'ma10', 'ma20', 'ma60', 'macd', 'macdsignal', 'macdhist', 
+                'rsi14', 'slowk', 'slowd', 'fastj', 'upperband', 'middleband', 
+                'lowerband', 'volume_ma5', 'volume_ma10'
+            ]
             for col in technical_cols:
                 if col not in df.columns:
                     if 'volume' in col:
@@ -266,13 +284,18 @@ class TradingEnv(gym.Env):
             if fundamental_data is not None and not fundamental_data.empty:
                 # 获取估值指标
                 valuation_result = self.fundamental_analyzer.analyze_valuation(self.symbol)
-                fundamental_score_result = self.fundamental_analyzer.comprehensive_analysis(self.symbol)
+                fundamental_score_result = self.fundamental_analyzer.comprehensive_analysis(
+                    self.symbol
+                )
                 
                 # 构建基本面特征向量
                 pe_ratio = valuation_result.get('pe_ratio', 0.0) if valuation_result else 0.0
                 pb_ratio = valuation_result.get('pb_ratio', 0.0) if valuation_result else 0.0
                 ps_ratio = valuation_result.get('ps_ratio', 0.0) if valuation_result else 0.0
-                fundamental_score = fundamental_score_result.get('overall_score', 0.0) if fundamental_score_result else 0.0
+                fundamental_score = (
+                    fundamental_score_result.get('overall_score', 0.0) 
+                    if fundamental_score_result else 0.0
+                )
                 
                 # 基础特征向量
                 features = [pe_ratio, pb_ratio, ps_ratio, fundamental_score]
@@ -290,11 +313,17 @@ class TradingEnv(gym.Env):
                         if 'ps_ratio' not in valuation_data.columns:
                             valuation_data['ps_ratio'] = ps_ratio
                         
-                        deviation_result = self.valuation_deviation_detector.detect_valuation_deviation(
-                            symbol=self.symbol,
-                            valuation_data=valuation_data
+                        deviation_result = (
+                            self.valuation_deviation_detector
+                            .detect_valuation_deviation(
+                                symbol=self.symbol,
+                                valuation_data=valuation_data
+                            )
                         )
-                        valuation_deviation_score = deviation_result.get('deviation_score', 0.0) if deviation_result else 0.0
+                        valuation_deviation_score = (
+                            deviation_result.get('deviation_score', 0.0) 
+                            if deviation_result else 0.0
+                        )
                         features.append(valuation_deviation_score)
                     except Exception as e:
                         # 如果估值偏差分析失败，使用默认值0.0
@@ -323,14 +352,22 @@ class TradingEnv(gym.Env):
         technical_features = data[self.technical_features]
         
         # 如果启用基本面分析，需要构建包含基本面特征的完整特征矩阵
-        if self.enable_fundamental and self.fundamental_analyzer and len(self.fundamental_features) > 0:
+        if (
+            self.enable_fundamental and 
+            self.fundamental_analyzer and 
+            len(self.fundamental_features) > 0
+        ):
             try:
                 # 获取基本面特征（所有时间点使用相同的基本面数据）
                 fundamental_row = self._get_fundamental_features()
                 
                 # 创建基本面特征DataFrame（所有行相同）
                 fundamental_data_list = [fundamental_row.tolist()] * len(data)
-                fundamental_df = pd.DataFrame(fundamental_data_list, columns=self.fundamental_features, index=data.index)
+                fundamental_df = pd.DataFrame(
+                    fundamental_data_list, 
+                    columns=self.fundamental_features, 
+                    index=data.index
+                )
                 
                 # 合并技术指标和基本面特征
                 all_features = pd.concat([technical_features, fundamental_df], axis=1)
@@ -404,11 +441,17 @@ class TradingEnv(gym.Env):
             # Risk control: max position size
             max_position_size = self.risk_params.get("max_position_size", 0.8)
             portfolio_value = self.balance + self.shares_held * current_price
-            position_ratio = (self.shares_held * current_price) / portfolio_value if portfolio_value > 0 else 0
+            position_ratio = (
+                (self.shares_held * current_price) / portfolio_value 
+                if portfolio_value > 0 else 0
+            )
 
-            # Sector boost logic (使用默认值，避免调用不存在的方法)
-            sector_boost = 1.0  # 默认无加成
-
+            # 计算板块加成（使用默认值，避免调用不存在的方法）
+            sector_boost = 0.0
+            # sector_boost = self.risk_manager.get_sector_boost(
+            #     self.trader_id, current_price
+            # ) / portfolio_value if portfolio_value > 0 else 0
+            
             buy_ratio = (1 - position_ratio) * sector_boost
             shares_to_buy = (self.balance * buy_ratio) / current_price
 
@@ -417,24 +460,31 @@ class TradingEnv(gym.Env):
                 self.shares_held += shares_to_buy
                 self.purchase_dates.append((current_date, shares_to_buy))
                 logger.info(
-                    f"买入: {shares_to_buy:.2f}股, 价格: {current_price:.2f}, 余额: {self.balance:.2f}, "
-                    f"日期: {current_date}, 板块加成: {sector_boost:.2f}"
+                    f"买入: {shares_to_buy:.2f}股, 价格: {current_price:.2f}, "
+                    f"余额: {self.balance:.2f}, 日期: {current_date}, "
+                    f"板块加成: {sector_boost:.2f}"
                 )
             else:
                 logger.info("风险控制: 超过最大仓位限制，无法买入")
                 reward -= 0.1  # Penalty for trying to exceed limits
 
         elif action == 2 and self.shares_held > 0:  # Sell
-            earliest_purchase_date = min(d[0] for d in self.purchase_dates) if self.purchase_dates else None
+            # 检查T+1规则
+            earliest_purchase_date = min(
+                d[0] for d in self.purchase_dates
+            ) if self.purchase_dates else None
             if earliest_purchase_date and (current_date - earliest_purchase_date).days >= 1:
                 avg_purchase_price = (
-                    sum(d[1] * self.data.loc[d[0]]["close"] for d in self.purchase_dates) / self.shares_held
+                    sum(d[1] * self.data.loc[d[0]]["close"] for d in self.purchase_dates) 
+                    / self.shares_held
                 )
 
                 # Stop-loss/take-profit
                 if current_price < avg_purchase_price * (
                     1 - self.risk_params.get("stop_loss_threshold", 0.05)
-                ) or current_price > avg_purchase_price * (1 + self.risk_params.get("take_profit_threshold", 0.1)):
+                ) or current_price > avg_purchase_price * (
+                    1 + self.risk_params.get("take_profit_threshold", 0.1)
+                ):
                     self.balance += self.shares_held * current_price
                     logger.info(
                         f"卖出: {self.shares_held:.2f}股, 价格: {current_price:.2f}, "
@@ -446,7 +496,10 @@ class TradingEnv(gym.Env):
                     logger.info("风险控制: 未达到止损或止盈条件")
                     reward -= 0.1
             else:
-                logger.info(f"T+1规则限制: 无法卖出，最早买入日期: {earliest_purchase_date}, 当前日期: {current_date}")
+                logger.info(
+                    f"T+1规则限制: 无法卖出，最早买入日期: {earliest_purchase_date}, "
+                    f"当前日期: {current_date}"
+                )
                 reward -= 1
 
         # Update portfolio value and history
@@ -456,7 +509,11 @@ class TradingEnv(gym.Env):
         # Calculate reward
         daily_return = (
             portfolio_value
-            / (self.performance_history[-2] if len(self.performance_history) > 1 else self.initial_balance)
+            / (
+                self.performance_history[-2] 
+                if len(self.performance_history) > 1 
+                else self.initial_balance
+            )
         ) - 1
 
         # Risk-adjusted reward (simplified Sharpe)
@@ -492,7 +549,10 @@ class TradingEnv(gym.Env):
                     
                     # 记录基本面奖励（用于调试）
                     if abs(fundamental_reward) > 0.01:  # 只记录显著的基本面奖励
-                        logger.debug(f"基本面奖励: {fundamental_reward:.4f}, 基本面评分: {fundamental_score:.2f}, 动作: {action}")
+                        logger.debug(
+                            f"基本面奖励: {fundamental_reward:.4f}, "
+                            f"基本面评分: {fundamental_score:.2f}, 动作: {action}"
+                        )
                         
             except Exception as e:
                 logger.warning(f"计算基本面奖励时出错: {e}")
@@ -500,10 +560,16 @@ class TradingEnv(gym.Env):
 
         # Update risk manager
         if self.current_step % 10 == 0:
-            # self.risk_manager.learn_from_performance(self.trader_id, reward)  # 方法不存在，暂时注释
-            # risk_report = self.risk_manager.check_drawdown(self.trader_id, pd.Series(self.performance_history))  # 方法不存在，暂时注释
+            # self.risk_manager.learn_from_performance(
+            #     self.trader_id, reward
+            # )  # 方法不存在，暂时注释
+            # risk_report = self.risk_manager.check_drawdown(
+            #     self.trader_id, pd.Series(self.performance_history)
+            # )  # 方法不存在，暂时注释
             # if risk_report.get("status") == "breached":
-            #     logger.warning(f"风险控制: 超过最大回撤限制，当前回撤: {risk_report['drawdown']:.2%}")
+            #     logger.warning(
+            #         f"风险控制: 超过最大回撤限制，当前回撤: {risk_report['drawdown']:.2%}"
+            #     )
             #     reward -= 10  # Heavy penalty for breaching max drawdown
             pass  # 暂时跳过风险管理更新
 
@@ -529,7 +595,10 @@ class TradingEnv(gym.Env):
 
         returns = pd.Series(self.performance_history).pct_change().dropna()
         profitability = (self.performance_history[-1] / self.initial_balance) - 1
-        sharpe_ratio = returns.mean() / (returns.std() + 1e-6) * np.sqrt(252) if returns.std() > 0 else 0
+        sharpe_ratio = (
+            returns.mean() / (returns.std() + 1e-6) * np.sqrt(252) 
+            if returns.std() > 0 else 0
+        )
 
         cumulative = pd.Series(self.performance_history)
         peak = cumulative.cummax()
@@ -554,7 +623,12 @@ class StableTrader(BaseEnvTrader):
     - 采用保守的止损策略，严格控制回撤。
     """
 
-    def __init__(self, config: dict, news_loader: BaseNewsLoader, entity_extractor: EntityRelationExtractor):
+    def __init__(
+        self, 
+        config: dict, 
+        news_loader: BaseNewsLoader, 
+        entity_extractor: EntityRelationExtractor
+    ):
         """
         初始化保守型交易员。
         """
@@ -562,7 +636,10 @@ class StableTrader(BaseEnvTrader):
         self.logger = get_logger(__name__)
         self.data_cache = DataCache()
         self.risk_manager = RiskManager()
-        self.news_analyzer = NewsPolicyAnalyzer(news_loader=news_loader, entity_extractor=entity_extractor)
+        self.news_analyzer = NewsPolicyAnalyzer(
+            news_loader=news_loader, 
+            entity_extractor=entity_extractor
+        )
 
         app_config = get_config()
         self.cache_dir = app_config.get("cache", {}).get("dir", "cache")
@@ -596,7 +673,10 @@ class StableTrader(BaseEnvTrader):
         # Assuming a DataLoader class exists for this
         # df = self.data_loader.load_stock_data(stock_code, start_date, end_date)
         # Mocking data loading for now
-        df = pd.DataFrame(np.random.rand(200, 5), columns=["open", "high", "low", "close", "volume"])
+        df = pd.DataFrame(
+            np.random.rand(200, 5), 
+            columns=["open", "high", "low", "close", "volume"]
+        )
         df.index = pd.to_datetime(pd.date_range(start=start_date, periods=200))
 
         if df.empty:
@@ -626,11 +706,13 @@ class StableTrader(BaseEnvTrader):
             df_copy["close"], fastperiod=12, slowperiod=26, signalperiod=9
         )
         df_copy["rsi14"] = ta.RSI(df_copy["close"], timeperiod=14)
-        df_copy["slowk"], df_copy["slowd"] = ta.STOCH(df_copy["high"], df_copy["low"], df_copy["close"])
-        df_copy["fastj"] = 3 * df_copy["slowk"] - 2 * df_copy["slowd"]
-        df_copy["upperband"], df_copy["middleband"], df_copy["lowerband"] = ta.BBANDS(
-            df_copy["close"], timeperiod=20, nbdevup=2, nbdevdn=2, matype=0
+        df_copy["slowk"], df_copy["slowd"] = ta.STOCH(
+            df_copy["high"], df_copy["low"], df_copy["close"]
         )
+        df_copy["upperband"], df_copy["middleband"], df_copy["lowerband"] = ta.BBANDS(
+            df_copy["close"]
+        )
+        df_copy["fastj"] = 3 * df_copy["slowk"] - 2 * df_copy["slowd"]
         df_copy["volume_ma5"] = ta.SMA(df_copy["volume"], timeperiod=5)
         df_copy["volume_ma10"] = ta.SMA(df_copy["volume"], timeperiod=10)
         return df_copy.dropna()
@@ -644,7 +726,9 @@ class StableTrader(BaseEnvTrader):
             try:
                 news_impacts = self.news_analyzer.get_daily_news_impact(date.strftime("%Y-%m-%d"))
                 if news_impacts:
-                    avg_news_impact = sum(i["impact_score"] for i in news_impacts) / len(news_impacts)
+                    avg_news_impact = (
+                        sum(i["impact_score"] for i in news_impacts) / len(news_impacts)
+                    )
                     df_copy.at[date, "news_impact"] = avg_news_impact
 
                 policy_impact = self.news_analyzer.get_policy_impact(date.strftime("%Y-%m-%d"))
@@ -720,8 +804,12 @@ class StableTrader(BaseEnvTrader):
     def create_environment(self, data: pd.DataFrame, symbol: str = None) -> TradingEnv:
         """根据提供的数据创建交易环境（支持基本面分析）。"""
         # 获取基本面分析配置
-        enable_fundamental = self.config.get("enable_fundamental", True)  # StableTrader默认启用基本面
-        fundamental_weight = self.config.get("fundamental_weight", 0.15)  # StableTrader默认权重0.15
+        enable_fundamental = self.config.get(
+            "enable_fundamental", True
+        )  # StableTrader默认启用基本面
+        fundamental_weight = self.config.get(
+            "fundamental_weight", 0.15
+        )  # StableTrader默认权重0.15
         
         # 创建交易环境，传入基本面分析支持
         self.env = TradingEnv(
@@ -755,11 +843,15 @@ class StableTrader(BaseEnvTrader):
             # 基本面特征需要更多训练步数来学习复杂模式
             base_timesteps = self.config.get("total_timesteps", 150000)  # 增加到15万步
             learning_rate = 3e-4  # 稍微降低学习率以更好学习基本面特征
-            self.logger.info(f"启用基本面分析，使用增强训练参数: {base_timesteps} 步数, 学习率 {learning_rate}")
+            self.logger.info(
+                f"启用基本面分析，使用增强训练参数: {base_timesteps} 步数, 学习率 {learning_rate}"
+            )
         else:
             base_timesteps = self.config.get("total_timesteps", 100000)  # 标准10万步
             learning_rate = 3e-4
-            self.logger.info(f"未启用基本面分析，使用标准训练参数: {base_timesteps} 步数")
+            self.logger.info(
+                f"未启用基本面分析，使用标准训练参数: {base_timesteps} 步数"
+            )
 
         self.logger.info("开始训练 PPO 模型...")
         ppo_model = PPO(
@@ -798,14 +890,20 @@ class StableTrader(BaseEnvTrader):
         self.logger.info("评估模型以选择最佳模型...")
         # 增加评估轮数以更准确评估基本面模型
         eval_episodes = 10 if enable_fundamental else 5
-        ppo_mean_reward, ppo_std_reward = evaluate_policy(self.models["ppo"], self.env, n_eval_episodes=eval_episodes)
-        ppo2_mean_reward, ppo2_std_reward = evaluate_policy(self.models["ppo2"], self.env, n_eval_episodes=eval_episodes)
+        ppo_mean_reward, ppo_std_reward = evaluate_policy(
+            self.models["ppo"], self.env, n_eval_episodes=eval_episodes
+        )
+        ppo2_mean_reward, ppo2_std_reward = evaluate_policy(
+            self.models["ppo2"], self.env, n_eval_episodes=eval_episodes
+        )
 
         self.logger.info(f"PPO 模型平均奖励: {ppo_mean_reward:.2f} ± {ppo_std_reward:.2f}")
         self.logger.info(f"PPO2 模型平均奖励: {ppo2_mean_reward:.2f} ± {ppo2_std_reward:.2f}")
 
         # 选择最佳模型，考虑稳定性（标准差）
-        if ppo_mean_reward > ppo2_mean_reward or (abs(ppo_mean_reward - ppo2_mean_reward) < 0.01 and ppo_std_reward < ppo2_std_reward):
+        if ppo_mean_reward > ppo2_mean_reward or (
+            abs(ppo_mean_reward - ppo2_mean_reward) < 0.01 and ppo_std_reward < ppo2_std_reward
+        ):
             self.best_model = self.models["ppo"]
             self.model = self.best_model  # 同步到BaseEnvTrader的model属性
             self.logger.info("选择 PPO 作为最佳模型。")
@@ -816,7 +914,10 @@ class StableTrader(BaseEnvTrader):
 
         # 记录训练完成信息
         if enable_fundamental:
-            self.logger.info(f"基本面增强的StableTrader训练完成，最佳模型平均奖励: {max(ppo_mean_reward, ppo2_mean_reward):.2f}")
+            self.logger.info(
+                f"基本面增强的StableTrader训练完成，"
+                f"最佳模型平均奖励: {max(ppo_mean_reward, ppo2_mean_reward):.2f}"
+            )
         
         self.is_trained = True
         return self.best_model

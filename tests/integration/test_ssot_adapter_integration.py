@@ -8,6 +8,7 @@ SSOT适配器集成测试
 from unittest.mock import Mock, patch
 
 import pytest
+
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 
 
@@ -134,7 +135,7 @@ class TestSSOTAdapterIntegration:
         adapter2._initialize_evaluators()
         
         # 使用相同数据计算奖励（适配新的接口）
-        from contracts.evaluation_contracts import EvaluationConfig, EvaluatorType, EvaluationMode
+        from contracts.evaluation_contracts import EvaluationConfig, EvaluationMode, EvaluatorType
         config = EvaluationConfig(
             evaluator_type=EvaluatorType.SSOT,
             evaluation_mode=EvaluationMode.TRAINING
@@ -153,7 +154,7 @@ class TestSSOTAdapterIntegration:
         self.adapter._initialize_evaluators()
         
         # 测试空数据
-        from contracts.evaluation_contracts import EvaluationConfig, EvaluatorType, EvaluationMode
+        from contracts.evaluation_contracts import EvaluationConfig, EvaluationMode, EvaluatorType
         config = EvaluationConfig(
             evaluator_type=EvaluatorType.SSOT,
             evaluation_mode=EvaluationMode.TRAINING

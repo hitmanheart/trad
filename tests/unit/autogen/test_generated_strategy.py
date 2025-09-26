@@ -2,10 +2,38 @@
 GeneratedStrategy 单元测试
 """
 
+from dataclasses import dataclass, field
+
 import pandas as pd
 import pytest
 
-from autogen.generated_strategy import GeneratedStrategy, GeneratedStrategyConfig
+from autogen.generated_strategy import GeneratedStrategy
+
+
+@dataclass
+class GeneratedStrategyConfig:
+    """临时配置类，用于测试"""
+    id: str
+    name: str
+    version: str
+    description: str = ""
+    parameters: dict = field(default_factory=dict)
+    indicators: dict = field(default_factory=dict)
+    decision_logic: dict = field(default_factory=dict)
+    risk_management: dict = field(default_factory=dict)
+    
+    def to_dict(self):
+        """转换为字典"""
+        return {
+            "id": self.id,
+            "name": self.name,
+            "version": self.version,
+            "description": self.description,
+            "parameters": self.parameters,
+            "indicators": self.indicators,
+            "decision_logic": self.decision_logic,
+            "risk_management": self.risk_management,
+        }
 
 
 class TestGeneratedStrategy:

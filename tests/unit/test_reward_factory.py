@@ -14,7 +14,7 @@ from core.evaluation.reward_functions import (
     MaxDrawdownPenalty,
     RiskAdjustedReturnReward,
     SharpeRatioReward,
-    VolatilityPenalty,
+    VolatilityPenaltyReward,
     WinRateReward,
 )
 
@@ -148,7 +148,7 @@ class TestRewardFunctionFactory:
 
         reward_func = factory.create_reward_function(config)
 
-        assert isinstance(reward_func, VolatilityPenalty)
+        assert isinstance(reward_func, VolatilityPenaltyReward)
         assert reward_func.config == config
 
     def test_create_reward_function_win_rate(self, factory):

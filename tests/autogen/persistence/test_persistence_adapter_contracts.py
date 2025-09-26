@@ -12,7 +12,7 @@ import pytest
 
 from autogen.persistence.base_adapter import BaseAdapter
 from autogen.persistence.file_adapter import FileSystemAdapter
-from autogen.persistence.mongo_adapter import MongoAdapter
+from autogen.persistence.mongo_adapter import MongoPersistenceAdapter
 from autogen.persistence.result_persistence import ResultPersistence
 
 
@@ -117,7 +117,7 @@ class TestAdapterImplementationConsistency:
 
     @patch("autogen.persistence.mongo_adapter.MongoClient")
     def test_mongo_adapter_implements_base_adapter(self, mock_client):
-        """验证MongoAdapter正确实现BaseAdapter"""
+        """验证MongoPersistenceAdapter正确实现BaseAdapter"""
 
         # 使用MagicMock支持字典访问
         mock_collection = MagicMock()
@@ -134,7 +134,7 @@ class TestAdapterImplementationConsistency:
         mock_client_instance.__getitem__.return_value = mock_db
         mock_client.return_value = mock_client_instance
 
-        adapter = MongoAdapter(
+        adapter = MongoPersistenceAdapter(
             connection_string="mongodb://localhost:27017",
             database_name="test_db",
             collection_name="test_collection",
@@ -158,7 +158,7 @@ class TestAdapterImplementationConsistency:
             # 确保不是抽象方法
             assert not getattr(method, "__isabstractmethod__", False)
 
-    @patch("autogen.persistence.result_persistence.MongoClient")
+    @patch("autogen.persistence.mongo_adapter.MongoClient")
     def test_result_persistence_implements_base_adapter(self, mock_client):
         """验证ResultPersistence正确实现BaseAdapter"""
 
@@ -172,6 +172,7 @@ class TestAdapterImplementationConsistency:
         mock_db.__getitem__.side_effect = lambda name: {
             "monitoring_data": mock_monitoring_collection,
             "generation_results": mock_results_collection,
+            "generations": mock_results_collection,  # 添加默认集合名称
         }[name]
 
         mock_client_instance.__getitem__.return_value = mock_db

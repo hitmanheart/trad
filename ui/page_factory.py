@@ -32,6 +32,7 @@ class PageFactory(ExtendedPageFactory):
             render_backtest_training,
             render_dashboard,
             render_data_management_page,
+            render_evolution_monitoring,
             render_news_policy_training,
             render_system_overview,
             show_stock_pool_stats,
@@ -46,6 +47,7 @@ class PageFactory(ExtendedPageFactory):
         self.register_page("system_overview", render_system_overview)
         self.register_page("background_service", render_background_service_page)
         self.register_page("alert_center", render_alert_center_page)
+        self.register_page("evolution_monitoring", render_evolution_monitoring)
 
     def _register_optional_page(
         self, key: str, module_path: str, func_name: str, title: str, icon: str
@@ -160,6 +162,7 @@ class PageFactory(ExtendedPageFactory):
             "system_overview": {"title": "系统概览", "icon": "⚙️"},
             "background_service": {"title": "后台服务管理", "icon": "🔧"},
             "alert_center": {"title": "告警中心", "icon": "📢"},
+            "evolution_monitoring": {"title": "进化监控看板", "icon": "🧬"},
         }
 
     def render_navigation(self) -> None:

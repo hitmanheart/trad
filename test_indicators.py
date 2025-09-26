@@ -70,8 +70,10 @@ def test_data_preprocessing():
     
     # 测试缺失值处理
     clean_data = dp.handle_missing_values(data, method='forward_fill')
-    print(f"缺失值处理成功: 原始{data.isnull().sum().sum()}个缺失值, "
-          f"处理后{clean_data.isnull().sum().sum()}个缺失值")
+    print(
+        f"缺失值处理成功: 原始{data.isnull().sum().sum()}个缺失值, "
+        f"处理后{clean_data.isnull().sum().sum()}个缺失值"
+    )
     
     # 测试数据标准化
     normalized_data, scaler = dp.normalize_data(clean_data, method='standard')

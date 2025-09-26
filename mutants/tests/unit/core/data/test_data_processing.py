@@ -4,17 +4,16 @@
 """
 
 from datetime import datetime
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import numpy as np
 import pandas as pd
 import pytest
-
-from infra.int_data.i_data_integrity_service import IntegrityCheckLevel, IntegrityCheckReport
-from infra.persistence.data_integrity_service import DataIntegrityService
+from infra.int_data.i_data_integrity_service import IntegrityCheckLevel
 
 # 导入接口定义用于Mock
 from infra.int_data.i_data_manager import IDataManager
+from infra.persistence.data_integrity_service import DataIntegrityService
 
 
 class TestDataLoaderImpl:

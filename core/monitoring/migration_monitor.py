@@ -23,8 +23,8 @@ from core.logging import get_logger
 logger = get_logger(__name__)
 
 
-class MetricType(Enum):
-    """指标类型"""
+class MonitoringDataType(Enum):
+    """监控数据类型"""
 
     COUNTER = "counter"  # 计数器
     GAUGE = "gauge"  # 仪表盘
@@ -168,9 +168,7 @@ class MigrationMonitor:
                 return {"count": 0, "sum": 0, "avg": 0, "min": 0, "max": 0}
 
             cutoff_time = datetime.now() - timedelta(minutes=minutes)
-            recent_points = [
-                point for point in self.metrics[name] if point.timestamp >= cutoff_time
-            ]
+            recent_points = [point for point in self.metrics[name] if point.timestamp >= cutoff_time]
 
             if not recent_points:
                 return {"count": 0, "sum": 0, "avg": 0, "min": 0, "max": 0}
@@ -197,9 +195,7 @@ class MigrationMonitor:
 
             # 检查冷却时间
             if rule_name in self.last_alert_time:
-                cooldown_end = self.last_alert_time[rule_name] + timedelta(
-                    seconds=rule.cooldown_seconds
-                )
+                cooldown_end = self.last_alert_time[rule_name] + timedelta(seconds=rule.cooldown_seconds)
                 if datetime.now() < cooldown_end:
                     continue
 
@@ -293,9 +289,7 @@ class MigrationMonitor:
         # 计算迁移进度（基于弃用警告的减少趋势）
         current_warnings = self.get_rate_per_minute("migration.deprecation_warnings", 5)
         baseline_warnings = self.get_rate_per_minute("migration.deprecation_warnings", 60)
-        progress_percentage = max(
-            0, min(100, (1 - current_warnings / max(baseline_warnings, 1)) * 100)
-        )
+        progress_percentage = max(0, min(100, (1 - current_warnings / max(baseline_warnings, 1)) * 100))
 
         return {
             "timestamp": now.isoformat(),
@@ -307,9 +301,7 @@ class MigrationMonitor:
             },
             "active_alerts": len(self.active_alerts),
             "alert_summary": {
-                level.value: len(
-                    [alert for alert in self.active_alerts.values() if alert.level == level]
-                )
+                level.value: len([alert for alert in self.active_alerts.values() if alert.level == level])
                 for level in AlertLevel
             },
             "health_status": self._calculate_health_status(),
@@ -342,9 +334,7 @@ class MigrationMonitor:
                         logger.debug(f"Cleaned expired data for metric {metric_name}")
 
                     # 清理过期告警历史
-                    self.alert_history = [
-                        alert for alert in self.alert_history if alert.timestamp >= cutoff_time
-                    ]
+                    self.alert_history = [alert for alert in self.alert_history if alert.timestamp >= cutoff_time]
 
                 logger.debug("完成过期监控数据清理")
 
@@ -364,21 +354,28 @@ def get_migration_monitor() -> MigrationMonitor:
     return _migration_monitor
 
 
+def __getattr__(name: str):
+    """Provide explicit guidance for deprecated attribute access."""
+    if name == "MetricType":
+        raise AttributeError(
+            "Monitoring MetricType has been renamed to MonitoringDataType. "
+            "For evaluation metrics, import MetricType from contracts.evaluation_contracts. "
+            "For monitoring metrics, import MonitoringDataType from core.monitoring.migration_monitor."
+        )
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 # 便捷函数
 def record_deprecation_warning(old_key: str, new_key: str):
     """记录弃用警告"""
     monitor = get_migration_monitor()
-    monitor.increment_counter(
-        "migration.deprecation_warnings", {"old_key": old_key, "new_key": new_key}
-    )
+    monitor.increment_counter("migration.deprecation_warnings", {"old_key": old_key, "new_key": new_key})
 
 
 def record_compatibility_error(error_type: str, details: str = ""):
     """记录兼容性错误"""
     monitor = get_migration_monitor()
-    monitor.increment_counter(
-        "migration.compatibility_errors", {"error_type": error_type, "details": details}
-    )
+    monitor.increment_counter("migration.compatibility_errors", {"error_type": error_type, "details": details})
 
 
 def record_migration_operation(operation: str, duration_ms: float, success: bool = True):

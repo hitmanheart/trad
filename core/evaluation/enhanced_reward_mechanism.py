@@ -131,7 +131,7 @@ class EnhancedRewardMechanism:
                 ):
                     reward = func(metrics["win_trades"], metrics["total_trades"])
                 elif (
-                    "profit_loss_ratio" in func_name
+                    "profit_factor" in func_name
                     and "total_profit" in metrics
                     and "total_loss" in metrics
                 ):

@@ -1,35 +1,121 @@
 import dataclasses
 import datetime
+from typing import Any
 
 import numpy as np
 import pandas as pd
 from deap import tools
 
+from .base_adapter import BaseAdapter, PersistenceError
 from .mongo_adapter import MongoPersistenceAdapter
 
 
-class ResultPersistence:
+class ResultPersistence(BaseAdapter):
     """
     管理进化结果的持久化，支持多种后端（当前为MongoDB）。
     """
 
-    def __init__(self, db_name="autogen_results", collection_name="generations"):
+    def __init__(self, db_name="autogen_results", collection_name="generations", 
+                 connection_string=None, database_name=None):
         """
         初始化持久化服务。
+        
+        Args:
+            db_name: 数据库名称（向后兼容）
+            collection_name: 集合名称
+            connection_string: MongoDB连接字符串
+            database_name: 数据库名称（新参数名）
         """
-        self.adapter = MongoPersistenceAdapter(db_name, collection_name)
+        # 参数兼容性处理
+        final_db_name = database_name if database_name is not None else db_name
+        
+        # 传递参数给MongoPersistenceAdapter
+        if connection_string is not None:
+            self.adapter = MongoPersistenceAdapter(
+                connection_string=connection_string, 
+                database_name=final_db_name, 
+                collection_name=collection_name
+            )
+        else:
+            self.adapter = MongoPersistenceAdapter(
+                database_name=final_db_name, 
+                collection_name=collection_name
+            )
 
-    def save_generation_results(self, generation, best_strategies, population_by_trader):
+    def save_generation_results(self, generation_data: dict[str, Any]) -> str:
         """
         使用适配器保存一代的结果。
+        
+        Args:
+            generation_data: 代际数据字典
+            
+        Returns:
+            str: 保存记录的标识符
+        """
+        try:
+            prepared_data = self._prepare_data(generation_data)
+            return self.adapter.save_generation_results(prepared_data)
+        except Exception as e:
+            raise PersistenceError(f"Failed to save generation results: {e}", e)
+
+    def save_monitoring_data(self, data: dict[str, Any]) -> str:
+        """保存监控数据
+        
+        Args:
+            data: 监控数据字典
+            
+        Returns:
+            str: 保存记录的标识符
+        """
+        try:
+            prepared_data = self._prepare_data(data)
+            return self.adapter.save_monitoring_data(prepared_data)
+        except Exception as e:
+            raise PersistenceError(f"Failed to save monitoring data: {e}", e)
+
+    def get_monitoring_history(
+        self, 
+        start_time: str | None = None, 
+        end_time: str | None = None,
+        limit: int | None = None
+    ) -> list[dict[str, Any]]:
+        """获取监控历史数据"""
+        try:
+            return self.adapter.get_monitoring_history(start_time, end_time, limit)
+        except Exception as e:
+            raise PersistenceError(f"Failed to get monitoring history: {e}", e)
+
+    def get_generation_results(
+        self, 
+        run_id: str | None = None,
+        generation_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """获取代际进化结果"""
+        try:
+            return self.adapter.get_generation_results(run_id, generation_id)
+        except Exception as e:
+            raise PersistenceError(f"Failed to get generation results: {e}", e)
+
+    def close(self) -> None:
+        """关闭持久化连接"""
+        try:
+            self.adapter.close()
+        except Exception as e:
+            raise PersistenceError(f"Failed to close persistence connection: {e}", e)
+
+    # 保留原有的便利方法用于向后兼容
+    def save_generation_results_legacy(self, generation, best_strategies, population_by_trader):
+        """
+        使用适配器保存一代的结果（向后兼容方法）。
         """
         generation_data = {
             "generation": generation,
             "best_strategies_by_trader": self._prepare_data(best_strategies),
             "population_by_trader": self._prepare_data(population_by_trader),
         }
-        self.adapter.save_generation_results(generation_data)
-        print(f"第 {generation} 代的结果已通过适配器保存。")
+        result_id = self.save_generation_results(generation_data)
+        print(f"第 {generation} 代的结果已通过适配器保存，ID: {result_id}")
+        return result_id
 
     def _prepare_data(self, data):
         """
@@ -78,5 +164,7 @@ class ResultPersistence:
         if isinstance(data, (str, int, float, bool, type(None))):
             return data
         # Fallback for any other type
-        print(f"[DEBUG] _prepare_data: Fallback to str() for type {type(data)} with value: {str(data)[:200]}")
+        print(
+            f"[DEBUG] _prepare_data: Fallback to str() for type {type(data)} with value: {str(data)[:200]}"
+        )
         return str(data)

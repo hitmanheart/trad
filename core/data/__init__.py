@@ -2,19 +2,18 @@
 # 保留向后兼容的导入,但建议直接从新位置导入
 
 # 数据加载器实现
-from infra.persistence.data_loader_impl import DataLoaderImpl
-
-# 数据管理器实现
-from infra.persistence.enhanced_data_manager_impl import EnhancedDataManagerImpl
-
-# 数据完整性服务
-from infra.persistence.data_integrity_service import DataIntegrityService
-
 # 为了兼容测试中的引用方式，创建data_integrity_service模块别名
 import infra.persistence.data_integrity_service as data_integrity_service
 
 # 导入IntegrityLevel到data_integrity_service模块中
 from infra.int_data.i_data_integrity_service import IntegrityCheckLevel
+
+# 数据完整性服务
+from infra.persistence.data_integrity_service import DataIntegrityService
+from infra.persistence.data_loader_impl import DataLoaderImpl
+
+# 数据管理器实现
+from infra.persistence.enhanced_data_manager_impl import EnhancedDataManagerImpl
 
 data_integrity_service.IntegrityLevel = IntegrityCheckLevel
 

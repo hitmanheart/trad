@@ -29,12 +29,12 @@ from core.interfaces import INewsDataService, NewsType, TaskStatus
 from core.system_status import SystemStatus
 from core.unified_data_manager import EnhancedDataManager as UnifiedDataManager
 from news.loaders import (
-    AkShareNewsLoader,
-    BaiduEconomicLoader,
-    CLSXinhuaNewsLoader,
-    EastMoneyNewsLoader,
-    NBSNewsLoader,
-    ReliableNewsLoader,
+    get_akshare_news_loader,
+    get_baidu_economic_loader,
+    get_cls_xinhua_loader,
+    get_eastmoney_news_loader,
+    get_nbs_news_loader,
+    get_reliable_news_loader,
 )
 from utils.error_handler import error_handler
 
@@ -59,12 +59,12 @@ class NewsDataDownloader(INewsDataService):
 
         # 新闻数据配置（延迟初始化）
         self._loader_classes = {
-            "reliable_rss": ReliableNewsLoader,
-            "eastmoney": EastMoneyNewsLoader,
-            "baidu_economic": BaiduEconomicLoader,
-            "nbs_policy": NBSNewsLoader,
-            "cls_xinhua": CLSXinhuaNewsLoader,
-            "akshare": AkShareNewsLoader,
+            "reliable_rss": get_reliable_news_loader,
+            "eastmoney": get_eastmoney_news_loader,
+            "baidu_economic": get_baidu_economic_loader,
+            "nbs_policy": get_nbs_news_loader,
+            "cls_xinhua": get_cls_xinhua_loader,
+            "akshare": get_akshare_news_loader,
         }
 
         # 实际的加载器实例（按需创建）
@@ -103,8 +103,8 @@ class NewsDataDownloader(INewsDataService):
 
         # 创建新实例
         try:
-            loader_class = self._loader_classes[source_name]
-            self.news_loaders[source_name] = loader_class()
+            loader_func = self._loader_classes[source_name]
+            self.news_loaders[source_name] = loader_func()
             return self.news_loaders[source_name]
         except Exception as e:
             audit_logger.log_event(

@@ -60,6 +60,7 @@ class ProjectBackup:
                 ".coverage_cache",  # 覆盖率缓存
                 ".grimp_cache",  # Grimp架构分析缓存
                 ".cursor",  # Cursor编辑器缓存
+                "111",  # 旧项目文件备份目录（仅供参考，不属于项目文件）
             },
             # 默认排除的文件类型（包括JSON文件）
             "files": {

@@ -457,6 +457,9 @@ class GapAnalysisService(UnifiedBaseManager):
 
                     baseline_summary_hash = self._generate_baseline_summary_hash(baseline)
 
+            except GapAnalysisException:
+                # 如果已经是GapAnalysisException，直接重新抛出，不要重复包装
+                raise
             except Exception as e:
                 error_msg = f"基线数据计算失败: {e}"
                 self.logger.error(error_msg)

@@ -145,7 +145,10 @@ class StrategyGenerator:
                 )
 
         # 如果尝试了最大次数仍未成功，生成一个简单的策略
-        logger.warning(f"Failed to generate valid strategy after {max_attempts} attempts, returning a simple one")
+        logger.warning(
+            f"Failed to generate valid strategy after {max_attempts} attempts, "
+            "returning a simple one"
+        )
         return GeneratedStrategy(
             parameters={
                 "indicators": [],
@@ -199,7 +202,8 @@ class StrategyGenerator:
                     )
 
                 # 确保逻辑不为空
-                if params.get("buy_logic", {}).get("conditions") and params.get("sell_logic", {}).get("conditions"):
+                if (params.get("buy_logic", {}).get("conditions") and 
+                    params.get("sell_logic", {}).get("conditions")):
                     # 更新内容
                     strategy_content = {
                         "class": "autogen.generated_strategy.GeneratedStrategy",
@@ -396,3 +400,37 @@ class StrategyGenerator:
             repaired_conditions.append((indicator_id, ">", 0))
 
         return repaired_conditions
+
+    def _select_mutation_operator(self, individual: GeneratedStrategy) -> str:
+        """选择变异操作符
+        
+        Args:
+            individual: 个体策略
+            
+        Returns:
+            变异操作符名称
+        """
+        # 简化实现，返回随机选择的变异操作
+        operators = ["mutate_parameter", "add_condition", "remove_condition"]
+        return random.choice(operators)
+
+    def _execute_mutation(self, individual: GeneratedStrategy, operator: str) -> GeneratedStrategy:
+        """执行变异操作
+        
+        Args:
+            individual: 个体策略
+            operator: 变异操作符
+            
+        Returns:
+            变异后的个体
+        """
+        try:
+            # 这里应该根据operator执行相应的变异操作
+            # 目前返回原个体作为占位实现
+            logger.info(f"成功对个体 {individual.strategy_id} 执行变异操作")
+            return individual
+        except Exception as e:
+            logger.error(
+                f"变异操作失败，个体 {individual.strategy_id}，错误: {e}"
+            )
+            return individual

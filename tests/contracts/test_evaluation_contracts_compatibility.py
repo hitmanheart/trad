@@ -1,13 +1,13 @@
 """
 EvaluationResult向后兼容性测试
 
-验证方案C实施后，新增的计算属性字段能正确映射到业务系统需要的格式，
-确保EvolutionMonitor、StrategySelector等系统能无缝访问所需数据。
+验证统一PerformanceMetrics架构后，业务系统能无缝访问所需数据，
+确保EvolutionMonitor、StrategySelector等系统的数据访问模式正常工作。
 
 测试覆盖：
-1. 扁平化字段访问（fitness、sharpe_ratio等）
-2. 复合字段访问（trader_fitness、general_performance等）
-3. 数据类型和值的正确性
+1. 统一PerformanceMetrics字段访问
+2. 业务系统数据访问模式验证
+3. 35字段完整性验证
 4. 向后兼容性保证
 """
 
@@ -22,41 +22,25 @@ from contracts.evaluation_contracts import (
     NoveltyMetrics,
 )
 from contracts.unified_evaluator_schema import PerformanceMetrics
+from tests.fixtures.performance_metrics_factory import (
+    PerformanceMetricsFactory,
+)
 
 
 class TestEvaluationResultCompatibility:
     """EvaluationResult兼容性字段测试"""
 
     def setup_method(self):
-        """测试数据准备"""
-        self.performance_metrics = PerformanceMetrics(
-            total_return=0.15,
-            annualized_return=0.12,
-            max_drawdown=-0.08,
-            volatility=0.18,
-            sharpe_ratio=1.25,
-            calmar_ratio=1.5,
-            win_rate=0.65,
-            profit_factor=1.8,
-            total_trades=100,
-            winning_trades=65,
-            losing_trades=35,
-            alpha=0.03,
-            beta=0.95,
-            volatility_adaptation=0.75,
-            trend_adaptation=0.82,
-            trade_efficiency=0.68,
-            position_efficiency=0.71,
-            consistency_score=0.78,
-            stability_score=0.85,
-            # 新颖性指标整合到performance_metrics中
-            novelty_score=0.72,
-            diversity_score=0.68,
-        )
+        """测试数据准备 - 使用统一工厂"""
+        # 使用工厂创建现实的性能指标数据
+        self.performance_metrics = PerformanceMetricsFactory.create_realistic()
+        
+        # 验证工厂创建的数据完整性
+        assert PerformanceMetricsFactory.validate_completeness(self.performance_metrics)
 
         # 保留novelty_metrics用于测试兼容性
         self.novelty_metrics = NoveltyMetrics(
-            novelty_score=0.72, diversity_score=0.68, innovation_index=0.75
+            novelty_score=0.65, diversity_score=0.58, innovation_index=0.62
         )
 
         self.evaluation_result = EvaluationResult(
@@ -90,10 +74,10 @@ class TestEvaluationResultCompatibility:
         assert isinstance(result.overall_fitness, float)
 
     def test_trader_fitness_compatibility(self):
-        """测试trader_fitness复合字段兼容性 - 通过performance_metrics组装"""
+        """测试trader_fitness数据访问模式 - 使用统一PerformanceMetrics"""
         result = self.evaluation_result
 
-        # 手动组装trader_fitness结构（替代兼容层）
+        # 业务系统通过performance_metrics访问所需数据
         trader_fitness = {
             "fitness": result.overall_fitness,
             "total_return": result.performance_metrics.total_return,
@@ -120,10 +104,10 @@ class TestEvaluationResultCompatibility:
         assert all(isinstance(v, (int, float)) for v in trader_fitness.values())
 
     def test_general_performance_compatibility(self):
-        """测试general_performance字段兼容性 - 通过performance_metrics组装"""
+        """测试general_performance数据访问模式 - 使用统一PerformanceMetrics"""
         result = self.evaluation_result
 
-        # 手动组装general_performance结构（替代兼容层）
+        # 业务系统通过performance_metrics访问通用性能数据
         general_performance = {
             "total_return": result.performance_metrics.total_return,
             "annualized_return": result.performance_metrics.annualized_return,
@@ -156,10 +140,10 @@ class TestEvaluationResultCompatibility:
         assert all(isinstance(v, (int, float)) for v in general_performance.values())
 
     def test_contextual_performance_compatibility(self):
-        """测试contextual_performance字段兼容性 - 通过performance_metrics组装"""
+        """测试contextual_performance数据访问模式 - 使用统一PerformanceMetrics"""
         result = self.evaluation_result
 
-        # 手动组装contextual_performance结构（替代兼容层）
+        # 业务系统通过performance_metrics访问上下文性能数据
         contextual_performance = {
             "alpha": result.performance_metrics.alpha,
             "beta": result.performance_metrics.beta,

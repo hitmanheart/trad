@@ -19,6 +19,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
 # 适配当前项目架构的导入路径
 try:
     from strategies.ai_traders.backward_compatibility_adapter import BackwardCompatibilityManager
+
     from strategies.ai_traders.model_persistence_manager import ModelPersistenceManager
     from strategies.ai_traders.unified_training_coordinator import UnifiedTrainingCoordinator
     from strategies.ai_traders.unified_training_engine import TrainingConfig, UnifiedTrainingEngine

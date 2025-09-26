@@ -20,6 +20,8 @@
 """
 
 # 重新导出所有子模块的接口
+# 导出persistence模块以支持向后兼容
+from . import persistence
 from .int_cache import *  # noqa: F403, F401
 from .int_config import *  # noqa: F403, F401
 from .int_data import *  # noqa: F403, F401

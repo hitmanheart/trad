@@ -1,44 +1,155 @@
 import json
 import os
 from datetime import datetime
+from typing import Any
 
 import numpy as np
 import pandas as pd
 from bson.objectid import ObjectId
 from pymongo import MongoClient
 
+from .base_adapter import BaseAdapter, PersistenceError
 
-class MongoPersistenceAdapter:
+
+class MongoPersistenceAdapter(BaseAdapter):
     """
     用于将进化算法的结果持久化到 MongoDB 的适配器。
     """
 
-    def __init__(self, db_name="autogen_results", collection_name="generations"):
+    def __init__(self, connection_string=None, database_name="autogen_results", collection_name="generations", db_name=None):
         """
         初始化 MongoDB 连接。
         Args:
-            db_name (str): 数据库名称。
-            collection_name (str): 集合名称。
+            connection_string (str, optional): MongoDB连接字符串，如果提供则使用此连接
+            database_name (str): 数据库名称（新参数名）
+            collection_name (str): 集合名称
+            db_name (str, optional): 数据库名称（向后兼容的旧参数名）
         """
-        mongo_host = os.getenv("MONGO_HOST", "mongo")
-        mongo_port = int(os.getenv("MONGO_PORT", 27017))
-        self.client = MongoClient(mongo_host, mongo_port)
-        self.db = self.client[db_name]
+        # 向后兼容：如果提供了db_name，使用它作为database_name
+        if db_name is not None:
+            database_name = db_name
+            
+        if connection_string:
+            self.client = MongoClient(connection_string)
+        else:
+            mongo_host = os.getenv("MONGO_HOST", "mongo")
+            mongo_port = int(os.getenv("MONGO_PORT", 27017))
+            self.client = MongoClient(mongo_host, mongo_port)
+            
+        self.db = self.client[database_name]
         self.collection = self.db[collection_name]
 
-    def save_generation_results(self, generation_data):
+    def save_monitoring_data(self, data: dict[str, Any]) -> str:
+        """保存监控数据到MongoDB
+        
+        Args:
+            data: 监控数据字典
+            
+        Returns:
+            str: 保存记录的ObjectId字符串
+        """
+        try:
+            # 准备保存的数据
+            save_data = {
+                "type": "monitoring",
+                "timestamp": datetime.utcnow(),
+                "data": self._prepare_for_mongo(data)
+            }
+            
+            result = self.collection.insert_one(save_data)
+            return str(result.inserted_id)
+            
+        except Exception as e:
+            raise PersistenceError(f"Failed to save monitoring data: {e}", e)
+
+    def save_generation_results(self, generation_data: dict[str, Any]) -> str:
         """
         将单代的结果保存到 MongoDB。
         Args:
             generation_data (dict): 包含代数、最佳策略和种群数据的字典。
         Returns:
-            ObjectId: 插入文档的 ID。
+            str: 插入文档的ObjectId字符串。
         """
-        # 为MongoDB准备数据，确保所有数据都是可序列化的
-        data_to_insert = self._prepare_for_mongo(generation_data)
-        data_to_insert["saved_at"] = datetime.utcnow()
-        result = self.collection.insert_one(data_to_insert)
-        return result.inserted_id
+        try:
+            # 为MongoDB准备数据，确保所有数据都是可序列化的
+            data_to_insert = self._prepare_for_mongo(generation_data)
+            data_to_insert["saved_at"] = datetime.utcnow()
+            result = self.collection.insert_one(data_to_insert)
+            return str(result.inserted_id)
+        except Exception as e:
+            raise PersistenceError(f"Failed to save generation results: {e}", e)
+
+    def get_monitoring_history(
+        self, 
+        start_time: str | None = None, 
+        end_time: str | None = None,
+        limit: int | None = None
+    ) -> list[dict[str, Any]]:
+        """获取监控历史数据
+        
+        Args:
+            start_time: 开始时间 (ISO格式字符串)
+            end_time: 结束时间 (ISO格式字符串)
+            limit: 返回记录数量限制
+            
+        Returns:
+            List[Dict]: 监控数据列表
+        """
+        try:
+            query = {"type": "monitoring"}
+            
+            # 构建时间范围查询
+            if start_time or end_time:
+                time_query = {}
+                if start_time:
+                    time_query["$gte"] = datetime.fromisoformat(start_time)
+                if end_time:
+                    time_query["$lte"] = datetime.fromisoformat(end_time)
+                query["timestamp"] = time_query
+            
+            cursor = self.collection.find(query).sort("timestamp", 1)
+            if limit:
+                cursor = cursor.limit(limit)
+                
+            return list(cursor)
+            
+        except Exception as e:
+            raise PersistenceError(f"Failed to get monitoring history: {e}", e)
+
+    def get_generation_results(
+        self, 
+        run_id: str | None = None,
+        generation_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """获取代际进化结果
+        
+        Args:
+            run_id: 运行标识符
+            generation_id: 代际标识符
+            
+        Returns:
+            List[Dict]: 代际结果列表
+        """
+        try:
+            query = {}
+            
+            if generation_id:
+                # 按generation_id查询
+                try:
+                    query["_id"] = ObjectId(generation_id)
+                except Exception:
+                    return []
+            elif run_id:
+                # 按run_id查询
+                query["run_id"] = run_id
+            
+            # 排除监控数据
+            query["type"] = {"$ne": "monitoring"}
+            
+            return list(self.collection.find(query).sort("saved_at", 1))
+            
+        except Exception as e:
+            raise PersistenceError(f"Failed to get generation results: {e}", e)
 
     def get_all_runs(self):
         """
@@ -105,8 +216,11 @@ class MongoPersistenceAdapter:
             except (TypeError, OverflowError):
                 return str(data)
 
-    def close(self):
+    def close(self) -> None:
         """
         关闭 MongoDB 连接。
         """
-        self.client.close()
+        try:
+            self.client.close()
+        except Exception as e:
+            raise PersistenceError(f"Failed to close MongoDB connection: {e}", e)

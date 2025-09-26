@@ -211,11 +211,15 @@ class StrategyManager(UnifiedBaseManager):
             elif strategy_type == "standard":
                 logger.info(f"开始加载标准策略: {strategy_name}")
                 if not class_path or "." not in class_path:
-                    logger.error(f"策略 '{strategy_name}' 的 'class' 配置 '{class_path}' 格式无效。")
+                    logger.error(
+                        f"策略 '{strategy_name}' 的 'class' 配置 '{class_path}' 格式无效。"
+                    )
                     return None
 
                 module_name, class_name = class_path.rsplit(".", 1)
-                logger.info(f"解析 class_path 得到 module_name: {module_name}, class_name: {class_name}")
+                logger.info(
+                    f"解析 class_path 得到 module_name: {module_name}, class_name: {class_name}"
+                )
 
                 try:
                     module = importlib.import_module(module_name)

@@ -94,7 +94,6 @@ class TrainingManager(TrainingOrchestratorInterface):
         self.orchestrator_config: TrainingOrchestratorConfig = {
             "max_concurrent_tasks": 3,
             "task_timeout_seconds": 3600,
-            "enable_legacy_mode": legacy_mode,
             "retry_failed_tasks": True,
             "task_queue_size": 100,
         }
@@ -411,7 +410,7 @@ class TrainingManager(TrainingOrchestratorInterface):
 
     def stage_one_training(self, start_date: str, end_date: str) -> dict[str, Any]:
         """向后兼容的第一阶段训练接口"""
-        if self.orchestrator_config["enable_legacy_mode"]:
+        if self.legacy_mode:
             logger.info("使用向后兼容模式执行第一阶段训练")
             return self._legacy_stage_one_training(start_date, end_date)
         else:
@@ -428,7 +427,7 @@ class TrainingManager(TrainingOrchestratorInterface):
 
     def stage_two_training(self, recent_days: int = 5, training_rounds: int = 3) -> dict[str, Any]:
         """向后兼容的第二阶段训练接口"""
-        if self.orchestrator_config["enable_legacy_mode"]:
+        if self.legacy_mode:
             logger.info("使用向后兼容模式执行第二阶段训练")
             return self._legacy_stage_two_training(recent_days, training_rounds)
         else:

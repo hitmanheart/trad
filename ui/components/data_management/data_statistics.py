@@ -155,7 +155,12 @@ class DataStatisticsComponent(SubPageComponent):
         if validate_btn and symbols:
             self._execute_integrity_validation(symbols, integrity_level, data_type)
 
-    def _execute_integrity_validation(self, symbols: list[str], integrity_level: str, data_type: str):
+    def _execute_integrity_validation(
+        self, 
+        symbols: list[str], 
+        integrity_level: str, 
+        data_type: str
+    ):
         """执行完整性验证"""
         try:
             # 导入数据完整性服务
@@ -330,9 +335,20 @@ class DataStatisticsComponent(SubPageComponent):
 
         # 执行质量检查
         if check_btn and symbols:
-            self._execute_quality_check(symbols, check_missing_data, check_outliers, check_duplicates)
+            self._execute_quality_check(
+                symbols, 
+                check_missing_data, 
+                check_outliers, 
+                check_duplicates
+            )
 
-    def _execute_quality_check(self, symbols: list[str], check_missing: bool, check_outliers: bool, check_duplicates: bool):
+    def _execute_quality_check(
+        self, 
+        symbols: list[str], 
+        check_missing: bool, 
+        check_outliers: bool, 
+        check_duplicates: bool
+    ):
         """执行数据质量检查"""
         try:
             # 导入数据验证框架

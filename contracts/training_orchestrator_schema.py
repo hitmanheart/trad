@@ -80,7 +80,6 @@ class TrainingOrchestratorConfig(TypedDict):
 
     max_concurrent_tasks: int
     task_timeout_seconds: int
-    enable_legacy_mode: bool
     retry_failed_tasks: bool
     task_queue_size: int
 

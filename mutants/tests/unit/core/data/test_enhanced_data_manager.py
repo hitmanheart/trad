@@ -282,7 +282,6 @@ class TestEnhancedDataManager:
     def test_concurrent_access_safety(self, data_manager, sample_stock_data):
         """测试并发访问安全性"""
         import threading
-        import time
 
         symbol = "AAPL"
         results = []

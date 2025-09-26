@@ -50,7 +50,7 @@ class TestUnifiedEvaluatorBusinessIntegration:
                 alpha=0.045,
                 beta=0.88,
                 stability_score=0.82,
-                consistency_score=0.88,
+            consistency_score=0.88,
             ),
             overall_fitness=0.88,
             fitness_components={"performance": 0.77, "novelty": 0.11},

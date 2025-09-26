@@ -207,7 +207,7 @@ class StrategySelector:
                 profit_factor = 0
 
             # 稳定性指标（收益率标准差的倒数）
-            stability_ratio = 1 / (returns.std() + 1e-6)
+            stability_score = 1 / (returns.std() + 1e-6)
 
             return {
                 "total_return": total_return,
@@ -217,7 +217,7 @@ class StrategySelector:
                 "max_drawdown": max_drawdown,
                 "win_rate": win_rate,
                 "profit_factor": profit_factor,
-                "stability_ratio": stability_ratio,
+                "stability_score": stability_score,
                 "total_trades": len(returns),
                 "winning_trades": len(winning_trades),
                 "losing_trades": len(losing_trades),
@@ -255,7 +255,7 @@ class StrategySelector:
                     * self.selection_criteria["profit_factor_weight"]
                 )
                 score += (
-                    min(metrics.get("stability_ratio", 0), 10)
+                    min(metrics.get("stability_score", 0), 10)
                     / 10
                     * self.selection_criteria["stability_weight"]
                 )

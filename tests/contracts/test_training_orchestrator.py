@@ -268,16 +268,12 @@ class TestTrainingManagerConfiguration:
         config = training_manager.orchestrator_config
         assert config["max_concurrent_tasks"] == 3
         assert config["task_timeout_seconds"] == 3600
-        assert config["enable_legacy_mode"] is True
         assert config["retry_failed_tasks"] is True
         assert config["task_queue_size"] == 100
 
     def test_legacy_mode_behavior(self):
         """测试向后兼容模式行为"""
         training_manager = TrainingManager()
-
-        # 确保默认启用向后兼容模式
-        assert training_manager.orchestrator_config["enable_legacy_mode"] is True
 
         # 测试向后兼容模式下的方法调用
         with patch.object(training_manager, "_legacy_stage_one_training") as mock_legacy:

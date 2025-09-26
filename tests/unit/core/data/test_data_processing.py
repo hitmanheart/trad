@@ -4,17 +4,17 @@
 """
 
 from datetime import datetime
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from infra.int_data.i_data_integrity_service import IntegrityCheckLevel, IntegrityCheckReport
-from infra.persistence.data_integrity_service import DataIntegrityService
+from infra.int_data.i_data_integrity_service import IntegrityCheckLevel
 
 # 导入接口定义用于Mock
 from infra.int_data.i_data_manager import IDataManager
+from infra.persistence.data_integrity_service import DataIntegrityService
 
 
 class TestDataLoaderImpl:
@@ -196,16 +196,17 @@ class TestEnhancedDataManagerImpl:
     def test_data_aggregation(self, data_manager):
         """测试数据聚合功能"""
         # 准备日级数据用于聚合
-        daily_data = pd.DataFrame(
-            {
-                'date': pd.date_range('2023-01-01', periods=30, freq='D'),
-                'open': np.random.rand(30) * 100,
-                'high': np.random.rand(30) * 100 + 5,
-                'low': np.random.rand(30) * 100 - 5,
-                'close': np.random.rand(30) * 100,
-                'volume': np.random.randint(1000, 10000, 30),
-            }
-        )
+        # 删除未使用的daily_data变量定义
+        # daily_data = pd.DataFrame(
+        #     {
+        #         'date': pd.date_range('2023-01-01', periods=30, freq='D'),
+        #         'open': np.random.rand(30) * 100,
+        #         'high': np.random.rand(30) * 100 + 5,
+        #         'low': np.random.rand(30) * 100 - 5,
+        #         'close': np.random.rand(30) * 100,
+        #         'volume': np.random.randint(1000, 10000, 30),
+        #     }
+        # )
 
         # 配置Mock行为模拟聚合结果
         weekly_data = pd.DataFrame(

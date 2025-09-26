@@ -113,7 +113,7 @@ class TestUnifiedTrainingEvaluator:
             'total_return', 'annualized_return', 'volatility',
             'max_drawdown', 'var_95', 'cvar_95',
             'sharpe_ratio', 'sortino_ratio', 'calmar_ratio', 'information_ratio',
-            'recovery_factor', 'stability_ratio', 'skewness', 'kurtosis'
+            'recovery_factor', 'stability_score', 'skewness', 'kurtosis'
         ]
 
         for key in expected_keys:
@@ -260,7 +260,7 @@ class TestUnifiedTrainingEvaluator:
         assert hasattr(metrics, 'win_rate')
         assert hasattr(metrics, 'profit_factor')
         assert hasattr(metrics, 'recovery_factor')
-        assert hasattr(metrics, 'stability_ratio')
+        assert hasattr(metrics, 'stability_score')
 
         # 验证行为指标
         assert hasattr(metrics, 'total_trades')
@@ -620,9 +620,9 @@ class TestResultFormatting:
                 "win_rate": 0.68,
                 "profit_factor": 1.9,
                 "recovery_factor": 1.2,
-                "stability_ratio": 0.85,
+                "stability_score": 0.85,
                 "consistency_score": 0.75,
-                "stability_score": 0.80,
+                "overall_fitness": 0.80,
                 
                 # 行为指标组 (3字段)
                 "trade_frequency": 2.5,

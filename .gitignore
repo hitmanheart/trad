@@ -229,6 +229,9 @@ tatus
 # ---------------------------
 # Project Specific Exclusions
 # ---------------------------
+# 旧项目文件备份目录（仅供参考，不属于项目文件）
+111/
+
 # Data files
 trad_data/mock_data.csv
 

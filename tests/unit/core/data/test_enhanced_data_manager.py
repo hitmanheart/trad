@@ -137,11 +137,13 @@ class TestEnhancedDataManager:
         symbol = "NEWSTOCK"
 
         # 测试新数据的缓存未命中
-        data_manager.get_data(symbol, use_cache=True)
+        result = data_manager.get_data(symbol, use_cache=True)
 
         # 验证缓存机制
         if hasattr(data_manager, 'cache'):
             assert data_manager.cache is not None
+        # 验证结果（新数据应该返回None或空DataFrame）
+        assert result is None or (isinstance(result, pd.DataFrame) and len(result) == 0)
 
     def test_store_data_with_metadata(self, data_manager, sample_stock_data):
         """测试带元数据的数据存储"""
@@ -220,6 +222,8 @@ class TestEnhancedDataManager:
                 # 验证摘要数据
                 assert isinstance(summary, dict)
                 assert "total_symbols" in summary
+                # 验证symbol变量被使用
+                assert symbol == "AAPL"
 
     def test_error_handling_storage_failure(self, data_manager, sample_stock_data):
         """测试存储失败的错误处理"""
@@ -282,7 +286,6 @@ class TestEnhancedDataManager:
     def test_concurrent_access_safety(self, data_manager, sample_stock_data):
         """测试并发访问安全性"""
         import threading
-        import time
 
         symbol = "AAPL"
         results = []

@@ -131,17 +131,18 @@ class TrainingEvaluatorSelector:
                 return 0.0
             return win_trades / total_trades
 
-        def profit_loss_ratio_reward(total_profit: float, total_loss: float) -> float:
+        def profit_factor_reward(total_profit: float, total_loss: float) -> float:
+            """计算盈亏比奖励"""
             if total_loss == 0:
-                return 1.0 if total_profit > 0 else 0.0
-            return total_profit / total_loss
+                return total_profit if total_profit > 0 else 0.0
+            return max(0.0, total_profit / abs(total_loss))
 
         # 添加传统奖励函数（向后兼容）
         self.reward_mechanism.add_reward_function(risk_adjusted_return_reward, weight=0.3)
         self.reward_mechanism.add_reward_function(sharpe_ratio_reward, weight=0.25)
         self.reward_mechanism.add_reward_function(max_drawdown_penalty, weight=0.2)
         self.reward_mechanism.add_reward_function(win_rate_reward, weight=0.15)
-        self.reward_mechanism.add_reward_function(profit_loss_ratio_reward, weight=0.1)
+        self.reward_mechanism.add_reward_function(profit_factor_reward, weight=0.1)
 
     def evaluate_training_results(self, test_start_date: str, test_end_date: str) -> dict:
         """

@@ -2,7 +2,7 @@
 """
 强化学习策略适配器模块
 
-将强化学习模型适配到交易策略框架中
+将强化学习模型适配到交易策略框架中，支持111目录标准的增强配置
 """
 
 import logging
@@ -10,6 +10,8 @@ from typing import Any
 
 import numpy as np
 
+from contracts.rl_environment_contracts import EnhancedRLModelConfig
+from core.evaluation.rl_model_manager import RLModelManager
 from strategies.base_trader import BaseTrader
 
 logger = logging.getLogger(__name__)
@@ -226,3 +228,60 @@ def create_rl_strategy_adapter(
         RLStrategyAdapter: 强化学习策略适配器实例
     """
     return RLStrategyAdapter(model, config)
+
+
+def create_enhanced_rl_strategy_adapter(
+    enhanced_config: EnhancedRLModelConfig,
+    environment: Any = None,
+    config: dict[str, Any] | None = None
+) -> RLStrategyAdapter:
+    """
+    使用增强配置创建强化学习策略适配器（111目录标准）
+    
+    Args:
+        enhanced_config: 增强RL模型配置
+        environment: 训练环境（可选）
+        config: 额外配置参数
+        
+    Returns:
+        RLStrategyAdapter: 强化学习策略适配器实例
+        
+    Raises:
+        ValueError: 当配置无效时
+        RuntimeError: 当模型创建失败时
+    """
+    try:
+        # 使用RLModelManager创建增强模型
+        model_manager = RLModelManager()
+        
+        # 创建增强模型
+        model = model_manager.create_enhanced_model(enhanced_config, environment)
+        
+        if model is None:
+            raise RuntimeError("增强RL模型创建失败")
+        
+        # 合并配置
+        adapter_config = config or {}
+        
+        # 从增强配置中提取适配器相关参数
+        if hasattr(enhanced_config, 'policy_kwargs') and enhanced_config.policy_kwargs:
+            # 提取网络架构信息
+            if 'net_arch' in enhanced_config.policy_kwargs:
+                net_arch = enhanced_config.policy_kwargs['net_arch']
+                if isinstance(net_arch, list) and len(net_arch) > 0:
+                    adapter_config['state_dim'] = net_arch[0] if isinstance(net_arch[0], int) else 10
+        
+        # 设置默认参数
+        adapter_config.setdefault('state_dim', 10)
+        adapter_config.setdefault('action_dim', 3)
+        adapter_config.setdefault('lookback_window', 30)
+        
+        # 添加增强配置引用
+        adapter_config['enhanced_config'] = enhanced_config
+        
+        logger.info(f"使用增强配置创建RL策略适配器: {enhanced_config.algorithm}")
+        return RLStrategyAdapter(model, adapter_config)
+        
+    except Exception as e:
+        logger.error(f"增强RL策略适配器创建失败: {e}")
+        raise RuntimeError(f"增强RL策略适配器创建失败: {e}") from e

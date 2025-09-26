@@ -30,8 +30,16 @@ from ui.utils.performance_optimizer import (
     optimize_dataframe_display,
 )
 
-# 沿用统一错误处理装饰器
+# 沉用统一错误处理装饰器
 from utils.error_handler import error_handler
+
+# MetricType驱动的指标分类显示（暂时注释掉未使用的导入）
+# try:
+#     from contracts.evaluation_contracts import MetricType
+#     from contracts.unified_evaluator_schema import PerformanceMetrics
+#     METRICS_AVAILABLE = True
+# except ImportError:
+#     METRICS_AVAILABLE = False
 
 
 class DashboardPage(BasePage):
@@ -78,19 +86,27 @@ class DashboardPage(BasePage):
         with col1:
             # 状态卡片：今日收益、持仓市值
             self._ui_status_card(
-                "今日收益", display["today_return"]["value"], display["today_return"]["delta"]
+                "今日收益", 
+                display["today_return"]["value"], 
+                display["today_return"]["delta"]
             )  # 百分比
             self._ui_status_card(
-                "持仓市值", display["portfolio_value"]["value"], display["portfolio_value"]["delta"]
+                "持仓市值", 
+                display["portfolio_value"]["value"], 
+                display["portfolio_value"]["delta"]
             )  # 金额
 
         with col2:
             # 状态卡片：今日交易、胜率
             self._ui_status_card(
-                "今日交易", display["todays_trades"]["value"], display["todays_trades"]["delta"]
+                "今日交易", 
+                display["todays_trades"]["value"], 
+                display["todays_trades"]["delta"]
             )  # 笔数
             self._ui_status_card(
-                "胜率", display["win_rate"]["value"], display["win_rate"]["delta"]
+                "胜率", 
+                display["win_rate"]["value"], 
+                display["win_rate"]["delta"]
             )  # 百分比
 
     def _render_stock_pool_section(self) -> None:
@@ -98,7 +114,9 @@ class DashboardPage(BasePage):
         st.subheader("股票池概览")
         stock_df = self._get_stock_pool_overview()
         if stock_df is None or stock_df.empty:
-            self._ui_empty_hint("暂无股票池数据，请先在数据管理页面导入或同步数据。")
+            self._ui_empty_hint(
+                "暂无股票池数据，请先在数据管理页面导入或同步数据。"
+            )
             return
         self._ui_table(stock_df)
 
@@ -158,12 +176,18 @@ class DashboardPage(BasePage):
 
                 # 记录性能指标
                 end_time = time.time()
-                self.record_performance_metric("metrics_fetch_time", end_time - start_time)
+                self.record_performance_metric(
+                    "metrics_fetch_time", 
+                    end_time - start_time
+                )
 
                 return metrics
             except Exception as e:
                 # 服务不可用或异常时，退回适配层
-                logging.warning(f"Dashboard metrics service failed: {e}, falling back to adapter.")
+                logging.warning(
+                    f"Dashboard metrics service failed: {e}, "
+                    f"falling back to adapter."
+                )
 
         # 回退到既有适配层（内部已做空态保护与格式化）
         metrics = get_dashboard_metrics()
@@ -188,7 +212,10 @@ class DashboardPage(BasePage):
                     df = optimize_dataframe_display(df)
                     return df
             except Exception as e:
-                logging.warning(f"Stock pool service failed: {e}, falling back to adapter.")
+                logging.warning(
+                    f"Stock pool service failed: {e}, "
+                    f"falling back to adapter."
+                )
 
         # 从适配层获取并应用优化
         df = get_stock_pool_overview()

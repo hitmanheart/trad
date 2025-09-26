@@ -29,7 +29,9 @@ class StrategyEvolutionMonitor:
             # 如果在项目根目录找不到，尝试在当前文件目录下寻找
             alt_path = Path(__file__).parent.parent / config_path
             if not alt_path.exists():
-                raise FileNotFoundError(f"Monitor config file not found at: {config_path} or {alt_path}")
+                raise FileNotFoundError(
+                    f"Monitor config file not found at: {config_path} or {alt_path}"
+                )
             path = alt_path
         with open(path, encoding="utf-8") as f:
             return json.load(f)
@@ -147,3 +149,6 @@ class StrategyEvolutionMonitor:
                                 {"action": "trigger_cataclysm", "params": cataclysm_config}
                             )
         return recommendations
+
+    # 注释：重复的_calculate_diversity方法已删除，使用第一个版本
+    # 第二个版本使用了未定义的Individual类型，已移除
