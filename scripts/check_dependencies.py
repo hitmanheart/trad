@@ -108,7 +108,7 @@ def main() -> int:
         "optuna",
     ]
     project_modules = [
-        "config.env_loader",
+        "config.unified_config_v2",
         "config.config_manager",
         "data.data_loader",
         "strategies.base_trader",

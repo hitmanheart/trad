@@ -7,11 +7,16 @@
 # ---------------------------
 # Byte-compiled / optimized files
 __pycache__/
+**/__pycache__/
 *.py[cod]
 *$py.class
 *.pyc
 *.pyo
 *.pyd
+.pyc
+**/*.pyc
+**/*.pyo
+**/*.pyd
 
 # Virtual environments
 venv/

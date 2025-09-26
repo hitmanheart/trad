@@ -49,6 +49,46 @@ class UnifiedDataManager(UnifiedBaseManager):
             "default_indicators": ["sma_20", "rsi_14", "macd"],
         }
 
+    def _get_data_sources_config(self) -> dict[str, Any]:
+        """统一获取数据源配置
+        
+        集中管理 data_sources 配置访问，使用 unified_config_v2
+        
+        Returns:
+            数据源配置字典
+        """
+        try:
+            from config.unified_config_v2 import get_data_source_config
+            data_source_config = get_data_source_config()
+            return {
+                "source_priority": data_source_config.source_priority,
+                "tushare": data_source_config.tushare,
+                "akshare": data_source_config.akshare,
+                "baostock": data_source_config.baostock,
+            }
+        except Exception as e:
+            self.logger.error(f"获取数据源配置失败: {e}")
+            return {}
+
+    def _create_tushare_loader(self):
+        """创建 Tushare 加载器实例
+        
+        使用统一的配置访问方法创建 TushareLoader
+        
+        Returns:
+            TushareLoader 实例或 None
+        """
+        try:
+            from trad_data.sources.tushare.tushare_config import TushareConfig
+            from trad_data.sources.tushare.tushare_loader import TushareLoader
+            
+            data_sources_config = self._get_data_sources_config()
+            tushare_config = TushareConfig.from_unified_config(data_sources_config)
+            return TushareLoader(tushare_config)
+        except Exception as e:
+            self.logger.error(f"创建 Tushare 加载器失败: {e}")
+            return None
+
     def _initialize(
         self,
         base_path: str | None = None,
@@ -79,7 +119,13 @@ class UnifiedDataManager(UnifiedBaseManager):
 
             # 从配置中获取首选数据, 避免硬编码
             preferred_source = get_preferred_data_source("stock_basic")
-            self.data_loader = get_loader(singleton=True, source=preferred_source)
+            # 传入统一的配置，确保配置访问的一致性
+            data_sources_config = self._get_data_sources_config()
+            self.data_loader = get_loader(
+                singleton=True, 
+                source=preferred_source, 
+                data_sources_config=data_sources_config
+            )
             self.logger.info(f"UnifiedDataManager使用数据: {preferred_source}")
         else:
             self.data_loader = data_loader
@@ -376,15 +422,11 @@ class UnifiedDataManager(UnifiedBaseManager):
 
             # 直接使用Tushare加载器获取资金数据
             try:
-                from config.config_utils import load_config
-                from trad_data.sources.tushare.tushare_config import TushareConfig
-                from trad_data.sources.tushare.tushare_loader import TushareLoader
-
-                # 从配置文件中读取Tushare配置
-                config = load_config()
-                data_sources_config = config.get("data_sources", {})
-                tushare_config = TushareConfig.from_unified_config(data_sources_config)
-                tushare_loader = TushareLoader(tushare_config)
+                # 使用统一的配置访问方法
+                tushare_loader = self._create_tushare_loader()
+                if not tushare_loader:
+                    self.logger.error("无法创建 Tushare 加载器")
+                    return None
 
                 # 调用Tushare加载器获取资金数据
                 fund_data = tushare_loader.get_fund_data(
@@ -935,14 +977,11 @@ class UnifiedDataManager(UnifiedBaseManager):
 
             # 直接创建Tushare加载器实例并调用load_stock_basic方法
             try:
-                from config.env_loader import config
-                from trad_data.sources.tushare.tushare_config import TushareConfig
-                from trad_data.sources.tushare.tushare_loader import TushareLoader
-
-                # 从配置文件中读取Tushare配置
-                data_sources_config = config.get("data_sources", {})
-                tushare_config = TushareConfig.from_unified_config(data_sources_config)
-                tushare_loader = TushareLoader(tushare_config)
+                # 使用统一的配置访问方法
+                tushare_loader = self._create_tushare_loader()
+                if not tushare_loader:
+                    self.logger.error("无法创建 Tushare 加载器")
+                    return None
 
                 stock_basic = tushare_loader.load_stock_basic(**kwargs)
             except Exception as import_error:

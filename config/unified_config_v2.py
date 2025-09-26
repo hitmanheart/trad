@@ -422,6 +422,8 @@ class UnifiedConfigManagerV2:
                 "base_max_position_size": 0.3,
                 "base_daily_loss_limit": 0.05,
             },
+            "fund_behavior": {"large_order_threshold": 0.005},
+            "stock_pool_config_path": "config/stock_pool_config.json",
             "model_save_path": "models",
             "data_cache_path": "cache",
         }

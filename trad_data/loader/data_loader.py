@@ -30,19 +30,53 @@ class DataLoader(BaseDataLoader):
     def reset_instance(cls) -> None:
         cls._instance = None
 
-    def __init__(self, source: str | None = None, **kwargs):
+    def __init__(
+        self, 
+        source: str | None = None, 
+        data_sources_config: dict | None = None, 
+        **kwargs
+    ):
         """初始化DataLoader实例
 
         Args:
             source: 数据源类型 ('tushare', 'akshare', 'local')
+            data_sources_config: 数据源配置字典，用于依赖注入，避免直接访问统一配置系统
             **kwargs: 其他初始化参数
         """
         super().__init__(**kwargs)
         # 设置默认数据源
         self._default_source = source or self.get_config_value("default_source")
+        
+        # 保存注入的配置，优先使用注入的配置
+        self._data_sources_config = data_sources_config
 
         # 延迟初始化统一数据管理器用于数据保存
         self._data_manager = None
+
+    def _get_data_sources_config(self) -> dict:
+        """获取数据源配置
+        
+        优先使用注入的配置，如果没有则从 unified_config_v2 获取
+        
+        Returns:
+            数据源配置字典
+        """
+        if self._data_sources_config is not None:
+            return self._data_sources_config
+            
+        # 从 unified_config_v2 获取配置
+        try:
+            from config.unified_config_v2 import get_data_source_config
+            data_source_config = get_data_source_config()
+            return {
+                "source_priority": data_source_config.source_priority,
+                "tushare": data_source_config.tushare,
+                "akshare": data_source_config.akshare,
+                "baostock": data_source_config.baostock,
+            }
+        except Exception as e:
+            self.logger.error(f"获取数据源配置失败: {e}")
+            return {}
 
     def _get_data_manager(self):
         """延迟初始化数据管理器，避免循环依赖"""
@@ -93,12 +127,11 @@ class DataLoader(BaseDataLoader):
         """获取数据源加载器"""
         try:
             if source == "tushare" or source is None:  # 默认使用tushare
-                from config.env_loader import config
                 from trad_data.sources.tushare.tushare_config import TushareConfig
                 from trad_data.sources.tushare.tushare_loader import TushareLoader
 
-                # 从配置文件中读取Tushare配置
-                data_sources_config = config.get("data_sources", {})
+                # 使用统一的配置访问方法
+                data_sources_config = self._get_data_sources_config()
                 tushare_config = TushareConfig.from_unified_config(data_sources_config)
                 return TushareLoader(tushare_config)
             elif source == "akshare":

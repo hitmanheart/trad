@@ -133,24 +133,23 @@ class TestServiceRegistryManager:
     def test_register_service(self, mock_facade_class):
         """测试服务注册"""
         mock_facade = Mock()
+        mock_facade.register_data_service.return_value = True
         mock_facade_class.return_value = mock_facade
 
         manager = ServiceRegistryManager()
         manager.initialize()
 
-        # 创建服务注册信息
-        registration = ServiceRegistration(
-            service_type=ServiceType.DATA_SERVICE,
-            name="test_service",
-            instance=Mock(),
-            metadata={"version": "1.0"},
-        )
+        # 创建服务实例
+        service_instance = Mock()
 
         # 注册服务
-        manager.register_service(registration)
+        result = manager.register_service(
+            ServiceType.DATA_SERVICE, "test_service", service_instance
+        )
 
-        # 验证调用了门面的注册方法
-        mock_facade.register_service.assert_called_once_with(registration)
+        # 验证注册成功
+        assert result is True
+        mock_facade.register_data_service.assert_called_once_with("test_service", service_instance)
 
     @patch("core.services.service_registry_manager.ServiceRegistryFacade")
     def test_get_service(self, mock_facade_class):
@@ -365,6 +364,7 @@ class TestServiceRegistryManager:
     def test_register_service_success(self, mock_facade_class):
         """测试成功注册服务"""
         mock_facade = Mock()
+        mock_facade.register_data_service.return_value = True
         mock_facade_class.return_value = mock_facade
 
         manager = ServiceRegistryManager()
@@ -372,30 +372,30 @@ class TestServiceRegistryManager:
 
         service_instance = Mock()
         result = manager.register_service(
-            "test_service", service_instance, ServiceType.DATA_SERVICE
+            ServiceType.DATA_SERVICE, "test_service", service_instance
         )
 
         # 验证注册成功
         assert result is True
-        mock_facade.register_service.assert_called_once()
+        mock_facade.register_data_service.assert_called_once_with("test_service", service_instance)
 
     @patch("core.services.service_registry_manager.ServiceRegistryFacade")
     def test_register_service_failure(self, mock_facade_class):
         """测试注册服务失败"""
         mock_facade = Mock()
-        mock_facade.register_service.side_effect = Exception("注册失败")
+        mock_facade.register_data_service.side_effect = Exception("注册失败")
         mock_facade_class.return_value = mock_facade
 
         manager = ServiceRegistryManager()
         manager.initialize()
 
         service_instance = Mock()
-        result = manager.register_service(
-            "test_service", service_instance, ServiceType.DATA_SERVICE
-        )
-
-        # 验证注册失败
-        assert result is False
+        
+        # 验证抛出异常
+        with pytest.raises(ServiceRegistrationError):
+            manager.register_service(
+                ServiceType.DATA_SERVICE, "test_service", service_instance
+            )
 
     @patch("core.services.service_registry_manager.ServiceRegistryFacade")
     def test_get_service_success(self, mock_facade_class):
