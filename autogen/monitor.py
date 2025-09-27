@@ -130,7 +130,10 @@ class StrategyEvolutionMonitor:
                     diagnoses[trader_type].append("stagnation")
         return diagnoses
 
-    def recommend_interventions(self, diagnoses: dict[str, list[str]]) -> dict[str, list[dict[str, Any]]]:
+    def recommend_interventions(
+        self, 
+        diagnoses: dict[str, list[str]]
+    ) -> dict[str, list[dict[str, Any]]]:
         """
         根据诊断结果，推荐干预措施。
         Args:
@@ -144,14 +147,18 @@ class StrategyEvolutionMonitor:
             for problem in problems:
                 if problem == "premature_convergence" or problem == "stagnation":
                     # 建议增加变异率以跳出局部最优
-                    increase_mutation_config = self.config.get("interventions", {}).get("increase_mutation_rate", {})
+                    increase_mutation_config = self.config.get(
+                        "interventions", {}
+                    ).get("increase_mutation_rate", {})
                     if increase_mutation_config:
                         recommendations[trader_type].append(
                             {"action": "increase_mutation_rate", "params": increase_mutation_config}
                         )
                     # 如果停滞非常严重，可以考虑触发"大灾变"
                     if problem == "stagnation":
-                        cataclysm_config = self.config.get("interventions", {}).get("trigger_cataclysm", {})
+                        cataclysm_config = self.config.get(
+                            "interventions", {}
+                        ).get("trigger_cataclysm", {})
                         if cataclysm_config:
                             recommendations[trader_type].append(
                                 {"action": "trigger_cataclysm", "params": cataclysm_config}
