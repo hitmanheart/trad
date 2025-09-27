@@ -234,27 +234,66 @@ class TestUnifiedEvaluatorBusinessIntegration:
         # 手动组装复合字段结构进行验证
         trader_fitness = {
             "fitness": failed_result.overall_fitness,
-            "sharpe_ratio": failed_result.performance_metrics.sharpe_ratio if failed_result.performance_metrics else 0.0,
-            "total_return": failed_result.performance_metrics.total_return if failed_result.performance_metrics else 0.0,
-            "max_drawdown": failed_result.performance_metrics.max_drawdown if failed_result.performance_metrics else 0.0,
-            "win_rate": failed_result.performance_metrics.win_rate if failed_result.performance_metrics else 0.0,
-            "calmar_ratio": failed_result.performance_metrics.calmar_ratio if failed_result.performance_metrics else 0.0,
-            "profit_factor": failed_result.performance_metrics.profit_factor if failed_result.performance_metrics else 0.0,
-            "total_trades": failed_result.performance_metrics.total_trades if failed_result.performance_metrics else 0,
+            "sharpe_ratio": (
+                failed_result.performance_metrics.sharpe_ratio 
+                if failed_result.performance_metrics else 0.0
+            ),
+            "total_return": (
+                failed_result.performance_metrics.total_return 
+                if failed_result.performance_metrics else 0.0
+            ),
+            "max_drawdown": (
+                failed_result.performance_metrics.max_drawdown 
+                if failed_result.performance_metrics else 0.0
+            ),
+            "win_rate": (
+                failed_result.performance_metrics.win_rate 
+                if failed_result.performance_metrics else 0.0
+            ),
+            "calmar_ratio": (
+                failed_result.performance_metrics.calmar_ratio 
+                if failed_result.performance_metrics else 0.0
+            ),
+            "profit_factor": (
+                failed_result.performance_metrics.profit_factor 
+                if failed_result.performance_metrics else 0.0
+            ),
+            "total_trades": (
+                failed_result.performance_metrics.total_trades 
+                if failed_result.performance_metrics else 0
+            ),
         }
         assert isinstance(trader_fitness, dict)
         
         general_performance = {
-            "sharpe_ratio": failed_result.performance_metrics.sharpe_ratio if failed_result.performance_metrics else 0.0,
-            "total_return": failed_result.performance_metrics.total_return if failed_result.performance_metrics else 0.0,
-            "max_drawdown": failed_result.performance_metrics.max_drawdown if failed_result.performance_metrics else 0.0,
+            "sharpe_ratio": (
+                failed_result.performance_metrics.sharpe_ratio 
+                if failed_result.performance_metrics else 0.0
+            ),
+            "total_return": (
+                failed_result.performance_metrics.total_return 
+                if failed_result.performance_metrics else 0.0
+            ),
+            "max_drawdown": (
+                failed_result.performance_metrics.max_drawdown 
+                if failed_result.performance_metrics else 0.0
+            ),
         }
         assert isinstance(general_performance, dict)
         
         contextual_performance = {
-            "win_rate": failed_result.performance_metrics.win_rate if failed_result.performance_metrics else 0.0,
-            "calmar_ratio": failed_result.performance_metrics.calmar_ratio if failed_result.performance_metrics else 0.0,
-            "profit_factor": failed_result.performance_metrics.profit_factor if failed_result.performance_metrics else 0.0,
+            "win_rate": (
+                failed_result.performance_metrics.win_rate 
+                if failed_result.performance_metrics else 0.0
+            ),
+            "calmar_ratio": (
+                failed_result.performance_metrics.calmar_ratio 
+                if failed_result.performance_metrics else 0.0
+            ),
+            "profit_factor": (
+                failed_result.performance_metrics.profit_factor 
+                if failed_result.performance_metrics else 0.0
+            ),
         }
         assert isinstance(contextual_performance, dict)
 
@@ -272,7 +311,8 @@ class TestUnifiedEvaluatorBusinessIntegration:
                 overall_fitness=0.75,
             )
 
-            # 验证所有评估器类型都支持兼容性字段 - 重构为直接访问performance_metrics和overall_fitness
+            # 验证所有评估器类型都支持兼容性字段 - 重构为直接访问
+            # performance_metrics和overall_fitness
             assert result.overall_fitness == 0.75
             assert result.performance_metrics.sharpe_ratio == 1.35
             

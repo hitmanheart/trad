@@ -359,7 +359,9 @@ class TestFactoryFunctionContract:
 
         for role_type, expected_class in role_engine_map.items():
             engine = create_role_training_engine(role_type, config)
-            assert isinstance(engine, expected_class), f"工厂函数应返回 {expected_class.__name__} 实例"
+            assert isinstance(engine, expected_class), (
+                f"工厂函数应返回 {expected_class.__name__} 实例"
+            )
             assert engine.role_type == role_type
 
     def test_factory_invalid_role_type(self):
