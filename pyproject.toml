@@ -22,7 +22,18 @@ exclude = [
 [tool.ruff.lint]
 # 选择要启用的规则
 select = ["E", "F", "B", "I", "UP"]
-ignore = ["E501", "F821"]           # 长行先不阻断（由 formatter 处理），忽略类型注解中的前向引用
+ignore = ["F821"]                   # 忽略类型注解中的前向引用
+
+# 针对特定文件类型的忽略规则
+[tool.ruff.lint.per-file-ignores]
+# 测试文件：允许长行（mock路径、断言消息等）
+"tests/**/*.py" = ["E501"]
+# 配置文件：允许长行（URL、路径、配置字符串等）
+"config/**/*.py" = ["E501"]
+# 数据处理：允许长行（SQL、数据源URL等）
+"**/data/**/*.py" = ["E501"]
+# 生成代码：允许长行
+"**/generated/**/*.py" = ["E501"]
 
 [tool.ruff.lint.isort]
 # import 排序策略

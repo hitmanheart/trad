@@ -228,7 +228,11 @@ class DataDownloadAdapter:
 
             # 获取数据覆盖状态
             if hasattr(handler, "get_coverage_status"):
-                coverage_status = handler.get_coverage_status(symbols or [], datetime.now(), datetime.now())
+                coverage_status = handler.get_coverage_status(
+                    symbols or [],
+                    datetime.now(),
+                    datetime.now()
+                )
             else:
                 coverage_status = {}
 
@@ -309,7 +313,11 @@ class DataDownloadAdapter:
 
             # 获取数据覆盖状态
             if hasattr(handler, "get_coverage_status"):
-                coverage_status = handler.get_coverage_status(symbols or [], datetime.now(), datetime.now())
+                coverage_status = handler.get_coverage_status(
+                    symbols or [],
+                    datetime.now(),
+                    datetime.now()
+                )
             else:
                 coverage_status = {}
 
@@ -407,7 +415,11 @@ class DataDownloadAdapter:
 
             # 获取数据覆盖状态
             if hasattr(handler, "get_coverage_status"):
-                coverage_status = handler.get_coverage_status(symbols or [], datetime.now(), datetime.now())
+                coverage_status = handler.get_coverage_status(
+                    symbols or [],
+                    datetime.now(),
+                    datetime.now()
+                )
             else:
                 coverage_status = {}
 
@@ -468,7 +480,10 @@ class DataDownloadAdapter:
 
                 data_types = [unified_data_type_manager.get_storage_key(dt) for dt in default_types]
 
-            self.logger.info(f"开始下载所有数据: {len(symbols)} 只股票, {len(data_types)} 种数据类型")
+            self.logger.info(
+                f"开始下载所有数据: {len(symbols)} 只股票, "
+                f"{len(data_types)} 种数据类型"
+            )
 
             result = await self.unified_service.download_data(
                 data_types=data_types,
@@ -853,16 +868,24 @@ class DataDownloadAdapter:
                 import asyncio
 
                 if data_type == "stock":
-                    result = asyncio.run(self.download_stock_data(symbols, start_date, end_date, **kwargs))
+                    result = asyncio.run(
+                        self.download_stock_data(symbols, start_date, end_date, **kwargs)
+                    )
 
                 elif data_type == "fund":
-                    result = asyncio.run(self.download_fund_data(symbols, start_date, end_date, **kwargs))
+                    result = asyncio.run(
+                        self.download_fund_data(symbols, start_date, end_date, **kwargs)
+                    )
 
                 elif data_type == "index":
-                    result = asyncio.run(self.download_index_data(symbols, start_date, end_date, **kwargs))
+                    result = asyncio.run(
+                        self.download_index_data(symbols, start_date, end_date, **kwargs)
+                    )
 
                 elif data_type == "news":
-                    result = asyncio.run(self.download_news_data(symbols, start_date, end_date, **kwargs))
+                    result = asyncio.run(
+                        self.download_news_data(symbols, start_date, end_date, **kwargs)
+                    )
 
                 else:
                     raise ValueError(f"不支持的数据类型: {data_type}")
@@ -1086,7 +1109,11 @@ class DataDownloadAdapter:
                     "actual_gaps_count": len(gap_result.gaps) if gap_result.gaps else 0,
                     "estimated_minutes": estimated_minutes,
                     "estimated_mb": estimated_mb,
-                    "gate_decision": (gap_result.gate_decision.name if gap_result.gate_decision else None),
+                    "gate_decision": (
+                        gap_result.gate_decision.name 
+                        if gap_result.gate_decision 
+                        else None
+                    ),
                 },
                 trace_id=trace_id,
             )
