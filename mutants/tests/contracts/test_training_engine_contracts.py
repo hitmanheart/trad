@@ -196,11 +196,15 @@ class TestRoleEngineContracts:
                 result = engine.prepare_training_data(training_config)
 
                 # 验证返回类型
-                assert isinstance(result, dict), f"{engine.__class__.__name__} prepare_training_data 应返回dict"
+                assert isinstance(result, dict), (
+                    f"{engine.__class__.__name__} prepare_training_data 应返回dict"
+                )
 
                 # 验证必要字段存在
                 assert "role_type" in result, f"{engine.__class__.__name__} 结果缺少role_type字段"
-                assert "feature_weights" in result, f"{engine.__class__.__name__} 结果缺少feature_weights字段"
+                assert "feature_weights" in result, (
+                    f"{engine.__class__.__name__} 结果缺少feature_weights字段"
+                )
 
     def test_create_model_contract(self, training_config, mock_data):
         """验证create_model方法契约"""
