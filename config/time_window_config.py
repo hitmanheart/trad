@@ -123,8 +123,12 @@ class TimeWindowConfig:
         # 按窗口类型的默认配置
         if not self.window_by_type:
             self.window_by_type = {
-                TimeWindowType.DATA_DOWNLOAD: TimeWindowSpec(years=3, description="数据下载默认3年窗口"),
-                TimeWindowType.GAP_ANALYSIS: TimeWindowSpec(years=3, description="缺口分析默认3年窗口"),
+                TimeWindowType.DATA_DOWNLOAD: TimeWindowSpec(
+                    years=3, description="数据下载默认3年窗口"
+                ),
+                TimeWindowType.GAP_ANALYSIS: TimeWindowSpec(
+                    years=3, description="缺口分析默认3年窗口"
+                ),
                 TimeWindowType.INTEGRITY_CHECK: TimeWindowSpec(years=3, description="完整性检查默认3年窗口"),
                 TimeWindowType.BACKTEST: TimeWindowSpec(years=3, description="回测默认3年窗口"),
                 TimeWindowType.STRATEGY: TimeWindowSpec(days=252, description="策略默认1年窗口（252个交易日）"),
