@@ -876,9 +876,14 @@ class CatalogService:
                 return
 
             # 类型检查：确保是字符串类型
-            if not isinstance(symbol, str) or not isinstance(data_type, str) or not isinstance(file_path, str):
+            if (
+                not isinstance(symbol, str) 
+                or not isinstance(data_type, str) 
+                or not isinstance(file_path, str)
+            ):
                 self.logger.warning(
-                    f"下载结果字段类型错误: symbol={type(symbol)}, data_type={type(data_type)}, file_path={type(file_path)}"
+                    f"下载结果字段类型错误: symbol={type(symbol)}, "
+                    f"data_type={type(data_type)}, file_path={type(file_path)}"
                 )
                 return
 
@@ -907,7 +912,11 @@ class CatalogService:
             self.logger.error(f"从下载结果更新Catalog失败: {e}")
             raise
 
-    def _validate_download_consistency(self, download_result: dict[str, Any], file_path: str) -> None:
+    def _validate_download_consistency(
+        self, 
+        download_result: dict[str, Any], 
+        file_path: str
+    ) -> None:
         """验证下载数据的一致性
 
         Args:
@@ -935,20 +944,29 @@ class CatalogService:
             expected_symbol = download_result.get("symbol")
             if expected_symbol:
                 # 检查是否有symbol相关的列
-                symbol_columns = [col for col in df.columns if "symbol" in col.lower() or "code" in col.lower()]
+                symbol_columns = [
+                    col for col in df.columns 
+                    if "symbol" in col.lower() or "code" in col.lower()
+                ]
                 if symbol_columns:
                     # 验证symbol值是否匹配
                     symbol_col = symbol_columns[0]
                     unique_symbols = df[symbol_col].unique()
                     if len(unique_symbols) == 1 and str(unique_symbols[0]) != str(expected_symbol):
-                        raise ValueError(f"数据中的symbol ({unique_symbols[0]}) 与预期不符 ({expected_symbol})")
+                        raise ValueError(
+                            f"数据中的symbol ({unique_symbols[0]}) "
+                            f"与预期不符 ({expected_symbol})"
+                        )
 
             # 验证记录数(如果提供)
             expected_records = download_result.get("records")
             if expected_records is not None and expected_records > 0:
                 actual_records = len(df)
                 if actual_records != expected_records:
-                    raise ValueError(f"记录数不匹配: 预期 {expected_records}, 实际 {actual_records}")
+                    raise ValueError(
+                        f"记录数不匹配: 预期 {expected_records}, "
+                        f"实际 {actual_records}"
+                    )
 
             self.logger.debug(f"数据一致性验证通过: {file_path}")
 
@@ -997,7 +1015,10 @@ class CatalogService:
                             }
                         )
                 except Exception as e:
-                    failed_updates.append({"symbol": download_result.get("symbol", "unknown"), "error": str(e)})
+                    failed_updates.append({
+                        "symbol": download_result.get("symbol", "unknown"), 
+                        "error": str(e)
+                    })
 
                     # 如果需要回滚且出现错误
                     if rollback_on_error:
@@ -1022,7 +1043,10 @@ class CatalogService:
             )
 
             if failed_updates:
-                self.logger.warning(f"批量更新完成, 但有 {len(failed_updates)} 个失败: {failed_updates}")
+                self.logger.warning(
+                    f"批量更新完成, 但有 {len(failed_updates)} 个失败: "
+                    f"{failed_updates}"
+                )
             else:
                 self.logger.info(f"批量更新成功完成, 共更新 {len(successful_updates)} 个条目")
 
