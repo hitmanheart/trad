@@ -845,23 +845,30 @@ class DataDownloadAdapter:
 
             else:
                 # 执行实际下载
-
                 import asyncio
 
-                if data_type == "stock":
-                    result = asyncio.run(self.download_stock_data(symbols, start_date, end_date, **kwargs))
+                # 统一数据类型到下载方法的映射表
+                download_method_mapping = {
+                    "stock": self.download_stock_data,
+                    "fund_data": self.download_fund_data,  # 使用标准化后的存储键
+                    "index_daily": self.download_index_data,  # 使用标准化后的存储键
+                    "news": self.download_news_data,
+                }
 
-                elif data_type == "fund":
-                    result = asyncio.run(self.download_fund_data(symbols, start_date, end_date, **kwargs))
+                download_method = download_method_mapping.get(data_type)
+                if download_method:
+                    result = asyncio.run(download_method(symbols, start_date, end_date, **kwargs))
 
-                elif data_type == "index":
-                    result = asyncio.run(self.download_index_data(symbols, start_date, end_date, **kwargs))
-
-                elif data_type == "news":
-                    result = asyncio.run(self.download_news_data(symbols, start_date, end_date, **kwargs))
-
+                    # 记录各数据类型的成功标记
+                    if isinstance(result, dict):
+                        result["data_type"] = data_type
+                        result["original_input_type"] = str(original_data_type)
+                        result["normalized_type"] = normalized_type.name if normalized_type else None
+                        result["download_success_by_type"] = {data_type: result.get("success", False)}
                 else:
-                    raise ValueError(f"不支持的数据类型: {data_type}")
+                    raise ValueError(
+                        f"不支持的数据类型: {data_type}，支持的类型: {list(download_method_mapping.keys())}"
+                    )
 
                 # 确保返回结果包含trace_id
 
