@@ -125,9 +125,7 @@ class DataDownloadAdapter:
             if hasattr(handler, "get_coverage_status"):
                 # 调用处理器的get_coverage_status方法（如果存在）
                 # 使用类型转换来避免类型检查错误
-                coverage_status = handler.get_coverage_status(
-                    symbols or [], datetime.now(), datetime.now()
-                )
+                coverage_status = handler.get_coverage_status(symbols or [], datetime.now(), datetime.now())
             else:
                 # 如果处理器没有get_coverage_status方法，则返回空状态
                 coverage_status = {}
@@ -226,9 +224,7 @@ class DataDownloadAdapter:
 
             # 获取数据覆盖状态
             if hasattr(handler, "get_coverage_status"):
-                coverage_status = handler.get_coverage_status(
-                    symbols or [], datetime.now(), datetime.now()
-                )
+                coverage_status = handler.get_coverage_status(symbols or [], datetime.now(), datetime.now())
             else:
                 coverage_status = {}
 
@@ -241,6 +237,87 @@ class DataDownloadAdapter:
         except Exception as e:
             self.logger.error(f"获取资金数据状态失败: {e}")
             return {"success": False, "message": f"获取资金数据状态失败: {str(e)}"}
+
+    # ==================== 指数数据下载接口 ====================
+
+    async def download_index_data(
+        self, symbols: list[str], start_date: datetime, end_date: datetime, **kwargs
+    ) -> dict[str, Any]:
+        """下载指数数据（兼容接口）
+
+        Args:
+            symbols: 指数代码列表
+            start_date: 开始日期
+            end_date: 结束日期
+            **kwargs: 其他参数
+
+        Returns:
+            Dict[str, Any]: 下载结果
+        """
+        try:
+            self.logger.info(f"开始下载指数数据: {len(symbols)} 只指数")
+
+            # 边界注入点: 使用统一数据类型管理器获取标准化类型
+            from core.config.unified_data_type_manager import unified_data_type_manager
+            from trad_data.data_type_definitions import DataType
+
+            index_type = unified_data_type_manager.get_storage_key(DataType.INDEX_DAILY)
+
+            result = await self.unified_service.download_data(
+                data_types=[index_type],
+                symbols=symbols,
+                start_date=start_date,
+                end_date=end_date,
+                **kwargs,
+            )
+
+            # 适配返回格式
+            adapted_result = {
+                "success": result["status"] in ["completed", "partial_success"],
+                "message": f"指数数据下载{result['status']}",
+                "task_id": result.get("task_id"),
+                "symbols_count": result["symbols_count"],
+                "errors": result.get("errors", []),
+                "details": result.get("download_results", {}).get("index", {}),
+            }
+
+            return adapted_result
+
+        except Exception as e:
+            self.logger.error(f"指数数据下载失败: {e}")
+            return {"success": False, "message": f"指数数据下载失败: {str(e)}", "errors": [str(e)]}
+
+    def get_index_data_status(self, symbols: list[str] | None = None) -> dict[str, Any]:
+        """获取指数数据状态（兼容接口）
+
+        Args:
+            symbols: 指数代码列表（可选）
+
+        Returns:
+            Dict[str, Any]: 数据状态信息
+        """
+        try:
+            # 获取指数数据处理器
+            handler = self.unified_service.data_type_registry.get_handler(DataType.INDEX_DAILY)
+
+            if not handler:
+                return {"success": False, "message": "指数数据处理器未注册"}
+
+            # 获取数据覆盖状态
+            if hasattr(handler, "get_coverage_status"):
+                coverage_status = handler.get_coverage_status(symbols or [], datetime.now(), datetime.now())
+            else:
+                coverage_status = {}
+
+            return {
+                "success": True,
+                "coverage_status": coverage_status,
+                "total_symbols": len(coverage_status) if coverage_status else 0,
+            }
+
+        except Exception as e:
+            self.logger.error(f"获取指数数据状态失败: {e}")
+            return {"success": False, "message": f"获取指数数据状态失败: {str(e)}"}
 
     # ==================== 新闻数据下载接口 ====================
 
@@ -326,9 +403,7 @@ class DataDownloadAdapter:
 
             # 获取数据覆盖状态
             if hasattr(handler, "get_coverage_status"):
-                coverage_status = handler.get_coverage_status(
-                    symbols or [], datetime.now(), datetime.now()
-                )
+                coverage_status = handler.get_coverage_status(symbols or [], datetime.now(), datetime.now())
             else:
                 coverage_status = {}
 
@@ -389,9 +464,7 @@ class DataDownloadAdapter:
 
                 data_types = [unified_data_type_manager.get_storage_key(dt) for dt in default_types]
 
-            self.logger.info(
-                f"开始下载所有数据: {len(symbols)} 只股票, {len(data_types)} 种数据类型"
-            )
+            self.logger.info(f"开始下载所有数据: {len(symbols)} 只股票, {len(data_types)} 种数据类型")
 
             result = await self.unified_service.download_data(
                 data_types=data_types,
@@ -776,19 +849,16 @@ class DataDownloadAdapter:
                 import asyncio
 
                 if data_type == "stock":
-                    result = asyncio.run(
-                        self.download_stock_data(symbols, start_date, end_date, **kwargs)
-                    )
+                    result = asyncio.run(self.download_stock_data(symbols, start_date, end_date, **kwargs))
 
                 elif data_type == "fund":
-                    result = asyncio.run(
-                        self.download_fund_data(symbols, start_date, end_date, **kwargs)
-                    )
+                    result = asyncio.run(self.download_fund_data(symbols, start_date, end_date, **kwargs))
+
+                elif data_type == "index":
+                    result = asyncio.run(self.download_index_data(symbols, start_date, end_date, **kwargs))
 
                 elif data_type == "news":
-                    result = asyncio.run(
-                        self.download_news_data(symbols, start_date, end_date, **kwargs)
-                    )
+                    result = asyncio.run(self.download_news_data(symbols, start_date, end_date, **kwargs))
 
                 else:
                     raise ValueError(f"不支持的数据类型: {data_type}")
@@ -898,8 +968,8 @@ class DataDownloadAdapter:
 
             config = SymbolServiceConfig(
                 use_lightweight_mode=False,  # 全市场模式
-                include_st_stocks=True,      # 包含ST股票
-                config_manager=getattr(self, "config_manager", None)
+                include_st_stocks=True,  # 包含ST股票
+                config_manager=getattr(self, "config_manager", None),
             )
             symbol_service = UnifiedSymbolService()
             result = symbol_service.get_stock_symbols(config)
@@ -975,12 +1045,15 @@ class DataDownloadAdapter:
 
             # 调用统一缺口分析接口
 
+            from core.config.unified_data_type_manager import unified_data_type_manager
             from trad_data.data_type_definitions import DataType
 
-            # 转换数据类型
+            # 转换数据类型 - 使用统一类型管理器确保正确映射
 
             if isinstance(data_type, str):
-                data_type_enum = getattr(DataType, data_type.upper(), DataType.STOCK)
+                data_type_enum = unified_data_type_manager.normalize_type(data_type)
+                if data_type_enum is None:
+                    data_type_enum = DataType.STOCK  # 保持默认回退行为
 
             else:
                 data_type_enum = data_type
@@ -1009,9 +1082,7 @@ class DataDownloadAdapter:
                     "actual_gaps_count": len(gap_result.gaps) if gap_result.gaps else 0,
                     "estimated_minutes": estimated_minutes,
                     "estimated_mb": estimated_mb,
-                    "gate_decision": gap_result.gate_decision.name
-                    if gap_result.gate_decision
-                    else None,
+                    "gate_decision": (gap_result.gate_decision.name if gap_result.gate_decision else None),
                 },
                 trace_id=trace_id,
             )
@@ -1029,29 +1100,33 @@ class DataDownloadAdapter:
                 "trace_id": trace_id,
                 "gap_analysis": {
                     "total_gaps": len(gap_result.gaps) if gap_result.gaps else 0,
-                    "gate_decision": gap_result.gate_decision.name
-                    if gap_result.gate_decision
-                    else "PASS",
+                    "gate_decision": (gap_result.gate_decision.name if gap_result.gate_decision else "PASS"),
                     "gaps": [
                         {
                             "symbol": gap.symbol,
                             "date_range": {
-                                "start": gap.start_date
-                                if isinstance(gap.start_date, str)
-                                else gap.start_date.strftime("%Y-%m-%d")
-                                if gap.start_date
-                                else start_date.strftime("%Y-%m-%d"),
-                                "end": gap.end_date
-                                if isinstance(gap.end_date, str)
-                                else gap.end_date.strftime("%Y-%m-%d")
-                                if gap.end_date
-                                else end_date.strftime("%Y-%m-%d"),
+                                "start": (
+                                    gap.start_date
+                                    if isinstance(gap.start_date, str)
+                                    else (
+                                        gap.start_date.strftime("%Y-%m-%d")
+                                        if gap.start_date
+                                        else start_date.strftime("%Y-%m-%d")
+                                    )
+                                ),
+                                "end": (
+                                    gap.end_date
+                                    if isinstance(gap.end_date, str)
+                                    else (
+                                        gap.end_date.strftime("%Y-%m-%d")
+                                        if gap.end_date
+                                        else end_date.strftime("%Y-%m-%d")
+                                    )
+                                ),
                             },
                             "gap_type": getattr(gap, "gap_type", "missing_data"),
                         }
-                        for gap in (
-                            gap_result.gaps[:10] if gap_result.gaps else []
-                        )  # 显示前10个缺口
+                        for gap in (gap_result.gaps[:10] if gap_result.gaps else [])  # 显示前10个缺口
                     ],
                 },
             }
@@ -1129,11 +1204,7 @@ class DataDownloadAdapter:
 
                 import asyncio
 
-                result = asyncio.run(
-                    self.download_news_data(
-                        symbols, start_date, end_date, sources=sources, **kwargs
-                    )
-                )
+                result = asyncio.run(self.download_news_data(symbols, start_date, end_date, sources=sources, **kwargs))
 
                 return result
 
