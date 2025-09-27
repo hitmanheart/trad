@@ -7,7 +7,7 @@
 - 政策数据 (PolicyDataMetaManager) - 待实现
 """
 
-from core.config.data_type_compatibility import compatible_data_access, get_compatibility_manager
+# 移除兼容性导入 - fund→fund_data迁移完成
 
 from .data_meta_manager import DataMetaManager
 from .fund_data_meta_manager import FundDataMetaManager
@@ -28,23 +28,21 @@ __all__ = [
 # 版本信息
 __version__ = "1.0.0"
 
-# 支持的数据类型 (兼容新旧键名)
+# 支持的数据类型 (移除fund旧键名支持)
 SUPPORTED_DATA_TYPES = {
-    "fund_data": FundDataMetaManager,  # 新键名
-    "fund": FundDataMetaManager,  # 旧键名，兼容性支持
+    "fund_data": FundDataMetaManager,  # 标准键名
     "stock": StockDataMetaManager,
     "news": NewsDataMetaManager,
     "policy": PolicyDataMetaManager,
 }
 
 
-@compatible_data_access
 def get_meta_manager(data_type: str, **kwargs) -> DataMetaManager:
     """获取指定数据类型的元数据管理器
 
     Args:
-        data_type: 数据类型 ('fund_data'/'fund', 'stock', 'news', 'policy')
-        支持新旧键名，推荐使用 'fund_data'
+        data_type: 数据类型 ('fund_data', 'stock', 'news', 'policy')
+        仅支持标准键名，不再兼容'fund'旧键名
         **kwargs: 传递给管理器的额外参数
 
     Returns:
@@ -53,14 +51,8 @@ def get_meta_manager(data_type: str, **kwargs) -> DataMetaManager:
     Raises:
         ValueError: 不支持的数据类型
     """
-    # 标准化数据类型键名
-    manager = get_compatibility_manager()
-    normalized_type = manager.normalize_key(data_type)
+    if data_type not in SUPPORTED_DATA_TYPES:
+        raise ValueError(f"不支持的数据类型: {data_type}. 支持的类型: {list(SUPPORTED_DATA_TYPES.keys())}")
 
-    if normalized_type not in SUPPORTED_DATA_TYPES:
-        raise ValueError(
-            f"不支持的数据类型: {data_type}. 支持的类型: {list(SUPPORTED_DATA_TYPES.keys())}"
-        )
-
-    manager_class = SUPPORTED_DATA_TYPES[normalized_type]
+    manager_class = SUPPORTED_DATA_TYPES[data_type]
     return manager_class(**kwargs)

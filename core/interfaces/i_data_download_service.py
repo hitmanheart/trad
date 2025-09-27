@@ -20,7 +20,7 @@ class DataTypeEnum(Enum):
     """数据类型枚举"""
 
     STOCK = "stock"  # 股票数据
-    FUND = "fund"  # 资金数据
+    FUND_DATA = "fund_data"  # 资金数据（标准键名）
     INDEX = "index"  # 指数数据
     NEWS = "news"  # 新闻数据（预留）
     FINANCIAL = "financial"  # 财报数据（预留）

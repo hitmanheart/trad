@@ -14,7 +14,7 @@ from ui.services.task_dispatcher import clear_task, get_task_status
 class DataOverviewComponent(SubPageComponent):
     """数据概览组件 - 基于Catalog的数据状态总览"""
     
-    def __init__(self):
+    def __init__(self, context: RenderContext = None):
         metadata = ComponentMetadata(
             name="data_overview",
             display_name="数据概览",
@@ -23,6 +23,12 @@ class DataOverviewComponent(SubPageComponent):
             dependencies=["catalog_ui_service", "catalog_display"]
         )
         super().__init__(metadata)
+        
+        # 从上下文注入服务
+        if context and context.session_data:
+            for service_name in ["catalog_ui_service", "catalog_display"]:
+                if service_name in context.session_data:
+                    self.inject_service(service_name, context.session_data[service_name])
     
     def validate_dependencies(self) -> bool:
         """验证组件依赖是否满足"""

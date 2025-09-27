@@ -63,7 +63,9 @@ class AutogenService:
                     survivors = population[:survivor_count]
                     new_individuals_count = len(population) - survivor_count
                     new_individuals = [
-                        self.generator.generate(strategy_id=f"{trader_type.value}_cataclysm_new_{i + 1}")
+                        self.generator.generate(
+                            strategy_id=f"{trader_type.value}_cataclysm_new_{i + 1}"
+                        )
                         for i in range(new_individuals_count)
                     ]
                     self.populations[trader_type] = survivors + new_individuals
@@ -105,7 +107,8 @@ class AutogenService:
                 )
                 all_evaluated_populations[trader_type] = evaluated_population
                 fitnesses = [
-                    eval_result[1]["trader_fitness"][trader_type.value] for eval_result in evaluated_population
+                    eval_result[1]["trader_fitness"][trader_type.value] 
+                    for eval_result in evaluated_population
                 ]
                 all_fitnesses_for_monitor[trader_type.value] = fitnesses
 
@@ -121,7 +124,10 @@ class AutogenService:
             for trader_type, evaluated_pop in all_evaluated_populations.items():
                 if not evaluated_pop:
                     continue
-                evaluated_pop.sort(key=lambda x: x[1]["trader_fitness"][trader_type.value], reverse=True)
+                evaluated_pop.sort(
+                    key=lambda x: x[1]["trader_fitness"][trader_type.value], 
+                    reverse=True
+                )
                 self.best_strategies[trader_type] = evaluated_pop[:top_k]
 
             # Save results of the current generation
@@ -175,9 +181,14 @@ class AutogenService:
                     market_env_history,
                 )
                 # 调试信息：打印evaluation的结构
-                print(f"DEBUG: evaluation keys: {list(evaluation.keys()) if isinstance(evaluation, dict) else 'Not a dict'}")
+                if isinstance(evaluation, dict):
+                    eval_keys = list(evaluation.keys())
+                else:
+                    eval_keys = 'Not a dict'
+                print(f"DEBUG: evaluation keys: {eval_keys}")
                 if isinstance(evaluation, dict) and 'trader_fitness' in evaluation:
-                    print(f"DEBUG: trader_fitness keys: {list(evaluation['trader_fitness'].keys())}")
+                    trader_fitness_keys = list(evaluation['trader_fitness'].keys())
+                    print(f"DEBUG: trader_fitness keys: {trader_fitness_keys}")
                 population_with_eval.append((strategy_config, evaluation))
             except Exception as e:
                 logger.error(f"策略评估失败: {getattr(strategy_config, 'id', 'N/A')}, 错误: {e}")

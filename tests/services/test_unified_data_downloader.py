@@ -27,16 +27,18 @@ class TestUnifiedDataDownloader:
     @pytest.fixture
     def downloader(self, mock_config_manager):
         """创建测试用的下载器实例"""
-        with patch('services.unified_data_downloader.SystemStatus'), \
-             patch('services.unified_data_downloader.DataStatusChecker'), \
-             patch('services.unified_data_downloader.GapAnalysisService'), \
-             patch('services.unified_data_downloader.StockPoolManager'), \
-             patch('services.unified_data_downloader.get_loader'), \
-             patch('services.unified_data_downloader.DataValidationFramework'), \
-             patch('services.unified_data_downloader.DataValidator'), \
-             patch('services.unified_data_downloader.get_path_manager'), \
-             patch('services.unified_data_downloader.CatalogService'):
-            
+        with (
+            patch('services.unified_data_downloader.SystemStatus'),
+            patch('services.unified_data_downloader.DataStatusChecker'),
+            patch('services.unified_data_downloader.GapAnalysisService'),
+            patch('services.unified_data_downloader.StockPoolManager'),
+            patch('services.unified_data_downloader.get_loader'),
+            patch('services.unified_data_downloader.DataValidationFramework'),
+            patch('services.unified_data_downloader.DataValidator'),
+            patch('services.unified_data_downloader.get_path_manager'),
+            patch('services.unified_data_downloader.CatalogService'),
+        ):
+
             downloader = UnifiedDataDownloader(config_manager=mock_config_manager)
             return downloader
 
@@ -45,10 +47,10 @@ class TestUnifiedDataDownloader:
         # Arrange
         expected_status = {"status": "ok", "total_files": 100}
         downloader.data_status_checker.check.return_value = expected_status
-        
+
         # Act
         result = downloader.get_data_status()
-        
+
         # Assert
         assert result == expected_status
         downloader.data_status_checker.check.assert_called_once()
@@ -61,13 +63,13 @@ class TestUnifiedDataDownloader:
         mock_gap_result.gaps = [{"symbol": "000001.SZ", "date_range": ["2024-01-01", "2024-01-02"]}]
         mock_gap_result.estimated_time_minutes = 5.0
         mock_gap_result.estimated_volume_mb = 10
-        
+
         downloader.gap_analysis_service.analyze_gaps.return_value = mock_gap_result
-        
+
         with patch('core.audit.generate_trace_id', return_value="test_trace_123"):
             # Act
             result = downloader.analyze_data_gaps(symbols=symbols, data_type="stock")
-        
+
         # Assert
         assert result["total_symbols"] == 2
         assert result["total_gaps"] == 1
@@ -80,10 +82,10 @@ class TestUnifiedDataDownloader:
         """测试分析数据缺口 - 空股票列表"""
         # Arrange
         symbols = []
-        
+
         # Act
         result = downloader.analyze_data_gaps(symbols=symbols, data_type="stock")
-        
+
         # Assert
         assert result["total_symbols"] == 0
         assert result["total_gaps"] == 0
@@ -94,18 +96,18 @@ class TestUnifiedDataDownloader:
         # Arrange
         mock_stocks_df = pd.DataFrame({"symbol": ["000001.SZ", "000002.SZ"]})
         downloader.spm.get_all_stocks_full.return_value = mock_stocks_df
-        
+
         mock_gap_result = Mock()
         mock_gap_result.gaps = [{"symbol": "000001.SZ", "date_range": ["2024-01-01", "2024-01-02"]}]
         mock_gap_result.estimated_time_minutes = 3.0
         mock_gap_result.estimated_volume_mb = 5
-        
+
         downloader.gap_analysis_service.analyze_gaps.return_value = mock_gap_result
-        
+
         with patch('core.audit.generate_trace_id', return_value="fund_trace_123"):
             # Act
-            result = downloader.analyze_data_gaps(data_type="fund")
-        
+            result = downloader.analyze_data_gaps(data_type="fund_data")
+
         # Assert
         assert result["total_symbols"] == 2
         assert result["total_gaps"] == 1
@@ -116,11 +118,11 @@ class TestUnifiedDataDownloader:
         # Arrange
         symbols = ["000001.SZ"]
         downloader.gap_analysis_service.analyze_gaps.side_effect = Exception("Gap analysis failed")
-        
+
         with patch('core.audit.generate_trace_id', return_value="error_trace_123"):
             # Act
             result = downloader.analyze_data_gaps(symbols=symbols, data_type="stock")
-        
+
         # Assert
         assert result["total_gaps"] == 0
         assert result["diagnosis"]["status"] == "error"
@@ -134,15 +136,15 @@ class TestUnifiedDataDownloader:
                 "gaps": [{"symbol": "000001.SZ"}],
                 "total_gaps": 100,
                 "estimated_time": 10.5,
-                "estimated_volume": 50
+                "estimated_volume": 50,
             }
-            
+
             with patch.object(downloader.spm, 'get_stock_pool') as mock_pool:
                 mock_pool.return_value = Mock(empty=False, __len__=Mock(return_value=1000))
-                
+
                 # Act
                 result = downloader.dry_run_analysis()
-        
+
         # Assert
         assert "gap_analysis" in result
         assert result["stock_count"] == 1000
@@ -154,13 +156,13 @@ class TestUnifiedDataDownloader:
         # Arrange
         gaps = [{"symbol": "000001.SZ", "date_range": ["2024-01-01", "2024-01-02"]}]
         trace_id = "download_trace_123"
-        
+
         with patch.object(downloader, '_execute_gap_download_template') as mock_execute:
             mock_execute.return_value = True
-            
+
             # Act
             result = downloader.trigger_gap_based_download(gaps, trace_id)
-        
+
         # Assert
         assert result is True
         mock_execute.assert_called_once_with(gaps, "stock", trace_id)
@@ -170,13 +172,13 @@ class TestUnifiedDataDownloader:
         # Arrange
         gaps = []
         trace_id = "empty_trace_123"
-        
+
         with patch.object(downloader, '_execute_gap_download_template') as mock_execute:
             mock_execute.return_value = True
-            
+
             # Act
             result = downloader.trigger_gap_based_download(gaps, trace_id)
-        
+
         # Assert
         assert result is True  # 空缺口应该返回成功
         mock_execute.assert_called_once_with([], "stock", trace_id)
@@ -185,15 +187,11 @@ class TestUnifiedDataDownloader:
         """测试全量市场下载 - 干运行模式"""
         # Arrange
         with patch.object(downloader, 'dry_run_analysis') as mock_dry_run:
-            mock_dry_run.return_value = {
-                "total_gaps": 100,
-                "estimated_time": 30.0,
-                "dry_run": True
-            }
-            
+            mock_dry_run.return_value = {"total_gaps": 100, "estimated_time": 30.0, "dry_run": True}
+
             # Act
             result = downloader.trigger_full_market_download(dry_run=True)
-        
+
         # Assert
         assert isinstance(result, dict)
         assert result["dry_run"] is True
@@ -202,21 +200,23 @@ class TestUnifiedDataDownloader:
     def test_trigger_full_market_download_actual(self, downloader):
         """测试全量市场下载 - 实际执行"""
         # Arrange
-        with patch.object(downloader, 'analyze_data_gaps') as mock_analyze, \
-             patch.object(downloader, 'trigger_gap_based_download') as mock_trigger:
-            
+        with (
+            patch.object(downloader, 'analyze_data_gaps') as mock_analyze,
+            patch.object(downloader, 'trigger_gap_based_download') as mock_trigger,
+        ):
+
             mock_analyze.return_value = {
                 "gaps": [{"symbol": "000001.SZ"}],
                 "trace_id": "full_market_trace",
                 "total_gaps": 1,
                 "estimated_time": 5.0,
-                "estimated_volume": 100
+                "estimated_volume": 100,
             }
             mock_trigger.return_value = True
-            
+
             # Act
             result = downloader.trigger_full_market_download(dry_run=False)
-        
+
         # Assert
         # trigger_full_market_download调用trigger_unified_download，返回字典格式
         assert isinstance(result, dict)
@@ -230,12 +230,12 @@ class TestUnifiedDataDownloader:
         data = pd.DataFrame({"close": [10.0, 11.0], "volume": [1000, 1100]})
         start_date = "2024-01-01"
         end_date = "2024-01-02"
-        
+
         downloader.unified_validator.validate_and_save_stock_data.return_value = True
-        
+
         # Act
         result = downloader._validate_and_save_stock_data(symbol, data, start_date, end_date)
-        
+
         # Assert
         assert result is True
         downloader.unified_validator.validate_and_save_stock_data.assert_called_once_with(
@@ -249,13 +249,13 @@ class TestUnifiedDataDownloader:
         data = None  # 无效数据
         start_date = "2024-01-01"
         end_date = "2024-01-02"
-        
+
         # Mock unified_validator to return False for invalid data
         downloader.unified_validator.validate_and_save_stock_data.return_value = False
-        
+
         # Act
         result = downloader._validate_and_save_stock_data(symbol, data, start_date, end_date)
-        
+
         # Assert
         assert result is False
         downloader.unified_validator.validate_and_save_stock_data.assert_called_once_with(
@@ -269,12 +269,12 @@ class TestUnifiedDataDownloader:
         data = pd.DataFrame({"margin_balance": [1000000, 1100000]})
         start_date = "2024-01-01"
         end_date = "2024-01-02"
-        
+
         downloader.unified_validator.validate_and_save_fund_data.return_value = True
-        
+
         # Act
         result = downloader._validate_and_save_fund_data(symbol, data, start_date, end_date)
-        
+
         # Assert
         assert result is True
         downloader.unified_validator.validate_and_save_fund_data.assert_called_once_with(
@@ -288,12 +288,12 @@ class TestUnifiedDataDownloader:
         data = pd.DataFrame({"close": [3000.0, 3100.0], "volume": [1000000, 1100000]})
         start_date = "2024-01-01"
         end_date = "2024-01-02"
-        
+
         downloader.unified_validator.validate_and_save_index_data.return_value = True
-        
+
         # Act
         result = downloader._validate_and_save_index_data(symbol, data, start_date, end_date)
-        
+
         # Assert
         assert result is True
         downloader.unified_validator.validate_and_save_index_data.assert_called_once_with(
@@ -306,7 +306,7 @@ class TestUnifiedDataDownloader:
         with patch('os.path.exists', return_value=False):
             # Act
             result = downloader._diagnose_empty_stock_pool("full_market")
-        
+
         # Assert
         assert result["status"] == "warning"
         assert "本地股票基本信息文件不存在" in result["message"]
@@ -315,12 +315,14 @@ class TestUnifiedDataDownloader:
     def test_diagnose_empty_stock_pool_has_local_files(self, downloader):
         """测试股票池诊断 - 有本地文件但格式错误"""
         # Arrange
-        with patch('os.path.exists', return_value=True), \
-             patch('os.listdir', return_value=["stock_basic.csv", "other.txt"]):
-            
+        with (
+            patch('os.path.exists', return_value=True),
+            patch('os.listdir', return_value=["stock_basic.csv", "other.txt"]),
+        ):
+
             # Act
             result = downloader._diagnose_empty_stock_pool("filtered")
-        
+
         # Assert
         assert result["status"] == "warning"
         assert "本地文件存在但可能格式不正确" in result["message"]
@@ -330,13 +332,13 @@ class TestUnifiedDataDownloader:
         """测试设置错误处理模式"""
         # Act
         downloader.set_error_handling_mode(fail_fast=False)
-        
+
         # Assert
         assert downloader.fail_fast is False
-        
+
         # Act
         downloader.set_error_handling_mode(fail_fast=True)
-        
+
         # Assert
         assert downloader.fail_fast is True
 
@@ -346,10 +348,10 @@ class TestUnifiedDataDownloader:
         downloader.fail_fast = True
         symbol = "000001.SZ"
         error = Exception("Download failed")
-        
+
         # Act
         result = downloader._handle_download_error(symbol, error)
-        
+
         # Assert
         assert result is False  # 快速失败模式应返回False
 
@@ -359,10 +361,10 @@ class TestUnifiedDataDownloader:
         downloader.fail_fast = False
         symbol = "000001.SZ"
         error = Exception("Download failed")
-        
+
         # Act
         result = downloader._handle_download_error(symbol, error)
-        
+
         # Assert
         assert result is True  # 容错模式应返回True继续执行
 
@@ -370,14 +372,14 @@ class TestUnifiedDataDownloader:
         """测试数据管理器延迟初始化"""
         # Arrange
         assert downloader.dsm is None
-        
+
         with patch('services.unified_data_downloader.get_unified_data_manager') as mock_get_dsm:
             mock_dsm = Mock()
             mock_get_dsm.return_value = mock_dsm
-            
+
             # Act
             result = downloader._get_dsm()
-        
+
         # Assert
         assert result == mock_dsm
         assert downloader.dsm == mock_dsm
@@ -388,10 +390,10 @@ class TestUnifiedDataDownloader:
         # Arrange
         mock_dsm = Mock()
         downloader.dsm = mock_dsm
-        
+
         # Act
         result = downloader._get_dsm()
-        
+
         # Assert
         assert result == mock_dsm
 
@@ -400,12 +402,12 @@ class TestUnifiedDataDownloader:
         # Arrange
         gaps = [
             {"date_range": {"start": "2024-01-01", "end": "2024-01-05"}},
-            {"date_range": {"start": "2024-01-01", "end": "2024-01-03"}}
+            {"date_range": {"start": "2024-01-01", "end": "2024-01-03"}},
         ]
-        
+
         # Act
         result = downloader._estimate_download_time_from_gaps(gaps)
-        
+
         # Assert
         assert isinstance(result, float)
         assert result > 0
@@ -415,12 +417,12 @@ class TestUnifiedDataDownloader:
         # Arrange
         gaps = [
             {"date_range": {"start": "2024-01-01", "end": "2024-01-05"}},
-            {"date_range": {"start": "2024-01-01", "end": "2024-01-03"}}
+            {"date_range": {"start": "2024-01-01", "end": "2024-01-03"}},
         ]
-        
+
         # Act
         result = downloader._estimate_data_volume_from_gaps(gaps, data_type="stock")
-        
+
         # Assert
         assert isinstance(result, int)
         assert result >= 0  # 允许为0，因为可能没有有效的日期范围
@@ -429,10 +431,10 @@ class TestUnifiedDataDownloader:
         """测试估算资金数据量"""
         # Arrange
         gaps = [{"date_range": {"start": "2024-01-01", "end": "2024-01-02"}}]
-        
+
         # Act
-        result = downloader._estimate_data_volume_from_gaps(gaps, data_type="fund")
-        
+        result = downloader._estimate_data_volume_from_gaps(gaps, data_type="fund_data")
+
         # Assert
         assert isinstance(result, int)
         assert result >= 0  # 允许为0，因为可能没有有效的日期范围
@@ -442,10 +444,10 @@ class TestUnifiedDataDownloader:
         # Arrange
         task_manager_mock = Mock()
         downloader.task_manager = task_manager_mock
-        
+
         # Act
         downloader.cleanup()
-        
+
         # Assert
         task_manager_mock.stop.assert_called_once()
         assert downloader.task_manager is None
@@ -454,7 +456,7 @@ class TestUnifiedDataDownloader:
         """测试清理方法 - 无任务管理器"""
         # Arrange
         downloader.task_manager = None
-        
+
         # Act & Assert - 不应抛出异常
         downloader.cleanup()  # 应该正常执行，不抛出异常
 
@@ -464,19 +466,19 @@ class TestUnifiedDataDownloader:
         mock_spm = Mock()
         mock_spm.get_all_stocks_full.return_value = pd.DataFrame({"symbol": ["000001", "000002"]})
         downloader.spm = mock_spm
-        
+
         mock_dsm = Mock()
         mock_fund_data = {
             "margin": pd.DataFrame({"date": ["2024-01-01"], "value": [100]}),
-            "moneyflow": pd.DataFrame({"date": ["2024-01-01"], "flow": [200]})
+            "moneyflow": pd.DataFrame({"date": ["2024-01-01"], "flow": [200]}),
         }
         mock_dsm.get_fund_data.return_value = mock_fund_data
         downloader._get_dsm = Mock(return_value=mock_dsm)
-        
+
         with patch.object(downloader, '_save_fund_data_to_files_enhanced') as mock_save:
             # Act
             result = downloader.trigger_fund_data_download(dry_run=False)
-            
+
             # Assert
             assert result is True
             assert mock_dsm.get_fund_data.call_count == 2  # 两只股票
@@ -488,10 +490,10 @@ class TestUnifiedDataDownloader:
         mock_spm = Mock()
         mock_spm.get_all_stocks_full.return_value = pd.DataFrame({"symbol": ["000001", "000002"]})
         downloader.spm = mock_spm
-        
+
         # Act
         result = downloader.trigger_fund_data_download(dry_run=True)
-        
+
         # Assert
         assert isinstance(result, dict)
         assert result["symbols_count"] == 2
@@ -505,10 +507,10 @@ class TestUnifiedDataDownloader:
         mock_spm = Mock()
         mock_spm.get_all_stocks_full.return_value = pd.DataFrame()  # 空DataFrame
         downloader.spm = mock_spm
-        
+
         # Act
         result = downloader.trigger_fund_data_download(dry_run=False)
-        
+
         # Assert
         assert result is False
 
@@ -518,10 +520,10 @@ class TestUnifiedDataDownloader:
         mock_spm = Mock()
         mock_spm.get_all_stocks_full.side_effect = Exception("股票池获取失败")
         downloader.spm = mock_spm
-        
+
         # Act
         result = downloader.trigger_fund_data_download(dry_run=False)
-        
+
         # Assert
         assert result is False
 
@@ -530,19 +532,19 @@ class TestUnifiedDataDownloader:
         # Arrange - 正确设置Mock文件对象的name属性
         mock_files = []
         file_names = ["000001_margin.csv", "000001_moneyflow.csv", "000002_margin.csv"]
-        
+
         for file_name in file_names:
             mock_file = Mock()
             mock_file.name = file_name
             mock_files.append(mock_file)
-        
+
         mock_fund_dir = Mock()
         mock_fund_dir.rglob.return_value = mock_files
         downloader.fund_data_dir = mock_fund_dir
-        
+
         # Act
         result = downloader.get_fund_data_summary()
-        
+
         # Assert
         assert isinstance(result, dict)
         assert result["total_files"] == 3
@@ -556,10 +558,10 @@ class TestUnifiedDataDownloader:
         mock_fund_dir = Mock()
         mock_fund_dir.rglob.side_effect = Exception("文件扫描失败")
         downloader.fund_data_dir = mock_fund_dir
-        
+
         # Act
         result = downloader.get_fund_data_summary()
-        
+
         # Assert
         assert isinstance(result, dict)
         assert "error" in result
@@ -572,17 +574,17 @@ class TestUnifiedDataDownloader:
         mock_files = [
             Mock(name="000001_margin_2024.csv"),
             Mock(name="000001_moneyflow_2024.csv"),
-            Mock(name="000002_margin_2024.csv")
+            Mock(name="000002_margin_2024.csv"),
         ]
         for i, mock_file in enumerate(mock_files):
             mock_file.name = ["000001_margin_2024.csv", "000001_moneyflow_2024.csv", "000002_margin_2024.csv"][i]
-        
+
         mock_fund_dir.rglob.return_value = mock_files
         downloader.fund_data_dir = mock_fund_dir
-        
+
         # Act - 调用正确的方法名
         result = downloader.get_fund_data_summary()
-        
+
         # Assert
         assert isinstance(result, dict)
         assert result["total_files"] == 3
@@ -596,10 +598,10 @@ class TestUnifiedDataDownloader:
         mock_fund_dir = Mock()
         mock_fund_dir.rglob.side_effect = Exception("文件扫描失败")
         downloader.fund_data_dir = mock_fund_dir
-        
+
         # Act - 调用正确的方法名
         result = downloader.get_fund_data_summary()
-        
+
         # Assert
         assert isinstance(result, dict)
         assert "error" in result
@@ -609,11 +611,11 @@ class TestUnifiedDataDownloader:
         """测试股票数据下载 - 成功情况"""
         # Arrange
         symbols = ["000001", "000002"]
-        
+
         with patch.object(downloader, '_trigger_unified_download_impl', return_value=True) as mock_trigger:
             # Act
             result = downloader.download_stock_data(symbols)
-            
+
             # Assert
             assert isinstance(result, dict)
             assert result["success"] is True
@@ -626,11 +628,11 @@ class TestUnifiedDataDownloader:
         symbols = ["000001", "000002"]
         start_date = datetime(2024, 1, 1)
         end_date = datetime(2024, 1, 31)
-        
+
         with patch.object(downloader, 'download_specific_stocks', return_value=True) as mock_download:
             # Act
             result = downloader.download_stock_data(symbols, start_date=start_date, end_date=end_date)
-            
+
             # Assert
             assert isinstance(result, dict)
             assert result["success"] is True
@@ -641,10 +643,10 @@ class TestUnifiedDataDownloader:
         """测试股票数据下载 - 空股票列表"""
         # Arrange
         symbols = []
-        
+
         # Act
         result = downloader.download_stock_data(symbols)
-        
+
         # Assert
         assert isinstance(result, dict)
         assert result["success"] is False
@@ -654,11 +656,11 @@ class TestUnifiedDataDownloader:
         """测试股票数据下载 - 异常情况"""
         # Arrange
         symbols = ["000001"]
-        
+
         with patch.object(downloader, '_trigger_unified_download_impl', side_effect=Exception("下载失败")):
             # Act
             result = downloader.download_stock_data(symbols)
-            
+
             # Assert
             assert isinstance(result, dict)
             assert result["success"] is False
@@ -672,24 +674,22 @@ class TestUnifiedDataDownloader:
         symbol = "000001"
         fund_data = {
             "margin": pd.DataFrame({"date": ["2024-01-01"], "value": [100]}),
-            "moneyflow": pd.DataFrame({"date": ["2024-01-01"], "flow": [200]})
+            "moneyflow": pd.DataFrame({"date": ["2024-01-01"], "flow": [200]}),
         }
         start_date = "2024-01-01"  # 修改为字符串类型
-        end_date = "2024-01-31"    # 修改为字符串类型
-        
+        end_date = "2024-01-31"  # 修改为字符串类型
+
         # Mock DataValidator
         with patch('services.unified_downloader.validation.DataValidator') as mock_validator_class:
             mock_validator = Mock()
             mock_validator_class.return_value = mock_validator
-            
+
             # Act
             downloader._save_fund_data_to_files_enhanced(symbol, fund_data, start_date, end_date)
-            
+
             # Assert
             mock_validator_class.assert_called_once_with(downloader.config_manager)
-            mock_validator._save_fund_data_to_files.assert_called_once_with(
-                symbol, fund_data, start_date, end_date
-            )
+            mock_validator._save_fund_data_to_files.assert_called_once_with(symbol, fund_data, start_date, end_date)
 
     def test_save_fund_data_to_files_enhanced_empty_data(self, downloader):
         """测试保存资金数据到文件 - 空数据"""
@@ -698,7 +698,7 @@ class TestUnifiedDataDownloader:
         fund_data = {}
         start_date = datetime(2024, 1, 1)
         end_date = datetime(2024, 1, 31)
-        
+
         # Act & Assert - 不应抛出异常
         downloader._save_fund_data_to_files_enhanced(symbol, fund_data, start_date, end_date)
 
@@ -709,13 +709,13 @@ class TestUnifiedDataDownloader:
         data = pd.DataFrame({"close": [10.0, 11.0], "volume": [1000, 1100]})
         start_date = "2024-01-01"
         end_date = "2024-01-02"
-        
+
         # Mock验证器返回False（模拟验证失败）
         downloader.unified_validator.validate_and_save_stock_data.return_value = False
-        
+
         # Act
         result = downloader._validate_and_save_stock_data(symbol, data, start_date, end_date)
-        
+
         # Assert
         assert result is False
         downloader.unified_validator.validate_and_save_stock_data.assert_called_once_with(
@@ -729,13 +729,13 @@ class TestUnifiedDataDownloader:
         fund_data = {"margin": pd.DataFrame({"margin_balance": [1000000, 1100000]})}
         start_date = "2024-01-01"
         end_date = "2024-01-02"
-        
+
         # Mock验证器返回False（模拟验证失败）
         downloader.unified_validator.validate_and_save_fund_data.return_value = False
-        
+
         # Act
         result = downloader._validate_and_save_fund_data(symbol, fund_data, start_date, end_date)
-        
+
         # Assert
         assert result is False
         downloader.unified_validator.validate_and_save_fund_data.assert_called_once_with(
@@ -749,13 +749,13 @@ class TestUnifiedDataDownloader:
         data = pd.DataFrame({"close": [3000.0, 3100.0], "volume": [1000000, 1100000]})
         start_date = "2024-01-01"
         end_date = "2024-01-02"
-        
+
         # Mock验证器返回False（模拟验证失败）
         downloader.unified_validator.validate_and_save_index_data.return_value = False
-        
+
         # Act
         result = downloader._validate_and_save_index_data(symbol, data, start_date, end_date)
-        
+
         # Assert
         assert result is False
         downloader.unified_validator.validate_and_save_index_data.assert_called_once_with(
@@ -769,12 +769,12 @@ class TestUnifiedDataDownloader:
         data = pd.DataFrame()  # 空DataFrame
         start_date = "2024-01-01"
         end_date = "2024-01-02"
-        
+
         downloader.unified_validator.validate_and_save_fund_data.return_value = False
-        
+
         # Act
         result = downloader._validate_and_save_fund_data(symbol, data, start_date, end_date)
-        
+
         # Assert
         assert result is False
 
@@ -785,12 +785,12 @@ class TestUnifiedDataDownloader:
         data = pd.DataFrame({"close": [3000.0, 3100.0], "volume": [1000000, 1100000]})
         start_date = "2024-01-01"
         end_date = "2024-01-02"
-        
+
         downloader.unified_validator.validate_and_save_index_data.return_value = False
-        
+
         # Act
         result = downloader._validate_and_save_index_data(symbol, data, start_date, end_date)
-        
+
         # Assert
         assert result is False
 
@@ -798,18 +798,16 @@ class TestUnifiedDataDownloader:
         """测试保存资金数据到文件 - 异常情况"""
         # Arrange
         symbol = "000001"
-        fund_data = {
-            "margin": pd.DataFrame({"date": ["2024-01-01"], "value": [100]})
-        }
+        fund_data = {"margin": pd.DataFrame({"date": ["2024-01-01"], "value": [100]})}
         start_date = "2024-01-01"  # 修改为字符串类型
-        end_date = "2024-01-31"    # 修改为字符串类型
-        
+        end_date = "2024-01-31"  # 修改为字符串类型
+
         # Mock DataValidator抛出异常
         with patch('services.unified_downloader.validation.DataValidator') as mock_validator_class:
             mock_validator = Mock()
             mock_validator_class.return_value = mock_validator
             mock_validator._save_fund_data_to_files.side_effect = Exception("保存文件失败")
-            
+
             # Act & Assert - 应该抛出异常
             with pytest.raises(Exception, match="保存文件失败"):
                 downloader._save_fund_data_to_files_enhanced(symbol, fund_data, start_date, end_date)
@@ -820,12 +818,12 @@ class TestUnifiedDataDownloader:
         symbols = ["000001", "000002"]
         start_date = "2024-01-01"
         end_date = "2024-01-31"
-        
+
         # Mock trigger_gap_based_download 方法直接返回成功
         with patch.object(downloader, 'trigger_gap_based_download', return_value=True) as mock_trigger:
             # Act
             result = downloader.download_specific_stocks(symbols, start_date, end_date)
-            
+
             # Assert
             assert result is True
             # 验证调用了trigger_gap_based_download
@@ -842,10 +840,10 @@ class TestUnifiedDataDownloader:
         symbols = []
         start_date = "2024-01-01"
         end_date = "2024-01-31"
-        
+
         # Act
         result = downloader.download_specific_stocks(symbols, start_date, end_date)
-        
+
         # Assert
         assert result is False  # 空列表应该返回失败，与download_stock_data保持一致
 
@@ -855,14 +853,14 @@ class TestUnifiedDataDownloader:
         symbols = ["000001"]
         start_date = "2024-01-01"
         end_date = "2024-01-31"
-        
+
         mock_dsm = Mock()
         mock_dsm.get_stock_data.side_effect = Exception("数据获取失败")
         downloader._get_dsm = Mock(return_value=mock_dsm)
-        
+
         # Act
         result = downloader.download_specific_stocks(symbols, start_date, end_date)
-        
+
         # Assert
         assert result is False
 
@@ -870,17 +868,17 @@ class TestUnifiedDataDownloader:
         """测试分析资金数据缺口 - 成功情况"""
         # Arrange
         symbols = ["000001", "000002"]
-        
+
         mock_gap_result = Mock()
         mock_gap_result.gaps = [{"symbol": "000001", "date_range": ["2024-01-01", "2024-01-02"]}]
         mock_gap_result.estimated_time_minutes = 3.0
         mock_gap_result.estimated_volume_mb = 5
-        
+
         downloader.gap_analysis_service.analyze_gaps.return_value = mock_gap_result
-        
+
         # Act
         result = downloader.analyze_fund_data_gaps(symbols)
-        
+
         # Assert
         assert isinstance(result, dict)
         assert result["total_gaps"] == 1
@@ -891,10 +889,10 @@ class TestUnifiedDataDownloader:
         """测试分析资金数据缺口 - 空股票列表"""
         # Arrange
         symbols = []
-        
+
         # Act
         result = downloader.analyze_fund_data_gaps(symbols)
-        
+
         # Assert
         assert isinstance(result, dict)
         assert result["total_gaps"] == 0
@@ -905,10 +903,10 @@ class TestUnifiedDataDownloader:
         # Arrange
         symbols = ["000001"]
         downloader.gap_analysis_service.analyze_gaps.side_effect = Exception("缺口分析失败")
-        
+
         # Act
         result = downloader.analyze_fund_data_gaps(symbols)
-        
+
         # Assert
         assert isinstance(result, dict)
         assert result["total_gaps"] == 0

@@ -92,10 +92,17 @@ class GeneratedStrategy(BaseTrader):
         indicator_name = config.get("name")
 
         if not class_path:
-            self.logger.warning(f"指标 '{indicator_name}' 的配置中缺少 'indicator_class' 字段，将跳过该指标。")
+            warning_msg = (
+                f"指标 '{indicator_name}' 的配置中缺少 'indicator_class' 字段，"
+                "将跳过该指标。"
+            )
+            self.logger.warning(warning_msg)
             return None
 
-        indicator_params = {k: v for k, v in config.items() if k not in ["id", "name", "indicator_class"]}
+        indicator_params = {
+            k: v for k, v in config.items() 
+            if k not in ["id", "name", "indicator_class"]
+        }
 
         try:
             module_path, class_name = class_path.rsplit(".", 1)
@@ -133,8 +140,13 @@ class GeneratedStrategy(BaseTrader):
                     indicator_values[instance_id] = None
 
         # 评估买入和卖出逻辑
-        buy_signal = self._evaluate_logic(self.buy_logic, indicator_values, self.symbols[0] if self.symbols else "DEFAULT")
-        sell_signal = self._evaluate_logic(self.sell_logic, indicator_values, self.symbols[0] if self.symbols else "DEFAULT")
+        symbol_for_eval = self.symbols[0] if self.symbols else "DEFAULT"
+        buy_signal = self._evaluate_logic(
+            self.buy_logic, indicator_values, symbol_for_eval
+        )
+        sell_signal = self._evaluate_logic(
+            self.sell_logic, indicator_values, symbol_for_eval
+        )
 
         # 根据信号生成决策
         if buy_signal:
@@ -202,9 +214,13 @@ class GeneratedStrategy(BaseTrader):
             dict: 决策字典，包含action等字段
         """
         # 评估买入和卖出逻辑
-        symbol = self.symbols[0] if self.symbols else "DEFAULT"
-        buy_signal = self._evaluate_logic(self.buy_logic, indicator_values, symbol)
-        sell_signal = self._evaluate_logic(self.sell_logic, indicator_values, symbol)
+        symbol_for_eval = self.symbols[0] if self.symbols else "DEFAULT"
+        buy_signal = self._evaluate_logic(
+            self.buy_logic, indicator_values, symbol_for_eval
+        )
+        sell_signal = self._evaluate_logic(
+            self.sell_logic, indicator_values, symbol_for_eval
+        )
 
         # 根据信号生成决策
         if buy_signal:

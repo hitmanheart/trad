@@ -31,7 +31,7 @@ def count_actual_files(data_type="stock"):
         data_root = path_manager.get_data_dir("raw")
         if data_type == "stock":
             stock_dir = Path(data_root) / "stock" / "daily"
-        elif data_type == "fund":
+        elif data_type == "fund_data":
             stock_dir = Path(data_root) / "fund"
         else:
             return 0, []
@@ -50,7 +50,7 @@ def count_actual_files(data_type="stock"):
                     if csv_files:
                         existing_symbols.append(symbol_dir.name)
                         file_count += len(csv_files)
-        elif data_type == "fund":
+        elif data_type == "fund_data":
             # 资金数据：直接检查CSV文件
             csv_files = list(stock_dir.glob("*.csv"))
             file_count = len(csv_files)
@@ -111,9 +111,7 @@ def validate_stock_data_consistency():
 
         # 使用GapAnalysisService分析
         print("\n缺口分析服务 (GapAnalysisService):")
-        gap_result = gap_service.analyze_gaps(
-            symbols=sample_symbols, data_type=DataType.STOCK, use_full_market=False
-        )
+        gap_result = gap_service.analyze_gaps(symbols=sample_symbols, data_type=DataType.STOCK, use_full_market=False)
 
         print(f"  - 缺口总数: {len(gap_result.gaps)}")
         print(f"  - Gate决策: {gap_result.gate_decision.name}")
@@ -154,7 +152,7 @@ def validate_fund_data_consistency():
     print("\n=== 资金数据一致性验证 ===")
 
     # 1. 统计实际文件情况
-    actual_files, existing_symbols = count_actual_files("fund")
+    actual_files, existing_symbols = count_actual_files("fund_data")
     print("实际文件统计:")
     print(f"  - 文件总数: {actual_files}")
     print(f"  - 有数据的基金: {len(existing_symbols)} 个")
@@ -255,11 +253,7 @@ def generate_consistency_report(stock_result, fund_result, path_consistent):
             print(f"  - 系统检测缺口数: {fund_result['system_gaps']}")
 
     # 总体结论
-    overall_success = (
-        path_consistent
-        and (stock_result and stock_result["consistency"])
-        and fund_result is not None
-    )
+    overall_success = path_consistent and (stock_result and stock_result["consistency"]) and fund_result is not None
 
     print(f"\n🎯 总体结论: {'✅ 数据一致性验证通过' if overall_success else '❌ 存在一致性问题'}")
 

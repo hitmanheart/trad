@@ -66,7 +66,7 @@ data = loader.get_stock_data("000001", "20240101", "20241231")
 **系统依赖**: 策略回测、实时交易信号、风险管理模块的核心依赖
 **建议**: 必须保留，优先级最高
 
-**2. 资金数据 (fund)**
+**2. 资金数据 (fund_data)**
 **业务价值**: 揭示市场资金流向和主力行为，是量化分析的重要维度
 **细分类型价值评估**:
   - 融资融券数据：反映市场情绪和杠杆水平，用于市场情绪判断
@@ -790,7 +790,7 @@ trad_data/metadata/
 
 #### 支持的数据类型
 
-- **资金数据** (fund)：融资融券、大宗交易、资金流向、北向资金
+- **资金数据** (fund_data)：融资融券、大宗交易、资金流向、北向资金
   - 融资融券数据：支持融资余额、融券余额、融资买入额、融券卖出量等指标
   - 大宗交易数据：支持大宗交易成交量、成交金额、溢价率等信息
   - 资金流向数据：支持主力资金净流入、超大单净流入、大单净流入等数据
@@ -869,9 +869,9 @@ from trad_data.metadata import get_meta_manager, SUPPORTED_DATA_TYPES
 print("支持的数据类型:", list(SUPPORTED_DATA_TYPES.keys()))
 
 # 获取特定数据类型的元数据管理器
-fund_manager = get_meta_manager('fund_data')  # 修改这里，从'fund'改为'fund_data'
+fund_manager = get_meta_manager('fund_data')  # 标准键名，已移除fund兼容性
 stock_manager = get_meta_manager('stock')
-fund_manager = get_meta_manager('fund')
+# fund_manager = get_meta_manager('fund')  # 已移除，不再支持fund旧键名
 news_manager = get_meta_manager('news')
 policy_manager = get_meta_manager('policy')
 
@@ -1200,21 +1200,18 @@ models = [("model_v1", model1), ("model_v2", model2)]
 comparison = evaluator.compare_models(models, test_data, eval_config)
 ```
 
-### 向后兼容性
+### 两层统一训练架构
 
-为确保现有代码的平滑迁移，系统提供了完整的向后兼容适配器：
+系统已完成从复杂的多层架构到简化的两层统一训练架构的重构：
 
 ```python
-from strategies.ai_traders.backward_compatibility_adapter import BackwardCompatibilityManager
+from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 
-# 创建兼容性管理器
-manager = BackwardCompatibilityManager()
+# 直接使用统一评估器
+evaluator = UnifiedTrainingEvaluator()
 
-# 适配现有trader
-adapted_trader = manager.adapt_trader(existing_trader)
-
-# 检查兼容性
-compatibility_info = manager.check_compatibility(existing_trader)
+# 执行评估
+result = evaluator.evaluate(model, config)
 ```
 
 ### 回测验证
@@ -1528,7 +1525,7 @@ ________________________________________
   - `batch_update_index()`: 批量更新多个文件的索引
   - `search_index()`: 根据条件搜索索引
   - `get_all_symbols(data_type)`: 返回可见标的集合（含别名扩展，别名由内存映射注入，不改写磁盘索引）
-  - `get_symbol_coverage_map(data_type)`: 返回每个标的的覆盖信息，自动兼容旧索引结构并从文件名回推出覆盖
+  - `get_symbol_coverage_map(data_type)`: 返回每个标的的覆盖信息，自动兼容旧索引结构并从文件名回推出覆盖范围（注意：此方法独立于CatalogService，不受覆盖率接口迁移影响）
   - `get_global_coverage(data_type)`: 返回全局覆盖统计（最早/最晚/文件数/标的数）
   - `set_symbol_aliases(alias_to_canonical)`: 注入符号别名映射（仅影响只读覆盖API）；亦支持从 `/app/trad_data/unified/symbol_aliases.json` 自动加载（存在则加载）
 
@@ -3153,26 +3150,22 @@ market_validation → feedback_loop → factor_adjustment
 
 #### 评估系统架构重构 (2025年1月)
 
-**重构背景**：原评估系统存在5层复杂架构（`EvaluatorFactory` → `EvaluatorAdapter` → `BaseEvaluator` → `UnifiedTrainingEvaluator` → 底层评估器），导致维护成本高、性能开销大、功能重复。
+**重构背景**：原评估系统存在多层复杂架构，导致维护成本高、性能开销大、功能重复。
 
 **重构目标**：
-- 简化架构层次：从5层精简到2层（`UnifiedTrainingEvaluator` + 底层评估器）
+- 简化架构层次：精简为统一评估器架构
 - 增强功能完整性：新增完整性能指标体系、强化学习专用评估、多种评估模式
 - 提升系统性能：减少中间层开销，提高评估效率
 - 保持向后兼容：确保现有业务无缝迁移
 
 **架构变更**：
 ```
-原架构（5层）：
-EvaluatorFactory → EvaluatorAdapter → BaseEvaluator → UnifiedTrainingEvaluator → 底层评估器
-
-新架构（2层）：
+新架构：
 UnifiedTrainingEvaluator → 底层评估器
 ```
 
 **业务影响分析**：
 - **高影响模块**：`AIEvolutionaryFramework`、主程序入口、策略生成服务（需适配新接口）
-- **中影响模块**：使用`EvaluatorFactory`的代码、适配器相关测试（需迁移到新架构）
 - **间接影响**：`StrategySelector`、契约测试（需更新测试用例）
 - **无影响模块**：直接使用底层评估器和`UnifiedTrainingEvaluator`的业务（无需修改）
 
@@ -3208,11 +3201,7 @@ UnifiedTrainingEvaluator → 底层评估器
 
 **迁移指南**：
 ```python
-# 旧代码（需要迁移）
-from core.evaluation.evaluator_factory import EvaluatorFactory
-evaluator = EvaluatorFactory.create_evaluator("training")
-
-# 新代码（推荐使用）
+# 推荐使用
 from core.evaluation.unified_training_evaluator import UnifiedTrainingEvaluator
 evaluator = UnifiedTrainingEvaluator()
 
@@ -3233,7 +3222,7 @@ result = evaluate_supervised_enhanced(model, config, enhanced_config)
 ```
 
 **重构完成状态**（2025年1月）：
-- ✅ **架构简化**：从5层精简到2层（`UnifiedTrainingEvaluator` + 底层评估器）
+- ✅ **架构简化**：精简为统一评估器架构
 - ✅ **功能增强**：新增22个RL指标、15个监督学习指标、增强配置体系
 - ✅ **接口统一**：函数式接口设计，移除面向对象复杂性
 - ✅ **向后兼容**：保持`UnifiedTrainingEvaluator`接口不变，现有业务无缝迁移
@@ -4775,7 +4764,7 @@ def test_your_new_type_manager():
       "lookback_years": 3,
       "description": "股票数据时间窗口"
     },
-    "fund": {
+    "fund_data": {
       "lookback_years": 3,
       "description": "资金数据时间窗口"
     },
@@ -4836,7 +4825,6 @@ lookback_years = config_manager.get_lookback_years(DataType.STOCK)
 
 **业务影响**:
 - 高影响模块：`AIEvolutionaryFramework`、主程序入口、策略生成服务（需适配新接口）
-- 中影响模块：使用`EvaluatorFactory`的代码、适配器相关测试（需迁移到新架构）
 - 间接影响：`StrategySelector`、契约测试（需更新测试用例）
 - 无影响模块：直接使用底层评估器和`UnifiedTrainingEvaluator`的业务（无需修改）
 
@@ -4913,12 +4901,12 @@ lookback_years = config_manager.get_lookback_years(DataType.STOCK)
 - **验证状态**: ✅ 通过36个元数据测试用例验证
 
 **2. 数据类型映射统一化** ✅ **已完成**
-- **问题描述**: `SUPPORTED_DATA_TYPES` 中使用 `'fund_data'` 而测试期望 `'fund'`，导致映射不一致
+- **问题描述**: fund→fund_data迁移完成，系统不再支持fund旧键名
 - **修复方案**: 统一数据类型标识符命名规范，确保系统一致性
 - **技术细节**: 修正 `trad_data/metadata/__init__.py` 中的数据类型映射
 - **系统价值**:
   1. **一致性保证**: 确保数据类型标识符在整个系统中的统一性
-  2. **测试稳定性**: 修复了 `test_get_fund_manager` 等关键测试用例
+  2. **测试稳定性**: 修复了 `test_get_fund_data_manager` 等关键测试用例
   3. **向后兼容**: 保持了现有API接口的稳定性
 - **验证状态**: ✅ 通过完整的元数据测试套件验证
 

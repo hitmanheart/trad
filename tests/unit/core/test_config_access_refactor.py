@@ -10,9 +10,9 @@
 import unittest
 from unittest.mock import Mock, patch
 
+from config.unified_config_v2 import DataSourceConfig
 from core.unified_data_manager import UnifiedDataManager
 from trad_data.loader.data_loader import DataLoader
-from config.unified_config_v2 import DataSourceConfig
 
 
 class TestConfigAccessRefactor(unittest.TestCase):

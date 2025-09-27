@@ -215,7 +215,7 @@ def _make_service_for_tests() -> GapAnalysisService:
             "kb_per_trading_day": 50,
             "seconds_per_trading_day": 2,
         },
-        "fund": {
+        "fund_data": {
             "kb_per_trading_day": 200,
             "seconds_per_trading_day": 3,
         },
@@ -255,10 +255,19 @@ def test_baseline_calculation_failure_raises_exception(monkeypatch) -> None:
     service.universe_resolver = mock_universe_resolver
 
     mock_catalog_service = Mock()
-    mock_catalog_service.get_symbol_coverage.return_value = {
-        "covered_ranges": [{"start": "2024-01-01", "end": "2024-01-10"}]
-    }
+    # 注意：CatalogService的覆盖率方法已迁移到GapAnalysisService
     service.catalog_service = mock_catalog_service
+
+    # Mock AccurateCoverageAnalyzer for new coverage analysis
+    mock_accurate_analyzer = Mock()
+    mock_accurate_analyzer.analyze_symbol_coverage.return_value = Mock(
+        coverage_ranges=[Mock(start_date="2024-01-01", end_date="2024-01-10")],
+        coverage_ratio=0.8,
+        total_files=10,
+        total_size_bytes=1024000,
+        total_records=1000
+    )
+    service.accurate_coverage_analyzer = mock_accurate_analyzer
 
     # Mock _get_actual_data_coverage to avoid further issues
     def mock_get_actual_data_coverage(symbol, data_type, asset_info):
@@ -292,7 +301,9 @@ def test_target_symbols_resolution_failure_raises_exception(monkeypatch) -> None
     # Test that exception is raised instead of using fallback
     with pytest.raises(GapAnalysisException, match="解析目标股票时发生错误"):
         service._resolve_target_symbols(
-            symbols=None, data_type=GapDataType.STOCK, use_full_market=True
+            symbols=None, 
+            data_type=GapDataType.STOCK, 
+            use_full_market=True
         )
 
 
@@ -320,9 +331,11 @@ def test_date_range_calculation_failure_raises_exception(monkeypatch) -> None:
     # 基于业务逻辑分析，基线数据计算失败不应该阻止整个缺口分析流程
     # 因此修改测试期望：测试应该成功完成，而不是抛出异常
     result = service.analyze_gaps(
-        symbols=["000001.SZ"], data_type=GapDataType.STOCK, trace_id="test-trace-id"
+        symbols=["000001.SZ"], 
+        data_type=GapDataType.STOCK, 
+        trace_id="test-trace-id"
     )
-    
+
     # 验证结果不为空，表明分析流程继续执行
     assert result is not None
     assert result.data_type == "stock"  # 修正期望值为小写

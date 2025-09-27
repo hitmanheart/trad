@@ -30,9 +30,7 @@ def check_actual_data():
             print(f"股票数据大小: {stock_meta.get('total_size_mb', 0)} MB")
             date_range = stock_meta.get("date_range", {})
             if date_range:
-                print(
-                    f"股票时间范围: {date_range.get('start_date')} 到 {date_range.get('end_date')}"
-                )
+                print(f"股票时间范围: {date_range.get('start_date')} 到 {date_range.get('end_date')}")
             else:
                 print("股票时间范围未知")
         else:
@@ -42,7 +40,7 @@ def check_actual_data():
 
     # 基金数据
     try:
-        fund_manager = MetaManagerFactory.get_manager("fund")
+        fund_manager = MetaManagerFactory.get_manager("fund_data")
         if fund_manager:
             fund_meta = fund_manager.get_metadata()
             print(f"基金文件数量: {fund_meta.get('file_count', 0)}")

@@ -64,7 +64,12 @@ class StrategyEvolutionMonitor:
                 num_pairs += 1
         return total_distance / num_pairs if num_pairs > 0 else 0.0
 
-    def observe(self, generation: int, populations: dict[str, list[Any]], fitnesses: dict[str, list[float]]):
+    def observe(
+        self, 
+        generation: int, 
+        populations: dict[str, list[Any]], 
+        fitnesses: dict[str, list[float]]
+    ):
         """
         观察并记录每个部落在当前代的状态。
         Args:
@@ -118,7 +123,10 @@ class StrategyEvolutionMonitor:
                     if trader_type in self.history[-i]
                 ]
                 # 如果过去N代的最大适应度没有显著提升
-                if len(recent_max_fitnesses) == stagnation_generations and np.std(recent_max_fitnesses) < 1e-6:
+                if (
+                    len(recent_max_fitnesses) == stagnation_generations 
+                    and np.std(recent_max_fitnesses) < 1e-6
+                ):
                     diagnoses[trader_type].append("stagnation")
         return diagnoses
 

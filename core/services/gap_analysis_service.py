@@ -30,27 +30,27 @@ GapAnalysisService - 数据缺口分析服务
 """
 
 import hashlib
-import sys
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
-# 添加 sys.path 配置
-
-sys.path.insert(0, "/app")
-
-
 from cache.unified_cache_key_manager import get_cache_key_manager
 from config.time_window_config import calculate_date_range
+from contracts.coverage_analysis_contract import (
+    AccurateDataTypeCoverage,
+    AccurateSymbolCoverage,
+    CoverageAccuracy,
+    DateRange,
+)
 from core.audit import audit_logger, generate_trace_id
 from core.base.unified_base_manager import UnifiedBaseManager
-from core.config.data_type_compatibility import (
-    compatible_data_access,
-)
 from core.config.unified_data_type_manager import unified_data_type_manager
 from core.exceptions import GapAnalysisException, ValidationError
+
+# 导入新的准确覆盖率分析器
+from core.services.accurate_coverage_analyzer import AccurateCoverageAnalyzer
 from core.services.universe_resolver import AssetType, UniverseResolver
 from infra.persistence.cache_strategy_manager import cache_strategy_manager
 from infra.persistence.data_consistency_manager import get_data_consistency_manager
@@ -173,9 +173,7 @@ class GapAnalysisService(UnifiedBaseManager):
             self.data_root = path_manager.get_data_dir("raw")
 
         except Exception:
-            self.data_root = Path(
-                self.get_config_value("data_directory", "/app/data/trad_data/unified/raw")
-            )
+            self.data_root = Path(self.get_config_value("data_directory", "/app/data/trad_data/unified/raw"))
 
         # 元数据管理器
 
@@ -207,14 +205,23 @@ class GapAnalysisService(UnifiedBaseManager):
 
         self._load_gate_strategy_config()
 
-        # CatalogService: 数据目录服务
-
+        # CatalogService: 数据目录服务 (仅用于非覆盖率功能)
         from config.path_manager import get_path_manager
         from infra.persistence.catalog_service import CatalogService
 
         path_manager = get_path_manager()
-
         self.catalog_service = CatalogService(path_manager)
+
+        # 交易日历服务
+        self.calendar_service = get_calendar_service()
+
+        # 准确覆盖率分析器 - 替代CatalogService的覆盖率功能
+        self.coverage_analyzer = AccurateCoverageAnalyzer(
+            catalog_service=self.catalog_service,  # 仅用于文件系统访问
+            calendar_service=self.calendar_service,
+            data_baseline_service=self.data_baseline_service,
+            cache_ttl_seconds=300
+        )
 
         self._last_dependency_health_check: datetime | None = None
         self._dependency_health_interval = timedelta(minutes=5)
@@ -302,29 +309,16 @@ class GapAnalysisService(UnifiedBaseManager):
             "max_gaps_warn": self.get_config_value("gap_analysis.gate.max_gaps_warn", 1000),
             "max_gaps_block": self.get_config_value("gap_analysis.gate.max_gaps_block", 5000),
             # 时间阈值(分钟)
-            "max_time_warn_minutes": self.get_config_value(
-                "gap_analysis.gate.max_time_warn_minutes", 60
-            ),
-            "max_time_block_minutes": self.get_config_value(
-                "gap_analysis.gate.max_time_block_minutes", 180
-            ),
+            "max_time_warn_minutes": self.get_config_value("gap_analysis.gate.max_time_warn_minutes", 60),
+            "max_time_block_minutes": self.get_config_value("gap_analysis.gate.max_time_block_minutes", 180),
             # 数据量阈值(MB)
-            "max_volume_warn_mb": self.get_config_value(
-                "gap_analysis.gate.max_volume_warn_mb", 1024
-            ),
-            "max_volume_block_mb": self.get_config_value(
-                "gap_analysis.gate.max_volume_block_mb", 5120
-            ),
+            "max_volume_warn_mb": self.get_config_value("gap_analysis.gate.max_volume_warn_mb", 1024),
+            "max_volume_block_mb": self.get_config_value("gap_analysis.gate.max_volume_block_mb", 5120),
             # 单股票最大缺口天数阈值
-            "max_symbol_gap_days_warn": self.get_config_value(
-                "gap_analysis.gate.max_symbol_gap_days_warn", 365
-            ),
-            "max_symbol_gap_days_block": self.get_config_value(
-                "gap_analysis.gate.max_symbol_gap_days_block", 1095
-            ),
+            "max_symbol_gap_days_warn": self.get_config_value("gap_analysis.gate.max_symbol_gap_days_warn", 365),
+            "max_symbol_gap_days_block": self.get_config_value("gap_analysis.gate.max_symbol_gap_days_block", 1095),
         }
 
-    @compatible_data_access
     def analyze_gaps(
         self,
         symbols: list[str] | None = None,
@@ -407,9 +401,7 @@ class GapAnalysisService(UnifiedBaseManager):
                 # 根据数据类型转换为基线数据类型
 
                 if data_type in [GapDataType.STOCK, GapDataType.FUND_DATA, GapDataType.INDEX_DAILY]:
-                    baseline_data_type_str = self._convert_to_baseline_data_type(
-                        data_type, trace_id
-                    )
+                    baseline_data_type_str = self._convert_to_baseline_data_type(data_type, trace_id)
 
                     # 转换为BaselineDataType
 
@@ -422,9 +414,7 @@ class GapAnalysisService(UnifiedBaseManager):
                     try:
                         # 计算基线日期范围
 
-                        start_date_str, end_date_str = calculate_date_range(
-                            end_date=end_date_obj, data_type=None
-                        )
+                        start_date_str, end_date_str = calculate_date_range(end_date=end_date_obj, data_type=None)
 
                         # 验证日期范围
 
@@ -436,9 +426,7 @@ class GapAnalysisService(UnifiedBaseManager):
                             if start_date_obj > end_date_parsed:
                                 raise ValidationError("基线开始日期不能晚于结束日期")
 
-                        self.logger.info(
-                            f"计算基线数据日期范围: {start_date_str} to {end_date_str}"
-                        )
+                        self.logger.info(f"计算基线数据日期范围: {start_date_str} to {end_date_str}")
 
                     except Exception as e:
                         error_msg = f"计算基线数据日期范围失败: {e}"
@@ -479,9 +467,7 @@ class GapAnalysisService(UnifiedBaseManager):
 
             # Generate cache key键
 
-            cache_key = self._generate_cache_key(
-                symbols, data_type, use_full_market, baseline_summary_hash
-            )
+            cache_key = self._generate_cache_key(symbols, data_type, use_full_market, baseline_summary_hash)
 
             if not force_refresh:
                 cached_result = self._get_cached_result(cache_key)
@@ -517,9 +503,7 @@ class GapAnalysisService(UnifiedBaseManager):
 
             # 分析缺口
 
-            gaps = self._analyze_gaps_for_symbols(
-                target_symbols, data_type, trace_id, use_full_market
-            )
+            gaps = self._analyze_gaps_for_symbols(target_symbols, data_type, trace_id, use_full_market)
 
             # 如果返回的是GapAnalysisResult，直接返回
 
@@ -534,9 +518,7 @@ class GapAnalysisService(UnifiedBaseManager):
 
             # 应用Gate门禁策略
 
-            gate_decision, gate_message = self._apply_gate_strategy(
-                gaps, estimated_time, estimated_volume
-            )
+            gate_decision, gate_message = self._apply_gate_strategy(gaps, estimated_time, estimated_volume)
 
             # Gate门禁处理
             # 移除降级处理逻辑，警告时也直接返回结果
@@ -761,25 +743,20 @@ class GapAnalysisService(UnifiedBaseManager):
 
                     if baseline and baseline.stock_details:
                         self.logger.info(
-                            f"DataBaselineService获取到基金数据股票列表 "
-                            f"{len(baseline.stock_details)} 只"
+                            f"DataBaselineService获取到基金数据股票列表 " f"{len(baseline.stock_details)} 只"
                         )
 
                         return list(baseline.stock_details.keys())
 
                     else:
-                        self.logger.warning(
-                            "DataBaselineService未获取到基金数据股票列表，使用UniverseResolver"
-                        )
+                        self.logger.warning("DataBaselineService未获取到基金数据股票列表，使用UniverseResolver")
 
                         return self.universe_resolver.get_symbols_by_type(
                             AssetType.STOCK, include_st=True, include_delisted=True
                         )
 
                 except Exception as e:
-                    self.logger.warning(
-                        f"DataBaselineService获取基金数据股票列表失败: {e}, 使用UniverseResolver"
-                    )
+                    self.logger.warning(f"DataBaselineService获取基金数据股票列表失败: {e}, 使用UniverseResolver")
 
                     return self.universe_resolver.get_symbols_by_type(
                         AssetType.STOCK, include_st=True, include_delisted=True
@@ -1041,9 +1018,7 @@ class GapAnalysisService(UnifiedBaseManager):
             "baseline_expected_records": expected_records,
             "baseline_active_days": baseline_active_days,
             "actual_covered_days": actual_covered_days,
-            "coverage_ratio": (
-                actual_covered_days / baseline_active_days if baseline_active_days > 0 else 0
-            ),
+            "coverage_ratio": (actual_covered_days / baseline_active_days if baseline_active_days > 0 else 0),
             "lifecycle_info": {
                 "status": lifecycle.status.value,
                 "list_date": lifecycle.list_date,
@@ -1097,69 +1072,102 @@ class GapAnalysisService(UnifiedBaseManager):
             )
             raise GapAnalysisException(f": {exc}") from exc
 
-    def _get_actual_data_coverage(
-        self, symbol: str, data_type: GapDataType, asset_info: Any
-    ) -> dict[str, Any]:
-        """(CatalogService
-
-
-
-
+    def _get_actual_data_coverage(self, symbol: str, data_type: GapDataType, asset_info: Any) -> dict[str, Any]:
+        """使用准确覆盖率分析器获取数据覆盖情况
+        
+        替代原有的CatalogService.get_symbol_coverage调用，
+        使用基于交易日历和数据基线的准确分析。
 
         Args:
-
-
-            symbol:
-
-
-            data_type:
-
-
-            asset_info:
-
-
-
-
+            symbol: 标的代码
+            data_type: 数据类型
+            asset_info: 资产信息
 
         Returns:
-
-
-
-
-
+            覆盖率信息字典，兼容原有格式
         """
-
-        # ?
-
+        
+        # 确定分析日期范围
         if hasattr(asset_info, "list_date") and asset_info.list_date:
             start_date = max(
                 datetime.strptime(asset_info.list_date, "%Y-%m-%d").date(),
                 (datetime.now().date() - timedelta(days=self.full_market_lookback_years * 365)),
             )
-
         else:
-            start_date = datetime.now().date() - timedelta(
-                days=self.full_market_lookback_years * 365
-            )
+            start_date = datetime.now().date() - timedelta(days=self.full_market_lookback_years * 365)
 
         if hasattr(asset_info, "delist_date") and asset_info.delist_date:
-            end_date = min(
-                datetime.strptime(asset_info.delist_date, "%Y-%m-%d").date(), datetime.now().date()
-            )
-
+            end_date = min(datetime.strptime(asset_info.delist_date, "%Y-%m-%d").date(), datetime.now().date())
         else:
             end_date = datetime.now().date()
 
-        # CatalogService(C: )
+        # 使用准确覆盖率分析器
+        try:
+            coverage_result = self.coverage_analyzer.analyze_symbol_coverage(
+                symbol=symbol,
+                data_type=data_type.value,  # 转换为字符串
+                date_range=DateRange(
+                    start_date=start_date.strftime("%Y-%m-%d"),
+                    end_date=end_date.strftime("%Y-%m-%d")
+                ),
+                accuracy_level=CoverageAccuracy.ENHANCED
+            )
+            
+            # 转换为兼容格式
+            return self._convert_accurate_coverage_to_legacy_format(coverage_result)
+            
+        except Exception as exc:
+            self.logger.error(f"准确覆盖率分析失败 {symbol}/{data_type}: {exc}")
+            # 使用新的告警降级策略
+            catalog_data_type = unified_data_type_manager.get_catalog_string(data_type)
+            return self._fallback_symbol_coverage_with_warning(
+                symbol=symbol,
+                data_type=catalog_data_type,
+                start_date=start_date.strftime("%Y-%m-%d"),
+                end_date=end_date.strftime("%Y-%m-%d"),
+                trace_id=generate_trace_id()
+            )
 
-        catalog_data_type = unified_data_type_manager.get_catalog_string(data_type)
-
-        return self.catalog_service.get_symbol_coverage(
-            symbol=symbol,
-            data_type=catalog_data_type,
-            start_date=start_date.strftime("%Y-%m-%d"),
-            end_date=end_date.strftime("%Y-%m-%d"),
-        )
+    def _convert_accurate_coverage_to_legacy_format(self, coverage: AccurateSymbolCoverage) -> dict[str, Any]:
+        """将准确覆盖率结果转换为兼容的旧格式
+        
+        Args:
+            coverage: 准确覆盖率分析结果
+            
+        Returns:
+            兼容旧格式的字典
+        """
+        # 转换覆盖范围
+        covered_ranges = []
+        for range_info in coverage.coverage_ranges:
+            covered_ranges.append({
+                "start_date": range_info.start_date,
+                "end_date": range_info.end_date,
+                "trading_days": range_info.trading_days,
+                "file_count": range_info.file_count,
+                "total_size_bytes": range_info.total_size_bytes,
+                "record_count": range_info.record_count
+            })
+        
+        return {
+            "symbol": coverage.symbol,
+            "data_type": coverage.data_type,
+            "date_range": {
+                "start_date": coverage.analysis_period.start_date,
+                "end_date": coverage.analysis_period.end_date
+            },
+            "covered_ranges": covered_ranges,
+            "total_files": coverage.total_files,
+            "total_size_bytes": coverage.total_size_bytes,
+            "total_records": coverage.total_records,
+            "coverage_ratio": coverage.coverage_ratio,
+            "quality_score": coverage.quality_metrics.overall_score,
+            "business_ready": coverage.business_ready,
+            "last_updated": coverage.last_updated,
+            # 兼容性字段
+            "file_count": coverage.total_files,
+            "record_count": coverage.total_records
+        }
 
     def _identify_gaps_from_coverage(
         self,
@@ -1238,11 +1246,7 @@ class GapAnalysisService(UnifiedBaseManager):
                         start_date=start_date,
                         end_date=end_date,
                         gap_days=gap_days,
-                        priority="critical"
-                        if gap_days > 365
-                        else "high"
-                        if gap_days > 100
-                        else "normal",
+                        priority="critical" if gap_days > 365 else "high" if gap_days > 100 else "normal",
                         metadata={"coverage_status": "partial_data"},
                     )
                 )
@@ -1321,8 +1325,7 @@ class GapAnalysisService(UnifiedBaseManager):
         if gaps_count >= self.gate_thresholds["max_gaps_block"]:
             return (
                 GateDecision.BLOCK,
-                f"Too many gaps ({gaps_count}), exceeds block threshold "
-                f"{self.gate_thresholds['max_gaps_block']}",
+                f"Too many gaps ({gaps_count}), exceeds block threshold " f"{self.gate_thresholds['max_gaps_block']}",
             )
 
         if gaps_count >= self.gate_thresholds["max_gaps_warn"]:
@@ -1416,9 +1419,7 @@ class GapAnalysisService(UnifiedBaseManager):
             "suggestions": suggestions,
         }
 
-    def _diagnose_empty_stock_pool(
-        self, data_type: GapDataType, use_full_market: bool
-    ) -> dict[str, Any]:
+    def _diagnose_empty_stock_pool(self, data_type: GapDataType, use_full_market: bool) -> dict[str, Any]:
         """Explain why the target symbol universe is empty."""
 
         diagnosis = {
@@ -1492,9 +1493,7 @@ class GapAnalysisService(UnifiedBaseManager):
                 "Unified cache key generation failed, falling back to legacy format: %s",
                 exc,
             )
-            return self._generate_legacy_cache_key(
-                symbols, data_type, use_full_market, baseline_summary_hash
-            )
+            return self._generate_legacy_cache_key(symbols, data_type, use_full_market, baseline_summary_hash)
 
     def _generate_legacy_cache_key(
         self,
@@ -1618,9 +1617,7 @@ class GapAnalysisService(UnifiedBaseManager):
         }
         return type_mapping.get(data_type, "stock_daily")
 
-    def _check_metadata_integrity(
-        self, symbols: list[str], data_type: GapDataType, trace_id: str
-    ) -> dict[str, Any]:
+    def _check_metadata_integrity(self, symbols: list[str], data_type: GapDataType, trace_id: str) -> dict[str, Any]:
         """检查元数据完整性"""
         # 简化实现，实际项目中需要根据具体需求实现
         return {
@@ -1764,20 +1761,14 @@ class GapAnalysisService(UnifiedBaseManager):
                         "total_gaps": total_gaps,
                         "total_estimated_time_minutes": total_time,
                         "total_estimated_volume_mb": total_volume,
-                        "success_count": len(
-                            [r for r in results.values() if r.gate_decision != GateDecision.BLOCK]
-                        ),
-                        "error_count": len(
-                            [r for r in results.values() if r.gate_decision == GateDecision.BLOCK]
-                        ),
+                        "success_count": len([r for r in results.values() if r.gate_decision != GateDecision.BLOCK]),
+                        "error_count": len([r for r in results.values() if r.gate_decision == GateDecision.BLOCK]),
                     },
                     "parameters": {
                         "symbols_count": len(symbols) if symbols else 0,
                         "use_full_market": use_full_market,
                         "force_refresh": force_refresh,
-                        "analysis_duration_seconds": (
-                            datetime.now() - analysis_start_time
-                        ).total_seconds(),
+                        "analysis_duration_seconds": (datetime.now() - analysis_start_time).total_seconds(),
                     },
                 },
                 trace_id=trace_id,
@@ -1865,6 +1856,319 @@ class GapAnalysisService(UnifiedBaseManager):
             force_refresh=force_refresh,
             trace_id=trace_id,
         )
+
+    # ========== 新增：准确覆盖率分析接口 ==========
+    
+    def get_accurate_symbol_coverage(
+        self,
+        symbol: str,
+        data_type: str,
+        date_range: DateRange | None = None,
+        accuracy_level: CoverageAccuracy = CoverageAccuracy.ENHANCED,
+        trace_id: str | None = None
+    ) -> AccurateSymbolCoverage:
+        """获取准确的符号覆盖率分析
+        
+        基于交易日历和数据基线的准确覆盖率分析，替代CatalogService的不准确方法。
+        
+        Args:
+            symbol: 标的代码
+            data_type: 数据类型
+            date_range: 分析日期范围，如果为None则使用默认范围
+            accuracy_level: 准确性级别
+            trace_id: 追踪ID
+            
+        Returns:
+            AccurateSymbolCoverage: 准确的符号覆盖率分析结果
+        """
+        if trace_id is None:
+            trace_id = generate_trace_id()
+            
+        audit_logger.log(
+            stage="accurate_coverage_analysis",
+            event="symbol_coverage_request",
+            data={
+                "symbol": symbol,
+                "data_type": data_type,
+                "date_range": date_range.to_dict() if date_range else None,
+                "accuracy_level": accuracy_level.value
+            },
+            trace_id=trace_id
+        )
+        
+        try:
+            return self.coverage_analyzer.analyze_symbol_coverage(
+                symbol=symbol,
+                data_type=data_type,
+                date_range=date_range,
+                accuracy_level=accuracy_level
+            )
+        except Exception as exc:
+            audit_logger.log(
+                stage="accurate_coverage_analysis",
+                event="symbol_coverage_error",
+                data={"error": str(exc), "symbol": symbol, "data_type": data_type},
+                trace_id=trace_id
+            )
+            raise GapAnalysisException(f"准确覆盖率分析失败 {symbol}/{data_type}: {exc}") from exc
+
+    def get_accurate_data_type_coverage(
+        self,
+        data_type: str,
+        symbols: list[str] | None = None,
+        date_range: DateRange | None = None,
+        accuracy_level: CoverageAccuracy = CoverageAccuracy.ENHANCED,
+        trace_id: str | None = None
+    ) -> AccurateDataTypeCoverage:
+        """获取准确的数据类型覆盖率分析
+        
+        基于交易日历和数据基线的准确覆盖率分析，替代CatalogService的不准确方法。
+        
+        Args:
+            data_type: 数据类型
+            symbols: 标的代码列表，如果为None则使用全市场
+            date_range: 分析日期范围，如果为None则使用默认范围
+            accuracy_level: 准确性级别
+            trace_id: 追踪ID
+            
+        Returns:
+            AccurateDataTypeCoverage: 准确的数据类型覆盖率分析结果
+        """
+        if trace_id is None:
+            trace_id = generate_trace_id()
+            
+        audit_logger.log(
+            stage="accurate_coverage_analysis",
+            event="data_type_coverage_request",
+            data={
+                "data_type": data_type,
+                "symbols_count": len(symbols) if symbols else None,
+                "date_range": date_range.to_dict() if date_range else None,
+                "accuracy_level": accuracy_level.value
+            },
+            trace_id=trace_id
+        )
+        
+        try:
+            return self.coverage_analyzer.analyze_data_type_coverage(
+                data_type=data_type,
+                symbols=symbols,
+                date_range=date_range,
+                accuracy_level=accuracy_level
+            )
+        except Exception as exc:
+            audit_logger.log(
+                stage="accurate_coverage_analysis",
+                event="data_type_coverage_error",
+                data={"error": str(exc), "data_type": data_type},
+                trace_id=trace_id
+            )
+            raise GapAnalysisException(f"准确覆盖率分析失败 {data_type}: {exc}") from exc
+
+    def get_legacy_symbol_coverage(
+        self,
+        symbol: str,
+        data_type: str,
+        start_date: str,
+        end_date: str,
+        trace_id: str | None = None
+    ) -> dict[str, Any]:
+        """获取兼容旧格式的符号覆盖率
+        
+        为了向后兼容，提供与CatalogService.get_symbol_coverage相同的接口。
+        内部使用准确覆盖率分析器，但返回旧格式。
+        
+        Args:
+            symbol: 标的代码
+            data_type: 数据类型
+            start_date: 开始日期 (YYYY-MM-DD)
+            end_date: 结束日期 (YYYY-MM-DD)
+            trace_id: 追踪ID
+            
+        Returns:
+            dict: 兼容旧格式的覆盖率信息
+        """
+        if trace_id is None:
+            trace_id = generate_trace_id()
+            
+        # 获取目录数据类型字符串
+        if isinstance(data_type, str):
+            catalog_data_type = data_type
+        else:
+            catalog_data_type = unified_data_type_manager.get_catalog_string(data_type)
+            
+        try:
+            # 使用准确覆盖率分析器
+            coverage_result = self.coverage_analyzer.analyze_symbol_coverage(
+                symbol=symbol,
+                data_type=catalog_data_type,
+                start_date=start_date,
+                end_date=end_date,
+                accuracy_level=CoverageAccuracy.ENHANCED,
+                include_gaps=True,
+                include_quality_metrics=True
+            )
+            
+            # 使用CoverageFormatAdapter进行转换，确保缓存机制生效
+            from core.adapters.coverage_format_adapter import get_coverage_format_adapter
+            coverage_adapter = get_coverage_format_adapter()
+            return coverage_adapter.accurate_to_legacy_symbol_coverage(coverage_result, trace_id)
+            
+        except Exception as exc:
+            self.logger.warning(f"准确覆盖率分析失败，降级到基础扫描 {symbol}/{data_type}: {exc}")
+            # 使用新的告警降级策略
+            return self._fallback_symbol_coverage_with_warning(
+                symbol=symbol,
+                data_type=catalog_data_type,
+                start_date=start_date,
+                end_date=end_date,
+                trace_id=trace_id
+            )
+
+    def _fallback_symbol_coverage_with_warning(
+        self, 
+        symbol: str, 
+        data_type: str, 
+        start_date: str = None, 
+        end_date: str = None,
+        trace_id: str = None
+    ) -> dict[str, Any]:
+        """准确分析器失败时的降级策略，带告警提示
+        
+        Args:
+            symbol: 标的代码
+            data_type: 数据类型
+            start_date: 开始日期 (YYYY-MM-DD)
+            end_date: 结束日期 (YYYY-MM-DD)
+            trace_id: 追踪ID
+            
+        Returns:
+            降级的覆盖率信息，包含告警标识
+        """
+        if not trace_id:
+            trace_id = generate_trace_id()
+            
+        # 记录降级告警
+        self.logger.warning(
+            f"覆盖率分析降级告警: {symbol}/{data_type} - 准确分析器不可用，使用基础统计",
+            extra={
+                "trace_id": trace_id,
+                "symbol": symbol,
+                "data_type": data_type,
+                "fallback_reason": "accurate_analyzer_failed",
+                "stage": "coverage_analysis_fallback"
+            }
+        )
+        
+        # 审计日志记录
+        audit_logger.log(
+            stage="coverage_analysis",
+            event="覆盖率分析降级",
+            data={
+                "trace_id": trace_id,
+                "symbol": symbol,
+                "data_type": data_type,
+                "fallback_strategy": "basic_statistics",
+                "action": "fallback_with_warning"
+            },
+            level="WARNING"
+        )
+        
+        # 创建基础的覆盖率结果，带降级标识
+        fallback_result = {
+            "symbol": symbol,
+            "data_type": data_type,
+            "covered_ranges": [],
+            "total_files": 0,
+            "file_size_mb": 0.0,
+            "total_records": 0,
+            "analysis_status": "fallback_used",
+            "fallback_reason": "accurate_analyzer_unavailable",
+            "warning_message": "使用基础统计，可能不够准确",
+            "trace_id": trace_id,
+            "analysis_timestamp": datetime.now().isoformat()
+        }
+        
+        # 即使是降级结果，也通过CoverageFormatAdapter进行缓存
+        # 这样可以确保缓存机制在所有情况下都能正常工作
+        try:
+            from core.adapters.coverage_format_adapter import get_coverage_format_adapter
+            coverage_adapter = get_coverage_format_adapter()
+            
+            # 将降级结果包装成可缓存的格式
+            # 注意：这里直接返回fallback_result，因为它已经是旧格式
+            # 但我们仍然通过adapter来触发缓存机制
+            cache_key = f"fallback_{symbol}_{data_type}_{start_date}_{end_date}"
+            coverage_adapter._cache_result(cache_key, fallback_result)
+            
+            return fallback_result
+            
+        except Exception as cache_exc:
+            self.logger.debug(f"降级结果缓存失败: {cache_exc}")
+            return fallback_result
+
+    def _fallback_data_type_coverage_with_warning(
+        self,
+        data_type: str,
+        symbols: list[str] = None,
+        start_date: str = None,
+        end_date: str = None,
+        trace_id: str = None
+    ) -> dict[str, Any]:
+        """数据类型覆盖率分析失败时的降级策略，带告警提示
+        
+        Args:
+            data_type: 数据类型
+            symbols: 指定标的列表
+            start_date: 开始日期
+            end_date: 结束日期
+            trace_id: 追踪ID
+            
+        Returns:
+            降级的数据类型覆盖率信息
+        """
+        if not trace_id:
+            trace_id = generate_trace_id()
+            
+        # 记录降级告警
+        self.logger.warning(
+            f"数据类型覆盖率分析降级告警: {data_type} - 准确分析器不可用，使用基础统计",
+            extra={
+                "trace_id": trace_id,
+                "data_type": data_type,
+                "symbols_count": len(symbols) if symbols else 0,
+                "fallback_reason": "accurate_analyzer_failed",
+                "stage": "data_type_coverage_fallback"
+            }
+        )
+        
+        # 审计日志记录
+        audit_logger.warning(
+            "数据类型覆盖率分析降级",
+            extra={
+                "trace_id": trace_id,
+                "data_type": data_type,
+                "symbols_requested": len(symbols) if symbols else 0,
+                "fallback_strategy": "empty_result",
+                "stage": "coverage_analysis",
+                "action": "fallback_with_warning"
+            }
+        )
+        
+        # 返回基础的空结果，带降级标识
+        return {
+            "data_type": data_type,
+            "symbols_count": 0,
+            "total_files": 0,
+            "total_size_mb": 0.0,
+            "total_records": 0,
+            "symbol_coverage": {},
+            "analysis_status": "fallback_used",
+            "fallback_reason": "accurate_analyzer_unavailable", 
+            "warning_message": "使用基础统计，可能不够准确",
+            "trace_id": trace_id,
+            "analysis_timestamp": datetime.now().isoformat()
+        }
 
 
 # 全局实例

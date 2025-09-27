@@ -512,15 +512,50 @@ class CatalogUIDataService:
 
         try:
             catalog_string = unified_data_type_manager.get_catalog_string(data_type)
-            coverage = self.catalog_service.get_data_type_coverage(
-                catalog_string, start_date=None, end_date=None
+            # 使用GapAnalysisService的数据类型级别覆盖率接口
+            from contracts.coverage_analysis_contract import CoverageAccuracy
+            
+            coverage_result = self.gap_analysis_service.get_accurate_data_type_coverage(
+                data_type=catalog_string,
+                symbols=None,  # 全市场分析
+                date_range=None,  # 使用默认日期范围
+                accuracy_level=CoverageAccuracy.ENHANCED
             )
+            
+            # 转换为兼容格式
+            coverage = {
+                "symbol": "ALL",  # 数据类型级别
+                "data_type": catalog_string,
+                "coverage_percentage": coverage_result.overall_coverage_percentage,
+                "file_count": coverage_result.total_files,
+                "total_size_mb": coverage_result.total_size_mb,
+                "covered_symbols": coverage_result.covered_symbols_count,
+                "total_symbols": coverage_result.total_symbols_count,
+                "date_range_start": coverage_result.date_range.start.isoformat() if coverage_result.date_range else None,
+                "date_range_end": coverage_result.date_range.end.isoformat() if coverage_result.date_range else None,
+                "last_updated": coverage_result.analysis_timestamp.isoformat(),
+                "quality_score": coverage_result.data_quality_score
+            }
+            
             if coverage is not None:
                 self._coverage_cache[cache_key] = (datetime.now(), coverage)
             return coverage
         except Exception as exc:  # noqa: BLE001
             self.logger.error(f"获取 {data_type} 覆盖信息失败: {exc}", exc_info=True)
-            return None
+            # 降级到GapAnalysisService的告警降级方法
+            try:
+                coverage = self.gap_analysis_service._fallback_data_type_coverage_with_warning(
+                    data_type=catalog_string,
+                    symbols=None,
+                    start_date=None,
+                    end_date=None
+                )
+                if coverage is not None:
+                    self._coverage_cache[cache_key] = (datetime.now(), coverage)
+                return coverage
+            except Exception as fallback_exc:  # noqa: BLE001
+                self.logger.error(f"降级获取 {data_type} 覆盖信息也失败: {fallback_exc}", exc_info=True)
+                return None
 
     def _summarize_symbol_coverage(
         self,
@@ -645,6 +680,17 @@ class CatalogUIDataService:
                 )
         except Exception as e:
             self.logger.error(f"清理缓存失败: {e}", exc_info=True)
+
+    def get_data_type_coverage(self, data_type: DataType) -> dict[str, Any] | None:
+        """获取数据类型覆盖率信息
+        
+        Args:
+            data_type: 数据类型枚举
+            
+        Returns:
+            dict: 覆盖率信息字典，如果获取失败则返回None
+        """
+        return self._get_coverage_info(data_type)
 
     def get_cache_info(self) -> dict[str, Any]:
         """获取详细缓存信息"""

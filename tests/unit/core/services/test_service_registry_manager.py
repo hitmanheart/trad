@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from core.exceptions import ServiceRegistrationError
-from core.interfaces.i_unified_service_registry import ServiceRegistration, ServiceType
+from core.interfaces.i_unified_service_registry import ServiceType
 from core.services.service_registry_manager import ServiceRegistryManager
 
 

@@ -112,7 +112,10 @@ class ZonedEvolutionRunner:
                 "volatility": 0.1,
             },
         }
-        self.strategy_evaluator = StrategyEvaluator(backtesting_engine=backtest_engine, fitness_weights=fitness_weights)
+        self.strategy_evaluator = StrategyEvaluator(
+            backtesting_engine=backtest_engine, 
+            fitness_weights=fitness_weights
+        )
 
     def run_zoned_evolution(
         self,
@@ -143,9 +146,13 @@ class ZonedEvolutionRunner:
 
             # 2. 分区进化
             if parallel and len(partitions) > 1:
-                results = self._run_parallel_evolution(partitions, max_generations, population_size, symbol)
+                results = self._run_parallel_evolution(
+                    partitions, max_generations, population_size, symbol
+                )
             else:
-                results = self._run_sequential_evolution(partitions, max_generations, population_size, symbol)
+                results = self._run_sequential_evolution(
+                    partitions, max_generations, population_size, symbol
+                )
             logger.info(f"成功注册 {len(results)} 个环境专家策略")
             return results
         except Exception as e:
@@ -252,7 +259,10 @@ class ZonedEvolutionRunner:
                 "environment": environment,
             }
             # 3. 注册策略
-            strategy_id = self.strategy_manager.register_strategy(strategy_config, environment=f"{environment}_expert")
+            strategy_id = self.strategy_manager.register_strategy(
+                strategy_config, 
+                environment=f"{environment}_expert"
+            )
             # 4. 计算性能指标
             performance_metrics = self._evaluate_strategy(strategy_config, env_data, symbol)
             return ZonedEvolutionResult(

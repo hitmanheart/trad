@@ -21,10 +21,8 @@ from config.path_manager import PathManager
 
 # from infra.persistence.fingerprint_manager import FingerprintManager  # 已集成到CatalogService中
 from core.audit import audit_logger, generate_trace_id
-from core.config.data_type_compatibility import (
-    compatible_data_access,
-    validate_data_type_usage,
-)
+
+# 移除兼容性导入 - fund→fund_data迁移完成
 from trad_data.metadata import SUPPORTED_DATA_TYPES
 from trad_data.metadata.metadata_config import get_data_type_config
 
@@ -130,13 +128,12 @@ class CatalogService:
             self.logger.warning(f"计算文件指纹失败 {file_path}: {e}")
             return ""
 
-    @compatible_data_access
     def scan_data_directory(self, data_type: str) -> list[CatalogEntry]:
         """扫描指定数据类型的目录
 
         Args:
-            data_type: 数据类型 (stock_daily, fund_data/fund, index_daily等)
-                      支持新旧键名, 推荐使用新键名
+            data_type: 数据类型 (stock_daily, fund_data, index_daily等)
+                      仅支持标准键名，不再兼容fund旧键名
 
         Returns:
             目录条目列表
@@ -160,8 +157,7 @@ class CatalogService:
             # 使用线程池并行处理文件指纹计算
             with ThreadPoolExecutor(max_workers=4) as executor:
                 future_to_file = {
-                    executor.submit(self._process_file, file_path, data_type): file_path
-                    for file_path in csv_files
+                    executor.submit(self._process_file, file_path, data_type): file_path for file_path in csv_files
                 }
 
                 for future in as_completed(future_to_file):
@@ -257,12 +253,7 @@ class CatalogService:
                 # 检查是否为 000001.SZ 格式
                 if "." in symbol_part:
                     parts = symbol_part.split(".")
-                    if (
-                        len(parts) == 2
-                        and parts[0].isdigit()
-                        and len(parts[0]) == 6
-                        and parts[1] in ["SH", "SZ"]
-                    ):
+                    if len(parts) == 2 and parts[0].isdigit() and len(parts[0]) == 6 and parts[1] in ["SH", "SZ"]:
                         return f"{parts[1]}{parts[0]}"  # SZ000001
 
                 # 检查是否为纯6位数字
@@ -270,23 +261,14 @@ class CatalogService:
                     return symbol_part
 
                 # 检查是否为SH/SZ前缀格式
-                if (
-                    symbol_part.startswith(("SH", "SZ"))
-                    and len(symbol_part) == 8
-                    and symbol_part[2:].isdigit()
-                ):
+                if symbol_part.startswith(("SH", "SZ")) and len(symbol_part) == 8 and symbol_part[2:].isdigit():
                     return symbol_part
 
             # 处理不带下划线的格式
             elif "." in name:
                 # 处理000001.SZ格式 -> SZ000001
                 parts = name.split(".")
-                if (
-                    len(parts) == 2
-                    and parts[0].isdigit()
-                    and len(parts[0]) == 6
-                    and parts[1] in ["SH", "SZ"]
-                ):
+                if len(parts) == 2 and parts[0].isdigit() and len(parts[0]) == 6 and parts[1] in ["SH", "SZ"]:
                     return f"{parts[1]}{parts[0]}"
 
             # 处理纯数字格式
@@ -463,22 +445,18 @@ class CatalogService:
 
         return False
 
-    @compatible_data_access
     def build_snapshot(self, data_types: list[str] | None = None) -> CatalogSnapshot:
         """构建目录快照
 
         Args:
             data_types: 要扫描的数据类型列表, 如果为None则扫描所有类型
-                       支持新旧键名 ('fund_data'/'fund', 'stock', 'news', 'policy')
+                       仅支持标准键名 ('fund_data', 'stock', 'news', 'policy')
 
         Returns:
             目录快照
         """
         if data_types is None:
             data_types = list(SUPPORTED_DATA_TYPES.keys())
-        else:
-            # 验证和标准化数据类型
-            data_types = validate_data_type_usage(data_types)
 
         all_entries = []
         total_size = 0
@@ -487,9 +465,7 @@ class CatalogService:
         from core.audit import generate_trace_id
 
         trace_id = generate_trace_id()
-        audit_logger.log(
-            stage="catalog_build_start", trace_id=trace_id, data={"data_types": data_types}
-        )
+        audit_logger.log(stage="catalog_build_start", trace_id=trace_id, data={"data_types": data_types})
 
         try:
             for data_type in data_types:
@@ -504,9 +480,7 @@ class CatalogService:
                 "total_size": total_size,
                 "data_types": data_types,
             }
-            snapshot_digest = hashlib.sha256(
-                json.dumps(snapshot_data, sort_keys=True).encode()
-            ).hexdigest()[:16]
+            snapshot_digest = hashlib.sha256(json.dumps(snapshot_data, sort_keys=True).encode()).hexdigest()[:16]
 
             # 创建快照
             snapshot = CatalogSnapshot(
@@ -702,9 +676,7 @@ class CatalogService:
                 "entries": [entry.__dict__ for entry in updated_entries],
                 "timestamp": datetime.now().isoformat(),
             }
-            snapshot_digest = hashlib.sha256(
-                json.dumps(snapshot_data, sort_keys=True).encode()
-            ).hexdigest()[:16]
+            snapshot_digest = hashlib.sha256(json.dumps(snapshot_data, sort_keys=True).encode()).hexdigest()[:16]
 
             new_snapshot = CatalogSnapshot(
                 timestamp=datetime.now(),
@@ -733,9 +705,7 @@ class CatalogService:
             return new_snapshot
 
         except Exception as e:
-            audit_logger.log(
-                stage="catalog_refresh_error", trace_id=trace_id, data={"error": str(e)}
-            )
+            audit_logger.log(stage="catalog_refresh_error", trace_id=trace_id, data={"error": str(e)})
             # 刷新失败时回退到全量构建
             self.logger.warning(f"增量刷新失败, 回退到全量构建: {e}")
             return self.build_snapshot()
@@ -781,195 +751,6 @@ class CatalogService:
         """
         entries = self.get_entries_by_data_type(data_type)
         return {entry.symbol for entry in entries}
-
-    def get_symbol_coverage(
-        self,
-        symbol: str,
-        data_type: str,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> dict[str, Any]:
-        """获取指定标的的数据覆盖状态
-
-        Args:
-            symbol: 标的代码
-            data_type: 数据类型
-            start_date: 开始日期 (YYYY-MM-DD)
-            end_date: 结束日期 (YYYY-MM-DD)
-
-        Returns:
-            数据覆盖信息字典
-        """
-        entries = [e for e in self.get_entries_by_symbol(symbol) if e.data_type == data_type]
-
-        if not entries:
-            return {
-                "symbol": symbol,
-                "data_type": data_type,
-                "covered_ranges": [],
-                "total_files": 0,
-                "file_size_mb": 0,
-                "total_records": 0,
-            }
-
-        # 过滤日期范围
-        filtered_entries = entries
-        if start_date or end_date:
-            filtered_entries = []
-            for entry in entries:
-                if entry.date_start and entry.date_end:
-                    entry_start = entry.date_start
-                    entry_end = entry.date_end
-
-                    # 检查日期范围重叠
-                    if start_date and entry_end < start_date:
-                        continue
-                    if end_date and entry_start > end_date:
-                        continue
-
-                    filtered_entries.append(entry)
-
-        # 构建覆盖范围
-        covered_ranges = []
-        total_records = 0
-        total_size = 0
-
-        for entry in filtered_entries:
-            if entry.date_start and entry.date_end:
-                covered_ranges.append(
-                    {
-                        "start": entry.date_start,
-                        "end": entry.date_end,
-                        "records": entry.records or 0,
-                        "file_path": entry.file_path,
-                    }
-                )
-            total_records += entry.records or 0
-            total_size += entry.file_size
-
-        # 合并连续的日期范围
-        if covered_ranges:
-            covered_ranges.sort(key=lambda x: x["start"])
-            merged_ranges = self._merge_date_ranges(covered_ranges)
-        else:
-            merged_ranges = []
-
-        return {
-            "symbol": symbol,
-            "data_type": data_type,
-            "covered_ranges": merged_ranges,
-            "total_files": len(filtered_entries),
-            "file_size_mb": round(total_size / (1024 * 1024), 2),
-            "total_records": total_records,
-        }
-
-    def get_data_type_coverage(
-        self,
-        data_type: str,
-        symbols: list[str] | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> dict[str, Any]:
-        """获取数据类型的整体覆盖状态
-
-        Args:
-            data_type: 数据类型
-            symbols: 指定标的列表, None表示所有标的
-            start_date: 开始日期 (YYYY-MM-DD)
-            end_date: 结束日期 (YYYY-MM-DD)
-
-        Returns:
-            数据类型覆盖信息字典
-        """
-        all_entries = self.get_entries_by_data_type(data_type)
-
-        if symbols:
-            all_entries = [e for e in all_entries if e.symbol in symbols]
-
-        # 按symbol分组统计
-        symbol_coverage = {}
-        for entry in all_entries:
-            if entry.symbol not in symbol_coverage:
-                symbol_coverage[entry.symbol] = []
-            symbol_coverage[entry.symbol].append(entry)
-
-        # 统计每个symbol的覆盖情况
-        coverage_summary = {}
-        total_files = 0
-        total_size = 0
-        total_records = 0
-
-        for symbol, _entries in symbol_coverage.items():
-            symbol_info = self.get_symbol_coverage(symbol, data_type, start_date, end_date)
-            coverage_summary[symbol] = symbol_info
-            total_files += symbol_info["total_files"]
-            total_size += symbol_info["file_size_mb"]
-            total_records += symbol_info["total_records"]
-
-        return {
-            "data_type": data_type,
-            "symbols_count": len(coverage_summary),
-            "total_files": total_files,
-            "total_size_mb": round(total_size, 2),
-            "total_records": total_records,
-            "symbol_coverage": coverage_summary,
-        }
-
-    def _merge_date_ranges(self, ranges: list[dict[str, Any]]) -> list[dict[str, str]]:
-        """合并连续的日期范围
-
-        Args:
-            ranges: 日期范围列表, 每个元素包含start、end等字段
-
-        Returns:
-            合并后的日期范围列表
-        """
-        if not ranges:
-            return []
-
-        # 按开始日期排序
-        sorted_ranges = sorted(ranges, key=lambda x: x["start"])
-        merged = []
-
-        current_start = sorted_ranges[0]["start"]
-        current_end = sorted_ranges[0]["end"]
-
-        for range_info in sorted_ranges[1:]:
-            # 检查是否连续或重叠
-            if range_info["start"] <= current_end or self._is_consecutive_date(
-                current_end, range_info["start"]
-            ):
-                # 合并范围
-                current_end = max(current_end, range_info["end"])
-            else:
-                # 添加当前范围, 开始新范围
-                merged.append({"start": current_start, "end": current_end})
-                current_start = range_info["start"]
-                current_end = range_info["end"]
-
-        # 添加最后一个范围
-        merged.append({"start": current_start, "end": current_end})
-
-        return merged
-
-    def _is_consecutive_date(self, date1: str, date2: str) -> bool:
-        """检查两个日期是否连续
-
-        Args:
-            date1: 第一个日期 (YYYY-MM-DD)
-            date2: 第二个日期 (YYYY-MM-DD)
-
-        Returns:
-            是否连续
-        """
-        try:
-            from datetime import datetime
-
-            d1 = datetime.strptime(date1, "%Y-%m-%d").date()
-            d2 = datetime.strptime(date2, "%Y-%m-%d").date()
-            return abs((d2 - d1).days) <= 1
-        except ValueError:
-            return False
 
     def update_entry_after_download(self, symbol: str, data_type: str, file_path: str) -> None:
         """下载后更新条目信息
@@ -1041,9 +822,7 @@ class CatalogService:
         except Exception as e:
             self.logger.error(f"更新条目失败 {symbol}/{data_type}: {e}")
 
-    def update_from_download_result(
-        self, download_result: dict[str, Any], validate_consistency: bool = False
-    ) -> None:
+    def update_from_download_result(self, download_result: dict[str, Any], validate_consistency: bool = False) -> None:
         """根据下载结果更新Catalog条目
 
         Args:
@@ -1063,6 +842,13 @@ class CatalogService:
 
             if not all([symbol, data_type, file_path]):
                 self.logger.warning(f"下载结果缺少必要字段: {download_result}")
+                return
+
+            # 类型检查：确保是字符串类型
+            if not isinstance(symbol, str) or not isinstance(data_type, str) or not isinstance(file_path, str):
+                self.logger.warning(
+                    f"下载结果字段类型错误: symbol={type(symbol)}, data_type={type(data_type)}, file_path={type(file_path)}"
+                )
                 return
 
             # 数据一致性验证
@@ -1090,9 +876,7 @@ class CatalogService:
             self.logger.error(f"从下载结果更新Catalog失败: {e}")
             raise
 
-    def _validate_download_consistency(
-        self, download_result: dict[str, Any], file_path: str
-    ) -> None:
+    def _validate_download_consistency(self, download_result: dict[str, Any], file_path: str) -> None:
         """验证下载数据的一致性
 
         Args:
@@ -1120,26 +904,20 @@ class CatalogService:
             expected_symbol = download_result.get("symbol")
             if expected_symbol:
                 # 检查是否有symbol相关的列
-                symbol_columns = [
-                    col for col in df.columns if "symbol" in col.lower() or "code" in col.lower()
-                ]
+                symbol_columns = [col for col in df.columns if "symbol" in col.lower() or "code" in col.lower()]
                 if symbol_columns:
                     # 验证symbol值是否匹配
                     symbol_col = symbol_columns[0]
                     unique_symbols = df[symbol_col].unique()
                     if len(unique_symbols) == 1 and str(unique_symbols[0]) != str(expected_symbol):
-                        raise ValueError(
-                            f"数据中的symbol ({unique_symbols[0]}) 与预期不符 ({expected_symbol})"
-                        )
+                        raise ValueError(f"数据中的symbol ({unique_symbols[0]}) 与预期不符 ({expected_symbol})")
 
             # 验证记录数(如果提供)
             expected_records = download_result.get("records")
             if expected_records is not None and expected_records > 0:
                 actual_records = len(df)
                 if actual_records != expected_records:
-                    raise ValueError(
-                        f"记录数不匹配: 预期 {expected_records}, 实际 {actual_records}"
-                    )
+                    raise ValueError(f"记录数不匹配: 预期 {expected_records}, 实际 {actual_records}")
 
             self.logger.debug(f"数据一致性验证通过: {file_path}")
 
@@ -1188,9 +966,7 @@ class CatalogService:
                             }
                         )
                 except Exception as e:
-                    failed_updates.append(
-                        {"symbol": download_result.get("symbol", "unknown"), "error": str(e)}
-                    )
+                    failed_updates.append({"symbol": download_result.get("symbol", "unknown"), "error": str(e)})
 
                     # 如果需要回滚且出现错误
                     if rollback_on_error:
@@ -1215,15 +991,12 @@ class CatalogService:
             )
 
             if failed_updates:
-                self.logger.warning(
-                    f"批量更新完成, 但有 {len(failed_updates)} 个失败: {failed_updates}"
-                )
+                self.logger.warning(f"批量更新完成, 但有 {len(failed_updates)} 个失败: {failed_updates}")
             else:
                 self.logger.info(f"批量更新成功完成, 共更新 {len(successful_updates)} 个条目")
 
         except Exception as e:
-            audit_logger.log(
-                stage="catalog_batch_update_error", trace_id=trace_id, data={"error": str(e)}
-            )
+            audit_logger.log(stage="catalog_batch_update_error", trace_id=trace_id, data={"error": str(e)})
             self.logger.error(f"批量更新Catalog失败: {e}")
             raise
+

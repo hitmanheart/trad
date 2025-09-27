@@ -90,10 +90,7 @@ class TestUnifiedTrainingEngineContract:
 
     def test_training_config_dataclass(self):
         """验证TrainingConfig数据类结构"""
-        config = TrainingConfig(
-            mode=TrainingMode.HYBRID,
-            model_type=ModelType.NEURAL_NETWORK
-        )
+        config = TrainingConfig(mode=TrainingMode.HYBRID, model_type=ModelType.NEURAL_NETWORK)
 
         # 检查必要字段存在
         required_fields = [
@@ -111,10 +108,7 @@ class TestUnifiedTrainingEngineContract:
         result = TrainingResult(success=True, metrics={}, model_path="")
 
         # 检查必要字段 - 与实际TrainingResult定义保持一致
-        required_fields = [
-            "success", "metrics", "model_path", "model", "history", 
-            "metadata", "error_message"
-        ]
+        required_fields = ["success", "metrics", "model_path", "model", "history", "metadata", "error_message"]
         for field in required_fields:
             assert hasattr(result, field), f"TrainingResult缺少字段: {field}"
 
@@ -156,9 +150,7 @@ class TestRoleEngineContracts:
             "labels": pd.Series(np.random.randint(0, 2, 100)),
         }
 
-    @pytest.mark.parametrize(
-        "engine_class", [TrendTrainingEngine, OpportunisticTrainingEngine, StableTrainingEngine]
-    )
+    @pytest.mark.parametrize("engine_class", [TrendTrainingEngine, OpportunisticTrainingEngine, StableTrainingEngine])
     def test_role_engine_inheritance(self, engine_class, training_config):
         """验证角色引擎正确继承UnifiedTrainingEngine"""
         assert issubclass(engine_class, UnifiedTrainingEngine)
@@ -168,18 +160,14 @@ class TestRoleEngineContracts:
         assert isinstance(engine, UnifiedTrainingEngine)
         assert isinstance(engine, engine_class)
 
-    @pytest.mark.parametrize(
-        "engine_class", [TrendTrainingEngine, OpportunisticTrainingEngine, StableTrainingEngine]
-    )
+    @pytest.mark.parametrize("engine_class", [TrendTrainingEngine, OpportunisticTrainingEngine, StableTrainingEngine])
     def test_abstract_methods_implemented(self, engine_class, training_config):
         """验证角色引擎实现了所有抽象方法"""
         engine = engine_class(training_config)
 
         abstract_methods = UnifiedTrainingEngine.__abstractmethods__
         for method_name in abstract_methods:
-            assert hasattr(engine, method_name), (
-                f"{engine_class.__name__} 未实现抽象方法 {method_name}"
-            )
+            assert hasattr(engine, method_name), f"{engine_class.__name__} 未实现抽象方法 {method_name}"
             method = getattr(engine, method_name)
             assert callable(method), f"{engine_class.__name__} 的方法 {method_name} 不可调用"
 
@@ -209,15 +197,11 @@ class TestRoleEngineContracts:
                 result = engine.prepare_training_data(training_config)
 
                 # 验证返回类型
-                assert isinstance(result, dict), (
-                    f"{engine.__class__.__name__} prepare_training_data 应返回dict"
-                )
+                assert isinstance(result, dict), f"{engine.__class__.__name__} prepare_training_data 应返回dict"
 
                 # 验证必要字段存在
                 assert "role_type" in result, f"{engine.__class__.__name__} 结果缺少role_type字段"
-                assert "feature_weights" in result, (
-                    f"{engine.__class__.__name__} 结果缺少feature_weights字段"
-                )
+                assert "feature_weights" in result, f"{engine.__class__.__name__} 结果缺少feature_weights字段"
 
     def test_create_model_contract(self, training_config, mock_data):
         """验证create_model方法契约"""
@@ -255,9 +239,7 @@ class TestRoleEngineContracts:
                 assert isinstance(result, dict), f"{engine.__class__.__name__} evaluate 应返回dict"
 
                 # 验证包含加权得分
-                assert "weighted_role_score" in result, (
-                    f"{engine.__class__.__name__} 结果缺少weighted_role_score"
-                )
+                assert "weighted_role_score" in result, f"{engine.__class__.__name__} 结果缺少weighted_role_score"
 
                 # 验证得分在合理范围内
                 score = result["weighted_role_score"]
@@ -279,9 +261,9 @@ class TestRoleEngineContracts:
                 predictions = engine.predict(mock_model, mock_data)
 
                 # 验证返回类型
-                assert isinstance(predictions, list | np.ndarray), (
-                    f"{engine.__class__.__name__} predict 应返回list或ndarray"
-                )
+                assert isinstance(
+                    predictions, list | np.ndarray
+                ), f"{engine.__class__.__name__} predict 应返回list或ndarray"
 
 
 class TestRoleSpecificConfigContract:
@@ -293,7 +275,7 @@ class TestRoleSpecificConfigContract:
             role_type=RoleType.TREND,
             risk_tolerance=0.5,
             holding_period_preference="medium",
-            feature_importance_weights={"tech": 0.5, "fund": 0.5},
+            feature_importance_weights={"tech": 0.5, "fund_data": 0.5},
             evaluation_metrics_weights={"sharpe": 0.5, "drawdown": 0.5},
             model_complexity_preference="moderate",
         )
@@ -383,27 +365,19 @@ class TestFactoryFunctionContract:
 
         for role_type, expected_class in role_engine_map.items():
             engine = create_role_training_engine(role_type, config)
-            assert isinstance(engine, expected_class), (
-                f"工厂函数应返回 {expected_class.__name__} 实例"
-            )
+            assert isinstance(engine, expected_class), f"工厂函数应返回 {expected_class.__name__} 实例"
             assert engine.role_type == role_type
 
     def test_factory_invalid_role_type(self):
         """验证工厂函数对无效角色类型的处理"""
-        config = TrainingConfig(
-            mode=TrainingMode.HYBRID,
-            model_type=ModelType.NEURAL_NETWORK
-        )
+        config = TrainingConfig(mode=TrainingMode.HYBRID, model_type=ModelType.NEURAL_NETWORK)
 
         with pytest.raises(ValueError, match="不支持的角色类型"):
             create_role_training_engine("invalid_role", config)
 
     def test_factory_with_custom_role_config(self):
         """验证工厂函数支持自定义角色配置"""
-        config = TrainingConfig(
-            mode=TrainingMode.HYBRID,
-            model_type=ModelType.NEURAL_NETWORK
-        )
+        config = TrainingConfig(mode=TrainingMode.HYBRID, model_type=ModelType.NEURAL_NETWORK)
         custom_role_config = RoleSpecificConfig(
             role_type=RoleType.TREND,
             risk_tolerance=0.8,
@@ -455,9 +429,9 @@ class TestInterfaceCompatibility:
                 base_params = set(base_sig.parameters.keys())
                 role_params = set(role_sig.parameters.keys())
 
-                assert base_params.issubset(role_params), (
-                    f"{role_class.__name__}.{method_name} 缺少基类参数: {base_params - role_params}"
-                )
+                assert base_params.issubset(
+                    role_params
+                ), f"{role_class.__name__}.{method_name} 缺少基类参数: {base_params - role_params}"
 
 
 class TestErrorHandlingContract:

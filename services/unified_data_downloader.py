@@ -1476,54 +1476,70 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
         """在数据验证完成后更新Catalog元数据
 
         Args:
-            validation_results: 验证结果字典
+            validation_results: 验证结果字典，支持以下字段：
+                - validated_symbols: 已验证通过的股票列表
+                - fund_files: 资金数据文件列表 [{"symbol": str, "file_path": str}]
+                - index_files: 指数数据文件列表 [{"symbol": str, "file_path": str}]
         """
         try:
             if not hasattr(self, "catalog_service") or not self.catalog_service:
                 print("⚠️ Catalog服务未初始化, 跳过元数据更新")
                 return
 
-            # 获取已验证通过的股票列表
+            total_updated = 0
+            total_failed = 0
+
+            # 1. 处理股票数据
             validated_symbols = validation_results.get("validated_symbols", [])
-            if not validated_symbols:
-                print("ℹ️ 没有需要更新Catalog的股票数据")
-                return
+            if validated_symbols:
+                print(f"\n🔄 开始更新股票Catalog元数据, 共{len(validated_symbols)}个...")
+                
+                stock_updated, stock_failed = self._update_stock_catalog_entries(validated_symbols)
+                total_updated += stock_updated
+                total_failed += stock_failed
+                
+                print(f"📈 股票数据Catalog更新: 成功{stock_updated}个, 失败{stock_failed}个")
 
-            print(f"\n🔄 开始更新Catalog元数据, 共{len(validated_symbols)}个股票...")
+            # 2. 处理资金数据
+            fund_files = validation_results.get("fund_files", [])
+            if fund_files:
+                print(f"\n💰 开始更新资金Catalog元数据, 共{len(fund_files)}个文件...")
+                
+                fund_updated, fund_failed = self._update_fund_catalog_entries(fund_files)
+                total_updated += fund_updated
+                total_failed += fund_failed
+                
+                print(f"💰 资金数据Catalog更新: 成功{fund_updated}个, 失败{fund_failed}个")
 
-            updated_count = 0
-            failed_count = 0
+            # 3. 处理指数数据
+            index_files = validation_results.get("index_files", [])
+            if index_files:
+                print(f"\n📊 开始更新指数Catalog元数据, 共{len(index_files)}个文件...")
+                
+                index_updated, index_failed = self._update_index_catalog_entries(index_files)
+                total_updated += index_updated
+                total_failed += index_failed
+                
+                print(f"📊 指数数据Catalog更新: 成功{index_updated}个, 失败{index_failed}个")
 
-            for symbol in validated_symbols:
-                try:
-                    # 构建股票数据文件路径
-                    stock_data_dir = self.path_manager.get_data_dir("stock_daily")
-                    stock_file_path = stock_data_dir / f"{symbol}.csv"
-
-                    if stock_file_path.exists():
-                        # 更新Catalog条目
-                        self.catalog_service.update_entry_after_download(
-                            symbol=symbol, data_type="stock_daily", file_path=str(stock_file_path)
-                        )
-                        updated_count += 1
-                    else:
-                        print(f"⚠️ 股票数据文件不存在: {stock_file_path}")
-                        failed_count += 1
-
-                except Exception as e:
-                    print(f"❌ 更新{symbol}的Catalog元数据失败: {e}")
-                    failed_count += 1
-
-            print(f"✅ Catalog元数据更新完成: 成功{updated_count}个, 失败{failed_count}个")
+            # 4. 汇总结果
+            if total_updated > 0 or total_failed > 0:
+                print(
+                    f"\n✅ Catalog元数据更新完成: 总计成功{total_updated}个, 失败{total_failed}个"
+                )
+            else:
+                print("ℹ️ 没有需要更新Catalog的数据")
 
             # 记录审计日志
             audit_logger.log(
                 stage="catalog_metadata_update",
                 event="post_download_catalog_update",
                 data={
-                    "updated_count": updated_count,
-                    "failed_count": failed_count,
-                    "total_symbols": len(validated_symbols),
+                    "stock_symbols": len(validated_symbols),
+                    "fund_files": len(fund_files),
+                    "index_files": len(index_files),
+                    "total_updated": total_updated,
+                    "total_failed": total_failed,
                 },
             )
 
@@ -1534,6 +1550,118 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
                 event="catalog_update_error",
                 data={"error": str(e)},
             )
+
+    def _update_stock_catalog_entries(self, validated_symbols: list[str]) -> tuple[int, int]:
+        """更新股票数据的Catalog条目
+        
+        Args:
+            validated_symbols: 已验证通过的股票代码列表
+            
+        Returns:
+            tuple[int, int]: (成功更新数量, 失败数量)
+        """
+        updated_count = 0
+        failed_count = 0
+        
+        for symbol in validated_symbols:
+            try:
+                # 构建股票数据文件路径
+                stock_data_dir = self.path_manager.get_data_dir("stock_daily")
+                stock_file_path = stock_data_dir / f"{symbol}.csv"
+
+                if stock_file_path.exists():
+                    # 更新Catalog条目
+                    self.catalog_service.update_entry_after_download(
+                        symbol=symbol, data_type="stock_daily", file_path=str(stock_file_path)
+                    )
+                    updated_count += 1
+                else:
+                    print(f"⚠️ 股票数据文件不存在: {stock_file_path}")
+                    failed_count += 1
+
+            except Exception as e:
+                print(f"❌ 更新{symbol}的股票Catalog元数据失败: {e}")
+                failed_count += 1
+                
+        return updated_count, failed_count
+
+    def _update_fund_catalog_entries(self, fund_files: list[dict]) -> tuple[int, int]:
+        """更新资金数据的Catalog条目
+        
+        Args:
+            fund_files: 资金数据文件列表 [{"symbol": str, "file_path": str}]
+            
+        Returns:
+            tuple[int, int]: (成功更新数量, 失败数量)
+        """
+        updated_count = 0
+        failed_count = 0
+        
+        for fund_file in fund_files:
+            try:
+                symbol = fund_file.get("symbol")
+                file_path = fund_file.get("file_path")
+                
+                if not symbol or not file_path:
+                    print(f"⚠️ 资金数据文件信息不完整: {fund_file}")
+                    failed_count += 1
+                    continue
+                
+                from pathlib import Path
+                if Path(file_path).exists():
+                    # 更新Catalog条目，使用fund_data作为数据类型
+                    self.catalog_service.update_entry_after_download(
+                        symbol=symbol, data_type="fund_data", file_path=file_path
+                    )
+                    updated_count += 1
+                else:
+                    print(f"⚠️ 资金数据文件不存在: {file_path}")
+                    failed_count += 1
+
+            except Exception as e:
+                print(f"❌ 更新资金数据Catalog元数据失败: {e}")
+                failed_count += 1
+                
+        return updated_count, failed_count
+
+    def _update_index_catalog_entries(self, index_files: list[dict]) -> tuple[int, int]:
+        """更新指数数据的Catalog条目
+        
+        Args:
+            index_files: 指数数据文件列表 [{"symbol": str, "file_path": str}]
+            
+        Returns:
+            tuple[int, int]: (成功更新数量, 失败数量)
+        """
+        updated_count = 0
+        failed_count = 0
+        
+        for index_file in index_files:
+            try:
+                symbol = index_file.get("symbol")
+                file_path = index_file.get("file_path")
+                
+                if not symbol or not file_path:
+                    print(f"⚠️ 指数数据文件信息不完整: {index_file}")
+                    failed_count += 1
+                    continue
+                
+                from pathlib import Path
+                if Path(file_path).exists():
+                    # 更新Catalog条目，使用index_daily作为数据类型
+                    self.catalog_service.update_entry_after_download(
+                        symbol=symbol, data_type="index_daily", file_path=file_path
+                    )
+                    updated_count += 1
+                else:
+                    print(f"⚠️ 指数数据文件不存在: {file_path}")
+                    failed_count += 1
+
+            except Exception as e:
+                print(f"❌ 更新指数数据Catalog元数据失败: {e}")
+                failed_count += 1
+                
+        return updated_count, failed_count
 
     @error_handler
     def analyze_index_data_gaps(

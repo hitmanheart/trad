@@ -14,6 +14,8 @@ jobs:
         run: |
           docker compose build
           docker compose up -d
+        env:
+          PYTHONDONTWRITEBYTECODE: 1
 
       - name: Lint (ruff)
         run: docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."

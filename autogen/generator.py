@@ -89,8 +89,13 @@ class StrategyGenerator:
         max_attempts = 100  # 防止无限递归
         for _ in range(max_attempts):
             # 1. 生成指标实例配置
-            num_indicators = secrets.randbelow(min(len(self.search_space["indicators"]), 5)) + 1
-            indicator_names_to_use = random.sample(list(self.search_space["indicators"].keys()), num_indicators)
+            num_indicators = secrets.randbelow(
+                min(len(self.search_space["indicators"]), 5)
+            ) + 1
+            indicator_names_to_use = random.sample(
+                list(self.search_space["indicators"].keys()), 
+                num_indicators
+            )
 
             indicators_config = []
             indicator_map = {}
@@ -115,10 +120,20 @@ class StrategyGenerator:
                 indicator_map[name].append(instance_id)
 
             # 2. 生成买卖条件
-            num_buy_conditions = secrets.randbelow(len(self.search_space.get("buy_conditions", []))) + 1
-            num_sell_conditions = secrets.randbelow(len(self.search_space.get("sell_conditions", []))) + 1
-            buy_conditions_sample = random.sample(self.search_space.get("buy_conditions", []), num_buy_conditions)
-            sell_conditions_sample = random.sample(self.search_space.get("sell_conditions", []), num_sell_conditions)
+            num_buy_conditions = secrets.randbelow(
+                len(self.search_space.get("buy_conditions", []))
+            ) + 1
+            num_sell_conditions = secrets.randbelow(
+                len(self.search_space.get("sell_conditions", []))
+            ) + 1
+            buy_conditions_sample = random.sample(
+                self.search_space.get("buy_conditions", []), 
+                num_buy_conditions
+            )
+            sell_conditions_sample = random.sample(
+                self.search_space.get("sell_conditions", []), 
+                num_sell_conditions
+            )
 
             buy_conditions = self._resolve_conditions(buy_conditions_sample, indicator_map)
             sell_conditions = self._resolve_conditions(sell_conditions_sample, indicator_map)

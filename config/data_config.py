@@ -59,7 +59,7 @@ DEFAULT_DATA_CONFIG = {
             "date_columns": ["date", "Date", "DATE", "trade_date"],
             "key_columns": ["open", "high", "low", "close", "volume"],
         },
-        "fund": {
+        "fund_data": {
             "expected_trading_days_per_year": 250,
             "min_symbols_threshold": 50,
             "quality_check_enabled": True,

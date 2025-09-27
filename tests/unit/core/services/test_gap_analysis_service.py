@@ -65,7 +65,7 @@ class TestGapAnalysisService:
             self.service.fund_data_types = ["margin", "block_trade", "moneyflow", "hsgt_flow"]
             self.service.estimation_params = {
                 "stock": {"kb_per_trading_day": 50, "seconds_per_trading_day": 2},
-                "fund": {"kb_per_trading_day": 200, "seconds_per_trading_day": 3},
+                "fund_data": {"kb_per_trading_day": 200, "seconds_per_trading_day": 3},
                 "index": {"kb_per_trading_day": 30, "seconds_per_trading_day": 1},
             }
             self.service.gate_thresholds = {
@@ -239,9 +239,7 @@ class TestGapAnalysisService:
             )
 
             # 执行分析
-            result = self.service.analyze_gaps(
-                symbols=["AAPL", "GOOGL"], force_refresh=True, trace_id="test_trace_005"
-            )
+            result = self.service.analyze_gaps(symbols=["AAPL", "GOOGL"], force_refresh=True, trace_id="test_trace_005")
 
             # 验证结果
             assert result.gate_decision == GateDecision.PASS
@@ -298,9 +296,7 @@ class TestGapAnalysisService:
             )
 
             # 执行分析
-            result = self.service.analyze_gaps(
-                symbols=["AAPL", "GOOGL"], trace_id="risk_calculation_test"
-            )
+            result = self.service.analyze_gaps(symbols=["AAPL", "GOOGL"], trace_id="risk_calculation_test")
 
             # 验证结果
             assert result.gate_decision == GateDecision.PASS
@@ -326,9 +322,7 @@ class TestGapAnalysisService:
             )
 
             # 执行分析
-            result = self.service.analyze_gaps(
-                symbols=["AAPL", "GOOGL"], trace_id="data_retrieval_test"
-            )
+            result = self.service.analyze_gaps(symbols=["AAPL", "GOOGL"], trace_id="data_retrieval_test")
 
             # 验证结果
             assert result.gate_decision == GateDecision.PASS
@@ -364,9 +358,7 @@ class TestGapAnalysisService:
     def test_resolve_target_symbols_fund(self):
         """测试基金类型的目标股票解析"""
         with patch.object(self.service, "data_baseline_service") as mock_baseline:
-            mock_baseline.calculate_baseline.return_value = Mock(
-                stock_details={"000001.SZ": {}, "000002.SZ": {}}
-            )
+            mock_baseline.calculate_baseline.return_value = Mock(stock_details={"000001.SZ": {}, "000002.SZ": {}})
 
             try:
                 result = self.service._resolve_target_symbols(
@@ -534,9 +526,7 @@ class TestGapAnalysisService:
                 cache_hit=False,
             )
 
-            result = self.service.analyze_gaps(
-                symbols=[], data_type=GapDataType.STOCK, trace_id="test_trace"
-            )
+            result = self.service.analyze_gaps(symbols=[], data_type=GapDataType.STOCK, trace_id="test_trace")
 
             assert result.total_symbols == 0
             assert result.gate_decision == GateDecision.PASS
@@ -765,9 +755,7 @@ class TestGapAnalysisServiceExtended:
             )
 
             # 执行分析
-            result = self.service.analyze_gaps(
-                symbols=["AAPL", "GOOGL"], force_refresh=True, trace_id="test_trace_005"
-            )
+            result = self.service.analyze_gaps(symbols=["AAPL", "GOOGL"], force_refresh=True, trace_id="test_trace_005")
 
             # 验证结果
             assert result.gate_decision == GateDecision.PASS
@@ -836,9 +824,7 @@ class TestGapAnalysisServiceExtended:
             )
 
             # 执行分析
-            result = self.service.analyze_gaps(
-                symbols=["AAPL", "GOOGL"], trace_id="data_retrieval_test"
-            )
+            result = self.service.analyze_gaps(symbols=["AAPL", "GOOGL"], trace_id="data_retrieval_test")
 
             # 验证结果
             assert result.gate_decision == GateDecision.PASS

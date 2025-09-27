@@ -20,6 +20,7 @@ services:
     environment:
       - PYTHONPATH=/app
       - NLTK_DATA=/usr/local/share/nltk_data
+      - PYTHONDONTWRITEBYTECODE=1
     depends_on:
       - mongo
       - redis

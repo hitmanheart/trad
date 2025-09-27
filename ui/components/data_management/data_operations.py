@@ -4,24 +4,30 @@
 """
 
 
+
 import streamlit as st
 
 from contracts.ui_components import ComponentMetadata, RenderContext, SubPageComponent
 
 
 class DataOperationsComponent(SubPageComponent):
-    """数据操作组件 - 包含股票、新闻、政策数据操作和系统管理功能"""
+    """数据操作组件 - 提供数据下载、缓存管理等功能"""
     
-    def __init__(self):
+    def __init__(self, context: RenderContext | None = None):
         metadata = ComponentMetadata(
             name="data_operations",
             display_name="数据操作",
-            description="数据操作管理，包含股票、新闻、政策数据操作和系统管理功能",
+            description="提供数据下载、缓存刷新、清理等操作功能",
             version="1.0.0",
             dependencies=["data_adapter", "refresh_manager"]
         )
         super().__init__(metadata)
-    
+        
+        # 从上下文注入服务
+        if context and context.session_data:
+            for service_name in ["data_adapter", "refresh_manager"]:
+                if service_name in context.session_data:
+                    self.inject_service(service_name, context.session_data[service_name])
     def validate_dependencies(self) -> bool:
         """验证组件依赖是否满足"""
         try:
@@ -41,8 +47,8 @@ class DataOperationsComponent(SubPageComponent):
         except Exception as e:
             st.error(f"数据操作组件渲染失败: {e}")
     
-    def _render_data_operations(self):
-        """渲染数据操作"""
+    def _render_data_operations(self) -> None:
+        """渲染数据操作界面"""
         st.subheader("🔧 数据操作")
 
         # 创建子标签页
@@ -91,7 +97,7 @@ class DataOperationsComponent(SubPageComponent):
             if st.button("检查数据质量"):
                 self._check_data_quality()
 
-    def _render_stock_data_operations(self):
+    def _render_stock_data_operations(self) -> None:
         """渲染股票数据操作"""
         st.subheader("📈 股票数据操作")
 
@@ -107,7 +113,7 @@ class DataOperationsComponent(SubPageComponent):
         else:
             st.info("数据清理功能开发中...")
 
-    def _render_news_data_operations(self):
+    def _render_news_data_operations(self) -> None:
         """渲染新闻数据操作"""
         st.subheader("📰 新闻数据操作")
 
@@ -167,13 +173,13 @@ class DataOperationsComponent(SubPageComponent):
         else:
             st.info("暂无抓取记录")
 
-    def _render_policy_data_operations(self):
+    def _render_policy_data_operations(self) -> None:
         """渲染政策数据操作"""
         st.subheader("📜 政策数据操作")
         st.info("政策数据操作功能开发中...")
 
-    def _render_single_stock_query(self):
-        """渲染单只股票查询"""
+    def _render_single_stock_query(self) -> None:
+        """渲染单只股票查询界面"""
         st.write("**单只股票查询**")
         
         col1, col2 = st.columns([2, 1])
@@ -188,8 +194,8 @@ class DataOperationsComponent(SubPageComponent):
                 else:
                     st.warning("请输入股票代码")
 
-    def _render_batch_update(self):
-        """渲染批量更新"""
+    def _render_batch_update(self) -> None:
+        """渲染批量更新界面"""
         st.write("**批量更新**")
         
         update_type = st.selectbox(
@@ -207,25 +213,74 @@ class DataOperationsComponent(SubPageComponent):
         if st.button("🚀 开始批量更新", type="primary"):
             self._start_batch_update(update_type)
 
-    def _download_unified_data(self):
-        """下载统一数据"""
+    def _download_unified_data(self) -> None:
+        """下载统一数据 - 获取近3年股票、资金和指数数据"""
         try:
-            data_adapter = self.get_service("data_adapter")
-            # 调用数据适配器的统一下载方法
-            with st.spinner("正在启动数据下载..."):
-                result = data_adapter.trigger_unified_download(
-                    use_full_market=True,
-                    data_type="all"
-                )
+            from infra.int_data.i_data_download_service import DataTypeEnum
             
-            if result:
-                st.success("数据下载已启动，请稍后查看进度")
-            else:
-                st.error("数据下载启动失败")
+            data_adapter = self.get_service("data_adapter")
+            
+            # 按业务需求下载三种主要数据类型：股票、资金、指数
+            data_types = [DataTypeEnum.STOCK, DataTypeEnum.FUND, DataTypeEnum.INDEX]
+            
+            with st.spinner("正在启动数据下载..."):
+                # 先进行dry-run预览缺口分析
+                dry_run_results = []
+                for data_type in data_types:
+                    dry_result = data_adapter.trigger_unified_download(
+                        use_full_market=True,
+                        data_type=data_type,
+                        dry_run=True
+                    )
+                    if dry_result and isinstance(dry_result, dict):
+                        dry_run_results.append({
+                            "data_type": data_type.value,
+                            "result": dry_result
+                        })
+                
+                # 显示缺口分析结果
+                if dry_run_results:
+                    st.info("📊 缺口分析完成，准备下载以下数据：")
+                    for analysis in dry_run_results:
+                        data_type_name = analysis["data_type"]
+                        result = analysis["result"]
+                        if result.get("success") and result.get("total_gaps", 0) > 0:
+                            gaps_count = result.get('total_gaps', 0)
+                            st.write(f"- {data_type_name}: 发现 {gaps_count} 个缺口")
+                
+                # 执行实际下载
+                download_results = []
+                for data_type in data_types:
+                    result = data_adapter.trigger_unified_download(
+                        use_full_market=True,
+                        data_type=data_type,
+                        dry_run=False
+                    )
+                    download_results.append({
+                        "data_type": data_type.value,
+                        "success": result and (
+                            result.get("success", False) 
+                            if isinstance(result, dict) 
+                            else bool(result)
+                        )
+                    })
+                
+                # 汇总结果
+                successful_downloads = [r for r in download_results if r["success"]]
+                if successful_downloads:
+                    success_types = [str(r["data_type"]) for r in successful_downloads]
+                    st.success(f"✅ 数据下载已启动：{', '.join(success_types)}")
+                    st.info("请稍后查看下载进度")
+                else:
+                    st.error("❌ 所有数据类型下载启动失败")
+                    
         except Exception as e:
             st.error(f"下载失败: {e}")
+            # 记录详细错误信息用于调试
+            import traceback
+            st.error(f"详细错误: {traceback.format_exc()}")
 
-    def _refresh_all_caches(self):
+    def _refresh_all_caches(self) -> None:
         """刷新所有缓存"""
         try:
             refresh_manager = self.get_service("refresh_manager")
@@ -234,7 +289,7 @@ class DataOperationsComponent(SubPageComponent):
         except Exception as e:
             st.error(f"缓存刷新失败: {e}")
 
-    def _clean_expired_caches(self):
+    def _clean_expired_caches(self) -> None:
         """清理过期缓存"""
         try:
             refresh_manager = self.get_service("refresh_manager")
@@ -243,7 +298,7 @@ class DataOperationsComponent(SubPageComponent):
         except Exception as e:
             st.error(f"缓存清理失败: {e}")
 
-    def _validate_data_integrity(self):
+    def _validate_data_integrity(self) -> None:
         """验证数据完整性"""
         try:
             data_adapter = self.get_service("data_adapter")
@@ -257,7 +312,7 @@ class DataOperationsComponent(SubPageComponent):
         except Exception as e:
             st.error(f"数据验证失败: {e}")
 
-    def _check_data_quality(self):
+    def _check_data_quality(self) -> None:
         """检查数据质量"""
         try:
             data_adapter = self.get_service("data_adapter")
@@ -271,7 +326,7 @@ class DataOperationsComponent(SubPageComponent):
         except Exception as e:
             st.error(f"数据质量检查失败: {e}")
 
-    def _query_single_stock(self, stock_code: str):
+    def _query_single_stock(self, stock_code: str) -> None:
         """查询单只股票"""
         try:
             data_adapter = self.get_service("data_adapter")
@@ -286,7 +341,7 @@ class DataOperationsComponent(SubPageComponent):
         except Exception as e:
             st.error(f"股票查询失败: {e}")
 
-    def _start_batch_update(self, update_type: str):
+    def _start_batch_update(self, update_type: str) -> None:
         """开始批量更新"""
         try:
             data_adapter = self.get_service("data_adapter")
@@ -300,7 +355,7 @@ class DataOperationsComponent(SubPageComponent):
         except Exception as e:
             st.error(f"批量更新失败: {e}")
 
-    def _start_news_download(self, limit: int, source: str):
+    def _start_news_download(self, limit: int, source: str) -> None:
         """开始新闻下载"""
         try:
             data_adapter = self.get_service("data_adapter")
@@ -318,7 +373,7 @@ class DataOperationsComponent(SubPageComponent):
         except Exception as e:
             st.error(f"新闻抓取失败: {e}")
 
-    def _render_news_download_progress(self):
+    def _render_news_download_progress(self) -> None:
         """渲染新闻下载进度"""
         progress_info = st.session_state.get("news_download_progress", {})
         

@@ -16,7 +16,7 @@ from contracts.ui_components import ComponentMetadata, RenderContext, SubPageCom
 class DataStatisticsComponent(SubPageComponent):
     """数据统计组件 - 包含数据统计、完整性验证和质量检查功能"""
     
-    def __init__(self):
+    def __init__(self, context: RenderContext = None):
         metadata = ComponentMetadata(
             name="data_statistics",
             display_name="数据统计",
@@ -25,6 +25,12 @@ class DataStatisticsComponent(SubPageComponent):
             dependencies=["config_manager", "logger"]
         )
         super().__init__(metadata)
+        
+        # 从上下文注入服务
+        if context and context.session_data:
+            for service_name in ["config_manager", "logger"]:
+                if service_name in context.session_data:
+                    self.inject_service(service_name, context.session_data[service_name])
     
     def validate_dependencies(self) -> bool:
         """验证组件依赖是否满足"""
