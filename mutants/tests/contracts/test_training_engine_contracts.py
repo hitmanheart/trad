@@ -164,7 +164,9 @@ class TestRoleEngineContracts:
 
         abstract_methods = UnifiedTrainingEngine.__abstractmethods__
         for method_name in abstract_methods:
-            assert hasattr(engine, method_name), f"{engine_class.__name__} 未实现抽象方法 {method_name}"
+            assert hasattr(engine, method_name), (
+                f"{engine_class.__name__} 未实现抽象方法 {method_name}"
+            )
             method = getattr(engine, method_name)
             assert callable(method), f"{engine_class.__name__} 的方法 {method_name} 不可调用"
 
@@ -461,4 +463,4 @@ class TestErrorHandlingContract:
 
 
 if __name__ == "__main__":
-    pytest.main([__file__, "-v"]
+    pytest.main([__file__, "-v"])
