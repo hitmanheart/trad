@@ -141,7 +141,10 @@ class TestRoleEngineContracts:
             "labels": pd.Series(np.random.randint(0, 2, 100)),
         }
 
-    @pytest.mark.parametrize("engine_class", [TrendTrainingEngine, OpportunisticTrainingEngine, StableTrainingEngine])
+    @pytest.mark.parametrize(
+        "engine_class", 
+        [TrendTrainingEngine, OpportunisticTrainingEngine, StableTrainingEngine]
+    )
     def test_role_engine_inheritance(self, engine_class, training_config):
         """验证角色引擎正确继承UnifiedTrainingEngine"""
         assert issubclass(engine_class, UnifiedTrainingEngine)
@@ -151,7 +154,10 @@ class TestRoleEngineContracts:
         assert isinstance(engine, UnifiedTrainingEngine)
         assert isinstance(engine, engine_class)
 
-    @pytest.mark.parametrize("engine_class", [TrendTrainingEngine, OpportunisticTrainingEngine, StableTrainingEngine])
+    @pytest.mark.parametrize(
+        "engine_class", 
+        [TrendTrainingEngine, OpportunisticTrainingEngine, StableTrainingEngine]
+    )
     def test_abstract_methods_implemented(self, engine_class, training_config):
         """验证角色引擎实现了所有抽象方法"""
         engine = engine_class(training_config)
@@ -455,4 +461,4 @@ class TestErrorHandlingContract:
 
 
 if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
+    pytest.main([__file__, "-v"]

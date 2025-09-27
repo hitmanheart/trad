@@ -1051,7 +1051,11 @@ class CatalogService:
                 self.logger.info(f"批量更新成功完成, 共更新 {len(successful_updates)} 个条目")
 
         except Exception as e:
-            audit_logger.log(stage="catalog_batch_update_error", trace_id=trace_id, data={"error": str(e)})
+            audit_logger.log(
+                stage="catalog_batch_update_error", 
+                trace_id=trace_id, 
+                data={"error": str(e)}
+            )
             self.logger.error(f"批量更新Catalog失败: {e}")
             raise
 
