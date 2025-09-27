@@ -30,7 +30,9 @@ def check_actual_data():
             print(f"股票数据大小: {stock_meta.get('total_size_mb', 0)} MB")
             date_range = stock_meta.get("date_range", {})
             if date_range:
-                print(f"股票时间范围: {date_range.get('start_date')} 到 {date_range.get('end_date')}")
+                start_date = date_range.get("start_date")
+                end_date = date_range.get("end_date")
+                print(f"股票时间范围: {start_date} 到 {end_date}")
             else:
                 print("股票时间范围未知")
         else:

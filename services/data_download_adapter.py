@@ -125,7 +125,11 @@ class DataDownloadAdapter:
             if hasattr(handler, "get_coverage_status"):
                 # 调用处理器的get_coverage_status方法（如果存在）
                 # 使用类型转换来避免类型检查错误
-                coverage_status = handler.get_coverage_status(symbols or [], datetime.now(), datetime.now())
+                coverage_status = handler.get_coverage_status(
+                    symbols or [], 
+                    datetime.now(), 
+                    datetime.now()
+                )
             else:
                 # 如果处理器没有get_coverage_status方法，则返回空状态
                 coverage_status = {}

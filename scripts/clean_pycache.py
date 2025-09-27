@@ -73,7 +73,11 @@ def remove_pyc_files(pyc_files: list[Path], dry_run: bool = False) -> int:
     return removed_count
 
 
-def git_remove_cached(pycache_dirs: list[Path], pyc_files: list[Path], dry_run: bool = False) -> bool:
+def git_remove_cached(
+    pycache_dirs: list[Path], 
+    pyc_files: list[Path], 
+    dry_run: bool = False
+) -> bool:
     """从Git缓存中移除文件"""
     all_paths = []
 
@@ -90,7 +94,12 @@ def git_remove_cached(pycache_dirs: list[Path], pyc_files: list[Path], dry_run: 
 
     try:
         # 检查这些文件是否被Git追踪
-        result = subprocess.run(["git", "ls-files"] + all_paths, capture_output=True, text=True, cwd=Path.cwd())
+        result = subprocess.run(
+            ["git", "ls-files"] + all_paths, 
+            capture_output=True, 
+            text=True, 
+            cwd=Path.cwd()
+        )
 
         tracked_files = result.stdout.strip().split('\n') if result.stdout.strip() else []
 
@@ -101,7 +110,11 @@ def git_remove_cached(pycache_dirs: list[Path], pyc_files: list[Path], dry_run: 
 
             if not dry_run:
                 # 从Git缓存中移除
-                subprocess.run(["git", "rm", "-r", "--cached"] + tracked_files, check=True, cwd=Path.cwd())
+                subprocess.run(
+                    ["git", "rm", "-r", "--cached"] + tracked_files, 
+                    check=True, 
+                    cwd=Path.cwd()
+                )
                 print("已从Git缓存中移除这些文件")
 
         return True

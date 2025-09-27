@@ -844,7 +844,10 @@ class TestGapAnalysisServiceExtended:
             )
 
             # 执行分析
-            result = self.service.analyze_gaps(symbols=["AAPL", "GOOGL"], trace_id="data_retrieval_test")
+            result = self.service.analyze_gaps(
+                symbols=["AAPL", "GOOGL"], 
+                trace_id="data_retrieval_test"
+            )
 
             # 验证结果
             assert result.gate_decision == GateDecision.PASS
