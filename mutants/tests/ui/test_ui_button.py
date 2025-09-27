@@ -67,7 +67,10 @@ def test_ui_button():
                     print(f"  预计数据量: {analysis.estimated_volume_mb}MB")
 
                 print(f"  分析对象类型: {type(analysis).__name__}")
-                print(f"  分析对象属性: " f"{[attr for attr in dir(analysis) if not attr.startswith('_')]}")
+                print(
+                    f"  分析对象属性: "
+                    f"{[attr for attr in dir(analysis) if not attr.startswith('_')]}"
+                )
 
         print("\n--- 汇总信息 ---")
         print(f"总缺口数: {summary.get('total_gaps', 0)}")

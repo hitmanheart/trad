@@ -543,8 +543,12 @@ def test_validate_data_integrity_with_symbols():
                                                         mock_report.recommendations = []
                                                         # 设置完整性检查返回值
                                                         integrity_service = mock_integrity_service
-                                                        check_data_integrity = integrity_service.check_data_integrity
-                                                        check_data_integrity.return_value = mock_report
+                                                        check_data_integrity = (
+                                                            integrity_service.check_data_integrity
+                                                        )
+                                                        check_data_integrity.return_value = (
+                                                            mock_report
+                                                        )
 
                                                         with patch(
                                                             "core.data.data_integrity_service.DataIntegrityService",
@@ -569,7 +573,10 @@ def test_error_handling_in_init():
     """测试初始化过程中的异常处理"""
     with patch("streamlit.session_state", {}):
         # 模拟配置管理器初始化失败
-        with patch("config.unified_config.UnifiedConfigManager", side_effect=Exception("Config error")):
+        with patch(
+            "config.unified_config.UnifiedConfigManager", 
+            side_effect=Exception("Config error")
+        ):
             with patch("core.system_status.SystemStatus", side_effect=Exception("System error")):
                 with patch(
                     "ui.utils.data_status_checker.DataStatusChecker",
@@ -597,7 +604,9 @@ def test_download_unified_data_error_handling():
 
                 # 模拟数据操作服务抛出异常
                 mock_service = MagicMock()
-                mock_service.orchestrate_unified_data_analysis_and_download.side_effect = Exception("Download error")
+                mock_service.orchestrate_unified_data_analysis_and_download.side_effect = (
+                    Exception("Download error")
+                )
 
                 with patch(
                     "services.data_operation_service.DataOperationService",

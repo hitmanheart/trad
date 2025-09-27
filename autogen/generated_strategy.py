@@ -237,7 +237,7 @@ class GeneratedStrategy(BaseTrader):
             "action": action,
             "position_size": position_size,
             "confidence": 0.8 if action != "hold" else 0.5,
-            "symbol": symbol
+            "symbol": symbol_for_eval
         }
 
     def _pre_decision_hooks(self, data):

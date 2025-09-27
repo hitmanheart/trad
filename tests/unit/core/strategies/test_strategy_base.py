@@ -30,6 +30,18 @@ class TestBaseTrader:
             def _core_decision_logic(self, data: pd.DataFrame, portfolio: dict) -> dict:
                 return {"action": "hold"}
 
+            def _pre_decision_hooks(self, data):
+                """测试用的前置钩子实现"""
+                pass
+
+            def _post_decision_hooks(self, data, decision):
+                """测试用的后置钩子实现"""
+                pass
+
+            def _update_state(self, trade_decision):
+                """测试用的状态更新实现"""
+                pass
+
         trader = MockTrader(config)
 
         assert trader.name == "test_strategy"
@@ -54,6 +66,18 @@ class TestBaseTrader:
 
             def _core_decision_logic(self, data: pd.DataFrame, portfolio: dict) -> dict:
                 return {"action": "hold"}
+
+            def _pre_decision_hooks(self, data):
+                """测试用的前置钩子实现"""
+                pass
+
+            def _post_decision_hooks(self, data, decision):
+                """测试用的后置钩子实现"""
+                pass
+
+            def _update_state(self, trade_decision):
+                """测试用的状态更新实现"""
+                pass
 
         trader = MockTrader(config)
 

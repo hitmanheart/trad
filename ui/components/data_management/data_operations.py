@@ -3,8 +3,6 @@
 迁移自DataManagementPage的_render_data_operations方法
 """
 
-
-
 import streamlit as st
 
 from contracts.ui_components import ComponentMetadata, RenderContext, SubPageComponent
@@ -12,22 +10,23 @@ from contracts.ui_components import ComponentMetadata, RenderContext, SubPageCom
 
 class DataOperationsComponent(SubPageComponent):
     """数据操作组件 - 提供数据下载、缓存管理等功能"""
-    
+
     def __init__(self, context: RenderContext | None = None):
         metadata = ComponentMetadata(
             name="data_operations",
             display_name="数据操作",
             description="提供数据下载、缓存刷新、清理等操作功能",
             version="1.0.0",
-            dependencies=["data_adapter", "refresh_manager"]
+            dependencies=["data_adapter", "refresh_manager"],
         )
         super().__init__(metadata)
-        
+
         # 从上下文注入服务
         if context and context.session_data:
             for service_name in ["data_adapter", "refresh_manager"]:
                 if service_name in context.session_data:
                     self.inject_service(service_name, context.session_data[service_name])
+
     def validate_dependencies(self) -> bool:
         """验证组件依赖是否满足"""
         try:
@@ -39,14 +38,14 @@ class DataOperationsComponent(SubPageComponent):
             return True
         except Exception:
             return False
-    
+
     def render(self, context: RenderContext) -> None:
         """渲染数据操作组件"""
         try:
             self._render_data_operations()
         except Exception as e:
             st.error(f"数据操作组件渲染失败: {e}")
-    
+
     def _render_data_operations(self) -> None:
         """渲染数据操作界面"""
         st.subheader("🔧 数据操作")
@@ -102,9 +101,7 @@ class DataOperationsComponent(SubPageComponent):
         st.subheader("📈 股票数据操作")
 
         # 操作选项
-        operation = st.radio(
-            "选择操作类型", ["🔍 查询单只股票", "📦 批量更新", "🧹 数据清理"], key="stock_operation"
-        )
+        operation = st.radio("选择操作类型", ["🔍 查询单只股票", "📦 批量更新", "🧹 数据清理"], key="stock_operation")
 
         if operation == "🔍 查询单只股票":
             self._render_single_stock_query()
@@ -141,9 +138,7 @@ class DataOperationsComponent(SubPageComponent):
         with col1:
             # 抓取参数设置
             news_limit = st.slider("抓取数量", min_value=5, max_value=100, value=20, step=5)
-            data_source = st.selectbox(
-                "选择数据源", ["百度经济热点", "所有可用源"], help="目前仅百度经济热点完全可用"
-            )
+            data_source = st.selectbox("选择数据源", ["百度经济热点", "所有可用源"], help="目前仅百度经济热点完全可用")
 
         with col2:
             st.write("")
@@ -181,12 +176,12 @@ class DataOperationsComponent(SubPageComponent):
     def _render_single_stock_query(self) -> None:
         """渲染单只股票查询界面"""
         st.write("**单只股票查询**")
-        
+
         col1, col2 = st.columns([2, 1])
-        
+
         with col1:
             stock_code = st.text_input("股票代码", placeholder="例如: 000001")
-        
+
         with col2:
             if st.button("🔍 查询", type="primary"):
                 if stock_code:
@@ -197,87 +192,175 @@ class DataOperationsComponent(SubPageComponent):
     def _render_batch_update(self) -> None:
         """渲染批量更新界面"""
         st.write("**批量更新**")
-        
-        update_type = st.selectbox(
-            "更新类型", 
-            ["增量更新", "全量更新", "指定日期范围"]
-        )
-        
+
+        update_type = st.selectbox("更新类型", ["增量更新", "全量更新", "指定日期范围"])
+
         if update_type == "指定日期范围":
             col1, col2 = st.columns(2)
             with col1:
                 st.date_input("开始日期")
             with col2:
                 st.date_input("结束日期")
-        
+
         if st.button("🚀 开始批量更新", type="primary"):
             self._start_batch_update(update_type)
 
     def _download_unified_data(self) -> None:
         """下载统一数据 - 获取近3年股票、资金和指数数据"""
+        # 检查是否有缓存的分析结果
+        if "unified_download_analysis" not in st.session_state:
+            # 第一阶段：dry-run分析
+            self._perform_dry_run_analysis()
+            return
+
+        # 第二阶段：显示结果并等待确认
+        analysis_results = st.session_state["unified_download_analysis"]
+        self._display_analysis_and_confirm(analysis_results)
+
+    def _perform_dry_run_analysis(self) -> None:
+        """执行dry-run分析并缓存结果"""
         try:
             from infra.int_data.i_data_download_service import DataTypeEnum
-            
+
             data_adapter = self.get_service("data_adapter")
-            
+
             # 按业务需求下载三种主要数据类型：股票、资金、指数
             data_types = [DataTypeEnum.STOCK, DataTypeEnum.FUND, DataTypeEnum.INDEX]
-            
-            with st.spinner("正在启动数据下载..."):
-                # 先进行dry-run预览缺口分析
+
+            with st.spinner("正在分析数据需求..."):
+                # 进行dry-run预览缺口分析
                 dry_run_results = []
                 for data_type in data_types:
                     dry_result = data_adapter.trigger_unified_download(
-                        use_full_market=True,
-                        data_type=data_type,
-                        dry_run=True
+                        use_full_market=True, data_type=data_type, dry_run=True
                     )
                     if dry_result and isinstance(dry_result, dict):
-                        dry_run_results.append({
-                            "data_type": data_type.value,
-                            "result": dry_result
-                        })
-                
-                # 显示缺口分析结果
-                if dry_run_results:
-                    st.info("📊 缺口分析完成，准备下载以下数据：")
-                    for analysis in dry_run_results:
-                        data_type_name = analysis["data_type"]
-                        result = analysis["result"]
-                        if result.get("success") and result.get("total_gaps", 0) > 0:
-                            gaps_count = result.get('total_gaps', 0)
-                            st.write(f"- {data_type_name}: 发现 {gaps_count} 个缺口")
-                
-                # 执行实际下载
-                download_results = []
-                for data_type in data_types:
-                    result = data_adapter.trigger_unified_download(
-                        use_full_market=True,
-                        data_type=data_type,
-                        dry_run=False
-                    )
-                    download_results.append({
-                        "data_type": data_type.value,
-                        "success": result and (
-                            result.get("success", False) 
-                            if isinstance(result, dict) 
-                            else bool(result)
-                        )
-                    })
-                
-                # 汇总结果
-                successful_downloads = [r for r in download_results if r["success"]]
-                if successful_downloads:
-                    success_types = [str(r["data_type"]) for r in successful_downloads]
-                    st.success(f"✅ 数据下载已启动：{', '.join(success_types)}")
-                    st.info("请稍后查看下载进度")
-                else:
-                    st.error("❌ 所有数据类型下载启动失败")
-                    
+                        dry_run_results.append({"data_type": data_type.value, "result": dry_result})
+
+                # 缓存分析结果
+                st.session_state["unified_download_analysis"] = dry_run_results
+                st.rerun()  # 刷新页面显示结果
+
         except Exception as e:
-            st.error(f"下载失败: {e}")
+            st.error(f"数据分析失败: {e}")
             # 记录详细错误信息用于调试
             import traceback
+
+            st.error(f"详细错误: {traceback.format_exc()}")
+
+    def _display_analysis_and_confirm(self, analysis_results: list) -> None:
+        """显示分析结果并等待用户确认"""
+        try:
+            # 显示缺口分析结果
+            if analysis_results:
+                st.info("📊 缺口分析完成，发现以下数据需要下载：")
+
+                has_gaps = False
+                for analysis in analysis_results:
+                    data_type_name = analysis["data_type"]
+                    result = analysis["result"]
+                    if result.get("success") and result.get("total_gaps", 0) > 0:
+                        gaps_count = result.get('total_gaps', 0)
+                        st.write(f"- {data_type_name}: 发现 {gaps_count} 个缺口")
+                        has_gaps = True
+
+                if not has_gaps:
+                    st.success("🎉 所有数据都是最新的，无需下载！")
+                    # 清理缓存
+                    if "unified_download_analysis" in st.session_state:
+                        del st.session_state["unified_download_analysis"]
+                    return
+
+                # 添加确认下载按钮
+                col1, col2 = st.columns([1, 1])
+
+                with col1:
+                    if st.button("🚀 确认下载", type="primary", key="confirm_unified_download"):
+                        self._start_actual_download(analysis_results)
+                        # 清理缓存
+                        del st.session_state["unified_download_analysis"]
+
+                with col2:
+                    if st.button("❌ 取消", key="cancel_unified_download"):
+                        st.info("已取消数据下载")
+                        # 清理缓存
+                        del st.session_state["unified_download_analysis"]
+                        st.rerun()
+            else:
+                st.warning("未获取到有效的分析结果")
+                # 清理缓存
+                if "unified_download_analysis" in st.session_state:
+                    del st.session_state["unified_download_analysis"]
+
+        except Exception as e:
+            st.error(f"显示分析结果失败: {e}")
+            # 清理缓存
+            if "unified_download_analysis" in st.session_state:
+                del st.session_state["unified_download_analysis"]
+
+    def _start_actual_download(self, analysis_results: list) -> None:
+        """启动实际下载任务"""
+        try:
+            from core.audit import generate_trace_id
+            from infra.int_data.i_data_download_service import DataTypeEnum
+            from ui.components.download_entry import DownloadEntry
+
+            data_adapter = self.get_service("data_adapter")
+            trace_id = generate_trace_id()
+
+            def download_worker():
+                """下载工作函数"""
+                download_results = []
+
+                for analysis in analysis_results:
+                    data_type_name = analysis["data_type"]
+                    result = analysis["result"]
+
+                    # 只下载有缺口的数据类型
+                    if result.get("success") and result.get("total_gaps", 0) > 0:
+                        # 将字符串转换为DataTypeEnum
+                        if data_type_name.upper() == "STOCK":
+                            data_type = DataTypeEnum.STOCK
+                        elif data_type_name.upper() == "FUND":
+                            data_type = DataTypeEnum.FUND
+                        elif data_type_name.upper() == "INDEX":
+                            data_type = DataTypeEnum.INDEX
+                        else:
+                            continue
+
+                        download_result = data_adapter.trigger_unified_download(
+                            use_full_market=True, data_type=data_type, dry_run=False, trace_id=trace_id
+                        )
+
+                        download_results.append(
+                            {
+                                "data_type": data_type_name,
+                                "success": download_result
+                                and (
+                                    download_result.get("success", False)
+                                    if isinstance(download_result, dict)
+                                    else bool(download_result)
+                                ),
+                            }
+                        )
+
+                return len([r for r in download_results if r["success"]]) > 0
+
+            # 使用DownloadEntry启动后台下载
+            DownloadEntry.start_background_download(
+                task_name="unified_download",
+                download_func=download_worker,
+                progress_key="unified_download_progress",
+                data_name="统一数据下载",
+                trace_id=trace_id,
+            )
+
+            st.success("✅ 数据下载已启动，请稍后查看进度")
+
+        except Exception as e:
+            st.error(f"启动下载失败: {e}")
+            import traceback
+
             st.error(f"详细错误: {traceback.format_exc()}")
 
     def _refresh_all_caches(self) -> None:
@@ -304,7 +387,7 @@ class DataOperationsComponent(SubPageComponent):
             data_adapter = self.get_service("data_adapter")
             with st.spinner("正在验证数据完整性..."):
                 result = data_adapter.validate_data_integrity()
-            
+
             if result.get("valid", False):
                 st.success("数据完整性验证通过")
             else:
@@ -318,7 +401,7 @@ class DataOperationsComponent(SubPageComponent):
             data_adapter = self.get_service("data_adapter")
             with st.spinner("正在检查数据质量..."):
                 result = data_adapter.check_data_quality()
-            
+
             if result.get("quality_score", 0) > 0.8:
                 st.success(f"数据质量良好，评分: {result.get('quality_score', 0):.2f}")
             else:
@@ -332,7 +415,7 @@ class DataOperationsComponent(SubPageComponent):
             data_adapter = self.get_service("data_adapter")
             with st.spinner(f"正在查询股票 {stock_code}..."):
                 result = data_adapter.query_stock_data(stock_code)
-            
+
             if result:
                 st.success(f"股票 {stock_code} 查询成功")
                 st.json(result)
@@ -347,7 +430,7 @@ class DataOperationsComponent(SubPageComponent):
             data_adapter = self.get_service("data_adapter")
             with st.spinner(f"正在启动{update_type}..."):
                 result = data_adapter.start_batch_update(update_type)
-            
+
             if result:
                 st.success(f"{update_type}已启动")
             else:
@@ -361,7 +444,7 @@ class DataOperationsComponent(SubPageComponent):
             data_adapter = self.get_service("data_adapter")
             with st.spinner("正在启动新闻抓取..."):
                 result = data_adapter.start_news_download(limit, source)
-            
+
             if result:
                 st.success("新闻抓取已启动")
                 # 更新session state
@@ -376,14 +459,14 @@ class DataOperationsComponent(SubPageComponent):
     def _render_news_download_progress(self) -> None:
         """渲染新闻下载进度"""
         progress_info = st.session_state.get("news_download_progress", {})
-        
+
         if progress_info.get("status") == "running":
             st.info("新闻抓取进行中...")
             st.progress(0)
-            
+
             # 这里可以添加实际的进度更新逻辑
             # 例如从后台任务获取进度信息
-            
+
         elif progress_info.get("status") == "completed":
             st.success("新闻抓取完成")
             del st.session_state.news_download_progress

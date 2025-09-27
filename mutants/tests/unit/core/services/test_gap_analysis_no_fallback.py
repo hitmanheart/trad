@@ -245,7 +245,9 @@ def test_baseline_calculation_failure_raises_exception(monkeypatch) -> None:
     service = _make_service_for_tests()
 
     # Mock baseline service to raise an exception
-    service.data_baseline_service.calculate_baseline.side_effect = RuntimeError("baseline service down")
+    service.data_baseline_service.calculate_baseline.side_effect = RuntimeError(
+        "baseline service down"
+    )
 
     # Mock other dependencies
     mock_universe_resolver = Mock()
@@ -281,11 +283,15 @@ def test_target_symbols_resolution_failure_raises_exception(monkeypatch) -> None
     service = _make_service_for_tests()
 
     # Mock universe resolver to raise an exception
-    service.universe_resolver.get_symbols_by_type.side_effect = RuntimeError("universe resolver down")
+    service.universe_resolver.get_symbols_by_type.side_effect = RuntimeError(
+        "universe resolver down"
+    )
 
     # Test that exception is raised instead of using fallback
     with pytest.raises(GapAnalysisException, match="解析目标股票时发生错误"):
-        service._resolve_target_symbols(symbols=None, data_type=GapDataType.STOCK, use_full_market=True)
+        service._resolve_target_symbols(
+            symbols=None, data_type=GapDataType.STOCK, use_full_market=True
+        )
 
 
 def test_date_range_calculation_failure_raises_exception(monkeypatch) -> None:
@@ -311,4 +317,6 @@ def test_date_range_calculation_failure_raises_exception(monkeypatch) -> None:
     # Test that exception is raised instead of using fallback
     with pytest.raises(GapAnalysisException, match="计算基线数据日期范围失败"):
         # This will trigger the date range calculation
-        service.analyze_gaps(symbols=["000001"], data_type=GapDataType.STOCK, trace_id="test-trace-id")
+        service.analyze_gaps(
+            symbols=["000001"], data_type=GapDataType.STOCK, trace_id="test-trace-id"
+        )

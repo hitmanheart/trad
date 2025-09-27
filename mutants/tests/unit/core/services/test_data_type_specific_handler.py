@@ -53,7 +53,12 @@ class TestLifecycleInfo(unittest.TestCase):
 
     def test_lifecycle_creation(self):
         """测试生命周期创建"""
-        lifecycle = LifecycleInfo(symbol="000001.SZ", list_date=date(2020, 1, 1), delist_date=None, status="active")
+        lifecycle = LifecycleInfo(
+            symbol="000001.SZ",
+            list_date=date(2020, 1, 1),
+            delist_date=None,
+            status="active"
+        )
 
         self.assertEqual(lifecycle.symbol, "000001.SZ")
         self.assertEqual(lifecycle.list_date, date(2020, 1, 1))
@@ -273,7 +278,11 @@ class TestStockDataTypeHandler(unittest.TestCase):
             data_status=EnhancedDataStatus.NO_DATA,
         )
 
-        lifecycle_info = LifecycleInfo(symbol="000001.SZ", list_date=date(2019, 1, 1), status="active")
+        lifecycle_info = LifecycleInfo(
+            symbol="000001.SZ",
+            list_date=date(2019, 1, 1),
+            status="active"
+        )
 
         # 调整后应该返回原始gap
         adjusted_gap = self.handler.adjust_gap_for_lifecycle(gap, lifecycle_info)
@@ -616,7 +625,9 @@ class TestDataTypeSpecificHandler(unittest.TestCase):
     def test_validate_data_with_specific_rules(self):
         """测试使用特定规则验证数据"""
         data = {"price": 100, "volume": 1000}
-        errors = self.handler.validate_data_with_specific_rules(DataType.STOCK_DAILY, data, "000001.SZ")
+        errors = self.handler.validate_data_with_specific_rules(
+            DataType.STOCK_DAILY, data, "000001.SZ"
+        )
 
         self.assertIsInstance(errors, list)
 

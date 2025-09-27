@@ -151,7 +151,11 @@ class UnifiedDataTypeManager:
         info = self._core_types.get(data_type)
         return info.display_name if info else data_type.value
 
-    def normalize_type(self, input_type: DataType | str, trace_id: str | None = None) -> DataType | None:
+    def normalize_type(
+        self, 
+        input_type: DataType | str, 
+        trace_id: str | None = None
+    ) -> DataType | None:
         """标准化类型输入
 
         支持DataType枚举、字符串等多种输入格式, 统一转换为DataType枚举
@@ -280,7 +284,8 @@ class UnifiedDataTypeManager:
             if info.is_primary:
                 if info.storage_key in storage_keys:
                     issues.append(
-                        f"存储键冲突: {info.storage_key} 被 " f"{storage_keys[info.storage_key]} 和 {dt} 使用"
+                        f"存储键冲突: {info.storage_key} 被 "
+                        f"{storage_keys[info.storage_key]} 和 {dt} 使用"
                     )
                 else:
                     storage_keys[info.storage_key] = dt
@@ -396,7 +401,10 @@ class UnifiedDataTypeManager:
                         issues.append(f"数据类型{data_type}的原始数据路径不存在: {data_path}")
 
                     if not processed_path.exists():
-                        issues.append(f"数据类型{data_type}的处理后数据路径不存在: {processed_path}")
+                        issues.append(
+                            f"数据类型{data_type}的处理后数据路径不存在: "
+                            f"{processed_path}"
+                        )
 
                 except Exception as e:
                     issues.append(f"数据类型{data_type}的路径验证失败: {e}")

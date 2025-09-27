@@ -26,7 +26,6 @@ from ui.services.shared_resources import (
     get_unified_config_manager,
     get_unified_data_downloader,
 )
-from ui.services.task_dispatcher import clear_task, get_task_status
 from ui.services.unified_status_query_service import unified_status_service
 from ui.utils.smart_refresh_manager import RefreshTrigger
 
@@ -60,7 +59,7 @@ class DataManagementPage(BasePage, DownloadMixin):
         self.use_catalog_architecture = False
         self.optimized_status_service = None
         self.refresh_manager = None
-        
+
         # 新增：子组件实例
         self._data_overview_component = None
         self._data_operations_component = None
@@ -83,7 +82,7 @@ class DataManagementPage(BasePage, DownloadMixin):
         self._ensure_data_status_checker()
         self._ensure_catalog_services()
         self._init_optimized_services()
-        
+
         # 新增：初始化子组件
         self._initialize_components()
 
@@ -176,33 +175,42 @@ class DataManagementPage(BasePage, DownloadMixin):
         """初始化子组件实例"""
         if self._data_overview_component is None:
             context = RenderContext(
-                data_adapter=self.data_adapter,
-                catalog_display=self.catalog_display,
-                optimized_status_service=self.optimized_status_service,
-                refresh_manager=self.refresh_manager,
-                use_catalog_architecture=self.use_catalog_architecture
+                page_name="data_overview",
+                session_data={
+                    "data_adapter": self.data_adapter,
+                    "catalog_display": self.catalog_display,
+                    "optimized_status_service": self.optimized_status_service,
+                    "refresh_manager": self.refresh_manager,
+                    "use_catalog_architecture": self.use_catalog_architecture,
+                },
             )
             self._data_overview_component = DataOverviewComponent(context)
-            
+
         if self._data_operations_component is None:
             context = RenderContext(
-                data_adapter=self.data_adapter,
-                meta_managers=self.meta_managers,
-                unified_type_manager=self.unified_type_manager,
-                stock_downloader=self.stock_downloader,
-                config_manager=self.config_manager,
-                data_dir=self.data_dir,
-                optimized_status_service=self.optimized_status_service,
-                refresh_manager=self.refresh_manager
+                page_name="data_operations",
+                session_data={
+                    "data_adapter": self.data_adapter,
+                    "meta_managers": self.meta_managers,
+                    "unified_type_manager": self.unified_type_manager,
+                    "stock_downloader": self.stock_downloader,
+                    "config_manager": self.config_manager,
+                    "data_dir": self.data_dir,
+                    "optimized_status_service": self.optimized_status_service,
+                    "refresh_manager": self.refresh_manager,
+                },
             )
             self._data_operations_component = DataOperationsComponent(context)
-            
+
         if self._data_statistics_component is None:
             context = RenderContext(
-                data_adapter=self.data_adapter,
-                data_dir=self.data_dir,
-                optimized_status_service=self.optimized_status_service,
-                refresh_manager=self.refresh_manager
+                page_name="data_statistics",
+                session_data={
+                    "data_adapter": self.data_adapter,
+                    "data_dir": self.data_dir,
+                    "optimized_status_service": self.optimized_status_service,
+                    "refresh_manager": self.refresh_manager,
+                },
             )
             self._data_statistics_component = DataStatisticsComponent(context)
 
@@ -242,9 +250,7 @@ class DataManagementPage(BasePage, DownloadMixin):
 
             factory = StockPoolManagerFactory.get_instance()
 
-            spm = factory.get_stock_pool_manager(
-                config_manager=getattr(self, "config_manager", None)
-            )
+            spm = factory.get_stock_pool_manager(config_manager=getattr(self, "config_manager", None))
 
             # 获取详细的错误状态信息
 
@@ -307,15 +313,9 @@ class DataManagementPage(BasePage, DownloadMixin):
 
                 last_success = error_status.get("last_success_time")
 
-                success_info = (
-                    f" (最后更新: {last_success[:19] if last_success else '未知'})"
-                    if last_success
-                    else ""
-                )
+                success_info = f" (最后更新: {last_success[:19] if last_success else '未知'})" if last_success else ""
 
-                st.success(
-                    f"✅ 股票基础信息正常 - 已加载 {stock_count} 只股票的基础信息{success_info}"
-                )
+                st.success(f"✅ 股票基础信息正常 - 已加载 {stock_count} 只股票的基础信息{success_info}")
 
         except Exception as e:
             # 异常情况，显示警告
@@ -339,9 +339,7 @@ class DataManagementPage(BasePage, DownloadMixin):
                 sources = [source.lower().replace(" ", "_")]
 
             # 先进行dry-run分析
-            analysis = self.data_adapter.trigger_news_download(
-                sources=sources, days_back=1095, dry_run=True
-            )
+            analysis = self.data_adapter.trigger_news_download(sources=sources, days_back=1095, dry_run=True)
 
             if "error" in analysis:
                 st.error(f"分析失败: {analysis['error']}")
@@ -352,11 +350,13 @@ class DataManagementPage(BasePage, DownloadMixin):
             DownloadEntry.initialize_progress_state(progress_key, f"新闻数据({source})")
 
             # 更新分析结果到进度状态
-            st.session_state[progress_key].update({
-                "total": limit,
-                "analysis": analysis,
-                "adapter": self.data_adapter,
-            })
+            st.session_state[progress_key].update(
+                {
+                    "total": limit,
+                    "analysis": analysis,
+                    "adapter": self.data_adapter,
+                }
+            )
 
             # 初始化历史记录
             if "news_download_history" not in st.session_state:
@@ -376,6 +376,7 @@ class DataManagementPage(BasePage, DownloadMixin):
         except Exception as e:
             st.error(f"启动新闻下载失败: {str(e)}")
             import traceback
+
             st.error(f"详细错误: {traceback.format_exc()}")
             if "news_download_progress" in st.session_state:
                 st.session_state.news_download_progress["status"] = "error"
@@ -457,9 +458,7 @@ class DataManagementPage(BasePage, DownloadMixin):
                 }
                 st.session_state.news_download_history.append(download_record)
                 if len(st.session_state.news_download_history) > 10:
-                    st.session_state.news_download_history = st.session_state.news_download_history[
-                        -10:
-                    ]
+                    st.session_state.news_download_history = st.session_state.news_download_history[-10:]
 
                 st.success(f"成功下载 {total_news} 条新闻数据")
                 return
@@ -500,8 +499,7 @@ class DataManagementPage(BasePage, DownloadMixin):
 
         # 使用统一的进度渲染组件
         ProgressRenderer.render_news_progress(
-            progress_key="news_download_progress",
-            clear_button_key="clear_news_progress"
+            progress_key="news_download_progress", clear_button_key="clear_news_progress"
         )
 
         # 保持原有的自动刷新逻辑
@@ -532,9 +530,7 @@ class DataManagementPage(BasePage, DownloadMixin):
 
         display_options = [display_name for _, display_name in available_query_types]
 
-        selected_display = st.selectbox(
-            "选择数据类型", display_options, key="single_stock_data_type"
-        )
+        selected_display = st.selectbox("选择数据类型", display_options, key="single_stock_data_type")
 
         # 根据选择获取对应的DataType
 
@@ -542,9 +538,7 @@ class DataManagementPage(BasePage, DownloadMixin):
 
         # 股票代码输入
 
-        stock_code = st.text_input(
-            "请输入股票代码", placeholder="例如: 000001", key="single_stock_code"
-        )
+        stock_code = st.text_input("请输入股票代码", placeholder="例如: 000001", key="single_stock_code")
 
         if stock_code:
             try:
@@ -610,9 +604,7 @@ class DataManagementPage(BasePage, DownloadMixin):
 
                         csv_data = df.to_csv(index=False)
 
-                        st.download_button(
-                            label="下载完整数据", data=csv_data, file_name=filename, mime="text/csv"
-                        )
+                        st.download_button(label="下载完整数据", data=csv_data, file_name=filename, mime="text/csv")
 
                     else:
                         st.warning(f"股票 {stock_code} 的数据文件为空")
@@ -630,9 +622,7 @@ class DataManagementPage(BasePage, DownloadMixin):
             if hasattr(self, "data_adapter") and self.data_adapter:
                 result = self.data_adapter.trigger_unified_download(data_type="stock")
 
-                return (
-                    bool(result.get("success", False)) if isinstance(result, dict) else bool(result)
-                )
+                return bool(result.get("success", False)) if isinstance(result, dict) else bool(result)
 
             return False
 
@@ -703,9 +693,7 @@ class DataManagementPage(BasePage, DownloadMixin):
 
         # 更新选项
 
-        update_option = st.radio(
-            "选择更新方式", ["更新所有股票", "增量更新", "自定义更新"], key="batch_update_option"
-        )
+        update_option = st.radio("选择更新方式", ["更新所有股票", "增量更新", "自定义更新"], key="batch_update_option")
 
         if st.button("开始批量更新", key="start_batch_update"):
             st.info(f"开始{update_option}...")
@@ -791,156 +779,10 @@ class DataManagementPage(BasePage, DownloadMixin):
             self.data_adapter = None
             self.stock_downloader = None
 
-    def _download_unified_data(self):
-        """重构后的统一数据下载方法 - 使用统一数据状态服务"""
-
-        # 使用统一的下载准备逻辑
-        validation_result = self._prepare_download("统一数据下载")
-        if not validation_result.can_proceed:
-            return
-
-        # 导入统一数据状态服务
-
-        task_state = get_task_status("unified_download")
-        if task_state:
-            if task_state.get("state") == "running":
-                st.info("后台统一下载任务正在执行中...")
-                self.refresh_manager.refresh_if_download_progress_changed(task_state)
-                return
-            message = (
-                "后台统一下载已完成"
-                if task_state.get("state") == "completed"
-                else f"后台任务失败: {task_state.get('error', '未知错误')}"
-            )
-            (st.success if task_state.get("state") == "completed" else st.error)(message)
-            clear_task("unified_download")
-
-        try:
-            from services.unified_data_status_service import (
-                unified_data_status_service,  # noqa: F401
-            )
-
-        except ImportError:
-            st.error("统一数据状态服务未找到，请检查服务是否正确安装")
-
-            return
-
-        # 获取股票池
-
-        symbols = self._get_stock_symbols_for_download()
-
-        if not symbols:
-            st.error("🚨 股票基础信息获取失败，无法进行数据分析")
-
-            st.warning("请检查数据源配置或网络连接，确保能够获取股票基础信息")
-
-            return
-
-        # 获取指数代码列表
-
-        index_symbols = self._get_index_symbols_for_download()
-
-        if not index_symbols:
-            st.warning("未找到指数配置")
-
-            return
-
-        try:
-            # 使用统一编排器进行数据分析（方案B2.1核心改动）
-
-            with st.spinner("正在分析数据状态..."):
-                from services.data_operation_service import DataOperationService
-
-                data_operation_service = DataOperationService()
-
-                orchestration_result = (
-                    data_operation_service.orchestrate_unified_data_analysis_and_download(
-                        stock_symbols=symbols,
-                        index_symbols=index_symbols,
-                        enable_integrity_check=True,
-                        use_cache=False,  # 禁用缓存以获取最新状态
-                    )
-                )
-
-                if not orchestration_result.get("success", False):
-                    st.error(f"数据分析编排失败: {orchestration_result.get('error', '未知错误')}")
-
-                    return
-
-                # 从编排结果中提取分析数据
-
-                analysis_results = orchestration_result["analysis_results"]
-
-                stock_analysis = analysis_results["stock"]
-
-                fund_analysis = analysis_results["fund"]
-
-                index_analysis = analysis_results["index"]
-
-            # 显示分析结果
-
-            st.subheader("📊 数据状态分析结果")
-
-            col1, col2, col3 = st.columns(3)
-
-            with col1:
-                st.write("**股票数据:**")
-
-                self._display_analysis_summary(stock_analysis, "股票")
-
-            with col2:
-                st.write("**资金数据:**")
-
-                self._display_analysis_summary(fund_analysis, "资金")
-
-            with col3:
-                st.write("**指数数据:**")
-
-                self._display_analysis_summary(index_analysis, "指数")
-
-            # 从编排结果中获取下载需求
-
-            download_needs = orchestration_result["download_needs"]
-
-            stock_needs_download = download_needs["stock"]
-
-            fund_needs_download = download_needs["fund"]
-
-            index_needs_download = download_needs["index"]
-
-            summary = orchestration_result["summary"]
-
-            if not summary["needs_download"]:
-                st.success(
-                    f"🎉 所有数据都是最新的，无需下载！（总计检查 "
-                    f"{summary['stock_symbols_count']} 只股票，"
-                    f"{summary['index_symbols_count']} 只指数）"
-                )
-
-                return
-
-            # 检查是否有正在运行的任务
-
-            if self._is_download_task_running():
-                self._display_running_task_status()
-
-                return
-
-            # 显示下载确认按钮
-
-            self._render_download_confirmation(
-                stock_needs_download,
-                fund_needs_download,
-                index_needs_download,
-                symbols,
-                index_symbols,
-            )
-
-        except Exception as e:
-            st.error(f"数据状态分析失败: {str(e)}")
-
-            with st.expander("查看详细错误信息"):
-                st.code(str(e))
+    # 已迁移到DataOperationsComponent的方法已删除
+    # - _download_unified_data: 统一数据下载功能已转移到DataOperationsComponent
+    # - 相关的辅助方法和处理逻辑也已完全迁移
+    # 页面现在使用组件化架构，通过DataOperationsComponent提供下载功能
 
     def _get_index_symbols_for_download(self) -> list[str]:
         """获取用于下载的指数代码列表"""
@@ -950,9 +792,7 @@ class DataManagementPage(BasePage, DownloadMixin):
             from contracts.symbol_service_contracts import SymbolServiceConfig
             from services.unified_symbol_service import UnifiedSymbolService
 
-            config = SymbolServiceConfig(
-                config_manager=getattr(self, "config_manager", None)
-            )
+            config = SymbolServiceConfig(config_manager=getattr(self, "config_manager", None))
             symbol_service = UnifiedSymbolService()
             result = symbol_service.get_index_symbols(config)
 
@@ -973,9 +813,7 @@ class DataManagementPage(BasePage, DownloadMixin):
             from services.unified_symbol_service import UnifiedSymbolService
 
             config = SymbolServiceConfig(
-                use_lightweight_mode=True,
-                include_st_stocks=False,
-                config_manager=getattr(self, "config_manager", None)
+                use_lightweight_mode=True, include_st_stocks=False, config_manager=getattr(self, "config_manager", None)
             )
             symbol_service = UnifiedSymbolService()
             result = symbol_service.get_stock_symbols(config)
@@ -1043,20 +881,14 @@ class DataManagementPage(BasePage, DownloadMixin):
                         display_gaps = analysis_result.gap_details[:sample_size]
 
                         for gap in display_gaps:
-                            st.write(
-                                f"• {gap.symbol}: {gap.start_date} ~ {gap.end_date} "
-                                f"({gap.missing_days}天)"
-                            )
+                            st.write(f"• {gap.symbol}: {gap.start_date} ~ {gap.end_date} " f"({gap.missing_days}天)")
 
                         # 如果有更多缺口，显示提示
 
                         if analysis_result.total_gaps > sample_size:
                             remaining = analysis_result.total_gaps - sample_size
 
-                            st.info(
-                                f"💡 还有 {remaining} 个缺口未显示，共计 "
-                                f"{analysis_result.total_gaps} 个缺口"
-                            )
+                            st.info(f"💡 还有 {remaining} 个缺口未显示，共计 " f"{analysis_result.total_gaps} 个缺口")
 
             else:
                 st.success(f"{data_name}数据完整")
@@ -1084,9 +916,7 @@ class DataManagementPage(BasePage, DownloadMixin):
             unified_status = unified_status_service.get_unified_task_status()
 
             if unified_status.progress > 0:
-                progress_value = (
-                    unified_status.progress / 100.0 if unified_status.progress <= 100 else 1.0
-                )
+                progress_value = unified_status.progress / 100.0 if unified_status.progress <= 100 else 1.0
 
                 st.progress(progress_value)
 
@@ -1161,6 +991,22 @@ class DataManagementPage(BasePage, DownloadMixin):
                 index_symbols,
             )
 
+    def _download_unified_data(self) -> None:
+        """统一数据下载功能 - 委托给 DataOperationsComponent"""
+        if hasattr(self, '_data_operations_component') and self._data_operations_component:
+            self._data_operations_component._download_unified_data()
+        else:
+            st.error("数据操作组件未初始化")
+
+    def _refresh_all_caches(self) -> None:
+        """刷新所有缓存"""
+        try:
+            refresh_manager = get_refresh_manager()
+            refresh_manager.refresh_all_caches()
+            st.success("所有缓存已刷新")
+        except Exception as e:
+            st.error(f"缓存刷新失败: {e}")
+
     def _start_simplified_download(
         self,
         stock_needs_download: bool,
@@ -1169,47 +1015,14 @@ class DataManagementPage(BasePage, DownloadMixin):
         symbols: list[str],
         index_symbols: list[str],
     ):
-        """启动简化的下载流程"""
-        from core.audit import generate_trace_id
-
-        trace_id = generate_trace_id()
-
-        def download_worker():
-            """统一下载工作函数"""
-            try:
-                # 执行下载
-                if stock_needs_download:
-                    self.data_adapter.trigger_unified_download(
-                        use_full_market=True, data_type="stock", trace_id=trace_id
-                    )
-
-                if fund_needs_download:
-                    self.data_adapter.trigger_unified_download(
-                        use_full_market=True, data_type="fund_data", trace_id=trace_id
-                    )
-
-                if index_needs_download:
-                    self.data_adapter.trigger_unified_download(
-                        use_full_market=False,  # 指数使用指定列表
-                        data_type="index",
-                        symbols=index_symbols,
-                        trace_id=trace_id,
-                    )
-
-                # 清理缓存
-                self._refresh_all_caches()
-                return True
-            except Exception as e:
-                raise e
-
-        # 使用统一下载入口组件启动后台下载
-        DownloadEntry.start_background_download(
-            task_name="unified_download",
-            download_func=download_worker,
-            progress_key="download_task_running",
-            data_name="统一数据下载",
-            trace_id=trace_id
-        )
+        """启动简化的下载流程 - 已弃用，请使用 DataOperationsComponent"""
+        st.warning("此方法已弃用，请使用数据操作组件进行统一下载")
+        
+        # 委托给 DataOperationsComponent
+        if hasattr(self, '_data_operations_component') and self._data_operations_component:
+            self._data_operations_component._download_unified_data()
+        else:
+            st.error("数据操作组件未初始化")
 
         st.success("数据下载已启动，请稍等片刻查看进度...")
         self.refresh_manager.refresh_on_user_action("download_progress")
@@ -1256,7 +1069,7 @@ class DataManagementPage(BasePage, DownloadMixin):
             download_func=retry_download_worker,
             data_name=data_type,
             max_retries=3,
-            retry_interval=30
+            retry_interval=30,
         )
 
     def _download_fund_data(self):
@@ -1330,9 +1143,7 @@ class DataManagementPage(BasePage, DownloadMixin):
 
             task_status = self.data_adapter.get_task_status()
 
-            is_running = (
-                task_status.get("status") == "running" if "status" in task_status else False
-            )
+            is_running = task_status.get("status") == "running" if "status" in task_status else False
 
             # 确认下载按钮
 
@@ -1387,23 +1198,17 @@ class DataManagementPage(BasePage, DownloadMixin):
 
                                 st.session_state["fund_download_progress"]["progress"] = 100
 
-                                st.session_state["fund_download_progress"]["current_step"] = (
-                                    "资金数据下载完成"
-                                )
+                                st.session_state["fund_download_progress"]["current_step"] = "资金数据下载完成"
 
                             else:
                                 st.session_state["fund_download_progress"]["status"] = "error"
 
-                                st.session_state["fund_download_progress"]["current_step"] = (
-                                    "资金数据下载失败"
-                                )
+                                st.session_state["fund_download_progress"]["current_step"] = "资金数据下载失败"
 
                         except Exception as e:
                             st.session_state["fund_download_progress"]["status"] = "error"
 
-                            st.session_state["fund_download_progress"]["current_step"] = (
-                                f"错误: {str(e)}"
-                            )
+                            st.session_state["fund_download_progress"]["current_step"] = f"错误: {str(e)}"
 
                     # 启动后台下载
                     import threading
@@ -1445,7 +1250,7 @@ class DataManagementPage(BasePage, DownloadMixin):
         ProgressRenderer.render_dual_progress(
             stock_progress_key="stock_download_progress",
             fund_progress_key="fund_download_progress",
-            clear_button_key="clear_dual_progress"
+            clear_button_key="clear_dual_progress",
         )
 
         # 保持原有的自动刷新逻辑
@@ -1462,11 +1267,7 @@ class DataManagementPage(BasePage, DownloadMixin):
         """渲染单个进度条 - 使用统一的ProgressRenderer组件"""
         from ui.components.progress_renderer import ProgressRenderer
 
-        ProgressRenderer.render_single_progress(
-            progress_key=progress_key,
-            data_name=data_name,
-            show_clear_button=False
-        )
+        ProgressRenderer.render_single_progress(progress_key=progress_key, data_name=data_name, show_clear_button=False)
 
 
 def render_data_management_page():
