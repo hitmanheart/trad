@@ -1,6 +1,7 @@
 """缺口分析服务接口定义
 
-定义统一的缺口分析抽象接口, 支持多种数据类型的缺口检测和分析通过接口抽象实现分析层与业务层的解耦, 解决循环依赖问题"""
+定义统一的缺口分析抽象接口, 支持多种数据类型的缺口检测和分析通过接口
+抽象实现分析层与业务层的解耦, 解决循环依赖问题"""
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -21,7 +22,9 @@ class GapDataType(Enum):
 
     STOCK_DAILY = "stock_daily"  # 股票日线数据
     STOCK_MINUTE = "stock_minute"  # 股票分钟数据
-    STOCK_TECHNICAL = "stock_technical"  # 股票技术指标数    STOCK_FUNDAMENTAL = "stock_fundamental"  # 股票基本面数    FUND_DATA = "fund_data"  # 资金数据
+    STOCK_TECHNICAL = "stock_technical"  # 股票技术指标数据
+    STOCK_FUNDAMENTAL = "stock_fundamental"  # 股票基本面数据
+    FUND_DATA = "fund_data"  # 资金数据
     INDEX_DAILY = "index_daily"  # 指数日线数据
     NEWS_DATA = "news_data"  # 新闻数据（预留）
     FINANCIAL_DATA = "financial_data"  # 财报数据（预留）

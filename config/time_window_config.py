@@ -129,19 +129,31 @@ class TimeWindowConfig:
                 TimeWindowType.GAP_ANALYSIS: TimeWindowSpec(
                     years=3, description="缺口分析默认3年窗口"
                 ),
-                TimeWindowType.INTEGRITY_CHECK: TimeWindowSpec(years=3, description="完整性检查默认3年窗口"),
-                TimeWindowType.BACKTEST: TimeWindowSpec(years=3, description="回测默认3年窗口"),
-                TimeWindowType.STRATEGY: TimeWindowSpec(days=252, description="策略默认1年窗口（252个交易日）"),
+                TimeWindowType.INTEGRITY_CHECK: TimeWindowSpec(
+                    years=3, description="完整性检查默认3年窗口"
+                ),
+                TimeWindowType.BACKTEST: TimeWindowSpec(
+                    years=3, description="回测默认3年窗口"
+                ),
+                TimeWindowType.STRATEGY: TimeWindowSpec(
+                    days=252, description="策略默认1年窗口（252个交易日）"
+                ),
             }
 
         # 按数据类型的默认配置
         if not self.window_by_data_type:
             self.window_by_data_type = {
-                DataTypeCategory.STOCK: TimeWindowSpec(years=3, description="股票数据默认3年窗口"),
-                DataTypeCategory.FUND_DATA: TimeWindowSpec(years=3, description="资金数据默认3年窗口"),
+                DataTypeCategory.STOCK: TimeWindowSpec(
+                    years=3, description="股票数据默认3年窗口"
+                ),
+                DataTypeCategory.FUND_DATA: TimeWindowSpec(
+                    years=3, description="资金数据默认3年窗口"
+                ),
                 DataTypeCategory.INDEX: TimeWindowSpec(years=3, description="指数数据默认3年窗口"),
                 DataTypeCategory.NEWS: TimeWindowSpec(years=3, description="新闻数据默认3年窗口"),
-                DataTypeCategory.TECHNICAL: TimeWindowSpec(days=252, description="技术指标默认1年窗口"),
+                DataTypeCategory.TECHNICAL: TimeWindowSpec(
+                    days=252, description="技术指标默认1年窗口"
+                ),
             }
 
     def get_window_spec(
@@ -393,7 +405,9 @@ class TimeWindowConfigManager:
         config_source = self._determine_config_source(window_type, data_type)
         window_spec = self.get_window_spec(window_type, data_type)
 
-        start_date, end_date_str = self._config.calculate_date_range(window_type, data_type, end_date)
+        start_date, end_date_str = self._config.calculate_date_range(
+            window_type, data_type, end_date
+        )
 
         # 记录增强的审计日志
         try:
@@ -518,7 +532,10 @@ class TimeWindowConfigManager:
                 trace_id=trace_id,
             )
 
-            self.logger.info(f"数据状态判定审计记录完成: {data_state} -> {decision_result} " f"[trace_id: {trace_id}]")
+            self.logger.info(
+                f"数据状态判定审计记录完成: {data_state} -> {decision_result} "
+                f"[trace_id: {trace_id}]"
+            )
 
         except Exception as e:
             self.logger.warning(f"记录数据状态判定审计日志失败: {e}")
@@ -555,7 +572,12 @@ class TimeWindowConfigManager:
             if performance_metrics:
                 audit_data["performance_metrics"] = performance_metrics
 
-            audit_logger.log(stage="config_usage", event="config_accessed", data=audit_data, trace_id=trace_id)
+            audit_logger.log(
+                stage="config_usage", 
+                event="config_accessed", 
+                data=audit_data, 
+                trace_id=trace_id
+            )
 
             self.logger.debug(f"配置使用审计记录完成: {usage_context} [trace_id: {trace_id}]")
 
@@ -640,20 +662,27 @@ class TimeWindowConfigManager:
     def _summarize_config(self, config: TimeWindowConfig) -> dict[str, Any]:
         """生成配置摘要"""
         return {
-            "default_window_days": config.default_window.days or (config.default_window.years * 365),
+            "default_window_days": config.default_window.days or (
+                config.default_window.years * 365
+            ),
             "window_types_count": len(config.window_by_type),
             "data_types_count": len(config.window_by_data_type),
             "combinations_count": len(config.window_by_combination),
         }
 
-    def _detect_config_changes(self, old_config: TimeWindowConfig, new_config: TimeWindowConfig) -> list[str]:
+    def _detect_config_changes(
+        self, 
+        old_config: TimeWindowConfig, 
+        new_config: TimeWindowConfig
+    ) -> list[str]:
         """检测配置变更"""
         changes = []
 
         # 检查默认窗口变更
         if old_config.default_window.days != new_config.default_window.days:
             changes.append(
-                f"default_window_days: {old_config.default_window.days} -> " f"{new_config.default_window.days}"
+                f"default_window_days: {old_config.default_window.days} -> "
+                f"{new_config.default_window.days}"
             )
 
         # 检查窗口类型变更
@@ -778,4 +807,8 @@ def get_data_download_date_range(
 
     data_type = data_type_mapping.get(data_type_str.lower(), DataTypeCategory.STOCK)
 
-    return calculate_date_range(window_type=TimeWindowType.DATA_DOWNLOAD, data_type=data_type, end_date=end_date)
+    return calculate_date_range(
+        window_type=TimeWindowType.DATA_DOWNLOAD, 
+        data_type=data_type, 
+        end_date=end_date
+    )

@@ -1,10 +1,13 @@
 import logging
 from datetime import datetime
+from typing import TYPE_CHECKING
 
-from backtest.engine.backtest_engine import BacktestEngine
 from core.evaluation.ssot_evaluator import SSOTEvaluator
 from strategies.evolutionary_optimizer import ParameterOptimizer as EvolutionaryOptimizer
 from strategies.hyperparameter_optimizer import HyperparameterOptimizer
+
+if TYPE_CHECKING:
+    from backtest.engine.backtest_engine import BacktestEngine
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +21,7 @@ class AIEvolutionaryFramework:
 
     def __init__(
         self,
-        backtest_engine: BacktestEngine,
+        backtest_engine: "BacktestEngine",
         evaluator: SSOTEvaluator,
         hyperparameter_optimizer: HyperparameterOptimizer,
         evolutionary_optimizer: EvolutionaryOptimizer,
@@ -46,10 +49,17 @@ class AIEvolutionaryFramework:
 
         try:
             # 调用ParameterOptimizer的run_optimization方法
-            best_params, best_score = self.evo.run_optimization(
+            best_result = self.evo.run_optimization(
                 evaluate_individual_func=self._evaluate_individual_with_hpo,
-                n_generations=generations,
+                generations=generations,
             )
+
+            if best_result is not None:
+                best_params = best_result
+                best_score = self.evo.best_score if hasattr(self.evo, 'best_score') else 0.0
+            else:
+                best_params = {}
+                best_score = 0.0
 
             # 生成报告
             report = {
@@ -82,11 +92,10 @@ class AIEvolutionaryFramework:
         logger.info(f"Evaluating individual with params: {params}")
 
         # 假设HPO过程可以通过修改配置触发。
-        # HyperparameterOptimizer中的`run_optimization`方法需要
+        # HyperparameterOptimizer中的`optimize`方法需要
         # 适配以接受参数覆盖。
-        best_hpo_params, best_hpo_score = self.hpo.run_optimization(
-            parameter_overrides=params, n_trials=self._hpo_trials_per_individual
-        )
+        result = self.hpo.optimize(study_name=f"hpo_individual_{id(params)}")
+        best_hpo_score = result.get("best_value", 0.0)
 
         logger.info(f"HPO for individual completed. Best score: {best_hpo_score}")
 

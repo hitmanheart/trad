@@ -165,7 +165,10 @@ class MultiScaleFeatureExtractor(BaseFeaturesExtractor):
         elif len(observation_space.shape) == 2:
             self.window_size, self.feature_size = observation_space.shape
         else:
-            self.window_size, self.feature_size = observation_space.shape[1], observation_space.shape[2]
+            self.window_size, self.feature_size = (
+                observation_space.shape[1], 
+                observation_space.shape[2]
+            )
         
         # 创建多尺度卷积层
         self.conv_layers = nn.ModuleList()
@@ -241,7 +244,10 @@ class AttentionFeatureExtractor(BaseFeaturesExtractor):
         elif len(observation_space.shape) == 2:
             self.window_size, self.feature_size = observation_space.shape
         else:
-            self.window_size, self.feature_size = observation_space.shape[1], observation_space.shape[2]
+            self.window_size, self.feature_size = (
+                observation_space.shape[1], 
+                observation_space.shape[2]
+            )
         
         self.attention_heads = attention_heads
         self.hidden_dim = hidden_dim

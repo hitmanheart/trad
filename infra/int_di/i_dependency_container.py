@@ -1,6 +1,7 @@
 """依赖注入容器接口定义
 
-定义统一的依赖注入抽象接口, 支持组件生命周期管理和依赖解析通过依赖注入实现控制反转, 消除循环依赖问题"""
+定义统一的依赖注入抽象接口, 支持组件生命周期管理和依赖解析通过依赖注入
+实现控制反转, 消除循环依赖问题"""
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable

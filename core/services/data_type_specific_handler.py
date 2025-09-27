@@ -203,7 +203,11 @@ class BaseDataTypeHandler(ABC):
         pass
 
     @abstractmethod
-    def adjust_gap_for_lifecycle(self, gap: EnhancedGapInfo, lifecycle_info: LifecycleInfo) -> EnhancedGapInfo:
+    def adjust_gap_for_lifecycle(
+        self, 
+        gap: EnhancedGapInfo, 
+        lifecycle_info: LifecycleInfo
+    ) -> EnhancedGapInfo:
         """根据生命周期调整缺口"""
         pass
 
@@ -325,7 +329,11 @@ class StockDataTypeHandler(BaseDataTypeHandler):
 
         return errors
 
-    def adjust_gap_for_lifecycle(self, gap: EnhancedGapInfo, lifecycle_info: LifecycleInfo) -> EnhancedGapInfo:
+    def adjust_gap_for_lifecycle(
+        self, 
+        gap: EnhancedGapInfo, 
+        lifecycle_info: LifecycleInfo
+    ) -> EnhancedGapInfo:
         """根据股票生命周期调整缺口"""
         if not self.config.lifecycle_adjustment_enabled:
             return gap
@@ -382,22 +390,30 @@ class StockDataTypeHandler(BaseDataTypeHandler):
 
         # 高成交量股票
         if self._is_high_volume_stock(symbol):
-            multiplier = self.config.priority_adjustment_rules.get("high_volume_stocks", {}).get("multiplier", 1.0)
+            multiplier = self.config.priority_adjustment_rules.get(
+                "high_volume_stocks", {}
+            ).get("multiplier", 1.0)
             base_score *= multiplier
 
         # 指数成分股
         if self._is_index_component(symbol):
-            multiplier = self.config.priority_adjustment_rules.get("index_components", {}).get("multiplier", 1.0)
+            multiplier = self.config.priority_adjustment_rules.get(
+                "index_components", {}
+            ).get("multiplier", 1.0)
             base_score *= multiplier
 
         # 新上市股票
         if self._is_recently_listed(symbol):
-            multiplier = self.config.priority_adjustment_rules.get("recently_listed", {}).get("multiplier", 1.0)
+            multiplier = self.config.priority_adjustment_rules.get(
+                "recently_listed", {}
+            ).get("multiplier", 1.0)
             base_score *= multiplier
 
         # ST股票
         if self._is_st_stock(symbol):
-            multiplier = self.config.priority_adjustment_rules.get("st_stocks", {}).get("multiplier", 1.0)
+            multiplier = self.config.priority_adjustment_rules.get(
+                "st_stocks", {}
+            ).get("multiplier", 1.0)
             base_score *= multiplier
 
         return min(base_score, 3.0)  # 限制最大评分
@@ -501,7 +517,11 @@ class FundDataTypeHandler(BaseDataTypeHandler):
 
         return errors
 
-    def adjust_gap_for_lifecycle(self, gap: EnhancedGapInfo, lifecycle_info: LifecycleInfo) -> EnhancedGapInfo:
+    def adjust_gap_for_lifecycle(
+        self, 
+        gap: EnhancedGapInfo, 
+        lifecycle_info: LifecycleInfo
+    ) -> EnhancedGapInfo:
         """根据资金数据生命周期调整缺口"""
         if not self.config.lifecycle_adjustment_enabled:
             return gap
@@ -547,17 +567,23 @@ class FundDataTypeHandler(BaseDataTypeHandler):
 
         # 主板股票
         if self._is_main_board_stock(symbol):
-            multiplier = self.config.priority_adjustment_rules.get("main_board_stocks", {}).get("multiplier", 1.0)
+            multiplier = self.config.priority_adjustment_rules.get(
+                "main_board_stocks", {}
+            ).get("multiplier", 1.0)
             base_score *= multiplier
 
         # 高换手率股票
         if self._is_high_turnover_stock(symbol):
-            multiplier = self.config.priority_adjustment_rules.get("high_turnover_stocks", {}).get("multiplier", 1.0)
+            multiplier = self.config.priority_adjustment_rules.get(
+                "high_turnover_stocks", {}
+            ).get("multiplier", 1.0)
             base_score *= multiplier
 
         # 机构重仓股
         if self._is_institutional_favorite(symbol):
-            multiplier = self.config.priority_adjustment_rules.get("institutional_favorites", {}).get("multiplier", 1.0)
+            multiplier = self.config.priority_adjustment_rules.get(
+                "institutional_favorites", {}
+            ).get("multiplier", 1.0)
             base_score *= multiplier
 
         return min(base_score, 2.5)  # 限制最大评分
@@ -650,7 +676,11 @@ class IndexDataTypeHandler(BaseDataTypeHandler):
 
         return errors
 
-    def adjust_gap_for_lifecycle(self, gap: EnhancedGapInfo, lifecycle_info: LifecycleInfo) -> EnhancedGapInfo:
+    def adjust_gap_for_lifecycle(
+        self, 
+        gap: EnhancedGapInfo, 
+        lifecycle_info: LifecycleInfo
+    ) -> EnhancedGapInfo:
         """指数数据不需要生命周期调整"""
         # 指数数据通常不需要生命周期调整
         gap.add_metadata("index_no_lifecycle_adjustment", True)
@@ -681,17 +711,23 @@ class IndexDataTypeHandler(BaseDataTypeHandler):
 
         # 主要指数
         if self._is_major_index(symbol):
-            multiplier = self.config.priority_adjustment_rules.get("major_indices", {}).get("multiplier", 1.0)
+            multiplier = self.config.priority_adjustment_rules.get(
+                "major_indices", {}
+            ).get("multiplier", 1.0)
             base_score *= multiplier
 
         # 行业指数
         elif self._is_sector_index(symbol):
-            multiplier = self.config.priority_adjustment_rules.get("sector_indices", {}).get("multiplier", 1.0)
+            multiplier = self.config.priority_adjustment_rules.get(
+                "sector_indices", {}
+            ).get("multiplier", 1.0)
             base_score *= multiplier
 
         # 自定义指数
         elif self._is_custom_index(symbol):
-            multiplier = self.config.priority_adjustment_rules.get("custom_indices", {}).get("multiplier", 1.0)
+            multiplier = self.config.priority_adjustment_rules.get(
+                "custom_indices", {}
+            ).get("multiplier", 1.0)
             base_score *= multiplier
 
         return min(base_score, 2.0)  # 限制最大评分
@@ -767,7 +803,12 @@ class DataTypeSpecificHandler(UnifiedBaseManager):
             return self.handlers.get(category)
         return None
 
-    def validate_data_with_specific_rules(self, data_type: DataType, data: dict[str, Any], symbol: str) -> list[str]:
+    def validate_data_with_specific_rules(
+        self, 
+        data_type: DataType, 
+        data: dict[str, Any], 
+        symbol: str
+    ) -> list[str]:
         """使用特定规则验证数据"""
         handler = self.get_handler(data_type)
         if handler:
@@ -796,7 +837,11 @@ class DataTypeSpecificHandler(UnifiedBaseManager):
 
         return adjusted_gaps
 
-    def calculate_priority_scores(self, data_type: DataType, gaps: list[EnhancedGapInfo]) -> dict[str, float]:
+    def calculate_priority_scores(
+        self, 
+        data_type: DataType, 
+        gaps: list[EnhancedGapInfo]
+    ) -> dict[str, float]:
         """计算缺口优先级评分"""
         handler = self.get_handler(data_type)
         if not handler:
@@ -808,7 +853,11 @@ class DataTypeSpecificHandler(UnifiedBaseManager):
 
         return scores
 
-    def apply_gate_strategies(self, data_type: DataType, gaps: list[EnhancedGapInfo]) -> tuple[GateDecision, str]:
+    def apply_gate_strategies(
+        self, 
+        data_type: DataType, 
+        gaps: list[EnhancedGapInfo]
+    ) -> tuple[GateDecision, str]:
         """应用Gate策略"""
         handler = self.get_handler(data_type)
         if not handler:
@@ -819,7 +868,11 @@ class DataTypeSpecificHandler(UnifiedBaseManager):
 
         return handler.apply_gate_strategy(gaps, estimated_time, estimated_volume)
 
-    def get_processing_estimates(self, data_type: DataType, gaps: list[EnhancedGapInfo]) -> dict[str, float | int]:
+    def get_processing_estimates(
+        self, 
+        data_type: DataType, 
+        gaps: list[EnhancedGapInfo]
+    ) -> dict[str, float | int]:
         """获取处理估算信息"""
         handler = self.get_handler(data_type)
         if not handler:
@@ -863,7 +916,9 @@ class DataTypeSpecificHandler(UnifiedBaseManager):
             status_stats[status]["days"] += gap.gap_days
 
         # 应用Gate策略
-        gate_decision, gate_reason = handler.apply_gate_strategy(gaps, estimated_time, estimated_volume)
+        gate_decision, gate_reason = handler.apply_gate_strategy(
+            gaps, estimated_time, estimated_volume
+        )
 
         report = {
             "trace_id": trace_id,

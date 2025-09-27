@@ -1,5 +1,6 @@
 """技术指标计算接口定义
-定义统一的技术指标计算抽象接口, 支持多种指标类型和计算策略通过接口抽象实现指标计算与数据管理的解耦."""
+定义统一的技术指标计算抽象接口, 支持多种指标类型和计算策略通过接口抽象
+实现指标计算与数据管理的解耦."""
 
 from abc import ABC, abstractmethod
 from typing import Any
@@ -105,7 +106,8 @@ class IIndicatorCalculator(ABC):
         """清除指标缓存
 
         Args:
-            symbol: 指定清除的股票代码, None表示清除所            indicator: 指定清除的指标, None表示清除所有指
+            symbol: 指定清除的股票代码, None表示清除所有
+            indicator: 指定清除的指标, None表示清除所有指标
         Returns:
             清除是否成功
         """

@@ -206,7 +206,8 @@ class EvaluationResult:
             categorized_metrics = self.performance_metrics.to_categorized_dict()
             category_scores = {
                 metric_type.value: score
-                for metric_type, score in self.performance_metrics.aggregate_by_metric_type().items()
+                for metric_type, score in self.performance_metrics
+                .aggregate_by_metric_type().items()
             }
 
         return {
@@ -221,8 +222,14 @@ class EvaluationResult:
             "fitness_components": self.fitness_components,
             "portfolio_history": self.portfolio_history,
             "trade_history": self.trade_history,
-            "evaluation_start_time": (self.evaluation_start_time.isoformat() if self.evaluation_start_time else None),
-            "evaluation_end_time": (self.evaluation_end_time.isoformat() if self.evaluation_end_time else None),
+            "evaluation_start_time": (
+                self.evaluation_start_time.isoformat() 
+                if self.evaluation_start_time else None
+            ),
+            "evaluation_end_time": (
+                self.evaluation_end_time.isoformat() 
+                if self.evaluation_end_time else None
+            ),
             "evaluation_duration_seconds": self.evaluation_duration_seconds,
             "metadata": self.metadata,
             "debug_info": self.debug_info,

@@ -366,7 +366,11 @@ class IEvaluator(ABC):
 
     @abstractmethod
     def evaluate(
-        self, model_or_engine: Any, test_data: Any, config: EvaluationConfig | None = None, model_type: str = "auto"
+        self, 
+        model_or_engine: Any, 
+        test_data: Any, 
+        config: EvaluationConfig | None = None, 
+        model_type: str = "auto"
     ) -> EvaluationResult:
         """统一评估接口
 
@@ -424,5 +428,11 @@ IO_ALIGNMENT_MATRIX = {
         "input": {},
         "output": {"type": "List[EvaluatorType]", "description": "支持的评估器类型列表"},
     },
-    "health_check": {"input": {}, "output": {"type": "Dict[str, Any]", "description": "健康状态信息"}},
+    "health_check": {
+        "input": {}, 
+        "output": {
+            "type": "Dict[str, Any]", 
+            "description": "健康状态信息"
+        }
+    },
 }

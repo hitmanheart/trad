@@ -244,7 +244,10 @@ class CoverageFormatAdapter:
                 # 质量信息
                 "overall_quality_score": coverage.overall_quality_score,
                 "business_ready_symbols": coverage.symbols_ready_count,
-                "business_ready_ratio": coverage.symbols_ready_count / coverage.symbols_count if coverage.symbols_count > 0 else 0.0,
+                "business_ready_ratio": (
+                    coverage.symbols_ready_count / coverage.symbols_count 
+                    if coverage.symbols_count > 0 else 0.0
+                ),
                 
                 # 缺口统计
                 "total_gaps": coverage.total_gaps,
@@ -350,15 +353,23 @@ class CoverageFormatAdapter:
                 ),
                 coverage_ranges=coverage_ranges,
                 total_files=legacy_data.get("total_files", legacy_data.get("file_count", 0)),
-                total_size_bytes=legacy_data.get("total_size_bytes", legacy_data.get("size_bytes", 0)),
-                total_records=legacy_data.get("total_records", legacy_data.get("record_count", 0)),
-                coverage_ratio=legacy_data.get("coverage_ratio", legacy_data.get("coverage_percentage", 0) / 100),
+                total_size_bytes=legacy_data.get(
+                    "total_size_bytes", legacy_data.get("size_bytes", 0)
+                ),
+                total_records=legacy_data.get(
+                    "total_records", legacy_data.get("record_count", 0)
+                ),
+                coverage_ratio=legacy_data.get(
+                    "coverage_ratio", legacy_data.get("coverage_percentage", 0) / 100
+                ),
                 quality_metrics=quality_metrics,
                 gaps=gaps,
                 business_ready=legacy_data.get("business_ready", False),
                 recommended_action=legacy_data.get("recommended_action", "analyze"),
                 last_updated=legacy_data.get("last_updated", datetime.now().isoformat()),
-                analysis_timestamp=legacy_data.get("analysis_timestamp", datetime.now().isoformat()),
+                analysis_timestamp=legacy_data.get(
+                    "analysis_timestamp", datetime.now().isoformat()
+                ),
                 accuracy_level=CoverageAccuracy(legacy_data.get("accuracy_level", "basic"))
             )
             

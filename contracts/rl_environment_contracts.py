@@ -287,7 +287,10 @@ class EnhancedRLModelConfig:
         if isinstance(self.network_arch, dict) and "pi" in self.network_arch:
             # 转换为stable_baselines3的net_arch格式
             self.policy_kwargs["net_arch"] = [
-                dict(pi=self.network_arch["pi"], vf=self.network_arch.get("vf", self.network_arch["pi"]))
+                dict(
+                    pi=self.network_arch["pi"], 
+                    vf=self.network_arch.get("vf", self.network_arch["pi"])
+                )
             ]
     
     def _process_train_params(self):

@@ -173,7 +173,9 @@ class GapAnalysisService(UnifiedBaseManager):
             self.data_root = path_manager.get_data_dir("raw")
 
         except Exception:
-            self.data_root = Path(self.get_config_value("data_directory", "/app/data/trad_data/unified/raw"))
+            self.data_root = Path(
+                self.get_config_value("data_directory", "/app/data/trad_data/unified/raw")
+            )
 
         # 元数据管理器
 
@@ -309,14 +311,26 @@ class GapAnalysisService(UnifiedBaseManager):
             "max_gaps_warn": self.get_config_value("gap_analysis.gate.max_gaps_warn", 1000),
             "max_gaps_block": self.get_config_value("gap_analysis.gate.max_gaps_block", 5000),
             # 时间阈值(分钟)
-            "max_time_warn_minutes": self.get_config_value("gap_analysis.gate.max_time_warn_minutes", 60),
-            "max_time_block_minutes": self.get_config_value("gap_analysis.gate.max_time_block_minutes", 180),
+            "max_time_warn_minutes": self.get_config_value(
+                "gap_analysis.gate.max_time_warn_minutes", 60
+            ),
+            "max_time_block_minutes": self.get_config_value(
+                "gap_analysis.gate.max_time_block_minutes", 180
+            ),
             # 数据量阈值(MB)
-            "max_volume_warn_mb": self.get_config_value("gap_analysis.gate.max_volume_warn_mb", 1024),
-            "max_volume_block_mb": self.get_config_value("gap_analysis.gate.max_volume_block_mb", 5120),
+            "max_volume_warn_mb": self.get_config_value(
+                "gap_analysis.gate.max_volume_warn_mb", 1024
+            ),
+            "max_volume_block_mb": self.get_config_value(
+                "gap_analysis.gate.max_volume_block_mb", 5120
+            ),
             # 单股票最大缺口天数阈值
-            "max_symbol_gap_days_warn": self.get_config_value("gap_analysis.gate.max_symbol_gap_days_warn", 365),
-            "max_symbol_gap_days_block": self.get_config_value("gap_analysis.gate.max_symbol_gap_days_block", 1095),
+            "max_symbol_gap_days_warn": self.get_config_value(
+                "gap_analysis.gate.max_symbol_gap_days_warn", 365
+            ),
+            "max_symbol_gap_days_block": self.get_config_value(
+                "gap_analysis.gate.max_symbol_gap_days_block", 1095
+            ),
         }
 
     def analyze_gaps(
@@ -401,7 +415,9 @@ class GapAnalysisService(UnifiedBaseManager):
                 # 根据数据类型转换为基线数据类型
 
                 if data_type in [GapDataType.STOCK, GapDataType.FUND_DATA, GapDataType.INDEX_DAILY]:
-                    baseline_data_type_str = self._convert_to_baseline_data_type(data_type, trace_id)
+                    baseline_data_type_str = self._convert_to_baseline_data_type(
+                        data_type, trace_id
+                    )
 
                     # 转换为BaselineDataType
 
@@ -414,7 +430,9 @@ class GapAnalysisService(UnifiedBaseManager):
                     try:
                         # 计算基线日期范围
 
-                        start_date_str, end_date_str = calculate_date_range(end_date=end_date_obj, data_type=None)
+                        start_date_str, end_date_str = calculate_date_range(
+                            end_date=end_date_obj, data_type=None
+                        )
 
                         # 验证日期范围
 
@@ -426,7 +444,9 @@ class GapAnalysisService(UnifiedBaseManager):
                             if start_date_obj > end_date_parsed:
                                 raise ValidationError("基线开始日期不能晚于结束日期")
 
-                        self.logger.info(f"计算基线数据日期范围: {start_date_str} to {end_date_str}")
+                        self.logger.info(
+                            f"计算基线数据日期范围: {start_date_str} to {end_date_str}"
+                        )
 
                     except Exception as e:
                         error_msg = f"计算基线数据日期范围失败: {e}"
@@ -467,7 +487,9 @@ class GapAnalysisService(UnifiedBaseManager):
 
             # Generate cache key键
 
-            cache_key = self._generate_cache_key(symbols, data_type, use_full_market, baseline_summary_hash)
+            cache_key = self._generate_cache_key(
+                symbols, data_type, use_full_market, baseline_summary_hash
+            )
 
             if not force_refresh:
                 cached_result = self._get_cached_result(cache_key)
@@ -503,7 +525,9 @@ class GapAnalysisService(UnifiedBaseManager):
 
             # 分析缺口
 
-            gaps = self._analyze_gaps_for_symbols(target_symbols, data_type, trace_id, use_full_market)
+            gaps = self._analyze_gaps_for_symbols(
+                target_symbols, data_type, trace_id, use_full_market
+            )
 
             # 如果返回的是GapAnalysisResult，直接返回
 
@@ -518,7 +542,9 @@ class GapAnalysisService(UnifiedBaseManager):
 
             # 应用Gate门禁策略
 
-            gate_decision, gate_message = self._apply_gate_strategy(gaps, estimated_time, estimated_volume)
+            gate_decision, gate_message = self._apply_gate_strategy(
+                gaps, estimated_time, estimated_volume
+            )
 
             # Gate门禁处理
             # 移除降级处理逻辑，警告时也直接返回结果
@@ -743,7 +769,8 @@ class GapAnalysisService(UnifiedBaseManager):
 
                     if baseline and baseline.stock_details:
                         self.logger.info(
-                            f"DataBaselineService获取到基金数据股票列表 " f"{len(baseline.stock_details)} 只"
+                            f"DataBaselineService获取到基金数据股票列表 "
+                            f"{len(baseline.stock_details)} 只"
                         )
 
                         return list(baseline.stock_details.keys())
@@ -756,7 +783,10 @@ class GapAnalysisService(UnifiedBaseManager):
                         )
 
                 except Exception as e:
-                    self.logger.warning(f"DataBaselineService获取基金数据股票列表失败: {e}, 使用UniverseResolver")
+                    self.logger.warning(
+                        f"DataBaselineService获取基金数据股票列表失败: {e}, "
+                        "使用UniverseResolver"
+                    )
 
                     return self.universe_resolver.get_symbols_by_type(
                         AssetType.STOCK, include_st=True, include_delisted=True
@@ -1018,7 +1048,11 @@ class GapAnalysisService(UnifiedBaseManager):
             "baseline_expected_records": expected_records,
             "baseline_active_days": baseline_active_days,
             "actual_covered_days": actual_covered_days,
-            "coverage_ratio": (actual_covered_days / baseline_active_days if baseline_active_days > 0 else 0),
+            "coverage_ratio": (
+                actual_covered_days / baseline_active_days 
+                if baseline_active_days > 0 
+                else 0
+            ),
             "lifecycle_info": {
                 "status": lifecycle.status.value,
                 "list_date": lifecycle.list_date,
@@ -1072,7 +1106,9 @@ class GapAnalysisService(UnifiedBaseManager):
             )
             raise GapAnalysisException(f": {exc}") from exc
 
-    def _get_actual_data_coverage(self, symbol: str, data_type: GapDataType, asset_info: Any) -> dict[str, Any]:
+    def _get_actual_data_coverage(
+        self, symbol: str, data_type: GapDataType, asset_info: Any
+    ) -> dict[str, Any]:
         """使用准确覆盖率分析器获取数据覆盖情况
         
         替代原有的CatalogService.get_symbol_coverage调用，
@@ -1094,10 +1130,15 @@ class GapAnalysisService(UnifiedBaseManager):
                 (datetime.now().date() - timedelta(days=self.full_market_lookback_years * 365)),
             )
         else:
-            start_date = datetime.now().date() - timedelta(days=self.full_market_lookback_years * 365)
+            start_date = datetime.now().date() - timedelta(
+                days=self.full_market_lookback_years * 365
+            )
 
         if hasattr(asset_info, "delist_date") and asset_info.delist_date:
-            end_date = min(datetime.strptime(asset_info.delist_date, "%Y-%m-%d").date(), datetime.now().date())
+            end_date = min(
+                datetime.strptime(asset_info.delist_date, "%Y-%m-%d").date(),
+                datetime.now().date()
+            )
         else:
             end_date = datetime.now().date()
 
@@ -1128,7 +1169,9 @@ class GapAnalysisService(UnifiedBaseManager):
                 trace_id=generate_trace_id()
             )
 
-    def _convert_accurate_coverage_to_legacy_format(self, coverage: AccurateSymbolCoverage) -> dict[str, Any]:
+    def _convert_accurate_coverage_to_legacy_format(
+        self, coverage: AccurateSymbolCoverage
+    ) -> dict[str, Any]:
         """将准确覆盖率结果转换为兼容的旧格式
         
         Args:
@@ -1246,7 +1289,11 @@ class GapAnalysisService(UnifiedBaseManager):
                         start_date=start_date,
                         end_date=end_date,
                         gap_days=gap_days,
-                        priority="critical" if gap_days > 365 else "high" if gap_days > 100 else "normal",
+                        priority=(
+                            "critical" if gap_days > 365 
+                            else "high" if gap_days > 100 
+                            else "normal"
+                        ),
                         metadata={"coverage_status": "partial_data"},
                     )
                 )
@@ -1325,7 +1372,8 @@ class GapAnalysisService(UnifiedBaseManager):
         if gaps_count >= self.gate_thresholds["max_gaps_block"]:
             return (
                 GateDecision.BLOCK,
-                f"Too many gaps ({gaps_count}), exceeds block threshold " f"{self.gate_thresholds['max_gaps_block']}",
+                f"Too many gaps ({gaps_count}), exceeds block threshold "
+                f"{self.gate_thresholds['max_gaps_block']}",
             )
 
         if gaps_count >= self.gate_thresholds["max_gaps_warn"]:
@@ -1419,7 +1467,9 @@ class GapAnalysisService(UnifiedBaseManager):
             "suggestions": suggestions,
         }
 
-    def _diagnose_empty_stock_pool(self, data_type: GapDataType, use_full_market: bool) -> dict[str, Any]:
+    def _diagnose_empty_stock_pool(
+        self, data_type: GapDataType, use_full_market: bool
+    ) -> dict[str, Any]:
         """Explain why the target symbol universe is empty."""
 
         diagnosis = {
@@ -1493,7 +1543,9 @@ class GapAnalysisService(UnifiedBaseManager):
                 "Unified cache key generation failed, falling back to legacy format: %s",
                 exc,
             )
-            return self._generate_legacy_cache_key(symbols, data_type, use_full_market, baseline_summary_hash)
+            return self._generate_legacy_cache_key(
+                symbols, data_type, use_full_market, baseline_summary_hash
+            )
 
     def _generate_legacy_cache_key(
         self,
@@ -1617,7 +1669,9 @@ class GapAnalysisService(UnifiedBaseManager):
         }
         return type_mapping.get(data_type, "stock_daily")
 
-    def _check_metadata_integrity(self, symbols: list[str], data_type: GapDataType, trace_id: str) -> dict[str, Any]:
+    def _check_metadata_integrity(
+        self, symbols: list[str], data_type: GapDataType, trace_id: str
+    ) -> dict[str, Any]:
         """检查元数据完整性"""
         # 简化实现，实际项目中需要根据具体需求实现
         return {
@@ -1761,14 +1815,20 @@ class GapAnalysisService(UnifiedBaseManager):
                         "total_gaps": total_gaps,
                         "total_estimated_time_minutes": total_time,
                         "total_estimated_volume_mb": total_volume,
-                        "success_count": len([r for r in results.values() if r.gate_decision != GateDecision.BLOCK]),
-                        "error_count": len([r for r in results.values() if r.gate_decision == GateDecision.BLOCK]),
+                        "success_count": len(
+                            [r for r in results.values() if r.gate_decision != GateDecision.BLOCK]
+                        ),
+                        "error_count": len(
+                            [r for r in results.values() if r.gate_decision == GateDecision.BLOCK]
+                        ),
                     },
                     "parameters": {
                         "symbols_count": len(symbols) if symbols else 0,
                         "use_full_market": use_full_market,
                         "force_refresh": force_refresh,
-                        "analysis_duration_seconds": (datetime.now() - analysis_start_time).total_seconds(),
+                        "analysis_duration_seconds": (
+                            (datetime.now() - analysis_start_time).total_seconds()
+                        ),
                     },
                 },
                 trace_id=trace_id,

@@ -87,15 +87,25 @@ class FeatureEngineering:
                         feature_name = f"{col}_rolling_{window}_{func}"
                         if func == 'mean':
                             # 测试期望用 0 填充 NaN 值
-                            result_data[feature_name] = data[col].rolling(window=window).mean().fillna(0)
+                            result_data[feature_name] = (
+                                data[col].rolling(window=window).mean().fillna(0)
+                            )
                         elif func == 'std':
-                            result_data[feature_name] = data[col].rolling(window=window).std().fillna(0)
+                            result_data[feature_name] = (
+                                data[col].rolling(window=window).std().fillna(0)
+                            )
                         elif func == 'min':
-                            result_data[feature_name] = data[col].rolling(window=window).min().fillna(0)
+                            result_data[feature_name] = (
+                                data[col].rolling(window=window).min().fillna(0)
+                            )
                         elif func == 'max':
-                            result_data[feature_name] = data[col].rolling(window=window).max().fillna(0)
+                            result_data[feature_name] = (
+                                data[col].rolling(window=window).max().fillna(0)
+                            )
                         elif func == 'sum':
-                            result_data[feature_name] = data[col].rolling(window=window).sum().fillna(0)
+                            result_data[feature_name] = (
+                                data[col].rolling(window=window).sum().fillna(0)
+                            )
 
             return result_data
 
@@ -220,7 +230,11 @@ class FeatureEngineering:
             
             # 处理 DataFrame 输入
             result_data = data.copy()
-            target_columns = columns if columns is not None else data.select_dtypes(include=[np.number]).columns
+            target_columns = (
+                columns 
+                if columns is not None 
+                else data.select_dtypes(include=[np.number]).columns
+            )
 
             for col in target_columns:
                 if col not in data.columns:
@@ -235,7 +249,9 @@ class FeatureEngineering:
                     IQR = Q3 - Q1
                     lower_bound = Q1 - 1.5 * IQR
                     upper_bound = Q3 + 1.5 * IQR
-                    result_data[f'{col}_anomaly'] = (data[col] < lower_bound) | (data[col] > upper_bound)
+                    result_data[f'{col}_anomaly'] = (
+                        (data[col] < lower_bound) | (data[col] > upper_bound)
+                    )
 
             return result_data
 

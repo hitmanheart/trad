@@ -157,7 +157,8 @@ class CatalogService:
             # 使用线程池并行处理文件指纹计算
             with ThreadPoolExecutor(max_workers=4) as executor:
                 future_to_file = {
-                    executor.submit(self._process_file, file_path, data_type): file_path for file_path in csv_files
+                    executor.submit(self._process_file, file_path, data_type): file_path
+                    for file_path in csv_files
                 }
 
                 for future in as_completed(future_to_file):
@@ -253,7 +254,12 @@ class CatalogService:
                 # 检查是否为 000001.SZ 格式
                 if "." in symbol_part:
                     parts = symbol_part.split(".")
-                    if len(parts) == 2 and parts[0].isdigit() and len(parts[0]) == 6 and parts[1] in ["SH", "SZ"]:
+                    if (
+                        len(parts) == 2 
+                        and parts[0].isdigit() 
+                        and len(parts[0]) == 6 
+                        and parts[1] in ["SH", "SZ"]
+                    ):
                         return f"{parts[1]}{parts[0]}"  # SZ000001
 
                 # 检查是否为纯6位数字
@@ -261,14 +267,23 @@ class CatalogService:
                     return symbol_part
 
                 # 检查是否为SH/SZ前缀格式
-                if symbol_part.startswith(("SH", "SZ")) and len(symbol_part) == 8 and symbol_part[2:].isdigit():
+                if (
+                    symbol_part.startswith(("SH", "SZ")) 
+                    and len(symbol_part) == 8 
+                    and symbol_part[2:].isdigit()
+                ):
                     return symbol_part
 
             # 处理不带下划线的格式
             elif "." in name:
                 # 处理000001.SZ格式 -> SZ000001
                 parts = name.split(".")
-                if len(parts) == 2 and parts[0].isdigit() and len(parts[0]) == 6 and parts[1] in ["SH", "SZ"]:
+                if (
+                    len(parts) == 2 
+                    and parts[0].isdigit() 
+                    and len(parts[0]) == 6 
+                    and parts[1] in ["SH", "SZ"]
+                ):
                     return f"{parts[1]}{parts[0]}"
 
             # 处理纯数字格式
@@ -465,7 +480,11 @@ class CatalogService:
         from core.audit import generate_trace_id
 
         trace_id = generate_trace_id()
-        audit_logger.log(stage="catalog_build_start", trace_id=trace_id, data={"data_types": data_types})
+        audit_logger.log(
+            stage="catalog_build_start", 
+            trace_id=trace_id, 
+            data={"data_types": data_types}
+        )
 
         try:
             for data_type in data_types:
@@ -480,7 +499,9 @@ class CatalogService:
                 "total_size": total_size,
                 "data_types": data_types,
             }
-            snapshot_digest = hashlib.sha256(json.dumps(snapshot_data, sort_keys=True).encode()).hexdigest()[:16]
+            snapshot_digest = hashlib.sha256(
+                json.dumps(snapshot_data, sort_keys=True).encode()
+            ).hexdigest()[:16]
 
             # 创建快照
             snapshot = CatalogSnapshot(
@@ -676,7 +697,9 @@ class CatalogService:
                 "entries": [entry.__dict__ for entry in updated_entries],
                 "timestamp": datetime.now().isoformat(),
             }
-            snapshot_digest = hashlib.sha256(json.dumps(snapshot_data, sort_keys=True).encode()).hexdigest()[:16]
+            snapshot_digest = hashlib.sha256(
+                json.dumps(snapshot_data, sort_keys=True).encode()
+            ).hexdigest()[:16]
 
             new_snapshot = CatalogSnapshot(
                 timestamp=datetime.now(),
@@ -705,7 +728,11 @@ class CatalogService:
             return new_snapshot
 
         except Exception as e:
-            audit_logger.log(stage="catalog_refresh_error", trace_id=trace_id, data={"error": str(e)})
+            audit_logger.log(
+                stage="catalog_refresh_error", 
+                trace_id=trace_id, 
+                data={"error": str(e)}
+            )
             # 刷新失败时回退到全量构建
             self.logger.warning(f"增量刷新失败, 回退到全量构建: {e}")
             return self.build_snapshot()
@@ -822,7 +849,11 @@ class CatalogService:
         except Exception as e:
             self.logger.error(f"更新条目失败 {symbol}/{data_type}: {e}")
 
-    def update_from_download_result(self, download_result: dict[str, Any], validate_consistency: bool = False) -> None:
+    def update_from_download_result(
+        self, 
+        download_result: dict[str, Any], 
+        validate_consistency: bool = False
+    ) -> None:
         """根据下载结果更新Catalog条目
 
         Args:
@@ -999,4 +1030,4 @@ class CatalogService:
             audit_logger.log(stage="catalog_batch_update_error", trace_id=trace_id, data={"error": str(e)})
             self.logger.error(f"批量更新Catalog失败: {e}")
             raise
-
+

@@ -122,7 +122,9 @@ class AccurateCoverageAnalyzer:
             baseline_info = self._get_baseline_info(symbol, data_type)
             
             # 扫描实际文件（仅使用CatalogService的文件扫描功能）
-            file_entries = self._get_file_entries(symbol, data_type, actual_start_date, actual_end_date)
+            file_entries = self._get_file_entries(
+                symbol, data_type, actual_start_date, actual_end_date
+            )
             
             # 计算覆盖范围
             covered_ranges = self._calculate_coverage_ranges(file_entries, trading_days)
@@ -138,14 +140,25 @@ class AccurateCoverageAnalyzer:
             completeness_score = 0.0
             consistency_score = 0.0
             if include_quality_metrics:
-                data_quality_score, completeness_score, consistency_score = self._calculate_quality_metrics(
+                (
+                    data_quality_score, 
+                    completeness_score, 
+                    consistency_score
+                ) = self._calculate_quality_metrics(
                     file_entries, covered_ranges, baseline_info
                 )
             
             # 计算业务指标
-            coverage_ratio = actual_trading_days / expected_trading_days if expected_trading_days > 0 else 0.0
-            business_readiness = self._determine_business_readiness(coverage_ratio, data_quality_score)
-            recommended_action = self._determine_recommended_action(gaps, coverage_ratio, data_quality_score)
+            coverage_ratio = (
+                actual_trading_days / expected_trading_days 
+                if expected_trading_days > 0 else 0.0
+            )
+            business_readiness = self._determine_business_readiness(
+                coverage_ratio, data_quality_score
+            )
+            recommended_action = self._determine_recommended_action(
+                gaps, coverage_ratio, data_quality_score
+            )
             
             # 构建结果
             result = AccurateSymbolCoverage(
@@ -167,7 +180,11 @@ class AccurateCoverageAnalyzer:
                 business_readiness=business_readiness,
                 recommended_action=recommended_action,
                 baseline_version=baseline_info.get('version', 'unknown'),
-                calendar_source=self.calendar_service.source.value if hasattr(self.calendar_service, 'source') else 'unknown',
+                calendar_source=(
+                    self.calendar_service.source.value 
+                    if hasattr(self.calendar_service, 'source') 
+                    else 'unknown'
+                ),
                 cache_hit=False,
                 trace_id=trace_id,
             )
@@ -185,7 +202,9 @@ class AccurateCoverageAnalyzer:
                     "data_type": data_type,
                     "coverage_ratio": coverage_ratio,
                     "gaps_count": len(gaps),
-                    "analysis_duration_ms": (datetime.now() - analysis_start).total_seconds() * 1000,
+                    "analysis_duration_ms": (
+                        (datetime.now() - analysis_start).total_seconds() * 1000
+                    ),
                 }
             )
             
@@ -242,7 +261,10 @@ class AccurateCoverageAnalyzer:
             
             # 限制处理数量
             if len(symbols) > max_symbols:
-                logger.warning(f"Limiting symbols from {len(symbols)} to {max_symbols} for data_type {data_type}")
+                logger.warning(
+                    f"Limiting symbols from {len(symbols)} to {max_symbols} "
+                    f"for data_type {data_type}"
+                )
                 symbols = symbols[:max_symbols]
             
             # 分析每个标的
@@ -277,18 +299,33 @@ class AccurateCoverageAnalyzer:
                     # 继续处理其他标的
             
             # 计算聚合指标
-            average_coverage_ratio = sum(coverage_ratios) / len(coverage_ratios) if coverage_ratios else 0.0
+            average_coverage_ratio = (
+                sum(coverage_ratios) / len(coverage_ratios) 
+                if coverage_ratios else 0.0
+            )
             min_coverage_ratio = min(coverage_ratios) if coverage_ratios else 0.0
             max_coverage_ratio = max(coverage_ratios) if coverage_ratios else 0.0
             
             # 计算质量指标
             quality_scores = [c.data_quality_score for c in symbol_coverage.values()]
-            overall_quality_score = sum(quality_scores) / len(quality_scores) if quality_scores else 0.0
+            overall_quality_score = (
+                sum(quality_scores) / len(quality_scores) 
+                if quality_scores else 0.0
+            )
             
             # 统计业务就绪状态
-            symbols_ready_count = sum(1 for c in symbol_coverage.values() if c.business_readiness == "ready")
-            symbols_partial_count = sum(1 for c in symbol_coverage.values() if c.business_readiness == "partial")
-            symbols_insufficient_count = sum(1 for c in symbol_coverage.values() if c.business_readiness == "insufficient")
+            symbols_ready_count = sum(
+                1 for c in symbol_coverage.values() 
+                if c.business_readiness == "ready"
+            )
+            symbols_partial_count = sum(
+                1 for c in symbol_coverage.values() 
+                if c.business_readiness == "partial"
+            )
+            symbols_insufficient_count = sum(
+                1 for c in symbol_coverage.values() 
+                if c.business_readiness == "insufficient"
+            )
             
             # 缺口统计
             total_gaps = len(all_gaps)
@@ -328,7 +365,11 @@ class AccurateCoverageAnalyzer:
                 estimated_total_download_time_minutes=estimated_download_time,
                 estimated_total_download_size_mb=estimated_download_size,
                 baseline_version="unknown",  # TODO: 从baseline service获取
-                calendar_source=self.calendar_service.source.value if hasattr(self.calendar_service, 'source') else 'unknown',
+                calendar_source=(
+                    self.calendar_service.source.value 
+                    if hasattr(self.calendar_service, 'source') 
+                    else 'unknown'
+                ),
                 cache_hit=False,
                 trace_id=trace_id,
             )
@@ -343,7 +384,9 @@ class AccurateCoverageAnalyzer:
                     "symbols_count": len(symbols),
                     "average_coverage_ratio": average_coverage_ratio,
                     "total_gaps": total_gaps,
-                    "analysis_duration_ms": (datetime.now() - analysis_start).total_seconds() * 1000,
+                    "analysis_duration_ms": (
+                        (datetime.now() - analysis_start).total_seconds() * 1000
+                    ),
                 }
             )
             
@@ -363,7 +406,13 @@ class AccurateCoverageAnalyzer:
             )
             raise CoverageAnalysisError(f"Data type coverage analysis failed: {e}") from e
     
-    def _validate_parameters(self, symbol: str, data_type: str, start_date: str | None, end_date: str | None) -> None:
+    def _validate_parameters(
+        self, 
+        symbol: str, 
+        data_type: str, 
+        start_date: str | None, 
+        end_date: str | None
+    ) -> None:
         """验证输入参数"""
         if not symbol or not symbol.strip():
             raise InvalidParameterError("Symbol cannot be empty")
@@ -387,7 +436,13 @@ class AccurateCoverageAnalyzer:
             if start_date > end_date:
                 raise InvalidParameterError("start_date cannot be later than end_date")
     
-    def _resolve_date_range(self, symbol: str, data_type: str, start_date: str | None, end_date: str | None) -> tuple[str, str]:
+    def _resolve_date_range(
+        self, 
+        symbol: str, 
+        data_type: str, 
+        start_date: str | None, 
+        end_date: str | None
+    ) -> tuple[str, str]:
         """解析实际的日期范围"""
         try:
             # 如果没有指定开始日期，从数据基线获取
@@ -469,7 +524,13 @@ class AccurateCoverageAnalyzer:
                 "active_stocks": 0,
             }
     
-    def _get_file_entries(self, symbol: str, data_type: str, start_date: str, end_date: str) -> list[dict[str, Any]]:
+    def _get_file_entries(
+        self, 
+        symbol: str, 
+        data_type: str, 
+        start_date: str, 
+        end_date: str
+    ) -> list[dict[str, Any]]:
         """获取文件条目（仅使用CatalogService的文件扫描功能）"""
         try:
             # 使用CatalogService的文件扫描功能，但不使用其覆盖率计算
@@ -488,7 +549,11 @@ class AccurateCoverageAnalyzer:
             logger.error(f"Failed to get file entries: {e}")
             return []
     
-    def _calculate_coverage_ranges(self, file_entries: list[dict[str, Any]], trading_days: list[str]) -> list[CoverageRange]:
+    def _calculate_coverage_ranges(
+        self, 
+        file_entries: list[dict[str, Any]], 
+        trading_days: list[str]
+    ) -> list[CoverageRange]:
         """计算覆盖范围"""
         if not file_entries:
             return []
@@ -512,7 +577,9 @@ class AccurateCoverageAnalyzer:
                 # 开始新范围
                 current_range_start = entry_date
                 current_range_entries = [entry]
-            elif self._is_consecutive_trading_day(current_range_entries[-1].get('date'), entry_date, trading_days):
+            elif self._is_consecutive_trading_day(
+                current_range_entries[-1].get('date'), entry_date, trading_days
+            ):
                 # 继续当前范围
                 current_range_entries.append(entry)
             else:
@@ -528,7 +595,11 @@ class AccurateCoverageAnalyzer:
         
         return ranges
     
-    def _create_coverage_range(self, entries: list[dict[str, Any]], trading_days: list[str]) -> CoverageRange:
+    def _create_coverage_range(
+        self, 
+        entries: list[dict[str, Any]], 
+        trading_days: list[str]
+    ) -> CoverageRange:
         """创建覆盖范围对象"""
         if not entries:
             raise ValueError("Entries cannot be empty")
@@ -545,14 +616,23 @@ class AccurateCoverageAnalyzer:
         file_paths = [entry.get('file_path', '') for entry in entries if entry.get('file_path')]
         
         # 计算数据质量评分（简化版）
-        data_quality_score = min(1.0, len(entries) / len(trading_days_in_range)) if trading_days_in_range else 0.0
-        completeness_ratio = len(entries) / len(trading_days_in_range) if trading_days_in_range else 0.0
+        data_quality_score = (
+            min(1.0, len(entries) / len(trading_days_in_range)) 
+            if trading_days_in_range else 0.0
+        )
+        completeness_ratio = (
+            len(entries) / len(trading_days_in_range) 
+            if trading_days_in_range else 0.0
+        )
         
         date_range = DateRange(
             start=start_date,
             end=end_date,
             trading_days=len(trading_days_in_range),
-            calendar_days=(datetime.strptime(end_date, "%Y-%m-%d") - datetime.strptime(start_date, "%Y-%m-%d")).days + 1,
+            calendar_days=(
+                datetime.strptime(end_date, "%Y-%m-%d") 
+                - datetime.strptime(start_date, "%Y-%m-%d")
+            ).days + 1,
         )
         
         return CoverageRange(
@@ -574,7 +654,13 @@ class AccurateCoverageAnalyzer:
         except ValueError:
             return False
     
-    def _analyze_gaps(self, trading_days: list[str], covered_ranges: list[CoverageRange], symbol: str, data_type: str) -> list[GapInfo]:
+    def _analyze_gaps(
+        self, 
+        trading_days: list[str], 
+        covered_ranges: list[CoverageRange], 
+        symbol: str, 
+        data_type: str
+    ) -> list[GapInfo]:
         """分析数据缺口"""
         gaps = []
         
@@ -599,8 +685,13 @@ class AccurateCoverageAnalyzer:
             else:
                 if gap_start is not None:
                     # 结束缺口
-                    gap_end = trading_days[trading_days.index(day) - 1] if trading_days.index(day) > 0 else gap_start
-                    gaps.append(self._create_gap_info(gap_start, gap_end, symbol, data_type, trading_days))
+                    gap_end = (
+                        trading_days[trading_days.index(day) - 1] 
+                        if trading_days.index(day) > 0 else gap_start
+                    )
+                    gaps.append(self._create_gap_info(
+                        gap_start, gap_end, symbol, data_type, trading_days
+                    ))
                     gap_start = None
         
         # 处理最后一个缺口
@@ -610,7 +701,14 @@ class AccurateCoverageAnalyzer:
         
         return gaps
     
-    def _create_gap_info(self, start_date: str, end_date: str, symbol: str, data_type: str, trading_days: list[str]) -> GapInfo:
+    def _create_gap_info(
+        self, 
+        start_date: str, 
+        end_date: str, 
+        symbol: str, 
+        data_type: str, 
+        trading_days: list[str]
+    ) -> GapInfo:
         """创建缺口信息"""
         # 计算缺口天数
         gap_days = len([day for day in trading_days if start_date <= day <= end_date])
@@ -641,7 +739,10 @@ class AccurateCoverageAnalyzer:
             start=start_date,
             end=end_date,
             trading_days=gap_days,
-            calendar_days=(datetime.strptime(end_date, "%Y-%m-%d") - datetime.strptime(start_date, "%Y-%m-%d")).days + 1,
+            calendar_days=(
+                datetime.strptime(end_date, "%Y-%m-%d") 
+                - datetime.strptime(start_date, "%Y-%m-%d")
+            ).days + 1,
         )
         
         return GapInfo(
@@ -653,7 +754,12 @@ class AccurateCoverageAnalyzer:
             business_impact=business_impact,
         )
     
-    def _calculate_quality_metrics(self, file_entries: list[dict[str, Any]], covered_ranges: list[CoverageRange], baseline_info: dict[str, Any]) -> tuple[float, float, float]:
+    def _calculate_quality_metrics(
+        self, 
+        file_entries: list[dict[str, Any]], 
+        covered_ranges: list[CoverageRange], 
+        baseline_info: dict[str, Any]
+    ) -> tuple[float, float, float]:
         """计算质量指标"""
         if not file_entries:
             return 0.0, 0.0, 0.0
@@ -681,25 +787,48 @@ class AccurateCoverageAnalyzer:
         if covered_ranges:
             total_expected_days = sum(r.date_range.trading_days for r in covered_ranges)
             total_actual_files = sum(r.file_count for r in covered_ranges)
-            completeness_score = min(1.0, total_actual_files / total_expected_days) if total_expected_days > 0 else 0.0
+            completeness_score = (
+                min(1.0, total_actual_files / total_expected_days) 
+                if total_expected_days > 0 else 0.0
+            )
         else:
             completeness_score = 0.0
         
         # 一致性评分（基于文件大小和记录数的一致性）
         if len(file_entries) > 1:
-            sizes = [entry.get('file_size_mb', 0) for entry in file_entries if entry.get('file_size_mb', 0) > 0]
-            records = [entry.get('records_count', 0) for entry in file_entries if entry.get('records_count', 0) > 0]
+            sizes = [
+                entry.get('file_size_mb', 0) 
+                for entry in file_entries 
+                if entry.get('file_size_mb', 0) > 0
+            ]
+            records = [
+                entry.get('records_count', 0) 
+                for entry in file_entries 
+                if entry.get('records_count', 0) > 0
+            ]
             
-            size_consistency = 1.0 - (max(sizes) - min(sizes)) / max(sizes) if sizes and max(sizes) > 0 else 0.0
-            record_consistency = 1.0 - (max(records) - min(records)) / max(records) if records and max(records) > 0 else 0.0
+            size_consistency = (
+                1.0 - (max(sizes) - min(sizes)) / max(sizes) 
+                if sizes and max(sizes) > 0 else 0.0
+            )
+            record_consistency = (
+                1.0 - (max(records) - min(records)) / max(records) 
+                if records and max(records) > 0 else 0.0
+            )
             
-            consistency_score = (size_consistency + record_consistency) / 2
+            consistency_score = (
+                size_consistency + record_consistency
+            ) / 2
         else:
             consistency_score = 1.0 if file_entries else 0.0
         
         return data_quality_score, completeness_score, consistency_score
     
-    def _determine_business_readiness(self, coverage_ratio: float, data_quality_score: float) -> str:
+    def _determine_business_readiness(
+        self, 
+        coverage_ratio: float, 
+        data_quality_score: float
+    ) -> str:
         """确定业务就绪状态"""
         if coverage_ratio >= 0.95 and data_quality_score >= 0.8:
             return "ready"
@@ -708,7 +837,12 @@ class AccurateCoverageAnalyzer:
         else:
             return "insufficient"
     
-    def _determine_recommended_action(self, gaps: list[GapInfo], coverage_ratio: float, data_quality_score: float) -> str:
+    def _determine_recommended_action(
+        self, 
+        gaps: list[GapInfo], 
+        coverage_ratio: float, 
+        data_quality_score: float
+    ) -> str:
         """确定推荐操作"""
         critical_gaps = sum(1 for gap in gaps if gap.priority == "critical")
         high_gaps = sum(1 for gap in gaps if gap.priority == "high")

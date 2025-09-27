@@ -80,7 +80,9 @@ class ServiceRegistration(Generic[T]):
 
 class IUnifiedServiceRegistry(ABC, Generic[T]):
     """统一服务注册表抽象接口
-    定义了服务注册表的核心操作规范, 支持泛型以适应不同类型的服务实例    所有具体的服务注册表实现都应该继承此接口"""
+    
+    定义了服务注册表的核心操作规范, 支持泛型以适应不同类型的服务实例
+    所有具体的服务注册表实现都应该继承此接口"""
 
     @abstractmethod
     def register_service(self, registration: ServiceRegistration[T]) -> bool:
@@ -174,7 +176,9 @@ class IUnifiedServiceRegistry(ABC, Generic[T]):
 
 class IServiceRegistryFacade(ABC):
     """服务注册表门面接口
-    为应用层提供统一的服务注册表访问入口, 屏蔽底层实现细节    支持多种服务类型的统一管理和跨服务类型的操作"""
+    
+    为应用层提供统一的服务注册表访问入口, 屏蔽底层实现细节
+    支持多种服务类型的统一管理和跨服务类型的操作"""
 
     @abstractmethod
     def register_data_service(self, service_id: str, service_instance: Any, **kwargs) -> bool:
