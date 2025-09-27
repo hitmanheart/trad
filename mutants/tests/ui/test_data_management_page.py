@@ -91,7 +91,9 @@ def test_download_unified_data():
             patch(
                 "services.data_operation_service.DataOperationService.orchestrate_unified_data_analysis_and_download"
             ) as mock_orchestrate,
-            patch("ui.pages.data_management_page.unified_status_service.is_any_download_running") as mock_is_running,
+            patch(
+                "ui.pages.data_management_page.unified_status_service.is_any_download_running"
+            ) as mock_is_running,
         ):
             from datetime import datetime
 
@@ -162,8 +164,16 @@ def test_download_unified_data():
 
             # 模拟其他方法
             with (
-                patch.object(page, "_get_stock_symbols_for_download", return_value=["000001.SZ", "000002.SZ"]),
-                patch.object(page, "_get_index_symbols_for_download", return_value=["000001.SH", "399001.SZ"]),
+                patch.object(
+                    page, 
+                    "_get_stock_symbols_for_download", 
+                    return_value=["000001.SZ", "000002.SZ"]
+                ),
+                patch.object(
+                    page, 
+                    "_get_index_symbols_for_download", 
+                    return_value=["000001.SH", "399001.SZ"]
+                ),
                 patch("streamlit.subheader"),
                 patch.object(page, "_display_analysis_summary"),
                 patch.object(page, "_render_download_confirmation"),
@@ -193,7 +203,9 @@ def test_run_incremental_update_task():
         patch("streamlit.columns", return_value=[MagicMock(), MagicMock(), MagicMock()]),
         patch("streamlit.write"),
         patch("streamlit.button", return_value=False),
-        patch("services.unified_data_download_service.UnifiedDataDownloadService") as _mock_service_class,
+        patch(
+            "services.unified_data_download_service.UnifiedDataDownloadService"
+        ) as _mock_service_class,
     ):
         # 创建模拟适配器实例
 
@@ -213,7 +225,9 @@ def test_run_incremental_update_task():
             patch(
                 "services.unified_data_status_service.unified_data_status_service.analyze_data_status_and_gaps"
             ) as mock_analyze,
-            patch("ui.pages.data_management_page.unified_status_service.is_any_download_running") as mock_is_running,
+            patch(
+                "ui.pages.data_management_page.unified_status_service.is_any_download_running"
+            ) as mock_is_running,
         ):
             from datetime import datetime
 
@@ -367,7 +381,10 @@ def test_get_index_symbols_for_download():
             mock_asset2.symbol = "399001.SZ"
             mock_resolver.get_major_indices.return_value = [mock_asset1, mock_asset2]
 
-            with patch("core.services.universe_resolver.UniverseResolver", return_value=mock_resolver):
+            with patch(
+                "core.services.universe_resolver.UniverseResolver", 
+                return_value=mock_resolver
+            ):
                 # 测试获取指数代码
                 symbols = page._get_index_symbols_for_download()
 
@@ -421,7 +438,9 @@ def test_is_download_task_running():
             page = DataManagementPage()
 
             # 模拟统一状态服务
-            with patch("ui.pages.data_management_page.unified_status_service") as mock_status_service:
+            with patch(
+                "ui.pages.data_management_page.unified_status_service"
+            ) as mock_status_service:
                 mock_status_service.is_any_download_running.return_value = False
 
                 # 测试检查下载状态
@@ -499,11 +518,19 @@ def test_validate_data_integrity_with_symbols():
                                                     ) as mock_manager:
                                                         # 设置管理器返回值
                                                         display_name_value = "股票数据"
-                                                        get_display_name = mock_manager.get_display_name
-                                                        get_display_name.return_value = display_name_value
+                                                        get_display_name = (
+                        mock_manager.get_display_name
+                    )
+                                                        get_display_name.return_value = (
+                            display_name_value
+                        )
                                                         catalog_string_value = "stock"
-                                                        get_catalog_string = mock_manager.get_catalog_string
-                                                        get_catalog_string.return_value = catalog_string_value
+                                                        get_catalog_string = (
+                                                            mock_manager.get_catalog_string
+                                                        )
+                                                        get_catalog_string.return_value = (
+                                                            catalog_string_value
+                                                        )
 
                                                         # 模拟数据完整性服务
                                                         mock_integrity_service = MagicMock()
