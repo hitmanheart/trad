@@ -242,7 +242,9 @@ class TestRoleEngineContracts:
                 assert isinstance(result, dict), f"{engine.__class__.__name__} evaluate 应返回dict"
 
                 # 验证包含加权得分
-                assert "weighted_role_score" in result, f"{engine.__class__.__name__} 结果缺少weighted_role_score"
+                assert "weighted_role_score" in result, (
+                    f"{engine.__class__.__name__} 结果缺少weighted_role_score"
+                )
 
                 # 验证得分在合理范围内
                 score = result["weighted_role_score"]
