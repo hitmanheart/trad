@@ -125,11 +125,7 @@ class DataDownloadAdapter:
             if hasattr(handler, "get_coverage_status"):
                 # 调用处理器的get_coverage_status方法（如果存在）
                 # 使用类型转换来避免类型检查错误
-                coverage_status = handler.get_coverage_status(
-                    symbols or [], 
-                    datetime.now(), 
-                    datetime.now()
-                )
+                coverage_status = handler.get_coverage_status(symbols or [], datetime.now(), datetime.now())
             else:
                 # 如果处理器没有get_coverage_status方法，则返回空状态
                 coverage_status = {}
@@ -228,11 +224,7 @@ class DataDownloadAdapter:
 
             # 获取数据覆盖状态
             if hasattr(handler, "get_coverage_status"):
-                coverage_status = handler.get_coverage_status(
-                    symbols or [],
-                    datetime.now(),
-                    datetime.now()
-                )
+                coverage_status = handler.get_coverage_status(symbols or [], datetime.now(), datetime.now())
             else:
                 coverage_status = {}
 
@@ -313,11 +305,7 @@ class DataDownloadAdapter:
 
             # 获取数据覆盖状态
             if hasattr(handler, "get_coverage_status"):
-                coverage_status = handler.get_coverage_status(
-                    symbols or [],
-                    datetime.now(),
-                    datetime.now()
-                )
+                coverage_status = handler.get_coverage_status(symbols or [], datetime.now(), datetime.now())
             else:
                 coverage_status = {}
 
@@ -415,11 +403,7 @@ class DataDownloadAdapter:
 
             # 获取数据覆盖状态
             if hasattr(handler, "get_coverage_status"):
-                coverage_status = handler.get_coverage_status(
-                    symbols or [],
-                    datetime.now(),
-                    datetime.now()
-                )
+                coverage_status = handler.get_coverage_status(symbols or [], datetime.now(), datetime.now())
             else:
                 coverage_status = {}
 
@@ -480,10 +464,7 @@ class DataDownloadAdapter:
 
                 data_types = [unified_data_type_manager.get_storage_key(dt) for dt in default_types]
 
-            self.logger.info(
-                f"开始下载所有数据: {len(symbols)} 只股票, "
-                f"{len(data_types)} 种数据类型"
-            )
+            self.logger.info(f"开始下载所有数据: {len(symbols)} 只股票, " f"{len(data_types)} 种数据类型")
 
             result = await self.unified_service.download_data(
                 data_types=data_types,
@@ -868,24 +849,16 @@ class DataDownloadAdapter:
                 import asyncio
 
                 if data_type == "stock":
-                    result = asyncio.run(
-                        self.download_stock_data(symbols, start_date, end_date, **kwargs)
-                    )
+                    result = asyncio.run(self.download_stock_data(symbols, start_date, end_date, **kwargs))
 
                 elif data_type == "fund":
-                    result = asyncio.run(
-                        self.download_fund_data(symbols, start_date, end_date, **kwargs)
-                    )
+                    result = asyncio.run(self.download_fund_data(symbols, start_date, end_date, **kwargs))
 
                 elif data_type == "index":
-                    result = asyncio.run(
-                        self.download_index_data(symbols, start_date, end_date, **kwargs)
-                    )
+                    result = asyncio.run(self.download_index_data(symbols, start_date, end_date, **kwargs))
 
                 elif data_type == "news":
-                    result = asyncio.run(
-                        self.download_news_data(symbols, start_date, end_date, **kwargs)
-                    )
+                    result = asyncio.run(self.download_news_data(symbols, start_date, end_date, **kwargs))
 
                 else:
                     raise ValueError(f"不支持的数据类型: {data_type}")
@@ -1109,11 +1082,7 @@ class DataDownloadAdapter:
                     "actual_gaps_count": len(gap_result.gaps) if gap_result.gaps else 0,
                     "estimated_minutes": estimated_minutes,
                     "estimated_mb": estimated_mb,
-                    "gate_decision": (
-                        gap_result.gate_decision.name 
-                        if gap_result.gate_decision 
-                        else None
-                    ),
+                    "gate_decision": (gap_result.gate_decision.name if gap_result.gate_decision else None),
                 },
                 trace_id=trace_id,
             )
@@ -1124,6 +1093,7 @@ class DataDownloadAdapter:
 
             result = {
                 "success": True,
+                "total_gaps": len(gap_result.gaps) if gap_result.gaps else 0,  # 新增：UI期望的顶层字段
                 "stock_count": len(symbols),
                 "estimated_time": f"{estimated_minutes:.1f} 分钟",
                 "estimated_volume": f"{estimated_mb:.1f}",  # UI期望的字段名

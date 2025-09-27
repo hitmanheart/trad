@@ -158,10 +158,10 @@ class UnifiedDataTypeManager:
     ) -> DataType | None:
         """标准化类型输入
 
-        支持DataType枚举、字符串等多种输入格式, 统一转换为DataType枚举
+        支持DataType枚举、字符串、infra.int_data.DataTypeEnum等多种输入格式, 统一转换为DataType枚举
 
         Args:
-            input_type: 输入的数据类型（DataType枚举或字符串）
+            input_type: 输入的数据类型（DataType枚举、字符串或DataTypeEnum）
             trace_id: 追踪ID, 用于审计日志串联
 
         Returns:
@@ -203,6 +203,20 @@ class UnifiedDataTypeManager:
                     result = common_mappings.get(input_type.lower())
                     if result:
                         conversion_method = "common_mapping"
+
+        elif hasattr(input_type, '__class__') and input_type.__class__.__name__ == 'DataTypeEnum':
+            # 处理 infra.int_data.DataTypeEnum 类型
+            # 使用类名检查避免循环导入问题
+            infra_enum_mappings = {
+                "STOCK": DataType.STOCK,
+                "FUND": DataType.FUND_DATA, 
+                "INDEX": DataType.INDEX_DAILY,
+                "NEWS": DataType.NEWS,
+                "FINANCIAL": DataType.STOCK_FUNDAMENTAL,  # 预留财报数据映射
+            }
+            result = infra_enum_mappings.get(input_type.name)
+            if result:
+                conversion_method = "infra_enum_mapping"
 
         # 记录类型转换审计日志
         audit_logger.log(
