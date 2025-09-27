@@ -62,7 +62,10 @@ class TimeWindowSpec:
 
         # 验证范围
         if not (self.min_days <= self.days <= self.max_days):
-            raise ValueError(f"时间窗口天数 {self.days} 超出范围 [{self.min_days}, {self.max_days}]")
+            raise ValueError(
+                f"时间窗口天数 {self.days} 超出范围 "
+                f"[{self.min_days}, {self.max_days}]"
+            )
 
     def to_timedelta(self) -> timedelta:
         """转换为timedelta对象"""
@@ -106,7 +109,10 @@ class TimeWindowConfig:
     window_by_data_type: dict[DataTypeCategory, TimeWindowSpec] = field(default_factory=dict)
 
     # 组合配置：窗口类型 + 数据类型
-    window_by_combination: dict[tuple[TimeWindowType, DataTypeCategory], TimeWindowSpec] = field(default_factory=dict)
+    window_by_combination: dict[
+        tuple[TimeWindowType, DataTypeCategory], 
+        TimeWindowSpec
+    ] = field(default_factory=dict)
 
     def __post_init__(self):
         """初始化默认配置"""
