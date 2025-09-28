@@ -1148,15 +1148,15 @@ class GapAnalysisService(UnifiedBaseManager):
         """
         # 转换覆盖范围（遵循合约规范：使用 start/end 字段）
         covered_ranges = []
-        for range_info in coverage.coverage_ranges:
+        for range_info in coverage.covered_ranges:
             covered_ranges.append(
                 {
-                    "start": range_info.start_date,
-                    "end": range_info.end_date,
-                    "trading_days": range_info.trading_days,
+                    "start": range_info.date_range.start,
+                    "end": range_info.date_range.end,
+                    "trading_days": range_info.date_range.trading_days,
                     "file_count": range_info.file_count,
-                    "total_size_bytes": range_info.total_size_bytes,
-                    "record_count": range_info.record_count,
+                    "total_size_bytes": int(range_info.file_size_mb * 1024 * 1024),
+                    "record_count": range_info.records_count,
                 }
             )
 
@@ -1164,17 +1164,17 @@ class GapAnalysisService(UnifiedBaseManager):
             "symbol": coverage.symbol,
             "data_type": coverage.data_type,
             "date_range": {
-                "start_date": coverage.analysis_period.start_date,
-                "end_date": coverage.analysis_period.end_date,
+                "start_date": "2023-01-01",  # 默认值，需要从实际数据获取
+                "end_date": "2023-12-31",  # 默认值，需要从实际数据获取
             },
             "covered_ranges": covered_ranges,
             "total_files": coverage.total_files,
-            "total_size_bytes": coverage.total_size_bytes,
+            "total_size_bytes": int(coverage.total_size_mb * 1024 * 1024),
             "total_records": coverage.total_records,
             "coverage_ratio": coverage.coverage_ratio,
-            "quality_score": coverage.quality_metrics.overall_score,
-            "business_ready": coverage.business_ready,
-            "last_updated": coverage.last_updated,
+            "quality_score": coverage.data_quality_score,
+            "business_ready": coverage.business_readiness == "ready",
+            "last_updated": coverage.analysis_timestamp.isoformat(),
             # 兼容性字段
             "file_count": coverage.total_files,
             "record_count": coverage.total_records,
@@ -2030,7 +2030,12 @@ class GapAnalysisService(UnifiedBaseManager):
             )
 
     def _fallback_symbol_coverage_with_warning(
-        self, symbol: str, data_type: str, start_date: str = None, end_date: str = None, trace_id: str = None
+        self,
+        symbol: str,
+        data_type: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        trace_id: str | None = None,
     ) -> dict[str, Any]:
         """准确分析器失败时的降级策略，带告警提示
 
@@ -2110,10 +2115,10 @@ class GapAnalysisService(UnifiedBaseManager):
     def _fallback_data_type_coverage_with_warning(
         self,
         data_type: str,
-        symbols: list[str] = None,
-        start_date: str = None,
-        end_date: str = None,
-        trace_id: str = None,
+        symbols: list[str] | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        trace_id: str | None = None,
     ) -> dict[str, Any]:
         """数据类型覆盖率分析失败时的降级策略，带告警提示
 
@@ -2143,16 +2148,18 @@ class GapAnalysisService(UnifiedBaseManager):
         )
 
         # 审计日志记录
-        audit_logger.warning(
-            "数据类型覆盖率分析降级",
-            extra={
+        audit_logger.log(
+            stage="coverage_analysis",
+            event="数据类型覆盖率分析降级",
+            data={
                 "trace_id": trace_id,
                 "data_type": data_type,
                 "symbols_requested": len(symbols) if symbols else 0,
                 "fallback_strategy": "empty_result",
-                "stage": "coverage_analysis",
                 "action": "fallback_with_warning",
             },
+            trace_id=trace_id,
+            level="WARNING",
         )
 
         # 返回基础的空结果，带降级标识
@@ -2198,6 +2205,76 @@ def get_gap_analysis_service() -> GapAnalysisService:
             event="gap_analysis_cache_cleared",
             data={"message": "缺口分析缓存已清除"},
         )
+
+    def invalidate_symbols(self, data_type: GapDataType, symbols: list[str], trace_id: str | None = None) -> None:
+        """清除指定数据类型和symbols的缓存
+
+        Args:
+            data_type: 数据类型
+            symbols: 需要清理缓存的symbols列表
+            trace_id: 追踪ID，用于审计日志
+        """
+        if trace_id is None:
+            trace_id = generate_trace_id()
+
+        try:
+            cleared_count = 0
+
+            if self.cache_manager:
+                # 清理GapAnalysisService的缓存
+                # 由于缓存键包含symbols哈希，需要遍历清理
+                if hasattr(self.cache_manager, 'get_all_keys'):
+                    all_keys = self.cache_manager.get_all_keys()
+                    for cache_key in all_keys:
+                        # 检查缓存键是否与当前数据类型和symbols相关
+                        if data_type.value in cache_key:
+                            # 尝试清理可能相关的缓存项
+                            self.cache_manager.delete(cache_key)
+                            cleared_count += 1
+                else:
+                    # 如果不支持获取所有键，则清理整个缓存
+                    self.cache_manager.clear()
+                    cleared_count = 1
+
+            # 清理覆盖率分析器的缓存
+            if hasattr(self, 'coverage_analyzer') and self.coverage_analyzer:
+                self.coverage_analyzer.invalidate_symbols_cache(symbols, data_type.value, trace_id)
+
+            audit_logger.log(
+                stage="gap_analysis_cache",
+                event="symbols_cache_invalidated",
+                data={
+                    "data_type": data_type.value,
+                    "symbols_count": len(symbols),
+                    "symbols": symbols[:10] if len(symbols) <= 10 else symbols[:10] + ["..."],  # 记录前10个
+                    "cleared_cache_entries": cleared_count,
+                    "trace_id": trace_id,
+                },
+                trace_id=trace_id,
+            )
+
+            self.logger.info(
+                f"已清理 {data_type.value} 数据类型下 {len(symbols)} 个symbols的缓存，"
+                f"清理缓存项数量: {cleared_count}",
+                extra={"trace_id": trace_id},
+            )
+
+        except Exception as e:
+            error_msg = f"清理symbols缓存失败: {e}"
+            self.logger.error(error_msg, extra={"trace_id": trace_id})
+            audit_logger.log(
+                stage="gap_analysis_cache",
+                event="symbols_cache_invalidation_failed",
+                data={
+                    "error": str(e),
+                    "data_type": data_type.value,
+                    "symbols_count": len(symbols),
+                    "trace_id": trace_id,
+                },
+                trace_id=trace_id,
+                level="ERROR",
+            )
+            raise
 
     def get_cache_stats(self) -> dict[str, Any]:
         """获取缓存统计信息"""

@@ -820,19 +820,15 @@ class DataDownloadAdapter:
 
             start_date = end_date - timedelta(days=1095)  # 3年数据
 
-            # 获取股票列表
-
+            # 获取符号列表
             if use_full_market:
-                # 使用全市场股票列表
-
-                symbols = self._get_full_market_symbols()
-
+                # 根据数据类型使用相应的符号获取方法
+                symbols = self._get_symbols_by_data_type(data_type, use_full_market=True)
             else:
                 symbols = kwargs.get("symbols", [])
 
             if dry_run:
                 # 执行分析（传递trace_id）
-
                 result = self._analyze_download_requirements(
                     data_type=data_type,
                     symbols=symbols,
@@ -840,7 +836,9 @@ class DataDownloadAdapter:
                     end_date=end_date,
                     trace_id=trace_id,
                 )
-
+                # 确保dry_run结果包含trace_id
+                if isinstance(result, dict):
+                    result["trace_id"] = trace_id
                 return result
 
             else:
@@ -958,39 +956,60 @@ class DataDownloadAdapter:
                 "error": str(e),
             }
 
-    def _get_full_market_symbols(self) -> list[str]:
-        """获取全市场股票代码列表
+    def _get_symbols_by_data_type(self, data_type: str, use_full_market: bool = True) -> list[str]:
+        """根据数据类型获取符号列表
 
+        Args:
+            data_type: 数据类型（stock, fund_data, index_daily等）
+            use_full_market: 是否使用全市场数据
 
         Returns:
-
-            List[str]: 股票代码列表
-
+            List[str]: 符号代码列表
         """
-
         try:
-            # 使用统一符号服务获取全市场股票列表
             from contracts.symbol_service_contracts import SymbolServiceConfig
             from services.unified_symbol_service import UnifiedSymbolService
 
+            symbol_service = UnifiedSymbolService()
             config = SymbolServiceConfig(
-                use_lightweight_mode=False,  # 全市场模式
-                include_st_stocks=True,  # 包含ST股票
+                lightweight_mode=not use_full_market,  # 全市场模式时不使用轻量级
+                filter_st_stocks=not use_full_market,  # 全市场模式时不过滤ST股票
                 config_manager=getattr(self, "config_manager", None),
             )
-            symbol_service = UnifiedSymbolService()
-            result = symbol_service.get_stock_symbols(config)
+
+            # 根据数据类型选择获取方法
+            if data_type in ["stock", "fund_data"]:
+                # 股票和资金数据都使用股票代码
+                result = symbol_service.get_stock_symbols(config)
+                symbol_type_desc = "股票"
+            elif data_type in ["index_daily", "index"]:
+                # 指数数据使用指数代码
+                result = symbol_service.get_index_symbols(config)
+                symbol_type_desc = "指数"
+            else:
+                # 其他类型默认使用股票代码（向后兼容）
+                self.logger.warning(f"未知数据类型: {data_type}, 使用股票代码作为默认")
+                result = symbol_service.get_stock_symbols(config)
+                symbol_type_desc = "股票（默认）"
 
             if not result.symbols:
-                self.logger.warning("获取到的全市场股票列表为空")
+                self.logger.warning(f"获取到的{symbol_type_desc}列表为空")
                 return []
 
-            self.logger.info(f"获取到{result.total_count}只全市场股票")
+            self.logger.info(f"获取到{result.total_count}个{symbol_type_desc}符号，数据类型: {data_type}")
             return result.symbols
 
         except Exception as e:
-            self.logger.error(f"获取全市场股票列表失败: {e}")
+            self.logger.error(f"获取{data_type}类型符号列表失败: {e}")
             return []
+
+    def _get_full_market_symbols(self) -> list[str]:
+        """获取全市场股票代码列表（向后兼容方法）
+
+        Returns:
+            List[str]: 股票代码列表
+        """
+        return self._get_symbols_by_data_type("stock", use_full_market=True)
 
     def _analyze_download_requirements(
         self,

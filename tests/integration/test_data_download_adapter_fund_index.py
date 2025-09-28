@@ -63,6 +63,71 @@ class TestDataDownloadAdapterFundIndex:
         storage_key = unified_data_type_manager.get_storage_key(DataType.INDEX_DAILY)
         assert storage_key == "index_daily"
 
+    def test_get_symbols_by_data_type_stock(self, adapter):
+        """测试股票数据类型的符号获取"""
+        with patch('services.unified_symbol_service.UnifiedSymbolService') as mock_service_class:
+            mock_service = mock_service_class.return_value
+            mock_result = MagicMock()
+            mock_result.symbols = ["000001.SZ", "000002.SZ", "600000.SH"]
+            mock_result.total_count = 3
+            mock_service.get_stock_symbols.return_value = mock_result
+
+            symbols = adapter._get_symbols_by_data_type("stock", use_full_market=True)
+
+            # 验证调用了正确的方法
+            mock_service.get_stock_symbols.assert_called_once()
+            assert symbols == ["000001.SZ", "000002.SZ", "600000.SH"]
+
+    def test_get_symbols_by_data_type_index(self, adapter):
+        """测试指数数据类型的符号获取"""
+        with patch('services.unified_symbol_service.UnifiedSymbolService') as mock_service_class:
+            mock_service = mock_service_class.return_value
+            mock_result = MagicMock()
+            mock_result.symbols = ["000001.SH", "399001.SZ", "399006.SZ"]
+            mock_result.total_count = 3
+            mock_service.get_index_symbols.return_value = mock_result
+
+            symbols = adapter._get_symbols_by_data_type("index_daily", use_full_market=True)
+
+            # 验证调用了正确的方法
+            mock_service.get_index_symbols.assert_called_once()
+            assert symbols == ["000001.SH", "399001.SZ", "399006.SZ"]
+
+    def test_get_symbols_by_data_type_fund(self, adapter):
+        """测试资金数据类型使用股票符号"""
+        with patch('services.unified_symbol_service.UnifiedSymbolService') as mock_service_class:
+            mock_service = mock_service_class.return_value
+            mock_result = MagicMock()
+            mock_result.symbols = ["000001.SZ", "000002.SZ", "600000.SH"]
+            mock_result.total_count = 3
+            mock_service.get_stock_symbols.return_value = mock_result
+
+            symbols = adapter._get_symbols_by_data_type("fund_data", use_full_market=True)
+
+            # 验证资金数据使用股票符号
+            mock_service.get_stock_symbols.assert_called_once()
+            assert symbols == ["000001.SZ", "000002.SZ", "600000.SH"]
+
+    def test_trigger_unified_download_index_uses_correct_symbols(self, adapter):
+        """测试指数数据下载使用正确的指数符号"""
+        mock_index_symbols = ["000001.SH", "399001.SZ", "399006.SZ"]
+
+        with patch.object(adapter, '_get_symbols_by_data_type') as mock_get_symbols:
+            mock_get_symbols.return_value = mock_index_symbols
+
+            with patch.object(adapter, '_analyze_download_requirements') as mock_analyze:
+                mock_analyze.return_value = {"success": True, "total_gaps": 3}
+
+                result = adapter.trigger_unified_download(dry_run=True, data_type="index", use_full_market=True)
+
+                # 验证使用了正确的数据类型获取符号
+                mock_get_symbols.assert_called_once_with("index_daily", use_full_market=True)
+
+                # 验证传递给分析方法的是指数符号
+                mock_analyze.assert_called_once()
+                call_args = mock_analyze.call_args
+                assert call_args[1]['symbols'] == mock_index_symbols
+
     @patch('asyncio.run')
     def test_trigger_unified_download_fund_dry_run(self, mock_asyncio_run, adapter, test_symbols, test_date_range):
         """测试基金数据的dry-run模式"""

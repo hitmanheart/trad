@@ -81,7 +81,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
 
         # 初始化数据验证框架
         self.data_validator = DataValidationFramework()
-        
+
         # 初始化统一数据验证器
         self.unified_validator = DataValidator()
 
@@ -100,9 +100,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
         self.task_manager = None
 
         # 错误处理配置
-        self.fail_fast = self.get_config_value(
-            "downloader.fail_fast", True
-        )  # 部分股票失败时是否立即停止
+        self.fail_fast = self.get_config_value("downloader.fail_fast", True)  # 部分股票失败时是否立即停止
 
         # 资金数据配置
         self.fund_data_types = self.get_config_value(
@@ -315,9 +313,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
         """
         try:
             # 分析数据缺口
-            gap_analysis = self.analyze_data_gaps(
-                symbols=symbols, use_full_market=use_full_market, data_type=data_type
-            )
+            gap_analysis = self.analyze_data_gaps(symbols=symbols, use_full_market=use_full_market, data_type=data_type)
 
             # 获取股票池信息
             if data_type == "fund":
@@ -346,9 +342,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
             volume_str = (
                 f"约 {estimated_mb / 1024:.1f} GB"
                 if estimated_mb > 1024
-                else f"约 {estimated_mb} MB"
-                if estimated_mb > 0
-                else "0 MB"
+                else f"约 {estimated_mb} MB" if estimated_mb > 0 else "0 MB"
             )
 
             result = {
@@ -357,9 +351,11 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
                 "estimated_time": time_str,
                 "data_volume": volume_str,
                 "action": "incremental" if gap_analysis["total_gaps"] > 0 else "noop",
-                "message": f"发现 {gap_analysis['total_gaps']} 个{data_type_desc}缺口"
-                if gap_analysis["total_gaps"] > 0
-                else f"{data_type_desc}完整, 无需更新",
+                "message": (
+                    f"发现 {gap_analysis['total_gaps']} 个{data_type_desc}缺口"
+                    if gap_analysis["total_gaps"] > 0
+                    else f"{data_type_desc}完整, 无需更新"
+                ),
             }
 
             return result
@@ -485,10 +481,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
         if "缺口数据不完整" in error_str:
             print("   📋 错误分析: 缺口数据格式问题")
             print("   🔍 调试建议: 检查数据文件是否存在且格式正确")
-            print(
-                f"   📁 数据路径: "
-                f"{self.cm.get_config().get('data_dir', '/app/data')}/stocks/{symbol}.csv"
-            )
+            print(f"   📁 数据路径: " f"{self.cm.get_config().get('data_dir', '/app/data')}/stocks/{symbol}.csv")
             if "date_range={}" in error_str:
                 print("   ⚠️  具体问题: 日期范围为空, 可能是数据文件缺少date列或文件为空")
         elif "date_range" in error_str:
@@ -518,19 +511,14 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
             print("⚠️ 容错模式: 继续处理其他股票")
             return True
 
-    def _execute_gap_download_template(
-        self, 
-        gaps: list[dict], 
-        data_type: str, 
-        trace_id: str = None
-    ) -> bool:
+    def _execute_gap_download_template(self, gaps: list[dict], data_type: str, trace_id: str = None) -> bool:
         """缺口下载模板方法 - 委托给GapDownloadMixin统一实现
-        
+
         Args:
             gaps: 数据缺口列表
             data_type: 数据类型 ("stock", "fund", "index")
             trace_id: 跟踪ID
-            
+
         Returns:
             bool: 是否成功
         """
@@ -542,26 +530,26 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
                 "data_getter": lambda symbol, start, end: self._get_dsm().get_stock_data(
                     symbol=symbol, start_date=start, end_date=end
                 ),
-                "validator_saver": self._validate_and_save_stock_data
+                "validator_saver": self._validate_and_save_stock_data,
             },
             "fund": {
-                "stage": "fund_incremental_download", 
+                "stage": "fund_incremental_download",
                 "display_name": "资金",
                 "data_getter": lambda symbol, start, end: self._get_dsm().get_fund_data(
                     symbol=symbol, start_date=start, end_date=end, data_types=self.fund_data_types
                 ),
-                "validator_saver": self._validate_and_save_fund_data
+                "validator_saver": self._validate_and_save_fund_data,
             },
             "index": {
                 "stage": "index_gap_download",
-                "display_name": "指数", 
+                "display_name": "指数",
                 "data_getter": lambda symbol, start, end: self._get_dsm().get_index_data(
                     symbol=symbol, start_date=start, end_date=end
                 ),
-                "validator_saver": self._validate_and_save_index_data
-            }
+                "validator_saver": self._validate_and_save_index_data,
+            },
         }
-        
+
         config = type_config.get(data_type)
         if not config:
             raise ValueError(f"不支持的数据类型: {data_type}")
@@ -573,7 +561,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
             validator_saver=config["validator_saver"],
             stage=config["stage"],
             display_name=config["display_name"],
-            trace_id=trace_id
+            trace_id=trace_id,
         )
 
     @error_handler
@@ -614,9 +602,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
 
         except Exception as e:
             print(f"❌ 基于缺口的下载失败: {e}")
-            audit_logger.log(
-                stage="stock_data_download", event="download_failed", data={"error": str(e)}
-            )
+            audit_logger.log(stage="stock_data_download", event="download_failed", data={"error": str(e)})
             return False
 
     def trigger_full_market_download(self, dry_run: bool = False) -> bool | dict:
@@ -746,9 +732,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
                         if has_valid_data:
                             # 保存基金数据到文件系统
                             try:
-                                self._save_fund_data_to_files_enhanced(
-                                    symbol, fund_data, start_date, end_date
-                                )
+                                self._save_fund_data_to_files_enhanced(symbol, fund_data, start_date, end_date)
                                 success_count += 1
                                 print(f"✅ 成功获取并保存 {symbol} 资金数据")
                             except Exception as save_error:
@@ -785,9 +769,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
 
         except Exception as e:
             print(f"❌ 资金数据下载失败: {e}")
-            audit_logger.log(
-                stage="fund_data_download", event="download_failed", data={"error": str(e)}
-            )
+            audit_logger.log(stage="fund_data_download", event="download_failed", data={"error": str(e)})
             return False
 
     @error_handler
@@ -814,15 +796,11 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
             dry_run模式返回分析结果字典, 否则返回是否成功的布尔值
         """
         if dry_run:
-            return self.dry_run_analysis(
-                symbols=symbols, use_full_market=use_full_market, data_type=data_type
-            )
+            return self.dry_run_analysis(symbols=symbols, use_full_market=use_full_market, data_type=data_type)
 
         try:
             # 分析数据缺口
-            gap_analysis = self.analyze_data_gaps(
-                symbols, use_full_market=use_full_market, data_type=data_type
-            )
+            gap_analysis = self.analyze_data_gaps(symbols, use_full_market=use_full_market, data_type=data_type)
 
             if gap_analysis["total_gaps"] == 0:
                 market_type = "全量市场" if use_full_market else "股票池"
@@ -840,17 +818,13 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
             elif data_type == "index":
                 return self.trigger_index_gap_based_download(gap_analysis["gaps"])
             else:
-                return self.trigger_gap_based_download(
-                    gap_analysis["gaps"], gap_analysis.get("trace_id")
-                )
+                return self.trigger_gap_based_download(gap_analysis["gaps"], gap_analysis.get("trace_id"))
 
         except Exception as e:
             print(f"❌ 统一触发失败: {e}")
             return False
 
-    def download_specific_stocks(
-        self, symbols: list[str], start_date: str = None, end_date: str = None
-    ) -> bool:
+    def download_specific_stocks(self, symbols: list[str], start_date: str = None, end_date: str = None) -> bool:
         """下载指定股票的数据
 
         Args:
@@ -868,10 +842,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
 
             if start_date and end_date:
                 # 直接下载指定日期范围
-                gaps = [
-                    {"symbol": symbol, "date_range": {"start": start_date, "end": end_date}}
-                    for symbol in symbols
-                ]
+                gaps = [{"symbol": symbol, "date_range": {"start": start_date, "end": end_date}} for symbol in symbols]
 
                 print(f"📊 指定下载 {len(symbols)} 只股票, 日期范围: {start_date} 到 {end_date}")
                 # 为指定下载生成trace_id
@@ -887,25 +858,22 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
             print(f"资金数据下载失败: {e}")
             return False
 
-    def _save_fund_data_to_files_legacy(
-        self, symbol: str, fund_data: dict[str, pd.DataFrame]
-    ) -> None:
+    def _save_fund_data_to_files_legacy(self, symbol: str, fund_data: dict[str, pd.DataFrame]) -> None:
         """将基金数据保存到文件系统（已废弃，使用_save_fund_data_to_files_enhanced）
 
         Args:
             symbol: 股票代码
             fund_data: 基金数据字典, 包含各类型的DataFrame
-            
+
         Deprecated:
             此方法使用硬编码路径，已被_save_fund_data_to_files_enhanced替代
         """
         import warnings
+
         warnings.warn(
-            "_save_fund_data_to_files已废弃，请使用_save_fund_data_to_files_enhanced",
-            DeprecationWarning,
-            stacklevel=2
+            "_save_fund_data_to_files已废弃，请使用_save_fund_data_to_files_enhanced", DeprecationWarning, stacklevel=2
         )
-        
+
         from datetime import datetime
 
         # 基金数据保存目录
@@ -1017,9 +985,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
             是否成功
         """
         # 使用初始化的统一验证器
-        return self.unified_validator.validate_and_save_stock_data(
-            symbol, stock_data, start_date, end_date
-        )
+        return self.unified_validator.validate_and_save_stock_data(symbol, stock_data, start_date, end_date)
 
     def _validate_and_save_fund_data(
         self, symbol: str, fund_data: dict[str, pd.DataFrame], start_date: str, end_date: str
@@ -1036,9 +1002,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
             是否成功
         """
         # 使用初始化的统一验证器
-        return self.unified_validator.validate_and_save_fund_data(
-            symbol, fund_data, start_date, end_date
-        )
+        return self.unified_validator.validate_and_save_fund_data(symbol, fund_data, start_date, end_date)
 
     def _validate_and_save_index_data(
         self, symbol: str, index_data: pd.DataFrame, start_date: str, end_date: str
@@ -1055,9 +1019,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
             是否成功
         """
         # 使用初始化的统一验证器
-        return self.unified_validator.validate_and_save_index_data(
-            symbol, index_data, start_date, end_date
-        )
+        return self.unified_validator.validate_and_save_index_data(symbol, index_data, start_date, end_date)
 
     def _save_fund_data_to_files_enhanced(
         self, symbol: str, fund_data: dict[str, pd.DataFrame], start_date: str, end_date: str
@@ -1072,12 +1034,11 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
         """
         # 委托给统一验证器
         from .unified_downloader.validation import DataValidator
+
         validator = DataValidator(self.config_manager)
         validator._save_fund_data_to_files(symbol, fund_data, start_date, end_date)
 
-    def download_specific_fund_data(
-        self, symbols: list[str], start_date: str = None, end_date: str = None
-    ) -> bool:
+    def download_specific_fund_data(self, symbols: list[str], start_date: str = None, end_date: str = None) -> bool:
         """下载指定股票的资金数据
 
         Args:
@@ -1095,15 +1056,9 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
         try:
             if start_date and end_date:
                 # 直接下载指定日期范围
-                gaps = [
-                    {"symbol": symbol, "date_range": {"start": start_date, "end": end_date}}
-                    for symbol in symbols
-                ]
+                gaps = [{"symbol": symbol, "date_range": {"start": start_date, "end": end_date}} for symbol in symbols]
 
-                print(
-                    f"📊 指定下载 {len(symbols)} 只股票资金数据, "
-                    f"日期范围: {start_date} 到 {end_date}"
-                )
+                print(f"📊 指定下载 {len(symbols)} 只股票资金数据, " f"日期范围: {start_date} 到 {end_date}")
                 return self.trigger_fund_gap_based_download(gaps)
             else:
                 # 基于缺口分析下载
@@ -1179,9 +1134,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
 
             # 如果没有指定日期范围, 使用缺口分析
             if start_date is None or end_date is None:
-                result = self._trigger_unified_download_impl(
-                    symbols=symbols, dry_run=False, data_type="stock"
-                )
+                result = self._trigger_unified_download_impl(symbols=symbols, dry_run=False, data_type="stock")
                 return {
                     "success": result,
                     "message": "股票数据下载完成" if result else "股票数据下载失败",
@@ -1190,16 +1143,8 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
                 }
             else:
                 # 使用指定日期范围下载
-                start_str = (
-                    start_date.strftime("%Y-%m-%d")
-                    if isinstance(start_date, datetime)
-                    else str(start_date)
-                )
-                end_str = (
-                    end_date.strftime("%Y-%m-%d")
-                    if isinstance(end_date, datetime)
-                    else str(end_date)
-                )
+                start_str = start_date.strftime("%Y-%m-%d") if isinstance(start_date, datetime) else str(start_date)
+                end_str = end_date.strftime("%Y-%m-%d") if isinstance(end_date, datetime) else str(end_date)
 
                 result = self.download_specific_stocks(symbols, start_str, end_str)
                 return {
@@ -1321,9 +1266,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
 
         except Exception as e:
             print(f"❌ 下载后数据验证失败: {e}")
-            audit_logger.log(
-                stage="post_download_validation", event="validation_failed", data={"error": str(e)}
-            )
+            audit_logger.log(stage="post_download_validation", event="validation_failed", data={"error": str(e)})
 
     def _validate_downloaded_stock_data(self, gaps: list[dict]) -> dict:
         """验证已下载的股票数据
@@ -1385,9 +1328,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
                     validation_results["validated_symbols"].append(symbol)  # 添加到已验证列表
                 else:
                     validation_results["failed_count"] += 1
-                    validation_results["issues"].extend(
-                        [f"{symbol}: {issue}" for issue in file_validation.issues]
-                    )
+                    validation_results["issues"].extend([f"{symbol}: {issue}" for issue in file_validation.issues])
 
             # 生成验证摘要
             validation_results["summary"] = {
@@ -1460,9 +1401,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
             if results.get("issues"):
                 audit_data["issue_messages"] = results["issues"][:10]  # 只记录前10个问题消息
 
-            audit_logger.log(
-                stage="post_download_validation", event="validation_completed", data=audit_data
-            )
+            audit_logger.log(stage="post_download_validation", event="validation_completed", data=audit_data)
 
             # 更新Catalog元数据 - 在验证完成后回写
             self._update_catalog_after_validation(results)
@@ -1493,40 +1432,38 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
             validated_symbols = validation_results.get("validated_symbols", [])
             if validated_symbols:
                 print(f"\n🔄 开始更新股票Catalog元数据, 共{len(validated_symbols)}个...")
-                
+
                 stock_updated, stock_failed = self._update_stock_catalog_entries(validated_symbols)
                 total_updated += stock_updated
                 total_failed += stock_failed
-                
+
                 print(f"📈 股票数据Catalog更新: 成功{stock_updated}个, 失败{stock_failed}个")
 
             # 2. 处理资金数据
             fund_files = validation_results.get("fund_files", [])
             if fund_files:
                 print(f"\n💰 开始更新资金Catalog元数据, 共{len(fund_files)}个文件...")
-                
+
                 fund_updated, fund_failed = self._update_fund_catalog_entries(fund_files)
                 total_updated += fund_updated
                 total_failed += fund_failed
-                
+
                 print(f"💰 资金数据Catalog更新: 成功{fund_updated}个, 失败{fund_failed}个")
 
             # 3. 处理指数数据
             index_files = validation_results.get("index_files", [])
             if index_files:
                 print(f"\n📊 开始更新指数Catalog元数据, 共{len(index_files)}个文件...")
-                
+
                 index_updated, index_failed = self._update_index_catalog_entries(index_files)
                 total_updated += index_updated
                 total_failed += index_failed
-                
+
                 print(f"📊 指数数据Catalog更新: 成功{index_updated}个, 失败{index_failed}个")
 
             # 4. 汇总结果
             if total_updated > 0 or total_failed > 0:
-                print(
-                    f"\n✅ Catalog元数据更新完成: 总计成功{total_updated}个, 失败{total_failed}个"
-                )
+                print(f"\n✅ Catalog元数据更新完成: 总计成功{total_updated}个, 失败{total_failed}个")
             else:
                 print("ℹ️ 没有需要更新Catalog的数据")
 
@@ -1543,6 +1480,9 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
                 },
             )
 
+            # 清理相关缓存，确保下次dry-run能反映最新数据状态
+            self._invalidate_related_cache(validation_results)
+
         except Exception as e:
             print(f"❌ Catalog元数据更新过程失败: {e}")
             audit_logger.log(
@@ -1551,18 +1491,82 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
                 data={"error": str(e)},
             )
 
+    def _invalidate_related_cache(self, validation_results: dict) -> None:
+        """清理与更新数据相关的缓存
+
+        Args:
+            validation_results: 验证结果字典，包含已更新的symbols信息
+        """
+        try:
+            from core.audit import generate_trace_id
+            from core.services.gap_analysis_service import get_gap_analysis_service
+            from trad_data.data_type_definitions import DataType as GapDataType
+
+            gap_service = get_gap_analysis_service()
+            trace_id = generate_trace_id()
+
+            # 清理股票数据相关缓存
+            validated_symbols = validation_results.get("validated_symbols", [])
+            if validated_symbols:
+                print(f"🔄 清理股票数据缓存，影响symbols: {len(validated_symbols)}个")
+                gap_service.invalidate_symbols(
+                    data_type=GapDataType.STOCK, symbols=validated_symbols, trace_id=trace_id
+                )
+
+            # 清理基金数据相关缓存
+            fund_files = validation_results.get("fund_files", [])
+            if fund_files:
+                fund_symbols = [f["symbol"] for f in fund_files if "symbol" in f]
+                if fund_symbols:
+                    print(f"💰 清理基金数据缓存，影响symbols: {len(fund_symbols)}个")
+                    gap_service.invalidate_symbols(
+                        data_type=GapDataType.FUND_DATA, symbols=fund_symbols, trace_id=trace_id
+                    )
+
+            # 清理指数数据相关缓存
+            index_files = validation_results.get("index_files", [])
+            if index_files:
+                index_symbols = [f["symbol"] for f in index_files if "symbol" in f]
+                if index_symbols:
+                    print(f"📊 清理指数数据缓存，影响symbols: {len(index_symbols)}个")
+                    gap_service.invalidate_symbols(
+                        data_type=GapDataType.INDEX_DAILY, symbols=index_symbols, trace_id=trace_id
+                    )
+
+            # 记录缓存清理审计日志
+            audit_logger.log(
+                stage="cache_invalidation",
+                event="post_download_cache_cleared",
+                data={
+                    "stock_symbols_cleared": len(validated_symbols),
+                    "fund_symbols_cleared": len([f["symbol"] for f in fund_files if "symbol" in f]),
+                    "index_symbols_cleared": len([f["symbol"] for f in index_files if "symbol" in f]),
+                    "trace_id": trace_id,
+                },
+                trace_id=trace_id,
+            )
+
+            print("✅ 相关缓存清理完成，下次dry-run将反映最新数据状态")
+
+        except Exception as e:
+            # 缓存清理失败不应该影响主流程
+            print(f"⚠️ 缓存清理失败（不影响数据下载）: {e}")
+            audit_logger.log(
+                stage="cache_invalidation", event="cache_clear_failed", data={"error": str(e)}, level="WARNING"
+            )
+
     def _update_stock_catalog_entries(self, validated_symbols: list[str]) -> tuple[int, int]:
         """更新股票数据的Catalog条目
-        
+
         Args:
             validated_symbols: 已验证通过的股票代码列表
-            
+
         Returns:
             tuple[int, int]: (成功更新数量, 失败数量)
         """
         updated_count = 0
         failed_count = 0
-        
+
         for symbol in validated_symbols:
             try:
                 # 构建股票数据文件路径
@@ -1582,32 +1586,33 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
             except Exception as e:
                 print(f"❌ 更新{symbol}的股票Catalog元数据失败: {e}")
                 failed_count += 1
-                
+
         return updated_count, failed_count
 
     def _update_fund_catalog_entries(self, fund_files: list[dict]) -> tuple[int, int]:
         """更新资金数据的Catalog条目
-        
+
         Args:
             fund_files: 资金数据文件列表 [{"symbol": str, "file_path": str}]
-            
+
         Returns:
             tuple[int, int]: (成功更新数量, 失败数量)
         """
         updated_count = 0
         failed_count = 0
-        
+
         for fund_file in fund_files:
             try:
                 symbol = fund_file.get("symbol")
                 file_path = fund_file.get("file_path")
-                
+
                 if not symbol or not file_path:
                     print(f"⚠️ 资金数据文件信息不完整: {fund_file}")
                     failed_count += 1
                     continue
-                
+
                 from pathlib import Path
+
                 if Path(file_path).exists():
                     # 更新Catalog条目，使用fund_data作为数据类型
                     self.catalog_service.update_entry_after_download(
@@ -1621,32 +1626,33 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
             except Exception as e:
                 print(f"❌ 更新资金数据Catalog元数据失败: {e}")
                 failed_count += 1
-                
+
         return updated_count, failed_count
 
     def _update_index_catalog_entries(self, index_files: list[dict]) -> tuple[int, int]:
         """更新指数数据的Catalog条目
-        
+
         Args:
             index_files: 指数数据文件列表 [{"symbol": str, "file_path": str}]
-            
+
         Returns:
             tuple[int, int]: (成功更新数量, 失败数量)
         """
         updated_count = 0
         failed_count = 0
-        
+
         for index_file in index_files:
             try:
                 symbol = index_file.get("symbol")
                 file_path = index_file.get("file_path")
-                
+
                 if not symbol or not file_path:
                     print(f"⚠️ 指数数据文件信息不完整: {index_file}")
                     failed_count += 1
                     continue
-                
+
                 from pathlib import Path
+
                 if Path(file_path).exists():
                     # 更新Catalog条目，使用index_daily作为数据类型
                     self.catalog_service.update_entry_after_download(
@@ -1660,13 +1666,11 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
             except Exception as e:
                 print(f"❌ 更新指数数据Catalog元数据失败: {e}")
                 failed_count += 1
-                
+
         return updated_count, failed_count
 
     @error_handler
-    def analyze_index_data_gaps(
-        self, symbols: list[str] = None, use_full_market: bool = True
-    ) -> dict:
+    def analyze_index_data_gaps(self, symbols: list[str] = None, use_full_market: bool = True) -> dict:
         """分析指数数据缺口
 
         Args:
@@ -1724,9 +1728,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
 
         except Exception as e:
             print(f"❌ 指数数据缺口分析失败: {e}")
-            audit_logger.log(
-                stage="index_gap_analysis", event="analysis_failed", data={"error": str(e)}
-            )
+            audit_logger.log(stage="index_gap_analysis", event="analysis_failed", data={"error": str(e)})
             return {
                 "total_gaps": 0,
                 "gaps": [],
@@ -1751,9 +1753,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
 
         except Exception as e:
             print(f"❌ 指数数据下载失败: {e}")
-            audit_logger.log(
-                stage="index_gap_download", event="download_failed", data={"error": str(e)}
-            )
+            audit_logger.log(stage="index_gap_download", event="download_failed", data={"error": str(e)})
             return False
 
     def cleanup(self):
@@ -1821,9 +1821,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
 
         use_full_market = kwargs.get("use_full_market", True)
 
-        return self.dry_run_analysis(
-            symbols=symbols, use_full_market=use_full_market, data_type=data_type
-        )
+        return self.dry_run_analysis(symbols=symbols, use_full_market=use_full_market, data_type=data_type)
 
     def download_specific_symbols_interface(
         self,
@@ -1843,9 +1841,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
         Returns:
             是否成功
         """
-        return self.download_specific_stocks(
-            symbols=symbols, start_date=start_date, end_date=end_date
-        )
+        return self.download_specific_stocks(symbols=symbols, start_date=start_date, end_date=end_date)
 
     def get_download_status_interface(self) -> dict:
         """IDataDownloadService接口实现: 获取下载状态
@@ -1908,11 +1904,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
         """
         # 调用现有的trigger_unified_download方法（第803行的实现）
         # 注意: 这里需要处理参数类型转换
-        data_type_str = (
-            data_type.value.lower()
-            if isinstance(data_type, DataTypeEnum)
-            else str(data_type).lower()
-        )
+        data_type_str = data_type.value.lower() if isinstance(data_type, DataTypeEnum) else str(data_type).lower()
 
         try:
             # 调用重命名后的内部实现方法
@@ -1938,13 +1930,15 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
                 # result 是 dict，确保包含必要字段
                 if "success" not in result:
                     result["success"] = True
-                result.update({
-                    "symbols": symbols,
-                    "data_type": data_type_str,
-                    "dry_run": dry_run,
-                    "use_full_market": use_full_market,
-                    "trace_id": trace_id,
-                })
+                result.update(
+                    {
+                        "symbols": symbols,
+                        "data_type": data_type_str,
+                        "dry_run": dry_run,
+                        "use_full_market": use_full_market,
+                        "trace_id": trace_id,
+                    }
+                )
                 return result
         except Exception as e:
             self.logger.error(f"触发统一下载失败: {e}")
@@ -2036,9 +2030,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
                 # 简单的股票代码格式验证
                 if data_type == DataTypeEnum.STOCK:
                     # 检查是否为6位数字或包含.SH/.SZ后缀
-                    if (symbol.isdigit() and len(symbol) == 6) or (
-                        symbol.endswith(".SH") or symbol.endswith(".SZ")
-                    ):
+                    if (symbol.isdigit() and len(symbol) == 6) or (symbol.endswith(".SH") or symbol.endswith(".SZ")):
                         valid_symbols.append(symbol)
                     else:
                         invalid_symbols.append(symbol)
