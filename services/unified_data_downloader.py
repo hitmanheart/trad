@@ -82,8 +82,8 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
         # 初始化数据验证框架
         self.data_validator = DataValidationFramework()
 
-        # 初始化统一数据验证器
-        self.unified_validator = DataValidator()
+        # 初始化统一数据验证器（需传入 config_manager）
+        self.unified_validator = DataValidator(self.config_manager)
 
         # 初始化路径管理器
 

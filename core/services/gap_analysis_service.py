@@ -1635,13 +1635,112 @@ class GapAnalysisService(UnifiedBaseManager):
         }
         return type_mapping.get(data_type, "stock_daily")
 
-    def _check_metadata_integrity(self, symbols: list[str], data_type: GapDataType, trace_id: str) -> dict[str, Any]:
-        """检查元数据完整性"""
-        # 简化实现，实际项目中需要根据具体需求实现
-        return {
-            "status": "unknown",
-            "message": "元数据完整性检查未实现",
+    def _check_metadata_integrity(self, symbols: list[str], data_type: GapDataType, trace_id: str, force_refresh: bool = False) -> dict[str, Any]:
+        """检查元数据完整性
+
+        使用 MetaManagerFactory 读取对应数据类型的元数据与摘要，返回明确状态与关键统计。
+
+        Args:
+            symbols: 目标股票列表（用于上下文日志，不参与元数据计算）
+            data_type: 缺口分析的数据类型（GapDataType）
+            trace_id: 追踪ID
+
+        Returns:
+            dict[str, Any]: 包含状态、统计与缓存信息的诊断字典
+        """
+        try:
+            # 归一化到 MetaManagerFactory 支持的类型
+            normalized_type = self._normalize_meta_type(data_type)
+
+            factory = MetaManagerFactory
+            manager = factory.get_manager(normalized_type)
+
+            if manager is None:
+                msg = f"未找到元数据管理器: {normalized_type}"
+                audit_logger.log(
+                    stage="gap_analysis_metadata",
+                    event="meta_manager_missing",
+                    data={
+                        "data_type": getattr(data_type, "value", str(data_type)),
+                        "normalized_type": normalized_type,
+                        "symbols_count": len(symbols),
+                    },
+                    trace_id=trace_id,
+                )
+                return {"status": "unknown", "message": msg, "normalized_type": normalized_type}
+
+            # 读取缓存有效性，再获取元数据（用于判断此次是否命中缓存）
+            cache_valid_before = False
+            try:
+                cache_valid_before = getattr(manager, "_is_cache_valid", lambda: False)()
+            except Exception:
+                cache_valid_before = False
+
+            metadata = manager.get_metadata(force_refresh=force_refresh)
+            summary = metadata.get("summary", {})
+            status = summary.get("status", "unknown")
+
+            result = {
+                "status": status,
+                "message": "元数据完整性检查完成",
+                "normalized_type": normalized_type,
+                "file_count": metadata.get("file_count", 0),
+                "total_size_mb": metadata.get("total_size_mb", 0.0),
+                "date_range": metadata.get("date_range", {}),
+                "last_updated": metadata.get("last_updated"),
+                "quality_issues": metadata.get("quality_issues", []),
+                "cache_used": cache_valid_before,
+                "cache_ttl_hours": getattr(manager, "cache_ttl_hours", None),
+            }
+
+            # 审计记录
+            audit_logger.log(
+                stage="gap_analysis_metadata",
+                event="metadata_checked",
+                data={
+                    "data_type": getattr(data_type, "value", str(data_type)),
+                    "normalized_type": normalized_type,
+                    "status": status,
+                    "file_count": result["file_count"],
+                    "cache_used": result["cache_used"],
+                },
+                trace_id=trace_id,
+            )
+
+            return result
+
+        except Exception as e:
+            audit_logger.log(
+                stage="gap_analysis_metadata",
+                event="metadata_check_failed",
+                data={
+                    "data_type": getattr(data_type, "value", str(data_type)),
+                    "error": str(e),
+                },
+                trace_id=trace_id,
+            )
+            return {"status": "unknown", "message": f"元数据检查失败: {e}"}
+
+    def _normalize_meta_type(self, data_type: GapDataType) -> str:
+        """将 GapDataType 规范化为 MetaManagerFactory 支持的键
+
+        优先使用枚举值，必要时回退到字符串映射。
+        """
+        # 如果是枚举，优先返回其 value
+        if hasattr(data_type, "value"):
+            return data_type.value
+
+        # 回退映射（保障向后兼容）
+        mapping = {
+            "stock": "stock_daily",
+            "stock_daily": "stock_daily",
+            "stock_minute": "stock_minute",
+            "stock_fundamental": "stock_fundamental",
+            "stock_technical": "stock_technical",
+            "fund_data": "fund_data",
+            "index_daily": "index_daily",
         }
+        return mapping.get(str(data_type), str(data_type))
 
     def analyze_all_data_types(
         self,

@@ -8,6 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 from core.audit import audit_logger
+from trad_data.metadata.manager_factory import MetaManagerFactory
 
 
 class GapDownloadMixin:
@@ -126,7 +127,57 @@ class GapDownloadMixin:
             print(f"✅ 成功下载 {success_count} 个{display}数据缺口")
             if failed_count > 0:
                 print(f"⚠️ {failed_count} 个缺口下载失败")
+            # 下载完成后刷新对应数据类型的元数据缓存并导出，确保缓存与文件状态同步
+            try:
+                self._refresh_metadata_for_data_type(data_type, trace_id)
+            except Exception as e:
+                audit_logger.log(
+                    stage=audit_stage,
+                    event="metadata_refresh_failed",
+                    data={
+                        "data_type": data_type,
+                        "error": str(e),
+                    },
+                    trace_id=trace_id,
+                )
             return True
         else:
             print(f"❌ 没有成功下载任何{display}数据缺口")
             return False
+
+    def _refresh_metadata_for_data_type(self, data_type: str, trace_id: str | None = None) -> None:
+        """根据数据类型刷新与导出元数据
+
+        将数据类型规范化为 MetaManagerFactory 支持的键，随后刷新缓存并导出元数据。
+        """
+        # 归一化到工厂键
+        type_mapping = {
+            "stock": "stock_daily",
+            "stock_daily": "stock_daily",
+            "index": "index_daily",
+            "index_daily": "index_daily",
+            "fund": "fund_data",
+            "fund_data": "fund_data",
+        }
+        normalized_type = type_mapping.get(data_type, data_type)
+
+        manager = MetaManagerFactory.get_manager(normalized_type)
+        if manager is None:
+            audit_logger.log(
+                stage=f"{normalized_type}_metadata",
+                event="meta_manager_missing",
+                data={"data_type": data_type, "normalized_type": normalized_type},
+                trace_id=trace_id,
+            )
+            return
+
+        # 刷新并导出元数据
+        manager.refresh_cache()
+        manager.export_metadata()
+
+        audit_logger.log(
+            stage=f"{normalized_type}_metadata",
+            event="metadata_refreshed",
+            data={"data_type": data_type, "normalized_type": normalized_type},
+            trace_id=trace_id,
+        )

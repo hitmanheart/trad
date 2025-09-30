@@ -2,6 +2,22 @@
 
 > **📖 文档定位**: 本文档(README2.md)专注于技术实现细节、操作指南和开发规范；项目整体架构和规划请参考 [README.md](./README.md)
 
+最新设计与实现（统一元数据管理与Dry-run缓存命中）
+- GapAnalysisService._check_metadata_integrity 已完成真实实现：集成 MetaManagerFactory 获取元数据与摘要，返回状态与关键统计；支持 force_refresh 强制重算；诊断字段包括 status、file_count、total_size_mb、date_range、last_updated、quality_issues、cache_used、cache_ttl_hours。
+- 缺口下载后的元数据写回：GapDownloadMixin.execute_gap_download_template 在成功下载任意缺口后，调用 MetaManagerFactory.get_manager(normalized_type).refresh_cache() 与 export_metadata()，确保缓存与文件状态同步。
+- 类型映射一致性：新增统一的类型规范化映射，用于将 GapDataType 规范化为 MetaManagerFactory 支持的键；当前映射示例：stock→stock_daily，index→index_daily，fund→fund_data。请在扩展新数据类型时同步更新两个规范化方法。
+- 审计与可观测性：元数据检查阶段记录 metadata_checked/metadata_check_failed；下载完成后记录 metadata_refreshed/metadata_refresh_failed。可通过审计日志快速定位缓存命中与异常。
+- 集成测试与验证：新增 tests/integration/test_gap_analysis_metadata_cache.py，验证两次检查中第二次命中缓存（cache_used=True），并断言状态字段合理。
+
+开发者操作要点
+- Dry-run 期望行为：首次可能重算；下载成功后刷新；第二次应命中缓存、减少扫描。请避免绕过统一下载与MetaManager路径，否则将导致缓存失效与重复扫描。
+- 环境与UI注意事项：如UI侧出现 ModuleNotFoundError，请检查 UI 进程的 PYTHONPATH 或 sys.path 是否包含项目根；这属于环境配置问题，而非代码实现问题。
+- 扩展新数据类型步骤：在 MetaManagerFactory 注册新的 DataMetaManager，实现 get_metadata/refresh_cache/export_metadata；更新 GapAnalysisService._normalize_meta_type 与 GapDownloadMixin._refresh_metadata_for_data_type 的映射以保持一致性；补充对应集成测试。
+
+快速验证
+- 运行集成测试：pytest -k metadata_cache 或直接执行项目测试入口脚本。
+- 观察审计日志：关注 metadata_checked 与 metadata_refreshed 事件，确认缓存命中与刷新路径正确。
+
 
 ## UI 性能优化任务
 

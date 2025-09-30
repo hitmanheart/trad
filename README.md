@@ -5,6 +5,18 @@
 
 > **📖 文档导航**: 本文档(README.md)侧重项目整体架构、规划和进展追踪；技术实现细节和操作指南请参考 [README2.md](./README2.md)
 
+重要更新（避免后续脑裂开发）
+- 元数据完整性检查已落地：GapAnalysisService._check_metadata_integrity 不再是占位实现，现已集成 MetaManagerFactory，返回真实状态与关键统计（status、file_count、total_size_mb、date_range、last_updated、quality_issues、cache_used、cache_ttl_hours）。支持 force_refresh，用于强制重算。
+- 缺口下载完成后自动元数据写回：统一缺口下载模板（GapDownloadMixin.execute_gap_download_template）在任意数据类型下载成功后，自动刷新并导出对应数据类型的元数据（refresh_cache + export_metadata），保证 Dry-run 第二次可命中缓存、减少重复扫描。
+- 类型映射一致性：新增统一的类型规范化函数，确保 GapDataType 与 MetaManagerFactory 的键一致（例如 stock→stock_daily，index→index_daily，fund→fund_data等）。
+- 审计日志与可观测性：在元数据检查与刷新阶段增加审计事件（metadata_checked、metadata_refreshed、metadata_refresh_failed），便于追踪缓存命中与异常。
+- 集成测试保障：新增 tests/integration/test_gap_analysis_metadata_cache.py，验证两次检查中第二次命中缓存（cache_used=True）。
+
+使用与迁移指引
+- Dry-run 行为：首次可能进行元数据重算；下载成功后会刷新元数据；第二次 Dry-run 应直接命中缓存并显著减少扫描工作量。
+- UI 环境提示：如出现 ModuleNotFoundError，请优先检查 UI 进程的 PYTHONPATH 或 sys.path 是否包含项目根目录；这属于环境配置问题，并非代码侧实现问题。
+- 扩展新数据类型：在 MetaManagerFactory 注册新的 DataMetaManager，并实现 get_metadata、refresh_cache、export_metadata；同时更新类型规范化映射以保持一致性。
+
 ## 开发环境设置
 本项目采用 **Docker** 作为统一的开发和运行环境，确保在不同机器上获得一致的体验。
 
