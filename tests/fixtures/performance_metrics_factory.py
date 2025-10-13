@@ -2,9 +2,9 @@
 """
 PerformanceMetrics测试数据工厂
 
-提供统一的40字段PerformanceMetrics测试数据创建和验证功能：
-1. 预设场景数据（默认、真实、高性能、低性能）
-2. 自定义数据创建
+提供统一�?0字段PerformanceMetrics测试数据创建和验证功能：
+1. 预设场景数据（默认、真实、高性能、低性能�?
+2. 自定义数据创�?
 3. 批量数据生成
 4. 数据验证功能
 """
@@ -20,14 +20,13 @@ class PerformanceMetricsFactory:
 
     REQUIRED_FIELDS = list(PerformanceMetrics.field_names())
 
-    # 默认值配置
+    # 默认值配�?
     DEFAULT_VALUES = {
-        # 基础指标
+        # 基础收益指标
         "total_return": 0.0,
         "annualized_return": 0.0,
         "max_drawdown": 0.0,
         "sharpe_ratio": 0.0,
-        
         # 风险指标
         "volatility": 0.0,
         "downside_deviation": 0.0,
@@ -35,52 +34,42 @@ class PerformanceMetricsFactory:
         "cvar_95": 0.0,
         "beta": 0.0,
         "alpha": 0.0,
-        
-        # 效率指标
+        # 比率指标
         "information_ratio": 0.0,
         "calmar_ratio": 0.0,
         "sortino_ratio": 0.0,
-        
-        # 稳定性指标
+        # 交易指标
         "win_rate": 0.0,
         "profit_factor": 0.0,
         "stability_score": 0.0,
         "consistency_score": 0.0,
-        
-        # 行为指标
+        # 交易统计
         "total_trades": 0,
         "winning_trades": 0,
         "losing_trades": 0,
         "avg_trade_duration": 0.0,
-        
-        # 相对指标
-        "alpha": 0.0,
-        "beta": 0.0,
+        # 跟踪指标
         "tracking_error": 0.0,
-        
-        # 适应性指标
+        # 适应性指�?
         "volatility_adaptation": 0.0,
         "trend_adaptation": 0.0,
         "trade_efficiency": 0.0,
         "position_efficiency": 0.0,
-        
-        # 新颖性指标
+        # 创新指标
         "novelty_score": 0.0,
         "diversity_score": 0.0,
         "innovation_index": 0.0,
-        
         # 强化学习指标
         "mean_reward": 0.0,
         "std_reward": 0.0,
         "policy_entropy": 0.0,
         "value_loss": 0.0,
         "policy_loss": 0.0,
-        
-        # 整体适应度
+        # 综合指标
         "overall_fitness": 0.0,
     }
 
-    # 真实场景值
+    # 真实市场表现的典型�?
     REALISTIC_VALUES = {
         "total_return": 0.15,
         "annualized_return": 0.12,
@@ -103,8 +92,6 @@ class PerformanceMetricsFactory:
         "winning_trades": 55,
         "losing_trades": 45,
         "avg_trade_duration": 2.5,
-        "alpha": 0.03,
-        "beta": 1.1,
         "tracking_error": 0.05,
         "volatility_adaptation": 0.7,
         "trend_adaptation": 0.6,
@@ -121,7 +108,7 @@ class PerformanceMetricsFactory:
         "overall_fitness": 0.72,
     }
 
-    # 高性能场景值
+    # 高性能策略的典型�?
     HIGH_PERFORMANCE_VALUES = {
         "total_return": 0.35,
         "annualized_return": 0.28,
@@ -144,8 +131,6 @@ class PerformanceMetricsFactory:
         "winning_trades": 112,
         "losing_trades": 38,
         "avg_trade_duration": 1.8,
-        "alpha": 0.08,
-        "beta": 0.9,
         "tracking_error": 0.02,
         "volatility_adaptation": 0.9,
         "trend_adaptation": 0.88,
@@ -165,14 +150,14 @@ class PerformanceMetricsFactory:
     @classmethod
     def create_from_dict(cls, values: Mapping[str, Any]) -> PerformanceMetrics:
         """从字典创建PerformanceMetrics实例"""
-        # 使用默认值填充缺失字段
+        # 使用默认值填充缺失字�?
         complete_values = cls.DEFAULT_VALUES.copy()
         complete_values.update(values)
         return PerformanceMetrics(**complete_values)
 
     @classmethod
     def create_default(cls) -> PerformanceMetrics:
-        """创建默认值实例"""
+        """创建默认值实�?""
         return PerformanceMetrics(**cls.DEFAULT_VALUES)
 
     @classmethod
@@ -218,7 +203,7 @@ class PerformanceMetricsFactory:
 
     @classmethod
     def validate_completeness(cls, metrics: PerformanceMetrics) -> bool:
-        """验证字段完整性"""
+        """验证字段完整�?""
         for field in cls.REQUIRED_FIELDS:
             if not hasattr(metrics, field):
                 return False
@@ -240,14 +225,14 @@ class PerformanceMetricsFactory:
 
     @classmethod
     def get_float_fields(cls) -> set[str]:
-        """获取浮点数类型字段"""
+        """获取浮点数类型字�?""
         return set(cls.REQUIRED_FIELDS) - cls.get_int_fields()
 
-    # 预定义测试场景
+    # 预定义测试场�?
     TEST_SCENARIOS = [
         {
             "name": "default",
-            "description": "默认零值场景",
+            "description": "默认零值场�?,
             "creator": lambda: PerformanceMetricsFactory.create_default(),
         },
         {

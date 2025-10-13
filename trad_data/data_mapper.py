@@ -3,20 +3,19 @@ import logging
 
 import pandas as pd
 
-from core.exception_handlers import (
+from zinfra.exception_handlers import (
     exception_context,
 )
 
 # 配置日志
 logging.basicConfig(
-    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
 
 
 class DataSourceMapper:
-    """
-    数据源字段映射器，负责将不同数据源的字段映射到标准格式
+    """数据源字段映射器，负责将不同数据源的字段映射到标准格式
     """
 
     def __init__(self):
@@ -76,8 +75,7 @@ class DataSourceMapper:
         }
 
     def map_akshare_fields(self, df: pd.DataFrame) -> pd.DataFrame:
-        """
-        将akshare返回的数据字段映射到标准格式
+        """将akshare返回的数据字段映射到标准格式
         :param df: akshare返回的DataFrame
         :return: 映射后的DataFrame
         """
@@ -114,8 +112,7 @@ class DataSourceMapper:
             return df
 
     def map_tushare_fields(self, df: pd.DataFrame) -> pd.DataFrame:
-        """
-        将tushare返回的数据字段映射到标准格式
+        """将tushare返回的数据字段映射到标准格式
         :param df: tushare返回的DataFrame
         :return: 映射后的DataFrame
         """
@@ -128,8 +125,7 @@ class DataSourceMapper:
             return df
 
     def map_baostock_fields(self, df: pd.DataFrame) -> pd.DataFrame:
-        """
-        将baostock返回的数据字段映射到标准格式
+        """将baostock返回的数据字段映射到标准格式
         :param df: baostock返回的DataFrame
         :return: 映射后的DataFrame
         """
@@ -142,25 +138,22 @@ class DataSourceMapper:
             return df
 
     def map_general_fields(self, df: pd.DataFrame, source: str) -> pd.DataFrame:
-        """
-        根据数据源类型映射字段
+        """根据数据源类型映射字段
         :param df: 原始DataFrame
         :param source: 数据源名称
         :return: 映射后的DataFrame
         """
         if source == "akshare":
             return self.map_akshare_fields(df)
-        elif source == "tushare":
+        if source == "tushare":
             return self.map_tushare_fields(df)
-        elif source == "baostock":
+        if source == "baostock":
             return self.map_baostock_fields(df)
-        else:
-            logger.warning(f"Unsupported data source for mapping: {source}")
-            return df
+        logger.warning(f"Unsupported data source for mapping: {source}")
+        return df
 
     def map_akshare_index_fields(self, df: pd.DataFrame) -> pd.DataFrame:
-        """
-        新增：AkShare 指数数据字段映射，保证与 data_interface 中的标准一致
+        """新增：AkShare 指数数据字段映射，保证与 data_interface 中的标准一致
         """
         try:
             akshare_index_mapping = {
@@ -182,8 +175,7 @@ class DataSourceMapper:
             return df
 
     def map_tushare_index_fields(self, df: pd.DataFrame) -> pd.DataFrame:
-        """
-        将Tushare指数数据字段映射到标准格式
+        """将Tushare指数数据字段映射到标准格式
         """
         try:
             tushare_index_mapping = {
@@ -205,8 +197,7 @@ class DataSourceMapper:
             return df
 
     def map_baostock_index_fields(self, df: pd.DataFrame) -> pd.DataFrame:
-        """
-        将Baostock指数数据字段映射到标准格式
+        """将Baostock指数数据字段映射到标准格式
         """
         try:
             # Baostock指数数据格式与股票数据基本一致
@@ -228,12 +219,11 @@ class DataSourceMapper:
             return df
 
     def map_tushare_financial_fields(self, df: pd.DataFrame) -> pd.DataFrame:
-        """
-        将Tushare财务数据字段映射到标准格式
+        """将Tushare财务数据字段映射到标准格式
         """
         try:
             # 使用统一映射器的财务字段映射
-            from core.mapping.unified_mapper import UnifiedMapper
+            from zcore.mapping.unified_mapper import UnifiedMapper
 
             mapper = UnifiedMapper()
             df = mapper.map_tushare_financial_fields(df)

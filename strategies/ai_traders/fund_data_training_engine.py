@@ -4,10 +4,9 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import torch
-import torch.nn as nn
+from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from core.unified_data_manager import get_unified_data_manager
 from indicators import (
     DataPreprocessing,
     FeatureEngineering,
@@ -16,6 +15,7 @@ from indicators import (
     safe_divide,
 )
 from strategies.fund_behavior_analyzer import FundBehaviorAnalyzer
+from zinfra.persistence.unified_data_manager import get_unified_data_manager
 
 from .unified_training_engine import (
     TrainingConfig,
@@ -28,8 +28,7 @@ logger = logging.getLogger(__name__)
 
 
 class FundFlowTransformer(nn.Module):
-    """
-    资金流向预测的Transformer模型
+    """资金流向预测的Transformer模型
     专门用于处理多维度资金数据的时序特征
     """
 
@@ -87,8 +86,7 @@ class FundFlowTransformer(nn.Module):
 
 
 class FundDataTrainingEngine(UnifiedTrainingEngine):
-    """
-    资金数据训练引擎
+    """资金数据训练引擎
 
     实现混合训练模式：
     1. 监督学习预训练：使用历史资金数据训练Transformer模型
@@ -144,15 +142,14 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         logger.info(f"初始化资金数据训练引擎: {self.trader_id}")
         logger.info(
             f"评估目标: 信息比率最低{self.base_info_ratio}，"
-            f"能力>{self.target_info_ratio}, 胜率>{self.base_win_rate}"
+            f"能力>{self.target_info_ratio}, 胜率>{self.base_win_rate}",
         )
         logger.info("支持动态IR评估，根据市场环境、策略成熟度、仓位体量动态调整目标")
 
     def prepare_training_data(
-        self, symbols: list[str] = None, start_date: str = None, end_date: str = None, **kwargs
+        self, symbols: list[str] = None, start_date: str = None, end_date: str = None, **kwargs,
     ) -> pd.DataFrame | tuple[DataLoader, DataLoader]:
-        """
-        准备训练数据
+        """准备训练数据
 
         根据训练模式返回不同格式的数据：
         - 监督学习：返回(train_loader, val_loader)
@@ -169,7 +166,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         for symbol in symbols:
             try:
                 fund_data = self.data_manager.get_fund_data(
-                    symbol=symbol, start_date=start_date, end_date=end_date
+                    symbol=symbol, start_date=start_date, end_date=end_date,
                 )
                 if not fund_data.empty:
                     fund_data["symbol"] = symbol
@@ -190,19 +187,17 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
 
         if self.config.mode == TrainingMode.SUPERVISED_LEARNING:
             return self._prepare_supervised_data(processed_data)
-        elif self.config.mode == TrainingMode.REINFORCEMENT_LEARNING:
+        if self.config.mode == TrainingMode.REINFORCEMENT_LEARNING:
             return processed_data
-        elif self.config.mode == TrainingMode.HYBRID:
+        if self.config.mode == TrainingMode.HYBRID:
             # 混合模式：返回两种格式
             sl_data = self._prepare_supervised_data(processed_data)
             return (sl_data, processed_data)
-        else:
-            raise ValueError(f"不支持的训练模式: {self.config.mode}")
+        raise ValueError(f"不支持的训练模式: {self.config.mode}")
 
     @log_execution_time
     def _feature_engineering(self, data: pd.DataFrame) -> pd.DataFrame:
-        """
-        资金数据特征工程
+        """资金数据特征工程
 
         使用共享工具函数进行特征工程，包括：
         1. 基础资金流向特征
@@ -220,7 +215,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         if "net_flow" in data.columns:
             # 使用FeatureEngineering创建滚动特征
             rolling_features = FeatureEngineering.create_rolling_features(
-                data, columns=["net_flow"], windows=[5, 20], functions=["mean", "std"]
+                data, columns=["net_flow"], windows=[5, 20], functions=["mean", "std"],
             )
             # 合并滚动特征
             for col in rolling_features.columns:
@@ -234,7 +229,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
 
             # 使用共享工具函数创建移动平均
             ma_features = TechnicalIndicators.calculate_moving_averages(
-                data["margin_balance"], windows=[10]
+                data["margin_balance"], windows=[10],
             )
             data["margin_ma10"] = ma_features.get("ma_10", pd.Series(index=data.index, dtype=float))
 
@@ -247,28 +242,28 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
 
             # 使用共享工具函数创建滚动特征
             block_rolling = FeatureEngineering.create_rolling_features(
-                data, columns=["block_trade_volume"], windows=[5], functions=["mean"]
+                data, columns=["block_trade_volume"], windows=[5], functions=["mean"],
             )
             data["block_trade_ma5"] = block_rolling.get(
-                "block_trade_volume_rolling_5_mean", pd.Series(index=data.index, dtype=float)
+                "block_trade_volume_rolling_5_mean", pd.Series(index=data.index, dtype=float),
             )
 
         # 4. 北向资金特征 - 使用共享工具函数
         if "north_flow" in data.columns:
             # 创建滚动平均和动量特征
             north_rolling = FeatureEngineering.create_rolling_features(
-                data, columns=["north_flow"], windows=[3], functions=["mean"]
+                data, columns=["north_flow"], windows=[3], functions=["mean"],
             )
             data["north_flow_ma3"] = north_rolling.get(
-                "north_flow_rolling_3_mean", pd.Series(index=data.index, dtype=float)
+                "north_flow_rolling_3_mean", pd.Series(index=data.index, dtype=float),
             )
 
             # 创建滞后特征（动量）
             lag_features = FeatureEngineering.create_lag_features(
-                data, columns=["north_flow"], lags=[1]
+                data, columns=["north_flow"], lags=[1],
             )
             data["north_flow_momentum"] = data["north_flow"] - lag_features.get(
-                "north_flow_lag_1", pd.Series(index=data.index, dtype=float)
+                "north_flow_lag_1", pd.Series(index=data.index, dtype=float),
             )
 
         # 5. 技术指标特征 - 使用共享工具函数
@@ -284,7 +279,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
 
             # 计算布林带
             upper_band, middle_band, lower_band = TechnicalIndicators.calculate_bollinger_bands(
-                data["close"]
+                data["close"],
             )
             data["bb_upper"] = upper_band
             data["bb_middle"] = middle_band
@@ -295,7 +290,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         # 6. 波动率特征 - 使用共享工具函数
         if "close" in data.columns:
             volatility_features = TechnicalIndicators.calculate_volatility(
-                data["close"], windows=[5, 20], method="std"
+                data["close"], windows=[5, 20], method="std",
             )
             for vol_col, vol_series in volatility_features.items():
                 data[vol_col] = vol_series
@@ -314,7 +309,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         # 8. 异常值检测 - 使用共享工具函数
         if "net_flow" in data.columns:
             data["net_flow_anomaly"] = FeatureEngineering.detect_anomalies(
-                data["net_flow"], method="zscore", threshold=3.0, window=20
+                data["net_flow"], method="zscore", threshold=3.0, window=20,
             )
 
         # 9. 生成标签（用于监督学习）
@@ -327,8 +322,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         return data
 
     def _generate_labels(self, data: pd.DataFrame) -> pd.DataFrame:
-        """
-        生成训练标签
+        """生成训练标签
 
         基于未来收益率生成三分类标签：
         0: 卖出信号（未来收益率 < -2%）
@@ -351,8 +345,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         return data
 
     def _prepare_supervised_data(self, data: pd.DataFrame) -> tuple[DataLoader, DataLoader]:
-        """
-        准备监督学习数据
+        """准备监督学习数据
 
         将数据转换为时序格式，创建训练和验证数据加载器
         """
@@ -411,8 +404,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         return train_loader, val_loader
 
     def create_model(self, **kwargs) -> nn.Module | Any:
-        """
-        创建模型实例
+        """创建模型实例
 
         根据训练模式创建相应的模型：
         - 监督学习：Transformer模型
@@ -421,40 +413,36 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         """
         if self.config.mode == TrainingMode.SUPERVISED_LEARNING:
             self.transformer_model = FundFlowTransformer(
-                input_dim=self.feature_dim, hidden_dim=128, num_heads=8, num_layers=4, output_dim=3
+                input_dim=self.feature_dim, hidden_dim=128, num_heads=8, num_layers=4, output_dim=3,
             )
             return self.transformer_model
 
-        elif self.config.mode == TrainingMode.REINFORCEMENT_LEARNING:
+        if self.config.mode == TrainingMode.REINFORCEMENT_LEARNING:
             # PPO模型将在环境创建后初始化
             return None
 
-        elif self.config.mode == TrainingMode.HYBRID:
+        if self.config.mode == TrainingMode.HYBRID:
             # 混合模式：创建Transformer模型，PPO模型后续创建
             self.transformer_model = FundFlowTransformer(
-                input_dim=self.feature_dim, hidden_dim=128, num_heads=8, num_layers=4, output_dim=3
+                input_dim=self.feature_dim, hidden_dim=128, num_heads=8, num_layers=4, output_dim=3,
             )
             return self.transformer_model
 
-        else:
-            raise ValueError(f"不支持的训练模式: {self.config.mode}")
+        raise ValueError(f"不支持的训练模式: {self.config.mode}")
 
     def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
-        """
-        创建强化学习环境
+        """创建强化学习环境
 
         基于资金数据创建交易环境
         """
         # 这里需要实现具体的交易环境
         # 暂时返回None，后续可以扩展
         logger.info("强化学习环境创建功能待实现")
-        return None
 
     def _execute_sl_training(
-        self, train_loader: DataLoader, val_loader: DataLoader, **kwargs
+        self, train_loader: DataLoader, val_loader: DataLoader, **kwargs,
     ) -> TrainingResult:
-        """
-        执行监督学习训练
+        """执行监督学习训练
 
         训练Transformer模型进行资金流向预测
         """
@@ -465,7 +453,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
 
         # 设置优化器和损失函数
         optimizer = torch.optim.Adam(
-            self.transformer_model.parameters(), lr=self.config.learning_rate
+            self.transformer_model.parameters(), lr=self.config.learning_rate,
         )
         criterion = nn.CrossEntropyLoss()
 
@@ -533,7 +521,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
             if (epoch + 1) % 10 == 0:
                 logger.info(
                     f"Epoch {epoch + 1}/{self.config.epochs}: "
-                    f"Train Acc: {train_acc:.4f}, Val Acc: {val_acc:.4f}"
+                    f"Train Acc: {train_acc:.4f}, Val Acc: {val_acc:.4f}",
                 )
 
         # 评估最终性能
@@ -585,8 +573,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         )
 
     def _execute_rl_training(self, **kwargs) -> TrainingResult:
-        """
-        执行强化学习训练
+        """执行强化学习训练
 
         使用PPO算法在交易环境中训练
         """
@@ -595,8 +582,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         return TrainingResult(success=False, error_message="强化学习训练功能待实现")
 
     def get_market_environment_assessment(self) -> str:
-        """
-        评估当前市场环境
+        """评估当前市场环境
 
         返回市场环境类型：stable, volatile, trending, sideways
         """
@@ -604,8 +590,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         return "stable"
 
     def assess_strategy_maturity(self) -> str:
-        """
-        评估策略成熟度
+        """评估策略成熟度
 
         返回策略成熟度：mature, developing, experimental
         """
@@ -619,8 +604,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         position_size: str,
         current_win_rate: float,
     ) -> float:
-        """
-        计算动态信息比率目标
+        """计算动态信息比率目标
 
         基于市场环境、策略成熟度、仓位体量动态调整IR目标
         """
@@ -641,8 +625,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         return round(dynamic_target, 3)
 
     def evaluate_model_performance(self, test_data: Any, **kwargs) -> dict[str, Any]:
-        """
-        评估模型性能
+        """评估模型性能
 
         使用资金行为特有的评估指标
         """
@@ -664,8 +647,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         return base_metrics
 
     def save_model(self, model_path: str, **kwargs) -> bool:
-        """
-        保存模型
+        """保存模型
 
         保存Transformer模型和相关配置
         """
@@ -682,16 +664,14 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
                 )
                 logger.info(f"模型已保存到: {model_path}")
                 return True
-            else:
-                logger.warning("没有可保存的模型")
-                return False
+            logger.warning("没有可保存的模型")
+            return False
         except Exception as e:
             logger.error(f"保存模型失败: {e}")
             return False
 
     def load_model(self, model_path: str, **kwargs) -> bool:
-        """
-        加载模型
+        """加载模型
 
         加载预训练的Transformer模型
         """

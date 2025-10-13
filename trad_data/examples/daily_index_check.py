@@ -31,7 +31,7 @@ def daily_check():
             logging.warning("索引完整性检查发现问题，请查看详细日志")
 
     except Exception as e:
-        logging.error(f"每日检查执行失败: {e!s}")
+        logging.exception(f"每日检查执行失败: {e!s}")
         raise
 
 

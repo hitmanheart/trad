@@ -34,6 +34,661 @@
 - [x] 任务四：优化 Catalog 数据构建逻辑与缓存策略
 - [x] 任务五：统一后台任务执行与状态同步模式
 
+## WEB页面架构统一规范
+
+### 架构统一评估结果
+
+经过全面调研和分析，项目的WEB页面架构已经实现了良好的统一性：
+
+#### 📊 **现状分析**
+
+**统一基础架构**：
+- ✅ **BasePage基类**：继承`UnifiedBaseManager`，提供页面生命周期管理、状态管理、导航支持
+- ✅ **页面工厂机制**：`PageFactory`统一注册和管理所有页面，支持动态导入和错误处理
+- ✅ **统一管理器基类**：`UnifiedBaseManager`提供配置管理、日志记录、初始化流程
+- ✅ **向后兼容别名**：`ZBasePage = BasePage`确保历史代码兼容性
+
+**页面继承模式统一**：
+- **标准模式**：`BasePage`（别名`ZBasePage`）- 提供完整的页面功能
+- **管理器模式**：`UnifiedBaseManager` - 适用于需要更多管理功能的页面
+- **发现**：`BasePage`实际继承了`UnifiedBaseManager`，因此两种模式本质统一
+
+#### 🎯 **架构合规性检查**
+
+**页面架构重构完成**：
+- ✅ **BackgroundServicePage**：已实现`UnifiedBaseManager`抽象方法，架构合规
+- ✅ **AlertCenterPage**：已实现`UnifiedBaseManager`抽象方法，架构合规
+- ✅ **DataManagementPage**：已实现`UnifiedBaseManager`抽象方法，架构合规
+- ✅ **StockPoolStatsPage**：已实现`UnifiedBaseManager`抽象方法，架构合规
+- ✅ **WebPerformanceManager**：已补充缺失的抽象方法实现，支持同步接口调用
+
+**重构验证结果**：
+- ✅ **测试通过**：所有重构页面均通过初始化和基础功能测试
+- ✅ **继承关系正确**：所有页面正确继承`BasePage`并间接继承`UnifiedBaseManager`
+- ✅ **抽象方法实现**：完整实现了`_get_default_config`、`_initialize`、`_validate_config_impl`、`_on_config_updated`、`_perform_health_check`等抽象方法
+- ✅ **导入路径统一**：统一使用`zinfra.web_performance.optimization_engine`导入优化引擎
+
+#### 🚀 **架构优势**
+
+**统一性保证**：
+- **生命周期管理**：所有页面都有统一的初始化、渲染、状态管理流程
+- **配置管理统一**：通过`UnifiedBaseManager`提供一致的配置访问接口
+- **日志记录标准**：统一的日志记录器和格式
+- **错误处理规范**：标准化的异常处理和用户提示
+- **健康检查机制**：所有页面都支持健康状态检查
+
+**可维护性提升**：
+- **代码复用**：基础功能通过继承复用，减少重复代码
+- **扩展性强**：新页面只需继承基类即可获得完整功能
+- **测试友好**：统一的基类便于编写通用测试工具
+- **架构一致性**：所有页面遵循相同的设计模式和实现规范
+
+### 页面开发规范
+
+#### 1. 页面类设计规范
+
+```python
+# 推荐：继承BasePage（适用于标准页面）
+class MyPage(BasePage):
+    def __init__(self, config_manager=None):
+        super().__init__("my_page", "我的页面", config_manager)
+    
+    def render_content(self) -> None:
+        """实现抽象方法，定义页面内容"""
+        pass
+
+# 或者：继承UnifiedBaseManager（适用于需要更多管理功能的页面）
+class MyManagerPage(UnifiedBaseManager):
+    def __init__(self, config_manager=None):
+        super().__init__("my_manager_page", config_manager)
+    
+    def render(self) -> None:
+        """自定义渲染方法"""
+        pass
+```
+
+#### 2. 页面注册规范
+
+```python
+# 在页面文件中提供渲染函数
+def render_my_page() -> None:
+    """页面渲染入口函数"""
+    page = MyPage()
+    page.render()
+
+# 在PageFactory中注册
+# zui/page_factory.py
+from zui.pages import render_my_page
+self.register_page("my_page", render_my_page)
+```
+
+#### 3. 错误处理规范
+
+```python
+def render(self) -> None:
+    try:
+        st.title(self.title)
+        # 页面内容渲染
+        self._render_content()
+    except Exception as e:
+        self.logger.error(f"渲染{self.page_name}失败: {e}")
+        st.error(f"渲染失败: {str(e)}")
+```
+
+#### 4. 状态管理规范
+
+```python
+# 使用BasePage的状态管理功能
+def _init_page_state(self):
+    """初始化页面特定状态"""
+    super()._init_page_state()
+    # 添加页面特定状态
+    if f"{self.page_name}_custom_state" not in st.session_state:
+        st.session_state[f"{self.page_name}_custom_state"] = {}
+```
+
+### 架构迁移指南
+
+#### 现有页面架构状态
+
+| 页面 | 当前继承 | 状态 | 建议 |
+|------|----------|------|------|
+| BacktestTrainingPage | UnifiedBaseManager | ✅ 合规 | 保持现状 |
+| DashboardPage | UnifiedBaseManager | ✅ 合规 | 保持现状 |
+| EvolutionMonitoringPage | ZBasePage | ✅ 合规 | 保持现状 |
+| SystemOverviewPage | ZBasePage | ✅ 合规 | 保持现状 |
+| BackgroundServicePage | BasePage | ✅ 已重构合规 | 保持现状 |
+| AlertCenterPage | BasePage | ✅ 已重构合规 | 保持现状 |
+| DataManagementPage | BasePage | ✅ 已重构合规 | 保持现状 |
+| StockPoolStatsPage | BasePage | ✅ 已重构合规 | 保持现状 |
+
+#### 迁移优先级
+
+**高优先级**（影响功能）：
+- ✅ **已完成** - 所有页面已实现架构统一，功能完整
+
+**中优先级**（提升一致性）：
+- ✅ **已完成** - 所有页面已迁移到统一的BasePage架构
+
+**低优先级**（长期优化）：
+- ✅ **已完成** - 所有页面使用相同的继承模式和实现规范
+
+### 质量保证
+
+#### 1. 架构合规检查
+
+```bash
+# 检查页面继承关系
+python -c "
+from zui.pages import *
+import inspect
+for name, obj in globals().items():
+    if inspect.isclass(obj) and 'Page' in name:
+        print(f'{name}: {obj.__bases__}')
+"
+```
+
+#### 2. 测试覆盖
+
+- ✅ 页面基类单元测试：`tests/unit/test_base_page.py`
+- ✅ 页面工厂测试：`tests/unit/test_page_factory.py`
+- ✅ 统一架构契约测试：`tests/contracts/test_ui_component_unified_architecture.py`
+
+#### 3. 持续监控
+
+- 新页面开发时强制继承检查
+- CI流水线中包含架构合规性验证
+- 定期审查页面架构一致性
+
+## 架构评估与发展规划
+
+### 依赖注入机制完善评估
+
+#### 📊 **现状分析**
+
+**已有基础设施**：
+- ✅ **多层DI容器实现**：`zinfra.di.Container`、`AuditServiceContainer`、`share.di.ServiceRegistry`
+- ✅ **服务定位器模式**：`ServiceLocator` 提供简化的服务访问接口
+- ✅ **生命周期管理**：支持 `SINGLETON`、`TRANSIENT`、`SCOPED` 三种作用域
+- ✅ **循环依赖检测**：多个容器都实现了循环依赖检测机制
+- ✅ **服务引导程序**：`ServiceBootstrap` 提供集中化的服务注册
+
+**架构优势**：
+- 🔒 **线程安全**：所有容器实现都具备线程安全保护
+- 🎯 **接口隔离**：Share层提供零依赖的抽象接口
+- 📊 **审计支持**：`AuditServiceContainer` 提供完整的审计日志
+- 🔄 **多实现支持**：支持实例注册、工厂注册、类型注册
+
+#### 🎯 **影响面评估**
+
+**正面影响**：
+- **代码解耦**：减少硬编码依赖，提高模块间的松耦合
+- **测试友好**：便于Mock和依赖替换，提升测试覆盖率
+- **配置统一**：通过DI容器统一管理服务配置和生命周期
+- **扩展性强**：新服务注册简单，支持插件化架构
+
+**潜在风险**：
+- **学习成本**：开发者需要理解DI模式和容器使用方法
+- **调试复杂度**：依赖关系在运行时解析，调试时需要额外工具
+- **性能开销**：服务解析和依赖注入会带来轻微的性能开销
+- **配置复杂**：大型项目中服务注册配置可能变得复杂
+
+#### 🚀 **可落地性分析**
+
+**高可落地性**（推荐立即实施）：
+1. **标准化服务注册**：统一使用 `ServiceBootstrap` 进行服务注册
+2. **工厂模式集成**：将现有工厂类与DI容器集成
+3. **测试环境优化**：在测试中使用DI容器进行Mock注入
+
+**中等可落地性**（分阶段实施）：
+1. **全面DI化改造**：将所有直接实例化改为DI容器解析
+2. **配置外部化**：将服务配置完全外部化到配置文件
+3. **动态服务发现**：实现运行时的服务发现和热替换
+
+**低可落地性**（长期规划）：
+1. **分布式DI**：跨进程的服务注册和发现
+2. **AOP集成**：面向切面编程与DI容器的深度集成
+
+### 统一测试基础设施评估
+
+#### 📊 **现状分析**
+
+**已有基础设施**：
+- ✅ **统一测试基类**：`BaseTestCase` 整合所有测试混入功能
+- ✅ **测试混入体系**：`TestSetupMixin`、`SingletonResetMixin`、`ConfigResetMixin`
+- ✅ **工厂测试支持**：`FactoryTestMixin` 提供工厂测试标准化
+- ✅ **测试隔离机制**：自动重置单例、工厂和配置状态
+- ✅ **CI质量闸门**：完整的CI流水线，包含语法、类型、覆盖率、变异测试
+
+**架构优势**：
+- 🔄 **自动隔离**：测试间自动重置状态，确保测试独立性
+- 📊 **覆盖率保证**：行覆盖≥85%，分支覆盖≥70%，变异击杀≥60%
+- 🎯 **契约测试**：专门的契约测试确保跨模块接口一致性
+- 🚀 **E2E支持**：端到端测试覆盖完整业务流程
+
+#### 🎯 **影响面评估**
+
+**正面影响**：
+- **测试质量提升**：标准化的测试基础设施确保测试质量
+- **开发效率**：统一的测试模式减少重复代码和学习成本
+- **回归防护**：完善的测试覆盖防止功能回归
+- **重构支持**：高质量测试为重构提供安全网
+
+**潜在风险**：
+- **测试执行时间**：完整的测试套件执行时间较长
+- **维护成本**：测试基础设施本身需要维护和更新
+- **复杂度增加**：多层测试混入可能增加理解难度
+
+#### 🚀 **可落地性分析**
+
+**高可落地性**（推荐立即实施）：
+1. **测试标准化推广**：所有新测试必须继承 `BaseTestCase`
+2. **测试覆盖率监控**：在CI中强制执行覆盖率阈值
+3. **变异测试集成**：将变异测试作为质量闸门
+
+**中等可落地性**（分阶段实施）：
+1. **性能测试集成**：添加性能基准测试到CI流水线
+2. **测试数据管理**：统一的测试数据生成和管理机制
+3. **并行测试执行**：优化测试执行速度
+
+**低可落地性**（长期规划）：
+1. **AI辅助测试生成**：使用AI自动生成测试用例
+2. **可视化测试报告**：提供丰富的测试结果可视化
+
+### 🎯 **综合建议**
+
+#### **立即行动项**（高优先级）
+1. **标准化DI使用**：在新开发中强制使用DI容器
+2. **测试基类推广**：所有测试类必须继承 `BaseTestCase`
+3. **CI质量闸门强化**：确保所有质量检查都是阻断性的
+
+#### **短期规划**（3-6个月）
+1. **现有代码DI化改造**：分批将直接实例化改为DI解析
+2. **测试覆盖率提升**：重点提升核心模块的测试覆盖率
+3. **性能测试集成**：添加关键路径的性能基准测试
+
+#### **长期愿景**（6-12个月）
+1. **全面架构标准化**：所有模块都遵循统一的架构模式
+2. **智能化测试**：引入AI辅助的测试生成和优化
+3. **分布式架构支持**：为未来的分布式部署做好架构准备
+
+---
+
+## 循环依赖解决方案与架构优化
+
+### 问题背景
+在项目发展过程中，UnifiedDataManager与DataLoader之间出现了循环依赖问题：
+- UnifiedDataManager需要DataLoader实例进行数据加载
+- DataLoader在某些情况下会通过UnifiedDataManagerFactory获取管理器实例
+- 这种相互依赖导致了递归实例化和测试环境不稳定
+
+### 解决方案架构
+
+#### 1. 工厂级递归防护机制
+**实施位置**: `zinfra/persistence/unified_data_manager_factory.py`
+
+```python
+class UnifiedDataManagerFactory(SingletonFactory[UnifiedDataManager]):
+    def __init__(self):
+        super().__init__()
+        self._creating = False
+        self._creation_lock = threading.RLock()
+    
+    def _create_instance(self, **kwargs) -> UnifiedDataManager:
+        with self._creation_lock:
+            if self._creating:
+                raise RuntimeError("检测到UnifiedDataManager递归创建，可能存在循环依赖")
+            
+            self._creating = True
+            try:
+                return UnifiedDataManager(**kwargs)
+            finally:
+                self._creating = False
+```
+
+#### 2. DataLoaderFactory独立化
+**实施位置**: `zinfra/persistence/data_loader_factory.py`
+
+- **设计原则**: DataLoaderFactory完全独立，不依赖UnifiedDataManager
+- **注册机制**: 支持多种数据源动态注册（AkShare、Tushare、BaoStock）
+- **配置管理**: 统一的配置合并和默认值处理
+- **线程安全**: 使用RLock确保多线程环境安全
+
+#### 3. UnifiedDataManager集成优化
+**修改位置**: `zinfra/persistence/unified_data_manager.py`
+
+```python
+def _initialize(self, data_loader=None, **kwargs):
+    if data_loader is None:
+        # 递归防护
+        if hasattr(self, '_initializing_loader'):
+            self.logger.warning("检测到数据加载器初始化递归")
+            self.data_loader = None
+            return
+        
+        self._initializing_loader = True
+        try:
+            # 使用DataLoaderFactory避免循环依赖
+            factory = get_data_loader_factory()
+            preferred_source = get_preferred_data_source("stock_basic")
+            
+            self.data_loader = factory.get_loader(preferred_source)
+            if self.data_loader is None:
+                # 备用数据源降级
+                available_loaders = factory.get_available_loaders()
+                if available_loaders:
+                    self.data_loader = factory.get_loader(available_loaders[0])
+        finally:
+            delattr(self, '_initializing_loader')
+```
+
+#### 4. 测试夹具标准化
+**修改位置**: 各测试文件中的data_manager夹具
+
+```python
+@pytest.fixture
+def data_manager():
+    """标准化的数据管理器测试夹具"""
+    mock_data_loader = Mock(spec=DataLoader)
+    # 构造时直接传入data_loader，避免触发递归
+    manager = UnifiedDataManager(data_loader=mock_data_loader)
+    return manager
+```
+
+### 架构优势
+
+1. **解耦合**: DataLoaderFactory与UnifiedDataManager完全解耦
+2. **可测试**: 测试环境稳定，避免递归问题
+3. **可扩展**: 支持新数据源的动态注册
+4. **线程安全**: 多线程环境下的安全保障
+5. **配置灵活**: 支持首选数据源和备用降级策略
+
+### 防止脑裂开发的关键点
+
+1. **统一入口**: 所有数据加载器创建必须通过DataLoaderFactory
+2. **递归检测**: 工厂级和实例级双重递归防护
+3. **测试标准**: 测试夹具必须在构造时传入依赖，避免延迟初始化
+4. **文档记录**: 本节作为架构参考，防止重复实现类似解决方案
+
+---
+
+## 统一组件工厂设计与实现
+
+### 设计理念
+
+统一组件工厂（ComponentFactory）是项目UI架构的核心组件，遵循单例工厂模式，提供统一的UI组件创建、注册和管理机制。其设计目标是：
+
+1. **统一管理**：集中管理所有UI组件的创建和生命周期
+2. **类型安全**：基于泛型和接口约束，确保组件类型安全
+3. **可扩展性**：支持动态注册新的组件类型
+4. **线程安全**：继承SingletonFactory，保证多线程环境下的安全性
+
+### 核心架构
+
+```python
+# 位置：zui/base/component_factory.py
+class ComponentFactory(SingletonFactory[IUIComponent]):
+    """UI组件工厂 - 统一管理所有UI组件的创建和注册"""
+```
+
+### 关键特性
+
+#### 1. 职责边界明确
+- **ComponentFactory**：专注UI组件管理，不与其他工厂冲突
+- **PageFactory**：专注页面级别的管理和渲染
+- **ServiceGovernanceFactory**：专注服务层治理
+- **DataLoaderFactory**：专注数据加载器管理
+
+#### 2. 标准化实现
+- 继承`SingletonFactory[IUIComponent]`基类
+- 实现`IUIComponent`接口约束
+- 支持组件类型注册和实例创建
+- 提供组件元数据管理
+
+#### 3. 使用场景
+- **当前应用**：管理数据操作组件、数据统计组件等UI组件
+- **未来扩展**：所有新增UI组件都应通过此工厂管理
+- **适用模块**：zui层的所有组件类，包括但不限于：
+  - DataOperationsComponent
+  - DataStatisticsComponent  
+  - CatalogDataStatusDisplay
+  - DataOverviewComponent
+
+### 实现要点
+
+#### 1. 组件注册机制
+```python
+def register_component(self, component_type: str, component_class: type[IUIComponent]) -> None:
+    """注册组件类型到工厂"""
+```
+
+#### 2. 实例创建方法
+```python
+def _create_instance(self, component_type: str, **kwargs) -> IUIComponent:
+    """工厂基类要求的实例创建方法"""
+```
+
+#### 3. 组件获取接口
+```python
+def get_component(self, component_type: str, **kwargs) -> IUIComponent:
+    """获取组件实例"""
+```
+
+### 防止重复开发的关键点
+
+1. **统一入口**：所有UI组件创建必须通过ComponentFactory
+2. **接口约束**：新组件必须实现IUIComponent接口
+3. **注册机制**：新组件类型必须先注册后使用
+4. **文档记录**：本节作为设计参考，防止重复实现类似功能
+
+### 与项目架构的集成
+
+- **基础设施层**：继承zinfra/base/factory_base.py的SingletonFactory
+- **接口层**：实现share/interfaces中定义的UI组件接口
+- **服务层**：与zservices层的服务通过依赖注入协作
+- **测试层**：配合tests/base中的工厂测试基础设施
+
+### 后续发展方向
+
+1. **扩展现有组件**：将更多UI组件迁移到统一工厂管理
+2. **增强元数据**：扩展组件元数据管理能力
+3. **性能优化**：基于使用模式优化组件创建和缓存策略
+4. **监控集成**：与监控系统集成，提供组件使用统计
+
+---
+
+## 统一性能管理架构
+
+### 架构概述
+
+统一性能管理架构（`zinfra/web_performance/`）是项目的核心性能基础设施，整合了分散的性能组件，提供统一的性能管理接口和智能协调功能。
+
+### 核心组件
+
+#### 1. 统一性能管理引擎 (UnifiedPerformanceEngine)
+- **位置**: `zinfra/web_performance/unified_performance_engine/`
+- **职责**: 作为性能管理的统一入口，整合所有性能组件
+- **特性**:
+  - 支持多种性能模式：节能模式、平衡模式、性能模式
+  - 提供统一的性能报告和分析
+  - 智能协调各组件工作
+  - 支持性能回调和事件通知
+
+#### 2. 统一缓存引擎 (UnifiedCacheEngine)
+- **位置**: `zinfra/web_performance/unified_cache_engine/`
+- **职责**: 统一管理系统中的所有缓存策略和实现
+- **特性**:
+  - 多级缓存策略管理
+  - 智能缓存策略选择
+  - 缓存性能监控和分析
+  - 自动缓存清理和优化
+
+#### 3. 优化引擎 (OptimizationEngine)
+- **位置**: `zinfra/web_performance/optimization_engine/`
+- **职责**: 提供智能性能优化和问题诊断
+- **特性**:
+  - 性能问题自动检测和分析
+  - 多种优化策略支持
+  - 优化任务调度和执行
+  - 优化效果评估和反馈
+
+#### 4. 智能刷新引擎 (SmartRefreshEngine)
+- **位置**: `zinfra/web_performance/smart_refresh_engine/`
+- **职责**: 管理UI组件的智能刷新和更新
+- **特性**:
+  - 非阻塞式刷新机制
+  - 智能刷新频率控制
+  - 刷新任务优先级管理
+  - 刷新性能监控
+
+#### 5. 核心引擎 (CoreEngine)
+- **位置**: `zinfra/web_performance/core_engine/`
+- **职责**: 提供性能管理的核心功能和配置
+- **特性**:
+  - 统一配置管理
+  - 性能监控和告警
+  - 组件生命周期管理
+  - 全局性能管理器
+
+### 架构设计原则
+
+#### 1. 统一接口
+- 所有性能相关功能通过统一的接口访问
+- 隐藏内部实现复杂性，提供简洁的API
+- 支持插件化扩展和自定义配置
+
+#### 2. 智能协调
+- 各组件之间通过协调器进行智能协调
+- 避免组件间的直接依赖和冲突
+- 支持动态调整和优化策略
+
+#### 3. 性能优先
+- 所有设计决策以性能为优先考虑
+- 支持多种性能模式和策略
+- 提供详细的性能监控和分析
+
+#### 4. 可扩展性
+- 支持新组件的动态注册和集成
+- 提供标准化的接口和契约
+- 支持第三方扩展和定制
+
+### 使用示例
+
+#### 基本使用
+```python
+from zinfra.web_performance import get_web_performance_manager
+
+# 获取全局性能管理器
+manager = get_web_performance_manager()
+
+# 获取各个组件
+cache_manager = manager.cache_manager
+refresh_manager = manager.refresh_manager
+optimization_engine = manager.optimization_engine
+```
+
+#### 统一性能引擎使用
+```python
+from zinfra.web_performance.unified_performance_engine import get_unified_performance_engine
+
+# 获取统一性能引擎
+engine = get_unified_performance_engine()
+
+# 设置性能模式
+engine.set_mode(PerformanceMode.PERFORMANCE)
+
+# 获取性能报告
+report = engine.get_performance_report()
+
+# 执行性能优化
+engine.optimize_performance()
+```
+
+### 集成点
+
+#### 1. UI层集成
+- 所有页面基类继承性能管理功能
+- 自动集成刷新管理器和缓存引擎
+- 支持页面级性能监控
+
+#### 2. 服务层集成
+- 服务层自动集成性能监控
+- 支持服务级别的性能优化
+- 提供服务性能指标收集
+
+#### 3. 数据层集成
+- 数据加载器集成缓存引擎
+- 支持数据访问性能优化
+- 提供数据层性能监控
+
+### 配置管理
+
+#### 配置文件结构
+```json
+{
+  "performance_mode": "balanced",
+  "cache_config": {
+    "default_ttl": 300,
+    "max_size": 1000
+  },
+  "optimization_config": {
+    "auto_optimize": true,
+    "optimization_interval": 60
+  },
+  "monitoring_config": {
+    "enable_monitoring": true,
+    "alert_threshold": 0.8
+  }
+}
+```
+
+#### 动态配置更新
+- 支持运行时配置更新
+- 配置变更自动通知相关组件
+- 提供配置验证和回滚机制
+
+### 监控和告警
+
+#### 性能指标
+- CPU使用率、内存使用率
+- 响应时间、吞吐量
+- 缓存命中率、错误率
+- UI渲染时间、网络延迟
+
+#### 告警机制
+- 基于阈值的自动告警
+- 支持多级告警和通知
+- 提供告警历史和统计
+
+### 测试和验证
+
+#### 测试覆盖
+- 单元测试：各组件功能测试
+- 集成测试：组件间协作测试
+- 性能测试：性能基准和回归测试
+- 端到端测试：完整流程验证
+
+#### 验证结果
+- UI页面测试：✅ 通过 (6/6)
+- 性能测试：⚠️ 部分失败 (4/7通过)
+- 集成测试：需要进一步验证
+
+### 未来规划
+
+#### 短期目标
+1. 完善性能测试覆盖
+2. 优化缓存策略和算法
+3. 增强监控和告警功能
+4. 改进文档和使用指南
+
+#### 长期目标
+1. 支持分布式性能管理
+2. 集成机器学习优化算法
+3. 提供可视化性能分析工具
+4. 支持云原生部署和扩展
+
+---
+
 # 项目目录结构
 
 ## 目录结构
@@ -75,6 +730,7 @@
 │   └── ...
 ├── execution/              # 执行模块 (模拟) - 根目录执行相关文件
 ├── indicators/             # 技术指标模块
+│   ├── training_adapter.py    # 技术指标训练适配器（包含趋势一致性计算）
 ├── news/                   # 新闻与政策分析模块
 │   ├── __init__.py         # 模块入口
 │   ├── loaders/            # 新闻数据加载器
@@ -96,7 +752,6 @@
 │   └── stock_data_downloader.py # 股票数据下载统一服务
 ├── strategies/             # 策略模块
 │   ├── risk/               # 风险管理模块
-│   ├── market_env_components/ # 市场环境组件
 │   ├── capital/            # 资金管理模块
 │   ├── ai_traders/         # AI交易员
 │   ├── market_env_judge.py # 市场环境判断
@@ -458,17 +1113,96 @@ manager.register_legacy_service(
 
 ## 核心设计理念
 
-### 1. 容器化服务管理
+### 1. 双层DI架构设计
+
+项目采用双层DI架构设计，通过 `share/di` 和 `zinfra/di` 两个目录实现不同层次的依赖注入功能：
+
+#### share/di - 零依赖基础抽象层
+- **设计目标**: 提供零依赖的DI容器抽象接口和基础实现
+- **核心职责**: 
+  - 定义DI容器的标准契约 (`IServiceContainer`)
+  - 提供基础的服务注册表实现 (`ServiceRegistry`)
+  - 解决循环依赖问题的基础设施
+  - 提供轻量级的服务发现机制
+- **适用场景**: 
+  - 需要避免循环依赖的基础模块
+  - 跨层级的服务接口定义
+  - 轻量级的服务注册和发现
+- **核心文件**:
+  - `share/interfaces/i_service_container.py` - DI容器抽象接口
+  - `share/di/service_registry.py` - 零依赖服务注册表
+
+#### zinfra/di - 完整DI容器实现层
+- **设计目标**: 提供功能完整的企业级DI容器实现
+- **核心职责**:
+  - 完整的依赖注入容器实现 (`ServiceContainer`)
+  - 复杂的生命周期管理（单例、瞬态、作用域、工厂）
+  - 高级特性支持（循环依赖检测、服务装饰器、条件注册）
+  - 服务定位器模式实现 (`ServiceLocator`)
+- **适用场景**:
+  - 业务层的复杂服务管理
+  - 需要完整DI功能的应用场景
+  - 企业级应用的服务治理
+- **核心文件**:
+  - `zinfra/di/service_container.py` - 完整DI容器实现
+  - `zinfra/di/service_locator.py` - 服务定位器
+  - `zinfra/di/dependency_injection_container.py` - 高级DI功能
+
+#### 架构分层关系
+ ```
+ ┌─────────────────────────────────────────────────────────────────┐
+ │                    Business Layer                               │
+ │                  (使用 zinfra/di)                               │
+ │  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐  │
+ │  │  UI Components  │  │  Service Layer  │  │  Domain Logic   │  │
+ │  │                 │  │                 │  │                 │  │
+ │  │ • Streamlit页面 │  │ • CatalogService│  │ • 业务规则      │  │
+ │  │ • 用户交互      │  │ • DataService   │  │ • 策略逻辑      │  │
+ │  │ • 数据展示      │  │ • 分析服务      │  │ • 计算引擎      │  │
+ │  └─────────────────┘  └─────────────────┘  └─────────────────┘  │
+ └─────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼ 依赖
+ ┌─────────────────────────────────────────────────────────────────┐
+ │                Infrastructure Layer                             │
+ │                  (zinfra/di 实现层)                             │
+ │  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐  │
+ │  │ ServiceContainer│  │  ServiceLocator │  │ DI Container    │  │
+ │  │                 │  │                 │  │                 │  │
+ │  │ • 服务注册      │  │ • 全局访问点    │  │ • 高级DI特性    │  │
+ │  │ • 依赖解析      │  │ • 服务定位      │  │ • 生命周期管理  │  │
+ │  │ • 实例管理      │  │ • 缓存管理      │  │ • 循环依赖检测  │  │
+ │  └─────────────────┘  └─────────────────┘  └─────────────────┘  │
+ └─────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼ 实现
+ ┌─────────────────────────────────────────────────────────────────┐
+ │                     Share Layer                                 │
+ │                  (share/di 抽象层)                              │
+ │  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐  │
+ │  │IServiceContainer│  │ ServiceRegistry │  │  基础抽象       │  │
+ │  │                 │  │                 │  │                 │  │
+ │  │ • DI容器接口    │  │ • 零依赖实现    │  │ • 接口定义      │  │
+ │  │ • 标准契约      │  │ • 服务注册表    │  │ • 类型安全      │  │
+ │  │ • 类型定义      │  │ • 轻量级发现    │  │ • 循环依赖解决  │  │
+ │  └─────────────────┘  └─────────────────┘  └─────────────────┘  │
+ └─────────────────────────────────────────────────────────────────┘
+ 
+ 数据流向: Business Layer → Infrastructure Layer → Share Layer
+ 依赖方向: Business Layer ← Infrastructure Layer ← Share Layer
+ ```
+
+### 2. 容器化服务管理
 - **ServiceContainer**: 核心DI容器，负责服务注册、依赖解析和实例管理
 - **ServiceFactory**: 服务工厂，提供类型安全的服务创建接口
 - **Bootstrap**: 系统启动器，负责DI容器初始化和服务预注册
 
-### 2. 配置驱动的DI模式
+### 3. 配置驱动的DI模式
 - **AppConfig**: 应用配置类，通过 `is_di_enabled` 和 `is_catalog_di_enabled` 属性控制DI模式
 - **灰度切换**: 支持DI模式和传统模式的平滑切换，确保系统稳定性
 - **向后兼容**: 保持现有API接口不变，内部实现透明切换
 
-### 3. Anti-Split设计原则
+### 4. Anti-Split设计原则
 - **统一服务入口**: 所有服务通过DI容器统一管理，避免多处实例化
 - **依赖关系显式化**: 服务依赖通过构造函数注入，依赖关系清晰可见
 - **单一职责**: 每个服务专注单一职责，通过组合实现复杂功能
@@ -476,7 +1210,7 @@ manager.register_legacy_service(
 ## 核心组件架构
 
 ### 1. ServiceContainer (DI容器)
-- **文件**: `core/di/container.py`
+- **文件**: `zinfra/di/service_container.py`
 - **职责**: 核心DI容器实现，管理服务注册、依赖解析和实例生命周期
 - **核心功能**:
   - 服务注册与注销 (`register_service`, `unregister_service`)
@@ -486,29 +1220,98 @@ manager.register_legacy_service(
   - 线程安全的服务管理
   - 服务生命周期控制
 
-### 2. ServiceFactory (服务工厂)
-- **文件**: `core/di/service_factory.py`
-- **职责**: 提供类型安全的服务创建接口，封装DI容器复杂性
+```python
+# ServiceContainer 使用示例
+from zinfra.di.service_container import ServiceContainer
+
+# 创建容器实例
+container = ServiceContainer()
+
+# 注册服务
+container.register_service("catalog", CatalogService, singleton=True)
+container.register_service("data_loader", DataLoader, singleton=False)
+
+# 注册工厂
+container.register_factory("analysis", AnalysisServiceFactory)
+
+# 解析服务
+catalog_service = container.resolve("catalog")
+data_loader = container.get_service("data_loader")
+```
+
+### 2. ServiceLocator (服务定位器)
+- **文件**: `zinfra/di/service_locator.py`
+- **职责**: 提供全局服务访问点，封装DI容器复杂性
 - **核心功能**:
-  - `create_catalog_service()`: 创建CatalogService实例
-  - `create_unified_data_access_service()`: 创建数据访问服务
-  - `create_gap_analysis_service()`: 创建缺口分析服务
-  - 自动依赖注入和配置管理
+  - 全局单例访问 (`get_instance()`)
+  - 服务缓存和延迟初始化
+  - 简化的服务获取接口
   - 错误处理和降级策略
 
-### 3. Bootstrap (启动器)
-- **文件**: `core/di/bootstrap.py`
-- **职责**: 系统启动时的DI容器初始化和服务预注册
-- **核心功能**:
-  - `initialize_services()`: 初始化DI容器和核心服务
-  - `get_initialized_container()`: 获取已初始化的容器实例
-  - 服务依赖关系配置
-  - 启动时健康检查
+```python
+# ServiceLocator 使用示例
+from zinfra.di.service_locator import ServiceLocator
 
-### 4. CatalogAdapter (目录适配器)
-- **文件**: `core/di/catalog_adapter.py`
-- **职责**: CatalogService的DI适配器，实现传统模式到DI模式的平滑迁移
+# 获取服务定位器实例
+locator = ServiceLocator.get_instance()
+
+# 获取服务
+catalog_service = locator.get("catalog_service")
+data_service = locator.get("data_service")
+```
+
+### 3. ServiceRegistry (服务注册表)
+- **文件**: `share/di/service_registry.py`
+- **职责**: 零依赖的轻量级服务注册和发现机制
 - **核心功能**:
+  - 基础服务注册 (`register`)
+  - 服务解析 (`resolve`)
+  - 生命周期管理 (singleton, factory, prototype)
+  - 循环依赖检测
+  - 线程安全操作
+
+```python
+# ServiceRegistry 使用示例
+from share.di.service_registry import ServiceRegistry
+
+# 创建注册表
+registry = ServiceRegistry()
+
+# 注册服务
+registry.register("logger", LoggerService, lifetime="singleton")
+registry.register("config", ConfigService, lifetime="prototype")
+
+# 解析服务
+logger = registry.resolve("logger")
+config = registry.resolve("config")
+```
+
+### 4. IServiceContainer (抽象接口)
+- **文件**: `share/interfaces/i_service_container.py`
+- **职责**: 定义DI容器的标准契约和抽象接口
+- **核心功能**:
+  - 标准化的服务注册接口
+  - 类型安全的服务解析
+  - 生命周期管理契约
+  - 扩展点定义
+
+```python
+# IServiceContainer 接口使用示例
+from share.interfaces.i_service_container import IServiceContainer
+from typing import TypeVar, Type
+
+T = TypeVar('T')
+
+class MyContainer(IServiceContainer):
+    def register(self, service_type: Type[T], implementation: Type[T], 
+                lifetime: str = "transient") -> None:
+        # 实现服务注册逻辑
+        pass
+    
+    def resolve(self, service_type: Type[T]) -> T:
+        # 实现服务解析逻辑
+        pass
+```
   - 透明的DI模式切换
   - 向后兼容性保证
   - 配置驱动的模式选择
@@ -621,17 +1424,64 @@ container.register_service("path_manager", PathManager, singleton=True)
 
 ## 最佳实践
 
-### 1. 服务设计原则
+### 1. DI层选择指引
+
+#### 何时使用 share/di
+- ✅ **基础模块开发**: 开发不依赖具体业务的基础组件时
+- ✅ **避免循环依赖**: 当模块间存在潜在循环依赖风险时
+- ✅ **轻量级服务注册**: 只需要简单的服务注册和发现功能
+- ✅ **跨层级接口定义**: 定义需要在多个层级间共享的服务接口
+- ✅ **零依赖要求**: 模块需要保持零外部依赖时
+
+```python
+# ✅ 正确使用 share/di 的场景
+from share.di.service_registry import ServiceRegistry
+from share.interfaces.i_service_container import IServiceContainer
+
+# 基础服务注册
+registry = ServiceRegistry()
+registry.register("logger", LoggerService, lifetime="singleton")
+service = registry.resolve("logger")
+```
+
+#### 何时使用 zinfra/di
+- ✅ **业务层开发**: 开发具体业务功能和复杂服务时
+- ✅ **完整DI功能**: 需要高级DI特性（装饰器、条件注册、作用域管理）
+- ✅ **企业级应用**: 构建大型应用的服务治理架构
+- ✅ **复杂生命周期管理**: 需要精细控制服务的创建和销毁
+- ✅ **服务定位器模式**: 需要全局服务访问点时
+
+```python
+# ✅ 正确使用 zinfra/di 的场景
+from zinfra.di.service_container import ServiceContainer
+from zinfra.di.service_locator import ServiceLocator
+
+# 完整DI容器功能
+container = ServiceContainer()
+container.register_service("catalog", CatalogService, singleton=True)
+container.register_factory("data_loader", DataLoaderFactory)
+
+# 服务定位器模式
+locator = ServiceLocator.get_instance()
+catalog_service = locator.get("catalog")
+```
+
+#### 禁止的使用模式
+- ❌ **混合使用**: 在同一个模块中同时使用两个DI层
+- ❌ **绕过抽象**: 直接使用具体实现而不通过接口
+- ❌ **循环依赖**: 在 zinfra/di 中创建循环依赖（应使用 share/di 解决）
+
+### 2. 服务设计原则
 - **构造函数注入**: 优先使用构造函数注入依赖
 - **接口依赖**: 依赖抽象接口而非具体实现
 - **单例管理**: 合理使用单例模式，避免状态污染
 
-### 2. 配置管理
+### 3. 配置管理
 - **环境隔离**: 不同环境使用不同的DI配置
 - **灰度发布**: 通过配置控制DI功能的逐步启用
 - **监控告警**: 对DI相关指标设置监控告警
 
-### 3. 错误处理
+### 4. 错误处理
 - **优雅降级**: DI失败时自动降级到传统模式
 - **详细日志**: 记录DI过程中的详细信息
 - **快速恢复**: 提供快速的问题定位和恢复机制
@@ -679,13 +1529,43 @@ container.register_service("path_manager", PathManager, singleton=True)
 ## 核心组件
 
 ### 1. 数据加载器工厂 (DataLoaderFactory)
-- **文件**: `trad_data/loader/factory.py`
-- **职责**: 统一的数据加载器实例创建和管理，支持单例模式
+- **文件**: `zinfra/persistence/data_loader_factory.py`
+- **职责**: 统一的数据加载器实例创建和管理，支持单例模式，避免循环依赖
 - **功能**:
-  - 工厂模式创建DataLoader实例
-  - 单例模式确保全局唯一性
+  - 继承SingletonFactory基类，确保架构一致性和线程安全
+  - 支持多种数据源的动态注册（AkShare、Tushare、BaoStock等）
   - 统一配置管理和依赖注入
-  - 简化数据加载器的使用方式
+  - 工厂级递归防护，避免循环依赖问题
+  - 提供便捷的全局访问接口
+
+#### 核心设计模式
+```python
+# 获取工厂实例
+factory = get_data_loader_factory()
+
+# 注册数据加载器类型
+factory.register_loader_class("tushare", TushareLoader, default_config)
+
+# 获取数据加载器实例
+loader = factory.get_loader("tushare", config=custom_config)
+
+# 便捷函数
+loader = get_loader("akshare")  # 直接获取加载器
+register_loader("custom", CustomLoader)  # 直接注册加载器
+```
+
+#### 与UnifiedDataManager集成
+- **避免循环依赖**: UnifiedDataManager通过DataLoaderFactory创建数据加载器，而不是直接实例化
+- **首选数据源**: 从配置中获取首选数据源，支持备用数据源降级
+- **递归防护**: 在初始化过程中检测并阻止递归调用
+- **错误处理**: 优雅处理创建失败，提供详细日志记录
+
+#### 关键实现要点
+1. **线程安全**: 使用RLock确保多线程环境下的安全性
+2. **延迟加载**: 支持按需创建和缓存数据加载器实例
+3. **配置合并**: 支持默认配置与自定义配置的智能合并
+4. **统计信息**: 提供加载器使用统计和缓存状态查询
+5. **清理机制**: 支持实例清理和工厂重置，便于测试环境使用
 
 ### 2. 数据加载器基类 (BaseDataLoader)
 - **文件**: `trad_data/loader/base_loader.py`
@@ -1993,3 +2873,157 @@ def test_schedule_history_cleanup():
 5. **监控友好**: 清理操作有完整的日志记录和统计信息
 
 这一机制确保了任务历史数据的合理管理，在保持必要历史信息的同时，有效控制了存储资源的使用。
+
+## 技术指标模块 (indicators)
+
+### 趋势一致性指标 (calculate_trend_consistency)
+
+#### 业务语义与设计理念
+
+**趋势一致性指标**是衡量价格变动方向连续性和稳定性的重要技术指标，专门为AI交易引擎的特征工程设计。与传统的趋势强度指标不同，趋势一致性关注的是趋势的**可靠性**和**持续性**，为交易决策提供更稳健的信号基础。
+
+#### 核心算法设计
+
+趋势一致性采用**混合计算方法**，结合两个维度的评估：
+
+1. **方向一致性 (Direction Consistency)**
+   - 计算价格变动方向的连续性
+   - 统计同向变动的比例
+   - 识别趋势中断和反转点
+
+2. **回归拟合度 (Regression Consistency)**
+   - 使用线性回归评估趋势的线性程度
+   - 通过R²值量化趋势的规律性
+   - 过滤噪音和随机波动
+
+#### 技术实现特点
+
+```python
+def calculate_trend_consistency(
+    self, 
+    data: pd.Series, 
+    window: int = 20, 
+    min_periods: int = None,
+    direction_weight: float = 0.6,
+    regression_weight: float = 0.4,
+    outlier_threshold: float = 3.0
+) -> pd.Series:
+    """
+    计算趋势一致性指标
+    
+    参数说明:
+    - data: 价格序列（通常为收盘价）
+    - window: 计算窗口大小，默认20个周期
+    - min_periods: 最小有效数据点数，默认为window的一半
+    - direction_weight: 方向一致性权重，默认0.6
+    - regression_weight: 回归拟合度权重，默认0.4
+    - outlier_threshold: 异常值检测阈值，默认3倍标准差
+    
+    返回值:
+    - pd.Series: 趋势一致性评分，范围[0, 1]
+      - 0.0-0.3: 低一致性，趋势不稳定
+      - 0.3-0.7: 中等一致性，趋势较为稳定
+      - 0.7-1.0: 高一致性，趋势非常稳定
+    """
+```
+
+#### 与趋势强度的差异化
+
+| 指标类型 | 趋势强度 (calculate_trend_strength) | 趋势一致性 (calculate_trend_consistency) |
+|---------|-----------------------------------|----------------------------------------|
+| **关注点** | 趋势的幅度和力度 | 趋势的稳定性和可靠性 |
+| **计算方式** | 基于价格变化的平均正负向变化 | 基于方向连续性和线性拟合度 |
+| **应用场景** | 识别强势趋势和突破 | 评估趋势持续概率和信号可靠性 |
+| **互补性** | 高强度+高一致性 = 最佳交易机会 | 低强度+高一致性 = 稳健趋势 |
+
+#### 容错与性能优化
+
+1. **异常值处理**
+   - 使用Z-score方法检测和处理异常值
+   - 避免极端价格波动影响一致性计算
+   - 保持指标的稳定性和可靠性
+
+2. **缺失值处理**
+   - 支持`min_periods`参数灵活控制最小数据要求
+   - 对不足数据的窗口返回NaN，保持数据完整性
+   - 向前填充策略处理数据断档
+
+3. **向量化计算**
+   - 使用pandas的rolling操作实现高效计算
+   - 支持大规模数据集的批量处理
+   - 优化内存使用和计算性能
+
+#### 业务应用场景
+
+1. **AI交易引擎特征工程**
+   - `TrendTrainingEngine`: 用于趋势策略的特征提取
+   - `StableTrainingEngine`: 用于稳定策略的风险评估
+   - 与其他技术指标组合形成多维特征向量
+
+2. **风险管理**
+   - 低一致性时降低仓位或暂停交易
+   - 高一致性时增加信号权重
+   - 动态调整止损和止盈策略
+
+3. **策略优化**
+   - 筛选高质量的交易信号
+   - 优化入场和出场时机
+   - 提升策略的稳定性和收益率
+
+#### 参数配置指南
+
+| 参数 | 推荐值 | 适用场景 |
+|------|--------|----------|
+| `window=20` | 短期趋势分析，适合日内交易 |
+| `window=60` | 中期趋势分析，适合波段交易 |
+| `window=120` | 长期趋势分析，适合趋势跟踪 |
+| `direction_weight=0.7` | 更重视方向连续性 |
+| `regression_weight=0.7` | 更重视趋势线性度 |
+| `outlier_threshold=2.0` | 更严格的异常值过滤 |
+
+#### 测试与验证
+
+实现了全面的测试覆盖，包括：
+
+- **正常计算测试**: 验证单调趋势、随机游走等典型场景
+- **边界条件测试**: 处理常数序列、极小窗口等边界情况
+- **异常处理测试**: 验证NaN值、异常值的正确处理
+- **性能测试**: 确保大数据集下的计算效率
+- **参数敏感性测试**: 验证不同参数组合的合理性
+- **与趋势强度对比测试**: 确保两个指标的差异化和互补性
+
+#### 集成与扩展
+
+1. **模块集成**
+   - 已集成到`TechnicalIndicators`类中
+   - 支持统一的指标计算接口
+   - 与现有指标体系无缝兼容
+
+2. **扩展能力**
+   - 支持自定义权重配置
+   - 可扩展其他一致性计算方法
+   - 预留接口支持多时间框架分析
+
+3. **监控与审计**
+   - 完整的计算日志记录
+   - 支持性能监控和异常告警
+   - 提供计算结果的可追溯性
+
+#### 最佳实践
+
+1. **参数选择**
+   - 根据交易周期选择合适的窗口大小
+   - 在回测中优化权重参数组合
+   - 考虑市场特性调整异常值阈值
+
+2. **信号组合**
+   - 与趋势强度指标组合使用
+   - 结合成交量指标验证趋势质量
+   - 配合市场环境指标调整策略
+
+3. **风险控制**
+   - 设置一致性阈值过滤低质量信号
+   - 动态调整仓位大小
+   - 建立多层次的风险控制机制
+
+这一指标的实现为AI交易系统提供了更精确的趋势质量评估工具，有助于提升交易策略的稳定性和盈利能力。

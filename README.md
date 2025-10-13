@@ -200,9 +200,217 @@ data = loader.get_stock_data("000001", "20240101", "20241231")
 21. **统一数据管理架构**：✅ **已完成** - 完成了从 `EnhancedDataManager` 到 `UnifiedDataManager` 的架构重构，建立了统一的数据类型管理框架。实现了 `DataTypeRegistry` 数据类型注册中心，支持股票、资金、指数、新闻、政策等多种数据类型的统一注册、加载和管理。通过工厂模式和依赖注入实现了数据处理器的标准化，提供了完整的向后兼容性支持。所有相关测试通过，确保了系统的稳定性和可扩展性。
 22. **基准结果缓存系统**：✅ **已完成** - 实现了专门为 `DataBaselineService` 优化的结果级缓存系统，显著提升基准计算性能。采用双层缓存架构：内存热缓存（2小时TTL）+ 文件持久化缓存（1天TTL），缓存文件存储在 `data_cache/baseline/` 目录。智能缓存键基于 `data_type`、时间范围、股票池版本号、退市/停牌标记生成，确保缓存精确性。透明集成到 `DataBaselineService.calculate_baseline()` 方法，不影响现有接口。支持缓存命中率监控、自动过期清理和性能统计。通过完整的集成测试验证，包括缓存命中、失效、并发访问等场景，确保系统稳定可靠。
 23. **统一数据类型管理体系**：✅ **已完成** - 实现了方案C统一数据类型体系，彻底消除了数据类型管理的复杂性。建立了以 `DataType` 枚举为核心的统一数据源，通过 `UnifiedDataTypeManager` 提供类型转换、验证和审计功能。在关键边界注入点（数据下载、缺口分析、UI触发）实现了透明的类型转换，确保内部统一使用枚举类型。集成完整的审计追踪机制，使用统一 `trace_id` 串联数据流转过程。保持向后兼容性的同时，为系统提供了清晰、一致的数据类型管理架构。通过18个单元测试和集成测试验证，包括边界注入、类型转换、审计日志等核心功能，确保架构稳定可靠。
-25. **依赖注入(DI)架构**：✅ **已完成** - 完成了CatalogService从直接实例化到依赖注入架构的全面改造，实现了统一的服务管理。改造范围涵盖17个文件，替换17处 `CatalogService()` 直接实例化为DI注入。核心成果包括：统一服务入口（所有CatalogService实例通过DI容器统一管理）、配置驱动切换（支持DI模式和传统模式的灰度切换）、向后兼容保证（保持现有API接口不变，内部实现透明切换）、测试隔离改进（使用DI容器实现更好的测试隔离和Mock支持）。技术实现包括ServiceContainer核心容器、ServiceFactory服务工厂、CatalogAdapter适配器模式和AppConfig配置控制。通过完整的单元测试、集成测试和契约测试验证，确保DI模式和传统模式的接口兼容性和行为一致性。
+25. **统一服务工厂架构**：✅ **已完成** - 建立了基于Share层抽象接口的统一服务工厂架构，彻底解决了循环依赖问题。核心设计采用直接导入模式，通过Share层的抽象接口实现层间解耦。技术实现包括：**抽象接口层**（share/interfaces/定义统一契约，包含IServiceFactory、IServiceRegistry、IServiceContainer、IServiceLocator等核心接口）、**服务实现层**（各层通过DI容器注册具体实现）、**服务工厂层**（zinfra/di/service_factory.py通过DI容器获取服务）、**服务注册层**（zinfra/di/service_bootstrap.py负责服务注册和生命周期管理）。架构优势：零循环依赖（通过Share层抽象彻底消除循环依赖）、类型安全（完整的泛型类型注解和契约定义，使用现代Python 3.10+类型语法）、简洁清晰（直接导入Share层接口，无需额外适配层）、测试友好（通过依赖注入实现完美的测试隔离）。通过完整的单元测试、集成测试和契约测试验证，确保架构的稳定性和可维护性。
 26. **组合优化系统**：✅ **已完成** - 实现了完整的组合优化算法体系，集成到统一仓位定尺器（`PositionSizer`）中。支持三种核心优化算法：均值方差优化（基于现代投资组合理论，平衡收益与风险）、风险平价优化（等风险贡献分配，提升组合稳定性）、等权重优化（简单均等分配策略）。系统提供灵活的参数配置，包括风险厌恶系数、权重边界约束等。集成到 `determine_target_positions` 方法中，在风险管理和环境策略调整后进行组合优化，确保最终仓位的科学性和合理性。通过完整的单元测试验证，包括多种市场场景和边界条件测试，确保算法稳定可靠。
 27. **监控持久化系统**：✅ **已完成** - 建立了完整的监控数据持久化架构，支持多种存储后端的统一管理。核心组件包括：`BaseAdapter` 抽象基类定义统一接口规范，`MongoAdapter` MongoDB持久化适配器支持文档型数据存储，`FileSystemAdapter` 文件系统适配器提供本地文件存储能力。系统实现了监控指标收集、干预动作触发逻辑和数据查询分析功能。通过适配器模式实现存储后端的灵活切换，支持监控数据的高效保存、查询和分析。集成完整的契约测试和集成测试，验证适配器接口实现、方法签名一致性、错误处理机制和完整工作流程，确保监控数据的可靠性和系统的稳定性。
+28. **数据治理集成系统**：✅ **已完成** - 建立了完整的数据治理架构，实现数据源注册、消费关系映射和治理策略管理的统一化。核心组件包括：`DataGovernanceManager` 数据治理管理器提供统一的数据注册和消费关系管理，`TushareDataInitializer` 和 `ConsumerRegistryInitializer` 提供开箱即用的数据源和消费者配置，`UnifiedDataAccessService` 集成数据治理功能提供统一的数据访问接口。系统支持5种数据类型（股票、资金、指数、新闻、政策）和8个数据消费者（5个AI角色+3个系统组件）的完整治理。通过数据覆盖信息分析、治理摘要生成和消费者映射管理，实现了数据流向的全面追踪和治理策略的自动化执行。集成完整的单元测试和集成测试，包括数据治理系统初始化、消费者注册、覆盖信息分析等8个核心测试场景，确保数据治理功能的稳定性和可靠性。
+
+## 数据治理集成系统
+
+系统实现了完整的数据治理架构，提供数据源注册、消费关系映射和治理策略管理的统一化解决方案，确保数据流向的全面追踪和治理策略的自动化执行。
+
+### 架构设计
+
+数据治理系统采用分层架构设计，核心组件位于 `zinfra/governance/` 目录：
+
+```
+zinfra/governance/
+├── data_governance_registry.py      # 数据治理注册表
+├── consumer_registry_initializer.py # 消费者注册初始化器
+├── tushare_data_initializer.py      # Tushare数据源初始化器
+└── unified_data_access_service.py   # 统一数据访问服务集成
+```
+
+#### 核心组件
+
+1. **数据治理管理器** (`DataGovernanceManager`)
+   - **统一注册管理**：提供数据源和消费者的统一注册、查询和管理功能
+   - **消费关系映射**：建立数据类型与消费者之间的完整映射关系
+   - **治理策略执行**：支持数据访问控制、使用监控和合规检查
+   - **元数据管理**：维护完整的数据源元信息和消费者配置信息
+
+2. **数据源初始化器** (`TushareDataInitializer`)
+   - **开箱即用配置**：提供Tushare数据源的预配置注册信息
+   - **数据类型覆盖**：支持股票、资金、指数、新闻、政策等5种核心数据类型
+   - **元数据标准化**：统一数据源描述、更新频率、质量等级等元信息
+   - **批量初始化**：支持数据治理策略的批量初始化和配置
+
+3. **消费者注册初始化器** (`ConsumerRegistryInitializer`)
+   - **AI角色管理**：注册和管理5个核心AI角色（策略分析师、风险管理师、市场研究员、技术分析师、基本面分析师）
+   - **系统组件集成**：集成3个系统组件（数据处理器、回测引擎、监控系统）
+   - **消费模式定义**：为每个消费者定义数据使用模式、访问权限和质量要求
+   - **依赖关系管理**：维护消费者之间的依赖关系和数据流向
+
+4. **统一数据访问服务集成** (`UnifiedDataAccessService`)
+   - **治理功能集成**：在统一数据访问服务中集成数据治理功能
+   - **透明治理**：提供透明的数据治理，不影响现有数据访问接口
+   - **覆盖信息分析**：实时分析数据覆盖情况和消费者使用状态
+   - **治理摘要生成**：自动生成数据治理摘要和合规报告
+
+### 支持的数据类型和消费者
+
+#### 数据类型（5种）
+1. **股票数据** (`stock`)：日线行情、基本信息、财务数据等
+2. **资金数据** (`fund_data`)：资金流向、成交量、持仓变化等
+3. **指数数据** (`index`)：指数行情、成分股、权重变化等
+4. **新闻数据** (`news`)：市场新闻、公告、研报等文本信息
+5. **政策数据** (`policy`)：监管政策、行业规范、法规变更等
+
+#### 数据消费者（8个）
+
+**AI角色（5个）**：
+1. **策略分析师** (`strategy_analyst`)：专注策略开发和优化
+2. **风险管理师** (`risk_manager`)：负责风险识别和控制
+3. **市场研究员** (`market_researcher`)：进行市场分析和研究
+4. **技术分析师** (`technical_analyst`)：专注技术指标和图表分析
+5. **基本面分析师** (`fundamental_analyst`)：进行基本面分析和估值
+
+**系统组件（3个）**：
+1. **数据处理器** (`data_processor`)：负责数据清洗和预处理
+2. **回测引擎** (`backtest_engine`)：执行策略回测和性能评估
+3. **监控系统** (`monitoring_system`)：系统监控和异常检测
+
+### 功能特点
+
+#### 1. 数据流向追踪
+- **完整映射**：建立数据类型与消费者之间的完整映射关系
+- **使用监控**：实时监控数据使用情况和访问模式
+- **依赖分析**：分析数据依赖关系和影响范围
+- **流向可视化**：提供数据流向的可视化展示和分析
+
+#### 2. 治理策略管理
+- **访问控制**：基于角色的数据访问权限控制
+- **质量保证**：数据质量检查和异常检测机制
+- **合规检查**：自动化的合规性检查和报告
+- **策略配置**：灵活的治理策略配置和动态调整
+
+#### 3. 自动化执行
+- **初始化自动化**：系统启动时自动初始化数据治理配置
+- **监控自动化**：自动监控数据使用情况和异常状态
+- **报告自动化**：定期生成治理摘要和合规报告
+- **修复自动化**：自动检测和修复数据治理问题
+
+#### 4. 集成透明性
+- **无侵入集成**：在不影响现有接口的前提下集成治理功能
+- **向后兼容**：保持与现有系统的完全向后兼容
+- **性能优化**：治理功能不影响数据访问性能
+- **错误处理**：完善的错误处理和降级机制
+
+### 使用方式
+
+#### 基本使用
+
+```python
+from zinfra.governance.data_governance_registry import DataGovernanceManager
+from zinfra.governance.tushare_data_initializer import TushareDataInitializer
+from zinfra.governance.consumer_registry_initializer import ConsumerRegistryInitializer
+
+# 创建数据治理管理器
+governance_manager = DataGovernanceManager()
+
+# 初始化数据源
+data_initializer = TushareDataInitializer()
+data_initializer.initialize_data_sources(governance_manager)
+
+# 初始化消费者
+consumer_initializer = ConsumerRegistryInitializer()
+consumer_initializer.initialize_consumers(governance_manager)
+
+# 获取治理摘要
+summary = governance_manager.get_governance_summary()
+print(f"数据类型数量: {summary['data_types_count']}")
+print(f"消费者数量: {summary['consumers_count']}")
+```
+
+#### 集成到统一数据访问服务
+
+```python
+from zinfra.persistence.unified_data_access_service import UnifiedDataAccessService
+
+# 创建统一数据访问服务（自动集成数据治理）
+service = UnifiedDataAccessService()
+
+# 初始化数据治理系统
+init_result = service.initialize_governance_system()
+print(f"初始化状态: {init_result['status']}")
+
+# 获取数据覆盖信息
+coverage_info = service.get_data_coverage_info()
+for data_type, info in coverage_info.items():
+    print(f"{data_type}: {info['status']} - {len(info['consumers'])}个消费者")
+
+# 获取治理概览
+overview = service.get_governance_overview()
+print(f"系统组件: {overview['system_components']}")
+print(f"AI角色: {overview['ai_roles']}")
+```
+
+#### 数据覆盖分析
+
+```python
+# 分析特定数据类型的覆盖情况
+def analyze_data_coverage(service, data_type):
+    coverage = service.get_data_coverage_info()
+    if data_type in coverage:
+        info = coverage[data_type]
+        print(f"\n{data_type} 数据覆盖分析:")
+        print(f"状态: {info['status']}")
+        print(f"消费者数量: {len(info['consumers'])}")
+        
+        for consumer in info['consumers']:
+            print(f"  - {consumer['name']}: {consumer['usage_pattern']}")
+    else:
+        print(f"未找到 {data_type} 数据类型")
+
+# 分析所有数据类型
+service = UnifiedDataAccessService()
+service.initialize_governance_system()
+
+for data_type in ['stock', 'fund_data', 'index', 'news', 'policy']:
+    analyze_data_coverage(service, data_type)
+```
+
+### 集成测试
+
+系统提供完整的集成测试覆盖，位于 `tests/unit/test_data_governance_integration.py`：
+
+#### 测试场景（8个核心测试）
+
+1. **数据治理系统初始化测试** (`test_governance_system_initialization`)
+2. **数据源注册功能测试** (`test_data_source_registration`)
+3. **消费者注册功能测试** (`test_consumer_registration`)
+4. **数据治理管理器注册功能测试** (`test_data_governance_manager_registration`)
+5. **完整初始化工作流测试** (`test_full_initialization_workflow`)
+6. **统一数据访问服务集成测试** (`test_unified_data_access_service_integration`)
+7. **数据覆盖信息获取测试** (`test_get_data_coverage_info`)
+8. **治理概览获取测试** (`test_get_governance_overview`)
+
+#### 测试验证
+
+```bash
+# 运行数据治理集成测试
+docker compose exec app sh -lc "python -m pytest tests/unit/test_data_governance_integration.py -v"
+
+# 验证测试结果
+# ✅ test_governance_system_initialization PASSED
+# ✅ test_data_source_registration PASSED
+# ✅ test_consumer_registration PASSED
+# ✅ test_data_governance_manager_registration PASSED
+# ✅ test_full_initialization_workflow PASSED
+# ✅ test_unified_data_access_service_integration PASSED
+# ✅ test_get_data_coverage_info PASSED
+# ✅ test_get_governance_overview PASSED
+```
+
+### 系统价值
+
+1. **数据可见性**：提供完整的数据流向可见性和使用情况监控
+2. **治理自动化**：实现数据治理策略的自动化执行和管理
+3. **合规保证**：确保数据使用符合治理策略和合规要求
+4. **架构统一**：建立统一的数据治理架构和标准
+5. **扩展能力**：为后续数据治理功能扩展提供了坚实基础
+
+该系统为QUANT系统的数据管理提供了完整的治理框架，确保数据使用的规范性、可追踪性和合规性，为系统的长期稳定运行奠定了基础。
 
 ## 数据变更事件系统
 
@@ -1015,7 +1223,7 @@ all_stocks = stock_pool.get_all_stocks()  # 自动使用DataLoader统一获取
 
 # 通过DataLoader工厂获取（推荐）
 from trad_data.loader.factory import get_loader
-loader = get_loader(singleton=True)
+loader = get_unified_data_manager_factory().get_instance().get_loader()
 all_stocks = loader.load_stock_basic()  # 支持Tushare/Akshare/Baostock多源
 ```
 
@@ -1065,6 +1273,260 @@ service.load_historical_data(
 - **进度监控**：实时进度监控和状态反馈，提供详细的任务执行信息
 - **数据统计**：统一的数据统计和可视化展示，支持多维度数据分析
 - **向后兼容**：保留原有功能接口，确保现有代码的兼容性
+
+## 统一错误处理架构
+
+系统建立了完整的统一错误处理架构，提供标准化的错误分类、处理、恢复和审计机制，确保系统错误处理的一致性和可维护性。
+
+### 设计原则
+
+#### 1. 统一性原则
+- **统一错误码体系**：采用 `CATEGORY_MODULE_SPECIFIC` 格式（如 `SYS_DB_001`、`BIZ_DATA_002`）
+- **统一响应格式**：所有错误响应使用标准 `ErrorResponse` 格式，包含错误码、消息、分类、详情和追踪ID
+- **统一处理流程**：错误分类 → 严重性评估 → 恢复策略 → 审计记录
+
+#### 2. 分层处理原则
+- **错误分类**：系统错误(5xx)、业务错误(4xx)、验证错误(400)、网络错误、数据错误
+- **严重性分级**：CRITICAL、HIGH、MEDIUM、LOW、INFO 五级分类
+- **处理策略**：根据错误类型和严重性自动选择处理策略（重试、降级、熔断、告警）
+
+#### 3. 可追溯原则
+- **全链路追踪**：每个错误都有唯一的 `trace_id`，支持跨模块追踪
+- **审计记录**：所有错误处理过程记录到审计系统，包含上下文信息
+- **操作日志**：详细记录错误发生的操作上下文和处理结果
+
+### 核心组件
+
+#### 1. 错误响应体系 (`zcore/error_response.py`)
+
+**ErrorResponse 类**：统一错误响应格式
+```python
+# 基础使用
+error_response = ErrorResponse(
+    error_code="DATA_001",
+    message="数据获取失败",
+    category=ErrorCategory.DATA,
+    details={"source": "database", "table": "stock_data"},
+    trace_id="auto_generated"  # 自动生成或手动指定
+)
+
+# 转换为字典或JSON
+error_dict = error_response.to_dict()
+error_json = error_response.to_json()
+```
+
+**ErrorCode 类**：统一错误码定义
+```python
+# 预定义错误码
+ErrorCode.SYSTEM_INTERNAL_ERROR    # 系统内部错误
+ErrorCode.DATA_FETCH_FAILED        # 数据获取失败
+ErrorCode.DATA_NOT_FOUND           # 数据未找到
+ErrorCode.VALIDATION_INVALID_PARAM # 参数验证失败
+
+# 自定义错误码
+custom_error = ErrorCode(
+    category=ErrorCategory.BUSINESS,
+    code="STRATEGY_001",
+    message="策略执行失败"
+)
+```
+
+#### 2. 错误处理器 (`zinfra/exception_handlers.py`)
+
+**ErrorContext 类**：错误上下文信息
+```python
+# 创建错误上下文
+context = ErrorContext(
+    message="数据处理异常",
+    metadata={"operation": "data_transform", "batch_size": 1000},
+    error_type="DataProcessingError"
+)
+```
+
+**ErrorClassifier 类**：错误分类器
+```python
+classifier = ErrorClassifier()
+
+# 按类别分类
+category = classifier.classify_by_category(ValueError("Invalid data"))
+# 返回: ErrorCategory.DATA
+
+# 按严重性分类
+severity = classifier.classify_by_severity(ConnectionError("Network timeout"))
+# 返回: ErrorSeverity.HIGH
+```
+
+**ErrorHandler 类**：统一错误处理器
+```python
+handler = ErrorHandler()
+
+# 处理错误
+result = handler.handle_error(error, context)
+
+# 检查是否可恢复
+can_recover = handler.recovery_strategy.can_recover(error, context)
+
+# 获取重试次数
+retry_count = handler.recovery_strategy.get_retry_count(error)
+```
+
+#### 3. 错误处理装饰器 (`zinfra/utils/error_handler.py`)
+
+**统一异常处理装饰器**
+```python
+from zinfra.utils.error_handler import exception_handler
+
+@exception_handler("operation_name", "module_name")
+def risky_operation():
+    # 可能抛出异常的操作
+    pass
+
+# 带策略的异常处理
+@exception_handler(
+    "data_processing", "data_service",
+    strategy=ExceptionHandlingStrategy.RETRY,
+    max_retries=3
+)
+def process_data():
+    # 数据处理逻辑
+    pass
+```
+
+### 实现关键点
+
+#### 1. 循环依赖解决方案
+- **独立工具模块**：将 `trace_id` 生成功能独立到 `zcore/utils/trace_utils.py`
+- **单向依赖**：确保依赖关系为 `error_response` → `trace_utils` ← `exception_handlers`
+- **延迟导入避免**：使用直接导入替代延迟导入，避免运行时循环依赖
+
+#### 2. 接口兼容性保证
+- **向后兼容**：保持现有错误处理接口不变，新功能通过扩展实现
+- **适配器模式**：为旧代码提供适配器，平滑迁移到新的错误处理体系
+- **渐进式升级**：支持新旧错误处理方式并存，逐步迁移
+
+#### 3. 性能优化策略
+- **懒加载**：错误分类器和恢复策略采用懒加载模式
+- **缓存机制**：常见错误类型的分类结果进行缓存
+- **异步记录**：审计日志采用异步写入，避免阻塞主流程
+
+### 最佳实践
+
+#### 1. 错误处理规范
+```python
+# ✅ 正确的错误处理方式
+try:
+    result = process_data()
+except DataError as e:
+    # 使用统一错误响应
+    error_response = ErrorResponse.from_exception(e, ErrorCode.DATA_PROCESSING_FAILED)
+    
+    # 记录审计日志
+    audit_logger.log(
+        stage="data_processing",
+        event="processing_failed",
+        data={"error_code": error_response.error_code},
+        trace_id=error_response.trace_id
+    )
+    
+    return error_response
+
+# ❌ 避免的错误处理方式
+except Exception as e:  # 过于宽泛
+    print(f"Error: {e}")  # 不规范的日志
+    return None  # 丢失错误信息
+```
+
+#### 2. 错误分类指导
+- **系统错误**：基础设施故障（数据库连接、网络超时、配置错误）
+- **业务错误**：业务逻辑异常（策略执行失败、资金不足、交易限制）
+- **验证错误**：输入参数异常（格式错误、范围超限、必填缺失）
+- **数据错误**：数据质量问题（数据缺失、格式异常、一致性错误）
+
+#### 3. 恢复策略选择
+- **重试策略**：网络错误、临时性系统错误
+- **降级策略**：非关键功能异常、性能问题
+- **熔断策略**：连续失败、系统过载
+- **告警策略**：关键业务异常、安全问题
+
+### 防止开发分歧的指导原则
+
+#### 1. 强制使用统一组件
+- **禁止直接抛出异常**：必须使用 `ErrorResponse` 包装错误信息
+- **禁止自定义错误格式**：所有错误响应必须符合统一格式
+- **禁止绕过错误分类**：所有错误必须经过 `ErrorClassifier` 分类
+
+#### 2. 代码审查检查点
+- 是否使用了统一的错误响应格式？
+- 是否正确设置了错误分类和严重性？
+- 是否包含了完整的追踪信息？
+- 是否记录了审计日志？
+- 是否选择了合适的恢复策略？
+
+#### 3. 测试要求
+- **单元测试**：每个错误处理分支必须有对应测试
+- **集成测试**：验证错误在跨模块传递时的一致性
+- **契约测试**：确保错误响应格式的向后兼容性
+
+#### 4. 监控和告警
+- **错误统计**：按类别、严重性、模块统计错误发生频率
+- **趋势分析**：监控错误发生趋势，及时发现系统问题
+- **自动告警**：关键错误自动触发告警机制
+
+### 使用示例
+
+#### 完整错误处理流程
+```python
+from zcore.error_response import ErrorResponse, ErrorCode, ErrorCategory
+from zinfra.exception_handlers import ErrorHandler, ErrorContext
+from zinfra.base.audit import audit_logger
+
+def process_trading_data(data):
+    """交易数据处理示例"""
+    handler = ErrorHandler()
+    
+    try:
+        # 数据验证
+        if not data:
+            raise ValueError("数据不能为空")
+        
+        # 数据处理逻辑
+        result = transform_data(data)
+        return {"success": True, "data": result}
+        
+    except Exception as e:
+        # 创建错误上下文
+        context = ErrorContext(
+            message=f"交易数据处理失败: {str(e)}",
+            metadata={"data_size": len(data) if data else 0},
+            error_type=type(e).__name__
+        )
+        
+        # 错误分类和处理
+        category, severity = handler.classifier.classify(context)
+        
+        # 创建统一错误响应
+        error_response = ErrorResponse(
+            error_code=ErrorCode.DATA_PROCESSING_FAILED.code,
+            message=context.message,
+            category=category,
+            details=context.metadata,
+            trace_id=context.trace_id
+        )
+        
+        # 记录审计日志
+        audit_logger.log(
+            stage="trading_data_processing",
+            event="processing_failed",
+            data={
+                "error_code": error_response.error_code,
+                "error_category": category.value,
+                "error_severity": severity.value
+            },
+            trace_id=error_response.trace_id
+        )
+        
+        return error_response.to_dict()
+```
 
 ## 统一训练引擎架构
 
@@ -1903,7 +2365,7 @@ ________________________________________
 - 🔙 智能回退策略：基于RSI、市场广度、Parkinson波动率的保守信号生成
 - 📈 状态转换矩阵：动态计算市场状态转换概率
 - 🎛️ 多维度特征：集成宏观经济、行业数据、概念板块热度等
-- 📊 推送机制：向选股官和趋势型交易员推送热点与板块信息，支持分钟级（默认30分钟）+日频
+- 📊 推送机制：向选股官和AI交易员推送热点与板块信息，支持分钟级（默认30分钟）+日频
 
 市场环境状态识别：
 - ✅ 环境定义：已定义趋势、震荡、高/低波动率等市场环境状态
@@ -3143,6 +3605,59 @@ result = facade.execute_fund_gap_download(
 - 支持水平扩展和垂直扩展
 - 命令处理层提供统一的业务操作入口
 
+**Share层架构基础**（2025年1月新增）：
+为解决项目中的循环依赖问题，新增共享层（Share Layer）作为架构基础：
+
+```
+分层架构（更新后）：
+┌─────────────────────────────────────────┐
+│ zui (用户界面层)                         │
+├─────────────────────────────────────────┤
+│ zservices (业务服务层)                   │
+├─────────────────────────────────────────┤
+│ zcore (核心业务层)                       │
+├─────────────────────────────────────────┤
+│ zinfra (基础设施层)                      │
+├─────────────────────────────────────────┤
+│ share (共享层) - 新增                    │
+│ ├── interfaces/ (共享接口)               │
+│ ├── types/ (共享类型)                    │
+│ ├── constants/ (共享常量)                │
+│ ├── exceptions/ (共享异常)               │
+│ ├── utils/ (共享工具)                    │
+│ ├── contracts/ (共享契约)                │
+│ └── di/ (依赖注入抽象)                   │
+└─────────────────────────────────────────┘
+```
+
+**Share层设计原则**：
+- **零依赖原则**：Share层不依赖任何其他层，确保稳定性
+- **抽象优先**：提供接口和抽象，具体实现在上层
+- **类型安全**：统一类型定义，避免类型不一致导致的问题
+- **循环依赖解决**：通过依赖倒置原则，将共享组件下沉到Share层
+
+**Share层接口设计**（✅ 已完成）：
+- **服务工厂接口**：`share/interfaces/i_service_factory.py` - 定义统一的服务创建和管理契约
+- **服务注册表接口**：`share/interfaces/i_service_registry.py` - 提供服务注册和查找的抽象接口
+- **服务容器接口**：`share/interfaces/i_service_container.py` - 定义依赖注入容器的标准接口
+- **服务定位器接口**：`share/interfaces/i_service_locator.py` - 统一服务定位和获取的抽象定义
+- **数据访问门面接口**：`share/interfaces/i_data_access_facade.py` - 统一数据访问层的抽象定义
+- **契约定义**：完整的输入输出契约，支持类型安全的跨层通信
+- **现代类型注解**：使用 `X | None` 和 `X | Y` 替代 `Optional` 和 `Union`，符合Python 3.10+标准
+
+**架构优势**：
+- **零循环依赖**：通过Share层抽象彻底消除循环依赖
+- **类型安全**：完整的泛型类型注解和契约定义
+- **简洁清晰**：直接导入Share层接口，无需额外适配层
+- **测试友好**：通过依赖注入实现完美的测试隔离
+
+**循环依赖解决方案**：
+1. **第一阶段**（✅ 已完成）：建立Share层基础架构，完成接口设计
+2. **第二阶段**（中期）：重构现有循环依赖，使用依赖注入替代延迟导入
+3. **第三阶段**（长期）：完全消除延迟导入，实现清洁架构
+
+详细的Share层设计和使用指南请参考：[share/README.md](./share/README.md)
+
 **3. 配置驱动**
 - 统一的配置管理系统
 - 支持环境特定配置
@@ -3314,7 +3829,7 @@ result = evaluate_supervised_enhanced(model, config, enhanced_config)
 **1. 服务获取**
 ```python
 from core.app_config import get_service
-from core.interfaces.i_data_manager import IDataManager
+from zinfra.interfaces.i_data_manager import IDataManager
 
 # 获取数据管理服务
 data_manager = get_service(IDataManager)
@@ -3939,14 +4454,60 @@ python dashboard.py
 
 ### 2. 异常处理标准化
 
-#### 2.1 异常处理模式分析系统
+#### 2.1 分层异常处理机制
+基于 `zinfra/exception_handlers.py` 实现的统一异常处理系统，提供场景化的异常处理能力：
+
+- **统一异常处理器**: 基于 `BaseExceptionHandler` 的分层异常处理架构
+- **场景化处理器**: 针对数据、缓存、策略、API、UI、服务等不同场景的专用处理器
+- **异常处理策略**: 支持快速失败、记录并继续、重试、降级、静默等多种处理策略
+- **装饰器模式**: 通过 `@exception_handler` 装饰器简化异常处理代码
+
+#### 2.2 核心组件
+
+**BaseExceptionHandler** (`zinfra/exception_handlers.py`):
+- `handle()`: 统一异常处理入口，支持多种处理策略
+- `exception_context`: 上下文管理器，提供异常处理上下文
+- `exception_handler`: 装饰器工厂，简化异常处理代码
+
+**场景化异常处理器**:
+- `DataExceptionHandler`: 数据处理异常专用处理器
+- `CacheExceptionHandler`: 缓存操作异常专用处理器  
+- `StrategyExceptionHandler`: 策略执行异常专用处理器
+- `APIExceptionHandler`: API调用异常专用处理器
+- `UIExceptionHandler`: UI操作异常专用处理器
+- `ServiceExceptionHandler`: 服务层异常专用处理器
+
+**异常处理策略枚举** (`ExceptionHandlingStrategy`):
+- `FAIL_FAST`: 快速失败，直接抛出异常
+- `LOG_AND_CONTINUE`: 记录异常但继续执行
+- `LOG_AND_RETURN`: 记录异常并返回指定值
+- `RETRY`: 重试机制，支持配置重试次数和延迟
+- `FALLBACK`: 降级处理，使用备用逻辑
+- `SILENT`: 静默处理，仅记录日志
+
+#### 2.3 使用示例
+
+```python
+# 装饰器方式使用
+@exception_handler(
+    strategy=ExceptionHandlingStrategy.LOG_AND_CONTINUE,
+    fallback_value=None
+)
+def risky_operation(self):
+    # 可能抛出异常的操作
+    return process_data()
+
+# 上下文管理器方式使用
+with exception_context(strategy=ExceptionHandlingStrategy.RETRY, max_retries=3):
+    result = api_call()
+```
+
+#### 2.4 异常处理模式分析系统
 基于 `ExceptionPatternAnalyzer` 实现的统一异常处理分析和重构建议系统：
 
 - **模式识别**: 自动识别代码中的异常处理模式，包括 try-except 块、异常类型、处理方式等
 - **复杂度评分**: 基于嵌套层级、异常类型数量、处理逻辑复杂度等维度进行评分
 - **重构建议**: 提供具体的重构建议，包括异常类型优化、处理逻辑简化、最佳实践应用等
-
-#### 2.2 核心组件
 
 **ExceptionPatternAnalyzer** (`core/exception_refactor.py`):
 - `analyze_file()`: 分析单个文件的异常处理模式
@@ -3959,13 +4520,17 @@ python dashboard.py
 - `generate_best_practices()`: 提供最佳实践指导
 - `create_refactor_plan()`: 创建重构执行计划
 
-#### 2.3 技术特点
+#### 2.5 技术特点
 
-1. **智能模式识别**: 使用AST语法树分析，准确识别各种异常处理模式
-2. **量化评估**: 提供0-100分的复杂度评分，客观评估代码质量
-3. **实用建议**: 基于最佳实践生成具体可执行的重构建议
-4. **批量处理**: 支持目录级别的批量分析，提高工作效率
-5. **测试覆盖**: 18个单元测试确保分析准确性和稳定性
+1. **分层架构**: 基于场景的分层异常处理，提供专业化的异常处理能力
+2. **策略模式**: 支持多种异常处理策略，灵活应对不同业务场景
+3. **装饰器简化**: 通过装饰器模式大幅简化异常处理代码
+4. **统一接口**: 所有异常处理器遵循统一接口规范，便于扩展和维护
+5. **智能模式识别**: 使用AST语法树分析，准确识别各种异常处理模式
+6. **量化评估**: 提供0-100分的复杂度评分，客观评估代码质量
+7. **实用建议**: 基于最佳实践生成具体可执行的重构建议
+8. **批量处理**: 支持目录级别的批量分析，提高工作效率
+9. **测试覆盖**: 完整的单元测试确保分析准确性和稳定性
 
 ### 3. 重复代码减少系统
 
@@ -4629,10 +5194,10 @@ def test_your_new_type_manager():
   3. **向后兼容保证**: 保持现有API接口不变，内部实现透明切换
   4. **测试隔离改进**: 使用DI容器实现更好的测试隔离和Mock支持
 - **技术实现**:
-  - **DI容器**: 实现ServiceContainer核心容器，支持服务注册、依赖解析和生命周期管理
-  - **服务工厂**: 提供类型安全的服务创建接口，封装DI容器复杂性
-  - **适配器模式**: 通过CatalogAdapter实现传统模式到DI模式的平滑迁移
-  - **配置控制**: 通过AppConfig的`is_catalog_di_enabled`属性控制DI模式开关
+  - **抽象接口层**: share/interfaces/i_service_factory.py定义统一的服务工厂契约
+  - **适配器实现层**: zinfra/adapters/service_factory_adapter.py提供具体的服务创建适配
+  - **服务工厂层**: zinfra/di/service_factory.py通过适配器模式委托实现
+  - **服务注册层**: zinfra/di/service_bootstrap.py负责服务注册和生命周期管理
 - **架构组件**:
   ```
   ui/pages/
@@ -4766,6 +5331,45 @@ def test_your_new_type_manager():
 
 ### 配置文件说明
 
+#### 统一配置管理架构
+
+系统采用统一配置管理架构，核心组件为 `UnifiedConfigManagerV2`，提供强类型配置访问和向后兼容性：
+
+**核心配置文件**：
+- `config/unified_config_v2.py` - 统一配置管理器实现
+- `config/time_window_config.json` - 时间窗口配置
+- `config/minute_data_config.json` - 分钟级数据配置
+- `config/service_governance_config.py` - 服务治理配置
+- `config/system/evolution_enhancement_config.yaml` - 进化增强配置
+
+**配置获取方式**：
+```python
+# 推荐：使用统一配置管理器
+from config.unified_config_v2 import get_unified_config, get_config_value
+
+# 获取完整配置
+config = get_unified_config()
+
+# 通过路径获取配置值
+token = get_config_value("data_sources.tushare.token")
+cache_ttl = get_config_value("cache.expire_days.stock", default=1)
+
+# 获取特定类型配置
+from config.unified_config_v2 import get_risk_management_config, get_evolution_enhancement_config
+risk_config = get_risk_management_config()
+evolution_config = get_evolution_enhancement_config()
+```
+
+**向后兼容适配**：
+```python
+# 旧代码兼容（通过LegacyConfigAdapter自动适配）
+from config.unified_config_v2 import LegacyConfigAdapter
+adapter = LegacyConfigAdapter()
+old_style_config = adapter.get_config("database")
+```
+
+#### 时间窗口配置
+
 时间窗口配置文件位于 `config/time_window_config.json`，支持基于数据类型的个性化时间窗口设置：
 
 ```json
@@ -4788,37 +5392,138 @@ def test_your_new_type_manager():
 }
 ```
 
+#### 进化增强配置
+
+进化增强配置文件位于 `config/system/evolution_enhancement_config.yaml`，支持可视化、分区进化和参数优化等功能的配置：
+
+```yaml
+visualization:
+  enabled: true
+  chart_types:
+    - line
+    - scatter
+    - heatmap
+  update_frequency: 5
+  max_data_points: 1000
+
+zoned_evolution:
+  enabled: true
+  zones:
+    - name: "conservative"
+      risk_level: 0.1
+      max_positions: 5
+    - name: "aggressive"
+      risk_level: 0.3
+      max_positions: 10
+
+parameter_optimization:
+  enabled: true
+  algorithms:
+    - genetic
+    - particle_swarm
+  max_iterations: 100
+  population_size: 50
+```
+
+**配置获取方式**：
+```python
+from config.unified_config_v2 import get_evolution_enhancement_config
+
+# 获取完整进化增强配置
+evolution_config = get_evolution_enhancement_config()
+
+# 获取特定分节配置
+visualization_config = get_evolution_enhancement_config("visualization")
+zoned_evolution_config = get_evolution_enhancement_config("zoned_evolution")
+parameter_optimization_config = get_evolution_enhancement_config("parameter_optimization")
+```
+
+#### 性能配置管理
+
+系统已完成性能配置的统一整合，所有性能相关配置通过统一性能引擎管理：
+
+**统一性能引擎**：
+- `zinfra/web_performance/unified_performance_engine/` - 统一性能引擎
+- `zcore/kernel/performance_config.py` - 向后兼容接口（已标记为遗留）
+
+**推荐使用方式**：
+```python
+# 新代码：使用统一性能引擎
+from zinfra.web_performance.unified_performance_engine import (
+    get_unified_performance_engine,
+    get_unified_optimization_engine
+)
+
+# 获取性能监控器
+performance_engine = get_unified_performance_engine()
+monitor = performance_engine.get_monitor()
+
+# 获取优化引擎
+optimization_engine = get_unified_optimization_engine()
+optimizer = optimization_engine.get_optimizer("container")
+```
+
+**配置清理完成**：
+- ✅ 清理了重复的性能配置文件
+- ✅ 更新了测试文件中的旧配置引用
+- ✅ 统一使用新的配置管理接口
+- ✅ 保持向后兼容性
+
+#### 服务治理配置
+
+所有服务类必须继承 `ServiceGovernanceBase`，确保统一的配置管理和审计功能：
+
+```python
+from zinfra.base.unified_base_manager import ServiceGovernanceBase
+
+class MyService(ServiceGovernanceBase):
+    def __init__(self, config_manager=None):
+        super().__init__("my_service", config_manager)
+        self.my_config = self.config_manager.get_config("my_service")
+```
+
 ### 核心功能
 
-1. **统一配置管理**: `TimeWindowConfigManager` 单例管理器提供全局统一的时间窗口配置
-2. **配置化计算**: `calculate_date_range(data_type, end_date)` 方法基于配置计算时间范围
-3. **向后兼容**: `get_lookback_years(data_type)` 方法保持与现有代码的兼容性
-4. **缓存机制**: 配置加载结果缓存，提升访问性能
-5. **异常处理**: 完善的异常处理和默认值机制，确保系统稳定性
+1. **统一配置管理**: `UnifiedConfigManagerV2` 单例管理器提供全局统一的配置管理
+2. **强类型访问**: 提供类型安全的配置访问接口
+3. **向后兼容**: `LegacyConfigAdapter` 确保旧代码无缝迁移
+4. **配置验证**: 内置配置验证和默认值机制
+5. **环境感知**: 支持不同环境的配置覆盖
+6. **时间窗口配置**: `TimeWindowConfigManager` 提供基于数据类型的时间窗口管理
+7. **进化增强配置**: `get_evolution_enhancement_config` 提供进化算法相关配置管理
+8. **缓存机制**: 配置加载结果缓存，提升访问性能
+9. **异常处理**: 完善的异常处理和默认值机制，确保系统稳定性
 
 ### 使用示例
 
 ```python
-from core.config.time_window_config_manager import TimeWindowConfigManager
+# 统一配置管理
+from config.unified_config_v2 import get_unified_config, get_config_value
+
+# 获取数据源配置
+token = get_config_value("data_sources.tushare.token")
+cache_config = get_config_value("cache.expire_days", default={})
+
+# 时间窗口配置
+from config.time_window_config import TimeWindowConfigManager
 from core.data.data_types import DataType
 from datetime import datetime
 
-# 获取配置管理器实例
 config_manager = TimeWindowConfigManager()
-
-# 计算时间范围
 end_date = datetime.now().date()
 start_date, end_date = config_manager.calculate_date_range(DataType.STOCK, end_date)
 
-# 获取查询年数（向后兼容）
-lookback_years = config_manager.get_lookback_years(DataType.STOCK)
+# 性能配置
+from zinfra.web_performance.unified_performance_engine import get_unified_performance_engine
+performance_engine = get_unified_performance_engine()
+monitor = performance_engine.get_monitor()
 ```
 
 ### 已重构模块
 
 - `core.analysis.fund_behavior_analyzer.FundBehaviorAnalyzer`
 - `services.gap_analysis_service.GapAnalysisService`
-- `core.unified_data_manager.UnifiedDataManager`
+- `zinfra.persistence.unified_data_manager.UnifiedDataManager`
 - `trad_data.metadata.unified_data_meta_manager.UnifiedDataMetaManager` ✅ **新增**
 
 所有重构模块均通过完整的单元测试和集成测试验证，确保功能正确性和向后兼容性。
@@ -4939,3 +5644,30 @@ lookback_years = config_manager.get_lookback_years(DataType.STOCK)
 - 修复了阻塞开发的关键问题，为后续功能开发扫清障碍
 - 统一的数据类型标识符减少了开发中的混淆和错误
 - 纯编排层架构简化了新功能的开发和集成流程
+
+## 最新重构进展 - 2025年1月
+
+### zspecial模块迁移完成 ✅ **已完成**
+
+**迁移背景**: 完成了对 `zspecial` 模块的全面迁移，将其重命名为 `legacy_modules` 以更好地反映其在新架构中的定位。
+
+**迁移成果**:
+- ✅ **目录重命名**: `zspecial/` → `legacy_modules/`
+- ✅ **导入路径更新**: 批量更新了所有 `from zspecial.` 引用为 `from legacy_modules.`
+- ✅ **核心文件迁移**: 
+  - `base_strategy.py`: 从 `legacy_modules/ai_strategies/strategies/` 迁移到 `zcore/algorithms/strategies/`
+  - `backtest_training_control_center.py`: 从 `legacy_modules/backtest/` 迁移到 `zservices/backtest/`
+- ✅ **测试验证**: 所有相关测试用例通过，确保迁移后功能正常
+
+**技术细节**:
+- 修复了 `base_strategy.py` 文件的编码格式问题（移除了不正确的回车符）
+- 更新了测试文件中的导入路径：`zcore.strategies.base_strategy` → `zcore.algorithms.strategies.base_strategy`
+- 删除了重复的 `base_strategy.py` 文件，保留了 `zcore` 中的标准版本
+
+**架构价值**:
+1. **命名一致性**: `legacy_modules` 更准确地反映了这些模块在新五层架构中的过渡性质
+2. **清晰分层**: 核心策略基类迁移到 `zcore/algorithms/strategies/`，符合新架构设计
+3. **服务整合**: 回测训练控制中心迁移到 `zservices/backtest/`，实现服务层统一管理
+4. **向后兼容**: 保持了所有现有功能的正常运行，确保业务连续性
+
+**验证状态**: ✅ 通过语法检查和核心测试验证，系统运行正常

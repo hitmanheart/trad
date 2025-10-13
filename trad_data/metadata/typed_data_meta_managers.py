@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-具体数据类型元数据管理器实现
+"""具体数据类型元数据管理器实现
 
 基于UnifiedDataMetaManager架构，为不同数据类型提供特定的实现：
 1. StockDataMetaManager - 股票数据元数据管理器
@@ -27,7 +26,7 @@ import pandas as pd
 sys.path.insert(0, "/app")
 
 from config.data_config import get_data_config
-from trad_data.data_type_definitions import DataType
+from share.types.data_types import DataType
 from trad_data.metadata.unified_data_meta_manager import (
     UnifiedDataGap,
     UnifiedDataMetaManager,
@@ -60,7 +59,7 @@ class StockDataMetaManager(UnifiedDataMetaManager):
                 "date_extraction_pattern": self._get_stock_date_pattern(),
                 "expected_columns": self._get_expected_columns(),
                 "trading_calendar_aware": True,
-            }
+            },
         )
 
     def _get_stock_file_pattern(self) -> str:
@@ -223,7 +222,7 @@ class StockDataMetaManager(UnifiedDataMetaManager):
         return list(symbols)
 
     def _analyze_symbol_gaps(
-        self, symbol: str, trading_days: list[date], metadata: dict[str, Any]
+        self, symbol: str, trading_days: list[date], metadata: dict[str, Any],
     ) -> list[UnifiedDataGap]:
         """分析单个股票的数据缺口"""
         gaps = []
@@ -295,20 +294,21 @@ class StockDataMetaManager(UnifiedDataMetaManager):
 
         Returns:
             数据目录路径
+
         """
         directories = self.get_data_directories()
         if directories:
             return Path(directories[0])
-        else:
-            # 返回默认目录
-            data_config = get_data_config()
-            return Path(data_config.get("stock_data_root", "/app/data/stock"))
+        # 返回默认目录
+        data_config = get_data_config()
+        return Path(data_config.get("stock_data_root", "/app/data/stock"))
 
     def scan_data_files(self) -> list[Path]:
         """扫描数据文件（实现抽象方法）
 
         Returns:
             数据文件路径列表
+
         """
         files = []
         directories = self.get_data_directories()
@@ -336,6 +336,7 @@ class StockDataMetaManager(UnifiedDataMetaManager):
 
         Returns:
             日期范围元组 (开始日期, 结束日期)，如果无法提取则返回None
+
         """
         try:
             start_date, end_date = self.extract_date_range_from_file(str(file_path))
@@ -361,7 +362,7 @@ class FundDataMetaManager(UnifiedDataMetaManager):
     """
 
     def __init__(
-        self, data_type: DataType = DataType.FUND_DATA, data_dir: str | None = None, **kwargs
+        self, data_type: DataType = DataType.FUND_DATA, data_dir: str | None = None, **kwargs,
     ):
         """初始化基金数据元数据管理器"""
         if not DataType.is_fund_related(data_type):
@@ -376,16 +377,15 @@ class FundDataMetaManager(UnifiedDataMetaManager):
                 "date_extraction_pattern": r"(\d{4}-\d{2}-\d{2})",
                 "expected_columns": ["fund_code", "nav_date", "unit_nav", "accum_nav"],
                 "trading_calendar_aware": True,
-            }
+            },
         )
 
     def get_data_directory(self) -> Path:
         """获取基金数据目录路径（实现抽象方法）"""
         if self.data_dir:
             return Path(self.data_dir)
-        else:
-            data_config = get_data_config()
-            return Path(data_config.get("fund_data_root", "/app/data/fund"))
+        data_config = get_data_config()
+        return Path(data_config.get("fund_data_root", "/app/data/fund"))
 
     def get_data_directories(self) -> list[str]:
         """获取基金数据目录列表"""
@@ -463,7 +463,7 @@ class FundDataMetaManager(UnifiedDataMetaManager):
         return list(fund_codes)
 
     def _analyze_fund_code_gaps(
-        self, fund_code: str, metadata: dict[str, Any]
+        self, fund_code: str, metadata: dict[str, Any],
     ) -> list[UnifiedDataGap]:
         """分析单个基金的数据缺口"""
         gaps = []
@@ -482,7 +482,7 @@ class IndexDataMetaManager(UnifiedDataMetaManager):
     """
 
     def __init__(
-        self, data_type: DataType = DataType.INDEX_DAILY, data_dir: str | None = None, **kwargs
+        self, data_type: DataType = DataType.INDEX_DAILY, data_dir: str | None = None, **kwargs,
     ):
         """初始化指数数据元数据管理器"""
         if not DataType.is_index_related(data_type):
@@ -497,16 +497,15 @@ class IndexDataMetaManager(UnifiedDataMetaManager):
                 "date_extraction_pattern": r"(\d{4}-\d{2}-\d{2})",
                 "expected_columns": ["ts_code", "trade_date", "open", "high", "low", "close"],
                 "trading_calendar_aware": True,
-            }
+            },
         )
 
     def get_data_directory(self) -> Path:
         """获取指数数据目录路径（实现抽象方法）"""
         if self.data_dir:
             return Path(self.data_dir)
-        else:
-            data_config = get_data_config()
-            return Path(data_config.get("index_data_root", "/app/data/index"))
+        data_config = get_data_config()
+        return Path(data_config.get("index_data_root", "/app/data/index"))
 
     def get_data_directories(self) -> list[str]:
         """获取指数数据目录列表"""
@@ -592,7 +591,7 @@ class IndexDataMetaManager(UnifiedDataMetaManager):
         return list(index_codes)
 
     def _analyze_index_code_gaps(
-        self, index_code: str, metadata: dict[str, Any]
+        self, index_code: str, metadata: dict[str, Any],
     ) -> list[UnifiedDataGap]:
         """分析单个指数的数据缺口"""
         gaps = []

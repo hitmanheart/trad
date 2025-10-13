@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-扫描超大尺寸的 Python 文件。
+"""扫描超大尺寸的 Python 文件。
 可在Docker 容器中运行，
 docker compose exec app python scripts/scan_large_py.py
 

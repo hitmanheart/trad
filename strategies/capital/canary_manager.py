@@ -4,7 +4,7 @@ from typing import Any
 
 import pandas as pd
 
-from core.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedBaseManager
 
 
 # Mock objects for standalone execution and testing
@@ -20,8 +20,7 @@ class MockBaseCanaryPolicy:
         # Simplified evaluation logic for mock
         if challenger_performance["returns"].mean() > champion_performance["returns"].mean():
             return {"decision": "PROMOTE", "reason": "Challenger outperforms champion."}
-        else:
-            return {"decision": "MAINTAIN", "reason": "Champion performance is stable."}
+        return {"decision": "MAINTAIN", "reason": "Champion performance is stable."}
 
 
 class MockMarketEnvJudge:
@@ -34,8 +33,8 @@ class MockMarketEnvJudge:
 
 # Conditional import for actual implementation
 try:
-    from core.governance.canary_policy import BaseCanaryPolicy
-    from core.market_state.market_env_judge import MarketEnvJudge
+    from zservices.governance.canary_policy import BaseCanaryPolicy
+    from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 except ImportError:
     logging.warning("Could not import actual policy or market judge. Using mock objects.")
     BaseCanaryPolicy = MockBaseCanaryPolicy
@@ -43,8 +42,7 @@ except ImportError:
 
 
 class CanaryManager(UnifiedBaseManager):
-    """
-    The CanaryManager is a grayscale decision engine responsible for evaluating the
+    """The CanaryManager is a grayscale decision engine responsible for evaluating the
     performance of a challenger strategy (Canary) against a champion strategy.
     It decides whether to promote, roll back, or maintain the current strategy
     based on a defined policy.
@@ -66,14 +64,14 @@ class CanaryManager(UnifiedBaseManager):
         policy: BaseCanaryPolicy,
         **kwargs,
     ) -> None:
-        """
-        初始化CanaryManager
+        """初始化CanaryManager
 
         Args:
             champion_strategy_id: 冠军策略ID
             challenger_strategy_id: 挑战者策略ID
             policy: 评估策略对象
             **kwargs: 其他初始化参数
+
         """
         self.champion_strategy_id = champion_strategy_id
         self.challenger_strategy_id = challenger_strategy_id
@@ -82,12 +80,11 @@ class CanaryManager(UnifiedBaseManager):
 
         self.logger.info(
             f"CanaryManager initialized for champion '{champion_strategy_id}' "
-            f"and challenger '{challenger_strategy_id}'."
+            f"and challenger '{challenger_strategy_id}'.",
         )
 
     def get_current_market_context(self) -> str:
-        """
-        Retrieves the current market environment.
+        """Retrieves the current market environment.
         In a real implementation, this would call a service like MarketEnvJudge.
         """
         try:
@@ -103,8 +100,7 @@ class CanaryManager(UnifiedBaseManager):
         champion_performance: pd.DataFrame,
         challenger_performance: pd.DataFrame,
     ) -> dict[str, Any]:
-        """
-        Runs the complete evaluation and decision-making process.
+        """Runs the complete evaluation and decision-making process.
 
         Args:
             champion_performance (pd.DataFrame): Historical performance data
@@ -114,9 +110,10 @@ class CanaryManager(UnifiedBaseManager):
 
         Returns:
             Dict[str, Any]: A dictionary containing the decision and its rationale.
+
         """
         if not isinstance(champion_performance, pd.DataFrame) or not isinstance(
-            challenger_performance, pd.DataFrame
+            challenger_performance, pd.DataFrame,
         ):
             raise ValueError("Performance data must be pandas DataFrames.")
 
@@ -124,7 +121,7 @@ class CanaryManager(UnifiedBaseManager):
 
         self.logger.info("Running canary evaluation...")
         evaluation_result = self.policy.evaluate(
-            champion_performance, challenger_performance, market_context=market_context
+            champion_performance, challenger_performance, market_context=market_context,
         )
 
         decision_details = {
@@ -138,12 +135,12 @@ class CanaryManager(UnifiedBaseManager):
         return decision_details
 
     def record_decision(self, decision: dict[str, Any], evaluation_result: dict[str, Any]):
-        """
-        Records the history of a canary decision.
+        """Records the history of a canary decision.
 
         Args:
             decision (Dict[str, Any]): The decision made (e.g., 'PROMOTE', 'ROLLBACK', 'MAINTAIN').
             evaluation_result (Dict[str, Any]): The results from the evaluation.
+
         """
         record = {
             "timestamp": datetime.now(),

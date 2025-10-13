@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-环境感知配置模块
+"""环境感知配置模块
 
 实现基于环境变量的路径配置，支持Docker容器内外路径自动映射
 作者: AI Assistant
@@ -53,8 +52,7 @@ class EnvironmentProfile:
 
 
 class EnvironmentConfig:
-    """
-    环境感知配置管理器
+    """环境感知配置管理器
 
     特性：
     1. 自动检测和适配不同运行环境
@@ -83,12 +81,11 @@ class EnvironmentConfig:
 
         self._logger.info(
             f"环境配置初始化完成，当前环境: "
-            f"{self._current_profile.name if self._current_profile else 'Unknown'}"
+            f"{self._current_profile.name if self._current_profile else 'Unknown'}",
         )
 
     def _initialize_default_profiles(self):
         """初始化默认环境配置档案"""
-
         # Docker环境配置
         docker_profile = EnvironmentProfile(
             name="docker",
@@ -396,8 +393,7 @@ class EnvironmentConfig:
                 self._logger.debug(f"环境变量覆盖: {key} = {config_item.value}")
 
     def get_config(self, key: str, default: Any = None) -> Any:
-        """
-        获取配置值
+        """获取配置值
 
         Args:
             key: 配置键
@@ -405,6 +401,7 @@ class EnvironmentConfig:
 
         Returns:
             配置值
+
         """
         if not self._current_profile:
             return default
@@ -432,7 +429,7 @@ class EnvironmentConfig:
             self._current_profile.config_items[key].source = source
         else:
             self._current_profile.config_items[key] = ConfigItem(
-                key=key, value=value, source=source
+                key=key, value=value, source=source,
             )
 
         self._logger.info(f"配置更新: {key} = {value} (来源: {source.value})")

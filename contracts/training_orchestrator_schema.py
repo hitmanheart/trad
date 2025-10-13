@@ -1,5 +1,4 @@
-"""
-TrainingManager 编排器模式契约定义
+"""TrainingManager 编排器模式契约定义
 重构目标：从训练实现者转为作业编排器
 """
 
@@ -109,7 +108,7 @@ class TrainingOrchestratorInterface:
         raise NotImplementedError
 
     def list_tasks(
-        self, status_filter: TrainingTaskStatus | None = None
+        self, status_filter: TrainingTaskStatus | None = None,
     ) -> list[TrainingTaskResult]:
         """列出任务"""
         raise NotImplementedError

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-数据类型定义模块
+"""数据类型定义模块
 
 统一定义项目中所有数据类型枚举，避免重复定义和混淆。
 这是项目中DataType的唯一权威定义文件。
@@ -46,6 +45,9 @@ class DataType(Enum):
     STOCK_FUNDAMENTAL = "stock_fundamental"  # 股票基本面数据
     STOCK_TECHNICAL = "stock_technical"  # 股票技术指标数据
 
+    # 市场数据（通用类型）
+    MARKET_DATA = "market_data"  # 市场数据（通用类型）
+
     # 基金相关（统一为fund_data）
     FUND_DATA = "fund_data"  # 基金数据（统一类型）
 
@@ -56,6 +58,14 @@ class DataType(Enum):
     NEWS = "news"  # 新闻数据
     POLICY = "policy"  # 政策数据
     SHARE_CAPITAL = "share_capital"  # 股本数据
+
+    # 新增数据类型 - AI角色数据增强
+    DRAGON_TIGER_LIST = "dragon_tiger_list"  # 龙虎榜数据
+    ENHANCED_MONEY_FLOW = "enhanced_money_flow"  # 增强资金流数据
+    INSTITUTIONAL_FLOW = "institutional_flow"  # 机构资金流
+
+    # 向后兼容性支持
+    FINANCIAL_DATA = "financial_data"  # 财务数据（向后兼容，建议使用STOCK_FUNDAMENTAL）
 
     def __str__(self) -> str:
         """返回枚举值的字符串表示"""
@@ -100,6 +110,7 @@ class DataType(Enum):
 
         Raises:
             ValueError: 当字符串不对应任何数据类型时
+
         """
         for data_type in cls:
             if data_type.value == value:

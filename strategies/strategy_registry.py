@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""
-策略注册表模块
+"""策略注册表模块
 作为各种策略，人工/自动生成，其中央档案馆和管理器，追踪策略的生命周期和表现，
 以及不同市场环境下的适应度。主要功能包括：
 1. 策略注册和查询
 2. 生命周期管理
 3. 环境适应度追踪
 4. 版本管理
-5. 支持两级传播和演化"""
+5. 支持两级传播和演化
+"""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
-from core.logging.log_config import get_logger
+from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
@@ -68,7 +68,7 @@ class StrategyRegistry:
 
     def __init__(self, registry_path: str | None = None):
         self.registry_path = registry_path or os.path.join(
-            os.path.dirname(__file__), "strategy_registry.json"
+            os.path.dirname(__file__), "strategy_registry.json",
         )
         self._strategies: dict[str, StrategyMetadata] = {}
         self._ensure_registry_exists()
@@ -109,8 +109,7 @@ class StrategyRegistry:
             raise
 
     def register_strategy(self, metadata: StrategyMetadata) -> str:
-        """
-        注册新策略
+        """注册新策略
         Args:
             metadata: 策略元数据
         Returns:
@@ -151,7 +150,7 @@ class StrategyRegistry:
         return False
 
     def list_strategies(
-        self, status: StrategyStatus | None = None, strategy_type: StrategyType | None = None
+        self, status: StrategyStatus | None = None, strategy_type: StrategyType | None = None,
     ) -> list[StrategyMetadata]:
         """查询策略列表"""
         registry = self._load_registry()
@@ -177,8 +176,7 @@ class StrategyRegistry:
         return self.update_strategy_status(strategy_id, StrategyStatus.RETIRED)
 
     def register_generated_strategy(self, strategy_data: dict[str, Any]) -> str:
-        """
-        注册自动生成的策略，简化接口
+        """注册自动生成的策略，简化接口
         Args:
             strategy_data: 包含策略信息的参数字典
         Returns:

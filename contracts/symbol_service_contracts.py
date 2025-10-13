@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-UnifiedSymbolService 契约定义
+"""UnifiedSymbolService 契约定义
 
 定义统一股票符号获取服务的接口契约和数据结构，
 确保UI层和服务端使用一致的符号获取逻辑。
@@ -14,6 +13,7 @@ from typing import Any
 
 class SymbolType(Enum):
     """符号类型枚举"""
+
     STOCK = "stock"  # 股票
     INDEX = "index"  # 指数
     ALL = "all"      # 全部
@@ -21,6 +21,7 @@ class SymbolType(Enum):
 
 class SymbolSource(Enum):
     """符号数据源枚举"""
+
     STOCK_POOL_MANAGER = "stock_pool_manager"  # 股票池管理器
     UNIVERSE_RESOLVER = "universe_resolver"    # 宇宙解析器
 
@@ -28,6 +29,7 @@ class SymbolSource(Enum):
 @dataclass
 class SymbolServiceConfig:
     """符号服务配置"""
+
     source: SymbolSource = SymbolSource.STOCK_POOL_MANAGER  # 数据源
     filter_st_stocks: bool = False    # 是否过滤ST股票
     lightweight_mode: bool = True     # 是否使用轻量级模式
@@ -37,6 +39,7 @@ class SymbolServiceConfig:
 @dataclass
 class SymbolResult:
     """符号获取结果"""
+
     symbols: list[str]           # 符号列表
     symbol_type: SymbolType      # 符号类型
     total_count: int            # 总数量
@@ -60,8 +63,8 @@ class IUnifiedSymbolService(ABC):
         Raises:
             ValueError: 配置参数无效
             RuntimeError: 获取符号失败
+
         """
-        pass
 
     @abstractmethod
     def get_index_symbols(self, config: SymbolServiceConfig | None = None) -> SymbolResult:
@@ -76,8 +79,8 @@ class IUnifiedSymbolService(ABC):
         Raises:
             ValueError: 配置参数无效
             RuntimeError: 获取符号失败
+
         """
-        pass
 
     @abstractmethod
     def get_all_symbols(self, config: SymbolServiceConfig | None = None) -> SymbolResult:
@@ -92,8 +95,8 @@ class IUnifiedSymbolService(ABC):
         Raises:
             ValueError: 配置参数无效
             RuntimeError: 获取符号失败
+
         """
-        pass
 
     @abstractmethod
     def validate_symbol_format(self, symbol: str) -> bool:
@@ -104,8 +107,8 @@ class IUnifiedSymbolService(ABC):
             
         Returns:
             bool: 格式是否正确（符合XXXXXX.XX标准）
+
         """
-        pass
 
     @abstractmethod
     def get_service_status(self) -> dict[str, Any]:
@@ -113,5 +116,5 @@ class IUnifiedSymbolService(ABC):
         
         Returns:
             dict: 包含服务状态的字典
+
         """
-        pass

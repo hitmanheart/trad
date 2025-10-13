@@ -3,16 +3,15 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from core.audit import audit_logger
-from core.logging.log_config import get_logger
+from zinfra.base.audit import audit_logger
+from zinfra.logging.log_config import get_logger
 
 # 全局日志
 logger = get_logger(__name__)
 
 
 class RebalancePolicy:
-    """
-    资产组合再平衡策略类
+    """资产组合再平衡策略类
     负责根据市场环境、风险偏好和策略信号动态调整资产配置
     """
 
@@ -23,8 +22,7 @@ class RebalancePolicy:
         target_allocation: dict[str, float] | None = None,
         max_deviation: float = 0.05,
     ):  # 最大偏离目标配置的百分比
-        """
-        初始化再平衡策略
+        """初始化再平衡策略
 
         参数:
         rebalance_frequency: 再平衡频率
@@ -43,8 +41,7 @@ class RebalancePolicy:
         self.last_rebalance_date = None
 
     def should_rebalance(self, current_date: pd.Timestamp, portfolio: dict[str, float]) -> bool:
-        """
-        检查是否需要执行再平衡
+        """检查是否需要执行再平衡
 
         参数:
         current_date: 当前日期
@@ -79,7 +76,7 @@ class RebalancePolicy:
                 if asset_class in self.target_allocation:
                     logger.info(
                         f"资产类别 {asset_class} 偏离目标配置过多: "
-                        f"当前{current_weight:.2f}, 目标{target_weight:.2f}"
+                        f"当前{current_weight:.2f}, 目标{target_weight:.2f}",
                     )
                     return True
 
@@ -91,8 +88,7 @@ class RebalancePolicy:
         signals: dict[str, dict[str, Any]],
         market_data: pd.DataFrame,
     ) -> bool:
-        """
-        检查是否需要再平衡
+        """检查是否需要再平衡
         - 将复杂投资组合简化为资产类别视图（stock/cash），调用 should_rebalance 逻辑
         - 增加鲁棒性：异常数据容错，不强制外部约束
         """
@@ -112,13 +108,12 @@ class RebalancePolicy:
                         agg_portfolio[asset_type] += float(pos.get("market_value", 0.0))
                     except Exception as e:
                         logger.warning(
-                            f"Error processing position for {_sym} in check_rebalance_needed: {e}"
+                            f"Error processing position for {_sym} in check_rebalance_needed: {e}",
                         )
                         continue
                 # 已聚合为简化视图，直接调用
                 return self.should_rebalance(current_date, agg_portfolio)
-            else:
-                return self.should_rebalance(current_date, portfolio)
+            return self.should_rebalance(current_date, portfolio)
         except Exception:
             # 任何异常都视为不强制再平衡，保持稳定
             return False
@@ -129,8 +124,7 @@ class RebalancePolicy:
         signals: dict[str, dict[str, Any]],
         market_data: pd.DataFrame,
     ) -> dict[str, dict[str, Any]]:
-        """
-        基于 calculate_rebalance 的结果对 signals 进行微调调整
+        """基于 calculate_rebalance 的结果对 signals 进行微调调整
         注意：
         - 仅调整核心的 signal["target_position"]，不修改其他字段和结构
         - 采用等比例缩放达到目标股票价值，不改变相对权重
@@ -162,7 +156,7 @@ class RebalancePolicy:
                         stock_value += market_value
                     except Exception as e:
                         logger.warning(
-                            f"Error processing position for {_sym} in adjust_for_rebalance: {e}"
+                            f"Error processing position for {_sym} in adjust_for_rebalance: {e}",
                         )
                         continue
 
@@ -187,11 +181,10 @@ class RebalancePolicy:
 
                 # 审计：记录再平衡后的状态
                 audit_logger.log(
-                    "rebalance_policy.adjust.after", {"adjusted_signals": adjusted_signals}
+                    "rebalance_policy.adjust.after", {"adjusted_signals": adjusted_signals},
                 )
                 return adjusted_signals
-            else:
-                return signals
+            return signals
 
         except Exception as e:
             # 审计：记录异常
@@ -201,10 +194,9 @@ class RebalancePolicy:
             return signals
 
     def calculate_rebalance(
-        self, portfolio: dict[str, float], market_env: str = "normal"
+        self, portfolio: dict[str, float], market_env: str = "normal",
     ) -> dict[str, float]:
-        """
-        计算再平衡调整量
+        """计算再平衡调整量
 
         参数:
         portfolio: 当前投资组合
@@ -230,8 +222,7 @@ class RebalancePolicy:
         return adjustments
 
     def _adjust_target_for_market_env(self, market_env: str) -> dict[str, float]:
-        """
-        根据市场环境调整目标配置
+        """根据市场环境调整目标配置
 
         参数:
         market_env: 当前市场环境
@@ -263,10 +254,9 @@ class RebalancePolicy:
         return adjusted_target
 
     def execute_rebalance(
-        self, portfolio: dict[str, float], adjustments: dict[str, float], current_date: pd.Timestamp
+        self, portfolio: dict[str, float], adjustments: dict[str, float], current_date: pd.Timestamp,
     ) -> dict[str, float]:
-        """
-        执行再平衡操作
+        """执行再平衡操作
 
         参数:
         portfolio: 当前投资组合
@@ -294,8 +284,7 @@ class RebalancePolicy:
         return new_portfolio
 
     def update_risk_tolerance(self, new_risk_tolerance: float) -> None:
-        """
-        更新风险容忍度
+        """更新风险容忍度
 
         参数:
         new_risk_tolerance: 新的风险容忍度(0-1)
@@ -307,8 +296,7 @@ class RebalancePolicy:
             logger.error(f"无效的风险容忍度: {new_risk_tolerance}，应在0-1之间")
 
     def update_target_allocation(self, new_target: dict[str, float]) -> None:
-        """
-        更新目标资产配置
+        """更新目标资产配置
 
         参数:
         new_target: 新的目标资产配置

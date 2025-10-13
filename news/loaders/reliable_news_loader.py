@@ -1,5 +1,4 @@
-"""
-可靠新闻源加载器
+"""可靠新闻源加载器
 
 整合多个可靠的新闻数据源，提供统一的新闻获取接口。
 主要用于获取权威、可信的新闻信息。
@@ -10,8 +9,8 @@ from typing import Any
 
 import requests
 
-from core.logging.log_config import get_logger
 from news.loaders.base_news_loader import BaseNewsLoader
+from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
@@ -25,18 +24,17 @@ class ReliableNewsLoader(BaseNewsLoader):
         self.session.headers.update(
             {
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
-            }
+                "(KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36",
+            },
         )
         self.source_name = "可靠新闻源"
         self.source_weight = 0.85
         self.category = "综合"
 
     def fetch_latest_news(
-        self, start_date: str = None, end_date: str = None, **kwargs
+        self, start_date: str = None, end_date: str = None, **kwargs,
     ) -> list[dict[str, Any]]:
-        """
-        获取最新的新闻数据，实现BaseNewsLoader的抽象方法
+        """获取最新的新闻数据，实现BaseNewsLoader的抽象方法
 
         Args:
             start_date: 开始日期，格式 YYYY-MM-DD HH:MM:SS
@@ -45,19 +43,20 @@ class ReliableNewsLoader(BaseNewsLoader):
 
         Returns:
             List[Dict[str, Any]]: 新闻列表
+
         """
         limit = kwargs.get("limit", 20)
         return self.fetch_news(limit=limit)
 
     def fetch_news(self, limit: int = 20) -> list[dict[str, Any]]:
-        """
-        获取可靠新闻源数据
+        """获取可靠新闻源数据
 
         Args:
             limit: 获取新闻数量限制
 
         Returns:
             List[Dict[str, Any]]: 新闻数据列表
+
         """
         news_list = []
 
@@ -84,14 +83,14 @@ class ReliableNewsLoader(BaseNewsLoader):
         return news_list
 
     def fetch_financial_news(self, limit: int = 15) -> list[dict[str, Any]]:
-        """
-        获取财经新闻的快捷方法
+        """获取财经新闻的快捷方法
 
         Args:
             limit: 新闻数量限制
 
         Returns:
             List[Dict[str, Any]]: 财经新闻列表
+
         """
         news_list = []
 
@@ -116,14 +115,14 @@ class ReliableNewsLoader(BaseNewsLoader):
         return news_list
 
     def fetch_tech_news(self, limit: int = 10) -> list[dict[str, Any]]:
-        """
-        获取科技新闻的快捷方法
+        """获取科技新闻的快捷方法
 
         Args:
             limit: 新闻数量限制
 
         Returns:
             List[Dict[str, Any]]: 科技新闻列表
+
         """
         news_list = []
 
@@ -148,11 +147,11 @@ class ReliableNewsLoader(BaseNewsLoader):
         return news_list
 
     def get_source_info(self) -> dict[str, Any]:
-        """
-        获取数据源信息
+        """获取数据源信息
 
         Returns:
             Dict[str, Any]: 包含数据源名称、权重、分类等信息
+
         """
         return {
             "name": self.source_name,
@@ -165,14 +164,14 @@ class ReliableNewsLoader(BaseNewsLoader):
         }
 
     def validate_news_quality(self, news_item: dict[str, Any]) -> bool:
-        """
-        验证新闻质量
+        """验证新闻质量
 
         Args:
             news_item: 新闻项目
 
         Returns:
             bool: 是否通过质量验证
+
         """
         required_fields = ["title", "content", "source", "date"]
 
@@ -192,14 +191,14 @@ class ReliableNewsLoader(BaseNewsLoader):
         return True
 
     def filter_reliable_news(self, news_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """
-        过滤出可靠的新闻
+        """过滤出可靠的新闻
 
         Args:
             news_list: 新闻列表
 
         Returns:
             List[Dict[str, Any]]: 过滤后的可靠新闻列表
+
         """
         reliable_news = []
 
@@ -215,14 +214,14 @@ class ReliableNewsLoader(BaseNewsLoader):
         return reliable_news
 
     def fetch_comprehensive_news(self, limit: int = 30) -> list[dict[str, Any]]:
-        """
-        获取综合新闻（包含多个类别）
+        """获取综合新闻（包含多个类别）
 
         Args:
             limit: 新闻数量限制
 
         Returns:
             List[Dict[str, Any]]: 综合新闻列表
+
         """
         all_news = []
 

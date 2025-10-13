@@ -1,5 +1,4 @@
-"""
-基础持久化适配器抽象类
+"""基础持久化适配器抽象类
 
 定义了自动策略生成系统中持久化适配器的标准接口。
 所有具体的持久化实现都应该继承此基类。
@@ -37,8 +36,8 @@ class BaseAdapter(ABC):
             
         Raises:
             PersistenceError: 保存失败时抛出
+
         """
-        pass
 
     @abstractmethod
     def save_generation_results(self, generation_data: dict[str, Any]) -> str:
@@ -52,15 +51,15 @@ class BaseAdapter(ABC):
             
         Raises:
             PersistenceError: 保存失败时抛出
+
         """
-        pass
 
     @abstractmethod
     def get_monitoring_history(
-        self, 
-        start_time: str | None = None, 
+        self,
+        start_time: str | None = None,
         end_time: str | None = None,
-        limit: int | None = None
+        limit: int | None = None,
     ) -> list[dict[str, Any]]:
         """获取监控历史数据
         
@@ -74,14 +73,14 @@ class BaseAdapter(ABC):
             
         Raises:
             PersistenceError: 查询失败时抛出
+
         """
-        pass
 
     @abstractmethod
     def get_generation_results(
-        self, 
+        self,
         run_id: str | None = None,
-        generation_id: str | None = None
+        generation_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """获取代际进化结果
         
@@ -94,8 +93,8 @@ class BaseAdapter(ABC):
             
         Raises:
             PersistenceError: 查询失败时抛出
+
         """
-        pass
 
     @abstractmethod
     def close(self) -> None:
@@ -105,8 +104,8 @@ class BaseAdapter(ABC):
         
         Raises:
             PersistenceError: 关闭失败时抛出
+
         """
-        pass
 
     def __enter__(self):
         """上下文管理器入口"""
@@ -123,13 +122,14 @@ class PersistenceError(Exception):
     当持久化操作失败时抛出此异常。
     包含详细的错误信息和可能的恢复建议。
     """
-    
+
     def __init__(self, message: str, cause: Exception | None = None):
         """初始化持久化异常
         
         Args:
             message: 错误描述信息
             cause: 原始异常对象
+
         """
         super().__init__(message)
         self.cause = cause

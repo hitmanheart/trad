@@ -5,33 +5,30 @@ from unittest.mock import MagicMock
 
 import numpy as np
 
-from core.enums import TraderType
-
-# 导入新的奖励函数抽象层
-from core.evaluation import (
-    EnhancedRewardMechanism,
-    RewardFunctionFactory,
-)
-from core.logging.log_config import get_logger
-from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
-
 # 直接导入UnifiedTrainingEvaluator，替换工厂模式
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from strategies.strategy_evaluator_selector import create_strategy_selector
 from strategies.training_manager import TrainingManager
+from zcore.enums import TraderType
+
+# 导入新的奖励函数抽象层
+from zcore.evaluation import (
+    EnhancedRewardMechanism,
+    RewardFunctionFactory,
+)
+from zinfra.logging.log_config import get_logger
+from zservices.ai.ai_evolutionary_framework import AIEvolutionaryFramework
 
 logger = get_logger(__name__)
 
 
 class TrainingEvaluatorSelector:
-    """
-    训练模型评估和选择器管理
+    """训练模型评估和选择器管理
     负责训练完成后自动评估模型并选择最佳模型
     """
 
     def __init__(self, training_manager: TrainingManager):
-        """
-        初始化训练评估选择器
+        """初始化训练评估选择器
         :param training_manager: 训练管理器实例
         """
         self.training_manager = training_manager
@@ -53,7 +50,7 @@ class TrainingEvaluatorSelector:
 
         # 直接创建统一评估器实例，传入奖励机制配置
         self.evaluator = UnifiedTrainingEvaluator(
-            config={"reward_mechanism": self.reward_mechanism}
+            config={"reward_mechanism": self.reward_mechanism},
         )
 
         # Mock dependencies for AIEvolutionaryFramework, as they are not used
@@ -79,13 +76,12 @@ class TrainingEvaluatorSelector:
         self.best_models: dict[str, Any] = {}
 
     def _initialize_enhanced_rewards(self):
-        """
-        使用新的奖励函数抽象层初始化奖励函数
+        """使用新的奖励函数抽象层初始化奖励函数
         支持交易者类型差异化配置
         """
         # 启用新系统，使用平衡预设和STABLE交易者类型
         self.reward_mechanism.enable_new_system(preset="balanced", trader_type=TraderType.STABLE)
-        
+
         # 创建奖励函数工厂
         factory = RewardFunctionFactory()
 
@@ -107,7 +103,7 @@ class TrainingEvaluatorSelector:
 
         # 保持向后兼容：添加传统函数式奖励函数
         def risk_adjusted_return_reward(
-            returns: list[float], risk_free_rate: float = 0.02
+            returns: list[float], risk_free_rate: float = 0.02,
         ) -> float:
             if not returns:
                 return 0.0
@@ -145,8 +141,7 @@ class TrainingEvaluatorSelector:
         self.reward_mechanism.add_reward_function(profit_factor_reward, weight=0.1)
 
     def evaluate_training_results(self, test_start_date: str, test_end_date: str) -> dict:
-        """
-        评估训练结果
+        """评估训练结果
         :param test_start_date: 测试开始日期
         :param test_end_date: 测试结束日期
         :return: 评估结果字典
@@ -161,7 +156,7 @@ class TrainingEvaluatorSelector:
             return {}
 
         test_stocks = np.random.choice(
-            stock_pool, size=min(len(stock_pool), 20), replace=False
+            stock_pool, size=min(len(stock_pool), 20), replace=False,
         ).tolist()
 
         test_data = {}
@@ -203,8 +198,7 @@ class TrainingEvaluatorSelector:
         return evaluation_results
 
     def select_best_models(self, evaluation_results: dict | None = None) -> dict:
-        """
-        选择最佳模型
+        """选择最佳模型
         :param evaluation_results: 评估结果字典，如果为None则尝试加载
         :return: 最佳模型字典
         """
@@ -242,7 +236,7 @@ class TrainingEvaluatorSelector:
             return {}
 
         sorted_strategies = sorted(
-            strategy_performance.items(), key=lambda item: item[1]["score"], reverse=True
+            strategy_performance.items(), key=lambda item: item[1]["score"], reverse=True,
         )
 
         if sorted_strategies:
@@ -267,8 +261,7 @@ class TrainingEvaluatorSelector:
         return self.best_models
 
     def automated_evaluation_selection(self, test_start_date: str, test_end_date: str) -> dict:
-        """
-        自动评估选择流程
+        """自动评估选择流程
         :param test_start_date: 测试开始日期
         :param test_end_date: 测试结束日期
         :return: 最佳模型字典

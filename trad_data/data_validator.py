@@ -1,5 +1,4 @@
-"""
-This module defines the DataValidator class, which serves as a unified entry point for
+"""This module defines the DataValidator class, which serves as a unified entry point for
 data quality checks, orchestrating various validation and cleaning tools.
 """
 
@@ -16,20 +15,19 @@ logger = logging.getLogger(__name__)
 
 
 class DataValidator:
-    """
-    A unified data validator that acts as a single entry point for data quality checks.
+    """A unified data validator that acts as a single entry point for data quality checks.
     It orchestrates MissingValueHandler, OutlierDetector, and DataQualityReport
     to provide a complete and configurable data validation workflow.
     """
 
     def __init__(self, data_type: str, config: dict[str, Any]):
-        """
-        Initializes the DataValidator.
+        """Initializes the DataValidator.
 
         Args:
             data_type (str): The type of data being processed (e.g., 'daily', 'fund_flow').
             config (Dict[str, Any]): The data quality configuration, typically from
             the 'data_quality' section of config.json.
+
         """
         self.data_type = data_type
         self.config = config
@@ -52,8 +50,7 @@ class DataValidator:
             self.outlier_detector = None
 
     def validate(self, df: pd.DataFrame, symbol: str) -> tuple[pd.DataFrame, DataQualityReport]:
-        """
-        Executes the full data validation workflow on the given DataFrame.
+        """Executes the full data validation workflow on the given DataFrame.
 
         Args:
             df (pd.DataFrame): The input DataFrame to be validated.
@@ -63,17 +60,18 @@ class DataValidator:
             A tuple containing:
             - pd.DataFrame: The cleaned and validated DataFrame.
             - DataQualityReport: The quality report containing details of the validation.
+
         """
         if not self.is_enabled:
             logger.debug(
-                f"[DataValidator] Validation skipped for '{self.data_type}' as it is disabled."
+                f"[DataValidator] Validation skipped for '{self.data_type}' as it is disabled.",
             )
             return df, self.report
 
         if df.empty:
             logger.warning(
                 f"[DataValidator] Input DataFrame for '{self.data_type}' "
-                f"is empty. Skipping validation."
+                f"is empty. Skipping validation.",
             )
             self.report.record_initial_state(df)
             self.report.record_final_state(df)
@@ -91,7 +89,7 @@ class DataValidator:
                 if missing_info:
                     self.report.record_missing_values(missing_info)
                     logger.warning(
-                        f"[DataValidator] Missing values found and handled for '{self.data_type}'."
+                        f"[DataValidator] Missing values found and handled for '{self.data_type}'.",
                     )
             except Exception as e:
                 logger.error(
@@ -107,7 +105,7 @@ class DataValidator:
                 if outlier_info:
                     self.report.record_outliers(outlier_info)
                     logger.warning(
-                        f"[DataValidator] Outliers found and handled for '{self.data_type}'."
+                        f"[DataValidator] Outliers found and handled for '{self.data_type}'.",
                     )
             except Exception as e:
                 logger.error(
@@ -125,8 +123,7 @@ class DataValidator:
         return df_clean, self.report
 
     def _check_and_warn(self, report: DataQualityReport, symbol: str):
-        """
-        Checks the quality report for any issues that exceed thresholds and logs warnings.
+        """Checks the quality report for any issues that exceed thresholds and logs warnings.
         """
         summary = report.get_summary()
         thresholds = self.config.get("alert_thresholds", {})
@@ -136,7 +133,7 @@ class DataValidator:
             logger.warning(
                 f"DATA_QUALITY_ALERT for {symbol}: "
                 f"Missing value ratio ({summary['total_missing_ratio']:.2%}) "
-                f"exceeds threshold ({missing_ratio_threshold:.2%})"
+                f"exceeds threshold ({missing_ratio_threshold:.2%})",
             )
 
         outlier_ratio_threshold = thresholds.get("outlier_ratio", 0.01)
@@ -144,5 +141,5 @@ class DataValidator:
             logger.warning(
                 f"DATA_QUALITY_ALERT for {symbol}: "
                 f"Outlier ratio ({summary['total_outlier_ratio']:.2%}) "
-                f"exceeds threshold ({outlier_ratio_threshold:.2%})"
+                f"exceeds threshold ({outlier_ratio_threshold:.2%})",
             )

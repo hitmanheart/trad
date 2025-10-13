@@ -1,0 +1,139 @@
+# 市场环境识别和分区配置
+market_environment:
+  # 环境识别参数
+  identification:
+    trend_window: 20              # 趋势判断窗口期（交易日）
+    volatility_window: 10         # 波动率计算窗口期（交易日）
+    bull_threshold: 0.05          # 牛市判断阈值（5%涨幅）
+    bear_threshold: -0.05         # 熊市判断阈值（5%跌幅）
+    high_vol_threshold: 0.02      # 高波动阈值（2%日波动率）
+    low_vol_threshold: 0.005      # 低波动阈值（0.5%日波动率）
+    sideways_range: 0.03          # 震荡市判断范围（3%）
+    
+  # 特征提取配置
+  feature_extraction:
+    enable_volume_analysis: true   # 启用成交量分析
+    enable_ma_analysis: true       # 启用移动平均分析
+    enable_momentum_analysis: true # 启用动量分析
+    rsi_period: 14                # RSI计算周期
+    macd_fast: 12                 # MACD快线周期
+    macd_slow: 26                 # MACD慢线周期
+    macd_signal: 9                # MACD信号线周期
+    
+  # 环境分类权重
+  classification_weights:
+    trend_weight: 0.4             # 趋势特征权重
+    volatility_weight: 0.3        # 波动率特征权重
+    volume_weight: 0.2            # 成交量特征权重
+    momentum_weight: 0.1          # 动量特征权重
+    
+  # 交易员类型环境适应性矩阵
+  trader_affinity:
+    stable:
+      bull_market: 0.7
+      bear_market: 0.6
+      sideways_market: 0.8
+      high_volatility: 0.3
+      low_volatility: 0.9
+    trend:
+      bull_market: 0.9
+      bear_market: 0.9
+      sideways_market: 0.4
+      high_volatility: 0.7
+      low_volatility: 0.5
+    opportunistic:
+      bull_market: 0.7
+      bear_market: 0.7
+      sideways_market: 0.8
+      high_volatility: 0.9
+      low_volatility: 0.4
+    explorer:
+      bull_market: 0.7
+      bear_market: 0.7
+      sideways_market: 0.6
+      high_volatility: 0.8
+      low_volatility: 0.5
+
+# 环境数据分区配置
+environment_partitioner:
+  # 存储配置
+  storage:
+    partition_base_path: "data/environment_partitions"
+    metadata_file: "partition_metadata.json"
+    file_format: "parquet"        # 数据文件格式
+    compression: "snappy"         # 压缩算法
+    
+  # 分区策略
+  partitioning:
+    min_partition_size: 10        # 最小分区样本数
+    max_partition_size: 10000     # 最大分区样本数
+    overlap_ratio: 0.1            # 分区重叠比例
+    rebalance_threshold: 0.2      # 重新平衡阈值
+    
+  # 缓存配置
+  cache:
+    enable_caching: true          # 启用缓存
+    cache_ttl_hours: 24          # 缓存生存时间（小时）
+    max_cache_entries: 100       # 最大缓存条目数
+    cache_compression: true       # 缓存压缩
+    
+  # 数据管理
+  data_management:
+    max_partition_age_days: 30    # 分区数据最大保存天数
+    auto_cleanup_enabled: true    # 启用自动清理
+    cleanup_interval_hours: 24    # 清理检查间隔（小时）
+    backup_before_cleanup: true   # 清理前备份
+    
+  # 质量控制
+  quality_control:
+    enable_validation: true       # 启用分区验证
+    min_samples_per_env: 5       # 每个环境最小样本数
+    max_imbalance_ratio: 10.0    # 最大不平衡比例
+    enable_outlier_detection: true # 启用异常值检测
+    outlier_threshold: 3.0       # 异常值阈值（标准差倍数）
+
+# 环境监控配置
+environment_monitoring:
+  # 实时监控
+  real_time:
+    enable_monitoring: true       # 启用实时监控
+    update_interval_seconds: 60   # 更新间隔（秒）
+    alert_threshold_change: 0.1   # 环境变化告警阈值
+    
+  # 历史分析
+  historical:
+    analysis_window_days: 90      # 历史分析窗口（天）
+    trend_detection_enabled: true # 启用趋势检测
+    seasonality_analysis: true    # 启用季节性分析
+    
+  # 性能指标
+  performance:
+    track_identification_accuracy: true  # 跟踪识别准确性
+    track_partition_quality: true        # 跟踪分区质量
+    track_processing_time: true          # 跟踪处理时间
+    
+  # 告警配置
+  alerts:
+    enable_alerts: true           # 启用告警
+    alert_channels: ['log', 'email']  # 告警渠道
+    critical_error_threshold: 5   # 严重错误阈值
+    warning_threshold: 10         # 警告阈值
+
+# 集成配置
+integration:
+  # 数据源集成
+  data_sources:
+    primary_source: "unified_data_manager"  # 主数据源
+    fallback_sources: ["local_cache"]       # 备用数据源
+    
+  # 服务集成
+  services:
+    enable_service_discovery: true  # 启用服务发现
+    health_check_interval: 30      # 健康检查间隔（秒）
+    circuit_breaker_enabled: true  # 启用熔断器
+    
+  # 配置管理
+  config_management:
+    auto_reload_enabled: true      # 启用配置自动重载
+    reload_check_interval: 300     # 重载检查间隔（秒）
+    validate_on_reload: true       # 重载时验证配置

@@ -1,5 +1,4 @@
-"""
-自动策略生成系统持久化模块
+"""自动策略生成系统持久化模块
 
 提供统一的持久化接口和多种后端实现。
 
@@ -13,11 +12,11 @@
     # 使用MongoDB适配器
     from autogen.persistence import MongoPersistenceAdapter
     adapter = MongoPersistenceAdapter()
-    
+
     # 使用文件系统适配器
     from autogen.persistence import FileSystemAdapter
     adapter = FileSystemAdapter("./data")
-    
+
     # 使用高级服务
     from autogen.persistence import ResultPersistence
     service = ResultPersistence()
@@ -36,11 +35,11 @@ MongoAdapter = MongoPersistenceAdapter
 
 __all__ = [
     "BaseAdapter",
-    "PersistenceError", 
-    "MongoPersistenceAdapter",
     "FileSystemAdapter",
-    "ResultPersistence",
     "MongoAdapter",  # 向后兼容
+    "MongoPersistenceAdapter",
+    "PersistenceError",
+    "ResultPersistence",
 ]
 
 __version__ = "1.0.0"

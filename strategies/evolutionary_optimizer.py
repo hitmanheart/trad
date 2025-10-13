@@ -6,8 +6,8 @@ from datetime import datetime
 
 import numpy as np
 
-from core.governance.version_control import get_git_commit_hash
-from core.logging.log_config import get_logger
+from zinfra.logging.log_config import get_logger
+from zservices.governance.version_control import get_git_commit_hash
 
 logger = get_logger(__name__)
 
@@ -15,8 +15,7 @@ logger = get_logger(__name__)
 # scikit-learn 1.0+ no longer exports sharpe_ratio directly.
 # Using a custom implementation.
 def sharpe_ratio(returns, risk_free_rate=0.0, periods=252):
-    """
-    Calculates the Sharpe ratio.
+    """Calculates the Sharpe ratio.
     :param returns: Series of returns.
     :param risk_free_rate: Risk-free rate.
     :param periods: Number of trading periods in a year.
@@ -36,63 +35,60 @@ try:
 except ImportError:
     _sb3_evaluate_policy = None
     logger.warning(
-        "stable_baselines3 not found. Using a lightweight fallback for policy evaluation."
+        "stable_baselines3 not found. Using a lightweight fallback for policy evaluation.",
     )
 
 
 def evaluate_policy(model, env, n_eval_episodes=10):
-    """
-    Generic evaluation function.
+    """Generic evaluation function.
     - Uses stable_baselines3's evaluate_policy if available.
     - Otherwise, uses a lightweight fallback.
     Returns (mean_reward, std_reward).
     """
     if _sb3_evaluate_policy:
         return _sb3_evaluate_policy(model, env, n_eval_episodes=n_eval_episodes)
-    else:
-        # Lightweight fallback implementation
-        totals = []
-        for _ in range(n_eval_episodes):
-            obs = env.reset()
-            total = 0
-            done = False
-            steps = 0
-            while not done:
-                action = 0  # Default action
-                if hasattr(model, "predict"):
-                    try:
-                        action, _ = model.predict(obs, deterministic=True)
-                    except Exception:
-                        if hasattr(model, "make_decision"):
-                            action = model.make_decision(obs)
-                step_out = env.step(action)
-                if isinstance(step_out, list | tuple) and len(step_out) == 4:
-                    obs, reward, done, _ = step_out
-                elif isinstance(step_out, list | tuple) and len(step_out) == 5:
-                    obs, reward, terminated, truncated, _ = step_out
-                    done = terminated or truncated
-                else:
-                    raise ValueError("Unexpected output from env.step()")
-                total += reward
-                steps += 1
-            totals.append(total)
-        mean_reward = np.mean(totals)
-        std_reward = np.std(totals)
-        logger.info(f"Fallback evaluation: mean_reward={mean_reward:.2f} +/- {std_reward:.2f}")
-        return mean_reward, std_reward
+    # Lightweight fallback implementation
+    totals = []
+    for _ in range(n_eval_episodes):
+        obs = env.reset()
+        total = 0
+        done = False
+        steps = 0
+        while not done:
+            action = 0  # Default action
+            if hasattr(model, "predict"):
+                try:
+                    action, _ = model.predict(obs, deterministic=True)
+                except Exception:
+                    if hasattr(model, "make_decision"):
+                        action = model.make_decision(obs)
+            step_out = env.step(action)
+            if isinstance(step_out, list | tuple) and len(step_out) == 4:
+                obs, reward, done, _ = step_out
+            elif isinstance(step_out, list | tuple) and len(step_out) == 5:
+                obs, reward, terminated, truncated, _ = step_out
+                done = terminated or truncated
+            else:
+                raise ValueError("Unexpected output from env.step()")
+            total += reward
+            steps += 1
+        totals.append(total)
+    mean_reward = np.mean(totals)
+    std_reward = np.std(totals)
+    logger.info(f"Fallback evaluation: mean_reward={mean_reward:.2f} +/- {std_reward:.2f}")
+    return mean_reward, std_reward
 
 
 # NOTE: RewardMechanism class has been removed as part of Phase 3.1 cleanup
-# Use EnhancedRewardMechanism from core.evaluation.enhanced_reward_mechanism instead
+# Use EnhancedRewardMechanism from zcore.evaluation.enhanced_reward_mechanism instead
 
 
 class ParameterOptimizer:
-    """
-    Parameter optimizer using an improved genetic algorithm.
+    """Parameter optimizer using an improved genetic algorithm.
     """
 
     def __init__(
-        self, env_creator: Callable, strategy_creator: Callable, param_space: dict, n_jobs: int = 1
+        self, env_creator: Callable, strategy_creator: Callable, param_space: dict, n_jobs: int = 1,
     ):
         self.env_creator = env_creator
         self.strategy_creator = strategy_creator
@@ -113,8 +109,7 @@ class ParameterOptimizer:
         tournament_size: int = 3,
         evaluate_individual_func: Callable[[dict], float] | None = None,
     ) -> dict | None:
-        """
-        Optimizes parameters using an improved genetic algorithm.
+        """Optimizes parameters using an improved genetic algorithm.
         """
         evaluate_func = evaluate_individual_func or self._evaluate_individual
         population = self._initialize_population(population_size)
@@ -122,13 +117,13 @@ class ParameterOptimizer:
 
         for generation in range(generations):
             current_mutation_rate = self._adjust_mutation_rate(
-                initial_mutation_rate, generation, generations
+                initial_mutation_rate, generation, generations,
             )
             scores = self._evaluate_population(population, evaluate_func)
             sorted_population = [
                 x
                 for _, x in sorted(
-                    zip(scores, population, strict=False), key=lambda pair: pair[0], reverse=True
+                    zip(scores, population, strict=False), key=lambda pair: pair[0], reverse=True,
                 )
             ]
             sorted_scores = sorted(scores, reverse=True)
@@ -148,7 +143,7 @@ class ParameterOptimizer:
                 tournament_size,
             )
             offspring = self._crossover_and_mutate(
-                parents, population_size - elitism_count, current_mutation_rate
+                parents, population_size - elitism_count, current_mutation_rate,
             )
             population = elites + offspring
 
@@ -158,12 +153,12 @@ class ParameterOptimizer:
                 self.no_improvement_count = 0
                 logger.info(
                     f"Generation {generation}: New best score {self.best_score:.4f} "
-                    f"with params {self.best_params}"
+                    f"with params {self.best_params}",
                 )
             else:
                 self.no_improvement_count += 1
                 logger.info(
-                    f"Generation {generation}: No improvement. Count: {self.no_improvement_count}"
+                    f"Generation {generation}: No improvement. Count: {self.no_improvement_count}",
                 )
 
             if self._check_early_stopping():
@@ -202,7 +197,7 @@ class ParameterOptimizer:
         return population
 
     def _evaluate_population(
-        self, population: list[dict], evaluate_func: Callable[[dict], float]
+        self, population: list[dict], evaluate_func: Callable[[dict], float],
     ) -> list[float]:
         """Evaluates the fitness of the entire population."""
         results = []
@@ -223,7 +218,7 @@ class ParameterOptimizer:
                         individual_to_fitness[str(individual)] = fitness
                     except Exception as e:
                         logger.error(
-                            f"Error evaluating individual {individual}: {e}", exc_info=True
+                            f"Error evaluating individual {individual}: {e}", exc_info=True,
                         )
                         individual_to_fitness[str(individual)] = -float("inf")
 
@@ -281,7 +276,7 @@ class ParameterOptimizer:
         return parents
 
     def _crossover_and_mutate(
-        self, parents: list[dict], population_size: int, mutation_rate: float
+        self, parents: list[dict], population_size: int, mutation_rate: float,
     ) -> list[dict]:
         """Performs crossover and mutation."""
         offspring = []
@@ -317,7 +312,7 @@ class ParameterOptimizer:
         return mutated
 
     def _adjust_mutation_rate(
-        self, initial_rate: float, generation: int, max_generations: int
+        self, initial_rate: float, generation: int, max_generations: int,
     ) -> float:
         """Dynamically adjusts the mutation rate."""
         # Linear decay

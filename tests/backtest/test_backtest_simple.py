@@ -13,32 +13,32 @@ def test_backtest_imports():
         # 检查回测模块是否存在
         backtest_path = os.path.join("backtest", "engine", "backtest_engine.py")
         if os.path.exists(backtest_path):
-            print("✅ 回测引擎文件存在")
+            print("✓ 回测引擎文件存在")
         else:
-            print("❌ 回测引擎文件不存在")
+            print("✗ 回测引擎文件不存在")
             raise AssertionError("回测引擎文件不存在")
 
         # 检查核心模块
         core_path = os.path.join("core", "data")
         if os.path.exists(core_path):
-            print("✅ core.data 目录存在")
+            print("✓ core.data 目录存在")
         else:
-            print("❌ core.data 目录不存在")
+            print("✗ core.data 目录不存在")
             raise AssertionError("core.data 目录不存在")
 
         # 检查services目录
         services_path = os.path.join("core", "services")
         if os.path.exists(services_path):
-            print("✅ core.services 目录存在")
+            print("✓ core.services 目录存在")
         else:
-            print("❌ core.services 目录不存在")
+            print("✗ core.services 目录不存在")
             raise AssertionError("core.services 目录不存在")
 
         print("\n回测功能基础结构正常")
         assert True  # 测试通过
 
     except Exception as e:
-        print(f"❌ 回测功能测试失败: {e}")
+        print(f"✗ 回测功能测试失败: {e}")
         raise AssertionError(f"回测功能测试失败: {e}") from e
 
 
@@ -60,18 +60,17 @@ def test_import_fixes():
                     content = f.read()
 
                 # 检查是否还有旧的导入语句
-                if "from services." in content and "from core.services." not in content:
-                    print(f"❌ {file_path} 仍有未修复的导入")
+                if "from zservices." in content and "from zservices.services." not in content:
+                    print(f"✗ {file_path} 仍有未修复的导入")
                     raise AssertionError(f"导入修复失败: {file_path} 仍有未修复的导入")
-                else:
-                    print(f"✅ {file_path} 导入修复正常")
+                print(f"✓ {file_path} 导入修复正常")
             else:
                 print(f"! {file_path} 文件不存在")
 
         assert True  # 所有检查通过
 
     except Exception as e:
-        print(f"❌ 导入修复测试失败: {e}")
+        print(f"✗ 导入修复测试失败: {e}")
         raise AssertionError(f"导入修复测试失败: {e}") from e
 
 
@@ -91,9 +90,9 @@ def test_syntax_check():
             if os.path.exists(file_path):
                 try:
                     py_compile.compile(file_path, doraise=True)
-                    print(f"✅ {file_path} 语法正确")
+                    print(f"✓ {file_path} 语法正确")
                 except py_compile.PyCompileError as e:
-                    print(f"❌ {file_path} 语法错误: {e}")
+                    print(f"✗ {file_path} 语法错误: {e}")
                     raise AssertionError(f"语法错误: {file_path} - {e}") from e
             else:
                 print(f"! {file_path} 文件不存在")
@@ -101,7 +100,7 @@ def test_syntax_check():
         assert True  # 所有语法检查通过
 
     except Exception as e:
-        print(f"❌ 语法检查失败: {e}")
+        print(f"✗ 语法检查失败: {e}")
         raise AssertionError(f"语法检查失败: {e}") from e
 
 

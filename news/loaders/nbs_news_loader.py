@@ -1,5 +1,4 @@
-"""
-国家统计局新闻加载器
+"""国家统计局新闻加载器
 
 基于AkShare的news_cctv接口，获取国家统计局相关新闻数据。
 主要用于获取政策解读、经济数据发布等官方信息。
@@ -10,15 +9,14 @@ from typing import Any
 
 import akshare as ak
 
-from core.logging.log_config import get_logger
 from news.analyzers.news_policy_baseloader import BaseNewsLoader
+from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
 
 class NBSNewsLoader(BaseNewsLoader):
-    """
-    国家统计局新闻加载器
+    """国家统计局新闻加载器
     基于AkShare的news_cctv接口，获取国家统计局相关新闻数据。
     主要用于获取政策解读、经济数据发布等官方信息。
     """
@@ -30,14 +28,14 @@ class NBSNewsLoader(BaseNewsLoader):
         self.category = "政策"
 
     def fetch_news(self, limit: int = 20) -> list[dict[str, Any]]:
-        """
-        获取国家统计局新闻数据
+        """获取国家统计局新闻数据
 
         Args:
             limit: 获取新闻数量限制
 
         Returns:
             List[Dict[str, Any]]: 新闻数据列表
+
         """
         news_list = []
 
@@ -70,35 +68,35 @@ class NBSNewsLoader(BaseNewsLoader):
         return news_list
 
     def fetch_policy_news(self, limit: int = 15) -> list[dict[str, Any]]:
-        """
-        获取政策相关新闻的快捷方法
+        """获取政策相关新闻的快捷方法
 
         Args:
             limit: 新闻数量限制
 
         Returns:
             List[Dict[str, Any]]: 政策新闻列表
+
         """
         return self.fetch_news(limit=limit)
 
     def fetch_economic_data_news(self, limit: int = 10) -> list[dict[str, Any]]:
-        """
-        获取经济数据发布相关新闻的快捷方法
+        """获取经济数据发布相关新闻的快捷方法
 
         Args:
             limit: 新闻数量限制
 
         Returns:
             List[Dict[str, Any]]: 经济数据新闻列表
+
         """
         return self.fetch_news(limit=limit)
 
     def get_source_info(self) -> dict[str, Any]:
-        """
-        获取数据源信息
+        """获取数据源信息
 
         Returns:
             Dict[str, Any]: 包含数据源名称、权重、分类等信息
+
         """
         return {
             "name": self.source_name,
@@ -111,10 +109,9 @@ class NBSNewsLoader(BaseNewsLoader):
         }
 
     def fetch_latest_news(
-        self, start_date: str = None, end_date: str = None, **kwargs
+        self, start_date: str = None, end_date: str = None, **kwargs,
     ) -> list[dict[str, Any]]:
-        """
-        获取最新的新闻数据，实现BaseNewsLoader的抽象方法
+        """获取最新的新闻数据，实现BaseNewsLoader的抽象方法
 
         Args:
             start_date: 开始日期，格式 YYYY-MM-DD HH:MM:SS
@@ -123,6 +120,7 @@ class NBSNewsLoader(BaseNewsLoader):
 
         Returns:
             List[Dict[str, Any]]: 新闻列表
+
         """
         limit = kwargs.get("limit", 20)
         return self.fetch_news(limit=limit)

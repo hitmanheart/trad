@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-数据类型迁移工具
+"""数据类型迁移工具
 用于将"fund" 类型迁移至"fund_data"
 
 使用方法:
@@ -147,7 +146,7 @@ class DataTypeMigrationTool:
                         "file": str(file_path),
                         "timestamp": datetime.now().isoformat(),
                         "backup": str(backup_path) if backup_path and not dry_run else None,
-                    }
+                    },
                 )
 
                 print(f"✅{'[DRY-RUN] ' if dry_run else ''}迁移: {file_path}")
@@ -168,7 +167,7 @@ class DataTypeMigrationTool:
         else:
             # 查找最新的迁移日志
             log_files = list(
-                (self.project_root / "backups" / "migration").glob("*/migration_log.json")
+                (self.project_root / "backups" / "migration").glob("*/migration_log.json"),
             )
             if not log_files:
                 print("❌ 未找到迁移日志文件")

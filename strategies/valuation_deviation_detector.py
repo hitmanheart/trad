@@ -4,9 +4,9 @@ from datetime import timedelta
 import numpy as np
 import pandas as pd
 
-from core.logging.log_config import get_logger
 from strategies.fund_behavior_analyzer import FundBehaviorAnalyzer
 from strategies.fundamental_analyzer import FundamentalAnalyzer
+from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
@@ -63,7 +63,7 @@ class ValuationDeviationDetector:
         logger.info("估值偏差检测器初始化完成")
 
     def calculate_valuation_percentiles(
-        self, symbol: str, valuation_data: pd.DataFrame, current_date: str | None = None
+        self, symbol: str, valuation_data: pd.DataFrame, current_date: str | None = None,
     ) -> dict:
         """计算估值指标的历史分位数
         Args:
@@ -188,11 +188,12 @@ class ValuationDeviationDetector:
 
         Returns:
             估值偏差分析结果
+
         """
         try:
             # 1. 计算估值分位数
             percentile_result = self.calculate_valuation_percentiles(
-                symbol, valuation_data, current_date
+                symbol, valuation_data, current_date,
             )
 
             if "error" in percentile_result:
@@ -209,7 +210,7 @@ class ValuationDeviationDetector:
 
             # 5. 生成投资建议
             investment_suggestion = self._generate_investment_suggestion(
-                deviation_score, deviation_signals
+                deviation_score, deviation_signals,
             )
 
             result = {
@@ -221,7 +222,7 @@ class ValuationDeviationDetector:
                 "deviation_score": deviation_score,
                 "investment_suggestion": investment_suggestion,
                 "confidence_level": self._calculate_confidence_level(
-                    deviation_signals, fund_behavior
+                    deviation_signals, fund_behavior,
                 ),
             }
 
@@ -252,7 +253,7 @@ class ValuationDeviationDetector:
                                 self.config.undervalued_percentile * 100 - percentile
                             )
                             / (self.config.undervalued_percentile * 100),
-                        }
+                        },
                     )
                 elif percentile >= self.config.overvalued_percentile * 100:
                     signals["overvalued_signals"].append(
@@ -263,17 +264,17 @@ class ValuationDeviationDetector:
                                 percentile - self.config.overvalued_percentile * 100
                             )
                             / (100 - self.config.overvalued_percentile * 100),
-                        }
+                        },
                     )
                 else:
                     signals["neutral_signals"].append(
-                        {"metric": metric.replace("_percentile", ""), "percentile": percentile}
+                        {"metric": metric.replace("_percentile", ""), "percentile": percentile},
                     )
 
         # 计算信号强度
         if signals["undervalued_signals"]:
             undervalued_strength = float(
-                np.mean([s["signal_strength"] for s in signals["undervalued_signals"]])
+                np.mean([s["signal_strength"] for s in signals["undervalued_signals"]]),
             )
         else:
             undervalued_strength = 0.0
@@ -281,7 +282,7 @@ class ValuationDeviationDetector:
 
         if signals["overvalued_signals"]:
             overvalued_strength = float(
-                np.mean([s["signal_strength"] for s in signals["overvalued_signals"]])
+                np.mean([s["signal_strength"] for s in signals["overvalued_signals"]]),
             )
         else:
             overvalued_strength = 0.0
@@ -290,7 +291,7 @@ class ValuationDeviationDetector:
         return signals
 
     def _analyze_fund_behavior(
-        self, symbol: str, fund_flow_data: pd.DataFrame | None, current_date: str | None
+        self, symbol: str, fund_flow_data: pd.DataFrame | None, current_date: str | None,
     ) -> dict:
         """分析资金行为"""
         if fund_flow_data is None or fund_flow_data.empty:
@@ -311,12 +312,12 @@ class ValuationDeviationDetector:
             if net_inflow_ratio >= self.config.significant_inflow_threshold:
                 inflow_trend = "strong_inflow"
                 behavior_score = min(
-                    net_inflow_ratio / self.config.significant_inflow_threshold * 5, 10
+                    net_inflow_ratio / self.config.significant_inflow_threshold * 5, 10,
                 )
             elif net_inflow_ratio <= self.config.significant_outflow_threshold:
                 inflow_trend = "strong_outflow"
                 behavior_score = max(
-                    net_inflow_ratio / abs(self.config.significant_outflow_threshold) * 5, -10
+                    net_inflow_ratio / abs(self.config.significant_outflow_threshold) * 5, -10,
                 )
             else:
                 inflow_trend = "neutral"
@@ -381,13 +382,13 @@ class ValuationDeviationDetector:
 
         # 限制数值范围
         normalized_score = np.clip(
-            total_score, -self.config.max_deviation_score, self.config.max_deviation_score
+            total_score, -self.config.max_deviation_score, self.config.max_deviation_score,
         )
 
         return round(normalized_score, 2)
 
     def _generate_investment_suggestion(
-        self, deviation_score: float, deviation_signals: dict
+        self, deviation_score: float, deviation_signals: dict,
     ) -> dict:
         """生成投资建议"""
         if deviation_score >= 6:
@@ -411,16 +412,15 @@ class ValuationDeviationDetector:
     def _calculate_confidence_level(self, deviation_signals: dict, fund_behavior: dict) -> str:
         """计算置信度水平"""
         signal_count = len(deviation_signals["undervalued_signals"]) + len(
-            deviation_signals["overvalued_signals"]
+            deviation_signals["overvalued_signals"],
         )
         fund_score_abs = abs(fund_behavior["behavior_score"])
 
         if signal_count >= 3 and fund_score_abs >= 5:
             return "high"
-        elif signal_count >= 2 and fund_score_abs >= 3:
+        if signal_count >= 2 and fund_score_abs >= 3:
             return "medium"
-        else:
-            return "low"
+        return "low"
 
     def batch_detect_deviation(self, symbols: list[str], **kwargs) -> dict[str, dict]:
         """批量检测估值偏差"""
@@ -468,7 +468,7 @@ if __name__ == "__main__":
 
     # 测试估值偏差检测
     result = detector.detect_valuation_deviation(
-        symbol="000001", valuation_data=valuation_data, fund_flow_data=fund_flow_data
+        symbol="000001", valuation_data=valuation_data, fund_flow_data=fund_flow_data,
     )
 
     print("估值偏差检测结果")

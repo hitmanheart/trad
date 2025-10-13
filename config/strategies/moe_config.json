@@ -1,0 +1,87 @@
+{
+  "gating_network": {
+    "architecture": {
+      "hidden_layers": [64, 32],
+      "dropout_rate": 0.2,
+      "activation": "relu",
+      "output_activation": "softmax"
+    },
+    "training": {
+      "learning_rate": 0.001,
+      "batch_size": 32,
+      "epochs": 100,
+      "early_stopping_patience": 10,
+      "validation_split": 0.2
+    },
+    "regularization": {
+      "l1_reg": 0.0001,
+      "l2_reg": 0.001,
+      "gradient_clipping": 1.0
+    }
+  },
+  "expert_models": {
+    "stable_expert": {
+      "weight": 0.33,
+      "risk_tolerance": "low",
+      "selection_criteria": {
+        "min_market_cap": 10000000000,
+        "max_volatility": 0.15,
+        "min_dividend_yield": 0.02
+      }
+    },
+    "trend_expert": {
+      "weight": 0.33,
+      "risk_tolerance": "medium",
+      "selection_criteria": {
+        "momentum_threshold": 0.05,
+        "trend_strength_min": 0.6,
+        "volume_increase_min": 1.2
+      }
+    },
+    "opportunistic_expert": {
+      "weight": 0.34,
+      "risk_tolerance": "high",
+      "selection_criteria": {
+        "value_score_min": 0.7,
+        "growth_potential_min": 0.8,
+        "technical_score_min": 0.6
+      }
+    }
+  },
+  "feature_engineering": {
+    "cache_enabled": true,
+    "cache_ttl_hours": 6,
+    "feature_groups": {
+      "technical": ["rsi", "macd", "bollinger_bands", "moving_averages"],
+      "fundamental": ["pe_ratio", "pb_ratio", "roe", "debt_ratio"],
+      "market": ["volume", "market_cap", "sector_performance"],
+      "sentiment": ["news_sentiment", "social_sentiment", "analyst_ratings"]
+    },
+    "normalization": {
+      "method": "z_score",
+      "outlier_threshold": 3.0
+    }
+  },
+  "model_management": {
+    "update_interval_hours": 24,
+    "model_versioning": true,
+    "performance_threshold": 0.85,
+    "rollback_enabled": true,
+    "a_b_testing": {
+      "enabled": true,
+      "test_duration_days": 7,
+      "significance_level": 0.05
+    }
+  },
+  "audit_and_monitoring": {
+    "trace_enabled": true,
+    "performance_logging": true,
+    "decision_logging": true,
+    "metrics_collection": {
+      "prediction_accuracy": true,
+      "expert_utilization": true,
+      "feature_importance": true,
+      "latency_tracking": true
+    }
+  }
+}

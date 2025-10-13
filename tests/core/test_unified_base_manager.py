@@ -12,7 +12,7 @@ from unittest.mock import Mock
 
 
 class TestUnifiedBaseManager(unittest.TestCase):
-    """测试统一基础管理器"""
+    """测试统一基础管理�?""
 
     def setUp(self):
         """测试前置设置"""
@@ -29,13 +29,11 @@ class TestUnifiedBaseManager(unittest.TestCase):
         """测试管理器初始化"""
         try:
             # 修复导入路径
-            from core.base.unified_base_manager import UnifiedBaseManager
+            from zinfra.base.unified_base_manager import UnifiedBaseManager
 
-            # 创建一个具体的子类来测试
-            class TestManager(UnifiedBaseManager):
+            # 创建一个具体的子类来测�?            class TestManager(UnifiedBaseManager):
                 def _initialize(self, **kwargs):
-                    pass  # 空实现用于测试
-
+                    pass  # 空实现用于测�?
             manager = TestManager()
             self.assertIsNotNone(manager)
 
@@ -44,8 +42,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
             self.assertIsNotNone(manager)
 
         except ImportError:
-            # 创建基本管理器
-            class UnifiedBaseManager:
+            # 创建基本管理�?            class UnifiedBaseManager:
                 def __init__(self, config=None):
                     self.config = config or {}
                     self.services = {}
@@ -59,13 +56,11 @@ class TestUnifiedBaseManager(unittest.TestCase):
         """测试服务注册"""
         try:
             # 修复导入路径
-            from core.base.unified_base_manager import UnifiedBaseManager
+            from zinfra.base.unified_base_manager import UnifiedBaseManager
 
-            # 创建一个具体的子类来测试
-            class TestManager(UnifiedBaseManager):
+            # 创建一个具体的子类来测�?            class TestManager(UnifiedBaseManager):
                 def _initialize(self, **kwargs):
-                    pass  # 空实现用于测试
-
+                    pass  # 空实现用于测�?
                 def register_service(self, name, service):
                     if not hasattr(self, "services"):
                         self.services = {}
@@ -110,10 +105,9 @@ class TestUnifiedBaseManager(unittest.TestCase):
         """测试配置管理"""
         try:
             # 修复导入路径
-            from core.base.unified_base_manager import UnifiedBaseManager
+            from zinfra.base.unified_base_manager import UnifiedBaseManager
 
-            # 创建具体子类以避免抽象类实例化问题
-            class TestManager(UnifiedBaseManager):
+            # 创建具体子类以避免抽象类实例化问�?            class TestManager(UnifiedBaseManager):
                 def _initialize(self):
                     self.event_handlers = {}
 
@@ -190,14 +184,12 @@ class TestUnifiedBaseManager(unittest.TestCase):
                     keys = key.split(".")
                     config = self.config
 
-                    # 导航到最后一级
-                    for k in keys[:-1]:
+                    # 导航到最后一�?                    for k in keys[:-1]:
                         if k not in config:
                             config[k] = {}
                         config = config[k]
 
-                    # 设置值
-                    config[keys[-1]] = value
+                    # 设置�?                    config[keys[-1]] = value
 
             manager = UnifiedBaseManager(config=self.mock_config)
 
@@ -214,13 +206,11 @@ class TestUnifiedBaseManager(unittest.TestCase):
         """测试生命周期管理"""
         try:
             # 修复导入路径
-            from core.base.unified_base_manager import UnifiedBaseManager
+            from zinfra.base.unified_base_manager import UnifiedBaseManager
 
-            # 创建一个具体的子类来测试
-            class TestManager(UnifiedBaseManager):
+            # 创建一个具体的子类来测�?            class TestManager(UnifiedBaseManager):
                 def _initialize(self, **kwargs):
-                    pass  # 空实现用于测试
-
+                    pass  # 空实现用于测�?
                 def initialize(self):
                     self.initialized = True
 
@@ -245,8 +235,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
 
             manager = TestManager()
 
-            # 测试初始化
-            manager.initialize()
+            # 测试初始�?            manager.initialize()
             self.assertTrue(manager.is_initialized())
 
             # 测试启动
@@ -270,8 +259,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
                     self.running = False
 
                 def initialize(self):
-                    # 初始化所有服务
-                    for _name, service in self.services.items():
+                    # 初始化所有服�?                    for _name, service in self.services.items():
                         if hasattr(service, "initialize"):
                             service.initialize()
                     self.initialized = True
@@ -280,22 +268,19 @@ class TestUnifiedBaseManager(unittest.TestCase):
                     if not self.initialized:
                         self.initialize()
 
-                    # 启动所有服务
-                    for _name, service in self.services.items():
+                    # 启动所有服�?                    for _name, service in self.services.items():
                         if hasattr(service, "start"):
                             service.start()
                     self.running = True
 
                 def stop(self):
-                    # 停止所有服务
-                    for _name, service in self.services.items():
+                    # 停止所有服�?                    for _name, service in self.services.items():
                         if hasattr(service, "stop"):
                             service.stop()
                     self.running = False
 
                 def cleanup(self):
-                    # 清理所有服务
-                    for _name, service in self.services.items():
+                    # 清理所有服�?                    for _name, service in self.services.items():
                         if hasattr(service, "cleanup"):
                             service.cleanup()
                     self.services.clear()
@@ -326,13 +311,11 @@ class TestUnifiedBaseManager(unittest.TestCase):
         """测试依赖注入"""
         try:
             # 修复导入路径
-            from core.base.unified_base_manager import UnifiedBaseManager
+            from zinfra.base.unified_base_manager import UnifiedBaseManager
 
-            # 创建一个具体的子类来测试
-            class TestManager(UnifiedBaseManager):
+            # 创建一个具体的子类来测�?            class TestManager(UnifiedBaseManager):
                 def _initialize(self, **kwargs):
-                    pass  # 空实现用于测试
-
+                    pass  # 空实现用于测�?
                 def register_service(self, name, service):
                     if not hasattr(self, "services"):
                         self.services = {}
@@ -357,8 +340,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
                     self.cache_service = cache_service
 
             # 使用依赖注入创建服务
-            # 注意：UnifiedBaseManager本身不包含register_service和
-            # create_service_with_dependencies方法
+            # 注意：UnifiedBaseManager本身不包含register_service�?            # create_service_with_dependencies方法
             # 这些方法可能在子类中实现
             self.assertTrue(True)  # 占位符断言
 
@@ -384,7 +366,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
                     for dep_name in dependencies:
                         dep_service = self.get_service(dep_name)
                         if dep_service is None:
-                            raise ValueError(f"依赖服务未找到: {dep_name}")
+                            raise ValueError(f"依赖服务未找�? {dep_name}")
                         resolved_deps.append(dep_service)
 
                     # 创建服务实例
@@ -414,10 +396,9 @@ class TestUnifiedBaseManager(unittest.TestCase):
         """测试事件系统"""
         try:
             # 修复导入路径
-            from core.base.unified_base_manager import UnifiedBaseManager
+            from zinfra.base.unified_base_manager import UnifiedBaseManager
 
-            # 创建具体子类以避免抽象类实例化问题
-            class TestManager(UnifiedBaseManager):
+            # 创建具体子类以避免抽象类实例化问�?            class TestManager(UnifiedBaseManager):
                 def _initialize(self):
                     self.event_handlers = {}
 
@@ -439,8 +420,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
 
             manager = TestManager()
 
-            # 注册事件监听器
-            event_received = []
+            # 注册事件监听�?            event_received = []
 
             def event_handler(event_data):
                 event_received.append(event_data)
@@ -450,8 +430,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
             # 触发事件
             manager.emit_event("test_event", {"message": "test"})
 
-            # 验证事件被处理
-            self.assertEqual(len(event_received), 1)
+            # 验证事件被处�?            self.assertEqual(len(event_received), 1)
             self.assertEqual(event_received[0]["message"], "test")
 
         except ImportError:
@@ -472,8 +451,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
                             try:
                                 handler(event_data)
                             except Exception as e:
-                                # 记录错误但不中断其他处理器
-                                print(f"事件处理器错误: {e}")
+                                # 记录错误但不中断其他处理�?                                print(f"事件处理器错�? {e}")
 
                 def remove_event_handler(self, event_name, handler):
                     if event_name in self.event_handlers:
@@ -499,10 +477,9 @@ class TestUnifiedBaseManager(unittest.TestCase):
         """测试健康监控"""
         try:
             # 修复导入路径
-            from core.base.unified_base_manager import UnifiedBaseManager
+            from zinfra.base.unified_base_manager import UnifiedBaseManager
 
-            # 创建具体子类以避免抽象类实例化问题
-            class TestManager(UnifiedBaseManager):
+            # 创建具体子类以避免抽象类实例化问�?            class TestManager(UnifiedBaseManager):
                 def _initialize(self):
                     self.services = {}
 
@@ -529,13 +506,11 @@ class TestUnifiedBaseManager(unittest.TestCase):
 
             manager = TestManager()
 
-            # 注册健康检查服务
-            mock_service = Mock()
+            # 注册健康检查服�?            mock_service = Mock()
             mock_service.health_check.return_value = {"status": "healthy"}
             manager.register_service("test_service", mock_service)
 
-            # 执行健康检查
-            health_report = manager.get_health_status()
+            # 执行健康检�?            health_report = manager.get_health_status()
 
             self.assertIn("overall_status", health_report)
             self.assertIn("services", health_report)
@@ -576,8 +551,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
                             health_report["services"][name] = {"status": "error", "error": str(e)}
                             unhealthy_count += 1
 
-                    # 确定整体状态
-                    if unhealthy_count == 0:
+                    # 确定整体状�?                    if unhealthy_count == 0:
                         health_report["overall_status"] = "healthy"
                     elif unhealthy_count < len(self.services):
                         health_report["overall_status"] = "degraded"
@@ -602,10 +576,9 @@ class TestUnifiedBaseManager(unittest.TestCase):
         """测试资源管理"""
         try:
             # 修复导入路径
-            from core.base.unified_base_manager import UnifiedBaseManager
+            from zinfra.base.unified_base_manager import UnifiedBaseManager
 
-            # 创建具体子类以避免抽象类实例化问题
-            class TestManager(UnifiedBaseManager):
+            # 创建具体子类以避免抽象类实例化问�?            class TestManager(UnifiedBaseManager):
                 def _initialize(self):
                     self.resources = {}
 
@@ -637,8 +610,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
                         resource_info = self.resources[resource_id]
                         resource = resource_info["resource"]
 
-                        # 如果资源有清理方法，调用它
-                        if hasattr(resource, "close"):
+                        # 如果资源有清理方法，调用�?                        if hasattr(resource, "close"):
                             resource.close()
                         elif hasattr(resource, "cleanup"):
                             resource.cleanup()
@@ -692,8 +664,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
                         resource_info = self.resources[resource_id]
                         resource = resource_info["resource"]
 
-                        # 如果资源有清理方法，调用它
-                        if hasattr(resource, "close"):
+                        # 如果资源有清理方法，调用�?                        if hasattr(resource, "close"):
                             resource.close()
                         elif hasattr(resource, "cleanup"):
                             resource.cleanup()
@@ -728,13 +699,11 @@ class TestUnifiedBaseManager(unittest.TestCase):
         """测试并发访问"""
         try:
             # 修复导入路径
-            from core.base.unified_base_manager import UnifiedBaseManager
+            from zinfra.base.unified_base_manager import UnifiedBaseManager
 
-            # 创建一个具体的子类来测试
-            class TestManager(UnifiedBaseManager):
+            # 创建一个具体的子类来测�?            class TestManager(UnifiedBaseManager):
                 def _initialize(self, **kwargs):
-                    pass  # 空实现用于测试
-
+                    pass  # 空实现用于测�?
                 def register_service(self, name, service):
                     if not hasattr(self, "services"):
                         self.services = {}
@@ -813,19 +782,17 @@ class TestUnifiedBaseManager(unittest.TestCase):
 
 
 class TestUnifiedBaseManagerIntegration(unittest.TestCase):
-    """测试统一基础管理器集成功能"""
+    """测试统一基础管理器集成功�?""
 
     def test_full_system_integration(self):
         """测试完整系统集成"""
         try:
             # 修复导入路径
-            from core.base.unified_base_manager import UnifiedBaseManager
+            from zinfra.base.unified_base_manager import UnifiedBaseManager
 
-            # 创建一个具体的子类来测试
-            class TestManager(UnifiedBaseManager):
+            # 创建一个具体的子类来测�?            class TestManager(UnifiedBaseManager):
                 def _initialize(self, **kwargs):
-                    pass  # 空实现用于测试
-
+                    pass  # 空实现用于测�?
                 def initialize(self):
                     self.initialized = True
 
@@ -865,11 +832,9 @@ class TestUnifiedBaseManagerIntegration(unittest.TestCase):
             manager.initialize()
             manager.start()
 
-            # 验证系统状态
-            self.assertTrue(manager.is_running())
+            # 验证系统状�?            self.assertTrue(manager.is_running())
 
-            # 获取健康状态
-            health = manager.get_health_status()
+            # 获取健康状�?            health = manager.get_health_status()
             self.assertIn("overall_status", health)
 
             # 停止系统

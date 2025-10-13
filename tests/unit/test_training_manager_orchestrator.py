@@ -1,7 +1,5 @@
 """
-TrainingManager 编排器模式单元测试
-覆盖正常分支、异常分支、边界输入
-"""
+TrainingManager 编排器模式单元测�?覆盖正常分支、异常分支、边界输�?"""
 
 from datetime import datetime, timedelta
 from unittest.mock import patch
@@ -37,8 +35,7 @@ class TestTrainingManagerOrchestrator:
 
         result = self.training_manager.submit_task(task_config)
 
-        # 验证返回值
-        assert result == "unit_test_001"
+        # 验证返回�?        assert result == "unit_test_001"
 
         # 验证任务已添加到队列
         task_status = self.training_manager.get_task_status("unit_test_001")
@@ -55,11 +52,10 @@ class TestTrainingManagerOrchestrator:
             dependencies=[],
         )
 
-        # 第一次提交成功
-        self.training_manager.submit_task(task_config)
+        # 第一次提交成�?        self.training_manager.submit_task(task_config)
 
         # 第二次提交相同ID应该抛出异常
-        with pytest.raises(ValueError, match="任务ID已存在"):
+        with pytest.raises(ValueError, match="任务ID已存�?):
             self.training_manager.submit_task(task_config)
 
     def test_submit_task_queue_full(self):
@@ -78,8 +74,7 @@ class TestTrainingManagerOrchestrator:
             )
             self.training_manager.submit_task(task_config)
 
-        # 现在队列应该已满，再提交一个任务应该失败
-        task_config = TrainingTaskConfig(
+        # 现在队列应该已满，再提交一个任务应该失�?        task_config = TrainingTaskConfig(
             task_id="queue_full_test",
             task_type=TrainingTaskType.STAGE_ONE,
             priority=TrainingTaskPriority.LOW,
@@ -91,9 +86,8 @@ class TestTrainingManagerOrchestrator:
             self.training_manager.submit_task(task_config)
 
     def test_get_task_status_existing_task(self):
-        """测试获取已存在任务状态"""
-        # 先提交任务
-        task_config = TrainingTaskConfig(
+        """测试获取已存在任务状�?""
+        # 先提交任�?        task_config = TrainingTaskConfig(
             task_id="status_test_001",
             task_type=TrainingTaskType.STAGE_TWO,
             priority=TrainingTaskPriority.HIGH,
@@ -102,8 +96,7 @@ class TestTrainingManagerOrchestrator:
         )
         self.training_manager.submit_task(task_config)
 
-        # 获取任务状态
-        result = self.training_manager.get_task_status("status_test_001")
+        # 获取任务状�?        result = self.training_manager.get_task_status("status_test_001")
 
         assert isinstance(result, TrainingTaskResult)
         assert result.task_id == "status_test_001"
@@ -111,12 +104,12 @@ class TestTrainingManagerOrchestrator:
         assert result.error_message is None
 
     def test_get_task_status_nonexistent_task(self):
-        """测试获取不存在任务状态"""
-        with pytest.raises(ValueError, match="任务不存在"):
+        """测试获取不存在任务状�?""
+        with pytest.raises(ValueError, match="任务不存�?):
             self.training_manager.get_task_status("nonexistent_task_id")
 
     def test_cancel_task_pending(self):
-        """测试取消待处理任务"""
+        """测试取消待处理任�?""
         # 提交任务
         task_config = TrainingTaskConfig(
             task_id="cancel_test_001",
@@ -137,9 +130,8 @@ class TestTrainingManagerOrchestrator:
         assert task_status.status == TrainingTaskStatus.CANCELLED
 
     def test_cancel_task_running(self):
-        """测试取消正在运行的任务"""
-        # 提交并模拟运行中的任务
-        task_config = TrainingTaskConfig(
+        """测试取消正在运行的任�?""
+        # 提交并模拟运行中的任�?        task_config = TrainingTaskConfig(
             task_id="cancel_running_test",
             task_type=TrainingTaskType.STAGE_ONE,
             priority=TrainingTaskPriority.HIGH,
@@ -148,8 +140,7 @@ class TestTrainingManagerOrchestrator:
         )
         self.training_manager.submit_task(task_config)
 
-        # 手动设置状态为运行中
-        task_results = self.training_manager.active_tasks
+        # 手动设置状态为运行�?        task_results = self.training_manager.active_tasks
         task_results["cancel_running_test"].status = TrainingTaskStatus.RUNNING
 
         # 取消任务
@@ -162,9 +153,8 @@ class TestTrainingManagerOrchestrator:
         assert task_status.status == TrainingTaskStatus.CANCELLED
 
     def test_cancel_task_completed(self):
-        """测试取消已完成任务"""
-        # 提交并模拟已完成的任务
-        task_config = TrainingTaskConfig(
+        """测试取消已完成任�?""
+        # 提交并模拟已完成的任�?        task_config = TrainingTaskConfig(
             task_id="cancel_completed_test",
             task_type=TrainingTaskType.STAGE_TWO,
             priority=TrainingTaskPriority.LOW,
@@ -173,22 +163,20 @@ class TestTrainingManagerOrchestrator:
         )
         self.training_manager.submit_task(task_config)
 
-        # 手动设置状态为已完成
-        task_results = self.training_manager.active_tasks
+        # 手动设置状态为已完�?        task_results = self.training_manager.active_tasks
         task_results["cancel_completed_test"].status = TrainingTaskStatus.COMPLETED
 
-        # 尝试取消已完成任务
-        result = self.training_manager.cancel_task("cancel_completed_test")
+        # 尝试取消已完成任�?        result = self.training_manager.cancel_task("cancel_completed_test")
 
         assert result is False  # 不能取消已完成的任务
 
     def test_cancel_task_nonexistent(self):
         """测试取消不存在的任务"""
-        with pytest.raises(ValueError, match="任务不存在"):
+        with pytest.raises(ValueError, match="任务不存�?):
             self.training_manager.cancel_task("nonexistent_cancel_task")
 
     def test_list_tasks_all(self):
-        """测试列出所有任务"""
+        """测试列出所有任�?""
         # 提交多个不同状态的任务
         task_configs = [
             TrainingTaskConfig(
@@ -204,21 +192,18 @@ class TestTrainingManagerOrchestrator:
         for config in task_configs:
             self.training_manager.submit_task(config)
 
-        # 获取所有任务
-        all_tasks = self.training_manager.list_tasks()
+        # 获取所有任�?        all_tasks = self.training_manager.list_tasks()
 
         assert len(all_tasks) >= 3
         assert all(isinstance(task, TrainingTaskResult) for task in all_tasks)
 
-        # 验证包含我们提交的任务
-        task_ids = {task.task_id for task in all_tasks}
+        # 验证包含我们提交的任�?        task_ids = {task.task_id for task in all_tasks}
         for i in range(3):
             assert f"list_test_{i}" in task_ids
 
     def test_list_tasks_by_status(self):
-        """测试按状态过滤任务列表"""
-        # 提交任务并设置不同状态
-        task_configs = [
+        """测试按状态过滤任务列�?""
+        # 提交任务并设置不同状�?        task_configs = [
             ("pending_task", TrainingTaskStatus.PENDING),
             ("running_task", TrainingTaskStatus.RUNNING),
             ("completed_task", TrainingTaskStatus.COMPLETED),
@@ -234,11 +219,9 @@ class TestTrainingManagerOrchestrator:
                 dependencies=[],
             )
             self.training_manager.submit_task(config)
-            # 手动设置状态
-            self.training_manager.active_tasks[task_id].status = status
+            # 手动设置状�?            self.training_manager.active_tasks[task_id].status = status
 
-        # 测试按状态过滤
-        pending_tasks = self.training_manager.list_tasks(TrainingTaskStatus.PENDING)
+        # 测试按状态过�?        pending_tasks = self.training_manager.list_tasks(TrainingTaskStatus.PENDING)
         running_tasks = self.training_manager.list_tasks(TrainingTaskStatus.RUNNING)
         completed_tasks = self.training_manager.list_tasks(TrainingTaskStatus.COMPLETED)
         failed_tasks = self.training_manager.list_tasks(TrainingTaskStatus.FAILED)
@@ -249,16 +232,14 @@ class TestTrainingManagerOrchestrator:
         assert any(task.task_id == "completed_task" for task in completed_tasks)
         assert any(task.task_id == "failed_task" for task in failed_tasks)
 
-        # 验证状态正确
-        assert all(task.status == TrainingTaskStatus.PENDING for task in pending_tasks)
+        # 验证状态正�?        assert all(task.status == TrainingTaskStatus.PENDING for task in pending_tasks)
         assert all(task.status == TrainingTaskStatus.RUNNING for task in running_tasks)
         assert all(task.status == TrainingTaskStatus.COMPLETED for task in completed_tasks)
         assert all(task.status == TrainingTaskStatus.FAILED for task in failed_tasks)
 
     def test_get_orchestrator_status(self):
-        """测试获取编排器状态"""
-        # 提交一些任务
-        for i in range(5):
+        """测试获取编排器状�?""
+        # 提交一些任�?        for i in range(5):
             config = TrainingTaskConfig(
                 task_id=f"orchestrator_status_test_{i}",
                 task_type=TrainingTaskType.STAGE_ONE,
@@ -268,17 +249,14 @@ class TestTrainingManagerOrchestrator:
             )
             self.training_manager.submit_task(config)
 
-        # 手动设置不同状态
-        task_results = self.training_manager.active_tasks
+        # 手动设置不同状�?        task_results = self.training_manager.active_tasks
         task_results["orchestrator_status_test_1"].status = TrainingTaskStatus.RUNNING
         task_results["orchestrator_status_test_2"].status = TrainingTaskStatus.COMPLETED
         task_results["orchestrator_status_test_3"].status = TrainingTaskStatus.FAILED
 
-        # 获取编排器状态
-        status = self.training_manager.get_orchestrator_status()
+        # 获取编排器状�?        status = self.training_manager.get_orchestrator_status()
 
-        # 验证状态结构
-        assert isinstance(status, dict)
+        # 验证状态结�?        assert isinstance(status, dict)
         assert "active_tasks_count" in status
         assert "pending_tasks" in status
         assert "running_tasks" in status
@@ -288,11 +266,9 @@ class TestTrainingManagerOrchestrator:
         assert "legacy_mode_enabled" in status
 
         # 验证计数正确
-        assert status["pending_tasks"] >= 2  # 至少有2个待处理任务
-        assert status["running_tasks"] >= 1  # 至少有1个运行中任务
-        assert status["completed_tasks"] >= 1  # 至少有1个完成任务
-        assert status["failed_tasks"] >= 1  # 至少有1个失败任务
-        assert status["max_concurrent_tasks"] == 3
+        assert status["pending_tasks"] >= 2  # 至少�?个待处理任务
+        assert status["running_tasks"] >= 1  # 至少�?个运行中任务
+        assert status["completed_tasks"] >= 1  # 至少�?个完成任�?        assert status["failed_tasks"] >= 1  # 至少�?个失败任�?        assert status["max_concurrent_tasks"] == 3
         assert status["legacy_mode_enabled"] is True
 
     def test_backward_compatibility_stage_one(self):
@@ -302,8 +278,7 @@ class TestTrainingManagerOrchestrator:
 
             result = self.training_manager.stage_one_training("20240101", "20240131")
 
-            # 验证调用了遗留方法
-            mock_legacy.assert_called_once_with("20240101", "20240131")
+            # 验证调用了遗留方�?            mock_legacy.assert_called_once_with("20240101", "20240131")
 
             # 验证返回结果
             assert result["status"] == "completed"
@@ -316,15 +291,14 @@ class TestTrainingManagerOrchestrator:
 
             result = self.training_manager.stage_two_training(recent_days=10, training_rounds=5)
 
-            # 验证调用了遗留方法
-            mock_legacy.assert_called_once_with(10, 5)
+            # 验证调用了遗留方�?            mock_legacy.assert_called_once_with(10, 5)
 
             # 验证返回结果
             assert result["status"] == "completed"
             assert result["rounds_completed"] == 5
 
     def test_task_priority_ordering(self):
-        """测试任务优先级排序"""
+        """测试任务优先级排�?""
         # 提交不同优先级的任务
         priorities = [
             TrainingTaskPriority.LOW,
@@ -343,36 +317,29 @@ class TestTrainingManagerOrchestrator:
             )
             self.training_manager.submit_task(config)
 
-        # 获取所有任务并验证优先级排序
-        all_tasks = self.training_manager.list_tasks()
+        # 获取所有任务并验证优先级排�?        all_tasks = self.training_manager.list_tasks()
         priority_tasks = [task for task in all_tasks if task.task_id.startswith("priority_test_")]
 
-        # 验证CRITICAL优先级任务排在前面
-        critical_tasks = [task for task in priority_tasks if "priority_test_1" in task.task_id]
+        # 验证CRITICAL优先级任务排在前�?        critical_tasks = [task for task in priority_tasks if "priority_test_1" in task.task_id]
         assert len(critical_tasks) == 1
 
     def test_task_timeout_handling(self):
         """测试任务超时处理"""
-        # 创建一个短超时的任务配置
-        task_config = TrainingTaskConfig(
+        # 创建一个短超时的任务配�?        task_config = TrainingTaskConfig(
             task_id="timeout_test",
             task_type=TrainingTaskType.STAGE_ONE,
             priority=TrainingTaskPriority.MEDIUM,
             parameters={},
             dependencies=[],
-            timeout_seconds=1,  # 1秒超时
-        )
+            timeout_seconds=1,  # 1秒超�?        )
 
         self.training_manager.submit_task(task_config)
 
-        # 检查任务状态
-        task_result = self.training_manager.active_tasks["timeout_test"]
+        # 检查任务状�?        task_result = self.training_manager.active_tasks["timeout_test"]
         task_result.status = TrainingTaskStatus.RUNNING
         task_result.started_at = datetime.now() - timedelta(seconds=2)
 
-        # 检查超时任务应该被标记为失败
-        # 注意：这里需要实际的超时检查逻辑，当前只是验证数据结构
-        task_result = self.training_manager.get_task_status("timeout_test")
+        # 检查超时任务应该被标记为失�?        # 注意：这里需要实际的超时检查逻辑，当前只是验证数据结�?        task_result = self.training_manager.get_task_status("timeout_test")
         assert task_result.started_at is not None
 
     def test_task_retry_mechanism(self):
@@ -399,8 +366,7 @@ class TestTrainingManagerOrchestrator:
         max_concurrent = self.training_manager.orchestrator_config["max_concurrent_tasks"]
         assert max_concurrent == 3
 
-        # 提交超过限制数量的任务
-        for i in range(max_concurrent + 2):
+        # 提交超过限制数量的任�?        for i in range(max_concurrent + 2):
             config = TrainingTaskConfig(
                 task_id=f"concurrent_test_{i}",
                 task_type=TrainingTaskType.STAGE_ONE,
@@ -447,8 +413,7 @@ class TestTrainingManagerOrchestrator:
 
     def test_error_handling_invalid_task_type(self):
         """测试无效任务类型错误处理"""
-        # 这个测试验证枚举类型的有效性
-        valid_types = list(TrainingTaskType)
+        # 这个测试验证枚举类型的有效�?        valid_types = list(TrainingTaskType)
         assert TrainingTaskType.STAGE_ONE in valid_types
         assert TrainingTaskType.STAGE_TWO in valid_types
         assert TrainingTaskType.MODEL_TRAINING in valid_types

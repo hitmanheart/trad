@@ -8,15 +8,13 @@ from .base_agent import RLAgent
 
 
 class GeneticTrader(RLAgent):
-    """
-    遗传算法交易者，继承自RLAgent，但针对遗传算法交易特化。
+    """遗传算法交易者，继承自RLAgent，但针对遗传算法交易特化。
     - 它不使用经验回放或梯度下降等强化学习，而是通过基因交叉操作来进化。
     - `act` 方法被重写，以直接使用其固有的"基因"（模型权重）做出决策，而不依赖于探索率（epsilon）。
     """
 
     def __init__(self, state_size, action_size, config=None, gene=None):
-        """
-        初始化遗传算法交易者。
+        """初始化遗传算法交易者。
         :param state_size: 状态空间的大小。
         :param action_size: 动作空间的大小。
         :param config: 配置字典，可以包含遗传算法特定的超参数。
@@ -27,8 +25,7 @@ class GeneticTrader(RLAgent):
             self.set_weights(gene)
 
     def act(self, state):
-        """
-        完全基于当前基因（模型权重）做出确定性决策，无探索行为。
+        """完全基于当前基因（模型权重）做出确定性决策，无探索行为。
         """
         # 确保状态是正确的形状(1, state_size)
         state = np.reshape(state, [1, self.state_size])
@@ -36,20 +33,17 @@ class GeneticTrader(RLAgent):
         return np.argmax(q_values)
 
     def get_gene(self):
-        """
-        获取当前交易者的基因（即模型权重）。
+        """获取当前交易者的基因（即模型权重）。
         """
         return self.model.get_weights()
 
     def set_gene(self, gene):
-        """
-        设置当前交易者的基因（即模型权重）。
+        """设置当前交易者的基因（即模型权重）。
         """
         self.model.set_weights(gene)
 
     def mutate(self, mutation_rate=0.01, mutation_strength=0.1):
-        """
-        对基因进行变异。
+        """对基因进行变异。
         :param mutation_rate: 基因中每个权重发生变异的概率。
         :param mutation_strength: 变异的强度（噪声的大小）。
         """
@@ -58,7 +52,7 @@ class GeneticTrader(RLAgent):
         for layer_weights in gene:
             mutation_mask = (np.random.rand(*layer_weights.shape) < mutation_rate).astype(float)
             random_perturbation = np.array(
-                [secrets.SystemRandom().gauss(0, 1) for _ in range(np.prod(layer_weights.shape))]
+                [secrets.SystemRandom().gauss(0, 1) for _ in range(np.prod(layer_weights.shape))],
             ).reshape(layer_weights.shape)
 
             mutated_layer = layer_weights + (
@@ -70,8 +64,7 @@ class GeneticTrader(RLAgent):
 
 
 def crossover(parent1_config: dict, parent2_config: dict):
-    """
-    执行两个父代交易者的配置交叉，生成两个新的子代配置。
+    """执行两个父代交易者的配置交叉，生成两个新的子代配置。
     这里使用单点交叉法。
     :param parent1_config: 父代1的配置。
     :param parent2_config: 父代2的配置。

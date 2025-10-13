@@ -1,0 +1,359 @@
+"""进度渲染器组件
+
+用于在Streamlit界面中显示各种进度信息，包括下载进度、处理进度等。
+支持多种进度显示样式和实时更新。
+"""
+
+import time
+from datetime import datetime, timedelta
+from typing import Any
+
+import streamlit as st
+
+from zinfra.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+class ProgressRenderer:
+    """进度渲染器"""
+
+    def __init__(self):
+        """初始化进度渲染器"""
+        self.progress_bars = {}  # 存储进度条引用
+        self.status_containers = {}  # 存储状态容器引用
+
+    def render_download_progress(self, task_name: str, progress: float,
+                               status: str = "进行中", details: dict | None = None) -> None:
+        """渲染下载进度
+        
+        Args:
+            task_name: 任务名称
+            progress: 进度值 (0.0-1.0)
+            status: 状态描述
+            details: 详细信息
+
+        """
+        try:
+            # 创建进度显示区域
+            with st.container():
+                col1, col2, col3 = st.columns([3, 1, 1])
+
+                with col1:
+                    st.write(f"**{task_name}**")
+
+                with col2:
+                    st.write(f"{progress:.1%}")
+
+                with col3:
+                    # 状态指示器
+                    if status == "完成":
+                        st.success("✅ 完成")
+                    elif status == "错误":
+                        st.error("❌ 错误")
+                    elif status == "暂停":
+                        st.warning("⏸️ 暂停")
+                    else:
+                        st.info("🔄 进行中")
+
+                # 进度条
+                progress_bar = st.progress(progress)
+                self.progress_bars[task_name] = progress_bar
+
+                # 详细信息
+                if details:
+                    with st.expander("详细信息", expanded=False):
+                        for key, value in details.items():
+                            st.write(f"**{key}**: {value}")
+
+        except Exception as e:
+            logger.error(f"渲染下载进度失败: {e}")
+            st.error(f"显示进度时出错: {e!s}")
+
+    def render_batch_progress(self, batch_name: str, completed: int,
+                            total: int, current_item: str | None = None) -> None:
+        """渲染批处理进度
+        
+        Args:
+            batch_name: 批处理名称
+            completed: 已完成数量
+            total: 总数量
+            current_item: 当前处理项目
+
+        """
+        try:
+            progress = completed / total if total > 0 else 0
+
+            st.subheader(f"📊 {batch_name}")
+
+            # 进度信息
+            col1, col2 = st.columns([3, 1])
+            with col1:
+                st.progress(progress)
+            with col2:
+                st.metric("进度", f"{completed}/{total}")
+
+            # 当前处理项目
+            if current_item:
+                st.info(f"正在处理: {current_item}")
+
+            # 预计完成时间（简单估算）
+            if completed > 0 and completed < total:
+                avg_time_per_item = 2  # 假设每项2秒
+                remaining_items = total - completed
+                eta_seconds = remaining_items * avg_time_per_item
+                eta = datetime.now() + timedelta(seconds=eta_seconds)
+                st.write(f"预计完成时间: {eta.strftime('%H:%M:%S')}")
+
+        except Exception as e:
+            logger.error(f"渲染批处理进度失败: {e}")
+            st.error(f"显示批处理进度时出错: {e!s}")
+
+    def render_multi_task_progress(self, tasks: list[dict[str, Any]]) -> None:
+        """渲染多任务进度
+        
+        Args:
+            tasks: 任务列表，每个任务包含name, progress, status等字段
+
+        """
+        try:
+            st.subheader("🔄 任务进度总览")
+
+            if not tasks:
+                st.info("暂无进行中的任务")
+                return
+
+            # 总体进度
+            total_progress = sum(task.get("progress", 0) for task in tasks) / len(tasks)
+            st.progress(total_progress)
+            st.write(f"总体进度: {total_progress:.1%}")
+
+            # 各任务详情
+            for i, task in enumerate(tasks):
+                with st.container():
+                    col1, col2, col3, col4 = st.columns([3, 1, 1, 1])
+
+                    with col1:
+                        st.write(task.get("name", f"任务 {i+1}"))
+
+                    with col2:
+                        progress = task.get("progress", 0)
+                        st.write(f"{progress:.1%}")
+
+                    with col3:
+                        status = task.get("status", "未知")
+                        if status == "完成":
+                            st.success("完成")
+                        elif status == "错误":
+                            st.error("错误")
+                        elif status == "进行中":
+                            st.info("进行中")
+                        else:
+                            st.write(status)
+
+                    with col4:
+                        # 操作按钮
+                        if status == "进行中":
+                            if st.button("暂停", key=f"pause_{i}"):
+                                st.info(f"已暂停任务: {task.get('name')}")
+                        elif status == "暂停":
+                            if st.button("继续", key=f"resume_{i}"):
+                                st.info(f"已恢复任务: {task.get('name')}")
+
+                    # 任务进度条
+                    st.progress(task.get("progress", 0))
+
+                    st.divider()
+
+        except Exception as e:
+            logger.error(f"渲染多任务进度失败: {e}")
+            st.error(f"显示多任务进度时出错: {e!s}")
+
+    def render_system_status(self, status_data: dict[str, Any]) -> None:
+        """渲染系统状态
+        
+        Args:
+            status_data: 系统状态数据
+
+        """
+        try:
+            st.subheader("🖥️ 系统状态")
+
+            # 系统指标
+            col1, col2, col3, col4 = st.columns(4)
+
+            with col1:
+                cpu_usage = status_data.get("cpu_usage", 0)
+                st.metric("CPU使用率", f"{cpu_usage:.1f}%")
+                if cpu_usage > 80:
+                    st.warning("CPU使用率较高")
+
+            with col2:
+                memory_usage = status_data.get("memory_usage", 0)
+                st.metric("内存使用率", f"{memory_usage:.1f}%")
+                if memory_usage > 85:
+                    st.warning("内存使用率较高")
+
+            with col3:
+                disk_usage = status_data.get("disk_usage", 0)
+                st.metric("磁盘使用率", f"{disk_usage:.1f}%")
+                if disk_usage > 90:
+                    st.error("磁盘空间不足")
+
+            with col4:
+                active_tasks = status_data.get("active_tasks", 0)
+                st.metric("活跃任务", str(active_tasks))
+
+            # 服务状态
+            services = status_data.get("services", {})
+            if services:
+                st.write("**服务状态:**")
+                for service_name, service_status in services.items():
+                    col1, col2 = st.columns([3, 1])
+                    with col1:
+                        st.write(service_name)
+                    with col2:
+                        if service_status == "运行中":
+                            st.success("🟢 运行中")
+                        elif service_status == "已停止":
+                            st.error("🔴 已停止")
+                        else:
+                            st.warning(f"🟡 {service_status}")
+
+        except Exception as e:
+            logger.error(f"渲染系统状态失败: {e}")
+            st.error(f"显示系统状态时出错: {e!s}")
+
+    def render_data_processing_progress(self, stage: str, progress: float,
+                                      processed_count: int, total_count: int,
+                                      current_file: str | None = None) -> None:
+        """渲染数据处理进度
+        
+        Args:
+            stage: 处理阶段
+            progress: 进度值
+            processed_count: 已处理数量
+            total_count: 总数量
+            current_file: 当前处理文件
+
+        """
+        try:
+            st.subheader(f"📈 数据处理 - {stage}")
+
+            # 进度条和统计
+            col1, col2 = st.columns([3, 1])
+            with col1:
+                st.progress(progress)
+            with col2:
+                st.metric("进度", f"{processed_count}/{total_count}")
+
+            # 当前处理文件
+            if current_file:
+                st.info(f"正在处理: {current_file}")
+
+            # 处理速度估算
+            if processed_count > 0:
+                # 简单的速度估算（假设每秒处理5个文件）
+                files_per_second = 5
+                remaining_files = total_count - processed_count
+                eta_seconds = remaining_files / files_per_second
+
+                if eta_seconds > 0:
+                    eta = datetime.now() + timedelta(seconds=eta_seconds)
+                    st.write(f"预计完成: {eta.strftime('%H:%M:%S')}")
+                    st.write(f"处理速度: ~{files_per_second} 文件/秒")
+
+        except Exception as e:
+            logger.error(f"渲染数据处理进度失败: {e}")
+            st.error(f"显示数据处理进度时出错: {e!s}")
+
+    def update_progress(self, task_name: str, progress: float) -> None:
+        """更新指定任务的进度
+        
+        Args:
+            task_name: 任务名称
+            progress: 新的进度值
+
+        """
+        try:
+            if task_name in self.progress_bars:
+                self.progress_bars[task_name].progress(progress)
+        except Exception as e:
+            logger.error(f"更新进度失败: {e}")
+
+    def clear_progress(self, task_name: str) -> None:
+        """清除指定任务的进度显示
+        
+        Args:
+            task_name: 任务名称
+
+        """
+        try:
+            if task_name in self.progress_bars:
+                del self.progress_bars[task_name]
+            if task_name in self.status_containers:
+                del self.status_containers[task_name]
+        except Exception as e:
+            logger.error(f"清除进度显示失败: {e}")
+
+    def render_loading_spinner(self, message: str = "加载中...") -> None:
+        """渲染加载动画
+        
+        Args:
+            message: 加载消息
+
+        """
+        try:
+            with st.spinner(message):
+                time.sleep(0.1)  # 短暂延迟以显示动画
+        except Exception as e:
+            logger.error(f"渲染加载动画失败: {e}")
+
+
+# 全局进度渲染器实例
+_progress_renderer = None
+
+def get_progress_renderer() -> ProgressRenderer:
+    """获取全局进度渲染器实例"""
+    global _progress_renderer
+    if _progress_renderer is None:
+        _progress_renderer = ProgressRenderer()
+    return _progress_renderer
+
+
+# 便捷函数
+def show_download_progress(task_name: str, progress: float, status: str = "进行中",
+                          details: dict | None = None) -> None:
+    """显示下载进度的便捷函数"""
+    renderer = get_progress_renderer()
+    renderer.render_download_progress(task_name, progress, status, details)
+
+
+def show_batch_progress(batch_name: str, completed: int, total: int,
+                       current_item: str | None = None) -> None:
+    """显示批处理进度的便捷函数"""
+    renderer = get_progress_renderer()
+    renderer.render_batch_progress(batch_name, completed, total, current_item)
+
+
+def show_system_status(status_data: dict[str, Any]) -> None:
+    """显示系统状态的便捷函数"""
+    renderer = get_progress_renderer()
+    renderer.render_system_status(status_data)
+
+
+def show_loading(message: str = "加载中...") -> None:
+    """显示加载动画的便捷函数"""
+    renderer = get_progress_renderer()
+    renderer.render_loading_spinner(message)
+
+
+# 导出所有公共类和函数
+__all__ = [
+    "ProgressRenderer",
+    "get_progress_renderer",
+    "show_batch_progress",
+    "show_download_progress",
+    "show_loading",
+    "show_system_status",
+]

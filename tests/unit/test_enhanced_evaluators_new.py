@@ -1,10 +1,6 @@
 """
-增强评估器测试套件 - 新版本
-
-验证重构后的函数式评估器功能完整性，包括：
-1. RL增强评估功能完整性
-2. 监督学习增强评估功能完整性
-3. UnifiedTrainingEvaluator增强功能
+增强评估器测试套�?- 新版�?
+验证重构后的函数式评估器功能完整性，包括�?1. RL增强评估功能完整�?2. 监督学习增强评估功能完整�?3. UnifiedTrainingEvaluator增强功能
 """
 
 from unittest.mock import Mock, patch
@@ -28,7 +24,7 @@ from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEval
 
 
 class TestRLEnhancedEvaluator:
-    """RL增强评估功能测试类"""
+    """RL增强评估功能测试�?""
 
     @pytest.fixture
     def mock_rl_model(self):
@@ -64,8 +60,7 @@ class TestRLEnhancedEvaluator:
 
         enhanced_config = {'detailed_analysis': True}
 
-        # 模拟gym可用的情况
-        with patch('strategies.ai_traders.evaluators.rl_enhanced.GYM_AVAILABLE', True):
+        # 模拟gym可用的情�?        with patch('strategies.ai_traders.evaluators.rl_enhanced.GYM_AVAILABLE', True):
             with patch(
                 'strategies.ai_traders.evaluators.rl_enhanced._evaluate_policy_safe'
             ) as mock_eval_policy:
@@ -105,7 +100,7 @@ class TestRLEnhancedEvaluator:
 
 
 class TestSupervisedEnhancedEvaluator:
-    """监督学习增强评估功能测试类"""
+    """监督学习增强评估功能测试�?""
 
     @pytest.fixture
     def mock_supervised_model(self):
@@ -176,11 +171,11 @@ class TestSupervisedEnhancedEvaluator:
 
 
 class TestUnifiedTrainingEvaluatorIntegration:
-    """统一训练评估器集成测试"""
+    """统一训练评估器集成测�?""
 
     @pytest.fixture
     def unified_evaluator(self):
-        """创建统一评估器实例"""
+        """创建统一评估器实�?""
         config = {
             'enhanced_config': {'detailed_analysis': True}
         }
@@ -190,8 +185,7 @@ class TestUnifiedTrainingEvaluatorIntegration:
         """测试统一评估器初始化"""
         assert unified_evaluator is not None
 
-        # 检查健康状态
-        health = unified_evaluator.health_check()
+        # 检查健康状�?        health = unified_evaluator.health_check()
         assert health['status'] == 'healthy'
         assert health['components']['rl_enhanced'] is True
         assert health['components']['supervised_enhanced'] is True
@@ -217,7 +211,7 @@ class TestUnifiedTrainingEvaluatorIntegration:
         assert result.evaluator_type == EvaluatorType.RL_UNIFIED
 
     def test_unified_evaluator_supervised_evaluation(self, unified_evaluator):
-        """测试统一评估器监督学习评估功能"""
+        """测试统一评估器监督学习评估功�?""
         config = EvaluationConfig(
             evaluator_type=EvaluatorType.SUPERVISED_UNIFIED,
             evaluation_mode=EvaluationMode.TRAINING,

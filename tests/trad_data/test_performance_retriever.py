@@ -12,7 +12,6 @@ from trad_data.performance_retriever import PerformanceRetriever
 @pytest.fixture
 def db_config():
     """Provides a standard database configuration for tests."""
-
     return {
         "host": "mock_mongo",
         "port": 27017,
@@ -24,7 +23,6 @@ def db_config():
 @patch("trad_data.performance_retriever.MongoClient")
 def test_connection_success(mock_mongo_client, db_config):
     """Test that the retriever connects to MongoDB successfully."""
-
     # Arrange
 
     mock_client = MagicMock()
@@ -38,7 +36,7 @@ def test_connection_success(mock_mongo_client, db_config):
     # Assert
 
     mock_mongo_client.assert_called_once_with(
-        db_config["host"], db_config["port"], serverSelectionTimeoutMS=5000
+        db_config["host"], db_config["port"], serverSelectionTimeoutMS=5000,
     )
 
     mock_client.admin.command.assert_called_once_with("ismaster")
@@ -51,7 +49,6 @@ def test_connection_success(mock_mongo_client, db_config):
 @patch("trad_data.performance_retriever.MongoClient")
 def test_connection_failure(mock_mongo_client, db_config):
     """Test that the retriever handles connection failures gracefully."""
-
     # Arrange
 
     mock_mongo_client.side_effect = ConnectionFailure("Mock connection error")
@@ -67,7 +64,6 @@ def test_connection_failure(mock_mongo_client, db_config):
 
 def test_retriever_disabled_without_config():
     """Test that the retriever is disabled if no config is provided."""
-
     retriever = PerformanceRetriever(db_config=None)
 
     assert retriever.client is None
@@ -84,7 +80,6 @@ def test_retriever_disabled_without_config():
 @patch("trad_data.performance_retriever.MongoClient")
 def test_get_performance_success(mock_mongo_client, db_config):
     """Test retrieving performance data for a strategy."""
-
     # Arrange
 
     mock_collection = MagicMock()
@@ -128,7 +123,6 @@ def test_get_performance_success(mock_mongo_client, db_config):
 @patch("trad_data.performance_retriever.MongoClient")
 def test_get_performance_with_date_range(mock_mongo_client, db_config):
     """Test retrieving performance data with a date range."""
-
     # Arrange
 
     mock_collection = MagicMock()
@@ -161,7 +155,6 @@ def test_get_performance_with_date_range(mock_mongo_client, db_config):
 @patch("trad_data.performance_retriever.MongoClient")
 def test_get_performance_no_data_found(mock_mongo_client, db_config):
     """Test that an empty DataFrame is returned when no data is found."""
-
     # Arrange
 
     mock_collection = MagicMock()

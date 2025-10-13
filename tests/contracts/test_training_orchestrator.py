@@ -1,6 +1,5 @@
 """
-TrainingManager 编排器模式契约测试
-确保接口签名、字段完整性、错误码约定清晰
+TrainingManager 编排器模式契约测�?确保接口签名、字段完整性、错误码约定清晰
 """
 
 from datetime import datetime
@@ -21,14 +20,14 @@ from strategies.training_manager import TrainingManager
 
 
 class TestTrainingOrchestratorContract:
-    """训练编排器契约测试"""
+    """训练编排器契约测�?""
 
     def setup_method(self):
         """测试前置设置"""
         self.training_manager = TrainingManager()
 
     def test_interface_implementation(self):
-        """测试接口实现完整性"""
+        """测试接口实现完整�?""
         # 验证TrainingManager实现了TrainingOrchestratorInterface
         assert isinstance(self.training_manager, TrainingOrchestratorInterface)
 
@@ -63,9 +62,8 @@ class TestTrainingOrchestratorContract:
         assert result == task_config.task_id
 
     def test_get_task_status_signature(self):
-        """测试get_task_status方法签名和返回结构"""
-        # 先提交一个任务
-        task_config = TrainingTaskConfig(
+        """测试get_task_status方法签名和返回结�?""
+        # 先提交一个任�?        task_config = TrainingTaskConfig(
             task_id="test_task_002",
             task_type=TrainingTaskType.STAGE_TWO,
             priority=TrainingTaskPriority.MEDIUM,
@@ -74,24 +72,21 @@ class TestTrainingOrchestratorContract:
         )
         self.training_manager.submit_task(task_config)
 
-        # 测试获取任务状态
-        result = self.training_manager.get_task_status("test_task_002")
+        # 测试获取任务状�?        result = self.training_manager.get_task_status("test_task_002")
 
-        # 验证返回类型和字段
-        assert isinstance(result, TrainingTaskResult)
+        # 验证返回类型和字�?        assert isinstance(result, TrainingTaskResult)
         assert result.task_id == "test_task_002"
         assert isinstance(result.status, TrainingTaskStatus)
         assert result.status == TrainingTaskStatus.PENDING
 
     def test_get_task_status_error_handling(self):
         """测试get_task_status错误处理"""
-        with pytest.raises(ValueError, match="任务不存在"):
+        with pytest.raises(ValueError, match="任务不存�?):
             self.training_manager.get_task_status("nonexistent_task")
 
     def test_cancel_task_signature(self):
         """测试cancel_task方法签名"""
-        # 先提交一个任务
-        task_config = TrainingTaskConfig(
+        # 先提交一个任�?        task_config = TrainingTaskConfig(
             task_id="test_task_003",
             task_type=TrainingTaskType.MODEL_TRAINING,
             priority=TrainingTaskPriority.LOW,
@@ -122,19 +117,17 @@ class TestTrainingOrchestratorContract:
             )
             self.training_manager.submit_task(task_config)
 
-        # 测试列出所有任务
-        all_tasks = self.training_manager.list_tasks()
+        # 测试列出所有任�?        all_tasks = self.training_manager.list_tasks()
         assert isinstance(all_tasks, list)
         assert len(all_tasks) >= 3
         assert all(isinstance(task, TrainingTaskResult) for task in all_tasks)
 
-        # 测试按状态过滤
-        pending_tasks = self.training_manager.list_tasks(TrainingTaskStatus.PENDING)
+        # 测试按状态过�?        pending_tasks = self.training_manager.list_tasks(TrainingTaskStatus.PENDING)
         assert isinstance(pending_tasks, list)
         assert all(task.status == TrainingTaskStatus.PENDING for task in pending_tasks)
 
     def test_get_orchestrator_status_signature(self):
-        """测试get_orchestrator_status方法签名和返回结构"""
+        """测试get_orchestrator_status方法签名和返回结�?""
         result = self.training_manager.get_orchestrator_status()
 
         # 验证返回类型和必需字段
@@ -159,8 +152,7 @@ class TestTrainingOrchestratorContract:
         assert hasattr(self.training_manager, "stage_one_training")
         assert callable(self.training_manager.stage_one_training)
 
-        # 测试参数签名（不实际执行训练）
-        with patch.object(self.training_manager, "_legacy_stage_one_training") as mock_legacy:
+        # 测试参数签名（不实际执行训练�?        with patch.object(self.training_manager, "_legacy_stage_one_training") as mock_legacy:
             self.training_manager.stage_one_training("20240101", "20240131")
             mock_legacy.assert_called_once_with("20240101", "20240131")
 
@@ -170,13 +162,12 @@ class TestTrainingOrchestratorContract:
         assert hasattr(self.training_manager, "stage_two_training")
         assert callable(self.training_manager.stage_two_training)
 
-        # 测试参数签名（不实际执行训练）
-        with patch.object(self.training_manager, "_legacy_stage_two_training") as mock_legacy:
+        # 测试参数签名（不实际执行训练�?        with patch.object(self.training_manager, "_legacy_stage_two_training") as mock_legacy:
             self.training_manager.stage_two_training(recent_days=10, training_rounds=2)
             mock_legacy.assert_called_once_with(10, 2)
 
     def test_io_alignment_mapping(self):
-        """测试I/O对齐矩阵映射正确性"""
+        """测试I/O对齐矩阵映射正确�?""
         # 测试参数映射
         legacy_params = {"start_date": "20240101", "end_date": "20240131"}
 
@@ -187,8 +178,7 @@ class TestTrainingOrchestratorContract:
                 param_key = new_path.split("parameters.")[1]
                 assert param_key == legacy_key
 
-        # 测试状态映射
-        for new_status, legacy_status in IOAlignment.STATUS_MAPPING.items():
+        # 测试状态映�?        for new_status, legacy_status in IOAlignment.STATUS_MAPPING.items():
             assert isinstance(new_status, TrainingTaskStatus)
             assert isinstance(legacy_status, str)
 
@@ -214,7 +204,7 @@ class TestTrainingOrchestratorContract:
         assert isinstance(task_config.created_at, datetime)
 
     def test_task_result_structure(self):
-        """测试任务结果结构完整性"""
+        """测试任务结果结构完整�?""
         task_result = TrainingTaskResult(
             task_id="result_test",
             status=TrainingTaskStatus.COMPLETED,
@@ -235,7 +225,7 @@ class TestTrainingOrchestratorContract:
         assert isinstance(task_result.execution_time_seconds, float)
 
     def test_enum_completeness(self):
-        """测试枚举定义完整性"""
+        """测试枚举定义完整�?""
         # 验证TrainingTaskType包含所有必需类型
         expected_task_types = {
             "STAGE_ONE",
@@ -247,22 +237,20 @@ class TestTrainingOrchestratorContract:
         actual_task_types = {task_type.name for task_type in TrainingTaskType}
         assert expected_task_types.issubset(actual_task_types)
 
-        # 验证TrainingTaskStatus包含所有必需状态
-        expected_statuses = {"PENDING", "RUNNING", "COMPLETED", "FAILED", "CANCELLED"}
+        # 验证TrainingTaskStatus包含所有必需状�?        expected_statuses = {"PENDING", "RUNNING", "COMPLETED", "FAILED", "CANCELLED"}
         actual_statuses = {status.name for status in TrainingTaskStatus}
         assert expected_statuses.issubset(actual_statuses)
 
-        # 验证TrainingTaskPriority包含所有必需优先级
-        expected_priorities = {"LOW", "MEDIUM", "HIGH", "CRITICAL"}
+        # 验证TrainingTaskPriority包含所有必需优先�?        expected_priorities = {"LOW", "MEDIUM", "HIGH", "CRITICAL"}
         actual_priorities = {priority.name for priority in TrainingTaskPriority}
         assert expected_priorities.issubset(actual_priorities)
 
 
 class TestTrainingManagerConfiguration:
-    """训练管理器配置测试"""
+    """训练管理器配置测�?""
 
     def test_default_configuration(self):
-        """测试默认配置正确性"""
+        """测试默认配置正确�?""
         training_manager = TrainingManager()
 
         config = training_manager.orchestrator_config

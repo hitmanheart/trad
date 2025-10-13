@@ -13,7 +13,7 @@ import unittest
 
 
 class TestConfigValidator(unittest.TestCase):
-    """测试配置验证器"""
+    """测试配置验证�?""
 
     def setUp(self):
         """测试前置设置"""
@@ -40,7 +40,7 @@ class TestConfigValidator(unittest.TestCase):
     def test_validate_config_structure_valid(self):
         """测试有效配置结构验证"""
         try:
-            from core.config.config_validator import validate_config_structure
+            from zinfra.config.config_validator import validate_config_structure
 
             # 成功场景：无异常即通过
             validate_config_structure(self.test_config)
@@ -62,15 +62,11 @@ class TestConfigValidator(unittest.TestCase):
     def test_validate_config_structure_invalid(self):
         """测试无效配置结构验证"""
         invalid_configs = [
-            None,  # None值
-            "string",  # 字符串
-            [],  # 列表
-            {},  # 空字典
-            {"cache": {}},  # 缺少必需键
-        ]
+            None,  # None�?            "string",  # 字符�?            [],  # 列表
+            {},  # 空字�?            {"cache": {}},  # 缺少必需�?        ]
 
         try:
-            from core.config.config_validator import validate_config_structure
+            from zinfra.config.config_validator import validate_config_structure
 
             for invalid_config in invalid_configs:
                 with self.subTest(config=invalid_config):
@@ -103,14 +99,13 @@ class TestConfigValidator(unittest.TestCase):
         ]
 
         invalid_cache_configs = [
-            {},  # 空配置
-            {"size": 1000},  # 缺少type
+            {},  # 空配�?            {"size": 1000},  # 缺少type
             {"type": "invalid"},  # 无效type
             {"type": "memory", "size": -1},  # 无效size
         ]
 
         try:
-            from core.config.config_validator import validate_cache_config
+            from zinfra.config.config_validator import validate_cache_config
 
             # 测试有效配置
             for config in valid_cache_configs:
@@ -152,14 +147,13 @@ class TestConfigValidator(unittest.TestCase):
         ]
 
         invalid_data_configs = [
-            {},  # 空配置
-            {"timeout": 30},  # 缺少batch_size
+            {},  # 空配�?            {"timeout": 30},  # 缺少batch_size
             {"batch_size": 0},  # 无效batch_size
             {"batch_size": 100, "timeout": -1},  # 无效timeout
         ]
 
         try:
-            from core.config.config_validator import validate_data_config
+            from zinfra.config.config_validator import validate_data_config
 
             # 测试有效配置
             for config in valid_data_configs:
@@ -200,15 +194,14 @@ class TestConfigValidator(unittest.TestCase):
         ]
 
         invalid_service_configs = [
-            {},  # 空配置
-            {"port": 8080},  # 缺少enabled
+            {},  # 空配�?            {"port": 8080},  # 缺少enabled
             {"enabled": True},  # 缺少port
             {"enabled": True, "port": -1},  # 无效port
             {"enabled": True, "port": 70000},  # 端口超出范围
         ]
 
         try:
-            from core.config.config_validator import validate_services_config
+            from zinfra.config.config_validator import validate_services_config
 
             # 测试有效配置
             for config in valid_service_configs:
@@ -244,7 +237,7 @@ class TestConfigValidator(unittest.TestCase):
     def test_load_and_validate_config_file(self):
         """测试从文件加载和验证配置"""
         try:
-            from core.config.config_validator import load_and_validate_config
+            from zinfra.config.config_validator import load_and_validate_config
 
             # 测试有效配置文件
             result = load_and_validate_config(self.config_file)
@@ -262,7 +255,7 @@ class TestConfigValidator(unittest.TestCase):
                     config = json.load(f)
                 # 基本验证
                 if not isinstance(config, dict):
-                    raise ValueError("配置必须是字典格式")
+                    raise ValueError("配置必须是字典格�?)
                 return config
 
             result = load_and_validate_config(self.config_file)
@@ -282,7 +275,7 @@ class TestConfigValidator(unittest.TestCase):
         }
 
         try:
-            from core.config.config_validator import validate_config_with_schema
+            from zinfra.config.config_validator import validate_config_with_schema
 
             # 测试有效配置
             # 成功场景：无异常即通过
@@ -317,7 +310,7 @@ class TestConfigValidator(unittest.TestCase):
         }
 
         try:
-            from core.config.config_validator import get_validation_errors
+            from zinfra.config.config_validator import get_validation_errors
 
             errors = get_validation_errors(invalid_config)
             self.assertIsInstance(errors, list)
@@ -328,7 +321,7 @@ class TestConfigValidator(unittest.TestCase):
             def get_validation_errors(config):
                 errors = []
                 if not isinstance(config, dict):
-                    errors.append("配置必须是字典类型")
+                    errors.append("配置必须是字典类�?)
                     return errors
 
                 required_sections = ["cache", "data", "services"]
@@ -345,7 +338,7 @@ class TestConfigValidator(unittest.TestCase):
     def test_config_validator_class(self):
         """测试配置验证器类"""
         try:
-            from core.config.config_validator import ConfigValidator
+            from zinfra.config.config_validator import ConfigValidator
 
             validator = ConfigValidator()
 
@@ -370,8 +363,8 @@ class TestConfigValidator(unittest.TestCase):
                 def validate(self, config):
                     self.errors = []
                     if not isinstance(config, dict):
-                        self.errors.append("配置必须是字典类型")
-                        raise AssertionError("配置必须是字典类型")
+                        self.errors.append("配置必须是字典类�?)
+                        raise AssertionError("配置必须是字典类�?)
 
                     required_sections = ["cache", "data", "services"]
                     for section in required_sections:
@@ -391,10 +384,10 @@ class TestConfigValidator(unittest.TestCase):
 
 
 class TestConfigValidatorIntegration(unittest.TestCase):
-    """测试配置验证器集成功能"""
+    """测试配置验证器集成功�?""
 
     def test_full_validation_workflow(self):
-        """测试完整验证工作流"""
+        """测试完整验证工作�?""
         # 模拟完整验证流程
         validation_steps = [
             ("structure", True),
@@ -405,8 +398,7 @@ class TestConfigValidatorIntegration(unittest.TestCase):
 
         for step, expected in validation_steps:
             with self.subTest(step=step):
-                # 这里可以调用具体的验证函数
-                # 由于模块可能不存在，我们模拟验证结果
+                # 这里可以调用具体的验证函�?                # 由于模块可能不存在，我们模拟验证结果
                 result = True  # 假设验证通过
                 self.assertEqual(result, expected)
 
@@ -419,14 +411,12 @@ class TestConfigValidatorIntegration(unittest.TestCase):
         # }
 
         # 模拟错误收集
-        # expected_errors = ["无效的缓存类型", "批次大小必须大于0", "端口号超出有效范围"]
+        # expected_errors = ["无效的缓存类�?, "批次大小必须大于0", "端口号超出有效范�?]
 
-        # 这里应该调用实际的验证函数
-        # 由于模块可能不存在，我们模拟错误列表
+        # 这里应该调用实际的验证函�?        # 由于模块可能不存在，我们模拟错误列表
         errors = []  # 实际应该从验证器获取
 
-        # 验证错误报告的结构
-        self.assertIsInstance(errors, list)
+        # 验证错误报告的结�?        self.assertIsInstance(errors, list)
 
 
 if __name__ == "__main__":

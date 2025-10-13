@@ -1,10 +1,8 @@
 """
 评估契约测试模块
 
-验证evaluation_contracts.py中定义的数据类的完整性、一致性和契约遵守情况。
-测试覆盖：1. 数据类字段完整性 2. 类型注解正确性 3. 默认值合理性 4. 序列化/反序列化
-5. 契约一致性
-"""
+验证evaluation_contracts.py中定义的数据类的完整性、一致性和契约遵守情况。测试覆盖：1. 数据类字段完整性 2. 类型注解正确性 3. 默认值合理性 4. 序列化/反序列化
+5. 契约一致性"""
 
 from datetime import datetime
 
@@ -22,7 +20,7 @@ from contracts.unified_evaluator_schema import (
 
 
 class TestPerformanceMetrics:
-    """统一性能指标测试（40字段）"""
+    """统一性能指标测试。40字段。"""
 
     def test_default_initialization(self):
         """测试默认初始化"""
@@ -166,7 +164,7 @@ class TestPerformanceMetrics:
         """测试默认值的合理性"""
         metrics = PerformanceMetrics()
 
-        # 整数字段应该为0
+        # 整数字段应该是0
         int_fields = {"total_trades", "winning_trades", "losing_trades"}
 
         for field in PerformanceMetrics.field_names():
@@ -197,7 +195,7 @@ class TestEvaluationConfig:
         assert config.end_date == "2023-12-31"
 
     def test_default_values(self):
-        """测试默认值"""
+        """测试默认�?""
         config = EvaluationConfig(
             evaluator_type=EvaluatorType.SSOT,
             evaluation_mode=EvaluationMode.TRAINING,
@@ -376,7 +374,7 @@ class TestContractConsistency:
         # 验证所有评估器类型都有对应的字符串值
         expected_types = {"ssot_evaluator", "backtest_engine", "autogen_evaluator", "unified_evaluator", "rl_unified_evaluator"}
         actual_types = {e.value for e in EvaluatorType}
-        
+
         assert actual_types == expected_types, f"评估器类型不匹配: 期望 {expected_types}, 实际 {actual_types}"
 
     def test_evaluation_mode_consistency(self):
@@ -384,19 +382,19 @@ class TestContractConsistency:
         # 验证所有评估模式都有对应的字符串值
         expected_modes = {
             "training",
-            "validation", 
+            "validation",
             "testing",
             "production",
             "backtesting"
         }
         actual_modes = {e.value for e in EvaluationMode}
-        
+
         assert actual_modes == expected_modes, f"评估模式不匹配: 期望 {expected_modes}, 实际 {actual_modes}"
 
     def test_metrics_field_consistency(self):
         """测试指标字段一致性"""
-        # 创建完整的评估结果
-        result = EvaluationResult(
+        # 创建完整的评估结果但不存储到变量中，因为我们只需要检查字段
+        _ = EvaluationResult(
             evaluator_type=EvaluatorType.UNIFIED_EVALUATOR,
             evaluation_mode=EvaluationMode.TRAINING,
         )
@@ -405,10 +403,10 @@ class TestContractConsistency:
         expected_fields = {
             # 基础指标
             "total_return",
-            "annualized_return", 
+            "annualized_return",
             "max_drawdown",
             "sharpe_ratio",
-            
+
             # 风险指标
             "volatility",
             "downside_deviation",
@@ -416,21 +414,21 @@ class TestContractConsistency:
             "cvar_95",
             "beta",
             "alpha",
-            
+
             # 效率指标
             "information_ratio",
             "treynor_ratio",
             "calmar_ratio",
             "sortino_ratio",
             "omega_ratio",
-            
+
             # 稳定性指标
             "win_rate",
             "profit_factor",
             "recovery_factor",
             "ulcer_index",
             "sterling_ratio",
-            
+
             # 行为指标
             "total_trades",
             "winning_trades",
@@ -440,45 +438,48 @@ class TestContractConsistency:
             "avg_loss_return",
             "largest_win",
             "largest_loss",
-            
+
             # 时间序列指标
             "consecutive_wins",
             "consecutive_losses",
             "avg_trade_duration",
             "avg_win_duration",
             "avg_loss_duration",
-            
+
             # 高级分析指标
             "tail_ratio",
             "common_sense_ratio",
             "skewness",
             "kurtosis",
-            
+
             # 适应性指标
             "volatility_adaptation",
             "regime_detection_accuracy",
             "dynamic_correlation",
             "market_timing_ability",
-            
+
             # 新颖性指标
             "novelty_score",
             "diversity_index",
-            
+
+
             # RL 指标和综合得分
             "rl_reward_sum",
-            "rl_episode_length", 
+            "rl_episode_length",
             "composite_score"
         }
-        
+
         actual_fields = set(PerformanceMetrics.field_names())
-        
-        # 检查是否有缺失的字段
+        actual_fields_count = len(actual_fields)
+
+        # 检查缺失字段
         missing_fields = expected_fields - actual_fields
         extra_fields = actual_fields - expected_fields
-        
-        assert len(missing_fields) == 0, f"缺少字段: {missing_fields}"
-        assert len(extra_fields) == 0, f"多余字段: {extra_fields}"
+
+        assert len(missing_fields) == 0, "缺少字段: {}".format(missing_fields)
+        assert len(extra_fields) == 0, "多余字段: {}".format(extra_fields)
         assert len(actual_fields) == 40, f"期望40个字段，实际{len(actual_fields)}个"
+        # 验证字段总数
 
 
 

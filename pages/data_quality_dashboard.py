@@ -1,97 +1,25 @@
-import json
+"""兼容性重定向文件
+为了保持向后兼容，此文件重定向到新位置的数据质量仪表板
+"""
+
 import os
+import sys
 
-import pandas as pd
-import streamlit as st
+# 添加项目根目录到路径
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-st.set_page_config(page_title="数据质量报告", layout="wide")
+# 导入并执行新位置的页面
+try:
+    # 导入新位置的模块
+    import importlib.util
 
-st.title("数据质量报告")
+    new_path = os.path.join(os.path.dirname(__file__), "zui", "pages", "data_quality_dashboard.py")
+    spec = importlib.util.spec_from_file_location("data_quality_dashboard", new_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
 
-
-def get_latest_report(report_dir="data_cache/quality_reports"):
-    """Finds the latest data quality report in the specified directory."""
-    if not os.path.exists(report_dir):
-        return None
-
-    files = [os.path.join(report_dir, f) for f in os.listdir(report_dir) if f.endswith(".json")]
-
-    if not files:
-        return None
-
-    return max(files, key=os.path.getctime)
-
-
-def load_report_data(report_path):
-    """Loads the data from a JSON report file."""
-    try:
-        with open(report_path, encoding="utf-8") as f:
-            return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError) as e:
-        st.error(f"加载报告失败: {e}")
-        return None
-
-
-def display_summary(summary):
-    """Displays the summary section of the report."""
-    st.header("报告概要")
-    if not summary:
-        st.warning("报告中无概要信息。")
-        return
-
-    cols = st.columns(4)
-    cols[0].metric("总行数", summary.get("total_rows", "N/A"))
-    cols[1].metric("总字段数", summary.get("total_fields", "N/A"))
-    cols[2].metric("缺失率", f"{summary.get('missing_ratio', 0):.2%}")
-    cols[3].metric("异常值率", f"{summary.get('outlier_ratio', 0):.2%}")
-
-
-def display_detail_section(title, data, columns_to_display=None):
-    """Generic function to display a detail section with a title and data."""
-    with st.expander(f"{title} ({len(data)} 条记录)", expanded=False):
-        if not data:
-            st.info("无相关数据。")
-            return
-
-        # If data is a list of dicts, convert to DataFrame
-        if isinstance(data, list):
-            df = pd.DataFrame(data)
-        elif isinstance(data, dict):
-            df = pd.DataFrame([data])
-        else:
-            st.write(data)
-            return
-
-        if columns_to_display:
-            df = df[columns_to_display]
-
-        st.dataframe(df)
-
-
-# --- Main Application ---
-report_file = get_latest_report()
-
-if not report_file:
-    st.warning("未找到数据质量报告。请先运行数据验证程序。")
-else:
-    st.success(f"成功加载报告文件: `{report_file}`")
-    report_data = load_report_data(report_file)
-
-    if report_data:
-        summary = report_data.get("summary")
-        display_summary(summary)
-
-        st.divider()
-
-        # Display detailed sections
-        display_detail_section("初始状态", report_data.get("initial_state", {}))
-        display_detail_section("最终状态", report_data.get("final_state", {}))
-        display_detail_section("重复检测", report_data.get("duplicates_detected", []))
-        display_detail_section(
-            "缺失值处理",
-            report_data.get("missing_values_handled", []),
-        )
-        display_detail_section(
-            "异常值检测",
-            report_data.get("outliers_detected", []),
-        )
+except Exception as e:
+    import streamlit as st
+    st.error(f"页面重定向失败: {e}")
+    st.info("数据质量仪表板已迁移到 zui/pages/data_quality_dashboard.py")
+    st.info("请更新您的访问路径或直接访问新位置的文件")

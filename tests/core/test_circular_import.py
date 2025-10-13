@@ -1,19 +1,14 @@
 try:
-    import core.app_config
+    import zinfra.app_config
+    _ = zinfra.app_config  # 防止未使用导入警�?
+    print("�?zinfra.app_config 导入成功")
 
-    _ = core.app_config  # 防止未使用导入警告
+    import zservices.strategy
+    _ = zservices.strategy  # 防止未使用导入警�?
+    print("�?zservices.strategy 导入成功")
 
-    print("✓ core.app_config 导入成功")
-
-    import services.strategy_generation_service
-
-    _ = services.strategy_generation_service  # 防止未使用导入警告
-
-    print("✓ services.strategy_generation_service 导入成功")
-
-    print("✓ 循环依赖测试通过！")
+    print("�?循环依赖测试通过�?)
 
 except ImportError as e:
-    print(f"✗ 导入失败: {e}")
-except Exception as e:
-    print(f"✗ 其他错误: {e}")
+    print(f"�?循环依赖测试失败: {e}")
+    exit(1)

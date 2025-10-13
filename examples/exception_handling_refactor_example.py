@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-异常处理重构示例
+"""异常处理重构示例
 展示如何使用异常处理装饰器重构原有的try-except模式
 """
 
@@ -8,13 +7,13 @@ from typing import Any
 
 import pandas as pd
 
-from core.exception_handlers import (
+from zinfra.exception_handlers import (
     ExceptionHandlingStrategy,
     data_exception_handler,
     exception_context,
     strategy_exception_handler,
 )
-from core.logging.log_config import get_logger
+from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
@@ -57,7 +56,7 @@ class DataMapperRefactorExample:
                         break
                     except Exception as e:
                         logger.warning(
-                            f"Column {col} cannot be converted to datetime, skipping: {e}"
+                            f"Column {col} cannot be converted to datetime, skipping: {e}",
                         )
                 else:
                     logger.error("No potential date column found in akshare data")
@@ -82,7 +81,7 @@ class DataMapperRefactorExample:
 
     # 使用新异常处理机制重构后的版本
     @data_exception_handler(
-        "map_akshare_fields", strategy=ExceptionHandlingStrategy.FALLBACK, fallback_value=None
+        "map_akshare_fields", strategy=ExceptionHandlingStrategy.FALLBACK, fallback_value=None,
     )
     def map_akshare_fields_new(self, df: pd.DataFrame) -> pd.DataFrame:
         """使用新异常处理机制的版本 - 消除重复推断"""
@@ -144,7 +143,7 @@ class DataMapperRefactorExample:
         return False
 
     @data_exception_handler(
-        "convert_date_column", strategy=ExceptionHandlingStrategy.SILENT, fallback_value=None
+        "convert_date_column", strategy=ExceptionHandlingStrategy.SILENT, fallback_value=None,
     )
     def _convert_date_column(self, df: pd.DataFrame) -> pd.DataFrame:
         """转换日期列格式"""
@@ -169,7 +168,7 @@ class StrategyManagerRefactorExample:
     # 使用新异常处理机制重构后的版本
     @strategy_exception_handler("initialize_strategy", strategy=ExceptionHandlingStrategy.FALLBACK)
     def initialize_strategy_new(self, adapter: Any, strategy_name: str) -> Any:
-        "使用新异常处理机制的版本 - 消除重复推理"
+        """使用新异常处理机制的版本 - 消除重复推理"""
         adapter.initialize()
         logger.info(f"RL策略 {strategy_name} 加载并实例化成功。")
         return adapter
@@ -183,7 +182,7 @@ if __name__ == "__main__":
             "日期": ["2023-01-01", "2023-01-02", "2023-01-03"],
             "开盘价": [100.0, 101.0, 102.0],
             "收盘价": [101.0, 102.0, 103.0],
-        }
+        },
     )
 
     # 测试数据映射器

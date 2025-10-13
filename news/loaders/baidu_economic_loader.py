@@ -1,5 +1,4 @@
-"""
-百度经济热点加载器 - 基于真实可用数据源，使用AkShare的news_economic_baidu接口获取实观经济和政策新闻
+"""百度经济热点加载器 - 基于真实可用数据源，使用AkShare的news_economic_baidu接口获取实观经济和政策新闻
 """
 
 from datetime import datetime
@@ -8,14 +7,13 @@ from typing import Any
 import akshare as ak
 import pandas as pd
 
-from core.logging.log_config import get_logger
+from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
 
 class BaiduEconomicLoader:
-    """
-    百度经济热点加载器
+    """百度经济热点加载器
     基于AkShare的news_economic_baidu接口，获取真实的实观经济和政策相关新闻。
     专注于政策解读、经济数据发布、央行政策等实观层面的信息。
     """
@@ -26,10 +24,10 @@ class BaiduEconomicLoader:
         self.source_weight = 0.9  # 政策类新闻权重较高
 
     def fetch_news_data(
-        self, start_date: str | None = None, end_date: str | None = None, limit: int = 50
+        self, start_date: str | None = None,
+        end_date: str | None = None, limit: int = 50,
     ) -> list[dict[str, Any]]:
-        """
-        获取百度经济热点数据
+        """获取百度经济热点数据
 
         Args:
             start_date: 开始日期(YYYY-MM-DD格式)
@@ -38,6 +36,7 @@ class BaiduEconomicLoader:
 
         Returns:
             标准化的经济热点数据列表，包含政策、经济数据等信息
+
         """
         try:
             # Akshare's baidu interface doesn't seem to have date filters,
@@ -49,7 +48,7 @@ class BaiduEconomicLoader:
 
             # 数据清洗和格式化
             economic_df["公布时间"] = pd.to_datetime(economic_df["公布时间"]).dt.strftime(
-                "%Y-%m-%d %H:%M:%S"
+                "%Y-%m-%d %H:%M:%S",
             )
             economic_df = economic_df.sort_values(by="公布时间", ascending=False)
 
@@ -154,12 +153,12 @@ class BaiduEconomicLoader:
         return news_list
 
     def fetch_policy_news(self, limit: int = 30) -> list[dict[str, Any]]:
-        """
-        获取政策新闻的快捷方法
+        """获取政策新闻的快捷方法
         Args:
             limit: 新闻数量限制
 
         Returns:
             政策新闻列表
+
         """
         return self.fetch_news_data(limit=limit)

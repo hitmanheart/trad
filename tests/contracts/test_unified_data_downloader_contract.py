@@ -1,8 +1,7 @@
 """
 UnifiedDataDownloader 契约测试
 
-验证重构前后的行为一致性，确保接口稳定性和功能正确性。
-"""
+验证重构前后的行为一致性，确保接口稳定性和功能正确性。"""
 
 import unittest
 from datetime import date
@@ -10,25 +9,28 @@ from unittest.mock import Mock, patch
 
 import pandas as pd
 
-from services.unified_data_downloader import UnifiedDataDownloader
+from zservices.data.unified_data_downloader import UnifiedDataDownloader
 
 
 class TestUnifiedDataDownloaderContract(unittest.TestCase):
     """UnifiedDataDownloader 契约测试"""
 
     def setUp(self):
-        """测试前准备"""
+        """设置测试环境"""
         self.mock_config_manager = Mock()
         self.mock_config_manager.get_config.return_value = {}
         
-        # Mock 依赖组件
-        with patch('services.unified_data_downloader.get_unified_data_manager'), \
-             patch('services.unified_data_downloader.SystemStatus'), \
-             patch('services.unified_data_downloader.GapAnalysisService'), \
-             patch('services.unified_data_downloader.DataValidator'), \
-             patch('services.unified_data_downloader.CatalogService'), \
-             patch('services.unified_data_downloader.DataValidationFramework'), \
-             patch('services.unified_data_downloader.StockPoolManager'):
+        # 模拟所有依�?        with (
+            patch('zservices.data.unified_data_downloader.ServiceOrchestrator'),
+            patch('zservices.data.unified_data_downloader.DataStatusChecker'),
+            patch('zservices.data.unified_data_downloader.GapAnalysisService'),
+            patch('zservices.data.unified_data_downloader.StockPoolManager'),
+            patch('zservices.data.unified_data_downloader.get_data_loader_factory'),
+            patch('zservices.data.unified_data_downloader.DataValidationFramework'),
+            patch('zservices.data.unified_data_downloader.DataValidator'),
+            patch('zservices.data.unified_data_downloader.get_path_manager'),
+            patch('zservices.data.unified_data_downloader.CatalogService'),
+        ):
             
             self.downloader = UnifiedDataDownloader(
                 config_manager=self.mock_config_manager
@@ -36,9 +38,10 @@ class TestUnifiedDataDownloaderContract(unittest.TestCase):
 
     def test_class_inheritance_contract(self):
         """测试类继承契约：确保继承了正确的基类和混入类"""
-        from core.base.unified_base_manager import UnifiedBaseManager
-        from core.interfaces import IDataDownloadService
-        from services.unified_downloader.gap_download_mixin import GapDownloadMixin
+        from zservices.unified_downloader.gap_download_mixin import GapDownloadMixin
+
+        from zcore.interfaces import IDataDownloadService
+        from zinfra.base.unified_base_manager import UnifiedBaseManager
         
         # 验证继承关系
         self.assertIsInstance(self.downloader, UnifiedBaseManager)
@@ -56,8 +59,7 @@ class TestUnifiedDataDownloaderContract(unittest.TestCase):
 
     def test_gap_download_mixin_integration(self):
         """测试 GapDownloadMixin 集成契约"""
-        # 验证混入类方法可用
-        self.assertTrue(hasattr(self.downloader, 'execute_gap_download_template'))
+        # 验证混入类方法可�?        self.assertTrue(hasattr(self.downloader, 'execute_gap_download_template'))
         
         # 验证方法签名
         import inspect
@@ -78,21 +80,17 @@ class TestUnifiedDataDownloaderContract(unittest.TestCase):
             'end_date': '2023-12-31'
         }]
         
-        # Mock 混入类方法
-        with patch.object(self.downloader, 'execute_gap_download_template') as mock_mixin_method:
+        # Mock 混入类方�?        with patch.object(self.downloader, 'execute_gap_download_template') as mock_mixin_method:
             mock_mixin_method.return_value = True
             
-            # Mock _get_dsm 方法以避免实际调用
-            with patch.object(self.downloader, '_get_dsm') as mock_dsm:
+            # Mock _get_dsm 方法以避免实际调�?            with patch.object(self.downloader, '_get_dsm') as mock_dsm:
                 mock_dsm.return_value = Mock()
                 
-                # 调用被测方法 - 使用正确的方法签名
-                result = self.downloader._execute_gap_download_template(
+                # 调用被测方法 - 使用正确的方法签�?                result = self.downloader._execute_gap_download_template(
                     gaps, 'stock', trace_id='test-trace-id'
                 )
                 
-                # 验证委托调用 - 检查是否正确调用了混入类方法
-                mock_mixin_method.assert_called_once()
+                # 验证委托调用 - 检查是否正确调用了混入类方�?                mock_mixin_method.assert_called_once()
                 call_args = mock_mixin_method.call_args
                 
                 # 验证调用参数
@@ -106,14 +104,13 @@ class TestUnifiedDataDownloaderContract(unittest.TestCase):
                 self.assertTrue(result)
 
     def test_validation_methods_use_unified_validator(self):
-        """测试验证方法使用统一验证器契约"""
+        """测试验证方法使用统一验证器契�?""
         # 验证方法存在
         self.assertTrue(hasattr(self.downloader, '_validate_and_save_stock_data'))
         self.assertTrue(hasattr(self.downloader, '_validate_and_save_fund_data'))
         self.assertTrue(hasattr(self.downloader, '_validate_and_save_index_data'))
         
-        # 验证统一验证器属性存在
-        self.assertTrue(hasattr(self.downloader, 'unified_validator'))
+        # 验证统一验证器属性存�?        self.assertTrue(hasattr(self.downloader, 'unified_validator'))
 
     @patch('services.unified_data_downloader.DataValidator')
     def test_validate_and_save_stock_data_contract(self, mock_validator_class):
@@ -190,7 +187,7 @@ class TestUnifiedDataDownloaderContract(unittest.TestCase):
         self.assertIn('data_type', params)
 
     def test_dry_run_analysis_interface_contract(self):
-        """测试干运行分析接口契约"""
+        """测试干运行分析接口契�?""
         # 验证方法存在且可调用
         self.assertTrue(callable(self.downloader.dry_run_analysis_interface))
         
@@ -213,7 +210,7 @@ class TestUnifiedDataDownloaderContract(unittest.TestCase):
         self.assertIn('data_types', params)
 
     def test_get_download_status_interface_contract(self):
-        """测试获取下载状态接口契约"""
+        """测试获取下载状态接口契�?""
         # 验证方法存在且可调用
         self.assertTrue(callable(self.downloader.get_download_status_interface))
 
@@ -223,7 +220,7 @@ class TestUnifiedDataDownloaderContract(unittest.TestCase):
         self.assertTrue(callable(self.downloader.cancel_download_interface))
 
     def test_backward_compatibility_contract(self):
-        """测试向后兼容性契约"""
+        """测试向后兼容性契�?""
         # 验证原有方法仍然存在
         legacy_methods = [
             'trigger_gap_based_download',
@@ -235,15 +232,13 @@ class TestUnifiedDataDownloaderContract(unittest.TestCase):
         
         for method_name in legacy_methods:
             self.assertTrue(hasattr(self.downloader, method_name),
-                          f"向后兼容方法 {method_name} 不存在")
+                          f"向后兼容方法 {method_name} 不存�?)
 
     def test_configuration_contract(self):
         """测试配置契约"""
-        # 验证配置管理器属性存在
-        self.assertTrue(hasattr(self.downloader, 'config_manager'))
+        # 验证配置管理器属性存�?        self.assertTrue(hasattr(self.downloader, 'config_manager'))
         
-        # 验证配置相关方法存在（从基类继承）
-        self.assertTrue(hasattr(self.downloader, 'get_config') or 
+        # 验证配置相关方法存在（从基类继承�?        self.assertTrue(hasattr(self.downloader, 'get_config') or 
                        hasattr(self.downloader.config_manager, 'get_config'))
 
     def test_audit_logging_contract(self):
@@ -253,11 +248,9 @@ class TestUnifiedDataDownloaderContract(unittest.TestCase):
 
     def test_error_handling_contract(self):
         """测试错误处理契约"""
-        # 验证错误处理装饰器应用（检查方法是否被装饰）
-        method = getattr(self.downloader, 'trigger_unified_download', None)
+        # 验证错误处理装饰器应用（检查方法是否被装饰�?        method = getattr(self.downloader, 'trigger_unified_download', None)
         self.assertIsNotNone(method)
-        # 检查是否有装饰器相关属性
-        self.assertTrue(callable(method))
+        # 检查是否有装饰器相关属�?        self.assertTrue(callable(method))
 
 
 if __name__ == '__main__':

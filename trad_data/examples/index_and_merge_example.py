@@ -1,6 +1,5 @@
 #!/usr/bin/env python
-"""
-索引管理和文件合并功能使用示例
+"""索引管理和文件合并功能使用示例
 """
 
 import logging
@@ -9,14 +8,15 @@ import pandas as pd
 
 # 配置日志
 logging.basicConfig(
-    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
 
 try:
-    from core.unified_data_manager import EnhancedDataManager as DataManager
-    from trad_data.index_manager import global_index_manager
     from trad_data.scripts.analyze_and_merge_stock_files import StockFileAnalyzer
+
+    from trad_data.index_manager import global_index_manager
+    from zinfra.persistence.unified_data_manager import UnifiedDataManager as DataManager
 except ImportError as e:
     logger.error(f"导入模块失败: {e}")
     exit(1)

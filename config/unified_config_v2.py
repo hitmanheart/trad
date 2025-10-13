@@ -71,11 +71,67 @@ class SystemConfig:
 
 @dataclass
 class TrainingConfig:
-    """训练配置"""
+    """训练配置 - 支持统一参数结构"""
 
+    # 基础训练参数
     epochs: int = 100
     batch_size: int = 32
     learning_rate: float = 0.001
+
+    # 评估参数
+    evaluation_episodes: int = 100
+    validation_split: float = 0.2
+
+    # 算法配置
+    algorithm: str = "ppo"
+
+    # 算法特定参数
+    algorithm_specific: dict[str, Any] = field(default_factory=lambda: {
+        "ppo": {
+            "rl_params": {
+                "n_steps": 2048,
+                "gamma": 0.99,
+                "gae_lambda": 0.95,
+                "clip_range": 0.2,
+                "ent_coef": 0.01,
+                "vf_coef": 0.5,
+                "max_grad_norm": 0.5,
+            },
+        },
+        "supervised": {
+            "sl_params": {
+                "optimizer": "adam",
+                "loss_function": "mse",
+                "weight_decay": 0.0001,
+                "scheduler": "cosine",
+            },
+        },
+        "sac": {
+            "rl_params": {
+                "buffer_size": 1000000,
+                "tau": 0.005,
+                "gamma": 0.99,
+                "target_update_interval": 1,
+                "gradient_steps": 1,
+            },
+        },
+    })
+
+    # 参数转换配置
+    parameter_conversion: dict[str, Any] = field(default_factory=lambda: {
+        "enabled": True,
+        "validation": True,
+        "auto_mapping": True,
+        "strict_mode": False,
+    })
+
+    # 训练环境配置
+    environment: dict[str, Any] = field(default_factory=lambda: {
+        "parallel_envs": 1,
+        "seed": 42,
+        "deterministic": False,
+        "device": "auto",
+    })
 
 
 @dataclass
@@ -97,6 +153,44 @@ class RiskManagementConfig:
 
 
 @dataclass
+class MoEConfig:
+    """MoE选股器配置"""
+
+    use_moe_v2: bool = False  # MoE v2开关
+    moe_rollout_percentage: int = 0  # 灰度比例
+    gating_network_params: dict = field(default_factory=lambda: {
+        "hidden_layers": [64, 32],
+        "dropout_rate": 0.2,
+        "learning_rate": 0.001,
+        "activation": "relu",
+    })  # 门控网络参数
+    expert_weights: dict = field(default_factory=lambda: {
+        "stable": 0.33,
+        "trend": 0.33,
+        "opportunistic": 0.34,
+    })  # 专家模型权重
+    feature_cache_enabled: bool = True  # 特征缓存开关
+    model_update_interval: int = 24  # 模型更新间隔（小时）
+    trace_audit_enabled: bool = True  # 审计追踪开关
+
+
+@dataclass
+class EnhancedMoEConfig(MoEConfig):
+    """增强版MoE配置"""
+
+    # 角色特定配置 - 使用字典存储，避免循环导入
+    role_configs: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    # 配置热更新开关
+    enable_config_hot_reload: bool = True
+    config_update_interval: int = 300  # 5分钟检查一次
+
+    # 特征重要性配置
+    feature_importance_update_frequency: str = "daily"  # daily, hourly, realtime
+    feature_importance_smoothing_factor: float = 0.1  # 平滑因子
+
+
+@dataclass
 class UnifiedConfig:
     """统一配置数据类"""
 
@@ -108,6 +202,7 @@ class UnifiedConfig:
     training: TrainingConfig = field(default_factory=TrainingConfig)
     backtest: BacktestConfig = field(default_factory=BacktestConfig)
     risk_management: RiskManagementConfig = field(default_factory=RiskManagementConfig)
+    moe: MoEConfig = field(default_factory=MoEConfig)
 
     # 路径配置
     model_save_path: str = "models"
@@ -125,6 +220,8 @@ class UnifiedConfig:
     fund_behavior: dict[str, Any] = field(default_factory=dict)
     data_download: dict[str, Any] = field(default_factory=dict)
     news_data_sources: dict[str, Any] = field(default_factory=dict)
+    visualization: dict[str, Any] = field(default_factory=dict)
+    evolution_enhancement: dict[str, Any] = field(default_factory=dict)
 
 
 class UnifiedConfigManagerV2:
@@ -206,6 +303,30 @@ class UnifiedConfigManagerV2:
             if hpo_data:
                 config_data["hpo"] = hpo_data
 
+        # 合并系统可视化配置
+        system_viz_config = config_dir / "system" / "visualization_config.yaml"
+        if system_viz_config.exists():
+            try:
+                import yaml
+                with open(system_viz_config, encoding="utf-8") as f:
+                    viz_data = yaml.safe_load(f)
+                if viz_data:
+                    config_data["visualization"] = viz_data
+            except Exception as e:
+                print(f"警告: 读取可视化配置文件失败: {e}")
+
+        # 合并进化增强配置
+        evolution_enhancement_config = config_dir / "system" / "evolution_enhancement_config.yaml"
+        if evolution_enhancement_config.exists():
+            try:
+                import yaml
+                with open(evolution_enhancement_config, encoding="utf-8") as f:
+                    evolution_data = yaml.safe_load(f)
+                if evolution_data:
+                    config_data["evolution_enhancement"] = evolution_data["evolution_enhancement"]
+            except Exception as e:
+                print(f"警告: 读取进化增强配置文件失败: {e}")
+
         # 合并策略目录下的配置
         strategies_dir = config_dir / "strategies"
         if strategies_dir.exists():
@@ -217,6 +338,13 @@ class UnifiedConfigManagerV2:
                     strategy_configs[strategy_name] = strategy_data
             if strategy_configs:
                 config_data.setdefault("strategies", {})["configs"] = strategy_configs
+
+        # 合并MoE配置
+        moe_config_path = config_dir / "strategies" / "moe_config.json"
+        if moe_config_path.exists():
+            moe_data = self._load_json_config(moe_config_path)
+            if moe_data:
+                config_data["moe_detailed"] = moe_data
 
     def _apply_env_overrides(self, config_data: dict[str, Any]) -> None:
         """应用环境变量覆盖"""
@@ -269,8 +397,7 @@ class UnifiedConfigManagerV2:
         try:
             if "." in value:
                 return float(value)
-            else:
-                return int(value)
+            return int(value)
         except ValueError:
             pass
 
@@ -336,10 +463,10 @@ class UnifiedConfigManagerV2:
         risk_management = RiskManagementConfig(
             base_max_drawdown=config_data.get("risk_management", {}).get("base_max_drawdown", 0.1),
             base_max_position_size=config_data.get("risk_management", {}).get(
-                "base_max_position_size", 0.3
+                "base_max_position_size", 0.3,
             ),
             base_daily_loss_limit=config_data.get("risk_management", {}).get(
-                "base_daily_loss_limit", 0.05
+                "base_daily_loss_limit", 0.05,
             ),
         )
 
@@ -365,6 +492,8 @@ class UnifiedConfigManagerV2:
             fund_behavior=config_data.get("fund_behavior", {}),
             data_download=config_data.get("data_download", {}),
             news_data_sources=config_data.get("news_data_sources", {}),
+            visualization=config_data.get("visualization", {}),
+            evolution_enhancement=config_data.get("evolution_enhancement", {}),
         )
 
     def _get_default_config(self) -> dict[str, Any]:
@@ -415,7 +544,56 @@ class UnifiedConfigManagerV2:
                 "python_unbuffered": 1,
                 "random_seed": 42,
             },
-            "training": {"epochs": 100, "batch_size": 32, "learning_rate": 0.001},
+            "training": {
+                "epochs": 100,
+                "batch_size": 32,
+                "learning_rate": 0.001,
+                "evaluation_episodes": 100,
+                "validation_split": 0.2,
+                "algorithm": "ppo",
+                "algorithm_specific": {
+                    "ppo": {
+                        "rl_params": {
+                            "n_steps": 2048,
+                            "gamma": 0.99,
+                            "gae_lambda": 0.95,
+                            "clip_range": 0.2,
+                            "ent_coef": 0.01,
+                            "vf_coef": 0.5,
+                            "max_grad_norm": 0.5,
+                        },
+                    },
+                    "supervised": {
+                        "sl_params": {
+                            "optimizer": "adam",
+                            "loss_function": "mse",
+                            "weight_decay": 0.0001,
+                            "scheduler": "cosine",
+                        },
+                    },
+                    "sac": {
+                        "rl_params": {
+                            "buffer_size": 1000000,
+                            "tau": 0.005,
+                            "gamma": 0.99,
+                            "target_update_interval": 1,
+                            "gradient_steps": 1,
+                        },
+                    },
+                },
+                "parameter_conversion": {
+                    "enabled": True,
+                    "validation": True,
+                    "auto_mapping": True,
+                    "strict_mode": False,
+                },
+                "environment": {
+                    "parallel_envs": 1,
+                    "seed": 42,
+                    "deterministic": False,
+                    "device": "auto",
+                },
+            },
             "backtest": {"default_duration": "3y", "max_workers": 4, "initial_capital": 100000.0},
             "risk_management": {
                 "base_max_drawdown": 0.1,
@@ -465,7 +643,53 @@ class UnifiedConfigManagerV2:
 
     def get_risk_management_config(self) -> RiskManagementConfig:
         """获取风险管理配置"""
-        return self.get_config().risk_management
+        return self._config.risk_management
+
+    def get_moe_config(self) -> MoEConfig:
+        """获取MoE配置"""
+        return self._config.moe
+
+    def get_moe_detailed_config(self) -> dict[str, Any]:
+        """获取详细MoE配置"""
+        return self._config_data.get("moe_detailed", {})
+
+    def get_evolution_enhancement_config(self, section: str | None = None) -> dict[str, Any]:
+        """获取进化增强配置"""
+        base_config = self.get_value("evolution_enhancement", {})
+        if section:
+            return base_config.get(section, {})
+        return base_config
+
+    def validate_evolution_enhancement_config(self) -> bool:
+        """验证进化增强配置"""
+        config = self.get_evolution_enhancement_config()
+
+        # 基本结构验证
+        required_sections = ["visualization", "zoned_evolution", "parameter_optimization"]
+        for section in required_sections:
+            if section not in config:
+                print(f"警告: 进化增强配置缺少必需的节: {section}")
+                return False
+
+        # 可视化配置验证
+        viz_config = config.get("visualization", {})
+        if not isinstance(viz_config.get("enabled"), bool):
+            print("警告: 可视化配置的enabled字段必须是布尔值")
+            return False
+
+        # 分区进化配置验证
+        zoned_config = config.get("zoned_evolution", {})
+        if not isinstance(zoned_config.get("enabled"), bool):
+            print("警告: 分区进化配置的enabled字段必须是布尔值")
+            return False
+
+        # 参数优化配置验证
+        param_config = config.get("parameter_optimization", {})
+        if not isinstance(param_config.get("enabled"), bool):
+            print("警告: 参数优化配置的enabled字段必须是布尔值")
+            return False
+
+        return True
 
     def get_value(self, key_path: str, default: Any = None) -> Any:
         """通过点分隔路径获取配置值"""
@@ -524,6 +748,12 @@ class UnifiedConfigManagerV2:
                 "epochs": self._config.training.epochs,
                 "batch_size": self._config.training.batch_size,
                 "learning_rate": self._config.training.learning_rate,
+                "evaluation_episodes": self._config.training.evaluation_episodes,
+                "validation_split": self._config.training.validation_split,
+                "algorithm": self._config.training.algorithm,
+                "algorithm_specific": self._config.training.algorithm_specific,
+                "parameter_conversion": self._config.training.parameter_conversion,
+                "environment": self._config.training.environment,
             },
             "backtest": {
                 "default_duration": self._config.backtest.default_duration,
@@ -548,6 +778,8 @@ class UnifiedConfigManagerV2:
             "fund_behavior": self._config.fund_behavior,
             "data_download": self._config.data_download,
             "news_data_sources": getattr(self._config, "news_data_sources", {}),
+            "visualization": getattr(self._config, "visualization", {}),
+            "evolution_enhancement": getattr(self._config, "evolution_enhancement", {}),
         }
 
     def reload_config(self) -> None:
@@ -604,6 +836,21 @@ def get_backtest_config() -> BacktestConfig:
 def get_risk_management_config() -> RiskManagementConfig:
     """获取风险管理配置"""
     return _unified_config_manager.get_risk_management_config()
+
+
+def get_moe_config() -> MoEConfig:
+    """获取MoE配置"""
+    return _unified_config_manager.get_moe_config()
+
+
+def get_moe_detailed_config() -> dict[str, Any]:
+    """获取详细MoE配置"""
+    return _unified_config_manager.get_moe_detailed_config()
+
+
+def get_evolution_enhancement_config(section: str | None = None) -> dict[str, Any]:
+    """获取进化增强配置"""
+    return _unified_config_manager.get_evolution_enhancement_config(section)
 
 
 def get_config_value(key_path: str, default: Any = None) -> Any:
@@ -717,3 +964,8 @@ def get_config(key_path: str = None, default: Any = None) -> Any:
     if key_path is None:
         return _unified_config_manager._config_to_dict()
     return legacy_adapter.get_config(key_path, default)
+
+
+def reload_config() -> None:
+    """重新加载配置"""
+    _unified_config_manager.reload_config()

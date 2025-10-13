@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-统一配置访问接口
+"""统一配置访问接口
 提供统一的配置访问方式，保持向后兼容性
 """
 
@@ -54,7 +53,7 @@ class UnifiedConfigManager:
         """获取回退配置"""
         return {
             "data_sources": {
-                "source_priority": {"stock_daily": ["tushare", "akshare", "baostock"]}
+                "source_priority": {"stock_daily": ["tushare", "akshare", "baostock"]},
             },
             "strategies": {
                 "available": ["trader_opportunistic"],
@@ -113,6 +112,7 @@ class UnifiedConfigManager:
 
         Returns:
             配置值或默认值
+
         """
         config = self._load_config()
 
@@ -154,6 +154,7 @@ class UnifiedConfigManager:
 
         Returns:
             策略配置字典
+
         """
         if strategy_name:
             # 先从strategy_configs中查找
@@ -164,8 +165,7 @@ class UnifiedConfigManager:
             # 回退到strategies配置
             strategies = self.get_config("strategies", {})
             return strategies.get(strategy_name, {})
-        else:
-            return self.get_config("strategies", {})
+        return self.get_config("strategies", {})
 
     def get_hpo_config(self, hpo_name: str | None = None) -> dict[str, Any]:
         """获取HPO配置
@@ -175,13 +175,13 @@ class UnifiedConfigManager:
 
         Returns:
             HPO配置字典
+
         """
         hpo_configs = self.get_config("hpo_configs", {})
 
         if hpo_name:
             return hpo_configs.get(hpo_name, {})
-        else:
-            return hpo_configs
+        return hpo_configs
 
     def get_minute_data_config(self) -> dict[str, Any]:
         """获取分钟数据配置"""
@@ -198,7 +198,7 @@ class UnifiedConfigManager:
     def get_training_config(self) -> dict[str, Any]:
         """获取训练配置"""
         return self.get_config(
-            "training", {"epochs": 100, "batch_size": 32, "learning_rate": 0.001}
+            "training", {"epochs": 100, "batch_size": 32, "learning_rate": 0.001},
         )
 
     def get_stock_pool_config(self) -> dict[str, Any]:
@@ -235,6 +235,7 @@ class UnifiedConfigManager:
 
         Returns:
             数据目录路径
+
         """
         from config.path_manager import get_path_manager
 
@@ -242,8 +243,7 @@ class UnifiedConfigManager:
 
         if sub_path:
             return path_manager.get_data_dir(sub_path)
-        else:
-            return path_manager.get_data_dir()
+        return path_manager.get_data_dir()
 
     def get_service_governance_config(self) -> dict[str, Any]:
         """获取服务治理配置"""
@@ -326,6 +326,7 @@ class UnifiedConfigManager:
 
         Returns:
             适配器配置字典
+
         """
         return self.get_config(
             f"service_governance.service_adapters.{adapter_name}",
@@ -353,13 +354,14 @@ class UnifiedConfigManager:
 
         Returns:
             (是否验证通过, 错误消息列表)
+
         """
         try:
             config = self.get_service_governance_config()
             return validate_service_governance_config(config)
         except Exception as e:
             logger.error(f"验证服务治理配置时发生异常: {e}")
-            return False, [f"配置验证异常: {str(e)}"]
+            return False, [f"配置验证异常: {e!s}"]
 
     def ensure_service_governance_config(self) -> dict[str, Any]:
         """确保服务治理配置存在且有效
@@ -368,6 +370,7 @@ class UnifiedConfigManager:
 
         Returns:
             有效的服务治理配置
+
         """
         try:
             # 尝试获取现有配置
@@ -387,7 +390,7 @@ class UnifiedConfigManager:
             return create_default_service_governance_config()
 
     def update_service_governance_config(
-        self, config: dict[str, Any], validate: bool = True
+        self, config: dict[str, Any], validate: bool = True,
     ) -> bool:
         """更新服务治理配置
 
@@ -397,6 +400,7 @@ class UnifiedConfigManager:
 
         Returns:
             更新是否成功
+
         """
         try:
             if validate:

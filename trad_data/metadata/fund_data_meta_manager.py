@@ -35,7 +35,7 @@ class FundDataMetaManager(DataMetaManager):
 
         # 支持的文件模式
         self.file_patterns = config.get(
-            "file_patterns", ["*.csv", "*fund*.csv", "*capital*.csv", "*money*.csv"]
+            "file_patterns", ["*.csv", "*fund*.csv", "*capital*.csv", "*money*.csv"],
         )
 
         # 日期列名候选
@@ -44,9 +44,12 @@ class FundDataMetaManager(DataMetaManager):
             ["date", "Date", "DATE", "trade_date", "trading_date", "日期", "交易日期"],
         )
 
-        # 资金数据类型
+        # 资金数据类型 - 扩展支持新的资金数据类型
         self.fund_data_types = config.get(
-            "fund_data_types", ["moneyflow", "capital_flow", "main_money", "retail_money"]
+            "fund_data_types", [
+                "moneyflow", "capital_flow", "main_money", "retail_money",
+                "dragon_tiger_list", "enhanced_money_flow", "institutional_flow",
+            ],
         )
 
         self.logger.info("资金数据元信息管理器初始化完成")
@@ -56,6 +59,7 @@ class FundDataMetaManager(DataMetaManager):
 
         Returns:
             资金数据目录路径
+
         """
         return self.data_root
 
@@ -64,6 +68,7 @@ class FundDataMetaManager(DataMetaManager):
 
         Returns:
             资金数据文件路径列表
+
         """
         data_files = []
 
@@ -91,6 +96,7 @@ class FundDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 或 None（如果无法提取）
+
         """
         try:
             # 首先尝试从文件名中提取日期
@@ -113,6 +119,7 @@ class FundDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 或 None
+
         """
         filename = file_path.stem
 
@@ -158,6 +165,7 @@ class FundDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 或 None
+
         """
         try:
             # 读取CSV文件的前几行和后几行来确定日期范围
@@ -202,6 +210,7 @@ class FundDataMetaManager(DataMetaManager):
 
         Returns:
             可能的日期列名列表
+
         """
         date_columns = []
 
@@ -225,10 +234,7 @@ class FundDataMetaManager(DataMetaManager):
 
         for col in df.columns:
             # 检查列名是否包含日期相关关键词
-            if any(name in str(col).lower() for name in ["date", "time", "日期", "时间"]):
-                date_columns.append(col)
-            # 检查是否是常见的日期列名
-            elif col in common_date_names:
+            if any(name in str(col).lower() for name in ["date", "time", "日期", "时间"]) or col in common_date_names:
                 date_columns.append(col)
             # 检查列的内容是否像日期
             else:
@@ -260,6 +266,7 @@ class FundDataMetaManager(DataMetaManager):
 
         Returns:
             解析后的日期对象或None
+
         """
         # 常见的日期格式
         date_formats = [
@@ -287,6 +294,7 @@ class FundDataMetaManager(DataMetaManager):
 
         Returns:
             最新数据日期或None
+
         """
         date_range = self.get_date_range()
         if date_range:
@@ -301,6 +309,7 @@ class FundDataMetaManager(DataMetaManager):
 
         Returns:
             数据是否为最新
+
         """
         latest_date = self.get_latest_data_date()
         if not latest_date:
@@ -315,6 +324,7 @@ class FundDataMetaManager(DataMetaManager):
 
         Returns:
             数据覆盖情况摘要
+
         """
         metadata = self.get_metadata()
         summary = metadata.get("summary", {})
@@ -345,6 +355,7 @@ class FundDataMetaManager(DataMetaManager):
 
         Returns:
             统一格式的摘要统计字典，包含资金数据特定信息
+
         """
         # 调用基类方法获取标准统计信息
         statistics = super().get_summary_statistics()
@@ -371,6 +382,7 @@ class FundDataMetaManager(DataMetaManager):
 
         Returns:
             股票代码或None
+
         """
         filename = file_path.stem
 
@@ -389,6 +401,7 @@ class FundDataMetaManager(DataMetaManager):
 
         Returns:
             数据类型或None
+
         """
         filename = file_path.stem
 
@@ -409,6 +422,7 @@ class FundDataMetaManager(DataMetaManager):
 
         Returns:
             质量问题列表
+
         """
         issues = []
 
@@ -456,6 +470,6 @@ class FundDataMetaManager(DataMetaManager):
                             issues.append(f"列{col}零值过多: {zero_count}/{len(df)}")
 
         except Exception as e:
-            issues.append(f"读取文件失败: {str(e)}")
+            issues.append(f"读取文件失败: {e!s}")
 
         return issues

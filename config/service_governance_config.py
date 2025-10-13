@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-服务治理配置管理
+"""服务治理配置管理
 
 提供服务治理相关的配置管理功能，包括：
 1. 健康监控配置
@@ -16,7 +15,7 @@ from enum import Enum
 from typing import Any
 
 from config.unified_config import UnifiedConfigManager
-from core.governance.health_monitor import HealthCheckStrategy
+from zservices.governance.health_monitor import HealthCheckStrategy
 
 
 class ServiceGovernanceEnvironment(Enum):
@@ -186,7 +185,7 @@ class ServiceGovernanceConfigManager:
             return ServiceGovernanceEnvironment.DEVELOPMENT
 
     def get_config(
-        self, environment: ServiceGovernanceEnvironment | None = None
+        self, environment: ServiceGovernanceEnvironment | None = None,
     ) -> ServiceGovernanceConfig:
         """获取服务治理配置"""
         env = environment or self._environment
@@ -312,7 +311,7 @@ class ServiceGovernanceConfigManager:
         return config
 
     def _merge_configs(
-        self, base_config: ServiceGovernanceConfig, env_overrides: dict[str, Any]
+        self, base_config: ServiceGovernanceConfig, env_overrides: dict[str, Any],
     ) -> ServiceGovernanceConfig:
         """合并基础配置和环境配置"""
         if not env_overrides:

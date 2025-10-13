@@ -1,0 +1,363 @@
+"""UI基础组件模块
+
+提供所有UI组件的基础类和通用功能，包括：
+- 基础UI组件类
+- 通用UI工具函数
+- 组件生命周期管理
+- 状态管理和缓存
+- 统一架构支持（qianyi-2迁移）
+"""
+
+from abc import ABC, abstractmethod
+from datetime import datetime
+from typing import Any
+
+import streamlit as st
+
+from share.interfaces.i_ui_component import IUIComponent
+from share.types.ui_types import ComponentMetadata, ComponentStatus, RenderContext
+from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.web_performance import get_web_performance_manager
+
+
+class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
+    """UI组件基类
+    
+    提供所有UI组件的基础功能：
+    - 组件初始化和配置
+    - 状态管理
+    - 缓存控制
+    - 刷新机制
+    - 错误处理
+    - 统一架构支持（依赖注入、元数据管理）
+    """
+
+    def __init__(
+        self, component_name: str = None, config_manager=None,
+        metadata: ComponentMetadata | None = None,
+    ):
+        """初始化UI组件
+        
+        Args:
+            component_name: 组件名称（向后兼容）
+            config_manager: 配置管理器
+            metadata: 组件元数据（统一架构）
+
+        """
+        # 处理统一架构的metadata参数
+        if metadata is not None:
+            self._metadata = metadata
+            effective_component_name = metadata.name
+        else:
+            # 向后兼容：使用传统的component_name参数
+            effective_component_name = component_name or self.__class__.__name__
+            self._metadata = None
+
+        super().__init__(effective_component_name, config_manager)
+        self.component_name = effective_component_name
+        self.web_performance_manager = get_web_performance_manager()
+        self.refresh_manager = self.web_performance_manager.get_refresh_manager()
+        self._last_render_time = None
+        self._render_count = 0
+        self._status = ComponentStatus.INACTIVE
+        self._services: dict[str, Any] = {}
+
+        # 初始化组件状态
+        self._init_component_state()
+
+    def _init_component_state(self):
+        """初始化组件状态"""
+        if f"{self.component_name}_state" not in st.session_state:
+            st.session_state[f"{self.component_name}_state"] = {
+                "initialized": True,
+                "last_update": datetime.now(),
+                "render_count": 0,
+                "cache_valid": True,
+            }
+
+    @abstractmethod
+    def render(self, context: RenderContext | None = None) -> Any:
+        """统一渲染接口
+        
+        Args:
+            context: 渲染上下文（统一架构）
+            
+        Returns:
+            渲染结果
+
+        """
+        # 子类必须实现具体的渲染逻辑
+        # 可以通过 _render_with_context 或 _render_legacy 实现
+
+    def _render_with_context(self, context: RenderContext) -> Any:
+        """使用上下文渲染（统一架构）
+        
+        子类可以重写此方法以支持上下文渲染
+        """
+        # 默认实现：调用传统的render方法
+        return self._render_legacy()
+
+    def _render_legacy(self) -> Any:
+        """传统渲染方法（向后兼容）
+        
+        子类可以重写此方法以保持向后兼容
+        """
+        # 默认实现：什么都不做
+
+    def validate_dependencies(self) -> bool:
+        """验证组件依赖是否满足
+        
+        Returns:
+            True: 所有依赖已满足
+            False: 存在未满足的依赖
+
+        """
+        if self._metadata is None:
+            # 向后兼容：没有元数据时认为依赖已满足
+            return True
+
+        # 检查所有声明的依赖是否都已注入
+        for dependency in self._metadata.dependencies:
+            if dependency not in self._services:
+                return False
+
+        return True
+
+    def inject_service(self, service_name: str, service_instance: Any) -> None:
+        """注入服务依赖
+        
+        Args:
+            service_name: 服务名称
+            service_instance: 服务实例
+
+        """
+        self._services[service_name] = service_instance
+
+    def get_service(self, service_name: str) -> Any:
+        """获取已注入的服务
+        
+        Args:
+            service_name: 服务名称
+            
+        Returns:
+            服务实例
+            
+        Raises:
+            KeyError: 服务未注册
+
+        """
+        if service_name not in self._services:
+            raise KeyError(f"Service '{service_name}' not registered")
+        return self._services[service_name]
+
+    @property
+    def metadata(self) -> ComponentMetadata | None:
+        """组件元数据"""
+        return self._metadata
+
+    @property
+    def status(self) -> ComponentStatus:
+        """组件状态"""
+        return self._status
+
+    def activate(self) -> bool:
+        """激活组件
+        
+        Returns:
+            True: 激活成功
+            False: 激活失败
+
+        """
+        if self.validate_dependencies():
+            self._status = ComponentStatus.ACTIVE
+            return True
+        self._status = ComponentStatus.ERROR
+        return False
+
+    def deactivate(self) -> None:
+        """去激活组件"""
+        self._status = ComponentStatus.INACTIVE
+
+    def should_refresh(self) -> bool:
+        """检查组件是否需要刷新
+        
+        Returns:
+            bool: 是否需要刷新
+
+        """
+        return self.refresh_manager.should_refresh_component(self.component_name)
+
+    def mark_refreshed(self):
+        """标记组件已刷新"""
+        self.refresh_manager.mark_component_refreshed(self.component_name)
+        self._last_render_time = datetime.now()
+        self._render_count += 1
+
+        # 更新会话状态
+        if f"{self.component_name}_state" in st.session_state:
+            st.session_state[f"{self.component_name}_state"].update({
+                "last_update": self._last_render_time,
+                "render_count": self._render_count,
+            })
+
+    def force_refresh(self):
+        """强制刷新组件"""
+        self.refresh_manager.force_refresh_component(self.component_name)
+        self.invalidate_cache()
+
+    def invalidate_cache(self):
+        """使组件缓存失效"""
+        if f"{self.component_name}_state" in st.session_state:
+            st.session_state[f"{self.component_name}_state"]["cache_valid"] = False
+
+    def get_component_state(self) -> dict[str, Any]:
+        """获取组件状态
+        
+        Returns:
+            Dict[str, Any]: 组件状态信息
+
+        """
+        return st.session_state.get(f"{self.component_name}_state", {})
+
+    def update_component_state(self, updates: dict[str, Any]):
+        """更新组件状态
+        
+        Args:
+            updates: 要更新的状态字典
+
+        """
+        if f"{self.component_name}_state" in st.session_state:
+            st.session_state[f"{self.component_name}_state"].update(updates)
+
+    def safe_render(self) -> bool:
+        """安全渲染组件，包含错误处理
+        
+        Returns:
+            bool: 渲染是否成功
+
+        """
+        try:
+            self.render()
+            self.mark_refreshed()
+            return True
+        except Exception as e:
+            self.logger.error(f"组件 {self.component_name} 渲染失败: {e}")
+            st.error(f"组件渲染失败: {e!s}")
+            return False
+
+
+class UIUtils:
+    """UI工具类，提供通用的UI辅助功能"""
+
+    @staticmethod
+    def show_loading(message: str = "加载中..."):
+        """显示加载状态"""
+        return st.spinner(message)
+
+    @staticmethod
+    def show_success(message: str):
+        """显示成功消息"""
+        st.success(message)
+
+    @staticmethod
+    def show_error(message: str):
+        """显示错误消息"""
+        st.error(message)
+
+    @staticmethod
+    def show_warning(message: str):
+        """显示警告消息"""
+        st.warning(message)
+
+    @staticmethod
+    def show_info(message: str):
+        """显示信息消息"""
+        st.info(message)
+
+    @staticmethod
+    def create_columns(ratios: list[float]):
+        """创建列布局
+        
+        Args:
+            ratios: 列宽比例列表
+            
+        Returns:
+            列对象列表
+
+        """
+        return st.columns(ratios)
+
+    @staticmethod
+    def create_tabs(tab_names: list[str]):
+        """创建标签页
+        
+        Args:
+            tab_names: 标签页名称列表
+            
+        Returns:
+            标签页对象列表
+
+        """
+        return st.tabs(tab_names)
+
+    @staticmethod
+    def format_number(value: float, decimals: int = 2) -> str:
+        """格式化数字显示
+        
+        Args:
+            value: 数值
+            decimals: 小数位数
+            
+        Returns:
+            str: 格式化后的字符串
+
+        """
+        if value is None:
+            return "N/A"
+        return f"{value:,.{decimals}f}"
+
+    @staticmethod
+    def format_percentage(value: float, decimals: int = 2) -> str:
+        """格式化百分比显示
+        
+        Args:
+            value: 数值（0-1之间）
+            decimals: 小数位数
+            
+        Returns:
+            str: 格式化后的百分比字符串
+
+        """
+        if value is None:
+            return "N/A"
+        return f"{value * 100:.{decimals}f}%"
+
+    @staticmethod
+    def format_datetime(dt: datetime, format_str: str = "%Y-%m-%d %H:%M:%S") -> str:
+        """格式化日期时间显示
+        
+        Args:
+            dt: 日期时间对象
+            format_str: 格式字符串
+            
+        Returns:
+            str: 格式化后的日期时间字符串
+
+        """
+        if dt is None:
+            return "N/A"
+        return dt.strftime(format_str)
+
+
+# 全局UI工具实例
+ui_utils = UIUtils()
+
+
+def get_ui_utils() -> UIUtils:
+    """获取全局UI工具实例
+    
+    Returns:
+        UIUtils: UI工具实例
+
+    """
+    return ui_utils

@@ -14,8 +14,9 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from core.kernel.contracts import DataContract, ServiceContract, ValidationResult
-from core.kernel.validation_decorators import (
+from share.types.validation_types import ValidationResult
+from zcore.kernel.contracts import DataContract, ServiceContract
+from zcore.kernel.validation_decorators import (
     ContractValidationResult,
     ValidationConfig,
     _handle_validation_result,
@@ -112,7 +113,7 @@ class TestInputContractDecorator:
         contract = Mock(spec=DataContract)
         contract.name = "test_contract"  # 添加name属性
         contract.validate_data.return_value = ValidationResult(
-            is_valid=True, errors=[], warnings=[]
+            is_valid=True, errors=[], warnings=[],
         )
 
         with patch.object(ValidationConfig, "is_enabled", return_value=True):
@@ -130,7 +131,7 @@ class TestInputContractDecorator:
         contract = Mock(spec=DataContract)
         contract.name = "test_contract"  # 添加name属性
         contract.validate_data.return_value = ValidationResult(
-            is_valid=True, errors=[], warnings=[]
+            is_valid=True, errors=[], warnings=[],
         )
 
         with patch.object(ValidationConfig, "is_enabled", return_value=True):
@@ -180,7 +181,7 @@ class TestOutputContractDecorator:
         contract = Mock(spec=DataContract)
         contract.name = "test_contract"  # 添加name属性
         contract.validate_data.return_value = ValidationResult(
-            is_valid=True, errors=[], warnings=[]
+            is_valid=True, errors=[], warnings=[],
         )
 
         with patch.object(ValidationConfig, "is_enabled", return_value=True):
@@ -243,19 +244,18 @@ class TestServiceContractDecorator:
         contract = Mock(spec=ServiceContract)
         contract.required_methods = ["test_method"]
 
-        with patch.object(ValidationConfig, "is_enabled", return_value=True):
-            with patch(
-                "core.kernel.validation_decorators._validate_class_contract"
-            ) as mock_validate:
+        with patch.object(ValidationConfig, "is_enabled", return_value=True), patch(
+        "zcore.kernel.validation_decorators._validate_class_contract",
+        ) as mock_validate:
 
-                @validate_service_contract(contract)
-                class TestService:
-                    def test_method(self):
-                        return "success"
+            @validate_service_contract(contract)
+            class TestService:
+                def test_method(self):
+                    return "success"
 
-                mock_validate.assert_called_once()
-                service = TestService()
-                assert service.test_method() == "success"
+            mock_validate.assert_called_once()
+            service = TestService()
+            assert service.test_method() == "success"
 
 
 class TestValidationHelpers:
@@ -266,7 +266,7 @@ class TestValidationHelpers:
         contract = Mock(spec=DataContract)
         contract.name = "test_contract"
         contract.validate_data.return_value = ValidationResult(
-            is_valid=True, errors=[], warnings=["warning1"]
+            is_valid=True, errors=[], warnings=["warning1"],
         )
 
         result = _validate_with_timeout(contract, {"test": "data"}, "input")
@@ -302,7 +302,7 @@ class TestValidationHelpers:
             validation_type="input",
         )
 
-        with patch("core.kernel.validation_decorators.logger") as mock_logger:
+        with patch("zcore.kernel.validation_decorators.logger") as mock_logger:
             _handle_validation_result(result, "test_func")
             mock_logger.warning.assert_called_once()
 
@@ -333,7 +333,7 @@ class TestValidationHelpers:
         )
 
         with patch.object(ValidationConfig, "is_strict_mode", return_value=False):
-            with patch("core.kernel.validation_decorators.logger") as mock_logger:
+            with patch("zcore.kernel.validation_decorators.logger") as mock_logger:
                 _handle_validation_result(result, "test_func")
                 mock_logger.warning.assert_called_once()
 
@@ -372,7 +372,7 @@ class TestValidationHelpers:
                 pass
 
         with patch.object(ValidationConfig, "is_strict_mode", return_value=False):
-            with patch("core.kernel.validation_decorators.logger") as mock_logger:
+            with patch("zcore.kernel.validation_decorators.logger") as mock_logger:
                 _validate_class_contract(TestService, contract)
                 mock_logger.warning.assert_called_once()
 
@@ -399,7 +399,7 @@ class TestConvenienceFunctions:
     def test_create_data_contract_minimal(self):
         """测试创建最小数据契约"""
         contract = create_data_contract(
-            name="minimal_contract", version="1.0", required_fields=["field1"]
+            name="minimal_contract", version="1.0", required_fields=["field1"],
         )
 
         assert contract.name == "minimal_contract"

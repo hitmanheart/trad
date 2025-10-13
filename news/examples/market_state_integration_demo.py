@@ -1,18 +1,17 @@
-"""
-市场状态集成演示
+"""市场状态集成演示
 展示如何使用统一的市场状态来增强新闻信号融合的准确性
 """
 
 from datetime import datetime, timedelta
 
 import pandas as pd
+from zcore.market_state.provider import MarketStateProvider
+from zinfra.persistence.market_data import MarketData
 
-from core.data.market_data import MarketData
-from core.enums import MarketRegime
-from core.mapping.unified_mapper import UnifiedMapper
-from core.market_state.provider import MarketStateProvider
-from core.strategies.market_env_trader import MarketEnvTrader
 from news.signal_fuser import NewsSignalFuser
+from zcore.adapters.market_env_trader_adapter import MarketEnvTrader
+from zcore.enums import MarketRegime
+from zcore.mapping.unified_mapper import UnifiedMapper
 
 
 def create_sample_market_data():
@@ -29,7 +28,7 @@ def create_sample_market_data():
             "low": [100 + i * 1.5 + (i % 5) * 0.2 for i in range(30)],
             "vol": [1000000 + i * 10000 for i in range(30)],
             "pct_chg": [0.5 + (i % 3) * 0.1 for i in range(30)],
-        }
+        },
     )
     index_data.set_index("trade_date", inplace=True)
 
@@ -41,7 +40,7 @@ def create_sample_market_data():
             "concept_name": ["人工智能"] * 30,
             "pct_chg": [0.8 + (i % 4) * 0.2 for i in range(30)],
             "vol": [500000 + i * 5000 for i in range(30)],
-        }
+        },
     )
 
     # 创建宏观经济数据
@@ -51,7 +50,7 @@ def create_sample_market_data():
             "gdp_growth": [2.1 + (i % 6) * 0.1 for i in range(30)],
             "inflation": [1.5 + (i % 4) * 0.05 for i in range(30)],
             "interest_rate": [2.5 + (i % 8) * 0.02 for i in range(30)],
-        }
+        },
     )
 
     return MarketData(index_data=index_data, concept_data=concept_data, macro_data=macro_data)
@@ -150,7 +149,7 @@ def demo_error_handling():
     # 测试空数据处理
     print("\n2. 空数据处理:")
     result_empty = fuser.fuse_signals(
-        pd.DataFrame(), pd.DataFrame(), target_date=datetime(2023, 1, 15)
+        pd.DataFrame(), pd.DataFrame(), target_date=datetime(2023, 1, 15),
     )
     print(f"   融合结果: {result_empty}")
 

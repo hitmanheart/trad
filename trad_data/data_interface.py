@@ -99,7 +99,7 @@ class StandardDataFormat:
                 try:
                     if not pd.api.types.is_datetime64_any_dtype(standardized_df[date_col]):
                         standardized_df[date_col] = pd.to_datetime(
-                            standardized_df[date_col], errors="coerce"
+                            standardized_df[date_col], errors="coerce",
                         )
                 except Exception as e:
                     logging.warning(f"Failed to convert {date_col} to datetime: {e}")
@@ -121,7 +121,7 @@ class StandardDataFormat:
         if "date" in df.columns and not pd.api.types.is_datetime64_any_dtype(df["date"]):
             return False
         if "report_date" in df.columns and not pd.api.types.is_datetime64_any_dtype(
-            df["report_date"]
+            df["report_date"],
         ):
             return False
         if "symbol" in df.columns and df["symbol"].dtype != object:
@@ -304,7 +304,7 @@ class DataQualityStandards:
             total_checks += 1
             try:
                 pd.to_datetime(
-                    df["date"].dropna().iloc[0] if len(df["date"].dropna()) > 0 else None
+                    df["date"].dropna().iloc[0] if len(df["date"].dropna()) > 0 else None,
                 )
                 passed_checks += 1
             except (ValueError, IndexError, TypeError):

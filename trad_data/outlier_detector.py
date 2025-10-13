@@ -5,8 +5,7 @@ import pandas as pd
 
 
 class OutlierDetector:
-    """
-    基于配置在 pandas DataFrame 中检测并（可选）处理异常值。
+    """基于配置在 pandas DataFrame 中检测并（可选）处理异常值。
 
     配置示例：
     {
@@ -33,7 +32,7 @@ class OutlierDetector:
         self.default_method = config.get("method", "iqr")
         # 统一使用一个键名 threshold 表示阈值
         self.default_threshold = config.get(
-            "threshold", 1.5 if self.default_method == "iqr" else 3.0
+            "threshold", 1.5 if self.default_method == "iqr" else 3.0,
         )
 
         # 覆盖规则：list[{field, method?, threshold?}] -> dict[field] = {...}
@@ -49,8 +48,7 @@ class OutlierDetector:
         self.handle_method = config.get("handle_method")  # 可能为 None 或 "clip"
 
     def handle(self, df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, list[int]]]:
-        """
-        检测并（可选）处理异常值。
+        """检测并（可选）处理异常值。
         返回 (df_clean, outlier_info)；outlier_info[col] = 异常行索引列表。
         """
         if df is None or df.empty:

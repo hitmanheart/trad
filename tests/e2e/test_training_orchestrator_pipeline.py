@@ -1,7 +1,6 @@
 """
 TrainingManager 编排器模式端到端测试
-验证从任务提交到完成的完整流程
-"""
+验证从任务提交到完成的完整流�?"""
 
 from datetime import datetime
 from unittest.mock import patch
@@ -22,8 +21,7 @@ class TestTrainingOrchestratorE2E:
 
     def setup_method(self):
         """测试前置设置"""
-        # 使用固定随机种子确保测试可重现
-        import random
+        # 使用固定随机种子确保测试可重�?        import random
 
         import numpy as np
 
@@ -33,7 +31,7 @@ class TestTrainingOrchestratorE2E:
         self.training_manager = TrainingManager()
 
     def test_complete_stage_one_workflow(self):
-        """测试完整的第一阶段训练工作流"""
+        """测试完整的第一阶段训练工作�?""
         # Step 1: 提交第一阶段训练任务
         task_config = TrainingTaskConfig(
             task_id="e2e_stage_one_001",
@@ -43,12 +41,10 @@ class TestTrainingOrchestratorE2E:
             dependencies=[],
         )
 
-        # Step 2: 提交任务并验证返回
-        task_id = self.training_manager.submit_task(task_config)
+        # Step 2: 提交任务并验证返�?        task_id = self.training_manager.submit_task(task_config)
         assert task_id == "e2e_stage_one_001"
 
-        # Step 3: 验证任务初始状态
-        initial_status = self.training_manager.get_task_status(task_id)
+        # Step 3: 验证任务初始状�?        initial_status = self.training_manager.get_task_status(task_id)
         assert initial_status.status == TrainingTaskStatus.PENDING
         assert initial_status.task_id == task_id
         assert initial_status.started_at is None
@@ -67,8 +63,7 @@ class TestTrainingOrchestratorE2E:
                 },
             }
 
-            # Step 5: 执行向后兼容的训练接口
-            result = self.training_manager.stage_one_training("20240101", "20240131")
+            # Step 5: 执行向后兼容的训练接�?            result = self.training_manager.stage_one_training("20240101", "20240131")
 
             # Step 6: 验证训练结果
             assert result["status"] == "completed"
@@ -122,10 +117,10 @@ class TestTrainingOrchestratorE2E:
             # 验证性能指标不退化（最后一轮≥第一轮）
             first_round_perf = result["model_updates"][0]["performance"]
             last_round_perf = result["model_updates"][-1]["performance"]
-            assert last_round_perf >= first_round_perf, "训练性能出现退化"
+            assert last_round_perf >= first_round_perf, "训练性能出现退�?
 
     def test_multi_task_orchestration(self):
-        """测试多任务编排流程"""
+        """测试多任务编排流�?""
         # Step 1: 提交多个不同优先级的任务
         task_configs = [
             TrainingTaskConfig(
@@ -159,25 +154,21 @@ class TestTrainingOrchestratorE2E:
 
         assert len(submitted_ids) == 3
 
-        # Step 3: 验证所有任务都已提交
-        all_tasks = self.training_manager.list_tasks()
+        # Step 3: 验证所有任务都已提�?        all_tasks = self.training_manager.list_tasks()
         submitted_task_ids = {task.task_id for task in all_tasks if task.task_id in submitted_ids}
         assert len(submitted_task_ids) == 3
 
-        # Step 4: 验证任务状态
-        for task_id in submitted_ids:
+        # Step 4: 验证任务状�?        for task_id in submitted_ids:
             task_status = self.training_manager.get_task_status(task_id)
             assert task_status.status == TrainingTaskStatus.PENDING
 
-        # Step 5: 验证编排器状态
-        orchestrator_status = self.training_manager.get_orchestrator_status()
+        # Step 5: 验证编排器状�?        orchestrator_status = self.training_manager.get_orchestrator_status()
         assert orchestrator_status["pending_tasks"] >= 3
         assert orchestrator_status["active_tasks_count"] >= 3
 
     def test_task_dependency_workflow(self):
-        """测试任务依赖工作流"""
-        # Step 1: 创建父任务
-        parent_config = TrainingTaskConfig(
+        """测试任务依赖工作�?""
+        # Step 1: 创建父任�?        parent_config = TrainingTaskConfig(
             task_id="dependency_parent",
             task_type=TrainingTaskType.STAGE_ONE,
             priority=TrainingTaskPriority.HIGH,
@@ -185,8 +176,7 @@ class TestTrainingOrchestratorE2E:
             dependencies=[],
         )
 
-        # Step 2: 创建依赖父任务的子任务
-        child_config = TrainingTaskConfig(
+        # Step 2: 创建依赖父任务的子任�?        child_config = TrainingTaskConfig(
             task_id="dependency_child",
             task_type=TrainingTaskType.STAGE_TWO,
             priority=TrainingTaskPriority.MEDIUM,
@@ -205,18 +195,16 @@ class TestTrainingOrchestratorE2E:
         assert parent_status.status == TrainingTaskStatus.PENDING
         assert child_status.status == TrainingTaskStatus.PENDING
 
-        # Step 5: 模拟父任务完成
-        self.training_manager.task_results[parent_id].status = TrainingTaskStatus.COMPLETED
+        # Step 5: 模拟父任务完�?        self.training_manager.task_results[parent_id].status = TrainingTaskStatus.COMPLETED
         self.training_manager.task_results[parent_id].completed_at = datetime.now()
 
-        # Step 6: 验证父任务完成后的状态
-        updated_parent_status = self.training_manager.get_task_status(parent_id)
+        # Step 6: 验证父任务完成后的状�?        updated_parent_status = self.training_manager.get_task_status(parent_id)
         assert updated_parent_status.status == TrainingTaskStatus.COMPLETED
 
         # 注意：实际的依赖检查和子任务自动启动逻辑需要在任务调度器中实现
 
     def test_task_cancellation_workflow(self):
-        """测试任务取消工作流"""
+        """测试任务取消工作�?""
         # Step 1: 提交任务
         task_config = TrainingTaskConfig(
             task_id="cancellation_test",
@@ -228,25 +216,21 @@ class TestTrainingOrchestratorE2E:
 
         task_id = self.training_manager.submit_task(task_config)
 
-        # Step 2: 验证任务初始状态
-        initial_status = self.training_manager.get_task_status(task_id)
+        # Step 2: 验证任务初始状�?        initial_status = self.training_manager.get_task_status(task_id)
         assert initial_status.status == TrainingTaskStatus.PENDING
 
         # Step 3: 取消任务
         cancel_result = self.training_manager.cancel_task(task_id)
         assert cancel_result is True
 
-        # Step 4: 验证任务已取消
-        cancelled_status = self.training_manager.get_task_status(task_id)
+        # Step 4: 验证任务已取�?        cancelled_status = self.training_manager.get_task_status(task_id)
         assert cancelled_status.status == TrainingTaskStatus.CANCELLED
 
-        # Step 5: 验证编排器状态更新
-        # 取消的任务不应计入活跃任务
-        cancelled_tasks = self.training_manager.list_tasks(TrainingTaskStatus.CANCELLED)
+        # Step 5: 验证编排器状态更�?        # 取消的任务不应计入活跃任�?        cancelled_tasks = self.training_manager.list_tasks(TrainingTaskStatus.CANCELLED)
         assert any(task.task_id == task_id for task in cancelled_tasks)
 
     def test_error_handling_workflow(self):
-        """测试错误处理工作流"""
+        """测试错误处理工作�?""
         # Step 1: 提交任务
         task_config = TrainingTaskConfig(
             task_id="error_handling_test",
@@ -258,8 +242,7 @@ class TestTrainingOrchestratorE2E:
 
         self.training_manager.submit_task(task_config)
 
-        # Step 2: 模拟训练过程中出现错误
-        with patch.object(self.training_manager, "_legacy_stage_one_training") as mock_training:
+        # Step 2: 模拟训练过程中出现错�?        with patch.object(self.training_manager, "_legacy_stage_one_training") as mock_training:
             # 模拟训练失败
             mock_training.side_effect = Exception("模拟训练数据加载失败")
 
@@ -267,19 +250,17 @@ class TestTrainingOrchestratorE2E:
             try:
                 self.training_manager.stage_one_training("20240101", "20240131")
                 # 如果没有抛出异常，说明错误处理有问题
-                pytest.fail("期望抛出异常但没有抛出")
+                pytest.fail("期望抛出异常但没有抛�?)
             except Exception as e:
                 # Step 4: 验证异常信息
                 assert "模拟训练数据加载失败" in str(e)
 
         # Step 5: 验证任务状态（在实际实现中应该标记为失败）
-        # 注意：当前实现中错误处理逻辑需要完善
-        # 实际应该是 FAILED 状态，但当前实现可能还是 PENDING
+        # 注意：当前实现中错误处理逻辑需要完�?        # 实际应该�?FAILED 状态，但当前实现可能还�?PENDING
 
     def test_performance_metrics_collection(self):
         """测试性能指标收集"""
-        # Step 1: 提交任务并记录开始时间
-        task_config = TrainingTaskConfig(
+        # Step 1: 提交任务并记录开始时�?        task_config = TrainingTaskConfig(
             task_id="performance_metrics_test",
             task_type=TrainingTaskType.STAGE_ONE,
             priority=TrainingTaskPriority.HIGH,
@@ -289,16 +270,13 @@ class TestTrainingOrchestratorE2E:
 
         self.training_manager.submit_task(task_config)
 
-        # Step 2: 模拟任务执行并收集指标
-        task_result = self.training_manager.get_task_status("performance_metrics_test")
+        # Step 2: 模拟任务执行并收集指�?        task_result = self.training_manager.get_task_status("performance_metrics_test")
 
-        # 验证任务已提交
-        assert task_result.task_id == "performance_metrics_test"
+        # 验证任务已提�?        assert task_result.task_id == "performance_metrics_test"
         assert task_result.status == TrainingTaskStatus.PENDING
 
         with patch.object(self.training_manager, "_legacy_stage_one_training") as mock_training:
-            # 模拟训练成功，返回详细指标
-            mock_training.return_value = {
+            # 模拟训练成功，返回详细指�?            mock_training.return_value = {
                 "status": "completed",
                 "model_path": "/artifacts/models/performance_test.pkl",
                 "training_metrics": {
@@ -325,26 +303,24 @@ class TestTrainingOrchestratorE2E:
 
             # 验证训练指标
             assert metrics["total_traders"] > 0
-            assert metrics["success_rate"] >= 0.8, "训练成功率低于阈值"
-            assert metrics["avg_performance"] >= 0.1, "平均性能低于阈值"
+            assert metrics["success_rate"] >= 0.8, "训练成功率低于阈�?
+            assert metrics["avg_performance"] >= 0.1, "平均性能低于阈�?
 
             # 验证模型质量指标
-            assert quality["validation_accuracy"] >= 0.85, "验证准确率低于阈值"
-            assert quality["test_accuracy"] >= 0.80, "测试准确率低于阈值"
-            assert quality["overfitting_score"] <= 0.05, "过拟合风险过高"
+            assert quality["validation_accuracy"] >= 0.85, "验证准确率低于阈�?
+            assert quality["test_accuracy"] >= 0.80, "测试准确率低于阈�?
+            assert quality["overfitting_score"] <= 0.05, "过拟合风险过�?
 
-            # 验证性能不退化（验证集 vs 测试集差异）
+            # 验证性能不退化（验证�?vs 测试集差异）
             accuracy_gap = quality["validation_accuracy"] - quality["test_accuracy"]
             assert accuracy_gap <= 0.05, "验证集和测试集准确率差异过大"
 
     def test_concurrent_execution_limits(self):
         """测试并发执行限制"""
-        # Step 1: 获取最大并发限制
-        max_concurrent = self.training_manager.orchestrator_config["max_concurrent_tasks"]
+        # Step 1: 获取最大并发限�?        max_concurrent = self.training_manager.orchestrator_config["max_concurrent_tasks"]
         assert max_concurrent == 3
 
-        # Step 2: 提交超过限制的任务数量
-        task_ids = []
+        # Step 2: 提交超过限制的任务数�?        task_ids = []
         for i in range(max_concurrent + 2):  # 提交5个任务，超过3个的限制
             config = TrainingTaskConfig(
                 task_id=f"concurrent_limit_test_{i}",
@@ -356,11 +332,9 @@ class TestTrainingOrchestratorE2E:
             task_id = self.training_manager.submit_task(config)
             task_ids.append(task_id)
 
-        # Step 3: 验证所有任务都已提交（排队等待）
-        assert len(task_ids) == max_concurrent + 2
+        # Step 3: 验证所有任务都已提交（排队等待�?        assert len(task_ids) == max_concurrent + 2
 
-        # Step 4: 验证编排器状态
-        orchestrator_status = self.training_manager.get_orchestrator_status()
+        # Step 4: 验证编排器状�?        orchestrator_status = self.training_manager.get_orchestrator_status()
         assert orchestrator_status["pending_tasks"] >= max_concurrent + 2
 
         # Step 5: 模拟任务执行（实际实现中应该只有3个同时运行）
@@ -372,8 +346,7 @@ class TestTrainingOrchestratorE2E:
 
     def test_data_persistence_and_audit(self):
         """测试数据持久化和审计"""
-        # Step 1: 提交任务并记录审计信息
-        task_config = TrainingTaskConfig(
+        # Step 1: 提交任务并记录审计信�?        task_config = TrainingTaskConfig(
             task_id="audit_test_001",
             task_type=TrainingTaskType.STAGE_ONE,
             priority=TrainingTaskPriority.HIGH,
@@ -388,8 +361,7 @@ class TestTrainingOrchestratorE2E:
         assert task_status.created_at is not None
         assert isinstance(task_status.created_at, datetime)
 
-        # Step 3: 模拟任务执行并记录审计信息
-        with patch.object(self.training_manager, "_legacy_stage_one_training") as mock_training:
+        # Step 3: 模拟任务执行并记录审计信�?        with patch.object(self.training_manager, "_legacy_stage_one_training") as mock_training:
             mock_training.return_value = {
                 "status": "completed",
                 "model_path": "/artifacts/models/audit_test_001.pkl",
@@ -408,8 +380,7 @@ class TestTrainingOrchestratorE2E:
             # Step 4: 执行训练
             result = self.training_manager.stage_one_training("20240101", "20240131")
 
-            # Step 5: 验证审计信息完整性
-            audit_info = result["audit_info"]
+            # Step 5: 验证审计信息完整�?            audit_info = result["audit_info"]
             assert audit_info["stage"] == "stage_one_training"
             assert "trace_id" in audit_info
             assert "execution_node" in audit_info
@@ -421,7 +392,7 @@ class TestTrainingOrchestratorE2E:
             assert "audit_test_001" in result["model_path"]
 
     def test_rollback_and_recovery(self):
-        """测试回滚与恢复机制"""
+        """测试回滚与恢复机�?""
         # Step 1: 提交任务
         task_config = TrainingTaskConfig(
             task_id="rollback_recovery_test",
@@ -433,17 +404,14 @@ class TestTrainingOrchestratorE2E:
 
         self.training_manager.submit_task(task_config)
 
-        # Step 2: 模拟任务执行失败需要回滚
-        task_result = self.training_manager.get_task_status("rollback_recovery_test")
+        # Step 2: 模拟任务执行失败需要回�?        task_result = self.training_manager.get_task_status("rollback_recovery_test")
 
-        # 验证任务已提交
-        assert task_result.task_id == "rollback_recovery_test"
+        # 验证任务已提�?        assert task_result.task_id == "rollback_recovery_test"
         assert task_result.status == TrainingTaskStatus.PENDING
 
         with patch.object(self.training_manager, "_legacy_stage_one_training") as mock_training:
-            # 第一次执行失败
-            mock_training.side_effect = [
-                Exception("数据损坏，需要回滚"),
+            # 第一次执行失�?            mock_training.side_effect = [
+                Exception("数据损坏，需要回�?),
                 {  # 第二次执行成功（恢复后）
                     "status": "completed",
                     "model_path": "/artifacts/models/rollback_test_recovered.pkl",
@@ -455,15 +423,13 @@ class TestTrainingOrchestratorE2E:
                 },
             ]
 
-            # Step 3: 第一次执行（失败）
-            try:
+            # Step 3: 第一次执行（失败�?            try:
                 self.training_manager.stage_one_training("20240101", "20240131")
-                pytest.fail("期望第一次执行失败")
+                pytest.fail("期望第一次执行失�?)
             except Exception as e:
                 assert "数据损坏" in str(e)
 
-            # Step 4: 模拟恢复操作后重新执行
-            result = self.training_manager.stage_one_training("20240101", "20240131")
+            # Step 4: 模拟恢复操作后重新执�?            result = self.training_manager.stage_one_training("20240101", "20240131")
 
             # Step 5: 验证恢复成功
             assert result["status"] == "completed"

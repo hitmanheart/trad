@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-测试执行脚本
+"""测试执行脚本
 
 提供统一的测试执行入口,支持不同类型的测试运行.
 使用方式:
@@ -42,12 +41,12 @@ class TestRunner:
         """检查Docker环境是否可用"""
         try:
             result = subprocess.run(
-                ["docker", "--version"], capture_output=True, text=True, check=True
+                ["docker", "--version"], capture_output=True, text=True, check=True,
             )
             print(f"✅ Docker版本: {result.stdout.strip()}")
 
             result = subprocess.run(
-                ["docker-compose", "--version"], capture_output=True, text=True, check=True
+                ["docker-compose", "--version"], capture_output=True, text=True, check=True,
             )
             print(f"✅ Docker Compose版本: {result.stdout.strip()}")
             return True
@@ -119,7 +118,7 @@ class TestRunner:
             print(f"⚠️ 清理测试环境出现警告: {e}")
 
     def run_unit_tests(
-        self, coverage: bool = False, verbose: bool = False, parallel: bool = False
+        self, coverage: bool = False, verbose: bool = False, parallel: bool = False,
     ) -> dict[str, Any]:
         """执行单元测试"""
         print("🧪 执行单元测试...")
@@ -210,7 +209,7 @@ class TestRunner:
         start_time = time.time()
         try:
             result = subprocess.run(
-                cmd, cwd=self.project_root, capture_output=True, text=True, check=False
+                cmd, cwd=self.project_root, capture_output=True, text=True, check=False,
             )
 
             end_time = time.time()
@@ -264,7 +263,7 @@ class TestRunner:
         start_time = time.time()
         try:
             result = subprocess.run(
-                cmd, cwd=self.project_root, capture_output=True, text=True, check=False
+                cmd, cwd=self.project_root, capture_output=True, text=True, check=False,
             )
 
             end_time = time.time()
@@ -322,7 +321,7 @@ class TestRunner:
         start_time = time.time()
         try:
             result = subprocess.run(
-                cmd, cwd=self.project_root, capture_output=True, text=True, check=False
+                cmd, cwd=self.project_root, capture_output=True, text=True, check=False,
             )
 
             end_time = time.time()
@@ -377,7 +376,7 @@ class TestRunner:
                     elif "error" in part:
                         stats["errors"] = int(part.split()[0])
                 break
-            elif line.startswith("=") and "passed" in line:
+            if line.startswith("=") and "passed" in line:
                 # 解析类似 "===== 5 passed in 2.34s =====" 的行
                 parts = line.split()
                 for i, part in enumerate(parts):
@@ -389,7 +388,7 @@ class TestRunner:
         return stats
 
     def generate_summary_report(
-        self, test_results: list[dict[str, Any]], output_file: str | None = None
+        self, test_results: list[dict[str, Any]], output_file: str | None = None,
     ) -> str:
         """生成测试汇总报告"""
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -442,7 +441,7 @@ class TestRunner:
                     f"- 通过: {stats.get('passed', 0)}",
                     f"- 失败: {stats.get('failed', 0)}",
                     "",
-                ]
+                ],
             )
 
         # 添加失败详情
@@ -462,7 +461,7 @@ class TestRunner:
                         stderr[:1000] + ("..." if len(stderr) > 1000 else ""),
                         "```",
                         "",
-                    ]
+                    ],
                 )
 
         report_content = "\n".join(report_lines)
@@ -543,7 +542,7 @@ def main():
         # 执行测试
         if args.type == "unit" or args.type == "all":
             result = runner.run_unit_tests(
-                coverage=args.coverage, verbose=args.verbose, parallel=args.parallel
+                coverage=args.coverage, verbose=args.verbose, parallel=args.parallel,
             )
             test_results.append(result)
 

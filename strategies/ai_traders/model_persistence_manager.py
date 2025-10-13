@@ -8,12 +8,12 @@ import torch
 from stable_baselines3.common.base_class import BaseAlgorithm
 from torch import nn
 
-from core.persistence.i_model_persistence import (
+from zinfra.persistence.i_model_persistence import (
     IModelPersistence,
     ModelNotFoundError,
     ModelPersistenceError,
 )
-from core.persistence.model_persistence_factory import get_default_model_persistence
+from zinfra.persistence.model_persistence_factory import get_default_model_persistence
 
 logger = logging.getLogger(__name__)
 
@@ -122,15 +122,13 @@ class ModelMetadata:
 
 
 class ModelPersistenceManager:
-    """
-    统一的模型持久化管理器。
+    """统一的模型持久化管理器。
     整合BaseEnvTrader和news/ml/ModelTrainer的模型保存/加载逻辑，
     提供统一的模型文件管理、元数据管理和版本控制功能。
     """
 
     def __init__(self, persistence: IModelPersistence | None = None):
-        """
-        初始化模型持久化管理器。
+        """初始化模型持久化管理器。
         Args:
             persistence: 持久化接口实例，如果为None则使用默认实例
         """
@@ -153,8 +151,7 @@ class ModelPersistenceManager:
         is_production: bool = False,
         **kwargs,
     ) -> str:
-        """
-        保存模型及其完整元数据。
+        """保存模型及其完整元数据。
         Args:
             model: 要保存的模型对象
             model_id: 模型唯一标识符
@@ -172,6 +169,7 @@ class ModelPersistenceManager:
 
         Returns:
             str: 保存路径或标识符
+
         """
         try:
             # 检测模型格式
@@ -213,7 +211,7 @@ class ModelPersistenceManager:
 
             # 保存模型
             result = self._persistence.save_model(
-                model=model, model_id=model_id, metadata=metadata.to_dict(), **kwargs
+                model=model, model_id=model_id, metadata=metadata.to_dict(), **kwargs,
             )
 
             logger.info(f"模型保存成功: {model_id} ({trainer_id})")
@@ -224,10 +222,9 @@ class ModelPersistenceManager:
             raise ModelPersistenceError(f"模型保存失败: {e}") from e
 
     def load_model(
-        self, model_id: str, model_class: Any | None = None, device: str | None = None
+        self, model_id: str, model_class: Any | None = None, device: str | None = None,
     ) -> tuple[BaseAlgorithm | nn.Module | Any, ModelMetadata]:
-        """
-        加载模型及其元数据。
+        """加载模型及其元数据。
         Args:
             model_id: 模型ID
             model_class: 模型类，用于类型检查
@@ -235,6 +232,7 @@ class ModelPersistenceManager:
 
         Returns:
             Tuple[模型对象, 模型元数据]
+
         """
         try:
             if not self._persistence.exists(model_id):
@@ -270,8 +268,7 @@ class ModelPersistenceManager:
         tags: list[str] | None = None,
         is_production: bool | None = None,
     ) -> dict[str, ModelMetadata]:
-        """
-        列出符合条件的模型。
+        """列出符合条件的模型。
         Args:
             trainer_id: 训练器ID过滤
             trainer_class: 训练器类过滤
@@ -282,6 +279,7 @@ class ModelPersistenceManager:
 
         Returns:
             Dict[str, ModelMetadata]: 模型ID到元数据的映射
+
         """
         try:
             # 构建过滤条件
@@ -322,13 +320,13 @@ class ModelPersistenceManager:
             return {}
 
     def delete_model(self, model_id: str) -> bool:
-        """
-        删除模型。
+        """删除模型。
         Args:
             model_id: 模型ID
 
         Returns:
             bool: 删除是否成功
+
         """
         try:
             success = self._persistence.delete_model(model_id)
@@ -342,14 +340,14 @@ class ModelPersistenceManager:
             return False
 
     def update_metadata(self, model_id: str, updates: dict[str, Any]) -> bool:
-        """
-        更新模型元数据。
+        """更新模型元数据。
         Args:
             model_id: 模型ID
             updates: 要更新的字段
 
         Returns:
             bool: 更新是否成功
+
         """
         try:
             if not self._persistence.exists(model_id):
@@ -377,10 +375,9 @@ class ModelPersistenceManager:
             return False
 
     def cleanup_old_models(
-        self, trainer_id: str, keep_count: int = 5, keep_production: bool = True
+        self, trainer_id: str, keep_count: int = 5, keep_production: bool = True,
     ) -> int:
-        """
-        清理指定训练器的旧模型。
+        """清理指定训练器的旧模型。
         Args:
             trainer_id: 训练器ID
             keep_count: 保留的模型数量
@@ -388,6 +385,7 @@ class ModelPersistenceManager:
 
         Returns:
             int: 清理的模型数量
+
         """
         try:
             # 获取该训练器的所有模型
@@ -396,7 +394,7 @@ class ModelPersistenceManager:
             if len(trainer_models) <= keep_count:
                 logger.info(
                     f"训练器 {trainer_id} 的模型数量 "
-                    f"({len(trainer_models)}) 未超过保留数量 ({keep_count})"
+                    f"({len(trainer_models)}) 未超过保留数量 ({keep_count})",
                 )
                 return 0
 
@@ -406,7 +404,7 @@ class ModelPersistenceManager:
 
             # 按创建时间排序非生产模型
             sorted_models = sorted(
-                non_production_models.items(), key=lambda x: x[1].created_at, reverse=True
+                non_production_models.items(), key=lambda x: x[1].created_at, reverse=True,
             )
 
             # 确定要删除的模型
@@ -418,7 +416,7 @@ class ModelPersistenceManager:
             else:
                 # 不区分生产模型，按时间排序所有模型
                 all_sorted = sorted(
-                    trainer_models.items(), key=lambda x: x[1].created_at, reverse=True
+                    trainer_models.items(), key=lambda x: x[1].created_at, reverse=True,
                 )
                 if len(all_sorted) > keep_count:
                     models_to_delete = [model_id for model_id, _ in all_sorted[keep_count:]]
@@ -440,13 +438,13 @@ class ModelPersistenceManager:
             return 0
 
     def get_model_info(self, model_id: str) -> ModelMetadata | None:
-        """
-        获取模型详细信息。
+        """获取模型详细信息。
         Args:
             model_id: 模型ID
 
         Returns:
             Optional[ModelMetadata]: 模型元数据，如果不存在则返回None
+
         """
         try:
             if not self._persistence.exists(model_id):
@@ -460,26 +458,24 @@ class ModelPersistenceManager:
             return None
 
     def _detect_model_format(self, model: Any) -> ModelFormat:
-        """
-        检测模型格式。
+        """检测模型格式。
         Args:
             model: 模型对象
 
         Returns:
             ModelFormat: 模型格式
+
         """
         if isinstance(model, BaseAlgorithm):
             return ModelFormat.STABLE_BASELINES
-        elif isinstance(model, nn.Module):
+        if isinstance(model, nn.Module):
             return ModelFormat.PYTORCH_FULL_MODEL
-        elif isinstance(model, dict) and "state_dict" in str(type(model)).lower():
+        if isinstance(model, dict) and "state_dict" in str(type(model)).lower():
             return ModelFormat.PYTORCH_STATE_DICT
-        else:
-            return ModelFormat.CUSTOM
+        return ModelFormat.CUSTOM
 
     def _get_dependencies(self) -> dict[str, str]:
-        """
-        获取当前环境的依赖版本信息。
+        """获取当前环境的依赖版本信息。
         Returns:
             Dict[str, str]: 依赖名称到版本的映射
         """
@@ -521,8 +517,7 @@ _global_persistence_manager: ModelPersistenceManager | None = None
 
 
 def get_model_persistence_manager() -> ModelPersistenceManager:
-    """
-    获取全局模型持久化管理器实例。
+    """获取全局模型持久化管理器实例。
     Returns:
         ModelPersistenceManager: 全局实例
     """
@@ -533,8 +528,7 @@ def get_model_persistence_manager() -> ModelPersistenceManager:
 
 
 def set_model_persistence_manager(manager: ModelPersistenceManager) -> None:
-    """
-    设置全局模型持久化管理器实例。
+    """设置全局模型持久化管理器实例。
     Args:
         manager: 管理器实例
     """

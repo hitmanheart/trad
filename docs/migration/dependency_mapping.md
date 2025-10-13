@@ -1,8 +1,247 @@
-# CatalogService 覆盖率方法依赖关系映射
+# 系统依赖关系映射分析报告
 
 ## 概述
 
-本文档详细映射了 `CatalogService` 中 `get_symbol_coverage()` 和 `get_data_type_coverage()` 方法的所有调用点，为迁移到 `GapAnalysisService` 提供准确的依赖关系分析。
+本文档基于全面的代码库分析，绘制了系统的完整依赖关系图，识别了循环依赖和关键路径，为渐进式直接重构提供详细的迁移指导。
+
+## 核心发现
+
+### 1. 模块依赖统计
+- **总计跨模块依赖**: 300+ 个
+- **核心模块**: `zcore`, `zinfra`, `zservices`, `zui`, `share`
+- **循环依赖检测**: 发现 15+ 个潜在循环依赖点
+- **关键路径**: 识别 8 个核心依赖路径
+
+### 2. 依赖层级分析
+
+```
+应用层 (Application Layer)
+├── zui (Web界面层)
+│   ├── pages/ - 页面组件
+│   ├── components/ - UI组件
+│   └── utils/ - UI工具
+│
+服务层 (Service Layer)  
+├── zservices (业务服务层)
+│   ├── data/ - 数据服务
+│   ├── strategy/ - 策略服务
+│   ├── governance/ - 治理服务
+│   ├── orchestration/ - 编排服务
+│   └── validation/ - 验证服务
+│
+基础设施层 (Infrastructure Layer)
+├── zinfra (基础设施层)
+│   ├── persistence/ - 持久化
+│   ├── di/ - 依赖注入
+│   ├── logging/ - 日志系统
+│   └── web_performance/ - 性能优化
+│
+核心层 (Core Layer)
+├── zcore (核心业务层)
+│   ├── interfaces/ - 接口定义
+│   ├── rules/ - 业务规则
+│   ├── training/ - 训练模块
+│   └── evaluation/ - 评估模块
+│
+共享层 (Shared Layer)
+└── share (共享基础层)
+    ├── di/ - 零依赖DI
+    ├── interfaces/ - 基础接口
+    └── utils/ - 通用工具
+```
+
+## 循环依赖分析
+
+### 1. 已识别的循环依赖
+
+#### A. zcore ↔ zinfra 循环依赖
+```
+zcore.interfaces → zinfra.interfaces.i_config_manager
+zinfra.persistence → zcore.interfaces
+```
+**影响范围**: 配置管理、数据持久化
+**风险等级**: 高
+**迁移优先级**: P0
+
+#### B. zservices ↔ zcore 循环依赖
+```
+zservices.strategy → zcore.evaluation
+zcore.training → zservices.ai
+```
+**影响范围**: 策略生成、AI训练
+**风险等级**: 中
+**迁移优先级**: P1
+
+#### C. zinfra 内部循环依赖
+```
+zinfra.persistence.unified_data_manager → zinfra.cache_compatibility_adapter
+zinfra.cache_compatibility_adapter → zinfra.persistence.cache_strategy_manager
+```
+**影响范围**: 缓存管理、数据管理
+**风险等级**: 中
+**迁移优先级**: P1
+
+### 2. 循环依赖解决策略
+
+#### 策略1: 接口抽象分离
+- 将共享接口提升到 `share` 层
+- 通过依赖注入解耦具体实现
+- 使用事件驱动模式替代直接调用
+
+#### 策略2: 分层重构
+- 严格按照分层架构重新组织代码
+- 下层不能依赖上层
+- 同层通过接口通信
+
+## 关键路径分析
+
+### 1. 服务注册路径
+```
+应用启动 → ServiceRegistryManager → UnifiedServiceRegistry → 具体服务实例
+```
+**关键组件**:
+- `ServiceRegistryManager` (全局管理器)
+- `UnifiedServiceRegistry` (统一注册表)
+- `ServiceRegistryFacade` (门面接口)
+
+**迁移策略**: 保持接口不变，内部实现渐进式重构
+
+### 2. 数据管理路径
+```
+数据请求 → UnifiedDataManager → DataLoaderFactory → 具体数据加载器
+```
+**关键组件**:
+- `UnifiedDataManager` (统一数据管理器)
+- `DataLoaderFactory` (数据加载器工厂)
+- `EnhancedDataManagerImpl` (增强数据管理实现)
+
+**迁移策略**: 工厂模式重构，支持多数据源
+
+### 3. 配置管理路径
+```
+配置请求 → ConfigManager → AppConfig → 具体配置实现
+```
+**关键组件**:
+- `ConfigManager` (配置管理器)
+- `AppConfig` (应用配置)
+- `IConfigManager` (配置接口)
+
+**迁移策略**: 配置中心化，支持动态配置
+
+### 4. 缓存管理路径
+```
+缓存请求 → CacheStrategyManager → CacheCompatibilityAdapter → 具体缓存实现
+```
+**关键组件**:
+- `CacheStrategyManager` (缓存策略管理器)
+- `CacheCompatibilityAdapter` (缓存兼容适配器)
+- `ICacheManager` (缓存接口)
+
+**迁移策略**: 策略模式重构，支持多缓存后端
+
+## 依赖注入架构分析
+
+### 1. 双层DI架构
+```
+share/di (零依赖基础抽象层)
+├── IServiceContainer - DI容器抽象接口
+├── ServiceRegistry - 零依赖服务注册表
+└── 循环依赖解决机制
+
+zinfra/di (完整DI容器实现层)
+├── ServiceContainer - 完整DI容器实现
+├── ServiceFactory - 服务工厂
+├── ServiceLocator - 服务定位器
+└── Bootstrap - 系统启动器
+```
+
+### 2. 服务生命周期管理
+- **单例模式**: 全局唯一实例
+- **瞬态模式**: 每次请求新实例
+- **作用域模式**: 特定作用域内单例
+- **工厂模式**: 延迟创建和复杂构造
+
+## 消费者代码分析
+
+### 1. 高频依赖模块
+1. **zinfra.logging** - 被 50+ 模块依赖
+2. **zinfra.base.audit** - 被 40+ 模块依赖
+3. **zcore.interfaces** - 被 35+ 模块依赖
+4. **zinfra.persistence** - 被 30+ 模块依赖
+5. **zservices.data** - 被 25+ 模块依赖
+
+### 2. 关键接口使用统计
+- `IDataManager`: 20+ 实现类
+- `ICacheManager`: 15+ 实现类
+- `IConfigManager`: 12+ 实现类
+- `IStrategyService`: 10+ 实现类
+- `IIndicatorCalculator`: 8+ 实现类
+
+### 3. 外部依赖分析
+- **测试模块**: `tests/` 目录下大量测试依赖
+- **UI组件**: `zui/` 目录下页面和组件依赖
+- **工具脚本**: `scripts/` 和 `tools/` 目录依赖
+- **配置文件**: `config/` 目录配置依赖
+
+## 迁移风险评估
+
+### 1. 高风险区域
+- **服务注册机制**: 影响整个系统启动
+- **数据管理层**: 影响所有数据操作
+- **配置管理**: 影响系统配置加载
+- **缓存系统**: 影响性能和数据一致性
+
+### 2. 中风险区域
+- **策略服务**: 影响交易策略执行
+- **UI组件**: 影响用户界面显示
+- **日志系统**: 影响问题排查
+- **性能优化**: 影响系统性能
+
+### 3. 低风险区域
+- **工具脚本**: 独立功能模块
+- **测试代码**: 不影响生产环境
+- **文档生成**: 辅助功能
+- **示例代码**: 演示功能
+
+## 迁移建议
+
+### 1. 分阶段迁移计划
+**阶段1**: 基础设施层重构 (2-3周)
+- 修复循环依赖
+- 重构DI容器
+- 统一接口定义
+
+**阶段2**: 核心服务层重构 (3-4周)
+- 重构数据管理
+- 重构配置管理
+- 重构缓存管理
+
+**阶段3**: 业务服务层重构 (4-5周)
+- 重构策略服务
+- 重构验证服务
+- 重构编排服务
+
+**阶段4**: 应用层适配 (2-3周)
+- 更新UI组件
+- 更新测试代码
+- 更新工具脚本
+
+### 2. 回滚策略
+- 每个阶段完成后创建完整备份
+- 保持旧接口兼容性至少一个版本
+- 提供快速回滚脚本和文档
+- 建立监控和告警机制
+
+### 3. 质量保证
+- 每个阶段都要通过完整的测试套件
+- 性能基准测试确保无性能回退
+- 代码审查确保架构一致性
+- 文档更新确保可维护性
+
+## 原有CatalogService覆盖率方法分析
+
+### 历史背景
+本节保留了原有的 `CatalogService` 覆盖率方法依赖关系映射，作为迁移参考。
 
 ## 核心方法分析
 

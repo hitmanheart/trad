@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-交易员基类 (BaseTrader)
+"""交易员基类 (BaseTrader)
 
 为所有具体交易策略提供一个统一的结构和生命周期管理
 该基类采用模板方法模式，定义了决策制定的骨架，同时允许子类通过
@@ -13,7 +12,7 @@ from abc import ABC, abstractmethod
 from enum import Enum, auto
 from typing import Any
 
-from core.exceptions import (
+from zinfra.exceptions import (
     DataValidationError,
     DecisionLogicError,
     TraderConfigError,
@@ -25,8 +24,7 @@ logger = logging.getLogger(__name__)
 
 
 class TraderStatus(Enum):
-    """
-    定义交易员所有可能的状态，确保状态转换的类型安全
+    """定义交易员所有可能的状态，确保状态转换的类型安全
     """
 
     CREATED = auto()
@@ -38,8 +36,7 @@ class TraderStatus(Enum):
 
 
 class BaseTrader(ABC):
-    """
-    交易员基类，为所有具体交易策略提供一个统一的结构和生命周期管理
+    """交易员基类，为所有具体交易策略提供一个统一的结构和生命周期管理
     该基类采用模板方法模式，定义了决策制定的骨架，同时允许子类通过
     重写特定的钩子方法（如 _core_decision_logic）来定制行为
     Attributes:
@@ -52,8 +49,7 @@ class BaseTrader(ABC):
     """
 
     def __init__(self, config: dict[str, Any] | None = None):
-        """
-        初始化交易员实例
+        """初始化交易员实例
         Args:
             config: 包含交易员配置的字典
         Raises:
@@ -83,12 +79,11 @@ class BaseTrader(ABC):
 
         except Exception as e:
             raise TraderInitializationError(
-                f"Failed to initialize trader {self.__class__.__name__}: {e}"
+                f"Failed to initialize trader {self.__class__.__name__}: {e}",
             ) from e
 
     def _transition_to(self, new_status: TraderStatus) -> None:
-        """
-        处理状态转换，确保转换的有效性并记录日志
+        """处理状态转换，确保转换的有效性并记录日志
         Args:
             new_status: 目标状态
         Raises:
@@ -96,19 +91,18 @@ class BaseTrader(ABC):
         """
         if not isinstance(new_status, TraderStatus):
             self.logger.error(
-                f"Attempted to transition to an invalid status type: {type(new_status)}"
+                f"Attempted to transition to an invalid status type: {type(new_status)}",
             )
             raise TraderStatusError(f"Invalid status type: {type(new_status)}")
 
         if self.status != new_status:
             self.logger.info(
-                f"Trader '{self.name}' status changed from {self.status.name} to {new_status.name}"
+                f"Trader '{self.name}' status changed from {self.status.name} to {new_status.name}",
             )
             self.status = new_status
 
     def initialize(self) -> None:
-        """
-        初始化交易员，准备运行。子类可以重写此方法以添加自定义初始化逻辑
+        """初始化交易员，准备运行。子类可以重写此方法以添加自定义初始化逻辑
         """
         self.logger.info(f"Trader {self.name} is initializing.")
         # 在这里可以添加加载模型、连接数据源等逻辑
@@ -116,10 +110,9 @@ class BaseTrader(ABC):
         self.logger.info(f"Trader {self.name} has been initialized.")
 
     def make_decision(
-        self, data: Any, market_data: Any = None, portfolio: Any = None
+        self, data: Any, market_data: Any = None, portfolio: Any = None,
     ) -> dict[str, Any]:
-        """
-        执行交易决策的核心模板方法
+        """执行交易决策的核心模板方法
         Args:
             data: 当前市场快照或相关数据
             market_data: 完整的市场数据上下文
@@ -132,7 +125,7 @@ class BaseTrader(ABC):
         if self.status not in [TraderStatus.INITIALIZED, TraderStatus.RUNNING]:
             self.logger.warning(
                 f"Trader {self.name} is not in a runnable state "
-                f"(current: {self.status.name}). Aborting decision."
+                f"(current: {self.status.name}). Aborting decision.",
             )
             return self.generate_empty_decision("Not in runnable state")
 
@@ -181,32 +174,31 @@ class BaseTrader(ABC):
             return self.generate_empty_decision(f"Unhandled exception: {e}")
 
     def prepare_data(self, data: Any) -> Any:
-        """
-        数据预处理钩子方法，子类可以重写以实现自定义数据预处理
+        """数据预处理钩子方法，子类可以重写以实现自定义数据预处理
 
         Args:
             data: 原始数据
 
         Returns:
             预处理后的数据
+
         """
         return data
 
     def generate_signals(self, data: Any) -> dict[str, Any]:
-        """
-        生成交易信号钩子方法，子类可以重写以实现自定义信号生成
+        """生成交易信号钩子方法，子类可以重写以实现自定义信号生成
 
         Args:
             data: 预处理后的数据
 
         Returns:
             dict: 交易信号字典
+
         """
         return {"default_signal": "hold"}
 
     def _validate_data(self, data: Any) -> None:
-        """
-        钩子方法：验证输入数据。子类可以重写以实现自定义验证
+        """钩子方法：验证输入数据。子类可以重写以实现自定义验证
         """
         if data is None:
             raise DataValidationError("Input data cannot be None")
@@ -215,27 +207,23 @@ class BaseTrader(ABC):
 
     @abstractmethod
     def _core_decision_logic(
-        self, data: Any, market_data: Any = None, portfolio: Any = None
+        self, data: Any, market_data: Any = None, portfolio: Any = None,
     ) -> dict[str, Any]:
-        """
-        核心决策逻辑，必须由子类实现
+        """核心决策逻辑，必须由子类实现
         """
         raise NotImplementedError("Subclasses must implement the _core_decision_logic method")
 
     @abstractmethod
     def _pre_decision_hooks(self, data: Any) -> None:
         """钩子方法：在核心决策之前执行"""
-        pass
 
     @abstractmethod
     def _post_decision_hooks(self, data: Any, decision: dict[str, Any]) -> None:
         """钩子方法：在核心决策之后执行"""
-        pass
 
     @abstractmethod
     def _update_state(self, trade_decision: dict[str, Any]) -> None:
         """钩子方法：更新内部状态"""
-        pass
 
     def _log_metrics(self, trade_decision: dict[str, Any]) -> None:
         """钩子方法：记录性能指标"""
@@ -289,6 +277,6 @@ class BaseTrader(ABC):
             self._transition_to(TraderStatus.RUNNING)
             return True
         self.logger.warning(
-            f"Trader {self.name} is not in a recoverable state (current: {self.status.name})."
+            f"Trader {self.name} is not in a recoverable state (current: {self.status.name}).",
         )
         return False

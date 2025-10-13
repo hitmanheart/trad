@@ -14,8 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 class ModelTrainerAdapter:
-    """
-    ModelTrainer的适配器类
+    """ModelTrainer的适配器类
 
     为news/ml/ModelTrainer提供统一模型操作和管理的全局适配接口，
     支持兼容性和异常容错的同时作用新的统一训练引擎架构。
@@ -29,8 +28,7 @@ class ModelTrainerAdapter:
         device: str = "cpu",
         trainer_id: str | None = None,
     ):
-        """
-        初始化ModelTrainer适配器。
+        """初始化ModelTrainer适配器。
         Args:
             model: PyTorch模型
             criterion: 损失函数
@@ -65,32 +63,31 @@ class ModelTrainerAdapter:
 
     @property
     def model(self) -> nn.Module:
-        "获取模型"
+        """获取模型"""
         return self._trainer.model
 
     @property
     def criterion(self) -> nn.Module:
-        "获取损失函数"
+        """获取损失函数"""
         return self._criterion
 
     @property
     def optimizer(self) -> torch.optim.Optimizer:  # type: ignore
-        "获取优化器"
+        """获取优化器"""
         return self._optimizer
 
     @property
     def device(self) -> str:
-        "获取设备"
+        """获取设备"""
         return self._trainer.device
 
     @property
     def training_history(self) -> dict[str, list[float]]:
-        "获取训练历史"
+        """获取训练历史"""
         return getattr(self._trainer, "training_history", {"train_loss": [], "val_loss": []})
 
     def train_epoch(self, train_loader: DataLoader, epoch: int) -> float:
-        """
-        训练一个epoch。
+        """训练一个epoch。
         Args:
             train_loader: 训练数据加载器
             epoch: 当前epoch数
@@ -100,8 +97,7 @@ class ModelTrainerAdapter:
         return self._trainer.train_epoch(train_loader, self._optimizer, self._criterion)
 
     def validate_epoch(self, val_loader: DataLoader, epoch: int) -> float:
-        """
-        验证一个epoch。
+        """验证一个epoch。
         Args:
             val_loader: 验证数据加载器
             epoch: 当前epoch数
@@ -122,8 +118,7 @@ class ModelTrainerAdapter:
         patience: int | None = None,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        """
-        执行完整的训练流程。
+        """执行完整的训练流程。
         Args:
             train_loader: 训练数据加载器
             val_loader: 验证数据加载器
@@ -137,6 +132,7 @@ class ModelTrainerAdapter:
 
         Returns:
             Dict[str, Any]: 训练结果
+
         """
         logger.info(f"开始训练: {self.trainer_id}, epochs={num_epochs}")
 
@@ -167,7 +163,7 @@ class ModelTrainerAdapter:
 
             logger.info(
                 f"Epoch {epoch + 1}/{num_epochs} - "
-                f"Train Loss: {train_loss:.6f}, Val Loss: {val_loss:.6f}"
+                f"Train Loss: {train_loss:.6f}, Val Loss: {val_loss:.6f}",
             )
 
             # 检查是否为最佳模型
@@ -217,7 +213,7 @@ class ModelTrainerAdapter:
 
         logger.info(
             f"训练完成: {self.trainer_id}, "
-            f"最佳验证损失: {best_val_loss:.6f} (epoch {best_epoch + 1})"
+            f"最佳验证损失: {best_val_loss:.6f} (epoch {best_epoch + 1})",
         )
         return training_result
 
@@ -232,8 +228,7 @@ class ModelTrainerAdapter:
         is_production: bool = False,
         **kwargs: Any,
     ) -> str:
-        """
-        保存模型及相关的元数据。
+        """保存模型及相关的元数据。
         Args:
             model_id: 模型ID
             training_metrics: 训练指标
@@ -246,6 +241,7 @@ class ModelTrainerAdapter:
 
         Returns:
             str: 保存路径或标识符
+
         """
         try:
             result = self._model_manager.save_model(
@@ -271,20 +267,20 @@ class ModelTrainerAdapter:
             raise
 
     def load_model(
-        self, model_id: str, device: str | None = None
+        self, model_id: str, device: str | None = None,
     ) -> tuple[nn.Module, dict[str, Any]]:
-        """
-        加载模型及相关元数据。
+        """加载模型及相关元数据。
         Args:
             model_id: 模型ID
             device: 目标设备
 
         Returns:
             Tuple[nn.Module, Dict[str, Any]]: 模型对象和参数数据
+
         """
         try:
             model, metadata = self._model_manager.load_model(
-                model_id=model_id, model_class=nn.Module, device=device or self.device
+                model_id=model_id, model_class=nn.Module, device=device or self.device,
             )
 
             # 更新当前模型
@@ -303,8 +299,7 @@ class ModelTrainerAdapter:
         tags: list[str] | None = None,
         is_production: bool | None = None,
     ) -> dict[str, dict[str, Any]]:
-        """
-        列出模型。
+        """列出模型。
         Args:
             training_mode: 训练模式过滤
             tags: 标签过滤
@@ -312,6 +307,7 @@ class ModelTrainerAdapter:
 
         Returns:
             Dict[str, Dict[str, Any]]: 模型信息
+
         """
         try:
             models_metadata = self._model_manager.list_models(
@@ -333,13 +329,13 @@ class ModelTrainerAdapter:
             return {}
 
     def delete_model(self, model_id: str) -> bool:
-        """
-        删除模型。
+        """删除模型。
         Args:
             model_id: 模型ID
 
         Returns:
             bool: 删除是否成功
+
         """
         try:
             return self._model_manager.delete_model(model_id)
@@ -348,8 +344,7 @@ class ModelTrainerAdapter:
             return False
 
     def cleanup_old_models(self, keep_count: int = 5) -> int:
-        """
-        清理旧模型。
+        """清理旧模型。
         Args:
             keep_count: 保留模型数量
         Returns:
@@ -357,20 +352,20 @@ class ModelTrainerAdapter:
         """
         try:
             return self._model_manager.cleanup_old_models(
-                trainer_id=self.trainer_id, keep_count=keep_count, keep_production=True
+                trainer_id=self.trainer_id, keep_count=keep_count, keep_production=True,
             )
         except Exception as e:
             logger.error(f"清理旧模型失败: {e}")
             return 0
 
     def get_model_info(self, model_id: str) -> dict[str, Any] | None:
-        """
-        获取模型详细信息。
+        """获取模型详细信息。
         Args:
             model_id: 模型ID
 
         Returns:
             Optional[Dict[str, Any]]: 模型信息
+
         """
         try:
             metadata = self._model_manager.get_model_info(model_id)
@@ -388,8 +383,7 @@ def create_model_trainer_adapter(
     device: str = "cpu",
     trainer_id: str | None = None,
 ) -> ModelTrainerAdapter:
-    """
-    创建ModelTrainer适配器的辅助函数。
+    """创建ModelTrainer适配器的辅助函数。
     Args:
         model: PyTorch模型
         criterion: 损失函数
@@ -399,7 +393,8 @@ def create_model_trainer_adapter(
 
     Returns:
         ModelTrainerAdapter: 适配器实例
+
     """
     return ModelTrainerAdapter(
-        model=model, criterion=criterion, optimizer=optimizer, device=device, trainer_id=trainer_id
+        model=model, criterion=criterion, optimizer=optimizer, device=device, trainer_id=trainer_id,
     )

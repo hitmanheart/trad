@@ -1,5 +1,4 @@
-"""
-LSTM政策影响预测模型
+"""LSTM政策影响预测模型
 
 基于历史政策-市场反应的时序预测模型
 """
@@ -13,10 +12,9 @@ from typing import Any
 try:
     import numpy as np
     import torch
-    import torch.nn as nn
-    import torch.optim as optim
     from sklearn.model_selection import train_test_split
     from sklearn.preprocessing import MinMaxScaler, StandardScaler
+    from torch import nn, optim
 
     HAS_ML_LIBS = True
 except ImportError:
@@ -35,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 
 class LSTMPolicyImpactModel(nn.Module):
-    "LSTM政策影响预测模型"
+    """LSTM政策影响预测模型"""
 
     def __init__(
         self,
@@ -66,7 +64,7 @@ class LSTMPolicyImpactModel(nn.Module):
 
 
 class PolicyImpactFeatureEngineer:
-    "政策影响特征工程"
+    """政策影响特征工程"""
 
     def __init__(self):
         self.feature_columns = [
@@ -83,14 +81,14 @@ class PolicyImpactFeatureEngineer:
         ]
 
     def extract_features(self, policy_data: dict) -> np.ndarray:
-        "从政策数据中提取特征"
+        """从政策数据中提取特征"""
         features = [float(policy_data.get(col, 0.0)) for col in self.feature_columns]
         return np.array(features)
 
     def create_sequence_features(
-        self, policy_history: list[dict], window_size: int = 7
+        self, policy_history: list[dict], window_size: int = 7,
     ) -> np.ndarray:
-        "从政策历史中创建序列特征"
+        """从政策历史中创建序列特征"""
         sequences = []
         for i in range(len(policy_history) - window_size + 1):
             window = policy_history[i : i + window_size]
@@ -100,7 +98,7 @@ class PolicyImpactFeatureEngineer:
 
 
 class PolicyImpactPredictor:
-    "政策影响预测器"
+    """政策影响预测器"""
 
     def __init__(self, model_path: str | None = None):
         self.model_path = Path(model_path or "models/policy_impact/lstm_predictor")
@@ -117,14 +115,14 @@ class PolicyImpactPredictor:
         self.load_model()
 
     def load_model(self):
-        "加载训练好的模型"
+        """加载训练好的模型"""
         model_file = self.model_path / "model.pth"
         scaler_file = self.model_path / "scaler.json"
 
         if model_file.exists() and scaler_file.exists():
             try:
                 self.model = LSTMPolicyImpactModel(
-                    self.input_size, self.hidden_size, self.num_layers
+                    self.input_size, self.hidden_size, self.num_layers,
                 )
                 self.model.load_state_dict(torch.load(model_file, map_location="cpu"))
                 self.model.eval()
@@ -143,7 +141,7 @@ class PolicyImpactPredictor:
             self.model = None
 
     def _prepare_data(self, policy_sequence: list[dict]) -> torch.Tensor | None:
-        "准备数据用于预测"
+        """准备数据用于预测"""
         if len(policy_sequence) < self.window_size:
             logger.warning("数据窗口大小不足，无法预测?")
             return None
@@ -152,12 +150,12 @@ class PolicyImpactPredictor:
         features = np.array([self.feature_engineer.extract_features(p) for p in sequence_window])
         features_scaled = self.scaler.transform(features)
         features_tensor = torch.FloatTensor(features_scaled).unsqueeze(
-            0
+            0,
         )  # (1, window_size, input_size)
         return features_tensor
 
     def predict_impact(self, policy_sequence: list[dict]) -> dict[str, Any]:
-        "预测政策影响"
+        """预测政策影响"""
         if not policy_sequence or self.model is None:
             return self._fallback_prediction(policy_sequence)
 
@@ -182,7 +180,7 @@ class PolicyImpactPredictor:
             return self._fallback_prediction(policy_sequence)
 
     def _fallback_prediction(self, policy_sequence: list[dict] | None = None) -> dict[str, Any]:
-        "回退预测，使用规则"
+        """回退预测，使用规则"""
         if not policy_sequence:
             return {
                 "predicted_impact": 0.5,
@@ -209,7 +207,7 @@ class PolicyImpactPredictor:
         }
 
     def _calculate_confidence(self, policy_sequence: list[dict]) -> float:
-        "计算预测置信度"
+        """计算预测置信度"""
         if not policy_sequence:
             return 0.3
 
@@ -217,7 +215,7 @@ class PolicyImpactPredictor:
         sentiments = [p.get("sentiment_score", 0.5) for p in policy_sequence[-self.window_size :]]
         consistency = 1 - np.std(sentiments)
         data_quality = np.mean(
-            [p.get("source_authority", 0.5) for p in policy_sequence[-self.window_size :]]
+            [p.get("source_authority", 0.5) for p in policy_sequence[-self.window_size :]],
         )
 
         confidence = 0.6 * data_quality + 0.4 * consistency
@@ -225,15 +223,15 @@ class PolicyImpactPredictor:
 
 
 class PolicyDataGenerator:
-    "政策数据生成器"
+    """政策数据生成器"""
 
     def __init__(self):
         self.feature_engineer = PolicyImpactFeatureEngineer()
 
     def generate_synthetic_data(
-        self, num_samples: int, window_size: int
+        self, num_samples: int, window_size: int,
     ) -> tuple[np.ndarray, np.ndarray]:
-        "生成合成数据"
+        """生成合成数据"""
         num_features = len(self.feature_engineer.feature_columns)
         x_data = np.random.rand(num_samples, window_size, num_features)
         y_data = np.random.rand(num_samples, 1)
@@ -255,7 +253,7 @@ def train_model(
     batch_size: int = 32,
     learning_rate: float = 0.001,
 ):
-    "训练LSTM模型"
+    """训练LSTM模型"""
     logger.info("开始训练模型..")
     model_save_path.mkdir(parents=True, exist_ok=True)
 
@@ -270,7 +268,7 @@ def train_model(
 
     # 3. 数据分割
     x_train, x_test, y_train, y_test = train_test_split(
-        x_scaled, y_data, test_size=0.2, random_state=42
+        x_scaled, y_data, test_size=0.2, random_state=42,
     )
 
     # 4. 创建Tensor
@@ -348,7 +346,7 @@ if __name__ == "__main__":
                 "liquidity_impact": np.random.uniform(0.2, 0.7),
                 "time_decay_factor": 1.0,
                 "historical_response": 0.7,
-            }
+            },
         )
 
     # 4. 进行预测

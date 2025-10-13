@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-决策复现工具
+"""决策复现工具
 用于复现和分析历史交易决策
 """
 
@@ -15,22 +14,22 @@ import pandas as pd
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # 直接导入UnifiedTrainingEvaluator，替换create_evaluator
-from core.config.system_config import get_system_config
-from core.logging.log_config import get_logger
-from core.signal_converter import SignalConverter
-from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
+from zcore.signal_converter import SignalConverter
+from zinfra.config.system_config import get_system_config
+
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from strategies.double_layer_arbitration import DoubleLayerArbitrator
-from strategies.market_env_judge import MarketEnvJudge
 from strategies.strategy_evaluator_selector import create_strategy_selector
+from zinfra.logging.log_config import get_logger
+from zservices.ai.ai_evolutionary_framework import AIEvolutionaryFramework
+from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 
 # 获取日志记录器
 logger = get_logger("reproduce_decision")
 
 
 def find_decision_log_by_trace_id(trace_id: str) -> dict | None:
-    """
-    根据 trace_id 从决策日志文件中查找对应的决策记录。
+    """根据 trace_id 从决策日志文件中查找对应的决策记录。
     """
     system_config = get_system_config()
     log_dir = system_config.log_dir
@@ -58,8 +57,7 @@ def find_decision_log_by_trace_id(trace_id: str) -> dict | None:
 
 
 def reproduce_decision(trace_id: str) -> dict:
-    """
-    根据具体的 trace_id 重现决策过程，并验证其结果是否一致。
+    """根据具体的 trace_id 重现决策过程，并验证其结果是否一致。
     """
     log_entry = find_decision_log_by_trace_id(trace_id)
 
@@ -69,7 +67,7 @@ def reproduce_decision(trace_id: str) -> dict:
     stage = log_entry.get("stage")
     if stage != "generate_trading_signals":
         logger.error(
-            f"此案例只是模拟 'generate_trading_signals' 阶段的决策，但日志的阶段是'{stage}'。"
+            f"此案例只是模拟 'generate_trading_signals' 阶段的决策，但日志的阶段是'{stage}'。",
         )
         return {
             "trace_id": trace_id,
@@ -100,7 +98,7 @@ def reproduce_decision(trace_id: str) -> dict:
 
     try:
         # 初始化组件
-        market_env_judge = MarketEnvJudge()
+        market_env_judge = MarketEnvJudgeService()
 
         # 直接实例化UnifiedTrainingEvaluator，替换create_evaluator调用
         system_config = get_system_config()
@@ -138,7 +136,7 @@ def reproduce_decision(trace_id: str) -> dict:
     try:
         logger.info("开始调用 generate_trading_signals 方法重现决策...")
         reproduced_signals, reproduced_gate_decision = arbitrator.generate_trading_signals(
-            market_data, account_snapshot, strategy_options
+            market_data, account_snapshot, strategy_options,
         )
         logger.info("决策过程执行完成。")
 
@@ -169,22 +167,21 @@ def reproduce_decision(trace_id: str) -> dict:
                 },
             },
         }
-    else:
-        logger.error(f"✗ 决策失败，trace_id '{trace_id}' 的决策记录在本地环境中不可重现。")
-        return {
-            "trace_id": trace_id,
-            "status": "failure",
-            "reason": "reproduction_mismatch",
-            "details": {
-                "signals_match": signals_match,
-                "gate_decision_match": gate_decision_match,
-                "original": {"signals": original_signals, "gate_decision": original_gate_decision},
-                "reproduced": {
-                    "signals": reproduced_signals,
-                    "gate_decision": reproduced_gate_decision,
-                },
+    logger.error(f"✗ 决策失败，trace_id '{trace_id}' 的决策记录在本地环境中不可重现。")
+    return {
+        "trace_id": trace_id,
+        "status": "failure",
+        "reason": "reproduction_mismatch",
+        "details": {
+            "signals_match": signals_match,
+            "gate_decision_match": gate_decision_match,
+            "original": {"signals": original_signals, "gate_decision": original_gate_decision},
+            "reproduced": {
+                "signals": reproduced_signals,
+                "gate_decision": reproduced_gate_decision,
             },
-        }
+        },
+    }
 
 
 if __name__ == "__main__":

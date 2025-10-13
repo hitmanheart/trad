@@ -1,11 +1,10 @@
-"""
-Akshare Data Loader
+"""Akshare Data Loader
 """
 
 import akshare as ak
 import pandas as pd
 
-from core.logging.log_config import get_logger
+from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
@@ -21,6 +20,7 @@ class AkshareLoader:
 
         Returns:
             True if initialization was successful
+
         """
         try:
             # Test connection
@@ -37,6 +37,7 @@ class AkshareLoader:
 
         Returns:
             DataFrame with stock information
+
         """
         try:
             # Get stock list
@@ -46,23 +47,21 @@ class AkshareLoader:
             columns_needed = ["代码", "名称", "最新价", "涨跌幅", "成交量", "成交额"]
             if all(col in stock_list.columns for col in columns_needed):
                 stock_list = stock_list[columns_needed]
-                
+
                 # 标准化列名并转换symbol格式
                 stock_list = stock_list.rename(columns={"代码": "symbol", "名称": "name"})
-                
+
                 # 转换symbol为完整格式（包含交易所后缀）
                 def convert_to_full_symbol(symbol_code):
                     """将6位数字代码转换为完整symbol格式"""
                     if "." in symbol_code:
                         # 如果已经包含交易所后缀，直接返回
                         return symbol_code
-                    else:
-                        # 6位数字格式，根据代码判断交易所
-                        if symbol_code.startswith("6"):
-                            return symbol_code + ".SH"
-                        else:
-                            return symbol_code + ".SZ"
-                
+                    # 6位数字格式，根据代码判断交易所
+                    if symbol_code.startswith("6"):
+                        return symbol_code + ".SH"
+                    return symbol_code + ".SZ"
+
                 stock_list["symbol"] = stock_list["symbol"].apply(convert_to_full_symbol)
 
             logger.info(f"Fetched {len(stock_list)} stocks from Akshare")
@@ -80,17 +79,18 @@ class AkshareLoader:
 
         Returns:
             DataFrame with historical stock data
+
         """
         try:
             # 转换symbol为akshare所需的6位数字格式
-            akshare_symbol = symbol.split('.')[0] if '.' in symbol else symbol
-            
+            akshare_symbol = symbol.split(".")[0] if "." in symbol else symbol
+
             # Fetch historical data
             if period == "daily":
                 data = ak.stock_zh_a_hist(symbol=akshare_symbol, period="daily")
             else:
                 data = ak.stock_zh_a_hist(symbol=akshare_symbol, period=period)
-            
+
             # 添加完整格式的symbol字段到返回数据中
             if not data.empty:
                 data["symbol"] = symbol
@@ -106,6 +106,7 @@ class AkshareLoader:
 
         Returns:
             DataFrame with north flow data
+
         """
         try:
             # Fetch north flow data
@@ -130,7 +131,7 @@ class AkshareLoader:
                         if "北向-净流入" in north_flow.columns
                         else pd.Series()
                     ),
-                }
+                },
             )
 
             logger.info(f"Akshare north flow data fetch completed. Retrieved {len(result)} records")
@@ -144,6 +145,7 @@ class AkshareLoader:
 
         Returns:
             Dictionary with fund data
+
         """
         try:
             result = {}
@@ -157,7 +159,7 @@ class AkshareLoader:
             result["fund_portfolio"] = fund_portfolio
 
             logger.info(
-                f"Akshare fund data fetch completed. Retrieved data for {len(fund_list)} funds"
+                f"Akshare fund data fetch completed. Retrieved data for {len(fund_list)} funds",
             )
             return result
         except Exception as e:
@@ -169,6 +171,7 @@ class AkshareLoader:
 
         Returns:
             Dictionary with economic data
+
         """
         try:
             result = {}

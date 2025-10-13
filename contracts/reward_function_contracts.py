@@ -1,5 +1,4 @@
-"""
-奖励函数契约定义
+"""奖励函数契约定义
 
 定义奖励函数抽象层的接口规范、数据结构和类型约束。
 确保跨模块调用的一致性和类型安全。
@@ -11,7 +10,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from core.enums import TraderType
+from zcore.enums import TraderType
 
 
 class RewardFunctionType(Enum):
@@ -38,6 +37,7 @@ class RewardFunctionConfig:
     parameters: dict[str, Any] = None
     enabled: bool = True
     trader_types: list[TraderType] | None = None  # None表示适用于所有类型
+    description: str | None = None
 
     def __post_init__(self):
         if self.parameters is None:
@@ -86,8 +86,7 @@ class IRewardFunction(ABC):
 
     @abstractmethod
     def calculate(self, context: RewardCalculationContext) -> float:
-        """
-        计算奖励值
+        """计算奖励值
 
         Args:
             context: 奖励计算上下文
@@ -98,23 +97,20 @@ class IRewardFunction(ABC):
         Raises:
             ValueError: 当输入参数无效时
             RuntimeError: 当计算过程出错时
+
         """
-        pass
 
     @abstractmethod
     def get_name(self) -> str:
         """获取奖励函数名称"""
-        pass
 
     @abstractmethod
     def get_type(self) -> RewardFunctionType:
         """获取奖励函数类型"""
-        pass
 
     @abstractmethod
     def is_applicable(self, trader_type: TraderType) -> bool:
         """检查是否适用于指定的交易者类型"""
-        pass
 
     def validate_context(self, context: RewardCalculationContext) -> bool:
         """验证计算上下文是否有效"""
@@ -131,27 +127,22 @@ class IRewardFunctionRegistry(ABC):
     @abstractmethod
     def register(self, config: RewardFunctionConfig, function: IRewardFunction) -> None:
         """注册奖励函数"""
-        pass
 
     @abstractmethod
     def unregister(self, name: str) -> bool:
         """注销奖励函数"""
-        pass
 
     @abstractmethod
     def get_function(self, name: str) -> IRewardFunction | None:
         """获取奖励函数"""
-        pass
 
     @abstractmethod
     def get_functions_for_trader_type(self, trader_type: TraderType) -> list[IRewardFunction]:
         """获取适用于指定交易者类型的奖励函数"""
-        pass
 
     @abstractmethod
     def calculate_total_reward(self, context: RewardCalculationContext) -> dict[str, RewardResult]:
         """计算总奖励"""
-        pass
 
 
 # 类型别名

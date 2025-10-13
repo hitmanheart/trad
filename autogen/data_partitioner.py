@@ -1,5 +1,4 @@
-"""
-环境数据分区器 - 基于MarketEnvJudge的历史数据分区功能
+"""环境数据分区器 - 基于MarketEnvJudge的历史数据分区功能
 
 功能：
 1. 利用MarketEnvJudge对历史数据进行市场环境打标
@@ -11,8 +10,8 @@ import logging
 
 import pandas as pd
 
-from core.market_env_judge import MarketEnvJudge
-from strategies.market_env_judge import MarketEnv
+from zservices.market_env.market_env_factory import MarketEnvJudge
+from zservices.utils.mapping.unified_mapper import MarketEnv
 
 logger = logging.getLogger(__name__)
 
@@ -21,11 +20,11 @@ class EnvironmentDataPartitioner:
     """基于市场环境的数据分区器"""
 
     def __init__(self, market_env_judge: MarketEnvJudge | None = None):
-        """
-        初始化分区器
+        """初始化分区器
 
         Args:
             market_env_judge: 市场环境判断器实例，如为None则创建默认实例
+
         """
         self.env_judge = market_env_judge or MarketEnvJudge()
         self.partition_cache: dict[str, pd.DataFrame] = {}
@@ -36,8 +35,7 @@ class EnvironmentDataPartitioner:
         symbol: str = "000001.SH",
         cache_enabled: bool = True,
     ) -> dict[str, pd.DataFrame]:
-        """
-        按市场环境对数据进行分区
+        """按市场环境对数据进行分区
 
         Args:
             data: 历史行情数据，需包含OHLCV列
@@ -47,6 +45,7 @@ class EnvironmentDataPartitioner:
         Returns:
             Dict[str, pd.DataFrame]: 按环境类型分区的数据映射
             键为环境类型字符串，值为对应的数据子集
+
         """
         if data.empty:
             logger.warning("输入数据为空，返回空分区")
@@ -90,9 +89,9 @@ class EnvironmentDataPartitioner:
                 try:
                     # 使用MarketEnvJudge判断当前环境
                     # 将DataFrame转换为numpy数组，取OHLC列
-                    market_array = current_data[['open', 'high', 'low', 'close']].values
+                    market_array = current_data[["open", "high", "low", "close"]].values
                     result = self.env_judge.predict_state(market_array)
-                    market_state = result['state']
+                    market_state = result["state"]
                     env_labels.append(market_state)
                 except Exception as e:
                     logger.warning(f"环境判断失败于 {idx}: {e}")

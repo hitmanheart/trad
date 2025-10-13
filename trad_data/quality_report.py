@@ -8,8 +8,7 @@ import pandas as pd
 
 
 class DataQualityReport:
-    """
-    生成和管理数据质量报告。
+    """生成和管理数据质量报告。
     """
 
     def __init__(self, data_type: str, config: dict[str, Any]):
@@ -28,8 +27,8 @@ class DataQualityReport:
     def record_initial_state(self, df: pd.DataFrame):
         if not self.enabled:
             return
-        self.report["summary"]["initial_rows"] = int(len(df))
-        self.report["summary"]["initial_cols"] = int(len(df.columns))
+        self.report["summary"]["initial_rows"] = len(df)
+        self.report["summary"]["initial_cols"] = len(df.columns)
         self.report["details"]["initial_columns"] = list(df.columns)
 
     def record_duplicates(self, before_count: int, after_count: int):
@@ -60,8 +59,8 @@ class DataQualityReport:
     def record_final_state(self, df: pd.DataFrame):
         if not self.enabled:
             return
-        self.report["summary"]["final_rows"] = int(len(df))
-        self.report["summary"]["final_cols"] = int(len(df.columns))
+        self.report["summary"]["final_rows"] = len(df)
+        self.report["summary"]["final_cols"] = len(df.columns)
         self.report["metadata"]["status"] = "completed"
 
     def get_summary(self) -> dict[str, Any]:
@@ -97,6 +96,6 @@ class DataQualityReport:
         except OSError as e:
             print(f"[DataQualityReport] Error saving report to {filepath}: {e}")
         except Exception as e:
-            logging.error(
-                f"[DataQualityReport] An unexpected error occurred while saving report: {e}"
+            logging.exception(
+                f"[DataQualityReport] An unexpected error occurred while saving report: {e}",
             )

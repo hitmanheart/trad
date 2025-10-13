@@ -1,5 +1,4 @@
-"""
-新闻处理审计追踪
+"""新闻处理审计追踪
 
 记录新闻从获取、分析、信号生成到最终交易决策的全过程，用于调试、溯源和监管。
 """
@@ -18,8 +17,7 @@ class NewsAuditTrail:
     """新闻审计追踪记录器"""
 
     def __init__(self, trace_id: str, db_connection: Any | None = None):
-        """
-        初始化审计追踪实例。
+        """初始化审计追踪实例。
         Args:
             trace_id (str): 唯一的追踪ID，用于关联本次处理流程中的所有日志。
             db_connection (Optional[Any]): 数据库连接实例，用于持久化存储。
@@ -39,8 +37,7 @@ class NewsAuditTrail:
         details: dict[str, Any],
         event_time: datetime | None = None,
     ):
-        """
-        记录一个审计事件。
+        """记录一个审计事件。
         Args:
             stage (str): 处理阶段 (e.g., 'fetch', 'sentiment_analysis', 'signal_fusion')。
             status (str): 事件状态 ('SUCCESS', 'FAILURE', 'INFO')。
@@ -66,8 +63,7 @@ class NewsAuditTrail:
             self._write_to_db(event)
 
     def _write_to_db(self, event: dict[str, Any]):
-        """
-        将事件写入数据库（模拟）。
+        """将事件写入数据库（模拟）。
         Args:
             event (Dict[str, Any]): 要写入的事件。
         """
@@ -79,16 +75,14 @@ class NewsAuditTrail:
             logger.error(f"数据库写入失败: {e}", exc_info=True)
 
     def get_logs(self) -> list[dict[str, Any]]:
-        """
-        获取当前追踪实例的所有日志。
+        """获取当前追踪实例的所有日志。
         Returns:
             List[Dict[str, Any]]: 日志列表。
         """
         return self.logs
 
     def save_to_file(self, filepath: str):
-        """
-        将审计日志保存到文件。
+        """将审计日志保存到文件。
         Args:
             filepath (str): 保存文件的路径。
         """
@@ -100,8 +94,7 @@ class NewsAuditTrail:
             logger.error(f"无法写入审计日志文件 {filepath}: {e}", exc_info=True)
 
     def __str__(self) -> str:
-        """
-        返回审计追踪的字符串表示。
+        """返回审计追踪的字符串表示。
         """
         duration = (datetime.now() - self.start_time).total_seconds()
         return (

@@ -1,0 +1,163 @@
+# 训练配置模板 - 统一参数结构
+# 此模板提供了完整的训练配置结构，支持多种算法和参数转换
+
+training:
+  # 基础训练参数
+  default_config:
+    algorithm: "ppo"                    # 默认算法: ppo, supervised, sac
+    epochs: 100                         # 训练轮数
+    batch_size: 32                      # 批次大小
+    learning_rate: 0.001                # 学习率
+    evaluation_episodes: 100            # 评估回合数
+    validation_split: 0.2               # 验证集比例
+
+  # 算法特定参数配置
+  algorithm_specific:
+    # PPO (Proximal Policy Optimization) 参数
+    ppo:
+      rl_params:
+        n_steps: 2048                   # 每次更新的步数
+        gamma: 0.99                     # 折扣因子
+        gae_lambda: 0.95                # GAE lambda参数
+        clip_range: 0.2                 # 裁剪范围
+        ent_coef: 0.01                  # 熵系数
+        vf_coef: 0.5                    # 价值函数系数
+        max_grad_norm: 0.5              # 梯度裁剪阈值
+        
+    # 监督学习参数
+    supervised:
+      sl_params:
+        optimizer: "adam"               # 优化器: adam, sgd, rmsprop
+        loss_function: "mse"            # 损失函数: mse, mae, huber
+        weight_decay: 0.0001            # 权重衰减
+        scheduler: "cosine"             # 学习率调度器: cosine, step, exponential
+        
+    # SAC (Soft Actor-Critic) 参数
+    sac:
+      rl_params:
+        buffer_size: 1000000            # 经验回放缓冲区大小
+        tau: 0.005                      # 软更新系数
+        gamma: 0.99                     # 折扣因子
+        target_update_interval: 1       # 目标网络更新间隔
+        gradient_steps: 1               # 每次更新的梯度步数
+
+  # 参数转换配置
+  parameter_conversion:
+    enabled: true                       # 启用参数转换
+    validation: true                    # 启用参数验证
+    auto_mapping: true                  # 自动参数映射
+    strict_mode: false                  # 严格模式（不允许未知参数）
+    
+    # 参数映射规则
+    mapping_rules:
+      # 通用参数映射
+      common:
+        lr: "learning_rate"             # 学习率别名
+        bs: "batch_size"                # 批次大小别名
+        ep: "epochs"                    # 轮数别名
+        
+      # 算法特定映射
+      ppo_specific:
+        steps: "n_steps"
+        discount: "gamma"
+        lambda: "gae_lambda"
+        
+      supervised_specific:
+        opt: "optimizer"
+        loss: "loss_function"
+        decay: "weight_decay"
+
+  # 训练环境配置
+  environment:
+    parallel_envs: 1                    # 并行环境数量
+    seed: 42                            # 随机种子
+    deterministic: false                # 确定性模式
+    device: "auto"                      # 设备选择: auto, cpu, cuda
+    
+    # 环境特定配置
+    env_config:
+      observation_space: "default"      # 观察空间配置
+      action_space: "default"           # 动作空间配置
+      reward_scaling: 1.0               # 奖励缩放
+      
+  # 评估配置
+  evaluation:
+    enabled: true                       # 启用评估
+    frequency: 10                       # 评估频率（每N个epoch）
+    episodes: 100                       # 评估回合数
+    deterministic: true                 # 评估时使用确定性策略
+    
+    # 评估指标
+    metrics:
+      - "total_return"                  # 总回报
+      - "sharpe_ratio"                  # 夏普比率
+      - "max_drawdown"                  # 最大回撤
+      - "win_rate"                      # 胜率
+      - "profit_factor"                 # 盈利因子
+      
+  # 模型保存配置
+  model_saving:
+    enabled: true                       # 启用模型保存
+    save_frequency: 50                  # 保存频率（每N个epoch）
+    save_best_only: true                # 仅保存最佳模型
+    save_path: "models/training"        # 保存路径
+    
+    # 检查点配置
+    checkpoint:
+      enabled: true                     # 启用检查点
+      frequency: 25                     # 检查点频率
+      max_to_keep: 5                    # 最多保留检查点数量
+      
+  # 日志配置
+  logging:
+    enabled: true                       # 启用日志
+    level: "INFO"                       # 日志级别
+    log_frequency: 10                   # 日志频率（每N个step）
+    
+    # TensorBoard配置
+    tensorboard:
+      enabled: true                     # 启用TensorBoard
+      log_dir: "logs/training"          # 日志目录
+      
+    # 审计日志配置
+    audit:
+      enabled: true                     # 启用审计日志
+      stage: "training"                 # 审计阶段标识
+      trace_id_enabled: true            # 启用追踪ID
+
+# 预设配置模板
+presets:
+  # 快速训练配置
+  quick_training:
+    epochs: 50
+    batch_size: 64
+    learning_rate: 0.01
+    algorithm: "ppo"
+    evaluation_episodes: 50
+    
+  # 生产环境配置
+  production:
+    epochs: 500
+    batch_size: 32
+    learning_rate: 0.0001
+    algorithm: "ppo"
+    evaluation_episodes: 200
+    validation_split: 0.3
+    
+  # 调试配置
+  debug:
+    epochs: 10
+    batch_size: 8
+    learning_rate: 0.1
+    algorithm: "supervised"
+    evaluation_episodes: 10
+    logging:
+      level: "DEBUG"
+      log_frequency: 1
+
+# 使用说明
+# 1. 复制此模板到具体的配置文件中
+# 2. 根据需要修改参数值
+# 3. 可以使用预设配置快速开始
+# 4. 参数转换功能会自动处理不同算法间的参数映射
+# 5. 所有配置都会通过UnifiedConfigManagerV2进行管理

@@ -4,7 +4,7 @@ target-version = "py310"
 fix = true
 exclude = [
   "data",
-  "datasets",
+  "datasets", 
   "build",
   "dist",
   "docs/_build",
@@ -17,6 +17,22 @@ exclude = [
   ".pytest_cache",
   ".ruff_cache",
   "migrations",
+  # 第三方vendor库
+  "vendor_*",
+  # Python缓存目录
+  "__pycache__",
+  "*.pyc",
+  # 临时和生成文件
+  "*_fix.py",
+  "fix_*.py",
+  "debug_*.py",
+  "complete_*.py",
+  "comprehensive_*.py",
+  # 备份文件
+  "*.bak",
+  "*.backup",
+  # 666目录 - 忽略检查
+  "666",
 ]
 
 [tool.ruff.lint]
@@ -79,3 +95,50 @@ omit = [
 fail_under = 85
 show_missing = true
 skip_covered = false
+
+[tool.importlinter]
+root_packages = ["zcore", "zinfra", "zservices", "zui"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Layered Architecture"
+type = "layers"
+layers = [
+    "zui",
+    "zservices", 
+    "zcore",
+    "zinfra"
+]
+
+[[tool.importlinter.contracts]]
+name = "DI Container Usage"
+type = "forbidden"
+source_modules = [
+    "zservices",
+    "zcore"
+]
+forbidden_modules = [
+    "zui.services.shared_resources"
+]
+
+[[tool.importlinter.contracts]]
+name = "Forbidden Direct Service Access"
+type = "forbidden"
+source_modules = [
+    "zcore",
+    "zservices"
+]
+forbidden_modules = [
+    "zui.services.shared_resources"
+]
+
+[[tool.importlinter.contracts]]
+name = "Service Factory Pattern"
+type = "forbidden"
+source_modules = [
+    "zcore",
+    "zservices"
+]
+forbidden_modules = [
+    "zinfra.di.service_factory"
+]

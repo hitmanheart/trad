@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-基线校验脚本
+"""基线校验脚本
 在容器内执行 ruff 与 pytest,确保当前为绿
 用于重构前的基线确认
 """
@@ -15,7 +14,7 @@ def run_command(cmd: str, description: str) -> tuple[bool, str]:
     try:
         result = subprocess.run(
             cmd,
-            shell=True,
+            check=False, shell=True,
             capture_output=True,
             text=True,
             timeout=300,  # 5分钟超时
@@ -30,7 +29,7 @@ def run_command(cmd: str, description: str) -> tuple[bool, str]:
 def check_ruff() -> tuple[bool, int, str]:
     """检查 ruff 代码质量"""
     success, output = run_command(
-        "ruff check --select E,F,B,I,UP --output-format=concise", "Ruff 代码质量检查"
+        "ruff check --select E,F,B,I,UP --output-format=concise", "Ruff 代码质量检查",
     )
 
     if success:
@@ -91,18 +90,17 @@ def main():
     if all_passed:
         print("🎉 基线校验通过,可以开始重构")
         return 0
-    else:
-        print("⚠️  基线校验未通过,建议先修复问题再重构")
-        print("\n💡 修复建议:")
-        if not ruff_passed:
-            print("  - 运行 'ruff check --fix' 自动修复部分问题")
-            print("  - 手动修复剩余的代码质量问题")
-        if not pytest_passed:
-            print("  - 检查测试环境和依赖")
-            print("  - 修复失败的测试用例")
+    print("⚠️  基线校验未通过,建议先修复问题再重构")
+    print("\n💡 修复建议:")
+    if not ruff_passed:
+        print("  - 运行 'ruff check --fix' 自动修复部分问题")
+        print("  - 手动修复剩余的代码质量问题")
+    if not pytest_passed:
+        print("  - 检查测试环境和依赖")
+        print("  - 修复失败的测试用例")
 
-        print("\n🔄 修复后重新运行: python scripts/baseline_check.py")
-        return 1
+    print("\n🔄 修复后重新运行: python scripts/baseline_check.py")
+    return 1
 
 
 if __name__ == "__main__":

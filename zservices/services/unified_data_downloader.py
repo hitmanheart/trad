@@ -1,0 +1,313 @@
+"""统一数据下载器
+提供统一的数据下载接口，支持多种数据源的下载和处理。
+"""
+
+import logging
+from abc import ABC, abstractmethod
+from datetime import datetime
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+
+class DataSource(ABC):
+    """数据源抽象基类"""
+
+    @abstractmethod
+    async def download_data(self, params: dict[str, Any]) -> list[dict]:
+        """下载数据
+
+        Args:
+            params: 下载参数
+
+        Returns:
+            数据列表
+
+        """
+
+    @abstractmethod
+    def process_data(self, raw_data: list[dict]) -> list[dict]:
+        """处理原始数据
+
+        Args:
+            raw_data: 原始数据
+
+        Returns:
+            处理后的数据
+
+        """
+
+
+class NewsDataSource(DataSource):
+    """新闻数据源"""
+
+    def __init__(self, config: dict | None = None):
+        """初始化新闻数据源
+
+        Args:
+            config: 配置字典
+
+        """
+        self.config = config or {}
+        self.base_url = self.config.get("base_url", "https://newsapi.org/v2")
+        self.api_key = self.config.get("api_key", "")
+
+    async def download_data(self, params: dict[str, Any]) -> list[dict]:
+        """下载新闻数据
+
+        Args:
+            params: 下载参数
+
+        Returns:
+            新闻数据列表
+
+        """
+        import httpx
+
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.get(
+                    f"{self.base_url}/everything",
+                    params={
+                        "q": params.get("query", ""),
+                        "language": params.get("language", "zh"),
+                        "from": params.get("from_date"),
+                        "to": params.get("to_date"),
+                        "pageSize": params.get("page_size", 100),
+                        "apiKey": self.api_key,
+                    },
+                )
+
+                if response.status_code == 200:
+                    data = response.json()
+                    return data.get("articles", [])
+                logger.error(f"新闻数据下载失败: {response.status_code}")
+                return []
+
+        except Exception as e:
+            logger.error(f"下载新闻数据时出错: {e}")
+            return []
+
+    def process_data(self, raw_data: list[dict]) -> list[dict]:
+        """处理新闻数据
+
+        Args:
+            raw_data: 原始新闻数据
+
+        Returns:
+            处理后的新闻数据
+
+        """
+        processed_data = []
+
+        for article in raw_data:
+            processed_article = {
+                "source_type": "news",
+                "title": article.get("title", ""),
+                "content": article.get("content", ""),
+                "url": article.get("url", ""),
+                "published_at": article.get("publishedAt", ""),
+                "source_name": article.get("source", {}).get("name", ""),
+                "processed_at": datetime.now().isoformat(),
+            }
+            processed_data.append(processed_article)
+
+        return processed_data
+
+
+class FinancialDataSource(DataSource):
+    """金融数据源"""
+
+    def __init__(self, config: dict | None = None):
+        """初始化金融数据源
+
+        Args:
+            config: 配置字典
+
+        """
+        self.config = config or {}
+        self.base_url = self.config.get("base_url", "https://api.example.com/finance")
+        self.api_key = self.config.get("api_key", "")
+
+    async def download_data(self, params: dict[str, Any]) -> list[dict]:
+        """下载金融数据
+
+        Args:
+            params: 下载参数
+
+        Returns:
+            金融数据列表
+
+        """
+        import httpx
+
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.get(
+                    f"{self.base_url}/stocks",
+                    params={
+                        "symbol": params.get("symbol", ""),
+                        "interval": params.get("interval", "1d"),
+                        "period": params.get("period", "1mo"),
+                        "apiKey": self.api_key,
+                    },
+                )
+
+                if response.status_code == 200:
+                    data = response.json()
+                    return data.get("data", [])
+                logger.error(f"金融数据下载失败: {response.status_code}")
+                return []
+
+        except Exception as e:
+            logger.error(f"下载金融数据时出错: {e}")
+            return []
+
+    def process_data(self, raw_data: list[dict]) -> list[dict]:
+        """处理金融数据
+
+        Args:
+            raw_data: 原始金融数据
+
+        Returns:
+            处理后的金融数据
+
+        """
+        processed_data = []
+
+        for item in raw_data:
+            processed_item = {
+                "source_type": "finance",
+                "symbol": item.get("symbol", ""),
+                "price": item.get("price", 0),
+                "volume": item.get("volume", 0),
+                "timestamp": item.get("timestamp", ""),
+                "processed_at": datetime.now().isoformat(),
+            }
+            processed_data.append(processed_item)
+
+        return processed_data
+
+
+class UnifiedDataDownloader:
+    """统一数据下载器"""
+
+    def __init__(self, config: dict | None = None):
+        """初始化统一数据下载器
+
+        Args:
+            config: 配置字典
+
+        """
+        self.config = config or {}
+        self.data_sources = {}
+        self._setup_data_sources()
+
+    def _setup_data_sources(self) -> None:
+        """设置数据源"""
+        # 初始化默认数据源
+        self.data_sources["news"] = NewsDataSource(self.config.get("news", {}))
+        self.data_sources["finance"] = FinancialDataSource(self.config.get("finance", {}))
+
+    async def download(self, source_type: str, params: dict[str, Any]) -> list[dict]:
+        """下载数据
+
+        Args:
+            source_type: 数据源类型
+            params: 下载参数
+
+        Returns:
+            处理后的数据列表
+
+        """
+        if source_type not in self.data_sources:
+            logger.error(f"不支持的数据源类型: {source_type}")
+            return []
+
+        try:
+            # 下载原始数据
+            raw_data = await self.data_sources[source_type].download_data(params)
+
+            # 处理数据
+            processed_data = self.data_sources[source_type].process_data(raw_data)
+
+            logger.info(f"成功下载并处理 {len(processed_data)} 条 {source_type} 数据")
+            return processed_data
+
+        except Exception as e:
+            logger.error(f"下载 {source_type} 数据时出错: {e}")
+            return []
+
+    def add_data_source(self, source_type: str, data_source: DataSource) -> None:
+        """添加数据源
+
+        Args:
+            source_type: 数据源类型
+            data_source: 数据源实例
+
+        """
+        self.data_sources[source_type] = data_source
+        logger.info(f"已添加数据源: {source_type}")
+
+    def remove_data_source(self, source_type: str) -> bool:
+        """移除数据源
+
+        Args:
+            source_type: 数据源类型
+
+        Returns:
+            bool: 移除是否成功
+
+        """
+        if source_type in self.data_sources:
+            del self.data_sources[source_type]
+            logger.info(f"已移除数据源: {source_type}")
+            return True
+        return False
+
+    async def download_multiple(
+        self, download_tasks: list[tuple[str, dict[str, Any]]]
+    ) -> dict[str, list[dict]]:
+        """并发下载多种数据
+
+        Args:
+            download_tasks: 下载任务列表，每个元素为 (source_type, params) 的元组
+
+        Returns:
+            dict: 按数据源类型分组的处理后数据
+
+        """
+        results = {}
+
+        # 创建下载任务
+        tasks = []
+        for source_type, params in download_tasks:
+            if source_type in self.data_sources:
+                task = self.download(source_type, params)
+                tasks.append((source_type, task))
+            else:
+                logger.warning(f"跳过不支持的数据源类型: {source_type}")
+
+        # 并发执行下载任务
+        for source_type, task in tasks:
+            try:
+                results[source_type] = await task
+            except Exception as e:
+                logger.error(f"下载 {source_type} 数据时出错: {e}")
+                results[source_type] = []
+
+        return results
+
+
+# 工厂函数
+def create_unified_data_downloader(config: dict | None = None) -> UnifiedDataDownloader:
+    """创建统一数据下载器实例
+
+    Args:
+        config: 配置字典
+
+    Returns:
+        UnifiedDataDownloader: 统一数据下载器实例
+
+    """
+    return UnifiedDataDownloader(config)

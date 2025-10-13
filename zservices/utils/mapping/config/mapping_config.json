@@ -1,0 +1,354 @@
+{
+  "data_sources": {
+    "akshare": {
+      "日期": "date",
+      "股票代码": "symbol",
+      "开盘": "open",
+      "收盘": "close",
+      "最高": "high",
+      "最低": "low",
+      "成交量": "volume",
+      "成交额": "amount",
+      "振幅": "amplitude",
+      "涨跌幅": "pct_chg",
+      "涨跌额": "change",
+      "换手率": "turnover_rate"
+    },
+    "tushare": {
+      "trade_date": "date",
+      "ts_code": "symbol",
+      "code": "symbol",
+      "open": "open",
+      "close": "close",
+      "high": "high",
+      "low": "low",
+      "vol": "volume",
+      "amount": "amount",
+      "pct_chg": "pct_chg",
+      "change": "change",
+      "turnover_rate": "turnover_rate",
+      "turnover_rate_f": "turnover_rate_f",
+      "volume_ratio": "volume_ratio",
+      "pe": "pe",
+      "pe_ttm": "pe_ttm",
+      "pb": "pb",
+      "ps": "ps",
+      "ps_ttm": "ps_ttm",
+      "dv_ratio": "dv_ratio",
+      "dv_ttm": "dv_ttm",
+      "total_share": "total_share",
+      "float_share": "float_share",
+      "free_share": "free_share",
+      "total_mv": "total_mv",
+      "circ_mv": "circ_mv"
+    },
+    "baostock": {
+      "date": "date",
+      "code": "symbol",
+      "open": "open",
+      "close": "close",
+      "high": "high",
+      "low": "low",
+      "volume": "volume",
+      "amount": "amount",
+      "adjustflag": "adjustflag",
+      "turn": "turnover_rate",
+      "tradestatus": "trade_status",
+      "pctChg": "pct_chg",
+      "peTTM": "pe_ttm",
+      "pbMRQ": "pb",
+      "psTTM": "ps_ttm",
+      "pcfNcfTTM": "pcf_ncf_ttm",
+      "isST": "is_st"
+    }
+  },
+  "tushare_special": {
+    "minute_extra": {
+      "trade_time": "trade_time"
+    },
+    "financial": {
+      "ts_code": "code",
+      "ann_date": "ann_date",
+      "f_ann_date": "f_ann_date",
+      "end_date": "end_date",
+      "report_type": "report_type",
+      "comp_type": "comp_type",
+      "basic_eps": "basic_eps",
+      "diluted_eps": "diluted_eps",
+      "total_revenue": "total_revenue",
+      "revenue": "revenue",
+      "int_income": "int_income",
+      "prem_earned": "prem_earned",
+      "comm_income": "comm_income",
+      "n_commis_income": "n_commis_income",
+      "n_oth_income": "n_oth_income",
+      "n_oth_b_income": "n_oth_b_income",
+      "prem_income": "prem_income",
+      "out_prem": "out_prem",
+      "une_prem_reser": "une_prem_reser",
+      "reins_income": "reins_income",
+      "n_sec_tb_income": "n_sec_tb_income",
+      "n_sec_uw_income": "n_sec_uw_income",
+      "n_asset_mg_income": "n_asset_mg_income",
+      "oth_b_income": "oth_b_income",
+      "fv_value_chg_gain": "fv_value_chg_gain",
+      "invest_income": "invest_income",
+      "ass_invest_income": "ass_invest_income",
+      "forex_gain": "forex_gain",
+      "total_cogs": "total_cogs",
+      "oper_cost": "oper_cost",
+      "int_exp": "int_exp",
+      "comm_exp": "comm_exp",
+      "biz_tax_surchg": "biz_tax_surchg",
+      "sell_exp": "sell_exp",
+      "admin_exp": "admin_exp",
+      "fin_exp": "fin_exp",
+      "assets_impair_loss": "assets_impair_loss",
+      "prem_refund": "prem_refund",
+      "compens_payout": "compens_payout",
+      "reser_insur_liab": "reser_insur_liab",
+      "div_payt": "div_payt",
+      "reins_exp": "reins_exp",
+      "oper_exp": "oper_exp",
+      "compens_payout_refu": "compens_payout_refu",
+      "insur_reser_refu": "insur_reser_refu",
+      "reins_cost_refund": "reins_cost_refund",
+      "other_bus_cost": "other_bus_cost",
+      "operate_profit": "operate_profit",
+      "non_oper_income": "non_oper_income",
+      "non_oper_exp": "non_oper_exp",
+      "nca_disploss": "nca_disploss",
+      "total_profit": "total_profit",
+      "income_tax": "income_tax",
+      "n_income": "n_income",
+      "n_income_attr_p": "n_income_attr_p",
+      "minority_gain": "minority_gain",
+      "oth_compr_income": "oth_compr_income",
+      "t_compr_income": "t_compr_income",
+      "compr_inc_attr_p": "compr_inc_attr_p",
+      "compr_inc_attr_m_s": "compr_inc_attr_m_s",
+      "ebit": "ebit",
+      "ebitda": "ebitda",
+      "insurance_exp": "insurance_exp",
+      "undist_profit": "undist_profit",
+      "distable_profit": "distable_profit",
+      "rd_exp": "rd_exp",
+      "fin_exp_int_exp": "fin_exp_int_exp",
+      "fin_exp_int_inc": "fin_exp_int_inc",
+      "transfer_surplus_rese": "transfer_surplus_rese",
+      "transfer_housing_imprest": "transfer_housing_imprest",
+      "transfer_oth": "transfer_oth",
+      "adj_lossgain": "adj_lossgain",
+      "withdra_legal_surplus": "withdra_legal_surplus",
+      "withdra_legal_pubfund": "withdra_legal_pubfund",
+      "withdra_biz_devfund": "withdra_biz_devfund",
+      "withdra_rese_fund": "withdra_rese_fund",
+      "withdra_oth_ersu": "withdra_oth_ersu",
+      "workers_welfare": "workers_welfare",
+      "distr_profit_shrhder": "distr_profit_shrhder",
+      "prfshare_payable_dvd": "prfshare_payable_dvd",
+      "comshare_payable_dvd": "comshare_payable_dvd",
+      "capit_comstock_div": "capit_comstock_div",
+      "net_after_nr_lp_correct": "net_after_nr_lp_correct",
+      "credit_impa_loss": "credit_impa_loss",
+      "net_expo_hedging_benefits": "net_expo_hedging_benefits",
+      "oth_impair_loss_assets": "oth_impair_loss_assets",
+      "total_opcost": "total_opcost",
+      "amodcost_fin_assets": "amodcost_fin_assets",
+      "oth_income": "oth_income",
+      "asset_disp_income": "asset_disp_income",
+      "continued_net_profit": "continued_net_profit",
+      "end_net_profit": "end_net_profit"
+    }
+  },
+  "market_state": {
+    "A股": {
+      "state_mapping": {
+        "0": "休市",
+        "1": "开盘前",
+        "2": "连续竞价",
+        "3": "休市",
+        "4": "收盘",
+        "开盘前": "开盘前",
+        "连续竞价": "连续竞价",
+        "集合竞价": "集合竞价",
+        "休市": "休市",
+        "收盘": "收盘",
+        "暂停交易": "暂停交易",
+        "停牌": "停牌",
+        "pre_market": "开盘前",
+        "continuous_trading": "连续竞价",
+        "call_auction": "集合竞价",
+        "market_closed": "休市",
+        "after_market": "收盘",
+        "suspended": "暂停交易",
+        "halted": "停牌"
+      },
+      "default_state": "未知",
+      "trading_hours": {
+        "早盘": {
+          "start": "09:30:00",
+          "end": "11:30:00"
+        },
+        "午盘": {
+          "start": "13:00:00",
+          "end": "15:00:00"
+        },
+        "集合竞价": {
+          "start": "09:15:00",
+          "end": "09:25:00"
+        }
+      },
+      "state_transitions": {
+        "休市": ["开盘前", "集合竞价"],
+        "开盘前": ["集合竞价", "连续竞价"],
+        "集合竞价": ["连续竞价", "暂停交易"],
+        "连续竞价": ["暂停交易", "收盘"],
+        "暂停交易": ["连续竞价", "收盘"],
+        "收盘": ["休市"]
+      }
+    },
+    "港股": {
+      "state_mapping": {
+        "0": "休市",
+        "1": "开盘前",
+        "2": "连续交易",
+        "3": "休市",
+        "4": "收盘",
+        "开盘前": "开盘前",
+        "连续交易": "连续交易",
+        "开市前时段": "开盘前",
+        "持续交易时段": "连续交易",
+        "收市竞价时段": "收盘竞价",
+        "休市": "休市",
+        "收盘": "收盘"
+      },
+      "default_state": "未知",
+      "trading_hours": {
+        "早盘": {
+          "start": "09:30:00",
+          "end": "12:00:00"
+        },
+        "午盘": {
+          "start": "13:00:00",
+          "end": "16:00:00"
+        }
+      }
+    },
+    "美股": {
+      "state_mapping": {
+        "0": "休市",
+        "1": "盘前交易",
+        "2": "正常交易",
+        "3": "盘后交易",
+        "4": "休市",
+        "pre_market": "盘前交易",
+        "regular_trading": "正常交易",
+        "after_hours": "盘后交易",
+        "market_closed": "休市"
+      },
+      "default_state": "未知",
+      "trading_hours": {
+        "盘前交易": {
+          "start": "04:00:00",
+          "end": "09:30:00"
+        },
+        "正常交易": {
+          "start": "09:30:00",
+          "end": "16:00:00"
+        },
+        "盘后交易": {
+          "start": "16:00:00",
+          "end": "20:00:00"
+        }
+      }
+    }
+  },
+  "market_state": {
+    "A股": {
+      "state_mapping": {
+        "开盘": "OPEN",
+        "收盘": "CLOSED",
+        "休市": "CLOSED",
+        "盘前": "PRE_MARKET",
+        "盘后": "POST_MARKET",
+        "暂停": "SUSPENDED"
+      },
+      "trading_hours": {
+                "MORNING": {"start": "09:30:00", "end": "11:30:00"},
+                "AFTERNOON": {"start": "13:00:00", "end": "15:00:00"},
+                "CLOSED": {"start": "15:00:00", "end": "09:30:00"}
+            }
+    },
+    "港股": {
+      "state_mapping": {
+        "OPEN": "OPEN",
+        "CLOSED": "CLOSED",
+        "PRE_MARKET": "PRE_MARKET",
+        "POST_MARKET": "POST_MARKET",
+        "SUSPENDED": "SUSPENDED"
+      },
+      "trading_hours": {
+        "MORNING": {"start": "09:30:00", "end": "12:00:00"},
+        "AFTERNOON": {"start": "13:00:00", "end": "16:00:00"},
+        "CLOSED": {"start": "16:00:00", "end": "09:30:00"}
+      }
+    },
+    "美股": {
+      "state_mapping": {
+        "OPEN": "OPEN",
+        "CLOSED": "CLOSED",
+        "PRE_MARKET": "PRE_MARKET",
+        "POST_MARKET": "POST_MARKET",
+        "SUSPENDED": "SUSPENDED"
+      },
+      "trading_hours": {
+        "REGULAR": {"start": "09:30:00", "end": "16:00:00"},
+        "PRE_MARKET": {"start": "04:00:00", "end": "09:30:00"},
+        "POST_MARKET": {"start": "16:00:00", "end": "20:00:00"},
+        "CLOSED": {"start": "20:00:00", "end": "04:00:00"}
+      }
+    }
+  },
+  "thresholds": {
+    "default": {
+      "mapping_rules": {
+        "volatility_threshold": {
+          "type": "linear",
+          "source_indicator": "volatility",
+          "base_value": 0.02,
+          "scale_factor": 1.0,
+          "min_value": 0.01,
+          "max_value": 0.05
+        },
+        "volume_threshold": {
+          "type": "polynomial",
+          "source_indicator": "volume_ratio",
+          "coefficients": [0.5, 1.0, 0.1],
+          "min_value": 0.8,
+          "max_value": 2.0
+        }
+      }
+    },
+    "momentum_strategy": {
+      "mapping_rules": {
+        "momentum_threshold": {
+          "type": "scaling",
+          "source_indicator": "market_trend",
+          "scaler_type": "standard",
+          "base_value": 0.6
+        }
+      }
+    },
+    "mean_reversion_strategy": {
+      "mapping_rules": {
+        "reversion_threshold": {
+          "type": "piecewise",
+          "source_indicator": "volatility",
+          "breakpoints": [0.01, 0.03, 0.05],
+          "values": [0.8, 1.0, 1.2, 1.5]
+        }
+      }
+    }
+  }
+}

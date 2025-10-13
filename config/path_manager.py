@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from config.environment_config import get_env_path
-from core.logging.log_config import get_logger
+from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
@@ -91,6 +91,7 @@ class PathManager:
 
         Returns:
             数据目录的Path对象
+
         """
         # 统一基于 TRAD_DATA_ROOT/unified
         base_dir = self._get_trad_data_root()
@@ -107,6 +108,7 @@ class PathManager:
 
         Returns:
             处理后数据目录的Path对象
+
         """
         base_dir = self._get_trad_data_root()
         # A阶段保留测试分支以降低回归风险
@@ -122,8 +124,7 @@ class PathManager:
         """获取配置目录路径"""
         if self._in_docker:
             return Path("/app/config")
-        else:
-            return self._project_root / "config"
+        return self._project_root / "config"
 
     def get_log_dir(self) -> Path:
         """获取日志目录路径"""
@@ -175,6 +176,7 @@ class PathManager:
 
         Returns:
             数据根目录的Path对象
+
         """
         return self.get_data_dir()
 
@@ -186,6 +188,7 @@ class PathManager:
 
         Returns:
             完整数据路径的Path对象
+
         """
         return self.get_data_dir(sub_path)
 
@@ -201,6 +204,7 @@ class PathManager:
 
         Returns:
             元数据目录的Path对象
+
         """
         base = self._get_trad_data_root() / "metadata"
         if subdir:
@@ -213,6 +217,7 @@ class PathManager:
 
         Returns:
             包含验证结果的字典
+
         """
         validation_result = {"valid": True, "errors": [], "warnings": [], "paths_checked": {}}
 
@@ -240,26 +245,26 @@ class PathManager:
             # 检查路径存在性
             if not path_info["exists"]:
                 validation_result["warnings"].append(
-                    f"路径不存在: {path_name} -> {path_info['path']}"
+                    f"路径不存在: {path_name} -> {path_info['path']}",
                 )
 
             # 检查是否为目录
             elif not path_info["is_dir"]:
                 validation_result["errors"].append(
-                    f"路径不是目录: {path_name} -> {path_info['path']}"
+                    f"路径不是目录: {path_name} -> {path_info['path']}",
                 )
                 validation_result["valid"] = False
 
             # 检查读写权限
             elif not path_info["readable"]:
                 validation_result["errors"].append(
-                    f"路径不可读: {path_name} -> {path_info['path']}"
+                    f"路径不可读: {path_name} -> {path_info['path']}",
                 )
                 validation_result["valid"] = False
 
             elif not path_info["writable"]:
                 validation_result["warnings"].append(
-                    f"路径不可写: {path_name} -> {path_info['path']}"
+                    f"路径不可写: {path_name} -> {path_info['path']}",
                 )
 
         return validation_result
@@ -269,6 +274,7 @@ class PathManager:
 
         Returns:
             路径配置诊断报告字符串
+
         """
         validation = self.validate_path_config()
 

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-性能基准测试脚本
+"""性能基准测试脚本
 用于评估系统组件的性能表现
 """
 
@@ -92,7 +91,7 @@ class PerformanceBenchmark:
             calculator = get_service(IIndicatorCalculator)
             if calculator is not None:
                 self.results["indicator_calculator"] = self._benchmark_indicator_calculator(
-                    calculator
+                    calculator,
                 )
 
         finally:

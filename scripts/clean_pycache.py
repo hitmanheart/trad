@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-清理__pycache__文件的脚本
+"""清理__pycache__文件的脚本
 
 该脚本用于：
 1. 定期清理项目中的__pycache__目录
@@ -23,12 +22,12 @@ def find_pycache_dirs(project_root: Path) -> list[Path]:
     """查找所有__pycache__目录"""
     pycache_dirs = []
 
-    for root, dirs, files in os.walk(project_root):
-        if "__pycache__" in dirs:
+    for root, _dirs, _files in os.walk(project_root):
+        if "__pycache__" in _dirs:
             pycache_path = Path(root) / "__pycache__"
             pycache_dirs.append(pycache_path)
             # 避免递归进入__pycache__目录
-            dirs.remove("__pycache__")
+            _dirs.remove("__pycache__")
 
     return pycache_dirs
 
@@ -37,9 +36,9 @@ def find_pyc_files(project_root: Path) -> list[Path]:
     """查找所有.pyc文件"""
     pyc_files = []
 
-    for root, dirs, files in os.walk(project_root):
+    for root, _dirs, files in os.walk(project_root):
         for file in files:
-            if file.endswith(('.pyc', '.pyo', '.pyd')):
+            if file.endswith((".pyc", ".pyo", ".pyd")):
                 pyc_files.append(Path(root) / file)
 
     return pyc_files
@@ -74,9 +73,9 @@ def remove_pyc_files(pyc_files: list[Path], dry_run: bool = False) -> int:
 
 
 def git_remove_cached(
-    pycache_dirs: list[Path], 
-    pyc_files: list[Path], 
-    dry_run: bool = False
+    pycache_dirs: list[Path],
+    pyc_files: list[Path],
+    dry_run: bool = False,
 ) -> bool:
     """从Git缓存中移除文件"""
     all_paths = []
@@ -95,13 +94,13 @@ def git_remove_cached(
     try:
         # 检查这些文件是否被Git追踪
         result = subprocess.run(
-            ["git", "ls-files"] + all_paths, 
-            capture_output=True, 
-            text=True, 
-            cwd=Path.cwd()
+            ["git", "ls-files"] + all_paths,
+            check=False, capture_output=True,
+            text=True,
+            cwd=Path.cwd(),
         )
 
-        tracked_files = result.stdout.strip().split('\n') if result.stdout.strip() else []
+        tracked_files = result.stdout.strip().split("\n") if result.stdout.strip() else []
 
         if tracked_files:
             print(f"{'[DRY RUN] ' if dry_run else ''}发现被Git追踪的Python缓存文件:")
@@ -111,9 +110,9 @@ def git_remove_cached(
             if not dry_run:
                 # 从Git缓存中移除
                 subprocess.run(
-                    ["git", "rm", "-r", "--cached"] + tracked_files, 
-                    check=True, 
-                    cwd=Path.cwd()
+                    ["git", "rm", "-r", "--cached"] + tracked_files,
+                    check=True,
+                    cwd=Path.cwd(),
                 )
                 print("已从Git缓存中移除这些文件")
 

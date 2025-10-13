@@ -1,15 +1,14 @@
 import numpy as np
 import pandas as pd
 
-from core.logging.log_config import get_logger
+from zinfra.logging.log_config import get_logger
 
 from .genetic_trader import GeneticTrader, crossover
 from .trader_stable import TradingEnv
 
 
 class EvolutionManager:
-    """
-    进化管理器，负责协调多个交易员的学习和进化
+    """进化管理器，负责协调多个交易员的学习和进化
     """
 
     def __init__(self, population_size, state_size, action_size, config=None):
@@ -30,8 +29,7 @@ class EvolutionManager:
         self._initialize_population()
 
     def _initialize_population(self):
-        """
-        初始化交易员种群
+        """初始化交易员种群
         """
         for _ in range(self.population_size):
             trader = GeneticTrader(self.state_size, self.action_size, self.config.copy())
@@ -39,15 +37,13 @@ class EvolutionManager:
         self.logger.info(f"Initialized population with {len(self.traders)} traders.")
 
     def register_trader(self, trader):
-        """
-        注册交易员到进化管理器
+        """注册交易员到进化管理器
         """
         self.traders.append(trader)
         self.logger.info(f"Registered trader: {trader.__class__.__name__}")
 
     def evolve(self, market_data):
-        """
-        执行进化过程
+        """执行进化过程
         """
         self.logger.info(f"Starting evolution process with {self.config['training_rounds']} rounds")
 
@@ -77,8 +73,7 @@ class EvolutionManager:
         self.logger.info("Evolution process completed")
 
     def evaluate_trader(self, trader, market_data):
-        """
-        评估交易员表现，使用推理模式代替随机动作
+        """评估交易员表现，使用推理模式代替随机动作
         """
         # 为每个交易员创建一个隔离的推理环境
         eval_env = TradingEnv(market_data)
@@ -104,8 +99,7 @@ class EvolutionManager:
         return performance
 
     def _crossover_and_mutate(self):
-        """
-        执行交叉和变异操作
+        """执行交叉和变异操作
         """
         new_traders = []
         parents = [p[0] for p in self.best_performers]
@@ -127,20 +121,18 @@ class EvolutionManager:
         for trader in new_traders:
             if np.random.random() < self.config["mutation_rate"]:
                 trader.mutate(
-                    self.config["mutation_rate"], self.config.get("mutation_strength", 0.1)
+                    self.config["mutation_rate"], self.config.get("mutation_strength", 0.1),
                 )
 
         return new_traders
 
     def _clone_trader(self, trader):
-        """
-        克隆交易员
+        """克隆交易员
         """
         return trader.__class__(trader.state_size, trader.action_size, trader.config.copy())
 
     def _replace_worst_traders(self, new_traders, market_data):
-        """
-        替换表现最差的交易员
+        """替换表现最差的交易员
         """
         # 按表现排序
         self.traders.sort(key=lambda x: self.evaluate_trader(x, market_data)["fitness"])
@@ -151,8 +143,7 @@ class EvolutionManager:
         self.logger.info(f"Replaced {num_to_replace} worst performing traders.")
 
     def _train_trader(self, trader, market_data, episodes=10):
-        """
-        使用强化学习训练单个交易员
+        """使用强化学习训练单个交易员
         """
         self.logger.info(f"Starting training for trader: {trader.__class__.__name__}")
         train_env = TradingEnv(market_data)
@@ -245,7 +236,7 @@ if __name__ == "__main__":
     num_generations = 3
     for gen in range(num_generations):
         evo_manager.logger.info(
-            f"--- Starting Evolution Generation {gen + 1}/{num_generations} ---"
+            f"--- Starting Evolution Generation {gen + 1}/{num_generations} ---",
         )
 
         # 执行进化：评估、选择、交叉、变异、训练
@@ -255,7 +246,7 @@ if __name__ == "__main__":
         if evo_manager.best_performers:
             best_trader, best_performance = evo_manager.best_performers[0]
             evo_manager.logger.info(
-                f"Generation {gen + 1} Best Performer Fitness: {best_performance['fitness']:.4f}"
+                f"Generation {gen + 1} Best Performer Fitness: {best_performance['fitness']:.4f}",
             )
 
     evo_manager.logger.info("--- Evolution process finished ---")

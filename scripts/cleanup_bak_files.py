@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-BAK文件清理工具
+"""BAK文件清理工具
 用于清理AtomicFileWriter产生的临时BAK备份文件
 
 使用场景：
@@ -48,6 +47,7 @@ class BakFileCleanup:
 
         Returns:
             BAK文件路径列表
+
         """
         if not self.base_dir.exists():
             self.logger.warning(f"目录不存在 {self.base_dir}")
@@ -65,6 +65,7 @@ class BakFileCleanup:
 
         Returns:
             文件年龄，天数
+
         """
         try:
             file_time = datetime.fromtimestamp(file_path.stat().st_mtime)
@@ -75,7 +76,7 @@ class BakFileCleanup:
             return 0
 
     def cleanup_old_bak_files(
-        self, max_age_days: int = 7, dry_run: bool = True, keep_recent: int = 1
+        self, max_age_days: int = 7, dry_run: bool = True, keep_recent: int = 1,
     ) -> int:
         """清理过期BAK文件
 
@@ -86,6 +87,7 @@ class BakFileCleanup:
 
         Returns:
             清理的文件数量
+
         """
         bak_files = self.find_bak_files()
         if not bak_files:
@@ -137,6 +139,7 @@ class BakFileCleanup:
 
         Returns:
             清理的文件数量
+
         """
         bak_files = self.find_bak_files()
         deleted_count = 0
@@ -192,11 +195,11 @@ def main():
     """主函数"""
     parser = argparse.ArgumentParser(description="BAK文件清理工具")
     parser.add_argument(
-        "--base-dir", default="G:/gp/trad/trad_data/unified/raw/stock/daily", help="基础目录路径"
+        "--base-dir", default="G:/gp/trad/trad_data/unified/raw/stock/daily", help="基础目录路径",
     )
     parser.add_argument("--max-age", type=int, default=7, help="最大天数，默认7天")
     parser.add_argument(
-        "--keep-recent", type=int, default=1, help="每个股票保留的最近BAK文件数量，默认1个"
+        "--keep-recent", type=int, default=1, help="每个股票保留的最近BAK文件数量，默认1个",
     )
     parser.add_argument(
         "--action",
@@ -220,7 +223,7 @@ def main():
         cleanup.show_bak_files_summary()
     elif args.action == "cleanup-old":
         deleted = cleanup.cleanup_old_bak_files(
-            max_age_days=args.max_age, dry_run=args.dry_run, keep_recent=args.keep_recent
+            max_age_days=args.max_age, dry_run=args.dry_run, keep_recent=args.keep_recent,
         )
         if args.dry_run:
             print(f"\n📊 试运行结果: 将清理{deleted} 个BAK文件")

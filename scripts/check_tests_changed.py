@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-拒绝条件（其一满足即过，否则拒绝提交）：
+"""拒绝条件（其一满足即过，否则拒绝提交）：
 A) 本次提交涉及源码目录的 *.py 变更时，同时包含 tests/ 下的 *.py 变更；
 B) 或者提交信息包含 [no-test]（临时豁免，只适用于紧急提交；CI 仍会对覆盖率/E2E 卡住）。
 
@@ -57,7 +56,11 @@ def last_commit_message():
     # use prepared message if exists
     path = pathlib.Path(".git/COMMIT_EDITMSG")
     if path.exists():
-        return path.read_text(encoding="utf-8", errors="ignore")
+        try:
+            return path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as e:
+            print(f"编码错误在文件 {path}: {e}")
+            return ""
     return _run(["git", "log", "-1", "--pretty=%B"])
 
 

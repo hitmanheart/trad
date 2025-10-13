@@ -2,27 +2,26 @@
 """
 DownloadMixin集成测试
 
-测试DownloadMixin与DataManagementPage的集成。
-"""
+测试DownloadMixin与DataManagementPage的集成�?"""
 
 import unittest
 from unittest.mock import MagicMock, patch
 
-from ui.pages.data_management_page import DataManagementPage
+from zui.pages.data_management_page import DataManagementPage
 
 
 class TestDownloadMixinIntegration(unittest.TestCase):
-    """DownloadMixin集成测试类"""
+    """DownloadMixin集成测试�?""
 
     def setUp(self):
-        """测试前准备"""
+        """测试前准�?""
         with patch('streamlit.session_state', {}):
             self.page = DataManagementPage()
 
     def test_data_management_page_inherits_download_mixin(self):
         """测试DataManagementPage正确继承DownloadMixin"""
         # 验证继承关系
-        from ui.mixins import DownloadMixin
+        from zui.mixins import DownloadMixin
         self.assertIsInstance(self.page, DownloadMixin)
         
         # 验证方法存在
@@ -38,7 +37,7 @@ class TestDownloadMixinIntegration(unittest.TestCase):
             self.page._start_news_download(100, "所有可用源")
             
             # 验证错误信息是通过混入类产生的
-            mock_error.assert_called_with("数据下载适配器未初始化")
+            mock_error.assert_called_with("数据下载适配器未初始�?)
 
     def test_download_unified_data_uses_mixin_validation(self):
         """测试统一数据下载使用混入类的校验逻辑"""
@@ -47,7 +46,7 @@ class TestDownloadMixinIntegration(unittest.TestCase):
             self.page._download_unified_data()
             
             # 验证错误信息是通过混入类产生的
-            mock_error.assert_called_with("数据下载适配器未初始化")
+            mock_error.assert_called_with("数据下载适配器未初始�?)
 
     def test_download_fund_data_uses_mixin_validation(self):
         """测试资金数据下载使用混入类的校验逻辑"""
@@ -56,7 +55,7 @@ class TestDownloadMixinIntegration(unittest.TestCase):
             self.page._download_fund_data()
             
             # 验证错误信息是通过混入类产生的
-            mock_error.assert_called_with("数据下载适配器未初始化")
+            mock_error.assert_called_with("数据下载适配器未初始�?)
 
     def test_is_download_task_running_uses_mixin_logic(self):
         """测试任务状态检查使用混入类的逻辑"""
@@ -87,27 +86,23 @@ class TestDownloadMixinIntegration(unittest.TestCase):
 
     def test_download_methods_integration_with_valid_adapter(self):
         """测试下载方法与有效适配器的集成"""
-        # 设置有效的适配器
-        mock_adapter = MagicMock()
+        # 设置有效的适配�?        mock_adapter = MagicMock()
         self.page.data_adapter = mock_adapter
         
-        # 模拟无任务运行
-        with patch.object(self.page, '_is_any_download_running', return_value=False):
+        # 模拟无任务运�?        with patch.object(self.page, '_is_any_download_running', return_value=False):
             # 模拟新闻下载分析
             mock_adapter.trigger_news_download.return_value = {
                 'total_sources': 1,
                 'estimated_articles': 100
             }
             
-            with patch('ui.components.download_entry.DownloadEntry.initialize_progress_state'):
+            with patch('zui.components.download_entry.DownloadEntry.initialize_progress_state'):
                 with patch('streamlit.session_state', {}):
-                    # 应该能够通过校验并继续执行
-                    try:
+                    # 应该能够通过校验并继续执�?                    try:
                         self.page._start_news_download(100, "所有可用源")
                         # 如果没有异常，说明校验通过
                     except Exception as e:
-                        # 只要不是适配器校验失败，就是正常的
-                        self.assertNotIn("数据下载适配器未初始化", str(e))
+                        # 只要不是适配器校验失败，就是正常�?                        self.assertNotIn("数据下载适配器未初始�?, str(e))
 
 
 if __name__ == '__main__':

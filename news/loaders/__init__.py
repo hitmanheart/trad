@@ -1,5 +1,4 @@
-"""
-新闻加载器模块
+"""新闻加载器模块
 
 提供从不同数据源获取新闻数据的功能
 """
@@ -37,7 +36,7 @@ def get_reliable_news_loader():
 
 __all__ = [
     "get_akshare_news_loader",
-    "get_baidu_economic_loader", 
+    "get_baidu_economic_loader",
     "get_cls_xinhua_loader",
     "get_eastmoney_news_loader",
     "get_nbs_news_loader",

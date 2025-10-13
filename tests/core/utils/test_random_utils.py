@@ -1,35 +1,31 @@
 """RandomUtils 测试用例
 
 测试覆盖:
-1. 随机字符串生成
-2. 随机ID生成
+1. 随机字符串生�?2. 随机ID生成
 3. 全局种子设置
-4. 可重现性验证
-"""
+4. 可重现性验�?"""
 
 import random
 import string
 import unittest
 from unittest.mock import patch
 
-from core.utils.random_utils import generate_random_id, generate_random_string, set_global_seed
+from zcore.utils.random_utils import generate_random_id, generate_random_string, set_global_seed
 
 
 class TestRandomUtils(unittest.TestCase):
     """RandomUtils 功能测试"""
 
     def setUp(self):
-        """测试前准备"""
-        # 保存原始随机状态
-        self.original_state = random.getstate()
+        """测试前准�?""
+        # 保存原始随机状�?        self.original_state = random.getstate()
 
     def tearDown(self):
-        """测试后恢复"""
-        # 恢复原始随机状态
-        random.setstate(self.original_state)
+        """测试后恢�?""
+        # 恢复原始随机状�?        random.setstate(self.original_state)
 
     def test_generate_random_string_default_length(self):
-        """测试默认长度随机字符串生成"""
+        """测试默认长度随机字符串生�?""
         result = generate_random_string()
 
         # 验证长度和字符集
@@ -52,7 +48,7 @@ class TestRandomUtils(unittest.TestCase):
         self.assertEqual(result, "")
 
     def test_generate_random_string_uniqueness(self):
-        """测试随机字符串的唯一性"""
+        """测试随机字符串的唯一�?""
         results = set()
 
         # 生成多个字符串，应该都不相同
@@ -65,31 +61,27 @@ class TestRandomUtils(unittest.TestCase):
         """测试随机ID格式"""
         result = generate_random_id()
 
-        # 验证格式：应该是UUID格式或特定格式
-        self.assertIsInstance(result, str)
+        # 验证格式：应该是UUID格式或特定格�?        self.assertIsInstance(result, str)
         self.assertGreater(len(result), 0)
 
     def test_generate_random_id_uniqueness(self):
-        """测试随机ID的唯一性"""
+        """测试随机ID的唯一�?""
         results = set()
 
-        # 生成多个ID，应该都不相同
-        for _ in range(100):
+        # 生成多个ID，应该都不相�?        for _ in range(100):
             result = generate_random_id()
             self.assertNotIn(result, results)
             results.add(result)
 
     def test_set_global_seed_reproducibility(self):
-        """测试全局种子设置的可重现性"""
+        """测试全局种子设置的可重现�?""
         seed = 12345
 
-        # 设置种子并生成随机数据
-        set_global_seed(seed)
+        # 设置种子并生成随机数�?        set_global_seed(seed)
         first_string = generate_random_string(10)
         first_id = generate_random_id()
 
-        # 重新设置相同种子并生成随机数据
-        set_global_seed(seed)
+        # 重新设置相同种子并生成随机数�?        set_global_seed(seed)
         second_string = generate_random_string(10)
         second_id = generate_random_id()
 
@@ -101,12 +93,10 @@ class TestRandomUtils(unittest.TestCase):
         """测试不同种子产生不同结果"""
         seed1, seed2 = 12345, 67890
 
-        # 使用第一个种子
-        set_global_seed(seed1)
+        # 使用第一个种�?        set_global_seed(seed1)
         result1 = generate_random_string(10)
 
-        # 使用第二个种子
-        set_global_seed(seed2)
+        # 使用第二个种�?        set_global_seed(seed2)
         result2 = generate_random_string(10)
 
         # 验证结果不同
@@ -119,8 +109,7 @@ class TestRandomUtils(unittest.TestCase):
 
         set_global_seed(seed)
 
-        # 验证PYTHONHASHSEED被设置
-        mock_environ.__setitem__.assert_called_with("PYTHONHASHSEED", str(seed))
+        # 验证PYTHONHASHSEED被设�?        mock_environ.__setitem__.assert_called_with("PYTHONHASHSEED", str(seed))
 
     def test_set_global_seed_calls_random_seed(self):
         """测试set_global_seed调用random.seed"""
@@ -129,14 +118,13 @@ class TestRandomUtils(unittest.TestCase):
             mock_random_seed.assert_called_once_with(42)
 
     def test_generate_random_string_character_distribution(self):
-        """测试字符分布的合理性"""
+        """测试字符分布的合理�?""
         # 生成大量字符串并统计字符分布
         all_chars = ""
         for _ in range(1000):
             all_chars += generate_random_string(10)
 
-        # 验证包含字母和数字
-        has_letters = any(c.isalpha() for c in all_chars)
+        # 验证包含字母和数�?        has_letters = any(c.isalpha() for c in all_chars)
         has_digits = any(c.isdigit() for c in all_chars)
 
         self.assertTrue(has_letters)
@@ -144,10 +132,8 @@ class TestRandomUtils(unittest.TestCase):
 
     def test_generate_random_string_negative_length(self):
         """测试负数长度处理"""
-        # 负数长度应该返回空字符串或抛出异常
-        try:
+        # 负数长度应该返回空字符串或抛出异�?        try:
             result = generate_random_string(-1)
             self.assertEqual(result, "")
         except ValueError:
-            # 如果抛出异常也是合理的
-            pass
+            # 如果抛出异常也是合理�?            pass

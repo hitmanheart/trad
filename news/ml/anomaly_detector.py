@@ -1,5 +1,4 @@
-"""
-新闻政策异常检测模型？实时异常事件预警系统？
+"""新闻政策异常检测模型？实时异常事件预警系统？
 """
 
 import logging
@@ -62,7 +61,7 @@ class NewsAnomalyDetector:
         self.contamination = contamination
         self.random_state = random_state
         self.isolation_forest = IsolationForest(
-            contamination=self.contamination, random_state=self.random_state
+            contamination=self.contamination, random_state=self.random_state,
         )
         self.scaler = StandardScaler()
         self.pca = PCA(n_components=0.95)
@@ -122,9 +121,9 @@ class NewsAnomalyDetector:
         """计算异常严重程度"""
         if anomaly_score < -0.2:
             return "critical"
-        elif anomaly_score < -0.1:
+        if anomaly_score < -0.1:
             return "high"
-        elif anomaly_score < 0:
+        if anomaly_score < 0:
             return "medium"
         return "low"
 
@@ -154,7 +153,7 @@ class NewsAnomalyDetector:
                         "anomaly_type": "heuristic_sentiment",
                         "detected_at": datetime.now().isoformat(),
                         "confidence": 0.6,
-                    }
+                    },
                 )
         return anomalies
 
@@ -184,7 +183,7 @@ class RealTimeAnomalyMonitor:
             logger.warning(
                 f"检测到异常: {anomaly['anomaly_type']}, "
                 f"严重程度: {anomaly['severity']}, "
-                f"置信度: {anomaly['confidence']:.2f}"
+                f"置信度: {anomaly['confidence']:.2f}",
             )
             return anomaly
         return None
@@ -259,7 +258,7 @@ if __name__ == "__main__":
         print(
             f"类型: {anomaly['anomaly_type']}, "
             f"严重程度: {anomaly['severity']}, "
-            f"分数: {anomaly['anomaly_score']:.3f}"
+            f"分数: {anomaly['anomaly_score']:.3f}",
         )
 
     # 测试实时监控系统

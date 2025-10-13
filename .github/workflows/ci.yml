@@ -1,8 +1,11 @@
+---
 name: CI-Docker
 
 on:
   push:
+    branches: [main, master]
   pull_request:
+    branches: [main, master]
 
 jobs:
   quality-gates:
@@ -17,35 +20,85 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: 1
 
-      - name: Lint (ruff) - Critical Issues
-        run: docker compose exec -T app sh -lc "ruff check --select F,B,UP ."
+      - name: Smart syntax check (optimized)
+        run: docker compose exec -T app sh -lc "python scripts/smart_syntax_check.py --fast"
 
-      - name: Lint (ruff) - Style Issues (non-blocking)
-        run: docker compose exec -T app sh -lc "ruff check --select E --exit-zero ." || true
+      - name: Lint (ruff) - Full Syntax Check
+        run: |
+          docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."
 
       - name: Type check (mypy strict)
-        run: docker compose exec -T app sh -lc "mypy --strict ."
+        run: |
+          docker compose exec -T app sh -lc "mypy --strict ."
+
+      - name: Contract Tests
+        run: |
+          docker compose exec -T app sh -lc \
+            "pytest tests/contracts/ -q --tb=short"
+
+      - name: E2E Tests
+        run: |
+          docker compose exec -T app sh -lc "pytest tests/e2e/ -q --tb=short"
 
       - name: Unit & Coverage Tests (pytest)
-        run: docker compose exec -T app sh -lc "pytest -q --cov=. --cov-branch --cov-report=xml --cov-report=term-missing"
+        run: |
+          docker compose exec -T app sh -lc \
+            "pytest -q --cov=. --cov-branch \
+            --cov-report=xml \
+            --cov-report=term-missing"
 
       - name: Enforce coverage thresholds
         run: |
-          docker compose exec -T app sh -lc "python - <<'PY'
+          docker compose exec -T app sh -lc 'python - <<"PY"
           import xml.etree.ElementTree as ET
-          t=ET.parse('coverage.xml');lc=lm=bc=bm=0
-          for c in t.iter('counter'):
-              if c.get('type')=='LINE':
-                  lc+=int(c.get('covered')); lm+=int(c.get('missed'))
-              if c.get('type')=='BRANCH':
-                  bc+=int(c.get('covered')); bm+=int(c.get('missed'))
-          line=lc/max(1,lc+lm); branch=bc/max(1,bc+bm)
-          assert line>=0.85, f'Line coverage {line:.2%} < 85%'
-          assert branch>=0.70, f'Branch coverage {branch:.2%} < 70%'
-          PY"
+          t=ET.parse("coverage.xml")
+          lc=lm=bc=bm=0
+          for c in t.iter("counter"):
+              if c.get("type")=="LINE":
+                  lc+=int(c.get("covered"))
+                  lm+=int(c.get("missed"))
+              if c.get("type")=="BRANCH":
+                  bc+=int(c.get("covered"))
+                  bm+=int(c.get("missed"))
+          line=lc/max(1,lc+lm)
+          branch=bc/max(1,bc+bm)
+          assert line>=0.85, f"Line coverage {line:.2%} < 85%"
+          assert branch>=0.70, f"Branch coverage {branch:.2%} < 70%"
+          PY'
 
       - name: Import architecture contracts
-        run: docker compose exec -T app sh -lc "import-linter || true"
+        run: |
+          docker compose exec -T app sh -lc "import-linter || true"
 
       - name: Mutation testing (smoke)
-        run: docker compose exec -T app sh -lc "mutmut run --paths-to-mutate . --tests-dir tests --runner 'pytest -q' || true && mutmut results"
+        run: |
+          docker compose exec -T app sh -lc \
+            'mutmut run --paths-to-mutate . \
+            --tests-dir tests \
+            --runner "pytest -q" || true'
+          docker compose exec -T app sh -lc \
+            'mutmut results'
+      - name: Enforce mutation test threshold
+        run: |
+          docker compose exec -T app sh -lc 'python - <<"PY"
+          import subprocess
+          result = subprocess.run(["mutmut", "results"],
+                                  capture_output=True, text=True)
+          output = result.stdout
+          # 解析击杀率
+          if "killed" in output and "survived" in output:
+              lines = output.split("\n")
+              for line in lines:
+                  if "killed" in line and "survived" in line:
+                      parts = line.split()
+                      killed = int(parts[0])
+                      survived = int(parts[2])
+                      total = killed + survived
+                      kill_rate = killed / total if total > 0 else 0
+                      print(f"变异测试击杀率: {kill_rate:.2%} ({killed}/{total})")
+                      assert kill_rate >= 0.60, f"变异测试击杀率 {kill_rate:.2%} < 60%"
+                      print("✅ 变异测试击杀率达标")
+                      break
+          else:
+              print("⚠️ 无法解析变异测试结果")
+          PY'

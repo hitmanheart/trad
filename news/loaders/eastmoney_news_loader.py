@@ -1,5 +1,4 @@
-"""
-东方财富新闻加载器
+"""东方财富新闻加载器
 
 基于AkShare的stock_news_em接口，获取真实的A股个股新闻数据。
 支持按股票代码获取相关新闻，或获取市场整体新闻。
@@ -11,15 +10,14 @@ from typing import Any
 import akshare as ak
 import pandas as pd
 
-from core.logging.log_config import get_logger
 from news.loaders.base_news_loader import BaseNewsLoader
+from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
 
 class EastMoneyNewsLoader(BaseNewsLoader):
-    """
-    东方财富新闻加载器
+    """东方财富新闻加载器
     基于AkShare的stock_news_em接口，获取真实的A股个股新闻数据。
     支持按股票代码获取相关新闻，或获取市场整体新闻。
     """
@@ -32,10 +30,9 @@ class EastMoneyNewsLoader(BaseNewsLoader):
         self.category = "股票"
 
     def fetch_news_data(
-        self, symbol: str, start_date: str = None, end_date: str = None, limit: int = 50, **kwargs
+        self, symbol: str, start_date: str = None, end_date: str = None, limit: int = 50, **kwargs,
     ) -> list[dict[str, Any]]:
-        """
-        获取指定股票的新闻数据
+        """获取指定股票的新闻数据
 
         Args:
             symbol: 股票代码，如 "000001"
@@ -46,6 +43,7 @@ class EastMoneyNewsLoader(BaseNewsLoader):
 
         Returns:
             List[Dict[str, Any]]: 新闻数据列表
+
         """
         news_list = []
 
@@ -106,10 +104,9 @@ class EastMoneyNewsLoader(BaseNewsLoader):
         return self.validate_news_data(news_list)
 
     def fetch_latest_news(
-        self, start_date: str = None, end_date: str = None, **kwargs
+        self, start_date: str = None, end_date: str = None, **kwargs,
     ) -> list[dict[str, Any]]:
-        """
-        获取最新的新闻数据，实现BaseNewsLoader的抽象方法
+        """获取最新的新闻数据，实现BaseNewsLoader的抽象方法
 
         Args:
             start_date: 开始日期，格式 YYYY-MM-DD HH:MM:SS
@@ -118,11 +115,12 @@ class EastMoneyNewsLoader(BaseNewsLoader):
 
         Returns:
             List[Dict[str, Any]]: 新闻列表
+
         """
         # 默认获取市场整体新闻，使用热门股票代码
         symbol = kwargs.get("symbol", "000001")  # 默认使用平安银行
         limit = kwargs.get("limit", 50)
 
         return self.fetch_news_data(
-            symbol=symbol, start_date=start_date, end_date=end_date, limit=limit, **kwargs
+            symbol=symbol, start_date=start_date, end_date=end_date, limit=limit, **kwargs,
         )

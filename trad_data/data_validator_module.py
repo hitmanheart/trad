@@ -1,11 +1,10 @@
 import pandas as pd
 
-from core.logging.log_config import get_logger
+from zinfra.logging.log_config import get_logger
 
 
 class DataValidator:
-    """
-    负责数据的验证，确保其质量符合要求。
+    """负责数据的验证，确保其质量符合要求。
     对外契约：
     - validate_data(df: pd.DataFrame, data_type: str) -> dict
     - validate_data_quality(df: pd.DataFrame) -> dict
@@ -17,8 +16,7 @@ class DataValidator:
 
     # -------------------- 对外主方法：按数据类型的综合校验 --------------------
     def validate_data(self, df: pd.DataFrame, data_type: str) -> dict:
-        """
-        针对特定 data_type 的综合校验（空值、数值范围、极值、时序完整性）。
+        """针对特定 data_type 的综合校验（空值、数值范围、极值、时序完整性）。
         Args:
             df: 待验证的数据
             data_type: 数据类型（例如 'daily', '15min', 'index_daily' 等）
@@ -34,8 +32,8 @@ class DataValidator:
         """
         report: dict = {
             "data_type": data_type,
-            "total_rows": int(len(df)) if df is not None else 0,
-            "total_columns": int(len(df.columns)) if df is not None else 0,
+            "total_rows": len(df) if df is not None else 0,
+            "total_columns": len(df.columns) if df is not None else 0,
             "missing_values": {},
             "outliers": {},
             "issues": [],
@@ -68,7 +66,7 @@ class DataValidator:
                 non_positive = int((series <= 0).sum())
                 if non_positive > 0:
                     self.logger.warning(
-                        f"DataValidator[{data_type}]: {col} 存在 {non_positive} 个非正值"
+                        f"DataValidator[{data_type}]: {col} 存在 {non_positive} 个非正值",
                     )
                     report["issues"].append(f"{col} 列存在 {non_positive} 个非正值")
 
@@ -78,7 +76,7 @@ class DataValidator:
                     extreme_count = int((series > 3 * q99).sum()) if q99 > 0 else 0
                     if extreme_count > 0:
                         self.logger.warning(
-                            f"DataValidator[{data_type}]: {col} 存在 {extreme_count} 个极值"
+                            f"DataValidator[{data_type}]: {col} 存在 {extreme_count} 个极值",
                         )
                         report["issues"].append(f"{col} 列存在 {extreme_count} 个极值")
 
@@ -94,12 +92,11 @@ class DataValidator:
 
     # -------------------- 对外方法：通用质量指标 --------------------
     def validate_data_quality(self, df: pd.DataFrame) -> dict:
-        """
-        通用质量验证：
-            - high_null_columns: 空值率 > 0.5 的列名列表
-            - negative_values: 数值列中<=0的计数
-            - extreme_values: 数值列中 > 99分位3倍 的计数
-            - time_series_issues: 日期/时间列非单调递增的列清单
+        """通用质量验证：
+        - high_null_columns: 空值率 > 0.5 的列名列表
+        - negative_values: 数值列中<=0的计数
+        - extreme_values: 数值列中 > 99分位3倍 的计数
+        - time_series_issues: 日期/时间列非单调递增的列清单
         """
         result: dict = {
             "high_null_columns": [],

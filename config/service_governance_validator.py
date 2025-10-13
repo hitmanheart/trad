@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-服务治理配置验证器
+"""服务治理配置验证器
 
 设计原则：
 1. 配置验证：确保服务治理配置的有效性和完整性
@@ -45,6 +44,7 @@ class ServiceGovernanceConfigValidator:
 
         Returns:
             验证是否通过
+
         """
         self.errors.clear()
 
@@ -69,7 +69,7 @@ class ServiceGovernanceConfigValidator:
 
         except Exception as e:
             logger.error(f"配置验证过程中发生异常: {e}")
-            self.errors.append(ValidationError("general", f"验证过程异常: {str(e)}"))
+            self.errors.append(ValidationError("general", f"验证过程异常: {e!s}"))
             return False
 
     def get_errors(self) -> list[ValidationError]:
@@ -86,7 +86,7 @@ class ServiceGovernanceConfigValidator:
         if "enabled" in config:
             if not isinstance(config["enabled"], bool):
                 self.errors.append(
-                    ValidationError("health_monitoring.enabled", "必须是布尔值", config["enabled"])
+                    ValidationError("health_monitoring.enabled", "必须是布尔值", config["enabled"]),
                 )
 
         # 验证检查间隔
@@ -94,7 +94,7 @@ class ServiceGovernanceConfigValidator:
             interval = config["check_interval"]
             if not isinstance(interval, int | float) or interval <= 0:
                 self.errors.append(
-                    ValidationError("health_monitoring.check_interval", "必须是正数", interval)
+                    ValidationError("health_monitoring.check_interval", "必须是正数", interval),
                 )
 
         # 验证超时时间
@@ -102,7 +102,7 @@ class ServiceGovernanceConfigValidator:
             timeout = config["timeout"]
             if not isinstance(timeout, int | float) or timeout <= 0:
                 self.errors.append(
-                    ValidationError("health_monitoring.timeout", "必须是正数", timeout)
+                    ValidationError("health_monitoring.timeout", "必须是正数", timeout),
                 )
 
         # 验证重试次数
@@ -110,7 +110,7 @@ class ServiceGovernanceConfigValidator:
             retry_count = config["retry_count"]
             if not isinstance(retry_count, int) or retry_count < 0:
                 self.errors.append(
-                    ValidationError("health_monitoring.retry_count", "必须是非负整数", retry_count)
+                    ValidationError("health_monitoring.retry_count", "必须是非负整数", retry_count),
                 )
 
         # 验证告警阈值
@@ -118,7 +118,7 @@ class ServiceGovernanceConfigValidator:
             threshold = config["alert_threshold"]
             if not isinstance(threshold, int) or threshold <= 0:
                 self.errors.append(
-                    ValidationError("health_monitoring.alert_threshold", "必须是正整数", threshold)
+                    ValidationError("health_monitoring.alert_threshold", "必须是正整数", threshold),
                 )
 
     def _validate_service_orchestration(self, config: dict[str, Any]) -> None:
@@ -128,8 +128,8 @@ class ServiceGovernanceConfigValidator:
             if not isinstance(config["enabled"], bool):
                 self.errors.append(
                     ValidationError(
-                        "service_orchestration.enabled", "必须是布尔值", config["enabled"]
-                    )
+                        "service_orchestration.enabled", "必须是布尔值", config["enabled"],
+                    ),
                 )
 
         # 验证启动超时
@@ -137,7 +137,7 @@ class ServiceGovernanceConfigValidator:
             timeout = config["startup_timeout"]
             if not isinstance(timeout, int | float) or timeout <= 0:
                 self.errors.append(
-                    ValidationError("service_orchestration.startup_timeout", "必须是正数", timeout)
+                    ValidationError("service_orchestration.startup_timeout", "必须是正数", timeout),
                 )
 
         # 验证关闭超时
@@ -145,7 +145,7 @@ class ServiceGovernanceConfigValidator:
             timeout = config["shutdown_timeout"]
             if not isinstance(timeout, int | float) or timeout <= 0:
                 self.errors.append(
-                    ValidationError("service_orchestration.shutdown_timeout", "必须是正数", timeout)
+                    ValidationError("service_orchestration.shutdown_timeout", "必须是正数", timeout),
                 )
 
         # 验证依赖超时
@@ -154,8 +154,8 @@ class ServiceGovernanceConfigValidator:
             if not isinstance(timeout, int | float) or timeout <= 0:
                 self.errors.append(
                     ValidationError(
-                        "service_orchestration.dependency_timeout", "必须是正数", timeout
-                    )
+                        "service_orchestration.dependency_timeout", "必须是正数", timeout,
+                    ),
                 )
 
         # 验证最大并发操作数
@@ -164,8 +164,8 @@ class ServiceGovernanceConfigValidator:
             if not isinstance(max_ops, int) or max_ops <= 0:
                 self.errors.append(
                     ValidationError(
-                        "service_orchestration.max_concurrent_operations", "必须是正整数", max_ops
-                    )
+                        "service_orchestration.max_concurrent_operations", "必须是正整数", max_ops,
+                    ),
                 )
 
     def _validate_audit_logging(self, config: dict[str, Any]) -> None:
@@ -174,7 +174,7 @@ class ServiceGovernanceConfigValidator:
         if "enabled" in config:
             if not isinstance(config["enabled"], bool):
                 self.errors.append(
-                    ValidationError("audit_logging.enabled", "必须是布尔值", config["enabled"])
+                    ValidationError("audit_logging.enabled", "必须是布尔值", config["enabled"]),
                 )
 
         # 验证日志级别
@@ -187,7 +187,7 @@ class ServiceGovernanceConfigValidator:
                         "audit_logging.log_level",
                         f"必须是有效的日志级别: {', '.join(valid_levels)}",
                         log_level,
-                    )
+                    ),
                 )
 
         # 验证保留天数
@@ -195,7 +195,7 @@ class ServiceGovernanceConfigValidator:
             days = config["retention_days"]
             if not isinstance(days, int) or days <= 0:
                 self.errors.append(
-                    ValidationError("audit_logging.retention_days", "必须是正整数", days)
+                    ValidationError("audit_logging.retention_days", "必须是正整数", days),
                 )
 
         # 验证批处理大小
@@ -203,7 +203,7 @@ class ServiceGovernanceConfigValidator:
             batch_size = config["batch_size"]
             if not isinstance(batch_size, int) or batch_size <= 0:
                 self.errors.append(
-                    ValidationError("audit_logging.batch_size", "必须是正整数", batch_size)
+                    ValidationError("audit_logging.batch_size", "必须是正整数", batch_size),
                 )
 
         # 验证刷新间隔
@@ -211,7 +211,7 @@ class ServiceGovernanceConfigValidator:
             interval = config["flush_interval"]
             if not isinstance(interval, int | float) or interval <= 0:
                 self.errors.append(
-                    ValidationError("audit_logging.flush_interval", "必须是正数", interval)
+                    ValidationError("audit_logging.flush_interval", "必须是正数", interval),
                 )
 
     def _validate_service_adapters(self, config: dict[str, Any]) -> None:
@@ -222,8 +222,8 @@ class ServiceGovernanceConfigValidator:
             if not isinstance(adapter_config, dict):
                 self.errors.append(
                     ValidationError(
-                        f"service_adapters.{adapter_name}", "适配器配置必须是字典", adapter_config
-                    )
+                        f"service_adapters.{adapter_name}", "适配器配置必须是字典", adapter_config,
+                    ),
                 )
                 continue
 
@@ -235,7 +235,7 @@ class ServiceGovernanceConfigValidator:
                             f"service_adapters.{adapter_name}.enabled",
                             "必须是布尔值",
                             adapter_config["enabled"],
-                        )
+                        ),
                     )
 
             # 验证超时时间
@@ -244,8 +244,8 @@ class ServiceGovernanceConfigValidator:
                 if not isinstance(timeout, int | float) or timeout <= 0:
                     self.errors.append(
                         ValidationError(
-                            f"service_adapters.{adapter_name}.timeout", "必须是正数", timeout
-                        )
+                            f"service_adapters.{adapter_name}.timeout", "必须是正数", timeout,
+                        ),
                     )
 
             # 验证重试次数
@@ -257,7 +257,7 @@ class ServiceGovernanceConfigValidator:
                             f"service_adapters.{adapter_name}.retry_count",
                             "必须是非负整数",
                             retry_count,
-                        )
+                        ),
                     )
 
             # 警告未知的适配器
@@ -273,6 +273,7 @@ def validate_service_governance_config(config: dict[str, Any]) -> tuple[bool, li
 
     Returns:
         (是否验证通过, 错误消息列表)
+
     """
     validator = ServiceGovernanceConfigValidator()
     is_valid = validator.validate(config)
@@ -286,6 +287,7 @@ def create_default_service_governance_config() -> dict[str, Any]:
 
     Returns:
         默认配置字典
+
     """
     return {
         "enabled": True,

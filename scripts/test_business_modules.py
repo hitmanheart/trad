@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-业务模块影响测试脚本
+"""业务模块影响测试脚本
 测试fund→fund_data迁移后关键业务模块是否正常工作
 """
 
@@ -18,7 +17,7 @@ def test_metadata_manager():
         print(f"支持的数据类型: {list(SUPPORTED_DATA_TYPES.keys())}")
 
         # 测试fund_data管理器
-        fund_manager = get_meta_manager('fund_data')
+        fund_manager = get_meta_manager("fund_data")
         print(f"✓ fund_data管理器创建成功: {type(fund_manager).__name__}")
 
         # 测试基本功能
@@ -36,14 +35,14 @@ def test_unified_data_manager():
     """测试统一数据管理器"""
     print("\n=== 测试统一数据管理器 ===")
     try:
-        from core.unified_data_manager import UnifiedDataManager
+        from zinfra.persistence.unified_data_manager import UnifiedDataManager
 
         # 创建数据管理器实例
         manager = UnifiedDataManager()
         print("✓ UnifiedDataManager创建成功")
 
         # 测试配置获取
-        config = manager.get_config_value('cache_dir', 'default')
+        config = manager.get_config_value("cache_dir", "default")
         print(f"✓ 配置获取正常: cache_dir = {config}")
 
         return True
@@ -57,7 +56,7 @@ def test_fund_data_workflow():
     """测试资金数据工作流"""
     print("\n=== 测试资金数据工作流 ===")
     try:
-        from services.unified_downloader.fund_workflow import FundDownloadWorkflow
+        from zservices.unified_downloader.fund_workflow import FundDownloadWorkflow
 
         # 模拟一个配置管理器
         class MockConfigManager:
@@ -65,7 +64,7 @@ def test_fund_data_workflow():
                 return default
 
         # 创建工作流实例
-        workflow = FundDownloadWorkflow(MockConfigManager())
+        FundDownloadWorkflow(MockConfigManager())
         print("✓ FundDownloadWorkflow创建成功")
 
         return True
@@ -79,7 +78,7 @@ def test_ui_data_model():
     """测试UI数据模型"""
     print("\n=== 测试UI数据模型 ===")
     try:
-        from ui.models.catalog_ui_data_model import FundDataStatistics
+        from zui.models.catalog_ui_data_model import FundDataStatistics
 
         # 创建资金数据统计实例
         stats = FundDataStatistics()
@@ -102,7 +101,7 @@ def test_business_integration():
     print("\n=== 测试业务集成 ===")
     try:
         # 测试数据类型验证
-        from trad_data.data_type_definitions import DataType
+        from share.types.data_types import DataType
 
         fund_data_type = DataType.FUND_DATA
         print(f"✓ FUND_DATA数据类型: {fund_data_type.value}")
@@ -150,9 +149,8 @@ def main():
     if passed == total:
         print("🎉 所有业务模块测试通过！fund→fund_data迁移对业务无负面影响。")
         return 0
-    else:
-        print("❌ 部分业务模块测试失败，需要进一步检查。")
-        return 1
+    print("❌ 部分业务模块测试失败，需要进一步检查。")
+    return 1
 
 
 if __name__ == "__main__":

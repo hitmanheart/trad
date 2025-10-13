@@ -11,46 +11,45 @@ from .mongo_adapter import MongoPersistenceAdapter
 
 
 class ResultPersistence(BaseAdapter):
-    """
-    管理进化结果的持久化，支持多种后端（当前为MongoDB）。
+    """管理进化结果的持久化，支持多种后端（当前为MongoDB）。
     """
 
-    def __init__(self, db_name="autogen_results", collection_name="generations", 
+    def __init__(self, db_name="autogen_results", collection_name="generations",
                  connection_string=None, database_name=None):
-        """
-        初始化持久化服务。
+        """初始化持久化服务。
         
         Args:
             db_name: 数据库名称（向后兼容）
             collection_name: 集合名称
             connection_string: MongoDB连接字符串
             database_name: 数据库名称（新参数名）
+
         """
         # 参数兼容性处理
         final_db_name = database_name if database_name is not None else db_name
-        
+
         # 传递参数给MongoPersistenceAdapter
         if connection_string is not None:
             self.adapter = MongoPersistenceAdapter(
-                connection_string=connection_string, 
-                database_name=final_db_name, 
-                collection_name=collection_name
+                connection_string=connection_string,
+                database_name=final_db_name,
+                collection_name=collection_name,
             )
         else:
             self.adapter = MongoPersistenceAdapter(
-                database_name=final_db_name, 
-                collection_name=collection_name
+                database_name=final_db_name,
+                collection_name=collection_name,
             )
 
     def save_generation_results(self, generation_data: dict[str, Any]) -> str:
-        """
-        使用适配器保存一代的结果。
+        """使用适配器保存一代的结果。
         
         Args:
             generation_data: 代际数据字典
             
         Returns:
             str: 保存记录的标识符
+
         """
         try:
             prepared_data = self._prepare_data(generation_data)
@@ -66,6 +65,7 @@ class ResultPersistence(BaseAdapter):
             
         Returns:
             str: 保存记录的标识符
+
         """
         try:
             prepared_data = self._prepare_data(data)
@@ -74,10 +74,10 @@ class ResultPersistence(BaseAdapter):
             raise PersistenceError(f"Failed to save monitoring data: {e}", e) from e
 
     def get_monitoring_history(
-        self, 
-        start_time: str | None = None, 
+        self,
+        start_time: str | None = None,
         end_time: str | None = None,
-        limit: int | None = None
+        limit: int | None = None,
     ) -> list[dict[str, Any]]:
         """获取监控历史数据"""
         try:
@@ -86,9 +86,9 @@ class ResultPersistence(BaseAdapter):
             raise PersistenceError(f"Failed to get monitoring history: {e}", e) from e
 
     def get_generation_results(
-        self, 
+        self,
         run_id: str | None = None,
-        generation_id: str | None = None
+        generation_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """获取代际进化结果"""
         try:
@@ -105,8 +105,7 @@ class ResultPersistence(BaseAdapter):
 
     # 保留原有的便利方法用于向后兼容
     def save_generation_results_legacy(self, generation, best_strategies, population_by_trader):
-        """
-        使用适配器保存一代的结果（向后兼容方法）。
+        """使用适配器保存一代的结果（向后兼容方法）。
         """
         generation_data = {
             "generation": generation,
@@ -118,8 +117,7 @@ class ResultPersistence(BaseAdapter):
         return result_id
 
     def _prepare_data(self, data):
-        """
-        准备要保存的数据，递归地将对象转换为与MongoDB兼容的字典和基本类型。
+        """准备要保存的数据，递归地将对象转换为与MongoDB兼容的字典和基本类型。
         新增了对 dataclass 和 DEAP Individual 对象的处理。
         """
         if hasattr(data, "fitness"):
@@ -135,8 +133,7 @@ class ResultPersistence(BaseAdapter):
                 # 下面的元组处理器会将其转换为列表
                 strategy_eval_pair = (strategy_obj, eval_results_dict)
                 return self._prepare_data(strategy_eval_pair)
-            else:
-                return None  # 处理空的Individual
+            return None  # 处理空的Individual
         if dataclasses.is_dataclass(data) and not isinstance(data, type):
             return self._prepare_data(dataclasses.asdict(data))
         # 新增：处理 HallOfFame 对象，它像列表一样，但需要特殊处理
@@ -147,7 +144,7 @@ class ResultPersistence(BaseAdapter):
             return self._prepare_data(data.to_dict())
         if isinstance(data, dict):
             return {
-                (k.name if hasattr(k, "name") else k): self._prepare_data(v) 
+                (k.name if hasattr(k, "name") else k): self._prepare_data(v)
                 for k, v in data.items()
             }
         if isinstance(data, (list, tuple)):
@@ -169,6 +166,6 @@ class ResultPersistence(BaseAdapter):
         # Fallback for any other type
         print(
             f"[DEBUG] _prepare_data: Fallback to str() for type {type(data)} "
-            f"with value: {str(data)[:200]}"
+            f"with value: {str(data)[:200]}",
         )
         return str(data)

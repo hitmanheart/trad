@@ -16,9 +16,9 @@ from contracts.evolution_monitoring_contracts import (
     EvolutionVisualizationRequest,
     EvolutionVisualizationType,
 )
-from core.enums import TraderType
-from ui.pages.evolution_monitoring_page import EvolutionMonitoringPage
-from ui.utils.smart_refresh_manager import RefreshTrigger
+from zcore.enums import TraderType
+from zinfra.web_performance.contracts.i_refresh_manager import RefreshTrigger
+from zui.pages.evolution_monitoring_page import EvolutionMonitoringPage
 
 
 class TestEvolutionMonitoringPage:
@@ -26,7 +26,7 @@ class TestEvolutionMonitoringPage:
 
     @pytest.fixture
     def mock_data_adapter(self):
-        """模拟数据适配器"""
+        """模拟数据适配�?""
         adapter = Mock()
         adapter.get_summary_stats.return_value = EvolutionSummaryStats(
             total_generations=10,
@@ -41,13 +41,13 @@ class TestEvolutionMonitoringPage:
 
     @pytest.fixture
     def mock_visualization_component(self):
-        """模拟可视化组件"""
+        """模拟可视化组�?""
         component = Mock()
         return component
 
     @pytest.fixture
     def mock_refresh_manager(self):
-        """模拟刷新管理器"""
+        """模拟刷新管理�?""
         manager = Mock()
         manager.should_refresh.return_value = False
         manager.get_refresh_interval.return_value = 30
@@ -58,25 +58,25 @@ class TestEvolutionMonitoringPage:
     def page(self, mock_data_adapter, mock_visualization_component, mock_refresh_manager):
         """创建测试用的监控页面"""
         with patch(
-            'ui.pages.evolution_monitoring_page.EvolutionDataAdapter',
+            'zui.pages.evolution_monitoring_page.EvolutionDataAdapter',
             return_value=mock_data_adapter
         ), patch(
-            'ui.pages.evolution_monitoring_page.EvolutionVisualizationComponent',
+            'zui.pages.evolution_monitoring_page.EvolutionVisualizationComponent',
             return_value=mock_visualization_component
         ), patch(
-            'ui.pages.evolution_monitoring_page.MetricTypeDisplayComponent'
+            'zui.pages.evolution_monitoring_page.MetricTypeDisplayComponent'
         ) as mock_metric_display, patch(
-            'ui.pages.evolution_monitoring_page.SmartRefreshManager',
+            'zui.pages.evolution_monitoring_page.UnifiedRefreshManager',
             return_value=mock_refresh_manager
         ):
             
-            # 为MetricTypeDisplayComponent Mock添加必要的方法
+            # 为MetricTypeDisplayComponent Mock添加必要的方�?
             mock_metric_display.return_value = Mock()
             
             # 创建页面实例，不传入参数（因为EvolutionMonitoringPage的__init__不接受参数）
             page = EvolutionMonitoringPage()
             
-            # 确保页面对象有正确的属性引用
+            # 确保页面对象有正确的属性引�?
             page.data_adapter = mock_data_adapter
             page.visualization_component = mock_visualization_component
             page.refresh_manager = mock_refresh_manager
@@ -117,7 +117,7 @@ class TestEvolutionMonitoringPage:
     def test_page_initialization(
         self, page, mock_data_adapter, mock_visualization_component, mock_refresh_manager
     ):
-        """测试页面初始化"""
+        """测试页面初始�?""
         assert page is not None
         assert page.data_adapter == mock_data_adapter
         assert page.visualization_component == mock_visualization_component
@@ -168,14 +168,14 @@ class TestEvolutionMonitoringPage:
             
             page._render_summary_dashboard()
             
-            # 验证调用了数据适配器获取汇总统计
+            # 验证调用了数据适配器获取汇总统�?
             mock_data_adapter.get_summary_stats.assert_called_once()
             
-            # 验证显示了指标
+            # 验证显示了指�?
             assert mock_metric.call_count >= 4
 
     def test_render_main_visualization(self, page, mock_visualization_component):
-        """测试渲染主要可视化"""
+        """测试渲染主要可视�?""
         config = {
             'visualization_type': EvolutionVisualizationType.FITNESS_TREND,
             'time_range': EvolutionTimeRange.LAST_10_GENERATIONS,
@@ -254,11 +254,11 @@ class TestEvolutionMonitoringPage:
             # 验证调用了刷新管理器
             mock_refresh_manager.trigger_refresh.assert_called_once_with(RefreshTrigger.MANUAL)
             
-            # 验证清除了缓存
+            # 验证清除了缓�?
             mock_data_adapter.refresh_cache.assert_called_once()
             mock_visualization_component.clear_cache.assert_called_once()
             
-            # 验证显示了成功消息
+            # 验证显示了成功消�?
             mock_success.assert_called_once()
 
     def test_render_data_quality_panel(self, page, mock_visualization_component):
@@ -360,9 +360,9 @@ class TestEvolutionMonitoringPage:
             mock_error.assert_called_once()
 
     def test_session_state_management(self, page):
-        """测试会话状态管理"""
+        """测试会话状态管�?""
         with patch('streamlit.session_state', new_callable=dict) as mock_session_state:
-            # 测试初始化会话状态
+            # 测试初始化会话状�?
             page._initialize_session_state()
             
             assert 'evolution_monitoring_config' in mock_session_state
@@ -370,7 +370,7 @@ class TestEvolutionMonitoringPage:
 
     def test_performance_monitoring(self, page):
         """测试性能监控"""
-        with patch('time.time', side_effect=[0, 1, 2, 3]):  # 模拟时间流逝
+        with patch('time.time', side_effect=[0, 1, 2, 3]):  # 模拟时间流�?
             start_time = page._start_performance_timer()
             duration = page._end_performance_timer(start_time)
             
@@ -388,11 +388,11 @@ class TestEvolutionMonitoringPage:
             assert mock_columns.call_count >= 2
 
     def test_accessibility_features(self, page):
-        """测试可访问性功能"""
+        """测试可访问性功�?""
         with patch('streamlit.markdown') as mock_markdown:
             page._add_accessibility_features()
             
-            # 验证添加了可访问性标记
+            # 验证添加了可访问性标�?
             mock_markdown.assert_called()
 
     def test_render_full_page(self, page):
@@ -423,7 +423,7 @@ class TestEvolutionMonitoringPage:
             # 渲染完整页面
             page.render()
             
-            # 验证所有组件都被调用
+            # 验证所有组件都被调�?
             mock_header.assert_called_once()
             mock_control.assert_called_once()
             mock_summary.assert_called_once()
@@ -434,7 +434,7 @@ class TestEvolutionMonitoringPage:
 
     def test_page_navigation_integration(self, page):
         """测试页面导航集成"""
-        # 测试页面标题和导航
+        # 测试页面标题和导�?
         assert hasattr(page, 'get_page_title')
         assert hasattr(page, 'get_page_icon')
         
@@ -479,10 +479,10 @@ class TestEvolutionMonitoringPage:
             threads.append(thread)
             thread.start()
         
-        # 等待所有线程完成
+        # 等待所有线程完�?
         for thread in threads:
             thread.join()
         
-        # 验证所有用户都能正常访问
+        # 验证所有用户都能正常访�?
         assert len(results) == 5
         assert all(result == 'success' for result in results)

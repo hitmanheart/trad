@@ -9,23 +9,21 @@ logger = logging.getLogger(__name__)
 
 
 class CCI(BaseIndicator):
-    """
-    Commodity Channel Index (CCI) Indicator.
+    """Commodity Channel Index (CCI) Indicator.
     """
 
     def __init__(self, period: int = 14, **kwargs):
-        """
-        Initializes the CCI indicator.
+        """Initializes the CCI indicator.
 
         Args:
             period (int): The period for CCI calculation.
+
         """
         super().__init__(**kwargs)
         self.period = period
 
     def calculate(self, data: pd.DataFrame) -> pd.DataFrame:
-        """
-        Calculates the Commodity Channel Index (CCI).
+        """Calculates the Commodity Channel Index (CCI).
 
         Args:
             data (pd.DataFrame): DataFrame with price data,
@@ -33,6 +31,7 @@ class CCI(BaseIndicator):
 
         Returns:
             pd.DataFrame: DataFrame with CCI column added.
+
         """
         if not all(col in data.columns for col in ["high", "low", "close"]):
             raise ValueError("Data must contain 'high', 'low', and 'close' columns.")
@@ -41,7 +40,7 @@ class CCI(BaseIndicator):
 
         typical_price = (data["high"] + data["low"] + data["close"]) / 3
         mean_deviation = typical_price.rolling(window=self.period).apply(
-            lambda x: np.mean(np.abs(x - x.mean()))
+            lambda x: np.mean(np.abs(x - x.mean())),
         )
 
         # Handle division by zero

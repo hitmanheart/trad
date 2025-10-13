@@ -17,8 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 class TrainingCoordinator:
-    """
-    Coordinates and schedules model training tasks based on predefined schedules,
+    """Coordinates and schedules model training tasks based on predefined schedules,
     event triggers, and a priority queue.
     """
 
@@ -51,7 +50,7 @@ class TrainingCoordinator:
         return os.path.join(self.history_dir, f"{task_id}.json")
 
     def _save_task_result(self, task_id, result):
-        "Saves the result of a completed task to a JSON file."
+        """Saves the result of a completed task to a JSON file."""
         try:
             with open(self._get_task_history_file(task_id), "w", encoding="utf-8") as f:
                 json.dump(result, f, ensure_ascii=False, indent=4)
@@ -60,10 +59,9 @@ class TrainingCoordinator:
             logger.error(f"Failed to save result for task {task_id}: {e}")
 
     def _run_training_task(self, task_id, task_type, params):
-        "Executes a real training task using ModelTrainer."
+        """Executes a real training task using ModelTrainer."""
         import torch
-        import torch.nn as nn
-        import torch.optim as optim
+        from torch import nn, optim
         from torch.utils.data import DataLoader, TensorDataset
 
         from .ml.model_trainer import ModelTrainer
@@ -125,13 +123,13 @@ class TrainingCoordinator:
                 "duration_seconds": (end_time - start_time).total_seconds(),
                 "status": "failed",
                 "error": str(e),
-                "result_summary": f"Training for {task_type} failed: {str(e)}",
+                "result_summary": f"Training for {task_type} failed: {e!s}",
             }
 
         return result
 
     def _process_queues(self):
-        "Processes tasks from priority and regular queues."
+        """Processes tasks from priority and regular queues."""
         with self.lock:
             if len(self.running_tasks) >= self.max_concurrent_tasks:
                 return  # All workers are busy
@@ -146,15 +144,15 @@ class TrainingCoordinator:
 
             task_id, task_type, params = task
             self.running_tasks[task_id] = self.executor.submit(
-                self._run_training_task, task_id, task_type, params
+                self._run_training_task, task_id, task_type, params,
             )
             self.running_tasks[task_id].add_done_callback(
-                lambda future: self._task_completed(task_id, future)
+                lambda future: self._task_completed(task_id, future),
             )
             logger.info(f"Submitted task {task_id} ({task_type}) for execution.")
 
     def _task_completed(self, task_id, future):
-        "Callback executed when a task finishes."
+        """Callback executed when a task finishes."""
         with self.lock:
             del self.running_tasks[task_id]
         try:
@@ -175,7 +173,7 @@ class TrainingCoordinator:
         self._process_queues()
 
     def add_training_task(self, task_type, params=None, is_emergency=False):
-        "Adds a new training task to the appropriate queue."
+        """Adds a new training task to the appropriate queue."""
         task_id = str(uuid.uuid4())
         task = (task_id, task_type, params or {})
         with self.lock:
@@ -189,12 +187,12 @@ class TrainingCoordinator:
         return task_id
 
     def trigger_emergency_training(self, event_data):
-        "Triggers an emergency training task based on an external event."
+        """Triggers an emergency training task based on an external event."""
         logger.warning(f"Emergency event triggered: {event_data}")
         return self.add_training_task("emergency_training", params=event_data, is_emergency=True)
 
     def start_scheduler(self):
-        "Starts the background scheduler for regular training tasks."
+        """Starts the background scheduler for regular training tasks."""
         self.scheduler.add_job(
             lambda: self.add_training_task("full_training"),
             CronTrigger.from_crontab(self.schedule_config["full_training"]),
@@ -208,20 +206,20 @@ class TrainingCoordinator:
             replace_existing=True,
         )
         self.scheduler.add_job(
-            self._process_queues, "interval", seconds=10, id="queue_processor_job"
+            self._process_queues, "interval", seconds=10, id="queue_processor_job",
         )
         self.scheduler.start()
         logger.info("Training scheduler started.")
 
     def stop_scheduler(self):
-        "Stops the scheduler and waits for running tasks to complete."
+        """Stops the scheduler and waits for running tasks to complete."""
         logger.info("Stopping scheduler...")
         self.scheduler.shutdown()
         self.executor.shutdown(wait=True)
         logger.info("All tasks completed. Coordinator stopped.")
 
     def get_status(self):
-        "Returns the current status of the coordinator."
+        """Returns the current status of the coordinator."""
         with self.lock:
             return {
                 "running_tasks": list(self.running_tasks.keys()),
@@ -231,7 +229,7 @@ class TrainingCoordinator:
             }
 
     def get_task_history(self, limit=20):
-        "Retrieves the history of the most recent tasks."
+        """Retrieves the history of the most recent tasks."""
         history_files = [os.path.join(self.history_dir, f) for f in os.listdir(self.history_dir)]
         history_files.sort(key=os.path.getmtime, reverse=True)
 
@@ -246,7 +244,7 @@ class TrainingCoordinator:
 
 
 def demo_training_coordinator():
-    "Demonstrates the functionality of the TrainingCoordinator."
+    """Demonstrates the functionality of the TrainingCoordinator."""
     logger.info("--- Starting Training Coordinator Demo ---")
     coordinator = TrainingCoordinator()
 
@@ -260,7 +258,7 @@ def demo_training_coordinator():
     # Simulate an emergency event
     time.sleep(2)
     coordinator.trigger_emergency_training(
-        {"source": "Central Bank", "event": "Interest Rate Cut", "urgency": "high"}
+        {"source": "Central Bank", "event": "Interest Rate Cut", "urgency": "high"},
     )
 
     # Let it run for a bit

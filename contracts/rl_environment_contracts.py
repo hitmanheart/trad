@@ -1,5 +1,4 @@
-"""
-RL环境与模型管理契约定义
+"""RL环境与模型管理契约定义
 
 本模块定义了强化学习环境创建、模型管理等专用契约，
 为RL评估提供标准化的环境和模型适配接口。
@@ -14,7 +13,7 @@ import pandas as pd
 
 class RLEnvironmentType(Enum):
     """RL环境类型枚举"""
-    
+
     TRADING = "trading_env"  # 交易环境
     PORTFOLIO = "portfolio_env"  # 投资组合环境
     MARKET_MAKING = "market_making_env"  # 做市商环境
@@ -23,7 +22,7 @@ class RLEnvironmentType(Enum):
 
 class RLAlgorithmType(Enum):
     """RL算法类型枚举"""
-    
+
     PPO = "ppo"  # Proximal Policy Optimization
     A2C = "a2c"  # Advantage Actor-Critic
     SAC = "sac"  # Soft Actor-Critic
@@ -51,43 +50,44 @@ class RLEnvironmentConfig:
         action_space_type: 动作空间类型（discrete/continuous）
         state_normalization: 是否进行状态归一化
         custom_params: 自定义环境参数
+
     """
-    
+
     # 基础配置
     env_type: RLEnvironmentType = RLEnvironmentType.TRADING
     market_data: pd.DataFrame = field(default_factory=pd.DataFrame)
-    
+
     # 交易配置
     initial_capital: float = 100000.0
     transaction_cost: float = 0.001
     max_position: float = 1.0
-    
+
     # 环境配置
     lookback_window: int = 30
     features: list[str] = field(default_factory=list)
     reward_scaling: float = 1.0
-    
+
     # 空间配置
     action_space_type: str = "discrete"  # discrete or continuous
     state_normalization: bool = True
-    
+
     # 自定义参数
     custom_params: dict[str, Any] = field(default_factory=dict)
-    
+
     def __post_init__(self):
         """后初始化验证"""
         # 验证初始资金
         if self.initial_capital <= 0:
             raise ValueError("initial_capital must be positive")
-        
+
         # 验证交易成本
         if not 0 <= self.transaction_cost <= 1:
             raise ValueError("transaction_cost must be between 0 and 1")
-        
+
         # 验证最大持仓
         if not 0 <= self.max_position <= 1:
             raise ValueError("max_position must be between 0 and 1")
-        
+
         # 验证历史窗口
         if self.lookback_window <= 0:
             raise ValueError("lookback_window must be positive")
@@ -113,48 +113,49 @@ class RLModelConfig:
         algorithm_kwargs: 算法特定参数
         device: 计算设备（cpu/cuda）
         seed: 随机种子
+
     """
-    
+
     # 算法配置
     algorithm: RLAlgorithmType = RLAlgorithmType.PPO
     policy: str = "MlpPolicy"
-    
+
     # 训练超参数
     learning_rate: float = 3e-4
     batch_size: int = 64
     buffer_size: int = 100000
     gamma: float = 0.99
     tau: float = 0.005
-    
+
     # 探索配置
     exploration_noise: float = 0.1
-    
+
     # 网络配置
     policy_kwargs: dict[str, Any] = field(default_factory=dict)
     algorithm_kwargs: dict[str, Any] = field(default_factory=dict)
-    
+
     # 系统配置
     device: str = "auto"
     seed: int | None = None
-    
+
     def __post_init__(self):
         """后初始化验证"""
         # 验证学习率
         if not 0 < self.learning_rate <= 1:
             raise ValueError("learning_rate must be between 0 and 1")
-        
+
         # 验证批次大小
         if self.batch_size <= 0:
             raise ValueError("batch_size must be positive")
-        
+
         # 验证缓冲区大小
         if self.buffer_size <= 0:
             raise ValueError("buffer_size must be positive")
-        
+
         # 验证折扣因子
         if not 0 <= self.gamma <= 1:
             raise ValueError("gamma must be between 0 and 1")
-        
+
         # 验证软更新系数
         if not 0 <= self.tau <= 1:
             raise ValueError("tau must be between 0 and 1")
@@ -210,65 +211,66 @@ class EnhancedRLModelConfig:
         device: 计算设备
         seed: 随机种子
         save_path: 模型保存路径
+
     """
-    
+
     # 核心算法配置
     algorithm: RLAlgorithmType = RLAlgorithmType.PPO
     policy: str = "MlpPolicy"
     model_name: str = "enhanced_rl_model"
-    
+
     # 训练超参数（111目录标准）
     learning_rate: float = 3e-4
     batch_size: int = 64
     total_timesteps: int = 100000
     n_steps: int = 2048  # PPO/A2C专用
     n_epochs: int = 10   # PPO专用
-    
+
     # 网络架构配置（111目录增强）
     policy_kwargs: dict[str, Any] = field(default_factory=dict)
     network_arch: dict[str, Any] = field(default_factory=lambda: {"pi": [64, 64], "vf": [64, 64]})
     features_extractor_class: str | None = None
     features_extractor_kwargs: dict[str, Any] = field(default_factory=dict)
-    
+
     # 高级训练配置
     algorithm_kwargs: dict[str, Any] = field(default_factory=dict)
     train_params: dict[str, Any] = field(default_factory=dict)
     verbose: int = 1
-    
+
     # 多模型支持
     model_comparison: bool = False
     comparison_models: list[dict[str, Any]] = field(default_factory=list)
-    
+
     # 环境和数据配置
     env_config: dict[str, Any] = field(default_factory=dict)
     data_config: dict[str, Any] = field(default_factory=dict)
-    
+
     # 系统配置
     device: str = "auto"
     seed: int | None = None
     save_path: str = "./models"
-    
+
     def __post_init__(self):
         """后初始化验证和配置处理"""
         # 基础参数验证
         if not 0 < self.learning_rate <= 1:
             raise ValueError("learning_rate must be between 0 and 1")
-        
+
         if self.batch_size <= 0:
             raise ValueError("batch_size must be positive")
-        
+
         if self.total_timesteps <= 0:
             raise ValueError("total_timesteps must be positive")
-        
+
         # 处理111目录标准的policy_kwargs
         self._process_policy_kwargs()
-        
+
         # 处理网络架构配置
         self._process_network_arch()
-        
+
         # 处理训练参数
         self._process_train_params()
-    
+
     def _process_policy_kwargs(self):
         """处理111目录标准的policy_kwargs配置"""
         # 如果指定了自定义特征提取器
@@ -276,11 +278,11 @@ class EnhancedRLModelConfig:
             self.policy_kwargs["features_extractor_class"] = self.features_extractor_class
             if self.features_extractor_kwargs:
                 self.policy_kwargs["features_extractor_kwargs"] = self.features_extractor_kwargs
-        
+
         # 合并网络架构到policy_kwargs
         if self.network_arch and "net_arch" not in self.policy_kwargs:
             self.policy_kwargs["net_arch"] = self.network_arch
-    
+
     def _process_network_arch(self):
         """处理网络架构配置，兼容111目录格式"""
         # 如果network_arch包含pi和vf键，转换为stable_baselines3格式
@@ -288,11 +290,11 @@ class EnhancedRLModelConfig:
             # 转换为stable_baselines3的net_arch格式
             self.policy_kwargs["net_arch"] = [
                 dict(
-                    pi=self.network_arch["pi"], 
-                    vf=self.network_arch.get("vf", self.network_arch["pi"])
-                )
+                    pi=self.network_arch["pi"],
+                    vf=self.network_arch.get("vf", self.network_arch["pi"]),
+                ),
             ]
-    
+
     def _process_train_params(self):
         """处理训练参数，兼容111目录的train_params格式"""
         if self.train_params:
@@ -302,7 +304,7 @@ class EnhancedRLModelConfig:
                 algo_params = self.train_params[algo_name]
                 # 合并到algorithm_kwargs
                 self.algorithm_kwargs.update(algo_params)
-    
+
     @classmethod
     def from_111_config(cls, config_dict: dict[str, Any]) -> "EnhancedRLModelConfig":
         """从111目录格式的配置创建EnhancedRLModelConfig
@@ -312,12 +314,13 @@ class EnhancedRLModelConfig:
             
         Returns:
             EnhancedRLModelConfig实例
+
         """
         # 提取模型配置
         models_config = config_dict.get("models", {})
         default_model_type = models_config.get("default_model_type", "PPO")
         model_config = models_config.get(default_model_type, {})
-        
+
         # 创建配置实例
         enhanced_config = cls(
             algorithm=RLAlgorithmType(default_model_type.lower()),
@@ -329,16 +332,17 @@ class EnhancedRLModelConfig:
             verbose=model_config.get("verbose", 1),
             train_params=config_dict.get("train_params", {}),
             env_config=config_dict.get("env_config", {}),
-            data_config=config_dict.get("data_config", {})
+            data_config=config_dict.get("data_config", {}),
         )
-        
+
         return enhanced_config
-    
+
     def to_stable_baselines3_kwargs(self) -> dict[str, Any]:
         """转换为stable_baselines3模型初始化参数
         
         Returns:
             适用于stable_baselines3模型的参数字典
+
         """
         kwargs = {
             "policy": self.policy,
@@ -348,21 +352,21 @@ class EnhancedRLModelConfig:
             "device": self.device,
             "seed": self.seed,
         }
-        
+
         # 添加算法特定参数
         if self.algorithm in [RLAlgorithmType.PPO, RLAlgorithmType.A2C]:
             kwargs.update({
                 "n_steps": self.n_steps,
                 "n_epochs": self.n_epochs,
             })
-        
+
         # 添加policy_kwargs
         if self.policy_kwargs:
             kwargs["policy_kwargs"] = self.policy_kwargs.copy()
-        
+
         # 添加其他算法参数
         kwargs.update(self.algorithm_kwargs)
-        
+
         return kwargs
 
 
@@ -384,40 +388,41 @@ class RLTrainingConfig:
         min_improvement: 最小改进阈值
         checkpoint_dir: 检查点保存目录
         tensorboard_log: TensorBoard日志目录
+
     """
-    
+
     # 训练配置
     total_timesteps: int = 100000
     eval_freq: int = 10000
     n_eval_episodes: int = 10
-    
+
     # 保存配置
     save_freq: int = 50000
     log_interval: int = 1000
-    
+
     # 早停配置
     early_stopping: bool = False
     patience: int = 10
     min_improvement: float = 0.01
-    
+
     # 路径配置
     checkpoint_dir: str = "./checkpoints"
     tensorboard_log: str | None = None
-    
+
     def __post_init__(self):
         """后初始化验证"""
         # 验证训练步数
         if self.total_timesteps <= 0:
             raise ValueError("total_timesteps must be positive")
-        
+
         # 验证评估频率
         if self.eval_freq <= 0:
             raise ValueError("eval_freq must be positive")
-        
+
         # 验证评估轮数
         if self.n_eval_episodes <= 0:
             raise ValueError("n_eval_episodes must be positive")
-        
+
         # 验证早停参数
         if self.early_stopping:
             if self.patience <= 0:

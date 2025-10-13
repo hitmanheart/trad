@@ -1,0 +1,242 @@
+"""Web性能配置管理
+
+整合现有的多套性能配置，提供统一的配置接口。
+"""
+
+import json
+import os
+from dataclasses import dataclass, field
+from enum import Enum
+from pathlib import Path
+from typing import Any
+
+
+class OptimizationLevel(Enum):
+    """优化级别"""
+
+    DISABLED = "disabled"
+    BASIC = "basic"
+    STANDARD = "standard"
+    AGGRESSIVE = "aggressive"
+    MAXIMUM = "maximum"
+
+
+@dataclass
+class RefreshConfig:
+    """刷新配置"""
+
+    enabled: bool = True
+    min_interval: float = 1.0
+    max_interval: float = 60.0
+    auto_refresh: bool = True
+    smart_refresh: bool = True
+    batch_refresh: bool = True
+
+
+@dataclass
+class CacheConfig:
+    """缓存配置"""
+
+    enabled: bool = True
+    memory_cache_size: int = 1000
+    session_cache_enabled: bool = True
+    persistent_cache_enabled: bool = False
+    cache_ttl: int = 3600
+    auto_cleanup: bool = True
+    preload_enabled: bool = True
+
+
+@dataclass
+class OptimizationConfig:
+    """优化配置"""
+
+    level: OptimizationLevel = OptimizationLevel.STANDARD
+    ui_optimization: bool = True
+    data_optimization: bool = True
+    memory_optimization: bool = True
+    auto_optimization: bool = False
+    optimization_interval: int = 300
+
+
+@dataclass
+class MonitoringConfig:
+    """监控配置"""
+
+    enabled: bool = True
+    collect_interval: int = 30
+    alert_enabled: bool = True
+    export_enabled: bool = False
+    retention_days: int = 7
+    detailed_metrics: bool = False
+
+
+@dataclass
+class WebPerformanceConfig:
+    """Web性能统一配置"""
+
+    refresh: RefreshConfig = field(default_factory=RefreshConfig)
+    cache: CacheConfig = field(default_factory=CacheConfig)
+    optimization: OptimizationConfig = field(default_factory=OptimizationConfig)
+    monitoring: MonitoringConfig = field(default_factory=MonitoringConfig)
+
+    # 全局配置
+    debug_mode: bool = False
+    log_level: str = "INFO"
+    performance_tracking: bool = True
+
+    @classmethod
+    def from_dict(cls, config_dict: dict[str, Any]) -> "WebPerformanceConfig":
+        """从字典创建配置"""
+        refresh_config = RefreshConfig(**config_dict.get("refresh", {}))
+        cache_config = CacheConfig(**config_dict.get("cache", {}))
+        optimization_config = OptimizationConfig(**config_dict.get("optimization", {}))
+        monitoring_config = MonitoringConfig(**config_dict.get("monitoring", {}))
+
+        return cls(
+            refresh=refresh_config,
+            cache=cache_config,
+            optimization=optimization_config,
+            monitoring=monitoring_config,
+            debug_mode=config_dict.get("debug_mode", False),
+            log_level=config_dict.get("log_level", "INFO"),
+            performance_tracking=config_dict.get("performance_tracking", True),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """转换为字典"""
+        return {
+            "refresh": {
+                "enabled": self.refresh.enabled,
+                "min_interval": self.refresh.min_interval,
+                "max_interval": self.refresh.max_interval,
+                "auto_refresh": self.refresh.auto_refresh,
+                "smart_refresh": self.refresh.smart_refresh,
+                "batch_refresh": self.refresh.batch_refresh,
+            },
+            "cache": {
+                "enabled": self.cache.enabled,
+                "memory_cache_size": self.cache.memory_cache_size,
+                "session_cache_enabled": self.cache.session_cache_enabled,
+                "persistent_cache_enabled": self.cache.persistent_cache_enabled,
+                "cache_ttl": self.cache.cache_ttl,
+                "auto_cleanup": self.cache.auto_cleanup,
+                "preload_enabled": self.cache.preload_enabled,
+            },
+            "optimization": {
+                "level": self.optimization.level.value,
+                "ui_optimization": self.optimization.ui_optimization,
+                "data_optimization": self.optimization.data_optimization,
+                "memory_optimization": self.optimization.memory_optimization,
+                "auto_optimization": self.optimization.auto_optimization,
+                "optimization_interval": self.optimization.optimization_interval,
+            },
+            "monitoring": {
+                "enabled": self.monitoring.enabled,
+                "collect_interval": self.monitoring.collect_interval,
+                "alert_enabled": self.monitoring.alert_enabled,
+                "export_enabled": self.monitoring.export_enabled,
+                "retention_days": self.monitoring.retention_days,
+                "detailed_metrics": self.monitoring.detailed_metrics,
+            },
+            "debug_mode": self.debug_mode,
+            "log_level": self.log_level,
+            "performance_tracking": self.performance_tracking,
+        }
+
+    @classmethod
+    def load_from_file(cls, config_path: str) -> "WebPerformanceConfig":
+        """从文件加载配置"""
+        config_file = Path(config_path)
+        if not config_file.exists():
+            return cls()  # 返回默认配置
+
+        try:
+            with open(config_file, encoding="utf-8") as f:
+                config_dict = json.load(f)
+            return cls.from_dict(config_dict)
+        except Exception as e:
+            print(f"加载配置文件失败: {e}")
+            return cls()  # 返回默认配置
+
+    def save_to_file(self, config_path: str) -> bool:
+        """保存配置到文件"""
+        try:
+            config_file = Path(config_path)
+            config_file.parent.mkdir(parents=True, exist_ok=True)
+
+            with open(config_file, "w", encoding="utf-8") as f:
+                json.dump(self.to_dict(), f, indent=2, ensure_ascii=False)
+            return True
+        except Exception as e:
+            print(f"保存配置文件失败: {e}")
+            return False
+
+    def update_from_env(self) -> None:
+        """从环境变量更新配置"""
+        # 刷新配置
+        if os.getenv("WEB_PERF_REFRESH_ENABLED"):
+            self.refresh.enabled = os.getenv("WEB_PERF_REFRESH_ENABLED").lower() == "true"
+        if os.getenv("WEB_PERF_REFRESH_MIN_INTERVAL"):
+            self.refresh.min_interval = float(os.getenv("WEB_PERF_REFRESH_MIN_INTERVAL"))
+
+        # 缓存配置
+        if os.getenv("WEB_PERF_CACHE_ENABLED"):
+            self.cache.enabled = os.getenv("WEB_PERF_CACHE_ENABLED").lower() == "true"
+        if os.getenv("WEB_PERF_CACHE_SIZE"):
+            self.cache.memory_cache_size = int(os.getenv("WEB_PERF_CACHE_SIZE"))
+
+        # 优化配置
+        if os.getenv("WEB_PERF_OPTIMIZATION_LEVEL"):
+            level_str = os.getenv("WEB_PERF_OPTIMIZATION_LEVEL").upper()
+            try:
+                self.optimization.level = OptimizationLevel(level_str.lower())
+            except ValueError:
+                pass
+
+        # 监控配置
+        if os.getenv("WEB_PERF_MONITORING_ENABLED"):
+            self.monitoring.enabled = os.getenv("WEB_PERF_MONITORING_ENABLED").lower() == "true"
+
+        # 全局配置
+        if os.getenv("WEB_PERF_DEBUG_MODE"):
+            self.debug_mode = os.getenv("WEB_PERF_DEBUG_MODE").lower() == "true"
+        if os.getenv("WEB_PERF_LOG_LEVEL"):
+            self.log_level = os.getenv("WEB_PERF_LOG_LEVEL").upper()
+
+    def validate(self) -> bool:
+        """验证配置有效性"""
+        try:
+            # 验证刷新配置
+            if self.refresh.min_interval <= 0 or self.refresh.max_interval <= 0:
+                return False
+            if self.refresh.min_interval > self.refresh.max_interval:
+                return False
+
+            # 验证缓存配置
+            if self.cache.memory_cache_size <= 0:
+                return False
+            if self.cache.cache_ttl <= 0:
+                return False
+
+            # 验证监控配置
+            if self.monitoring.collect_interval <= 0:
+                return False
+            if self.monitoring.retention_days <= 0:
+                return False
+
+            return True
+        except Exception:
+            return False
+
+    def get_effective_config(self) -> dict[str, Any]:
+        """获取生效的配置（考虑环境变量覆盖）"""
+        # 先从环境变量更新
+        self.update_from_env()
+        return self.to_dict()
+
+
+# 默认配置实例
+DEFAULT_WEB_PERFORMANCE_CONFIG = WebPerformanceConfig()
+
+# 配置文件路径
+DEFAULT_CONFIG_PATH = "config/web_performance.json"

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-AST Codemod 工具:批量更新 core.data 到 infra.persistence 的导入路径
+"""AST Codemod 工具:批量更新 core.data 到 infra.persistence 的导入路径
 遵循 Phase 3.4 规范,确保导入路径的系统性迁移
 """
 
@@ -89,18 +88,9 @@ class ImportPathUpdater(ast.NodeTransformer):
 def update_file_imports(file_path: Path) -> tuple[bool, str]:
     """更新单个文件的导入路径"""
     try:
-        # 尝试多种编码格式
-        content = None
-        for encoding in ["utf-8", "gbk", "gb2312", "latin1"]:
-            try:
-                with open(file_path, encoding=encoding) as f:
-                    content = f.read()
-                break
-            except UnicodeDecodeError:
-                continue
-
-        if content is None:
-            return False, "无法解码文件编码"
+        # 统一使用UTF-8编码，严格错误处理
+        with open(file_path, encoding="utf-8") as f:
+            content = f.read()
 
         # 解析AST
         try:
@@ -125,7 +115,7 @@ def update_file_imports(file_path: Path) -> tuple[bool, str]:
                     if old_path != new_path:
                         new_content = new_content.replace(f"from {old_path}", f"from {new_path}")
                         new_content = new_content.replace(
-                            f"import {old_path}", f"import {new_path}"
+                            f"import {old_path}", f"import {new_path}",
                         )
 
             # 写回文件
@@ -133,8 +123,7 @@ def update_file_imports(file_path: Path) -> tuple[bool, str]:
                 f.write(new_content)
 
             return True, "已更新"
-        else:
-            return False, "无需更新"
+        return False, "无需更新"
 
     except Exception as e:
         return False, f"处理失败: {e}"
@@ -203,27 +192,20 @@ def main():
         if args.dry_run:
             # 预览模式:只检查不修改
             try:
-                # 尝试多种编码格式
-                content = None
-                for encoding in ["utf-8", "gbk", "gb2312", "latin1"]:
-                    try:
-                        with open(file_path, encoding=encoding) as f:
-                            content = f.read()
-                        break
-                    except UnicodeDecodeError:
-                        continue
-
-                if content is None:
-                    logger.error(f"编码错误 {relative_path}: 无法解码文件")
-                    failed_files.append((str(relative_path), "无法解码文件编码"))
-                    continue
+                # 统一使用UTF-8编码，严格错误处理
+                with open(file_path, encoding="utf-8") as f:
+                    content = f.read()
 
                 if any(
                     pattern in content
-                    for pattern in ["from infra.persistence.", "import infra.persistence."]
+                    for pattern in ["from zinfra.persistence.", "import zinfra.persistence."]
                 ):
                     logger.info(f"需要更新: {relative_path}")
                     updated_files.append(str(relative_path))
+            except UnicodeDecodeError as e:
+                logger.error(f"编码错误 {relative_path}: {e}")
+                logger.error(f"请确保文件使用UTF-8编码: {relative_path}")
+                failed_files.append((str(relative_path), f"编码错误: {e}"))
             except Exception as e:
                 logger.error(f"检查失败 {relative_path}: {e}")
                 failed_files.append((str(relative_path), str(e)))

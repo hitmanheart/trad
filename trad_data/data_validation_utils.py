@@ -5,10 +5,9 @@ import pandas as pd
 
 
 def postprocess_and_validate(
-    df: pd.DataFrame, config, logger: Logger, data_type: str, symbol: str
+    df: pd.DataFrame, config, logger: Logger, data_type: str, symbol: str,
 ) -> pd.DataFrame:
-    """
-    对加载的数据进行后处理和校验
+    """对加载的数据进行后处理和校验
     :param df: 待处理的数据
     :param config: 配置对象
     :param logger: 日志记录器
@@ -32,8 +31,7 @@ def validate_and_resolve_conflicts(
     logger: Logger,
     source_weights: dict[str, int] | None = None,
 ) -> pd.DataFrame:
-    """
-    验证并解决不同数据源之间的数据冲突
+    """验证并解决不同数据源之间的数据冲突
     :param data_sources: 数据源数据字典, 格式为 {source_name: data_df}
     :param logger: 日志记录器
     :param source_weights: 数据源权重字典, 格式为 {source_name: weight}
@@ -44,14 +42,14 @@ def validate_and_resolve_conflicts(
 
     # 默认权重
     if source_weights is None:
-        source_weights = {source: 1 for source in data_sources.keys()}
+        source_weights = dict.fromkeys(data_sources.keys(), 1)
 
     # 获取所有日期的并集
     all_dates = sorted(
-        list(set.union(*[set(df.index) for df in data_sources.values() if not df.empty]))
+        list(set.union(*[set(df.index) for df in data_sources.values() if not df.empty])),
     )
     all_columns = sorted(
-        list(set.union(*[set(df.columns) for df in data_sources.values() if not df.empty]))
+        list(set.union(*[set(df.columns) for df in data_sources.values() if not df.empty])),
     )
 
     result_df = pd.DataFrame(index=all_dates, columns=all_columns)
@@ -103,7 +101,7 @@ def validate_and_resolve_conflicts(
                 if min_val != 0 and (max_val - min_val) / min_val > 0.05:  # 5% 阈值
                     logger.warning(
                         f"Data conflict on {date} for {col}: values={values}, "
-                        f"sources={sources_with_data}"
+                        f"sources={sources_with_data}",
                     )
 
     return result_df

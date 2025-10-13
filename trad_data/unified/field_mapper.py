@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-字段映射器模块
+"""字段映射器模块
 
 用于将不同数据源的字段映射到统一的标准字段格式
 """
@@ -12,17 +11,16 @@ class FieldMapper:
     """字段映射器类"""
 
     def __init__(self, config: dict[str, Any]):
-        """
-        初始化字段映射器
+        """初始化字段映射器
 
         Args:
             config: 配置字典，包含字段映射规则
+
         """
         self.config = config
 
     def map_fields(self, data: dict[str, Any], source: str) -> dict[str, Any]:
-        """
-        将源数据字段映射到标准字段
+        """将源数据字段映射到标准字段
 
         Args:
             data: 源数据字典
@@ -30,6 +28,7 @@ class FieldMapper:
 
         Returns:
             标准化后的数据字典
+
         """
         if source not in self.config["source_mappings"]:
             raise ValueError(f"不支持的数据源: {source}")
@@ -46,14 +45,14 @@ class FieldMapper:
         return standard_data
 
     def validate_data(self, data: dict[str, Any]) -> dict[str, Any]:
-        """
-        验证数据完整性
+        """验证数据完整性
 
         Args:
             data: 需要验证的数据字典
 
         Returns:
             验证结果字典
+
         """
         errors = []
 
@@ -111,7 +110,7 @@ if __name__ == "__main__":
                 "close": "close",
                 "volume": "vol",
                 "amount": "amount",
-            }
+            },
         },
         "fallback_values": {},
         "required_fields": ["symbol", "date", "close"],

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-路径服务模块 - 集中化路径管理
+"""路径服务模块 - 集中化路径管理
 
 提供统一的路径获取接口，替换分散的路径配置
 作者: AI Assistant
@@ -18,8 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 class PathService:
-    """
-    集中化路径服务
+    """集中化路径服务
 
     特性：
     1. 统一的路径获取接口
@@ -79,8 +77,7 @@ class PathService:
         sub_path: str | None = None,
         use_cache: bool = True,
     ) -> Path:
-        """
-        获取路径
+        """获取路径
 
         Args:
             path_identifier: 路径标识符（PathType枚举或别名字符串）
@@ -89,6 +86,7 @@ class PathService:
 
         Returns:
             Path对象
+
         """
         # 生成缓存键
         cache_key = f"{path_identifier}:{sub_path or ''}" if use_cache else None
@@ -150,14 +148,14 @@ class PathService:
         return self.get_path(PathType.TEMP, sub_path)
 
     def get_paths_batch(self, path_requests: list[dict[str, str | PathType]]) -> dict[str, Path]:
-        """
-        批量获取路径
+        """批量获取路径
 
         Args:
             path_requests: 路径请求列表，每个请求包含 'key', 'path_type', 'sub_path'
 
         Returns:
             路径字典，键为请求中的key
+
         """
         results = {}
         for request in path_requests:
@@ -174,10 +172,9 @@ class PathService:
         return results
 
     def ensure_path_exists(
-        self, path_identifier: str | PathType, sub_path: str | None = None
+        self, path_identifier: str | PathType, sub_path: str | None = None,
     ) -> Path:
-        """
-        确保路径存在，如果不存在则创建
+        """确保路径存在，如果不存在则创建
 
         Args:
             path_identifier: 路径标识符
@@ -185,6 +182,7 @@ class PathService:
 
         Returns:
             Path对象
+
         """
         path = self.get_path(path_identifier, sub_path)
         path.mkdir(parents=True, exist_ok=True)
@@ -196,8 +194,7 @@ class PathService:
         sub_path: str | None = None,
         relative_to: str | PathType | None = None,
     ) -> Path:
-        """
-        获取相对路径
+        """获取相对路径
 
         Args:
             path_identifier: 目标路径标识符
@@ -206,6 +203,7 @@ class PathService:
 
         Returns:
             相对路径
+
         """
         target_path = self.get_path(path_identifier, sub_path)
 
@@ -221,10 +219,9 @@ class PathService:
             return target_path
 
     def validate_path(
-        self, path_identifier: str | PathType, sub_path: str | None = None
+        self, path_identifier: str | PathType, sub_path: str | None = None,
     ) -> dict[str, bool | str]:
-        """
-        验证路径
+        """验证路径
 
         Args:
             path_identifier: 路径标识符
@@ -232,6 +229,7 @@ class PathService:
 
         Returns:
             验证结果字典
+
         """
         try:
             path = self.get_path(path_identifier, sub_path)
@@ -279,19 +277,19 @@ class PathService:
                 "available_aliases": list(self._aliases.keys()),
                 "cache_enabled": True,
                 "service_initialized": True,
-            }
+            },
         )
         return info
 
     def migrate_from_old_paths(self, old_path_mappings: dict[str, str]) -> dict[str, str]:
-        """
-        从旧路径配置迁移到新路径配置
+        """从旧路径配置迁移到新路径配置
 
         Args:
             old_path_mappings: 旧路径映射 {old_path: new_alias}
 
         Returns:
             迁移结果报告
+
         """
         migration_report = {}
 

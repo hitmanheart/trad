@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
-"""
-HookTrader - 带钩子的交易员示例实现
+"""HookTrader - 带钩子的交易员示例实现
 
 这是一个展示如何使用BaseTrader钩子机制的示例交易员实现。
 它演示了在决策前后的自定义逻辑执行。
 """
 
-from core.exceptions import DecisionLogicError
 from strategies.base_trader import BaseTrader
+from zinfra.exceptions import DecisionLogicError
 
 
 class HookTrader(BaseTrader):
-    """
-    带钩子的交易员示例实现
+    """带钩子的交易员示例实现
     演示了如何使用BaseTrader的钩子机制来扩展功能
     """
 
@@ -22,8 +20,7 @@ class HookTrader(BaseTrader):
         self.post_hook_called = False
 
     def _core_decision_logic(self, data, market_data=None, portfolio=None):
-        """
-        核心决策逻辑：
+        """核心决策逻辑：
         - 价格 > 150, 卖出
         - 价格 < 50, 买入
         - 其他情况，持有
@@ -34,10 +31,9 @@ class HookTrader(BaseTrader):
 
         if price > 150:
             return {"action": "sell", "amount": 10}
-        elif price < 50:
+        if price < 50:
             return {"action": "buy", "amount": 10}
-        else:
-            return {"action": "hold"}
+        return {"action": "hold"}
 
     def _pre_decision_hooks(self, data):
         """在决策前记录一条日志"""

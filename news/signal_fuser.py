@@ -4,20 +4,18 @@ from typing import Any
 
 import pandas as pd
 
-from core.logging.log_config import get_logger
-from core.market_state.state_provider import MarketStateProvider
+from zcore.market_state.state_provider import MarketStateProvider
+from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
 
 class SignalFuser:
-    """
-    信号融合器，负责将不同来源的信号融合成最终决策信号
+    """信号融合器，负责将不同来源的信号融合成最终决策信号
     """
 
     def __init__(self, config_path: str = "news/config/signal_caps.json"):
-        """
-        初始化信号融合器
+        """初始化信号融合器
         :param config_path: 配置文件路径
         """
         self.config = self._load_config(config_path)
@@ -26,15 +24,13 @@ class SignalFuser:
         self.market_state_provider: MarketStateProvider | None = None
 
     def set_data_cache(self, data_cache):
-        """
-        设置数据缓存实例
+        """设置数据缓存实例
         :param data_cache: 数据缓存实例
         """
         self.data_cache = data_cache
 
     def set_market_state_provider(self, market_state_provider: MarketStateProvider):
-        """
-        设置市场状态提供器
+        """设置市场状态提供器
         :param market_state_provider: 市场状态提供器实例
         """
         self.market_state_provider = market_state_provider
@@ -47,8 +43,7 @@ class SignalFuser:
         industry_data: pd.DataFrame | None = None,
         fallback_regime: str = "choppy",
     ) -> str:
-        """
-        自动获取市场状态
+        """自动获取市场状态
         Args:
             index_data: 指数数据
             concept_data: 概念板块数据
@@ -105,8 +100,7 @@ class SignalFuser:
             }
 
     def get_cached_fused_signal(self, target_date: date) -> dict[str, Any] | None:
-        """
-        从缓存中获取融合信号
+        """从缓存中获取融合信号
         :param target_date: 目标日期
         :return: 融合结果
         """
@@ -128,8 +122,7 @@ class SignalFuser:
         return None
 
     def save_fused_signal_to_cache(self, target_date: date, result: dict[str, Any]):
-        """
-        将融合信号保存到缓存
+        """将融合信号保存到缓存
         :param target_date: 目标日期
         :param result: 融合结果
         """
@@ -156,11 +149,10 @@ class SignalFuser:
         industry_data: pd.DataFrame | None = None,
         fallback_regime: str = "choppy",
     ) -> dict[str, Any]:
-        """
-        自动融合信号，自动获取市场状态
+        """自动融合信号，自动获取市场状态
         """
         market_regime = self._get_market_regime_auto(
-            index_data, concept_data, macro_data, industry_data, fallback_regime
+            index_data, concept_data, macro_data, industry_data, fallback_regime,
         )
         return self.fuse_signals(base_signal, news_signal, signal_type, market_regime)
 
@@ -171,8 +163,7 @@ class SignalFuser:
         signal_type: str = "news",
         market_regime: str = "choppy",
     ) -> dict[str, Any]:
-        """
-        融合信号
+        """融合信号
         :param base_signal: 基础信号
         :param news_signal: 新闻信号
         :param signal_type: 信号类型 (news, policy, nda, nbs)
@@ -243,16 +234,14 @@ class SignalFuser:
         }
 
     def get_top_source_contributions(self, top_n: int = 5) -> list[dict[str, Any]]:
-        """
-        获取贡献Top-N (占位符)
+        """获取贡献Top-N (占位符)
         """
         # 需要实现 NewsPolicyAnalyzer 模块来获取详细的信息
         logger.warning("get_top_source_contributions 是一个占位符")
         return []
 
     def get_policy_contribution_ratio(self) -> float:
-        """
-        获取政策类贡献占比 (占位符)
+        """获取政策类贡献占比 (占位符)
         """
         # 需要完善与不同类型信号相关的处理
         logger.warning("get_policy_contribution_ratio 是一个占位符")

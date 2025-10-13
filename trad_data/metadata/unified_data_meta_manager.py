@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-统一数据元数据管理器
+"""统一数据元数据管理器
 
 设计目标：
 1. 为股票、资金、指数数据创建统一的元数据管理器架构
@@ -26,9 +25,9 @@ from typing import Any
 # 确保项目根目录在 sys.path 中
 sys.path.insert(0, "/app")
 
-from core.audit import audit_logger, generate_trace_id
-from trad_data.data_type_definitions import DataType
+from share.types.data_types import DataType
 from trad_data.metadata.data_meta_manager import DataMetaManager
+from zinfra.base.audit import audit_logger, generate_trace_id
 
 
 class DataStatus(Enum):
@@ -81,15 +80,15 @@ class DataStatusLevel(Enum):
 
         Returns:
             DataStatusLevel: 对应的状态级别
+
         """
         if coverage_ratio >= 0.95:
             return cls.COMPLETE
-        elif coverage_ratio >= 0.7:
+        if coverage_ratio >= 0.7:
             return cls.PARTIAL
-        elif coverage_ratio > 0.0:
+        if coverage_ratio > 0.0:
             return cls.MISSING
-        else:
-            return cls.UNKNOWN
+        return cls.UNKNOWN
 
 
 class CoverageMetrics(Enum):
@@ -222,6 +221,7 @@ class UnifiedDataMetaManager(DataMetaManager):
             data_type: 数据类型
             data_dir: 数据目录路径
             **kwargs: 其他配置参数
+
         """
         self.data_type = data_type
         self._quality_metrics: DataQualityMetrics | None = None
@@ -246,7 +246,7 @@ class UnifiedDataMetaManager(DataMetaManager):
                     "min_symbols_threshold": 3000,
                     "quality_check_enabled": True,
                     "supports_realtime_update": True,
-                }
+                },
             )
 
         # 基金数据特定配置
@@ -257,7 +257,7 @@ class UnifiedDataMetaManager(DataMetaManager):
                     "min_symbols_threshold": 1000,
                     "quality_check_enabled": True,
                     "supports_realtime_update": False,
-                }
+                },
             )
 
         # 指数数据特定配置
@@ -268,7 +268,7 @@ class UnifiedDataMetaManager(DataMetaManager):
                     "min_symbols_threshold": 10,
                     "quality_check_enabled": True,
                     "supports_realtime_update": True,
-                }
+                },
             )
 
     def get_data_quality_metrics(self, force_refresh: bool = False) -> DataQualityMetrics:
@@ -279,6 +279,7 @@ class UnifiedDataMetaManager(DataMetaManager):
 
         Returns:
             DataQualityMetrics: 数据质量指标
+
         """
         if self._quality_metrics is None or force_refresh:
             self._quality_metrics = self._calculate_quality_metrics()
@@ -306,14 +307,14 @@ class UnifiedDataMetaManager(DataMetaManager):
                     issue
                     for issue in metadata.get("quality_issues", [])
                     if issue.get("level") == "error"
-                ]
+                ],
             )
             warning_count = len(
                 [
                     issue
                     for issue in metadata.get("quality_issues", [])
                     if issue.get("level") == "warning"
-                ]
+                ],
             )
 
             return DataQualityMetrics(
@@ -341,6 +342,7 @@ class UnifiedDataMetaManager(DataMetaManager):
 
         Returns:
             Dict[CoverageMetrics, float]: 各维度覆盖率
+
         """
         coverage_metrics = {}
 
@@ -377,7 +379,7 @@ class UnifiedDataMetaManager(DataMetaManager):
         return coverage_metrics
 
     def analyze_data_gaps(
-        self, symbols: list[str] | None = None, date_range: tuple[date, date] | None = None
+        self, symbols: list[str] | None = None, date_range: tuple[date, date] | None = None,
     ) -> list[UnifiedDataGap]:
         """分析数据缺口
 
@@ -387,6 +389,7 @@ class UnifiedDataMetaManager(DataMetaManager):
 
         Returns:
             List[UnifiedDataGap]: 统一格式的数据缺口列表
+
         """
         try:
             gaps = []
@@ -466,6 +469,7 @@ class UnifiedDataMetaManager(DataMetaManager):
 
         Returns:
             Dict[str, Any]: ERROR状态处理结果
+
         """
         if trace_id is None:
             trace_id = generate_trace_id()
@@ -562,7 +566,7 @@ class UnifiedDataMetaManager(DataMetaManager):
                             "action": "重新下载损坏的数据文件",
                             "priority": "high",
                             "auto_fixable": True,
-                        }
+                        },
                     )
                 elif error_type == "missing_files":
                     suggestions.append(
@@ -572,7 +576,7 @@ class UnifiedDataMetaManager(DataMetaManager):
                             "action": "下载缺失的数据文件",
                             "priority": "high",
                             "auto_fixable": True,
-                        }
+                        },
                     )
                 elif error_type == "data_format_errors":
                     suggestions.append(
@@ -582,7 +586,7 @@ class UnifiedDataMetaManager(DataMetaManager):
                             "action": "检查数据源格式变更，更新解析逻辑",
                             "priority": "medium",
                             "auto_fixable": False,
-                        }
+                        },
                     )
 
         return suggestions
@@ -618,7 +622,7 @@ class UnifiedDataMetaManager(DataMetaManager):
                 "gap_analysis": {
                     "total_gaps": len(self._unified_gaps),
                     "critical_gaps": len(
-                        [g for g in self._unified_gaps if g.severity == "critical"]
+                        [g for g in self._unified_gaps if g.severity == "critical"],
                     ),
                     "high_gaps": len([g for g in self._unified_gaps if g.severity == "high"]),
                     "estimated_missing_records": sum(

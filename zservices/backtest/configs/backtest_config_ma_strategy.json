@@ -1,0 +1,45 @@
+{
+    "backtest": {
+        "initial_capital": 1000000.0,
+        "commission_rate": 0.00015,
+        "slippage_rate": 0.0002,
+        "start_date": "2020-01-01",
+        "end_date": "2023-01-01",
+        "max_workers": 4,
+        "cache_data": true
+    },
+    "risk_management": {
+        "risk_level": 3,
+        "max_position_per_stock": 0.2,
+        "max_drawdown_limit": 0.15,
+        "value_at_risk": 0.05,
+        "stop_loss_threshold": 0.08,
+        "take_profit_threshold": 0.15
+    },
+    "strategies": [
+        {
+            "name": "ma_strategy",
+            "module": "strategies.ma_strategy",
+            "class": "MAStrategy",
+             "symbols": ["000001.SZ"],
+             "parameters": {
+                "lookback_period": 20,
+                "short_window": 5,
+                "long_window": 20,
+                "signal_threshold": 0.5
+            },
+            "optimization": {
+                "enabled": true,
+                "max_trials": 50,
+                "early_stop": true,
+                "patience": 10
+            }
+        }
+    ],
+    "reporting": {
+        "output_dir": "results",
+        "generate_plots": true,
+        "plot_types": ["equity_curve", "drawdown", "performance_metrics"],
+        "save_detailed_trades": true
+    }
+}

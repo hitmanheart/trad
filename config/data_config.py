@@ -1,5 +1,4 @@
-"""
-数据配置模块
+"""数据配置模块
 
 提供数据相关的配置管理功能，包括数据路径、存储配置等。
 """
@@ -261,6 +260,7 @@ def get_data_config() -> dict[str, Any]:
 
     Returns:
         Dict[str, Any]: 数据配置字典
+
     """
     return _data_config_manager.get_config()
 
@@ -274,6 +274,7 @@ def get_data_config_item(key: str, default: Any = None) -> Any:
 
     Returns:
         Any: 配置值
+
     """
     return _data_config_manager.get(key, default)
 
@@ -286,6 +287,7 @@ def get_data_type_config(data_type: str) -> dict[str, Any]:
 
     Returns:
         Dict[str, Any]: 数据类型配置
+
     """
     return _data_config_manager.get_data_type_config(data_type)
 
@@ -298,6 +300,7 @@ def get_data_root(data_type: str | None = None) -> str:
 
     Returns:
         str: 数据根目录路径
+
     """
     return _data_config_manager.get_data_root(data_type)
 
@@ -307,6 +310,7 @@ def get_metadata_root() -> str:
 
     Returns:
         str: 元数据根目录路径
+
     """
     return _data_config_manager.get_metadata_root()
 
@@ -316,6 +320,7 @@ def is_cache_enabled() -> bool:
 
     Returns:
         bool: 缓存是否启用
+
     """
     return _data_config_manager.is_cache_enabled()
 
@@ -325,6 +330,7 @@ def is_quality_check_enabled() -> bool:
 
     Returns:
         bool: 质量检查是否启用
+
     """
     return _data_config_manager.is_quality_check_enabled()
 

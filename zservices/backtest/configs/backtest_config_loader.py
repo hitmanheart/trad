@@ -1,0 +1,171 @@
+import json
+import os
+from datetime import datetime
+
+from config.config_validator import ConfigValidator
+from zservices.monitoring.logging.log_config import get_logger
+
+
+class BacktestConfigLoader:
+    """Backtest configuration loader, responsible for loading and validating backtest configurations.
+    """
+
+    def __init__(self, config_dir=None):
+        self.logger = get_logger("backtest_config_loader")
+        self.config_dir = config_dir or os.path.dirname(__file__)
+        self.config_validator = ConfigValidator()
+        self.default_config_path = os.path.join(self.config_dir, "backtest_config_template.json")
+
+    def load_config(self, config_path=None):
+        """Load backtest configuration.
+
+        Args:
+            config_path: Path to the configuration file
+
+        Returns:
+            Validated configuration dictionary
+
+        """
+        if config_path is None:
+            self.logger.info(f"Using default configuration: {config_path}")
+        else:
+            self.logger.info(f"Loading configuration: {config_path}")
+
+        if not os.path.exists(config_path):
+            self.logger.error(f"Configuration file does not exist: {config_path}")
+            return None
+
+        try:
+            with open(config_path) as f:
+                config = json.load(f)
+        except Exception as e:
+            self.logger.error(f"Failed to load configuration file: {e}")
+            return None
+
+        # Validate configuration
+        if not self._validate_config(config):
+            self.logger.error("Configuration validation failed")
+            return None
+
+        # Ensure output directory exists
+        if "reporting" in config and "output_dir" in config["reporting"]:
+            output_dir = config["reporting"]["output_dir"]
+            os.makedirs(output_dir, exist_ok=True)
+
+        return config
+
+    def _validate_config(self, config):
+        """Validate configuration.
+
+        Args:
+            config: Configuration dictionary
+
+        Returns:
+            Whether the configuration is valid
+
+        """
+        # Basic validation
+        if not isinstance(config, dict):
+            self.logger.error("Configuration must be a dictionary")
+            return False
+
+        # Validate backtest configuration
+        if "backtest" not in config:
+            self.logger.error("Missing backtest configuration")
+            return False
+
+        backtest_config = config["backtest"]
+        required_fields = ["start_date", "end_date", "initial_capital"]
+        for field in required_fields:
+            if field not in backtest_config:
+                self.logger.error(f"Backtest configuration missing required field: {field}")
+                return False
+
+        # Validate date format
+        try:
+            datetime.strptime(backtest_config["start_date"], "%Y-%m-%d")
+            datetime.strptime(backtest_config["end_date"], "%Y-%m-%d")
+        except ValueError:
+            self.logger.error("Invalid date format, should be YYYY-MM-DD")
+            return False
+
+        # Validate risk configuration
+        if "risk_management" in config:
+            risk_config = config["risk_management"]
+            if "risk_level" in risk_config and not (1 <= risk_config["risk_level"] <= 5):
+                self.logger.error("Risk level must be between 1-5")
+                return False
+
+            # Validate position limits
+            if "max_position_per_stock" in risk_config and not (
+                0 < risk_config["max_position_per_stock"] <= 1
+            ):
+                self.logger.error("Maximum position per stock must be between 0-1")
+                return False
+
+        # Use config validator for more detailed validation
+        return self.config_validator.validate_backtest_config(config)
+
+    def save_config(self, config, output_path):
+        """Save configuration.
+
+        Args:
+            config: Configuration dictionary
+            output_path: Output path
+
+        Returns:
+            Whether save was successful
+
+        """
+        try:
+            with open(output_path, "w") as f:
+                json.dump(config, f, ensure_ascii=False, indent=4)
+            self.logger.info(f"Configuration saved to: {output_path}")
+            return True
+        except Exception as e:
+            self.logger.error(f"Failed to save configuration: {e}")
+            return False
+
+    def create_custom_config(self, base_config_path=None, **kwargs):
+        """Create custom configuration.
+
+        Args:
+            base_config_path: Base configuration path
+            **kwargs: Custom parameters
+        Returns:
+            Custom configuration dictionary
+
+        """
+        # Load base configuration
+        base_config = self.load_config(base_config_path)
+        if base_config is None:
+            self.logger.error("Failed to load base configuration")
+            return None
+
+        # Update configuration
+        self._update_config(base_config, kwargs)
+
+        return base_config
+
+    def _update_config(self, config, updates):
+        """Update configuration.
+
+        Args:
+            config: Configuration dictionary
+            updates: Update dictionary
+
+        """
+        for key, value in updates.items():
+            if isinstance(value, dict) and key in config and isinstance(config[key], dict):
+                self._update_config(config[key], value)
+            else:
+                config[key] = value
+
+
+if __name__ == "__main__":
+    # Test configuration loader
+    loader = BacktestConfigLoader()
+    config = loader.load_config()
+    if config:
+        print("Configuration loaded successfully")
+        print(json.dumps(config, ensure_ascii=False, indent=2))

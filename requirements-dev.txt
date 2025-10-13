@@ -27,3 +27,6 @@ pytest-benchmark>=4.0.0
 # Development utilities
 ipython>=8.10.0
 ipdb>=0.13.13
+
+# Encoding detection for cross-platform file I/O
+chardet>=5.0.0

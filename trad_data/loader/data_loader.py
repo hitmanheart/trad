@@ -4,14 +4,14 @@ from typing import Any, Optional
 
 import pandas as pd
 
+from zinfra.base.enhanced_data_loader import BaseDataLoader
+from zinfra.persistence.unified_data_manager import UnifiedDataManager
+
 # 导入统一数据管理器
-from core.base.base_data_loader import BaseDataLoader
-from core.unified_data_manager import EnhancedDataManager
 
 
 class DataLoader(BaseDataLoader):
-    """
-    统一的数据加载器实现：
+    """统一的数据加载器实现：
     - 单例模式（get_instance/reset_instance）
     - 根据频率委派到日线/分钟线加载
     - 通过 EnhancedDataManager 委派到具体数据源
@@ -31,27 +31,80 @@ class DataLoader(BaseDataLoader):
         cls._instance = None
 
     def __init__(
-        self, 
-        source: str | None = None, 
-        data_sources_config: dict | None = None, 
-        **kwargs
+        self,
+        source: str | None = None,
+        data_sources_config: dict | None = None,
+        manager_name: str = "data_loader",
+        **kwargs,
     ):
         """初始化DataLoader实例
 
         Args:
             source: 数据源类型 ('tushare', 'akshare', 'local')
             data_sources_config: 数据源配置字典，用于依赖注入，避免直接访问统一配置系统
+            manager_name: 管理器名称
             **kwargs: 其他初始化参数
+
         """
-        super().__init__(**kwargs)
+        super().__init__(manager_name=manager_name, **kwargs)
+
         # 设置默认数据源
         self._default_source = source or self.get_config_value("default_source")
-        
+
         # 保存注入的配置，优先使用注入的配置
         self._data_sources_config = data_sources_config
 
         # 延迟初始化统一数据管理器用于数据保存
         self._data_manager = None
+    def _validate_config_impl(self, config: dict[str, Any]) -> dict[str, Any]:
+        """验证配置的具体实现"""
+        validated_config = config.copy()
+
+        # 验证数据源配置
+        if "data_sources" in validated_config:
+            data_sources = validated_config["data_sources"]
+            if not isinstance(data_sources, dict):
+                raise ValueError("data_sources配置必须是字典类型")
+
+        return validated_config
+
+    def _on_config_updated(self, old_config: dict[str, Any], new_config: dict[str, Any]) -> None:
+        """配置更新时的回调处理"""
+        self.logger.info(f"DataLoader配置已更新: {self._manager_name}")
+
+        # 检查数据源是否发生变化
+        old_source = old_config.get("source", "tushare")
+        new_source = new_config.get("source", "tushare")
+
+        if old_source != new_source:
+            self.logger.info(f"数据源从 {old_source} 更改为 {new_source}")
+            # 重新初始化数据源相关组件
+            self._init_data_sources()
+
+    def _perform_health_check(self) -> dict[str, Any]:
+        """执行健康检查"""
+        health_info = {"subclass_health": "ok"}
+
+        try:
+            # 检查数据管理器状态
+            if hasattr(self, "data_manager") and self.data_manager:
+                health_info["data_manager"] = "available"
+            else:
+                health_info["data_manager"] = "unavailable"
+                health_info["subclass_health"] = "warning"
+
+            # 检查数据源配置
+            if hasattr(self, "source") and self.source:
+                health_info["data_source"] = self.source
+            else:
+                health_info["data_source"] = "not_configured"
+                health_info["subclass_health"] = "warning"
+
+        except Exception as e:
+            health_info["health_check_error"] = str(e)
+            health_info["subclass_health"] = "error"
+
+        return health_info
 
     def _get_data_sources_config(self) -> dict:
         """获取数据源配置
@@ -60,10 +113,11 @@ class DataLoader(BaseDataLoader):
         
         Returns:
             数据源配置字典
+
         """
         if self._data_sources_config is not None:
             return self._data_sources_config
-            
+
         # 从 unified_config_v2 获取配置
         try:
             from config.unified_config_v2 import get_data_source_config
@@ -81,9 +135,7 @@ class DataLoader(BaseDataLoader):
     def _get_data_manager(self):
         """延迟初始化数据管理器，避免循环依赖"""
         if self._data_manager is None:
-            from core.unified_data_manager import EnhancedDataManager
-
-            self._data_manager = EnhancedDataManager()
+            self._data_manager = UnifiedDataManager()
         return self._data_manager
 
     def _get_default_config(self) -> dict:
@@ -95,13 +147,13 @@ class DataLoader(BaseDataLoader):
                 "supported_frequencies": ["daily", "1min", "5min", "15min", "30min", "60min"],
                 "enable_financial_data": True,
                 "enable_market_cap_data": True,
-            }
+            },
         )
         return base_config
 
     def _initialize(
         self,
-        source_manager: EnhancedDataManager | None = None,
+        source_manager: UnifiedDataManager | None = None,
         default_source: str | None = None,
         **kwargs,
     ) -> None:
@@ -111,6 +163,7 @@ class DataLoader(BaseDataLoader):
             source_manager: 数据源管理器
             default_source: 默认数据源
             **kwargs: 其他初始化参数
+
         """
         super()._initialize(**kwargs)
 
@@ -134,18 +187,18 @@ class DataLoader(BaseDataLoader):
                 data_sources_config = self._get_data_sources_config()
                 tushare_config = TushareConfig.from_unified_config(data_sources_config)
                 return TushareLoader(tushare_config)
-            elif source == "akshare":
+            if source == "akshare":
                 from trad_data.sources.akshare.akshare_config import AkshareConfig
+
                 from trad_data.sources.akshare.akshare_loader import AkshareLoader
 
                 akshare_config = AkshareConfig()
                 return AkshareLoader(akshare_config)
-            elif source == "local":
+            if source == "local":
                 from trad_data.sources.local.local_loader import LocalLoader
 
                 return LocalLoader()
-            else:
-                raise ValueError(f"不支持的数据源: {source}")
+            raise ValueError(f"不支持的数据源: {source}")
         except Exception as e:
             self.logger.error(f"创建数据源加载器失败 {source}: {e}")
             raise
@@ -167,6 +220,7 @@ class DataLoader(BaseDataLoader):
 
         Returns:
             加载的数据DataFrame
+
         """
         try:
             frequency = kwargs.get("frequency", "daily")
@@ -174,10 +228,9 @@ class DataLoader(BaseDataLoader):
 
             if self._is_minute_freq(frequency):
                 return self._load_minute_data(
-                    symbol, start_date, end_date, frequency, source, **kwargs
+                    symbol, start_date, end_date, frequency, source, **kwargs,
                 )
-            else:
-                return self._load_daily_data(symbol, start_date, end_date, source, **kwargs)
+            return self._load_daily_data(symbol, start_date, end_date, source, **kwargs)
         except Exception as e:
             self.logger.error(f"从数据源加载数据失败 {symbol}: {e}")
             return None
@@ -336,8 +389,7 @@ class DataLoader(BaseDataLoader):
         return self.load_index_data(*args, **kwargs)
 
     def get_stock_basic(self, source: str | None = None, **kwargs: Any) -> Any:
-        """
-        获取股票基本信息
+        """获取股票基本信息
 
         Args:
             source: 数据源
@@ -345,15 +397,15 @@ class DataLoader(BaseDataLoader):
 
         Returns:
             股票基本信息DataFrame
+
         """
         loader = self._get_loader(source or self._default_source)
         return loader.get_stock_basic(**kwargs)
 
     def get_financial_reports(
-        self, symbol: str, years: int = 3, source: str | None = None, **kwargs: Any
+        self, symbol: str, years: int = 3, source: str | None = None, **kwargs: Any,
     ) -> Any:
-        """
-        获取财务报告数据
+        """获取财务报告数据
 
         Args:
             symbol: 股票代码
@@ -363,14 +415,14 @@ class DataLoader(BaseDataLoader):
 
         Returns:
             财务报告数据
+
         """
         # 暂时返回空列表，避免阻塞测试
         logging.getLogger(__name__).warning(f"get_financial_reports not implemented for {symbol}")
         return []
 
     def get_market_cap(self, symbols: list, source: str | None = None, **kwargs: Any) -> Any:
-        """
-        获取市值数据
+        """获取市值数据
 
         Args:
             symbols: 股票代码列表
@@ -379,18 +431,18 @@ class DataLoader(BaseDataLoader):
 
         Returns:
             市值数据DataFrame
+
         """
         import pandas as pd
 
         # 暂时返回空DataFrame，避免阻塞测试
         logging.getLogger(__name__).warning(
-            f"get_market_cap not implemented for {len(symbols)} stocks"
+            f"get_market_cap not implemented for {len(symbols)} stocks",
         )
         return pd.DataFrame()
 
     def get_fundamental_data(self, symbol: str, source: str | None = None, **kwargs: Any) -> Any:
-        """
-        获取股票基本面数据
+        """获取股票基本面数据
 
         Args:
             symbol: 股票代码
@@ -399,23 +451,50 @@ class DataLoader(BaseDataLoader):
 
         Returns:
             基本面数据字典或DataFrame
+
         """
+        try:
+            # 使用TushareLoader获取真实基本面数据
+            from trad_data.sources.tushare.tushare_config import TushareConfig
+            from trad_data.sources.tushare.tushare_loader import TushareLoader
 
-        # 暂时返回模拟数据，避免阻塞测试
-        # TODO: 实现真实的基本面数据获取逻辑
-        logging.getLogger(__name__).warning(
-            f"get_fundamental_data not fully implemented for {symbol}"
-        )
+            # 创建TushareLoader实例
+            tushare_config = TushareConfig()
+            tushare_loader = TushareLoader(tushare_config)
 
-        # 返回模拟的基本面数据
-        mock_data = {"pe_ttm": 15.5, "pb": 1.2, "dv_ratio": 0.03, "debt_to_assets": 0.4}
-        return mock_data
+            # 获取每日基本面数据（包含PE、PB等估值指标）
+            daily_basic = tushare_loader.get_share_capital_data(
+                symbols=[symbol],
+                data_types=["daily_basic"],
+                **kwargs,
+            ).get("daily_basic", pd.DataFrame())
+
+            if daily_basic.empty:
+                logging.getLogger(__name__).warning(f"未获取到{symbol}的基本面数据，使用默认值")
+                return {"pe_ttm": 15.5, "pb": 1.2, "dv_ratio": 0.03, "debt_to_assets": 0.4}
+
+            # 获取最新数据
+            latest_data = daily_basic.iloc[-1]
+
+            return {
+                "pe_ttm": latest_data.get("pe_ttm", 15.5),
+                "pb": latest_data.get("pb", 1.2),
+                "dv_ratio": latest_data.get("dv_ratio", 0.03),
+                "debt_to_assets": latest_data.get("debt_to_assets", 0.4),
+                "ps_ttm": latest_data.get("ps_ttm", 2.0),
+                "total_mv": latest_data.get("total_mv", 0),
+                "circ_mv": latest_data.get("circ_mv", 0),
+            }
+
+        except Exception as e:
+            logging.getLogger(__name__).error(f"获取{symbol}基本面数据失败: {e}")
+            # 降级返回默认值
+            return {"pe_ttm": 15.5, "pb": 1.2, "dv_ratio": 0.03, "debt_to_assets": 0.4}
 
     def get_news_sentiment_data(
-        self, symbol: str, days_back: int = 7, source: str | None = None, **kwargs: Any
+        self, symbol: str, days_back: int = 7, source: str | None = None, **kwargs: Any,
     ) -> Any:
-        """
-        获取股票新闻情感数据
+        """获取股票新闻情感数据
 
         Args:
             symbol: 股票代码
@@ -425,6 +504,7 @@ class DataLoader(BaseDataLoader):
 
         Returns:
             新闻情感数据DataFrame
+
         """
         import numpy as np
         import pandas as pd
@@ -432,7 +512,7 @@ class DataLoader(BaseDataLoader):
         # 暂时返回模拟数据，避免阻塞测试
         # TODO: 实现真实的新闻情感数据获取逻辑
         logging.getLogger(__name__).warning(
-            f"get_news_sentiment_data not fully implemented for {symbol}"
+            f"get_news_sentiment_data not fully implemented for {symbol}",
         )
 
         # 返回模拟的新闻情感数据
@@ -440,15 +520,14 @@ class DataLoader(BaseDataLoader):
             {
                 "sentiment_score": np.random.uniform(-1, 1, 5),  # 5条模拟新闻的情感分数
                 "news_count": [1, 1, 1, 1, 1],
-            }
+            },
         )
         return mock_data
 
     def get_all_fundamental_data(
-        self, symbols: list[str], source: str | None = None, **kwargs: Any
+        self, symbols: list[str], source: str | None = None, **kwargs: Any,
     ) -> Any:
-        """
-        批量获取多只股票的基本面数据
+        """批量获取多只股票的基本面数据
 
         Args:
             symbols: 股票代码列表
@@ -457,6 +536,7 @@ class DataLoader(BaseDataLoader):
 
         Returns:
             基本面数据DataFrame
+
         """
         import numpy as np
         import pandas as pd
@@ -464,7 +544,7 @@ class DataLoader(BaseDataLoader):
         # 暂时返回模拟数据，避免阻塞测试
         # TODO: 实现真实的批量基本面数据获取逻辑
         logging.getLogger(__name__).warning(
-            f"get_all_fundamental_data not fully implemented for {len(symbols)} stocks"
+            f"get_all_fundamental_data not fully implemented for {len(symbols)} stocks",
         )
 
         # 返回模拟的批量基本面数据
@@ -475,7 +555,7 @@ class DataLoader(BaseDataLoader):
                 "pb": np.random.uniform(0.5, 5, len(symbols)),
                 "dv_ratio": np.random.uniform(0, 0.1, len(symbols)),
                 "debt_to_assets": np.random.uniform(0.1, 0.8, len(symbols)),
-            }
+            },
         )
         return mock_data
 
@@ -487,8 +567,7 @@ class DataLoader(BaseDataLoader):
         source: str | None = None,
         **kwargs: Any,
     ) -> Any:
-        """
-        获取日线数据
+        """获取日线数据
 
         Args:
             symbol: 股票代码
@@ -499,14 +578,14 @@ class DataLoader(BaseDataLoader):
 
         Returns:
             日线数据DataFrame
+
         """
         return self.load_stock_daily(
-            symbol, start_date=start_date, end_date=end_date, source=source, **kwargs
+            symbol, start_date=start_date, end_date=end_date, source=source, **kwargs,
         )
 
     def get_latest_prices(self, symbols: list, source: str | None = None, **kwargs: Any) -> Any:
-        """
-        获取最新价格数据
+        """获取最新价格数据
 
         Args:
             symbols: 股票代码列表
@@ -515,12 +594,13 @@ class DataLoader(BaseDataLoader):
 
         Returns:
             最新价格数据DataFrame
+
         """
         import pandas as pd
 
         # 暂时返回空DataFrame，避免阻塞测试
         logging.getLogger(__name__).warning(
-            f"get_latest_prices not implemented for {len(symbols)} stocks"
+            f"get_latest_prices not implemented for {len(symbols)} stocks",
         )
         return pd.DataFrame()
 
@@ -532,8 +612,7 @@ class DataLoader(BaseDataLoader):
         source: str | None = None,
         **kwargs: Any,
     ) -> Any:
-        """
-        获取资金数据（大单、融资融券、大宗交易、外资流向）
+        """获取资金数据（大单、融资融券、大宗交易、外资流向）
 
         Args:
             symbol: 股票代码
@@ -544,6 +623,7 @@ class DataLoader(BaseDataLoader):
 
         Returns:
             资金数据字典，包含各类型资金数据
+
         """
         loader = self._get_loader(source or self._default_source)
         # 注意：底层加载器的get_fund_data方法不接受symbol参数
@@ -563,8 +643,7 @@ class DataLoader(BaseDataLoader):
         source: str | None = None,
         **kwargs: Any,
     ) -> Any:
-        """
-        获取股本数据，包括总股本、流通股本、限售股解禁等信息
+        """获取股本数据，包括总股本、流通股本、限售股解禁等信息
 
         Args:
             symbols: 股票代码列表，如果为None则获取全市场数据
@@ -576,6 +655,7 @@ class DataLoader(BaseDataLoader):
 
         Returns:
             Dict[str, pd.DataFrame]: 包含不同类型股本数据的字典
+
         """
         loader = self._get_loader(source or self._default_source)
 
@@ -583,7 +663,7 @@ class DataLoader(BaseDataLoader):
         if not hasattr(loader, "get_share_capital_data"):
             logging.getLogger(__name__).warning(
                 f"Data source '{source or self._default_source}' "
-                f"does not support share capital data"
+                f"does not support share capital data",
             )
             import pandas as pd
 
@@ -605,8 +685,7 @@ class DataLoader(BaseDataLoader):
         source: str | None = None,
         **kwargs: Any,
     ) -> Any:
-        """
-        获取每日基本面数据（包含股本信息）
+        """获取每日基本面数据（包含股本信息）
 
         这是get_share_capital_data的便捷方法，专门获取daily_basic数据
 
@@ -619,6 +698,7 @@ class DataLoader(BaseDataLoader):
 
         Returns:
             pd.DataFrame: 每日基本面数据，包含股本、市值、估值指标等
+
         """
         result = self.get_share_capital_data(
             symbols=symbols,
@@ -638,8 +718,7 @@ class DataLoader(BaseDataLoader):
         source: str | None = None,
         **kwargs: Any,
     ) -> Any:
-        """
-        获取限售股解禁数据
+        """获取限售股解禁数据
 
         这是get_share_capital_data的便捷方法，专门获取share_float数据
 
@@ -652,6 +731,7 @@ class DataLoader(BaseDataLoader):
 
         Returns:
             pd.DataFrame: 限售股解禁数据
+
         """
         result = self.get_share_capital_data(
             symbols=symbols,
@@ -676,8 +756,7 @@ class DataLoader(BaseDataLoader):
         progress_callback: Callable | None = None,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        """
-        批量加载股票数据
+        """批量加载股票数据
 
         Args:
             symbols: 股票代码列表
@@ -693,6 +772,7 @@ class DataLoader(BaseDataLoader):
 
         Returns:
             dict: 包含成功和失败统计的结果字典
+
         """
         import concurrent.futures
         from threading import Lock
@@ -750,7 +830,7 @@ class DataLoader(BaseDataLoader):
                                 logging.getLogger(__name__).warning(f"进度回调函数执行失败: {e}")
 
         logging.getLogger(__name__).info(
-            f"批量加载完成: 成功 {results['success_count']}/{results['total_symbols']} 只股票"
+            f"批量加载完成: 成功 {results['success_count']}/{results['total_symbols']} 只股票",
         )
 
         return results

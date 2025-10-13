@@ -1,5 +1,4 @@
-"""
-训练工具完整适配器
+"""训练工具完整适配器
 
 为training_utils.py中的所有功能类提供适配器，
 包括FeatureEngineering、DataPreprocessing、RiskMetrics、ModelUtils等。
@@ -21,10 +20,9 @@ class FeatureEngineering:
 
     @staticmethod
     def create_lag_features(
-        data: pd.DataFrame, columns: list[str], lags: list[int]
+        data: pd.DataFrame, columns: list[str], lags: list[int],
     ) -> pd.DataFrame:
-        """
-        创建滞后特征
+        """创建滞后特征
 
         Args:
             data: 原始数据
@@ -33,6 +31,7 @@ class FeatureEngineering:
 
         Returns:
             包含滞后特征的数据框
+
         """
         try:
             result_data = data.copy()
@@ -59,8 +58,7 @@ class FeatureEngineering:
         windows: list[int],
         functions: list[str] = None,
     ) -> pd.DataFrame:
-        """
-        创建滚动窗口特征
+        """创建滚动窗口特征
 
         Args:
             data: 原始数据
@@ -70,10 +68,11 @@ class FeatureEngineering:
 
         Returns:
             包含滚动特征的数据框
+
         """
         try:
             if functions is None:
-                functions = ['mean', 'std']
+                functions = ["mean", "std"]
 
             result_data = data.copy()
 
@@ -85,24 +84,24 @@ class FeatureEngineering:
                 for window in windows:
                     for func in functions:
                         feature_name = f"{col}_rolling_{window}_{func}"
-                        if func == 'mean':
+                        if func == "mean":
                             # 测试期望用 0 填充 NaN 值
                             result_data[feature_name] = (
                                 data[col].rolling(window=window).mean().fillna(0)
                             )
-                        elif func == 'std':
+                        elif func == "std":
                             result_data[feature_name] = (
                                 data[col].rolling(window=window).std().fillna(0)
                             )
-                        elif func == 'min':
+                        elif func == "min":
                             result_data[feature_name] = (
                                 data[col].rolling(window=window).min().fillna(0)
                             )
-                        elif func == 'max':
+                        elif func == "max":
                             result_data[feature_name] = (
                                 data[col].rolling(window=window).max().fillna(0)
                             )
-                        elif func == 'sum':
+                        elif func == "sum":
                             result_data[feature_name] = (
                                 data[col].rolling(window=window).sum().fillna(0)
                             )
@@ -115,10 +114,9 @@ class FeatureEngineering:
 
     @staticmethod
     def create_interaction_features(
-        data: pd.DataFrame, column_pairs: list[tuple[str, str]]
+        data: pd.DataFrame, column_pairs: list[tuple[str, str]],
     ) -> pd.DataFrame:
-        """
-        创建交互特征
+        """创建交互特征
 
         Args:
             data: 原始数据
@@ -126,6 +124,7 @@ class FeatureEngineering:
 
         Returns:
             包含交互特征的数据框
+
         """
         try:
             result_data = data.copy()
@@ -137,10 +136,10 @@ class FeatureEngineering:
 
                 # 乘积特征
                 result_data[f"{col1}_x_{col2}"] = data[col1] * data[col2]
-                
+
                 # 比值特征（安全除法）
                 result_data[f"{col1}_div_{col2}"] = data[col1] / (data[col2] + 1e-8)
-                
+
                 # 差值特征
                 result_data[f"{col1}_minus_{col2}"] = data[col1] - data[col2]
 
@@ -151,9 +150,8 @@ class FeatureEngineering:
             return data.copy()
 
     @staticmethod
-    def create_trend_features(data: pd.DataFrame, price_column: str = 'close') -> pd.DataFrame:
-        """
-        创建趋势特征
+    def create_trend_features(data: pd.DataFrame, price_column: str = "close") -> pd.DataFrame:
+        """创建趋势特征
 
         Args:
             data: 原始数据
@@ -161,6 +159,7 @@ class FeatureEngineering:
 
         Returns:
             包含趋势特征的数据框
+
         """
         try:
             result_data = data.copy()
@@ -172,19 +171,19 @@ class FeatureEngineering:
             prices = data[price_column]
 
             # 价格变化率
-            result_data['price_change'] = prices.pct_change()
-            
+            result_data["price_change"] = prices.pct_change()
+
             # 累积收益
-            result_data['cumulative_return'] = (1 + prices.pct_change()).cumprod() - 1
-            
+            result_data["cumulative_return"] = (1 + prices.pct_change()).cumprod() - 1
+
             # 趋势方向（上升/下降）
-            result_data['trend_direction'] = np.where(prices.diff() > 0, 1, -1)
-            
+            result_data["trend_direction"] = np.where(prices.diff() > 0, 1, -1)
+
             # 价格相对位置（在一定周期内的位置）
             for window in [5, 10, 20]:
                 rolling_min = prices.rolling(window=window).min()
                 rolling_max = prices.rolling(window=window).max()
-                result_data[f'price_position_{window}'] = (
+                result_data[f"price_position_{window}"] = (
                     (prices - rolling_min) / (rolling_max - rolling_min + 1e-8)
                 )
 
@@ -196,10 +195,9 @@ class FeatureEngineering:
 
     @staticmethod
     def detect_anomalies(
-        data, columns: list[str] = None, method: str = 'zscore', threshold: float = 3.0
+        data, columns: list[str] = None, method: str = "zscore", threshold: float = 3.0,
     ):
-        """
-        异常检测（测试兼容方法）
+        """异常检测（测试兼容方法）
 
         Args:
             data: 原始数据（可以是 DataFrame 或 Series）
@@ -209,14 +207,15 @@ class FeatureEngineering:
 
         Returns:
             包含异常标记的数据
+
         """
         try:
             # 处理 Series 输入
             if isinstance(data, pd.Series):
-                if method == 'zscore':
+                if method == "zscore":
                     z_scores = np.abs((data - data.mean()) / data.std())
                     anomalies = (z_scores > threshold).astype(int)
-                elif method == 'iqr':
+                elif method == "iqr":
                     Q1 = data.quantile(0.25)
                     Q3 = data.quantile(0.75)
                     IQR = Q3 - Q1
@@ -225,14 +224,14 @@ class FeatureEngineering:
                     anomalies = ((data < lower_bound) | (data > upper_bound)).astype(int)
                 else:
                     anomalies = pd.Series([0] * len(data), index=data.index)
-                
+
                 return anomalies
-            
+
             # 处理 DataFrame 输入
             result_data = data.copy()
             target_columns = (
-                columns 
-                if columns is not None 
+                columns
+                if columns is not None
                 else data.select_dtypes(include=[np.number]).columns
             )
 
@@ -240,16 +239,16 @@ class FeatureEngineering:
                 if col not in data.columns:
                     continue
 
-                if method == 'zscore':
+                if method == "zscore":
                     z_scores = np.abs((data[col] - data[col].mean()) / data[col].std())
-                    result_data[f'{col}_anomaly'] = z_scores > threshold
-                elif method == 'iqr':
+                    result_data[f"{col}_anomaly"] = z_scores > threshold
+                elif method == "iqr":
                     Q1 = data[col].quantile(0.25)
                     Q3 = data[col].quantile(0.75)
                     IQR = Q3 - Q1
                     lower_bound = Q1 - 1.5 * IQR
                     upper_bound = Q3 + 1.5 * IQR
-                    result_data[f'{col}_anomaly'] = (
+                    result_data[f"{col}_anomaly"] = (
                         (data[col] < lower_bound) | (data[col] > upper_bound)
                     )
 
@@ -267,10 +266,9 @@ class DataPreprocessing:
 
     @staticmethod
     def handle_missing_values(
-        data: pd.DataFrame, method: str = 'forward_fill', columns: list[str] = None
+        data: pd.DataFrame, method: str = "forward_fill", columns: list[str] = None,
     ) -> pd.DataFrame:
-        """
-        处理缺失值
+        """处理缺失值
 
         Args:
             data: 原始数据
@@ -279,6 +277,7 @@ class DataPreprocessing:
 
         Returns:
             处理后的数据框
+
         """
         try:
             result_data = data.copy()
@@ -288,17 +287,17 @@ class DataPreprocessing:
                 if col not in data.columns:
                     continue
 
-                if method == 'forward_fill':
-                    result_data[col] = result_data[col].fillna(method='ffill')
-                elif method == 'backward_fill':
-                    result_data[col] = result_data[col].fillna(method='bfill')
-                elif method == 'interpolate':
+                if method == "forward_fill":
+                    result_data[col] = result_data[col].fillna(method="ffill")
+                elif method == "backward_fill":
+                    result_data[col] = result_data[col].fillna(method="bfill")
+                elif method == "interpolate":
                     result_data[col] = result_data[col].interpolate()
-                elif method == 'drop':
+                elif method == "drop":
                     result_data = result_data.dropna(subset=[col])
-                elif method == 'mean':
+                elif method == "mean":
                     result_data[col] = result_data[col].fillna(result_data[col].mean())
-                elif method == 'median':
+                elif method == "median":
                     result_data[col] = result_data[col].fillna(result_data[col].median())
 
             return result_data
@@ -309,10 +308,9 @@ class DataPreprocessing:
 
     @staticmethod
     def normalize_data(
-        data: pd.DataFrame, method: str = 'standard', columns: list[str] = None
+        data: pd.DataFrame, method: str = "standard", columns: list[str] = None,
     ) -> tuple[pd.DataFrame, Any]:
-        """
-        数据标准化
+        """数据标准化
 
         Args:
             data: 原始数据
@@ -321,17 +319,18 @@ class DataPreprocessing:
 
         Returns:
             标准化后的数据框和标准化器
+
         """
         try:
             result_data = data.copy()
             target_columns = (
-                columns if columns is not None 
+                columns if columns is not None
                 else data.select_dtypes(include=[np.number]).columns
             )
 
-            if method == 'standard':
+            if method == "standard":
                 scaler = StandardScaler()
-            elif method == 'minmax':
+            elif method == "minmax":
                 scaler = MinMaxScaler()
             else:
                 logger.warning(f"未知的标准化方法: {method}，使用标准标准化")
@@ -350,10 +349,9 @@ class DataPreprocessing:
         data: pd.DataFrame,
         target_column: str,
         test_size: float = 0.2,
-        random_state: int = 42
+        random_state: int = 42,
     ) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series]:
-        """
-        分割训练和测试数据
+        """分割训练和测试数据
 
         Args:
             data: 原始数据
@@ -363,13 +361,14 @@ class DataPreprocessing:
 
         Returns:
             X_train, X_test, y_train, y_test
+
         """
         try:
             X = data.drop(columns=[target_column])
             y = data[target_column]
 
             X_train, X_test, y_train, y_test = train_test_split(
-                X, y, test_size=test_size, random_state=random_state
+                X, y, test_size=test_size, random_state=random_state,
             )
 
             return X_train, X_test, y_train, y_test
@@ -383,10 +382,9 @@ class DataPreprocessing:
 
     @staticmethod
     def normalize_features(
-        data: pd.DataFrame, columns: list[str], method: str = 'zscore'
+        data: pd.DataFrame, columns: list[str], method: str = "zscore",
     ) -> tuple[pd.DataFrame, dict]:
-        """
-        特征标准化（测试兼容方法）
+        """特征标准化（测试兼容方法）
 
         Args:
             data: 原始数据
@@ -395,6 +393,7 @@ class DataPreprocessing:
 
         Returns:
             标准化后的数据框和统计信息
+
         """
         try:
             result_data = data.copy()
@@ -404,16 +403,16 @@ class DataPreprocessing:
                 if col not in data.columns:
                     continue
 
-                if method == 'zscore':
+                if method == "zscore":
                     mean_val = data[col].mean()
                     std_val = data[col].std()
                     result_data[col] = (data[col] - mean_val) / std_val
-                    stats[col] = {'mean': mean_val, 'std': std_val}
-                elif method == 'minmax':
+                    stats[col] = {"mean": mean_val, "std": std_val}
+                elif method == "minmax":
                     min_val = data[col].min()
                     max_val = data[col].max()
                     result_data[col] = (data[col] - min_val) / (max_val - min_val)
-                    stats[col] = {'min': min_val, 'max': max_val}
+                    stats[col] = {"min": min_val, "max": max_val}
 
             return result_data, stats
 
@@ -426,10 +425,9 @@ class DataPreprocessing:
         data: pd.DataFrame,
         train_ratio: float = 0.6,
         val_ratio: float = 0.2,
-        test_ratio: float = 0.2
+        test_ratio: float = 0.2,
     ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-        """
-        时间序列分割（测试兼容方法）
+        """时间序列分割（测试兼容方法）
 
         Args:
             data: 原始数据
@@ -439,6 +437,7 @@ class DataPreprocessing:
 
         Returns:
             train, val, test
+
         """
         try:
             total_len = len(data)
@@ -471,17 +470,17 @@ class RiskMetrics:
         except Exception as e:
             logger.error(f"计算夏普比率失败: {e}")
             return 0.0
-    
+
     @staticmethod
     def calculate_sortino_ratio(returns: pd.Series, risk_free_rate: float = 0.0) -> float:
         """计算索提诺比率（测试兼容方法）"""
         try:
             excess_returns = returns - risk_free_rate
             downside_returns = excess_returns[excess_returns < 0]
-            
+
             if len(downside_returns) == 0 or downside_returns.std() == 0:
                 return 0.0
-                
+
             return excess_returns.mean() / downside_returns.std()
         except Exception as e:
             logger.error(f"计算索提诺比率失败: {e}")
@@ -518,7 +517,7 @@ class RiskMetrics:
                     else len(drawdown) - drawdown.index.get_loc(max_dd_idx)
                 )
                 drawdown_duration = drawdown.index.get_loc(max_dd_idx) - drawdown.index.get_loc(
-                    drawdown_start
+                    drawdown_start,
                 )
             else:
                 drawdown_duration = 0
@@ -564,14 +563,14 @@ class ModelUtils:
         """验证模型参数"""
         try:
             # 基本参数检查
-            required_params = ['model_type', 'features']
+            required_params = ["model_type", "features"]
             for param in required_params:
                 if param not in params:
                     logger.error(f"缺少必需参数: {param}")
                     return False
 
             # 参数类型检查
-            if not isinstance(params.get('features'), list):
+            if not isinstance(params.get("features"), list):
                 logger.error("features参数必须是列表")
                 return False
 
@@ -586,23 +585,23 @@ class ModelUtils:
         """格式化预测结果"""
         try:
             result = {
-                'predictions': predictions,
-                'timestamp': pd.Timestamp.now(),
-                'status': 'success'
+                "predictions": predictions,
+                "timestamp": pd.Timestamp.now(),
+                "status": "success",
             }
 
             if confidence is not None:
-                result['confidence'] = confidence
+                result["confidence"] = confidence
 
             return result
 
         except Exception as e:
             logger.error(f"格式化预测结果失败: {e}")
             return {
-                'predictions': None,
-                'timestamp': pd.Timestamp.now(),
-                'status': 'error',
-                'error': str(e)
+                "predictions": None,
+                "timestamp": pd.Timestamp.now(),
+                "status": "error",
+                "error": str(e),
             }
 
     @staticmethod
@@ -614,54 +613,55 @@ class ModelUtils:
             
         Returns:
             tuple: (is_valid, errors)
+
         """
         errors = []
-        
+
         if not isinstance(data, dict):
             errors.append("数据必须是字典格式")
             return False, errors
-        
+
         # 检查是否包含必要的键（支持多种键名格式）
-        feature_keys = ['X', 'features', 'feature']
-        label_keys = ['y', 'labels', 'label', 'target']
-        
+        feature_keys = ["X", "features", "feature"]
+        label_keys = ["y", "labels", "label", "target"]
+
         feature_key = None
         label_key = None
-        
+
         for key in feature_keys:
             if key in data:
                 feature_key = key
                 break
-                
+
         for key in label_keys:
             if key in data:
                 label_key = key
                 break
-        
+
         if feature_key is None:
             errors.append(f"数据必须包含特征键，支持的键名: {feature_keys}")
-            
+
         if label_key is None:
             errors.append(f"数据必须包含标签键，支持的键名: {label_keys}")
-            
+
         if feature_key is None or label_key is None:
             return False, errors
-            
+
         X, y = data[feature_key], data[label_key]
-        
+
         if len(X) == 0 or len(y) == 0:
             errors.append("特征或标签数据为空")
-            
+
         if len(X) != len(y):
             errors.append("特征和标签数据长度不匹配")
-            
+
         if np.any(np.isnan(X)) or np.any(np.isnan(y)):
             errors.append("数据包含 NaN 值")
-            
+
         return len(errors) == 0, errors
-    
+
     @staticmethod
-    def format_training_result(success: bool, metrics: dict = None, 
+    def format_training_result(success: bool, metrics: dict = None,
                              model_path: str = None, training_time: float = None) -> dict:
         """格式化训练结果
         
@@ -673,13 +673,14 @@ class ModelUtils:
             
         Returns:
             dict: 格式化的训练结果
+
         """
         result = {
             "success": success,
             "metrics": metrics or {},
             "model_path": model_path,
             "training_time": training_time,
-            "timestamp": pd.Timestamp.now().isoformat()
+            "timestamp": pd.Timestamp.now().isoformat(),
         }
         return result
 
@@ -688,20 +689,20 @@ class ModelUtils:
         """计算特征重要性"""
         try:
             # 尝试获取特征重要性
-            if hasattr(model, 'feature_importances_'):
+            if hasattr(model, "feature_importances_"):
                 importances = model.feature_importances_
-            elif hasattr(model, 'coef_'):
+            elif hasattr(model, "coef_"):
                 importances = np.abs(model.coef_).flatten()
             else:
                 logger.warning("模型不支持特征重要性计算")
                 uniform_importance = 1.0 / len(feature_names) if feature_names else 0.0
-                return {name: uniform_importance for name in feature_names}
+                return dict.fromkeys(feature_names, uniform_importance)
 
             # 归一化重要性
             if len(importances) != len(feature_names):
                 logger.error("特征重要性数量与特征名称数量不匹配")
                 uniform_importance = 1.0 / len(feature_names) if feature_names else 0.0
-                return {name: uniform_importance for name in feature_names}
+                return dict.fromkeys(feature_names, uniform_importance)
 
             total_importance = np.sum(importances)
             if total_importance > 0:
@@ -715,13 +716,13 @@ class ModelUtils:
             logger.error(f"计算特征重要性失败: {e}")
             # 返回均匀重要性
             uniform_importance = 1.0 / len(feature_names) if feature_names else 0.0
-            return {name: uniform_importance for name in feature_names}
+            return dict.fromkeys(feature_names, uniform_importance)
 
 
 # 导出的公共接口
 __all__ = [
+    "DataPreprocessing",
     "FeatureEngineering",
-    "DataPreprocessing", 
-    "RiskMetrics",
     "ModelUtils",
+    "RiskMetrics",
 ]

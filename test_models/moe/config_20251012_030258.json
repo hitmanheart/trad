@@ -1,0 +1,55 @@
+{
+  "epochs": 10,
+  "batch_size": 32,
+  "learning_rate": 0.001,
+  "validation_split": 0.2,
+  "early_stopping_patience": 5,
+  "num_experts": 4,
+  "expert_capacity": 16,
+  "load_balancing_weight": 0.01,
+  "router_z_loss_weight": 0.001,
+  "gating_hidden_dims": [
+    64,
+    32
+  ],
+  "gating_dropout": 0.1,
+  "expert_hidden_dims": [
+    128,
+    64,
+    32
+  ],
+  "expert_dropout": 0.2,
+  "lr_scheduler_type": "cosine",
+  "lr_warmup_steps": 100,
+  "prediction_loss_weight": 1.0,
+  "auxiliary_loss_weight": 0.1,
+  "weight_decay": 0.01,
+  "gradient_clip_norm": 1.0,
+  "save_best_model": true,
+  "model_save_path": "test_models/moe",
+  "stage": "test_moe_training",
+  "enable_audit": true,
+  "audit_config": {},
+  "best_metrics": {
+    "val_loss": 0.0
+  },
+  "training_history": [
+    {
+      "train_loss": 0.4912520945072174,
+      "train_accuracy": 0.0,
+      "batch_count": 1,
+      "gating_metrics": {
+        "gating_entropy": NaN,
+        "load_balance_loss": 0.37649720907211304,
+        "avg_confidence": 0.45062902569770813,
+        "avg_active_experts": 1.3333333730697632,
+        "gating_variance": 0.012053883634507656
+      },
+      "expert_metrics": {
+        "expert_accuracies": 0.0
+      },
+      "joint_metrics": {},
+      "val_loss": 0.0
+    }
+  ]
+}

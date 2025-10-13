@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""
-项目全量备份工具
+"""⚠️  重要文件警告 ⚠️
+本文件是项目核心备份脚本，属于项目重要文件，严禁删除或清理！
+任何清理、重构或维护操作都不得删除此文件！
 
-根据备份规范创建项目全量备份，自动排除不需要备份的临时文件、缓存文件、下载数据等。
+项目备份脚本 - 完整项目重建备份工具
+确保备份所有必要文件以重建项目，同时排除不必要文件实现最小化备份
 """
 
 import datetime
@@ -13,468 +15,263 @@ from pathlib import Path
 
 
 class ProjectBackup:
-    """项目备份类"""
-
-    def __init__(self):
-        """初始化备份配置"""
-        # 项目根目录
-        self.project_root = Path(__file__).parent.absolute()
-
-        # 备份目录
-        self.backup_dir = self.project_root / "backups"
+    def __init__(self, project_root: str):
+        self.project_root = Path(project_root)
+        self.backup_dir = self.project_root / "backup"
         self.backup_dir.mkdir(exist_ok=True)
 
-        # 需要排除的目录和文件模式
-        self.exclude_patterns = {
-            # 排除的目录
-            "dirs": {
-                "__pycache__",  # Python缓存目录
-                ".git",  # Git版本控制目录
-                ".pytest_cache",  # pytest缓存
-                ".benchmarks",  # 基准测试缓存
-                ".mypy_cache",  # mypy类型检查缓存
-                ".ruff_cache",  # Ruff代码检查缓存
-                "docker_data",  # Docker数据目录
-                "data",  # 下载的股票数据
-                "logs",  # 日志文件
-                "tmp",  # 临时目录
-                "temp",  # 临时目录
-                ".venv",  # Python虚拟环境
-                "venv",  # Python虚拟环境
-                "env",  # Python虚拟环境
-                "node_modules",  # Node.js依赖
-                ".trae",  # IDE配置
-                ".qoder",  # Qoder IDE配置
-                ".github",  # GitHub配置
-                ".vscode",  # VS Code配置
-                "backups",  # 备份目录自身
-                ".idea",  # IntelliJ IDEA配置
-                ".DS_Store",  # macOS系统文件
-                "Thumbs.db",  # Windows系统文件
-                "hpo_results",  # 超参数优化结果
-                "reports",  # 报告目录（大部分）
-                "_audit_out",  # 审计输出目录
-                # 超参数优化结果
-                "coverage_html",  # 覆盖率报告
-                "htmlcov",  # 覆盖率报告
-                ".coverage_cache",  # 覆盖率缓存
-                ".grimp_cache",  # Grimp架构分析缓存
-                ".cursor",  # Cursor编辑器缓存
-                "111",  # 旧项目文件备份目录（仅供参考，不属于项目文件）
-            },
-            # 默认排除的文件类型（包括JSON文件）
-            "files": {
-                "*.pyc",  # Python字节码
-                "*.pyo",  # Python优化字节码
-                "*.tmp",  # 临时文件
-                "*.log",  # 日志文件
-                "*.csv",  # CSV数据文件（大部分）
-                "*.json",  # JSON数据文件（默认排除）
-                "*.sqlite",  # SQLite数据库
-                "*.db",  # 数据库文件
-                ".env*",  # 环境配置文件
-                "*.bak",  # 备份文件
-                "*.swp",  # Vim临时文件
-                "*~",  # Emacs临时文件
-                ".coverage",  # 测试覆盖率文件
-                "*.egg-info",  # Python包信息
-                "*.so",  # 编译的共享库
-                "*.dll",  # Windows动态链接库
-                "*.exe",  # Windows可执行文件
-                "*.class",  # Java字节码
-                # ".gitignore",  # Git忽略文件 - 重要配置文件，应该备份
-                # ".gitattributes",  # Git属性文件 - 重要配置文件，应该备份
-                "*.lock",  # 锁文件
-                "*.cache",  # 缓存文件
-                "*.dat",  # 数据文件
-                "*.bin",  # 二进制文件
-                "*.pkl",  # Pickle文件
-                "*.npy",  # NumPy文件
-                "*.npz",  # NumPy压缩文件
-                "*.feather",  # Feather数据文件
-                "*.parquet",  # Parquet数据文件
-                "*.h5",  # HDF5数据文件
-                "*.hdf5",  # HDF5数据文件
-                "*.mat",  # MATLAB数据文件
-                "*.xlsx",  # Excel文件
-                "*.xls",  # Excel文件
-                "*.docx",  # Word文件
-                "*.doc",  # Word文件
-                "*.pptx",  # PowerPoint文件
-                "*.ppt",  # PowerPoint文件
-                "*.pdf",  # PDF文件
-                "*.zip",  # 压缩文件
-                "*.rar",  # 压缩文件
-                "*.7z",  # 压缩文件
-                "*.tar",  # 压缩文件
-                "*.tar.gz",  # 压缩文件
-                "*.tar.bz2",  # 压缩文件
-            },
+        # 严格排除的目录 - 不属于项目核心的目录
+        self.excluded_dirs = {
+            # 版本控制
+            ".git", ".svn", ".hg",
+            # 缓存和临时数据
+            ".pytest_cache", ".mypy_cache", ".ruff_cache", "__pycache__",
+            "cache", "logs", ".trae",
+            # 构建和分发产物
+            "build", "dist", ".eggs",
+            # 开发环境
+            "venv", "env", "ENV", ".vscode", ".idea",
+            # 报告和生成文档
+            "htmlcov", "reports", "hpo_results",
+            # 自动备份和临时文件
+            "backup", "backups",
+            # 数据缓存和测试产物
+            "data_cache", "test_cache", "test_models", "runtime_data",
+            # 基准测试和审计输出
+            ".benchmarks", "_audit_out",
+            # Docker数据
+            "docker_data",
+            # 文档生成目录
+            "DOCS", "LOGS",
+            # 变异测试产物
+            "mutants",
+            # 666目录（非项目目录）
+            "666",
         }
 
-        # 需要特别备份的重要文件（即使在排除目录中）
-        self.include_patterns = {
-            # 特别需要备份的文件类型
-            "files": {
-                "*.md",  # Markdown文档
-                "requirements.txt",  # Python依赖文件
-                "Dockerfile",  # Docker配置文件
-                "*.py",  # Python源文件（即使在某些目录中）
-                "*.yaml",  # YAML配置文件
-                "*.yml",  # YAML配置文件
-                "*.toml",  # TOML配置文件
-                "*.ini",  # INI配置文件
-                "*.cfg",  # 配置文件
-                "*.conf",  # 配置文件
-                "*.sh",  # Shell脚本
-                "*.bat",  # 批处理脚本
-                "*.sql",  # SQL文件
-                "*.html",  # HTML文件
-                "*.css",  # CSS文件
-                "*.js",  # JavaScript文件
-                # 特别重要的TXT文件
-                "README.txt",  # 重要说明文件
-                "LICENSE.txt",  # 许可证文件
-                "CHANGELOG.txt",  # 变更日志文件
-                "CONTRIBUTING.txt",  # 贡献指南文件
-            }
+        # 严格排除的文件模式 - 不属于项目的文件
+        self.excluded_files = {
+            # 日志和备份文件
+            "*.log", "*.bak", "*.tmp",
+            # 压缩包和大型文件
+            "*.zip", "*.tar.gz", "*.tar.xz", "*.7z", "*.rar",
+            # Python编译文件
+            "*.pyc", "*.pyo", "*.pyd", "*$py.class",
+            # 测试结果和输出
+            "*.test_result.txt", "*.test_output.txt", "*.debug_output.txt",
+            # 调试和临时脚本
+            "debug_*.py", "temp_*.py", "quick_*.py", "final_*.py",
+            "step_*.py", "verify_*.py", "diagnose_*.py",
+            "direct_fix.py", "manual_fix.py", "simple_fix.py", "test_debug.py",
+            # 检查文件
+            "check_*.txt", "_lint.out",
+            # 数据文件（运行时生成的数据，非配置）
+            "*.csv", "*.parquet", "*.feather", "*.h5", "*.hdf5",
+            "*.db", "*.sqlite", "*.sqlite3",
+            # 特定的大型报告文件
+            "大型文件代码分析报告.md", "web_interface_evaluation_report.md",
+            "test_plot.png", "get-pip.py",
+            # 模拟数据
+            "mock_data.csv",
         }
 
-        # 特别需要备份的目录（即使匹配排除规则）
-        self.include_dirs = {
-            "config",  # 配置目录
-            "docs",  # 文档目录
-            "scripts",  # 脚本目录
-            "examples",  # 示例目录
-            "templates",  # 模板目录
-            "trad_data/unified",  # 统一数据格式定义
-            "trad_data/metadata",  # 元数据定义
-            "news/config",  # 新闻配置
+        # 需要保留的重要配置文件（即使匹配排除模式）
+        self.important_config_files = {
+            "config/*.json",  # 配置目录下的JSON文件
+            "pyproject.toml", "requirements.txt", "setup.cfg",
+            ".env.example", ".editorconfig", ".coveragerc",
+            "mypy.ini", "pytest.ini",
+            "Dockerfile", "docker-compose.yml",
         }
 
-        # 需要排除的子目录（即使在包含目录中）
-        self.exclude_subdirs = {
-            "trad_data/unified/raw",  # 原始数据
-            "trad_data/unified/processed",  # 处理后的数据
-            "trad_data/unified/archive",  # 归档数据
-        }
+    def is_excluded_dir(self, dir_path: Path) -> bool:
+        """判断目录是否应该被排除"""
+        dir_name = dir_path.name
+        return dir_name in self.excluded_dirs
 
-        # 特别需要备份的文件（完整路径匹配）
-        self.include_files = {
-            "README.md",  # 项目说明
-            "requirements.txt",  # 依赖文件
-            "Dockerfile",  # Docker配置
-            ".env.example",  # 环境配置示例
-            "pyproject.toml",  # 项目配置
-            "setup.py",  # 安装脚本
-            "LICENSE",  # 许可证文件
-            "README.txt",  # 重要说明文件
-            "LICENSE.txt",  # 许可证文件
-            "CHANGELOG.txt",  # 变更日志文件
-            "CONTRIBUTING.txt",  # 贡献指南文件
-            ".gitignore",  # Git忽略文件 - 重要的项目配置
-            ".gitattributes",  # Git属性文件 - 重要的项目配置
-            ".pre-commit-config.yaml",  # Pre-commit配置
-            "mypy.ini",  # MyPy配置
-            "setup.cfg",  # 项目配置
-            "pytest.ini",  # Pytest配置
-            "pytest.safe.ini",  # Pytest安全配置
-        }
+    def is_excluded_file(self, file_path: Path) -> bool:
+        """判断文件是否应该被排除"""
+        filename = file_path.name
 
-        # 特别需要备份的JSON文件（白名单）
-        self.include_json_patterns = {
-            "*config*.json",  # 配置文件
-            "*mapping*.json",  # 映射文件
-            "*definition*.json",  # 定义文件
-            "*schema*.json",  # 模式文件
-            "*template*.json",  # 模板文件
-            "field_mapping.json",  # 字段映射文件
-            "project_config.json",  # 项目配置文件
-            "backup_project_config.json",  # 备份项目配置文件
-            "adjustment_rules.json",  # 调整规则配置
-            "autogen_config.json",  # 自动化生成配置
-            "ai_assistant_config.json",  # AI助手配置
-            "cache_strategies.json",  # 缓存策略配置
-            "feature_flags.json",  # 功能开关配置
-            "gating_rules.json",  # 门控规则配置
-            "hpo_config.json",  # 超参数优化配置
-            "monitor_config.json",  # 监控配置
-            "news_source_weights.json",  # 新闻源权重配置
-            "time_window_config.json",  # 时间窗口配置
-            "ui_migration_config.json",  # UI迁移配置
-            "news_entity_mapping.json",  # 新闻实体映射
-            "news_topics.json",  # 新闻主题配置
-            "signal_caps.json",  # 信号上限配置
-            "config_version_history.json",  # 配置版本历史
-            "integration_test_config.json",  # 集成测试配置
-            "minute_data_config.json",  # 分钟数据配置
-            "test_config.json",  # 测试配置
-            "*trader_config.json",  # 各种交易员配置
-            "*hpo*.json",  # 超参数优化相关配置
-        }
+        # 检查是否是重要配置文件
+        relative_path = file_path.relative_to(self.project_root)
+        for pattern in self.important_config_files:
+            if fnmatch.fnmatch(str(relative_path), pattern):
+                return False
 
-    def should_exclude_dir(self, dir_path: Path) -> bool:
-        """
-        判断是否应该排除目录
-
-        Args:
-            dir_path: 目录路径
-
-        Returns:
-            bool: True表示应该排除，False表示不应该排除
-        """
-        relative_dir = str(dir_path.relative_to(self.project_root)).replace("\\", "/")
-
-        # 检查是否在需要排除的子目录中
-        for exclude_subdir in self.exclude_subdirs:
-            if relative_dir == exclude_subdir or relative_dir.startswith(exclude_subdir + "/"):
-                return True
-
-        # 检查目录路径是否匹配排除模式
-        for pattern in self.exclude_patterns["dirs"]:
-            if fnmatch.fnmatch(relative_dir, pattern):
-                return True
-
-        return False
-
-    def should_exclude_file(self, file_path: Path) -> bool:
-        """
-        判断是否应该排除文件
-
-        Args:
-            file_path: 文件路径
-
-        Returns:
-            bool: True表示应该排除，False表示不应该排除
-        """
-        # 检查是否在特别包含的文件中
-        if file_path.name in self.include_files:
-            return False
-
-        # 检查是否在需要排除的子目录中
-        relative_path = file_path.relative_to(self.project_root).as_posix()
-        for exclude_subdir in self.exclude_subdirs:
-            if relative_path.startswith(exclude_subdir + "/"):
-                return True
-
-        # 检查父目录是否应该被排除
-        parent_dir = file_path.parent
-        while parent_dir != self.project_root:
-            if self.should_exclude_dir(parent_dir):
-                return True
-            parent_dir = parent_dir.parent
-
-        # 特殊处理JSON文件 - 默认排除所有JSON文件
-        if file_path.suffix.lower() == ".json":
-            # 检查是否在白名单中
-            for pattern in self.include_json_patterns:
-                if fnmatch.fnmatch(file_path.name, pattern):
-                    return False
-            # 默认排除所有JSON文件
-            return True
-
-        # 检查文件名是否匹配排除模式
-        file_name = file_path.name
-        for pattern in self.exclude_patterns["files"]:
-            if fnmatch.fnmatch(file_name, pattern):
+        # 检查排除模式
+        for pattern in self.excluded_files:
+            if fnmatch.fnmatch(filename, pattern):
                 return True
 
         return False
 
     def should_include_file(self, file_path: Path) -> bool:
-        """
-        判断是否应该包含文件（即使匹配排除规则）
-
-        Args:
-            file_path: 文件路径
-
-        Returns:
-            bool: True表示应该包含，False表示不需要特别包含
-        """
-        # 检查是否在特别包含的文件中
-        if file_path.name in self.include_files:
-            return True
-
-        # 检查是否在需要排除的子目录中
-        relative_path = file_path.relative_to(self.project_root).as_posix()
-        for exclude_subdir in self.exclude_subdirs:
-            if relative_path.startswith(exclude_subdir + "/"):
-                return False
-
-        # 检查父目录是否应该被排除
-        parent_dir = file_path.parent
-        while parent_dir != self.project_root:
-            if self.should_exclude_dir(parent_dir):
-                return False
-            parent_dir = parent_dir.parent
-
-        # 检查是否在特别包含的目录中
-        for include_dir in self.include_dirs:
-            if relative_path.startswith(include_dir + "/") or relative_path == include_dir:
-                return True
-
-        # 特殊处理JSON文件
-        if file_path.suffix.lower() == ".json":
-            # 检查是否在白名单中
-            for pattern in self.include_json_patterns:
-                if fnmatch.fnmatch(file_path.name, pattern):
-                    return True
-            # 默认不特别包含JSON文件
+        """判断文件是否应该包含在备份中"""
+        # 检查文件本身
+        if self.is_excluded_file(file_path):
             return False
 
-        # 特殊处理TXT文件
-        if file_path.suffix.lower() == ".txt":
-            # 检查是否在白名单中
-            for pattern in self.include_patterns["files"]:
-                if pattern.endswith(".txt") and fnmatch.fnmatch(file_path.name, pattern):
-                    return True
-            # 默认不特别包含TXT文件
-            return False
+        # 检查文件所在目录的任何父目录
+        current = file_path.parent
+        while current != self.project_root and current != current.parent:
+            if self.is_excluded_dir(current):
+                return False
+            current = current.parent
 
-        # 检查文件扩展名是否匹配包含模式
-        file_name = file_path.name
-        for pattern in self.include_patterns["files"]:
-            if fnmatch.fnmatch(file_name, pattern):
-                return True
+        return True
 
-        return False
+    def should_include_directory(self, dir_path: Path) -> bool:
+        """判断目录是否应该被包含"""
+        return not self.is_excluded_dir(dir_path)
 
     def get_files_to_backup(self) -> list[Path]:
-        """
-        获取需要备份的文件列表
-
-        Returns:
-            list[Path]: 需要备份的文件路径列表
-        """
+        """获取需要备份的文件列表"""
         files_to_backup = []
 
-        # 遍历项目目录
         for root, dirs, files in os.walk(self.project_root):
             root_path = Path(root)
 
-            # 移除需要排除的目录（就地修改dirs列表，os.walk会自动跳过）
-            dirs[:] = [d for d in dirs if not self.should_exclude_dir(root_path / d)]
-
-            # 检查当前目录是否应该被排除
-            if self.should_exclude_dir(root_path):
+            # 跳过排除的目录
+            if self.is_excluded_dir(root_path):
+                dirs[:] = []  # 清空子目录列表，防止遍历
                 continue
 
-            # 如果当前目录不应该被排除，正常处理其中的文件
-            for file_name in files:
-                file_path = root_path / file_name
+            # 过滤子目录
+            dirs[:] = [d for d in dirs if self.should_include_directory(root_path / d)]
 
-                # 判断是否应该备份该文件
-                # 如果文件应该被排除，则不备份
-                # 否则，如果文件应该被包含或不在排除列表中，则备份
-                if not self.should_exclude_file(file_path):
+            # 添加文件
+            for file in files:
+                file_path = root_path / file
+                if self.should_include_file(file_path):
                     files_to_backup.append(file_path)
 
         return files_to_backup
 
     def create_backup(self) -> str:
-        """
-        创建项目备份
-
-        Returns:
-            str: 备份文件路径
-        """
-        # 生成备份文件名，格式为 trad_AAAABBCC_DDEE.zip
-        # 其中A代表年份、B代表月（01-12）、C代表日（比如05、10、23）
-        # D代表小时（24小时制）、E代表分钟（比如03、56）
-        now = datetime.datetime.now()
-        timestamp = f"{now.year}{now.month:02d}{now.day:02d}_{now.hour:02d}{now.minute:02d}"
+        """创建备份ZIP文件"""
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         backup_filename = f"trad_{timestamp}.zip"
         backup_path = self.backup_dir / backup_filename
 
-        print(f"开始创建项目备份: {backup_path}")
-
-        # 获取需要备份的文件
         files_to_backup = self.get_files_to_backup()
-        print(f"找到 {len(files_to_backup)} 个需要备份的文件")
 
-        # 创建ZIP文件
-        with zipfile.ZipFile(backup_path, "w", zipfile.ZIP_DEFLATED) as zipf:
-            for file_path in files_to_backup:
-                # 计算文件在ZIP中的相对路径
-                arcname = file_path.relative_to(self.project_root)
-                print(f"  添加文件: {arcname}")
-                zipf.write(file_path, arcname)
+        if not files_to_backup:
+            print("❌ 没有找到需要备份的文件")
+            return ""
 
-        # 输出备份信息
-        backup_size = backup_path.stat().st_size
-        print(f"备份创建完成: {backup_path}")
-        print(f"备份文件大小: {backup_size / (1024 * 1024):.2f} MB")
+        print(f"📦 正在创建备份: {backup_filename}")
+        print(f"📊 找到 {len(files_to_backup)} 个文件需要备份")
 
-        return str(backup_path)
-
-    def list_backup_files(self) -> None:
-        """列出备份目录中的所有备份文件"""
-        print("备份目录中的文件:")
-        if self.backup_dir.exists():
-            for backup_file in self.backup_dir.iterdir():
-                if backup_file.is_file() and backup_file.suffix == ".zip":
-                    size = backup_file.stat().st_size
-                    print(f"  {backup_file.name} ({size / (1024 * 1024):.2f} MB)")
-        else:
-            print("  备份目录不存在")
-
-    def verify_backup(self, backup_path: str) -> bool:
-        """
-        验证备份文件的完整性
-
-        Args:
-            backup_path: 备份文件路径
-
-        Returns:
-            bool: True表示验证通过，False表示验证失败
-        """
         try:
-            with zipfile.ZipFile(backup_path, "r") as zipf:
-                # 测试ZIP文件完整性
-                bad_file = zipf.testzip()
-                if bad_file:
-                    print(f"备份文件损坏: {bad_file}")
-                    return False
-                else:
-                    print("备份文件验证通过")
-                    return True
+            with zipfile.ZipFile(backup_path, "w", zipfile.ZIP_DEFLATED) as zipf:
+                for file_path in files_to_backup:
+                    arcname = file_path.relative_to(self.project_root)
+                    zipf.write(file_path, arcname)
+                    print(f"📄 添加: {arcname}")
+
+            # 获取备份文件大小
+            backup_size = backup_path.stat().st_size
+            print(f"✅ 备份创建成功: {backup_path}")
+            print(f"📏 备份大小: {backup_size / 1024 / 1024:.2f} MB")
+
+            return str(backup_path)
+
         except Exception as e:
-            print(f"验证备份文件时出错: {e}")
-            return False
+            print(f"❌ 备份创建失败: {e}")
+            return ""
+
+    def show_backup_summary(self):
+        """显示备份摘要"""
+        files_to_backup = self.get_files_to_backup()
+
+        if not files_to_backup:
+            print("❌ 没有找到需要备份的文件")
+            return
+
+        # 按类型统计
+        file_types = {}
+        total_size = 0
+
+        for file_path in files_to_backup:
+            ext = file_path.suffix.lower() or "无扩展名"
+            try:
+                size = file_path.stat().st_size
+            except (OSError, FileNotFoundError):
+                size = 0
+
+            if ext not in file_types:
+                file_types[ext] = {"count": 0, "size": 0}
+
+            file_types[ext]["count"] += 1
+            file_types[ext]["size"] += size
+            total_size += size
+
+        print("📊 备份文件摘要:")
+        print("=" * 60)
+        print(f"总文件数: {len(files_to_backup)}")
+        print(f"总大小: {total_size / 1024 / 1024:.2f} MB")
+
+        print("\n📁 按文件类型分类:")
+        for ext, stats in sorted(file_types.items(), key=lambda x: x[1]["size"], reverse=True):
+            count = stats["count"]
+            size = stats["size"]
+            print(f"  {ext:15}: {count:4}个 ({size / 1024:.2f} KB)")
+
+        # 计算排除的文件数
+        try:
+            all_files = []
+            for root, _dirs, files in os.walk(self.project_root):
+                for file in files:
+                    all_files.append(Path(root) / file)
+
+            excluded_count = len(all_files) - len(files_to_backup)
+            if excluded_count > 0:
+                print(f"\n🚫 已排除文件数: {excluded_count}")
+                print("✨ 排除规则确保备份最小化且包含所有必要文件")
+        except Exception:
+            pass
 
 
 def main():
     """主函数"""
-    print("项目备份工具")
-    print("=" * 50)
+    import sys
 
-    # 创建备份实例
-    backup = ProjectBackup()
+    project_root = Path(__file__).parent
 
-    # 列出现有的备份文件
-    print("现有备份文件:")
-    backup.list_backup_files()
-    print()
+    print("🚀 项目完整备份工具")
+    print("=" * 60)
+    print("📋 功能: 备份所有必要文件以重建项目，排除不必要文件实现最小化")
+    print("📂 备份位置: backup/ 目录")
 
-    # 创建新备份
-    try:
-        backup_path = backup.create_backup()
-        print()
+    backup_tool = ProjectBackup(str(project_root))
 
-        # 验证备份
-        print("验证备份文件:")
-        backup.verify_backup(backup_path)
-        print()
+    # 显示备份摘要
+    backup_tool.show_backup_summary()
 
-        print("备份完成!")
-        print(f"备份文件: {backup_path}")
+    # 检查命令行参数，支持非交互模式
+    auto_backup = len(sys.argv) > 1 and sys.argv[1] == "--auto"
 
-    except Exception as e:
-        print(f"创建备份时出错: {e}")
-        return 1
-
-    return 0
+    if auto_backup:
+        # 自动模式，直接创建备份
+        print("\n🤖 自动模式: 正在创建备份...")
+        backup_path = backup_tool.create_backup()
+        if backup_path:
+            print(f"\n✅ 备份完成: {backup_path}")
+        else:
+            print("❌ 备份创建失败")
+    else:
+        # 交互模式
+        response = input("\n❓ 是否创建备份？(y/N): ").strip().lower()
+        if response == "y":
+            backup_path = backup_tool.create_backup()
+            if backup_path:
+                print(f"\n✅ 备份完成: {backup_path}")
+            else:
+                print("❌ 备份创建失败")
+        else:
+            print("🔄 备份已取消")
 
 
 if __name__ == "__main__":
-    exit(main())
+    main()

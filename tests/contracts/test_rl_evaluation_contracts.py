@@ -1,17 +1,9 @@
 """
 RL评估契约测试
 
-验证rl_evaluation_contracts.py中定义的数据类的完整性、一致性和契约遵守情况。
-特别关注111目录标准融合后的EnhancedIndividualConfig契约。
-
-测试覆盖：
-1. EnhancedIndividualConfig字段完整性
-2. 类型注解正确性
-3. 默认值合理性
-4. 序列化/反序列化
-5. 111目录标准兼容性
-6. 向后兼容性验证
-"""
+验证rl_evaluation_contracts.py中定义的数据类的完整性、一致性和契约遵守情况。特别关注111目录标准融合后的EnhancedIndividualConfig契约。
+测试覆盖：1. EnhancedIndividualConfig字段完整性 2. 类型注解正确性 3. 默认值合理性 4. 序列化/反序列化
+5. 111目录标准兼容性 6. 向后兼容性验证"""
 
 
 import pytest
@@ -24,7 +16,7 @@ from contracts.rl_evaluation_contracts import (
 
 
 class TestEnhancedIndividualConfig:
-    """增强个体配置测试（111目录标准融合）"""
+    """增强个体配置测试。111目录标准融合。"""
 
     def test_default_initialization(self):
         """测试默认初始化"""
@@ -214,8 +206,7 @@ class TestEnhancedIndividualConfig:
         config_dict = original_config.to_dict()
         restored_config = EnhancedIndividualConfig.from_dict(config_dict)
 
-        # 验证所有字段一致
-        assert restored_config.model_type == original_config.model_type
+        # 验证所有字段一�?        assert restored_config.model_type == original_config.model_type
         assert restored_config.learning_rate == original_config.learning_rate
         assert restored_config.batch_size == original_config.batch_size
         assert restored_config.policy_kwargs == original_config.policy_kwargs
@@ -240,7 +231,7 @@ class TestRLEvaluationConfig:
         assert isinstance(config, EvaluationConfig)
 
     def test_default_values(self):
-        """测试默认值"""
+        """测试默认�?""
         from contracts.evaluation_contracts import EvaluationMode, EvaluatorType
         
         config = RLEvaluationConfig(
@@ -320,9 +311,8 @@ class TestContractIntegration:
         assert "algorithm_kwargs" in individual_dict
 
     def test_contract_consistency(self):
-        """测试契约一致性"""
-        # 验证EnhancedIndividualConfig包含所有必要字段
-        config = EnhancedIndividualConfig()
+        """测试契约一致�?""
+        # 验证EnhancedIndividualConfig包含所有必要字�?        config = EnhancedIndividualConfig()
         
         required_fields = [
             "model_type", "learning_rate", "batch_size",
@@ -333,10 +323,10 @@ class TestContractIntegration:
             assert hasattr(config, field), f"缺少必要字段: {field}"
 
     def test_field_completeness(self):
-        """测试字段完整性（111目录标准）"""
+        """测试字段完整性（111目录标准�?""
         config = EnhancedIndividualConfig()
         
-        # 验证所有111目录标准字段存在
+        # 验证所�?11目录标准字段存在
         assert hasattr(config, 'model_type')
         assert hasattr(config, 'learning_rate')
         assert hasattr(config, 'batch_size')

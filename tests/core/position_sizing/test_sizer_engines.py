@@ -7,9 +7,9 @@ from datetime import datetime, timedelta
 import numpy as np
 import pandas as pd
 
-from core.events import SignalEvent
-from core.position_sizing.sizer_engines import FixedPositionSizer, RiskParityPositionSizer
-from infra.persistence.structures import MarketData, Portfolio
+from zcore.position_sizing.sizer_engines import FixedPositionSizer, RiskParityPositionSizer
+from zinfra.persistence.structures import MarketData, Portfolio
+from zservices.events import SignalEvent
 
 
 class TestPositionSizers(unittest.TestCase):
@@ -62,11 +62,11 @@ class TestPositionSizers(unittest.TestCase):
         self.portfolio.position_sizer = fixed_sizer
 
         signal_event = SignalEvent(
-            strategy_tag="test_strategy", symbol="AAPL", signal_type="LONG", strength=1.0
+            strategy_tag="test_strategy", symbol="AAPL", signal_type="LONG", strength=1.0,
         )
 
         sized_order = self.portfolio.position_sizer.size_order(
-            self.portfolio, signal_event, self.market_data
+            self.portfolio, signal_event, self.market_data,
         )
 
         self.assertIsNotNone(sized_order)
@@ -92,7 +92,7 @@ class TestPositionSizers(unittest.TestCase):
         risk_parity_sizer = RiskParityPositionSizer(lookback_days=10)
 
         weights = risk_parity_sizer._risk_parity_weights(
-            self.market_data, self.market_data.end_date
+            self.market_data, self.market_data.end_date,
         )
 
         self.assertIsInstance(weights, np.ndarray)
@@ -107,13 +107,13 @@ class TestPositionSizers(unittest.TestCase):
         self.portfolio.position_sizer = risk_parity_sizer
 
         signal_event = SignalEvent(
-            strategy_tag="test_strategy", symbol="AAPL", signal_type="LONG", strength=1.0
+            strategy_tag="test_strategy", symbol="AAPL", signal_type="LONG", strength=1.0,
         )
 
         self.portfolio.market_data = self.market_data
 
         sized_order = self.portfolio.position_sizer.size_order(
-            self.portfolio, signal_event, self.market_data
+            self.portfolio, signal_event, self.market_data,
         )
 
         self.assertIsNotNone(sized_order)

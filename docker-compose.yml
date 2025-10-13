@@ -1,48 +1,115 @@
 services:
   app:
     build: .
-    container_name: trad-app
-    env_file:
-      - .env
     ports:
       - "8501:8501"
-      - "8502:8502"
-      - "8503:8503"
-      - "8504:8504"
-      - "8505:8505"
-      - "8506:8506"
-      - "8507:8507"
     volumes:
       - .:/app
-      # 使用相对路径或环境变量而不是硬编码的绝对路径
-      - ${DOCKER_DATA_ROOT:-./docker_data}/data:/app/data
-      - ./logs:/app/logs
-    environment:
-      - PYTHONPATH=/app
-      - NLTK_DATA=/usr/local/share/nltk_data
-      - PYTHONDONTWRITEBYTECODE=1
+      - ./docker_data:/app/docker_data
     depends_on:
-      - mongo
-      - redis
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      - PYTHONDONTWRITEBYTECODE=1
+      - PYTHONUNBUFFERED=1
+      - PYTHONPATH=/app
+      - NVIDIA_VISIBLE_DEVICES=all
+    working_dir: /app
+    command: ["streamlit", "run", "dashboard.py", "--server.port=8501", "--server.address=0.0.0.0"]
     networks:
       - trad-net
+    # 健康检查配置
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8501/_stcore/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    # 资源限制配置（96G内存环境优化）
+    deploy:
+      resources:
+        limits:
+          cpus: '12.0'      # 主应用分配12核
+          memory: 24G       # 主应用分配24G内存
+        reservations:
+          cpus: '4.0'       # 保证最小4核
+          memory: 8G        # 保证最小8G内存
+    # GPU支持配置（需要NVIDIA Docker Runtime）
+    runtime: nvidia
+    # Watch模式配置（开发时热重载）
+    develop:
+      watch:
+        - action: sync
+          path: ./
+          target: /app
+          ignore:
+            - __pycache__/
+            - .git/
+            - .pytest_cache/
+            - .coverage
+            - .benchmarks/
+            - mutants/
+            - data_cache/
+            - runtime_data/
+            - models/trained/
+        - action: rebuild
+          path: requirements.txt
+        - action: rebuild
+          path: Dockerfile
 
   api:
     build: .
     container_name: trad-api
     env_file:
       - .env
-    command: uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
+    command: uvicorn zapi.main:app --host 0.0.0.0 --port 8000 --reload
     ports:
       - "8000:8000"
     volumes:
       - .:/app
     environment:
       - PYTHONPATH=/app
+      - PYTHONDONTWRITEBYTECODE=1
+      - NVIDIA_VISIBLE_DEVICES=all
     depends_on:
-      - mongo
+      mongo:
+        condition: service_healthy
     networks:
       - trad-net
+    # API健康检查
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    # API资源限制
+    deploy:
+      resources:
+        limits:
+          cpus: '6.0'       # API服务分配6核
+          memory: 16G       # API服务分配16G内存
+        reservations:
+          cpus: '2.0'       # 保证最小2核
+          memory: 4G        # 保证最小4G内存
+    # GPU支持配置
+    runtime: nvidia
+    # API Watch模式
+    develop:
+      watch:
+        - action: sync
+          path: ./zapi
+          target: /app/zapi
+        - action: sync
+          path: ./zcore
+          target: /app/zcore
+        - action: sync
+          path: ./zservices
+          target: /app/zservices
+        - action: rebuild
+          path: requirements.txt
 
   # MongoDB服务
   mongo:
@@ -59,8 +126,18 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+      start_period: 30s
     networks:
       - trad-net
+    # MongoDB资源限制
+    deploy:
+      resources:
+        limits:
+          cpus: '4.0'       # MongoDB分配4核
+          memory: 8G        # MongoDB分配8G内存
+        reservations:
+          cpus: '1.0'       # 保证最小1核
+          memory: 2G        # 保证最小2G内存
 
   # Redis服务
   redis:
@@ -75,8 +152,18 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+      start_period: 20s
     networks:
       - trad-net
+    # Redis资源限制
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'       # Redis分配2核
+          memory: 4G        # Redis分配4G内存
+        reservations:
+          cpus: '0.5'       # 保证最小0.5核
+          memory: 1G        # 保证最小1G内存
 
 # 数据卷配置
 volumes:

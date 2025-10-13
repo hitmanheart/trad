@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-统一训练协调器
+"""统一训练协调器
 
 负责训练任务的调度、队列管理和执行协调。
 支持优先级队列、并发控制和任务状态跟踪。
@@ -15,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
-from infra.jobs.data_update_scheduler import TaskPriority
+from zservices.jobs.data_update_scheduler import TaskPriority
 
 from .role_training_engines import RoleType, create_role_training_engine
 from .unified_training_engine import ModelType, TrainingConfig, TrainingMode, UnifiedTrainingEngine
@@ -54,6 +53,7 @@ class TrainingEngineFactory:
 
         Returns:
             UnifiedTrainingEngine: 训练引擎实例
+
         """
         # 从任务配置中提取训练参数
         config_params = task.config_params or {}
@@ -74,9 +74,8 @@ class TrainingEngineFactory:
         if role_type:
             # 创建角色特定引擎
             return create_role_training_engine(role_type, training_config)
-        else:
-            # 使用默认的趋势引擎
-            return create_role_training_engine(RoleType.TREND, training_config)
+        # 使用默认的趋势引擎
+        return create_role_training_engine(RoleType.TREND, training_config)
 
     @staticmethod
     def _infer_role_type(model_name: str) -> RoleType | None:
@@ -85,9 +84,9 @@ class TrainingEngineFactory:
 
         if "trend" in model_name_lower:
             return RoleType.TREND
-        elif "opportunistic" in model_name_lower or "opportunity" in model_name_lower:
+        if "opportunistic" in model_name_lower or "opportunity" in model_name_lower:
             return RoleType.OPPORTUNISTIC
-        elif "stable" in model_name_lower or "conservative" in model_name_lower:
+        if "stable" in model_name_lower or "conservative" in model_name_lower:
             return RoleType.STABLE
 
         return None
@@ -115,6 +114,7 @@ class UnifiedTrainingCoordinator:
             max_concurrent_tasks: 最大并发任务数
             history_dir: 训练历史存储目录
             enable_persistence: 是否启用持久化
+
         """
         self.max_concurrent_tasks = max_concurrent_tasks
         self.history_dir = history_dir
@@ -147,6 +147,7 @@ class UnifiedTrainingCoordinator:
 
         Returns:
             str: 任务ID
+
         """
         if not task.task_id:
             task.task_id = f"{task.model_name}_{uuid.uuid4().hex[:8]}"
@@ -155,7 +156,7 @@ class UnifiedTrainingCoordinator:
             self.task_queues[task.priority].append(task)
 
         logger.info(
-            f"添加训练任务: {task.task_id}, 优先级: {task.priority.value}, 类型: {task.task_type}"
+            f"添加训练任务: {task.task_id}, 优先级: {task.priority.value}, 类型: {task.task_type}",
         )
         return task.task_id
 
@@ -207,6 +208,7 @@ class UnifiedTrainingCoordinator:
 
         Args:
             task: 要执行的训练任务
+
         """
         task.status = "running"
         task.started_at = datetime.datetime.now()
@@ -226,6 +228,7 @@ class UnifiedTrainingCoordinator:
 
         Returns:
             TrainingTask: 更新后的任务对象
+
         """
         try:
             logger.info(f"执行训练任务 {task.task_id}: {task.task_type}")
@@ -259,7 +262,7 @@ class UnifiedTrainingCoordinator:
                 logger.error(f"训练任务 {task.task_id} 执行失败: {task.error_message}")
 
         except Exception as e:
-            logger.error(f"训练任务 {task.task_id} 执行异常: {str(e)}", exc_info=True)
+            logger.error(f"训练任务 {task.task_id} 执行异常: {e!s}", exc_info=True)
             task.status = "failed"
             task.error_message = str(e)
             task.completed_at = datetime.datetime.now()
@@ -274,6 +277,7 @@ class UnifiedTrainingCoordinator:
 
         Returns:
             Any: 训练数据
+
         """
         # 这里应该根据task.training_data_path加载实际数据
         # 暂时返回模拟数据
@@ -292,7 +296,7 @@ class UnifiedTrainingCoordinator:
                 "low": 100 + np.random.randn(len(dates)).cumsum() * 0.5 - 2,
                 "close": 100 + np.random.randn(len(dates)).cumsum() * 0.5,
                 "volume": np.random.randint(1000000, 10000000, len(dates)),
-            }
+            },
         )
 
         return data
@@ -315,6 +319,7 @@ class UnifiedTrainingCoordinator:
 
         Args:
             task_id: 任务ID
+
         """
         with self.lock:
             task = self.running_tasks.pop(task_id)
@@ -331,6 +336,7 @@ class UnifiedTrainingCoordinator:
 
         Returns:
             Dict[str, Any]: 状态信息
+
         """
         with self.lock:
             return {
@@ -351,6 +357,7 @@ class UnifiedTrainingCoordinator:
 
         Returns:
             Optional[TrainingTask]: 任务信息，如果不存在返回None
+
         """
         with self.lock:
             # 检查各个状态的任务
@@ -374,6 +381,7 @@ class UnifiedTrainingCoordinator:
 
         Returns:
             bool: 取消是否成功
+
         """
         with self.lock:
             # 检查运行中的任务

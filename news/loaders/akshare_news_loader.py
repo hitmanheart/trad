@@ -4,26 +4,23 @@ from typing import Any
 import akshare as ak
 import pandas as pd
 
-from core.logging.log_config import get_logger
 from news.analyzers.news_policy_baseloader import BaseNewsLoader
+from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
 
 class AkShareNewsLoader(BaseNewsLoader):
-    """
-    AkShare新闻数据加载器，实现了NewsPolicyBaseLoader接口。
+    """AkShare新闻数据加载器，实现了NewsPolicyBaseLoader接口。
     """
 
     def __init__(self):
         """初始化AkShare新闻加载器"""
-        pass
 
     def fetch_latest_news(
-        self, start_date: str | None = None, end_date: str | None = None, **kwargs
+        self, start_date: str | None = None, end_date: str | None = None, **kwargs,
     ) -> list[dict[str, Any]]:
-        """
-        从AkShare获取新闻数据。
+        """从AkShare获取新闻数据。
         注意：AkShare 的部分新闻接口不支持按日期范围精确查询，
         此方法主要获取近期新闻，并会忽略 start_date 和 end_date。
         :param start_date: 开始日期(被忽略)。
@@ -103,8 +100,7 @@ class AkShareNewsLoader(BaseNewsLoader):
             return []
 
     def fetch_financial_news(self, symbol: str) -> list[dict[str, Any]]:
-        """
-        获取指定股票的财经新闻
+        """获取指定股票的财经新闻
         :param symbol: 股票代码
         :return: 财经新闻列表
         """

@@ -8,16 +8,16 @@ from . import ai_traders
 
 # PEP 582: Lazy loading for submodules
 __all__ = [
+    "AIEvolutionaryFramework",
+    "AdaptiveThresholdSystem",
+    "BaseEnvTrader",
     "BaseTrader",
+    "EvolutionManager",
     "ExplorerTrader",
+    "GeneticTrader",
     "MarketEnvJudge",
     "ParameterOptimizer",
-    "AIEvolutionaryFramework",
-    "BaseEnvTrader",
-    "GeneticTrader",
-    "EvolutionManager",
     "RLAgent",
-    "AdaptiveThresholdSystem",
     "UnifiedTrainingEvaluator",
     "ai_traders",
 ]
@@ -38,8 +38,7 @@ _module_mapping = {
 
 
 def __getattr__(name: str) -> Any:
-    """
-    PEP 562: module-level __getattr__ for lazy loading.
+    """PEP 562: module-level __getattr__ for lazy loading.
     """
     if name in _module_mapping:
         module = import_module(f".{_module_mapping[name]}", __name__)

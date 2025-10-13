@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-路径配置管理模块 - 方案B：彻底重构路径管理
+"""路径配置管理模块 - 方案B：彻底重构路径管理
 
 提供环境感知的路径配置管理，支持开发/生产环境自动切换
 作者: AI Assistant
@@ -48,8 +47,7 @@ class PathMapping:
 
 
 class PathConfig:
-    """
-    环境感知的路径配置管理器
+    """环境感知的路径配置管理器
 
     特性：
     1. 自动检测运行环境（Docker/本地/测试）
@@ -69,7 +67,7 @@ class PathConfig:
         self._setup_paths()
 
         self._logger.info(
-            f"路径配置初始化完成: 环境={self._environment.value}, 项目根目录={self._project_root}"
+            f"路径配置初始化完成: 环境={self._environment.value}, 项目根目录={self._project_root}",
         )
 
     def _detect_environment(self) -> Environment:
@@ -130,20 +128,20 @@ class PathConfig:
                 },
             ),
             PathType.CONFIG: PathMapping(
-                base_path="/app/config", sub_paths={"user": "user", "system": "system"}
+                base_path="/app/config", sub_paths={"user": "user", "system": "system"},
             ),
             PathType.LOG: PathMapping(
                 base_path="/app/logs",
                 sub_paths={"app": "app", "system": "system", "audit": "audit"},
             ),
             PathType.MODEL: PathMapping(
-                base_path="/app/models", sub_paths={"trained": "trained", "cache": "cache"}
+                base_path="/app/models", sub_paths={"trained": "trained", "cache": "cache"},
             ),
             PathType.RESULTS: PathMapping(
-                base_path="/app/results", sub_paths={"reports": "reports", "analysis": "analysis"}
+                base_path="/app/results", sub_paths={"reports": "reports", "analysis": "analysis"},
             ),
             PathType.CACHE: PathMapping(
-                base_path="/app/cache", sub_paths={"data": "data", "model": "model"}
+                base_path="/app/cache", sub_paths={"data": "data", "model": "model"},
             ),
             PathType.TEMP: PathMapping(
                 base_path=tempfile.mkdtemp(prefix="trad_"),
@@ -165,21 +163,21 @@ class PathConfig:
                 },
             ),
             PathType.CONFIG: PathMapping(
-                base_path=f"{dev_base}/config", sub_paths={"user": "user", "system": "system"}
+                base_path=f"{dev_base}/config", sub_paths={"user": "user", "system": "system"},
             ),
             PathType.LOG: PathMapping(
                 base_path=f"{dev_base}/logs",
                 sub_paths={"app": "app", "system": "system", "audit": "audit"},
             ),
             PathType.MODEL: PathMapping(
-                base_path=f"{dev_base}/models", sub_paths={"trained": "trained", "cache": "cache"}
+                base_path=f"{dev_base}/models", sub_paths={"trained": "trained", "cache": "cache"},
             ),
             PathType.RESULTS: PathMapping(
                 base_path=f"{dev_base}/results",
                 sub_paths={"reports": "reports", "analysis": "analysis"},
             ),
             PathType.CACHE: PathMapping(
-                base_path=f"{dev_base}/cache", sub_paths={"data": "data", "model": "model"}
+                base_path=f"{dev_base}/cache", sub_paths={"data": "data", "model": "model"},
             ),
             PathType.TEMP: PathMapping(
                 base_path=f"{dev_base}/temp",
@@ -247,8 +245,7 @@ class PathConfig:
                     full_path.mkdir(parents=True, exist_ok=True)
 
     def get_path(self, path_type: PathType, sub_path: str | None = None) -> Path:
-        """
-        获取指定类型的路径
+        """获取指定类型的路径
 
         Args:
             path_type: 路径类型
@@ -256,11 +253,12 @@ class PathConfig:
 
         Returns:
             Path对象
+
         """
         mapping = self._path_mappings.get(self._environment, {}).get(path_type)
         if not mapping:
             raise ValueError(
-                f"未找到环境 {self._environment.value} 的路径类型 {path_type.value} 配置"
+                f"未找到环境 {self._environment.value} 的路径类型 {path_type.value} 配置",
             )
 
         base_path = Path(mapping.base_path)

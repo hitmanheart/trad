@@ -592,5 +592,101 @@
         }
       }
     }
+  },
+  "market_env": {
+    "feature_cache_ttl": 300,
+    "news_optional": true,
+    "concept_optional": true,
+    "macro_optional": true,
+    "industry_optional": true,
+    "use_unified_features": false,
+    "feature_cache_config": {
+      "enabled": true,
+      "max_entries": 1000,
+      "cleanup_interval": 600
+    },
+    "fallback_config": {
+      "enable_graceful_degradation": true,
+      "min_required_features": [
+        "index_data",
+        "timestamp"
+      ],
+      "optional_features": [
+        "concept_data",
+        "macro_data",
+        "industry_data",
+        "news_data"
+      ]
+    }
+  },
+  "moe": {
+    "use_moe_v2": true,
+    "moe_rollout_percentage": 100,
+    "role_configs": {
+      "stable": {
+        "role_type": "stable",
+        "risk_tolerance": 0.4,
+        "holding_period_preference": 45,
+        "feature_importance_weights": {
+          "technical": 0.2,
+          "fundamental": 0.6,
+          "market": 0.2
+        },
+        "evaluation_metrics_weights": {
+          "return": 0.4,
+          "risk": 0.4,
+          "sharpe": 0.2
+        },
+        "model_complexity_preference": "medium"
+      },
+      "trend": {
+        "role_type": "trend",
+        "risk_tolerance": 0.6,
+        "holding_period_preference": 30,
+        "feature_importance_weights": {
+          "technical": 0.6,
+          "fundamental": 0.2,
+          "market": 0.2
+        },
+        "evaluation_metrics_weights": {
+          "return": 0.6,
+          "risk": 0.2,
+          "sharpe": 0.2
+        },
+        "model_complexity_preference": "high"
+      },
+      "opportunistic": {
+        "role_type": "opportunistic",
+        "risk_tolerance": 0.8,
+        "holding_period_preference": 15,
+        "feature_importance_weights": {
+          "technical": 0.4,
+          "fundamental": 0.3,
+          "market": 0.3
+        },
+        "evaluation_metrics_weights": {
+          "return": 0.7,
+          "risk": 0.1,
+          "sharpe": 0.2
+        },
+        "model_complexity_preference": "high"
+      }
+    },
+    "gating_network_params": {
+      "hidden_layers": [
+        32,
+        16
+      ],
+      "dropout_rate": 0.1,
+      "learning_rate": 0.001,
+      "activation": "relu"
+    },
+    "expert_weights": {
+      "stable": 0.35,
+      "trend": 0.35,
+      "opportunistic": 0.3
+    },
+    "feature_cache_enabled": true,
+    "trace_audit_enabled": true
   }
 }

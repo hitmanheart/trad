@@ -1,0 +1,45 @@
+# 进化可视化配置
+evolution_visualization:
+  # 图表配置
+  chart_config:
+    default_height: 400
+    color_palette: ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd']
+    animation_duration: 500
+    
+  # 缓存配置
+  cache_config:
+    ttl_seconds: 30
+    max_cache_size: 100
+    
+  # 刷新配置
+  refresh_config:
+    auto_refresh_enabled: true
+    refresh_interval_seconds: 30
+    manual_refresh_enabled: true
+    
+  # 导出配置
+  export_config:
+    supported_formats: ['png', 'svg', 'pdf', 'html']
+    default_format: 'png'
+
+# 系统可视化通用配置
+system_visualization:
+  # 主题配置
+  theme:
+    primary_color: '#1f77b4'
+    secondary_color: '#ff7f0e'
+    background_color: '#ffffff'
+    text_color: '#333333'
+    
+  # 布局配置
+  layout:
+    sidebar_width: 250
+    header_height: 60
+    footer_height: 40
+    content_padding: 20
+    
+  # 响应式配置
+  responsive:
+    mobile_breakpoint: 768
+    tablet_breakpoint: 1024
+    desktop_breakpoint: 1200

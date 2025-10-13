@@ -1,9 +1,7 @@
 """
 奖励函数契约测试
 
-验证奖励函数抽象层的接口签名、字段完整性和错误码约定。
-确保所有实现类都符合契约规范。
-"""
+验证奖励函数抽象层的接口签名、字段完整性和错误码约定。确保所有实现类都符合契约规范。"""
 
 from contracts.reward_function_contracts import (
     IRewardFunction,
@@ -12,8 +10,8 @@ from contracts.reward_function_contracts import (
     RewardFunctionType,
     RewardResult,
 )
-from core.enums import TraderType
-from core.evaluation import (
+from zcore.enums import TraderType
+from zcore.evaluation import (
     BaseRewardFunction,
     MaxDrawdownPenalty,
     ProfitFactorReward,
@@ -28,10 +26,10 @@ from core.evaluation import (
 
 
 class TestRewardFunctionContracts:
-    """奖励函数契约测试类"""
+    """奖励函数契约测试"""
 
     def test_ireward_function_interface_exists(self):
-        """测试IRewardFunction接口存在性"""
+        """测试IRewardFunction接口存在"""
         # 验证接口方法存在
         assert hasattr(IRewardFunction, "calculate")
         assert hasattr(IRewardFunction, "get_name")
@@ -50,25 +48,22 @@ class TestRewardFunctionContracts:
             parameters={"risk_free_rate": 0.02},
         )
 
-        # 使用具体实现类进行测试
-        sharpe_reward = SharpeRatioReward(config)
+        # 使用具体实现类进行测�?        sharpe_reward = SharpeRatioReward(config)
 
-        # 验证实现了接口方法
-        assert hasattr(sharpe_reward, "calculate")
+        # 验证实现了接口方�?        assert hasattr(sharpe_reward, "calculate")
         assert hasattr(sharpe_reward, "get_name")
         assert hasattr(sharpe_reward, "get_type")
         assert hasattr(sharpe_reward, "is_applicable")
         assert hasattr(sharpe_reward, "validate_context")
 
-        # 验证方法可调用
-        assert callable(sharpe_reward.calculate)
+        # 验证方法可调�?        assert callable(sharpe_reward.calculate)
         assert callable(sharpe_reward.get_name)
         assert callable(sharpe_reward.get_type)
         assert callable(sharpe_reward.is_applicable)
         assert callable(sharpe_reward.validate_context)
 
     def test_reward_calculation_context_fields(self):
-        """测试RewardCalculationContext字段完整性"""
+        """测试RewardCalculationContext字段完整�?""
         context = RewardCalculationContext(
             trader_type=TraderType.STABLE,
             performance_metrics={
@@ -95,7 +90,7 @@ class TestRewardFunctionContracts:
         assert isinstance(context.metadata, dict)
 
     def test_reward_result_fields(self):
-        """测试RewardResult字段完整性"""
+        """测试RewardResult字段完整�?""
         result = RewardResult(
             value=0.85,
             function_name="sharpe_ratio",
@@ -111,8 +106,7 @@ class TestRewardFunctionContracts:
         assert hasattr(result, "weighted_value")
         assert hasattr(result, "metadata")
 
-        # 验证字段类型和值
-        assert isinstance(result.value, float)
+        # 验证字段类型和�?        assert isinstance(result.value, float)
         assert isinstance(result.function_name, str)
         assert isinstance(result.weight, float)
         assert isinstance(result.weighted_value, float)
@@ -135,16 +129,14 @@ class TestRewardFunctionContracts:
         assert valid_config.weight == 0.5
         assert valid_config.parameters["risk_free_rate"] == 0.02
 
-        # 测试权重边界值
-        config_zero_weight = RewardFunctionConfig(
+        # 测试权重边界�?        config_zero_weight = RewardFunctionConfig(
             name="test", function_type=RewardFunctionType.SHARPE_RATIO, weight=0.0, parameters={}
         )
         assert config_zero_weight.weight == 0.0
 
     def test_concrete_reward_functions_implement_interface(self):
         """测试具体奖励函数实现接口"""
-        # 创建测试上下文
-        context = RewardCalculationContext(
+        # 创建测试上下�?        context = RewardCalculationContext(
             trader_type=TraderType.STABLE,
             performance_metrics={
                 "returns": 0.05,
@@ -159,8 +151,7 @@ class TestRewardFunctionContracts:
             metadata={},
         )
 
-        # 测试具体实现类
-        concrete_functions = [
+        # 测试具体实现�?        concrete_functions = [
             SharpeRatioReward(risk_free_rate=0.02),
             MaxDrawdownPenalty(max_acceptable_drawdown=0.2),
             RiskAdjustedReturnReward(risk_penalty_factor=0.5),
@@ -176,15 +167,13 @@ class TestRewardFunctionContracts:
             assert hasattr(func, "get_type")
             assert hasattr(func, "is_applicable")
 
-            # 验证validate_context返回布尔值
-            assert isinstance(func.validate_context(context), bool)
+            # 验证validate_context返回布尔�?            assert isinstance(func.validate_context(context), bool)
 
-            # 验证calculate返回float值（不是RewardResult）
-            result = func.calculate(context)
+            # 验证calculate返回float值（不是RewardResult�?            result = func.calculate(context)
             assert isinstance(result, float)
 
     def test_registry_interface_compliance(self):
-        """测试注册表接口合规性"""
+        """测试注册表接口合规�?""
         registry = RewardFunctionRegistry()
 
         # 验证IRewardFunctionRegistry接口方法存在
@@ -214,9 +203,8 @@ class TestRewardFunctionContracts:
         assert "sharpe_ratio" in functions
 
     def test_trader_type_specific_reward_contract(self):
-        """测试交易者类型特定奖励函数契约"""
-        # 创建交易者类型特定奖励函数
-        trader_specific_reward = TraderTypeSpecificReward(TraderType.STABLE)
+        """测试交易者类型特定奖励函数契�?""
+        # 创建交易者类型特定奖励函�?        trader_specific_reward = TraderTypeSpecificReward(TraderType.STABLE)
 
         # 验证接口实现
         assert hasattr(trader_specific_reward, "calculate")
@@ -239,11 +227,9 @@ class TestRewardFunctionContracts:
                 metadata={},
             )
 
-            # 创建对应类型的奖励函数
-            type_specific_reward = TraderTypeSpecificReward(trader_type)
+            # 创建对应类型的奖励函�?            type_specific_reward = TraderTypeSpecificReward(trader_type)
 
-            # 验证方法可调用
-            assert callable(type_specific_reward.calculate)
+            # 验证方法可调�?            assert callable(type_specific_reward.calculate)
             assert callable(type_specific_reward.get_name)
             assert callable(type_specific_reward.get_type)
             assert callable(type_specific_reward.is_applicable)
@@ -256,39 +242,33 @@ class TestRewardFunctionContracts:
 
     def test_error_handling_contracts(self):
         """测试错误处理契约"""
-        # 测试无效上下文处理 - None trader_type
+        # 测试无效上下文处�?- None trader_type
         invalid_context = RewardCalculationContext(
-            trader_type=None,  # None类型会导致验证失败
-            performance_metrics={},
+            trader_type=None,  # None类型会导致验证失�?            performance_metrics={},
             historical_data={},
             metadata={},
         )
 
         reward_func = SharpeRatioReward(risk_free_rate=0.02)
 
-        # 验证上下文验证失败
-        assert not reward_func.validate_context(invalid_context)
+        # 验证上下文验证失�?        assert not reward_func.validate_context(invalid_context)
 
-        # 测试有效上下文但缺少必要指标的情况
-        valid_context_missing_metrics = RewardCalculationContext(
+        # 测试有效上下文但缺少必要指标的情�?        valid_context_missing_metrics = RewardCalculationContext(
             trader_type=TraderType.STABLE,
-            performance_metrics={},  # 空指标字典
-            historical_data={},
+            performance_metrics={},  # 空指标字�?            historical_data={},
             metadata={},
         )
 
-        # 验证计算时的错误处理 - 应该抛出异常或返回默认值
-        try:
+        # 验证计算时的错误处理 - 应该抛出异常或返回默认�?        try:
             result = reward_func.calculate(valid_context_missing_metrics)
-            # 如果没有抛出异常，验证返回值类型
-            assert isinstance(result, float)
+            # 如果没有抛出异常，验证返回值类�?            assert isinstance(result, float)
             assert result == 0.0  # 缺少指标时应返回0
         except ValueError:
             # 预期的异常，测试通过
             pass
 
     def test_factory_contract_compliance(self):
-        """测试工厂类契约合规性"""
+        """测试工厂类契约合规�?""
         factory = RewardFunctionFactory()
 
         # 验证工厂方法存在
@@ -310,8 +290,7 @@ class TestRewardFunctionContracts:
         # SharpeRatioReward硬编码名称为"sharpe_ratio"，不使用config.name
         assert reward_func.get_name() == "sharpe_ratio"
 
-        # 测试交易者类型特定奖励函数创建
-        trader_rewards = factory.create_trader_type_rewards(TraderType.STABLE)
+        # 测试交易者类型特定奖励函数创�?        trader_rewards = factory.create_trader_type_rewards(TraderType.STABLE)
         assert isinstance(trader_rewards, list)
         assert len(trader_rewards) > 0
 

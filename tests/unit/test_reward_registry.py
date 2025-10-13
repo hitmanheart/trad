@@ -1,9 +1,6 @@
 """
-奖励函数注册表单元测试
-
-测试RewardFunctionRegistry的所有功能，包括注册、注销、
-获取函数、计算奖励等核心功能。
-"""
+奖励函数注册表单元测�?
+测试RewardFunctionRegistry的所有功能，包括注册、注销�?获取函数、计算奖励等核心功能�?"""
 
 import numpy as np
 import pytest
@@ -14,9 +11,9 @@ from contracts.reward_function_contracts import (
     RewardFunctionType,
     RewardResult,
 )
-from core.enums import TraderType
-from core.evaluation.reward_functions import MaxDrawdownPenalty, SharpeRatioReward
-from core.evaluation.reward_registry import RewardFunctionRegistry
+from zcore.enums import TraderType
+from zcore.evaluation.reward_functions import MaxDrawdownPenalty, SharpeRatioReward
+from zcore.evaluation.reward_registry import RewardFunctionRegistry
 
 
 class TestRewardFunctionRegistry:
@@ -24,7 +21,7 @@ class TestRewardFunctionRegistry:
 
     @pytest.fixture
     def registry(self):
-        """创建注册表实例"""
+        """创建注册表实�?""
         return RewardFunctionRegistry()
 
     @pytest.fixture
@@ -40,7 +37,7 @@ class TestRewardFunctionRegistry:
 
     @pytest.fixture
     def sample_context(self):
-        """创建示例计算上下文"""
+        """创建示例计算上下�?""
         return RewardCalculationContext(
             returns=[0.05, 0.03, -0.02, 0.08, 0.01],
             prices=[100, 105, 108, 106, 114, 115],
@@ -64,12 +61,11 @@ class TestRewardFunctionRegistry:
         assert retrieved_func is sample_reward_function
 
     def test_register_function_duplicate_name(self, registry, sample_reward_function):
-        """测试注册重复名称的函数"""
+        """测试注册重复名称的函�?""
         # 首次注册
         registry.register("duplicate_name", sample_reward_function)
 
-        # 创建另一个函数
-        config2 = RewardFunctionConfig(
+        # 创建另一个函�?        config2 = RewardFunctionConfig(
             name="test_drawdown",
             function_type=RewardFunctionType.MAX_DRAWDOWN,
             weight=0.3,
@@ -87,8 +83,7 @@ class TestRewardFunctionRegistry:
         with pytest.raises(ValueError, match="cannot be None"):
             registry.register("test", None)
 
-        # 测试空名称
-        config = RewardFunctionConfig(
+        # 测试空名�?        config = RewardFunctionConfig(
             name="test", function_type=RewardFunctionType.SHARPE_RATIO, weight=0.5, parameters={}
         )
         reward_func = SharpeRatioReward(config)
@@ -101,8 +96,7 @@ class TestRewardFunctionRegistry:
 
     def test_unregister_function_success(self, registry, sample_reward_function):
         """测试成功注销奖励函数"""
-        # 先注册
-        registry.register("test_func", sample_reward_function)
+        # 先注�?        registry.register("test_func", sample_reward_function)
         assert registry.is_registered("test_func")
 
         # 注销
@@ -135,7 +129,7 @@ class TestRewardFunctionRegistry:
             registry.get_function("nonexistent")
 
     def test_list_functions_empty(self, registry):
-        """测试空注册表的函数列表"""
+        """测试空注册表的函数列�?""
         functions = registry.list_functions()
         assert isinstance(functions, list)
         assert len(functions) == 0
@@ -272,8 +266,7 @@ class TestRewardFunctionRegistry:
     def test_calculate_rewards_with_exception_handling(self, registry):
         """测试计算奖励时的异常处理"""
 
-        # 创建一个会抛出异常的奖励函数
-        class FaultyRewardFunction(SharpeRatioReward):
+        # 创建一个会抛出异常的奖励函�?        class FaultyRewardFunction(SharpeRatioReward):
             def calculate(self, context):
                 raise ValueError("Simulated calculation error")
 
@@ -282,8 +275,7 @@ class TestRewardFunctionRegistry:
         )
         faulty_func = FaultyRewardFunction(config)
 
-        # 注册正常函数和异常函数
-        normal_config = RewardFunctionConfig(
+        # 注册正常函数和异常函�?        normal_config = RewardFunctionConfig(
             name="normal", function_type=RewardFunctionType.SHARPE_RATIO, weight=0.5, parameters={}
         )
         normal_func = SharpeRatioReward(normal_config)
@@ -300,20 +292,17 @@ class TestRewardFunctionRegistry:
             "risk_free_rate": 0.02,
         }
 
-        # 计算奖励（应该能处理异常）
-        results = registry.calculate_rewards(data)
+        # 计算奖励（应该能处理异常�?        results = registry.calculate_rewards(data)
 
         # 验证正常函数仍然工作
         assert "normal_func" in results
         assert isinstance(results["normal_func"], RewardResult)
 
         # 异常函数的处理取决于具体实现
-        # 可能被跳过或返回默认值
-
+        # 可能被跳过或返回默认�?
     def test_clear_registry(self, registry, sample_reward_function):
-        """测试清空注册表"""
-        # 注册一些函数
-        registry.register("func1", sample_reward_function)
+        """测试清空注册�?""
+        # 注册一些函�?        registry.register("func1", sample_reward_function)
 
         config2 = RewardFunctionConfig(
             name="test2", function_type=RewardFunctionType.MAX_DRAWDOWN, weight=0.3, parameters={}
@@ -321,11 +310,9 @@ class TestRewardFunctionRegistry:
         func2 = MaxDrawdownPenalty(config2)
         registry.register("func2", func2)
 
-        # 验证函数已注册
-        assert len(registry.list_functions()) == 2
+        # 验证函数已注�?        assert len(registry.list_functions()) == 2
 
-        # 清空注册表
-        registry.clear()
+        # 清空注册�?        registry.clear()
 
         # 验证注册表已清空
         assert len(registry.list_functions()) == 0
@@ -334,27 +321,24 @@ class TestRewardFunctionRegistry:
 
     def test_get_function_count(self, registry, sample_reward_function):
         """测试获取函数数量"""
-        # 初始为0
+        # 初始�?
         assert registry.get_function_count() == 0
 
-        # 注册一个函数
-        registry.register("func1", sample_reward_function)
+        # 注册一个函�?        registry.register("func1", sample_reward_function)
         assert registry.get_function_count() == 1
 
-        # 注册另一个函数
-        config2 = RewardFunctionConfig(
+        # 注册另一个函�?        config2 = RewardFunctionConfig(
             name="test2", function_type=RewardFunctionType.MAX_DRAWDOWN, weight=0.3, parameters={}
         )
         func2 = MaxDrawdownPenalty(config2)
         registry.register("func2", func2)
         assert registry.get_function_count() == 2
 
-        # 注销一个函数
-        registry.unregister("func1")
+        # 注销一个函�?        registry.unregister("func1")
         assert registry.get_function_count() == 1
 
     def test_registry_thread_safety(self, registry, sample_reward_function):
-        """测试注册表的线程安全性"""
+        """测试注册表的线程安全�?""
         import threading
 
         results = []
@@ -380,12 +364,10 @@ class TestRewardFunctionRegistry:
             thread = threading.Thread(target=register_function, args=(i,))
             threads.append(thread)
 
-        # 启动所有线程
-        for thread in threads:
+        # 启动所有线�?        for thread in threads:
             thread.start()
 
-        # 等待所有线程完成
-        for thread in threads:
+        # 等待所有线程完�?        for thread in threads:
             thread.join()
 
         # 验证结果
@@ -412,11 +394,9 @@ class TestRewardFunctionRegistry:
             func = SharpeRatioReward(config)
             registry.register(f"func_{i}", func)
 
-        # 验证所有函数都注册了
-        assert registry.get_function_count() == 100
+        # 验证所有函数都注册�?        assert registry.get_function_count() == 100
 
-        # 清空注册表
-        registry.clear()
+        # 清空注册�?        registry.clear()
 
         # 强制垃圾回收
         gc.collect()

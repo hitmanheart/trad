@@ -1,5 +1,4 @@
-"""
-波动率指标模块
+"""波动率指标模块
 """
 
 import pandas as pd
@@ -22,7 +21,7 @@ def calculate_atr(data: pd.DataFrame, period: int = 14) -> pd.Series:
 
 
 def calculate_bollinger_bands(
-    data: pd.DataFrame, period: int = 20, std_dev: float = 2
+    data: pd.DataFrame, period: int = 20, std_dev: float = 2,
 ) -> pd.DataFrame:
     """计算布林带"""
     sma = data["close"].rolling(window=period).mean()

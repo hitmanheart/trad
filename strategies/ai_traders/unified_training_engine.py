@@ -41,6 +41,7 @@ class ModelType(Enum):
 
         Raises:
             ValueError: 当输入的字符串不匹配任何枚举值时
+
         """
         # 标准化输入：转小写并处理常见别名
         normalized_value = value.lower().strip()
@@ -102,19 +103,24 @@ class TrainingResult:
 
 
 class UnifiedTrainingEngine(ABC):
-    """
-    统一训练引擎抽象类，支持强化学习和监督学习的训练流程。
+    """统一训练引擎抽象类，支持强化学习和监督学习的训练流程。
     这个类继承了BaseEnvTrader和news/ml/ModelTrainer的功能，
     提供了统一的训练接口和多种训练模式的支持。
     """
 
     def __init__(self, config: TrainingConfig, trader_id: str | None = None):
-        """
-        初始化统一训练引擎。
+        """初始化统一训练引擎。
         Args:
             config: 训练配置
             trader_id: 交易ID，可选
         """
+        # 验证config参数
+        if config is None:
+            raise TypeError("config参数不能为None，必须提供有效的TrainingConfig实例")
+
+        if not isinstance(config, TrainingConfig):
+            raise TypeError(f"config参数必须是TrainingConfig类型，实际类型: {type(config)}")
+
         self.config = config
         self.trader_id = trader_id or self.__class__.__name__
         self.model: BaseAlgorithm | nn.Module | None = None
@@ -145,28 +151,23 @@ class UnifiedTrainingEngine(ABC):
 
     @abstractmethod
     def prepare_training_data(self, **kwargs) -> pd.DataFrame | tuple[DataLoader, DataLoader]:
-        """
-        准备训练数据。
+        """准备训练数据。
         对于强化学习模式，返回DataFrame用于构建环境。
         对于监督学习模式，返回(train_loader, val_loader)元组。
         Returns:
             Union[pd.DataFrame, Tuple[DataLoader, DataLoader]]: 准备好的训练数据
         """
-        pass
 
     @abstractmethod
     def create_model(self, **kwargs) -> BaseAlgorithm | nn.Module:
-        """
-        构建模型实例。
+        """构建模型实例。
         根据配置的模型类型来构建相应的模型。
         Returns:
             Union[BaseAlgorithm, nn.Module]: 构建的模型实例
         """
-        pass
 
     def create_environment(self, data: pd.DataFrame, **kwargs):
-        """
-        构建训练环境，用于强化学习模式。
+        """构建训练环境，用于强化学习模式。
         Args:
             data: 训练数据
         """
@@ -177,20 +178,18 @@ class UnifiedTrainingEngine(ABC):
 
     @abstractmethod
     def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
-        """
-        构建强化学习环境的抽象方法。
+        """构建强化学习环境的抽象方法。
         子类需要实现此方法。
         """
-        pass
 
     # ==================== 训练执行接口 ====================
 
     def train(self, **kwargs) -> TrainingResult:
-        """
-        统一训练入口，根据配置的训练模式执行相应的训练流程。
+        """统一训练入口，根据配置的训练模式执行相应的训练流程。
 
         Returns:
             TrainingResult: 训练结果
+
         """
         try:
             logger.info(f"开始训练 {self.trader_id}，模式: {self.config.mode.value}")
@@ -222,13 +221,12 @@ class UnifiedTrainingEngine(ABC):
             return result
 
         except Exception as e:
-            error_msg = f"训练过程中发生异常: {str(e)}"
+            error_msg = f"训练过程中发生异常: {e!s}"
             logger.error(error_msg, exc_info=True)
             return TrainingResult(success=False, error_message=error_msg)
 
     def _train_rl(self, data: pd.DataFrame, **kwargs) -> TrainingResult:
-        """
-        强化学习训练流程
+        """强化学习训练流程
         """
         try:
             logger.info("执行强化学习训练")
@@ -246,13 +244,12 @@ class UnifiedTrainingEngine(ABC):
             return self._execute_rl_training(**kwargs)
 
         except Exception as e:
-            error_msg = f"强化学习训练失败: {str(e)}"
+            error_msg = f"强化学习训练失败: {e!s}"
             logger.error(error_msg, exc_info=True)
             return TrainingResult(success=False, error_message=error_msg)
 
     def _train_sl(self, data: tuple[DataLoader, DataLoader], **kwargs) -> TrainingResult:
-        """
-        监督学习训练流程
+        """监督学习训练流程
         """
         try:
             logger.info("执行监督学习训练")
@@ -267,13 +264,12 @@ class UnifiedTrainingEngine(ABC):
             return self._execute_sl_training(train_loader, val_loader, **kwargs)
 
         except Exception as e:
-            error_msg = f"监督学习训练失败: {str(e)}"
+            error_msg = f"监督学习训练失败: {e!s}"
             logger.error(error_msg, exc_info=True)
             return TrainingResult(success=False, error_message=error_msg)
 
     def _train_hybrid(self, data: Any, **kwargs) -> TrainingResult:
-        """
-        混合训练流程：监督学习预训练 + 强化学习微调
+        """混合训练流程：监督学习预训练 + 强化学习微调
         """
         try:
             logger.info("执行混合训练：监督学习预训练 + 强化学习微调")
@@ -300,28 +296,24 @@ class UnifiedTrainingEngine(ABC):
                             history=combined_history,
                             metadata={"sl_result": sl_result, "rl_result": rl_result},
                         )
-                    else:
-                        # RL失败，返回SL结果
-                        logger.warning("强化学习微调失败，返回监督学习结果")
-                        return sl_result
-                else:
-                    logger.warning("无法从监督学习数据中提取RL数据，仅使用监督学习结果")
+                    # RL失败，返回SL结果
+                    logger.warning("强化学习微调失败，返回监督学习结果")
                     return sl_result
-            else:
-                return TrainingResult(
-                    success=False, error_message="混合训练模式需要监督学习格式的数据"
-                )
+                logger.warning("无法从监督学习数据中提取RL数据，仅使用监督学习结果")
+                return sl_result
+            return TrainingResult(
+                success=False, error_message="混合训练模式需要监督学习格式的数据",
+            )
 
         except Exception as e:
-            error_msg = f"混合训练失败: {str(e)}"
+            error_msg = f"混合训练失败: {e!s}"
             logger.error(error_msg, exc_info=True)
             return TrainingResult(success=False, error_message=error_msg)
 
     def _extract_rl_data_from_sl(
-        self, sl_data: tuple[DataLoader, DataLoader], **kwargs
+        self, sl_data: tuple[DataLoader, DataLoader], **kwargs,
     ) -> pd.DataFrame | None:
-        """
-        从监督学习数据中提取强化学习所需的DataFrame数据
+        """从监督学习数据中提取强化学习所需的DataFrame数据
         子类可以重写此方法以实现特定的数据转换逻辑
         """
         logger.info("从监督学习数据中提取强化学习数据（默认实现返回None）")
@@ -329,53 +321,46 @@ class UnifiedTrainingEngine(ABC):
 
     @abstractmethod
     def _execute_rl_training(self, **kwargs) -> TrainingResult:
-        """
-        执行强化学习训练的抽象方法。
+        """执行强化学习训练的抽象方法。
         子类必须实现此方法。
         """
-        pass
 
     @abstractmethod
     def _execute_sl_training(
-        self, train_loader: DataLoader, val_loader: DataLoader, **kwargs
+        self, train_loader: DataLoader, val_loader: DataLoader, **kwargs,
     ) -> TrainingResult:
-        """
-        执行监督学习训练的抽象方法。
+        """执行监督学习训练的抽象方法。
         子类必须实现此方法。
         """
-        pass
 
     # ==================== 评估预测接口 ====================
 
     @abstractmethod
     def evaluate(self, test_data: Any, **kwargs) -> dict[str, float]:
-        """
-        评估模型性能。
+        """评估模型性能。
         Args:
             test_data: 测试数据
 
         Returns:
             Dict[str, float]: 评估结果
+
         """
-        pass
 
     @abstractmethod
     def predict(self, input_data: Any, **kwargs) -> Any:
-        """
-        使用训练好的模型进行预测。
+        """使用训练好的模型进行预测。
         Args:
             input_data: 输入数据
 
         Returns:
             Any: 预测结果
+
         """
-        pass
 
     # ==================== 模型管理接口 ====================
 
     def save_model(self, model_path: str, **kwargs) -> bool:
-        """
-        保存训练好的模型
+        """保存训练好的模型
         Args:
             model_path: 模型保存路径
         Returns:
@@ -408,12 +393,11 @@ class UnifiedTrainingEngine(ABC):
             return True
 
         except Exception as e:
-            logger.error(f"保存模型失败: {str(e)}", exc_info=True)
+            logger.error(f"保存模型失败: {e!s}", exc_info=True)
             return False
 
     def load_model(self, model_path: str, **kwargs) -> bool:
-        """
-        加载训练好的模型
+        """加载训练好的模型
         Args:
             model_path: 模型路径
         Returns:
@@ -442,12 +426,11 @@ class UnifiedTrainingEngine(ABC):
             return True
 
         except Exception as e:
-            logger.error(f"加载模型失败: {str(e)}", exc_info=True)
+            logger.error(f"加载模型失败: {e!s}", exc_info=True)
             return False
 
     def get_model_info(self) -> dict[str, Any]:
-        """
-        获取模型信息。
+        """获取模型信息。
         Returns:
             Dict[str, Any]: 模型信息
         """
@@ -466,8 +449,7 @@ class UnifiedTrainingEngine(ABC):
         }
 
     def reset(self):
-        """
-        重置训练引擎状态。
+        """重置训练引擎状态。
         """
         self.model = None
         self.environment = None

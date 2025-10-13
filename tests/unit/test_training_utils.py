@@ -1,11 +1,8 @@
 """
 训练工具函数单元测试
 
-测试training_utils模块中的共享工具函数：
-- TechnicalIndicators: 技术指标计算
-- FeatureEngineering: 特征工程
-- DataPreprocessing: 数据预处理
-- RiskMetrics: 风险指标
+测试training_utils模块中的共享工具函数�?- TechnicalIndicators: 技术指标计�?- FeatureEngineering: 特征工程
+- DataPreprocessing: 数据预处�?- RiskMetrics: 风险指标
 - ModelUtils: 模型工具
 """
 
@@ -33,7 +30,7 @@ warnings.filterwarnings("ignore")
 
 
 class TestTechnicalIndicators(unittest.TestCase):
-    """技术指标计算测试"""
+    """技术指标计算测�?""
 
     def setUp(self):
         """设置测试数据"""
@@ -50,12 +47,10 @@ class TestTechnicalIndicators(unittest.TestCase):
         self.assertIn("ma_3", ma_features)
         self.assertIn("ma_5", ma_features)
 
-        # 验证MA3的计算（考虑bfill填充）
-        expected_ma3 = self.prices.rolling(3).mean().bfill()
+        # 验证MA3的计算（考虑bfill填充�?        expected_ma3 = self.prices.rolling(3).mean().bfill()
         pd.testing.assert_series_equal(ma_features["ma_3"], expected_ma3)
 
-        # 验证非空值
-        self.assertFalse(ma_features["ma_3"].iloc[-1] == 0)
+        # 验证非空�?        self.assertFalse(ma_features["ma_3"].iloc[-1] == 0)
 
     def test_calculate_rsi(self):
         """测试RSI指标计算"""
@@ -64,7 +59,7 @@ class TestTechnicalIndicators(unittest.TestCase):
         self.assertIsInstance(rsi, pd.Series)
         self.assertEqual(len(rsi), len(self.prices))
 
-        # RSI应该在0-100之间
+        # RSI应该�?-100之间
         valid_rsi = rsi.dropna()
         self.assertTrue(all(0 <= val <= 100 for val in valid_rsi))
 
@@ -81,7 +76,7 @@ class TestTechnicalIndicators(unittest.TestCase):
         pd.testing.assert_series_equal(histogram, expected_histogram)
 
     def test_calculate_bollinger_bands(self):
-        """测试布林带计算"""
+        """测试布林带计�?""
         upper, middle, lower = TechnicalIndicators.calculate_bollinger_bands(
             self.prices, period=5, std_dev=2
         )
@@ -96,7 +91,7 @@ class TestTechnicalIndicators(unittest.TestCase):
         self.assertTrue(all(middle[valid_indices] >= lower[valid_indices]))
 
     def test_calculate_volatility(self):
-        """测试波动率计算"""
+        """测试波动率计�?""
         vol_features = TechnicalIndicators.calculate_volatility(
             self.prices, windows=[5, 10], method="std"
         )
@@ -104,8 +99,7 @@ class TestTechnicalIndicators(unittest.TestCase):
         self.assertIn("volatility_5", vol_features)
         self.assertIn("volatility_10", vol_features)
 
-        # 波动率应该为正值
-        for col in vol_features:
+        # 波动率应该为正�?        for col in vol_features:
             valid_vol = vol_features[col].dropna()
             self.assertTrue(all(val >= 0 for val in valid_vol))
 
@@ -133,8 +127,7 @@ class TestFeatureEngineering(unittest.TestCase):
         self.assertIn("price_lag_2", lag_features.columns)
         self.assertIn("price_lag_3", lag_features.columns)
 
-        # 验证滞后值
-        self.assertEqual(lag_features["price_lag_1"].iloc[1], self.data["price"].iloc[0])
+        # 验证滞后�?        self.assertEqual(lag_features["price_lag_1"].iloc[1], self.data["price"].iloc[0])
         self.assertEqual(lag_features["price_lag_2"].iloc[2], self.data["price"].iloc[0])
 
     def test_create_rolling_features(self):
@@ -153,17 +146,14 @@ class TestFeatureEngineering(unittest.TestCase):
         for col in expected_cols:
             self.assertIn(col, rolling_features.columns)
 
-        # 验证滚动均值（不比较Series名称）
-        expected_mean_3 = self.data["price"].rolling(3).mean().fillna(0)
+        # 验证滚动均值（不比较Series名称�?        expected_mean_3 = self.data["price"].rolling(3).mean().fillna(0)
         actual_mean_3 = rolling_features["price_rolling_3_mean"]
 
-        # 只比较值，不比较名称
-        np.testing.assert_array_equal(actual_mean_3.values, expected_mean_3.values)
+        # 只比较值，不比较名�?        np.testing.assert_array_equal(actual_mean_3.values, expected_mean_3.values)
 
     def test_create_rolling_correlation(self):
-        """测试滚动相关性计算"""
-        # 使用FeatureEngineering的实际方法
-        rolling_features = FeatureEngineering.create_rolling_features(
+        """测试滚动相关性计�?""
+        # 使用FeatureEngineering的实际方�?        rolling_features = FeatureEngineering.create_rolling_features(
             self.data, columns=["price", "volume"], windows=[5], functions=["mean"]
         )
 
@@ -172,20 +162,18 @@ class TestFeatureEngineering(unittest.TestCase):
         self.assertIn("volume_rolling_5_mean", rolling_features.columns)
 
     def test_detect_anomalies(self):
-        """测试异常检测"""
+        """测试异常检�?""
         # 创建包含异常值的数据
-        data_with_outliers = pd.Series([1, 2, 3, 2, 1, 100, 2, 3, 1, 2])  # 100是异常值
-
-        # 使用全局zscore方法（不使用滚动窗口）
-        anomalies = FeatureEngineering.detect_anomalies(
+        data_with_outliers = pd.Series([1, 2, 3, 2, 1, 100, 2, 3, 1, 2])  # 100是异常�?
+        # 使用全局zscore方法（不使用滚动窗口�?        anomalies = FeatureEngineering.detect_anomalies(
             data_with_outliers, method="zscore", threshold=2.0
         )
 
         self.assertIsInstance(anomalies, pd.Series)
         self.assertEqual(len(anomalies), len(data_with_outliers))
 
-        # 异常值应该被标记为1
-        self.assertEqual(anomalies.iloc[5], 1)  # 第6个值(100)应该被标记为异常
+        # 异常值应该被标记�?
+        self.assertEqual(anomalies.iloc[5], 1)  # �?个�?100)应该被标记为异常
 
 
 class TestDataPreprocessing(unittest.TestCase):
@@ -201,26 +189,25 @@ class TestDataPreprocessing(unittest.TestCase):
         )
 
     def test_handle_missing_values_forward_fill(self):
-        """测试前向填充处理缺失值"""
+        """测试前向填充处理缺失�?""
         result = DataPreprocessing.handle_missing_values(self.data, method="forward_fill")
         self.assertFalse(result.isna().any().any())
         self.assertEqual(len(result), len(self.data))
 
     def test_handle_missing_values_backward_fill(self):
-        """测试后向填充处理缺失值"""
+        """测试后向填充处理缺失�?""
         result = DataPreprocessing.handle_missing_values(self.data, method="backward_fill")
         self.assertFalse(result.isna().any().any())
         self.assertEqual(len(result), len(self.data))
 
     def test_normalize_features(self):
-        """测试特征标准化"""
+        """测试特征标准�?""
         columns = ["price", "volume"]
         normalized_data, stats = DataPreprocessing.normalize_features(
             self.data, columns, method="zscore"
         )
 
-        # 验证标准化结果
-        self.assertIsInstance(normalized_data, pd.DataFrame)
+        # 验证标准化结�?        self.assertIsInstance(normalized_data, pd.DataFrame)
         self.assertIsInstance(stats, dict)
 
         # 验证统计信息
@@ -251,7 +238,7 @@ class TestDataPreprocessing(unittest.TestCase):
 
 
 class TestModelUtils(unittest.TestCase):
-    """测试模型工具类"""
+    """测试模型工具�?""
 
     def setUp(self):
         """设置测试数据"""
@@ -272,7 +259,7 @@ class TestModelUtils(unittest.TestCase):
         self.assertGreater(len(errors), 0)
 
     def test_format_training_result(self):
-        """测试训练结果格式化"""
+        """测试训练结果格式�?""
         metrics = {"accuracy": 0.95, "loss": 0.05}
         result = ModelUtils.format_training_result(
             success=True, metrics=metrics, model_path="/path/to/model", training_time=120.5
@@ -285,7 +272,7 @@ class TestModelUtils(unittest.TestCase):
         self.assertEqual(result["training_time"], 120.5)
 
     def test_calculate_feature_importance(self):
-        """测试特征重要性计算"""
+        """测试特征重要性计�?""
         # 创建模拟模型
         mock_model = MagicMock()
         mock_model.feature_importances_ = np.array([0.3, 0.2, 0.5])
@@ -296,8 +283,7 @@ class TestModelUtils(unittest.TestCase):
         self.assertIsInstance(importance, dict)
         self.assertEqual(len(importance), 3)
         self.assertIn("feature1", importance)
-        self.assertEqual(importance["feature3"], 0.5)  # 最高重要性
-
+        self.assertEqual(importance["feature3"], 0.5)  # 最高重要�?
 
 class TestRiskMetrics(unittest.TestCase):
     def setUp(self):
@@ -310,10 +296,9 @@ class TestRiskMetrics(unittest.TestCase):
         """测试VaR计算"""
         var = RiskMetrics.calculate_var(self.returns, confidence_level=0.05)
         self.assertIsInstance(var, float)
-        self.assertLess(var, 0)  # VaR应该是负值
-
+        self.assertLess(var, 0)  # VaR应该是负�?
     def test_calculate_max_drawdown(self):
-        """测试最大回撤计算"""
+        """测试最大回撤计�?""
         result = RiskMetrics.calculate_max_drawdown(self.returns)
         self.assertIsInstance(result, dict)
         self.assertIn("max_drawdown", result)
@@ -327,7 +312,7 @@ class TestRiskMetrics(unittest.TestCase):
         self.assertIsInstance(sharpe, float)
 
     def test_calculate_sortino_ratio(self):
-        """测试索提诺比率计算"""
+        """测试索提诺比率计�?""
         sortino = RiskMetrics.calculate_sortino_ratio(self.returns)
         self.assertIsInstance(sortino, float)
 
@@ -361,7 +346,7 @@ class TestUtilityFunctions(unittest.TestCase):
         pd.testing.assert_series_equal(result, original_series)
 
     def test_log_execution_time(self):
-        """测试执行时间记录装饰器"""
+        """测试执行时间记录装饰�?""
 
         @log_execution_time
         def sample_function(x, y):
@@ -401,8 +386,7 @@ class TestIntegration(unittest.TestCase):
         # 验证特征创建
         self.assertGreater(len(rolling_features.columns), len(self.data.columns))
 
-        # 数据预处理
-        processed_data = DataPreprocessing.handle_missing_values(rolling_features)
+        # 数据预处�?        processed_data = DataPreprocessing.handle_missing_values(rolling_features)
         self.assertIsInstance(processed_data, pd.DataFrame)
 
         # 风险指标计算

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-超参数优化器模块
+"""超参数优化器模块
 """
 
 import logging
@@ -28,8 +27,7 @@ class HyperparameterOptimizer:
         sampler: optuna.samplers.BaseSampler | None = None,
         pruner: optuna.pruners.BasePruner | None = None,
     ):
-        """
-        初始化超参数优化器
+        """初始化超参数优化器
 
         Args:
             strategy_creator: 策略创建函数
@@ -39,6 +37,7 @@ class HyperparameterOptimizer:
             timeout: 超时时间
             sampler: 采样器
             pruner: 剪枝器
+
         """
         self.strategy_creator = strategy_creator
         self.env_creator = env_creator
@@ -56,14 +55,14 @@ class HyperparameterOptimizer:
         self.best_value = None
 
     def suggest_parameters(self, trial: optuna.Trial) -> dict[str, Any]:
-        """
-        建议参数配置
+        """建议参数配置
 
         Args:
             trial: Optuna试验对象
 
         Returns:
             参数字典
+
         """
         # 这里定义参数搜索空间
         # 具体参数需要根据策略类型调整
@@ -79,14 +78,14 @@ class HyperparameterOptimizer:
         return params
 
     def objective(self, trial: optuna.Trial) -> float:
-        """
-        优化目标函数
+        """优化目标函数
 
         Args:
             trial: Optuna试验对象
 
         Returns:
             目标值（需要最大化的指标）
+
         """
         try:
             # 获取建议的参数
@@ -121,14 +120,13 @@ class HyperparameterOptimizer:
             # 如果env.run()直接返回性能指标
             if hasattr(env, "get_performance_metrics"):
                 return env.get_performance_metrics()
-            else:
-                # 默认返回基础指标
-                return {
-                    "total_return": 0.0,
-                    "sharpe_ratio": 0.0,
-                    "max_drawdown": 0.0,
-                    "volatility": 0.0,
-                }
+            # 默认返回基础指标
+            return {
+                "total_return": 0.0,
+                "sharpe_ratio": 0.0,
+                "max_drawdown": 0.0,
+                "volatility": 0.0,
+            }
 
         except Exception as e:
             logger.error(f"使用env_creator评估参数时发生错误: {e}")
@@ -156,20 +154,20 @@ class HyperparameterOptimizer:
             return {"sharpe_ratio": -np.inf}
 
     def optimize(self, study_name: str = "hyperparameter_optimization") -> dict[str, Any]:
-        """
-        执行超参数优化
+        """执行超参数优化
 
         Args:
             study_name: 研究名称
 
         Returns:
             最佳参数和结果
+
         """
         logger.info(f"开始超参数优化，试验次数: {self.n_trials}")
 
         # 创建研究
         self.study = optuna.create_study(
-            direction="maximize", sampler=self.sampler, pruner=self.pruner, study_name=study_name
+            direction="maximize", sampler=self.sampler, pruner=self.pruner, study_name=study_name,
         )
 
         # 执行优化
@@ -196,11 +194,11 @@ class HyperparameterOptimizer:
         }
 
     def get_optimization_history(self) -> list[dict[str, Any]]:
-        """
-        获取优化历史
+        """获取优化历史
 
         Returns:
             优化历史列表
+
         """
         if not self.study:
             return []
@@ -215,17 +213,17 @@ class HyperparameterOptimizer:
                     "state": trial.state.name,
                     "datetime_start": trial.datetime_start,
                     "datetime_complete": trial.datetime_complete,
-                }
+                },
             )
 
         return history
 
     def get_parameter_importance(self) -> dict[str, float]:
-        """
-        获取参数重要性
+        """获取参数重要性
 
         Returns:
             参数重要性字典
+
         """
         if not self.study:
             return {}
@@ -238,11 +236,11 @@ class HyperparameterOptimizer:
             return {}
 
     def save_study(self, filepath: str):
-        """
-        保存研究结果
+        """保存研究结果
 
         Args:
             filepath: 保存路径
+
         """
         if not self.study:
             logger.warning("没有可保存的研究结果")
@@ -258,11 +256,11 @@ class HyperparameterOptimizer:
             logger.error(f"保存研究结果时发生错误: {e}")
 
     def load_study(self, filepath: str):
-        """
-        加载研究结果
+        """加载研究结果
 
         Args:
             filepath: 文件路径
+
         """
         try:
             import pickle
@@ -280,10 +278,9 @@ class HyperparameterOptimizer:
 
 
 def create_default_optimizer(
-    strategy_creator: Callable, env_creator: Callable | None = None, **kwargs
+    strategy_creator: Callable, env_creator: Callable | None = None, **kwargs,
 ) -> HyperparameterOptimizer:
-    """
-    创建默认的超参数优化器
+    """创建默认的超参数优化器
 
     Args:
         strategy_creator: 策略创建函数
@@ -292,6 +289,7 @@ def create_default_optimizer(
 
     Returns:
         超参数优化器实例
+
     """
     return HyperparameterOptimizer(
         strategy_creator=strategy_creator,

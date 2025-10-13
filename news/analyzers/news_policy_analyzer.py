@@ -8,8 +8,8 @@ import yaml
 from sklearn.feature_extraction.text import TfidfVectorizer
 from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
 
-from core.logging.log_config import get_logger
 from trad_data.data_cache import DataCache
+from zinfra.logging.log_config import get_logger
 
 from ..entity_relation_extractor import EntityRelationExtractor
 from .news_policy_baseloader import BaseNewsLoader
@@ -21,8 +21,7 @@ vader_analyzer = SentimentIntensityAnalyzer()
 
 
 class NewsPolicyAnalyzer:
-    """
-    新闻与政策分析器，用于评估新闻和政策对市场的影响。
+    """新闻与政策分析器，用于评估新闻和政策对市场的影响。
     """
 
     def __init__(
@@ -31,8 +30,7 @@ class NewsPolicyAnalyzer:
         entity_extractor: EntityRelationExtractor,
         config_path: str = "news_analyzer_config.yaml",
     ):
-        """
-        初始化分析器。
+        """初始化分析器。
 
         :param news_loader: 实现了 BaseNewsLoader 接口的新闻加载器实例。
         :param entity_extractor: 实现了实体关系提取器接口的实例。
@@ -103,7 +101,7 @@ class NewsPolicyAnalyzer:
             return TfidfVectorizer(), []
 
     def _calculate_keyword_strength(
-        self, text: str, vectorizer: TfidfVectorizer
+        self, text: str, vectorizer: TfidfVectorizer,
     ) -> dict[str, dict[str, float]]:
         """计算文本中各类关键词的强度。"""
         keyword_strengths: dict[str, dict[str, float]] = {"macro": {}, "events": {}}
@@ -182,7 +180,7 @@ class NewsPolicyAnalyzer:
         return vader_analyzer.polarity_scores(text)["compound"]
 
     def evaluate_news_impact(
-        self, news_date: date, title: str, content: str, source: str
+        self, news_date: date, title: str, content: str, source: str,
     ) -> dict[str, Any]:
         """评估单条新闻的市场影响。"""
         full_text = title + " " + content
@@ -233,13 +231,13 @@ class NewsPolicyAnalyzer:
         return result
 
     def evaluate_policy_impact(
-        self, policy_date: date, title: str, content: str, source: str = "国家统计局"
+        self, policy_date: date, title: str, content: str, source: str = "国家统计局",
     ) -> dict[str, Any]:
         """评估单条政策的市场影响。"""
         full_text = title + " " + content
         sentiment_score = self.analyze_sentiment(full_text)
         keyword_strengths = self._calculate_keyword_strength(
-            full_text, self.policy_tfidf_vectorizer
+            full_text, self.policy_tfidf_vectorizer,
         )
 
         total_keyword_strength = sum(
@@ -286,12 +284,12 @@ class NewsPolicyAnalyzer:
         return result
 
     def fetch_latest_news(
-        self, start_date: str | None = None, end_date: str | None = None, **kwargs
+        self, start_date: str | None = None, end_date: str | None = None, **kwargs,
     ) -> list[dict]:
         """通过注入的新闻加载器获取最新新闻。"""
         logger.info(
             f"Fetching latest news via {self.news_loader.__class__.__name__} "
-            f"(start_date: {start_date}, end_date: {end_date})"
+            f"(start_date: {start_date}, end_date: {end_date})",
         )
 
         if not end_date:
@@ -301,7 +299,7 @@ class NewsPolicyAnalyzer:
 
         try:
             news_list = self.news_loader.fetch_latest_news(
-                start_date=start_date, end_date=end_date, **kwargs
+                start_date=start_date, end_date=end_date, **kwargs,
             )
 
             if not news_list:
@@ -319,7 +317,7 @@ class NewsPolicyAnalyzer:
 
             logger.info(
                 f"Successfully fetched {len(formatted_list)} news items "
-                f"via {self.news_loader.__class__.__name__}."
+                f"via {self.news_loader.__class__.__name__}.",
             )
             return formatted_list
         except Exception as e:
@@ -329,7 +327,7 @@ class NewsPolicyAnalyzer:
     def _get_source_weight(self, source: str) -> float:
         """获取新闻来源权重。"""
         return self.source_weights.get("sources", {}).get(
-            source, self.source_weights.get("default_weight", 1.0)
+            source, self.source_weights.get("default_weight", 1.0),
         )
 
     def _calculate_decay_factor(self, days_since: int, max_duration: int) -> float:
@@ -384,8 +382,8 @@ class NewsPolicyAnalyzer:
 
         for i, item in enumerate(impacts):
             signed_score = (
-                normalized_scores[i] 
-                if item["impact_direction"] == "positive" 
+                normalized_scores[i]
+                if item["impact_direction"] == "positive"
                 else -normalized_scores[i]
             )
             # 政策的权重更高
@@ -425,10 +423,10 @@ class NewsPolicyAnalyzer:
         ]
         for policy in simulated_policies:
             self.evaluate_policy_impact(
-                policy["date"], 
-                policy["title"], 
-                policy["content"], 
-                policy["source"]
+                policy["date"],
+                policy["title"],
+                policy["content"],
+                policy["source"],
             )
         self._save_policies_to_cache()
 
@@ -458,9 +456,9 @@ if __name__ == "__main__":
 
     # 2. 实例化分析器，并注入加载器和提取器
     analyzer = NewsPolicyAnalyzer(
-        news_loader=news_loader, 
-        entity_extractor=entity_extractor, 
-        config_path=config_file
+        news_loader=news_loader,
+        entity_extractor=entity_extractor,
+        config_path=config_file,
     )
 
     # 3. 更新新闻和政策缓存
@@ -485,7 +483,7 @@ if __name__ == "__main__":
                 f"  - Title: {impact['title']}\n"
                 f"    Type: {impact['type']}\n"
                 f"    Direction: {impact['impact_direction']}\n"
-                f"    Decayed Score: {impact['decayed_impact_score']:.4f}"
+                f"    Decayed Score: {impact['decayed_impact_score']:.4f}",
             )
     else:
         print("No significant impacts found for yesterday.")

@@ -43,6 +43,7 @@ def get_validation_config() -> DataValidationConfig:
 
     Returns:
         DataValidationConfig: 配置实例
+
     """
     # 这里可以从环境变量、配置文件等加载配置
     # 目前返回默认配置
@@ -67,6 +68,7 @@ def update_validation_config(
 
     Returns:
         DataValidationConfig: 更新后的配置
+
     """
     global default_config
 

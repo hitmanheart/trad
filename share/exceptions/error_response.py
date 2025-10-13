@@ -1,0 +1,305 @@
+"""Share层统一错误响应格式和错误码管理
+
+从zcore.error_response迁移的错误响应构建器，避免循环依赖。
+遵循新五层架构设计，Share层提供零依赖的错误响应工具。
+
+提供标准化的错误响应格式, 支持:
+1. 统一的错误码体系
+2. 标准化的错误响应结构
+3. trace_id 传递机制
+4. 多语言错误消息支持
+"""
+
+import json
+from datetime import datetime
+from typing import Any
+
+from share.utils import generate_trace_id
+
+from .error_types import ErrorCategory
+
+
+class ErrorCode:
+    """统一错误码定义
+
+    错误码格式: CATEGORY_MODULE_SPECIFIC
+    - CATEGORY: 错误分类（SYS/BIZ/VAL等）
+    - MODULE: 模块名称（DATA/CACHE/API等）
+    - SPECIFIC: 具体错误（001/002等）
+    """
+
+    def __init__(self, category: ErrorCategory, code: str, message: str):
+        self.category = category
+        self.code = code
+        self.message = message
+
+    # 系统错误 (5xx)
+    SYSTEM_INTERNAL_ERROR = None  # 将在类定义后初始化
+    SYS_CONFIG_001 = None
+    SYS_DB_001 = None
+    SYS_CACHE_001 = None
+    SYS_API_001 = None
+
+    # 业务错误 (4xx)
+    BIZ_DATA_001 = None
+    BIZ_DATA_002 = None
+    BIZ_STRATEGY_001 = None
+    BIZ_TRADER_001 = None
+    BIZ_FUNDS_001 = None
+
+    # 验证错误 (400)
+    VALIDATION_INVALID_PARAM = None
+    VAL_FORMAT_001 = None
+    VAL_RANGE_001 = None
+
+    # 数据相关错误
+    DATA_FETCH_FAILED = None
+    DATA_NOT_FOUND = None
+    DATA_INVALID_FORMAT = None
+    DATA_PROCESSING_FAILED = None
+
+
+# 初始化错误码实例
+ErrorCode.SYSTEM_INTERNAL_ERROR = ErrorCode(ErrorCategory.SYSTEM, "SYSTEM_001", "系统内部错误")
+ErrorCode.SYS_CONFIG_001 = ErrorCode(ErrorCategory.SYSTEM, "SYS_CONFIG_001", "配置错误")
+ErrorCode.SYS_DB_001 = ErrorCode(ErrorCategory.SYSTEM, "SYS_DB_001", "数据库连接错误")
+ErrorCode.SYS_CACHE_001 = ErrorCode(ErrorCategory.SYSTEM, "SYS_CACHE_001", "缓存服务错误")
+ErrorCode.SYS_API_001 = ErrorCode(ErrorCategory.SYSTEM, "SYS_API_001", "外部API调用失败")
+
+ErrorCode.BIZ_DATA_001 = ErrorCode(ErrorCategory.BUSINESS, "BIZ_DATA_001", "数据不存在")
+ErrorCode.BIZ_DATA_002 = ErrorCode(ErrorCategory.BUSINESS, "BIZ_DATA_002", "数据格式错误")
+ErrorCode.BIZ_STRATEGY_001 = ErrorCode(ErrorCategory.BUSINESS, "BIZ_STRATEGY_001", "策略执行失败")
+ErrorCode.BIZ_TRADER_001 = ErrorCode(ErrorCategory.BUSINESS, "BIZ_TRADER_001", "交易员状态错误")
+ErrorCode.BIZ_FUNDS_001 = ErrorCode(ErrorCategory.BUSINESS, "BIZ_FUNDS_001", "资金不足")
+
+ErrorCode.VALIDATION_INVALID_PARAM = ErrorCode(
+    ErrorCategory.VALIDATION, "VALIDATION_001", "参数验证失败",
+)
+ErrorCode.VAL_FORMAT_001 = ErrorCode(ErrorCategory.VALIDATION, "VAL_FORMAT_001", "格式验证失败")
+ErrorCode.VAL_RANGE_001 = ErrorCode(ErrorCategory.VALIDATION, "VAL_RANGE_001", "范围验证失败")
+
+ErrorCode.DATA_FETCH_FAILED = ErrorCode(ErrorCategory.SYSTEM, "DATA_001", "数据获取失败")
+ErrorCode.DATA_NOT_FOUND = ErrorCode(ErrorCategory.NOT_FOUND, "DATA_002", "数据未找到")
+ErrorCode.DATA_INVALID_FORMAT = ErrorCode(ErrorCategory.VALIDATION, "DATA_003", "数据格式无效")
+ErrorCode.DATA_PROCESSING_FAILED = ErrorCode(ErrorCategory.BUSINESS, "DATA_004", "数据处理失败")
+
+
+class ErrorResponse:
+    """统一错误响应格式"""
+
+    def __init__(
+        self,
+        error_code: str,
+        message: str,
+        category: ErrorCategory = ErrorCategory.SYSTEM,
+        details: dict[str, Any] | None = None,
+        trace_id: str | None = None,
+        timestamp: str | None = None,
+    ):
+        self.success = False  # 错误响应总是失败的
+        self.error_code = error_code
+        self.message = message
+        self.category = category
+        self.details = details or {}
+        self.trace_id = trace_id or generate_trace_id()
+        self.timestamp = timestamp or datetime.now().isoformat()
+
+    def to_dict(self) -> dict[str, Any]:
+        """转换为字典格式"""
+        return {
+            "error": {
+                "code": self.error_code,
+                "message": self.message,
+                "category": self.category.value,
+                "details": self.details,
+                "trace_id": self.trace_id,
+                "timestamp": self.timestamp,
+            },
+        }
+
+    def to_json(self) -> str:
+        """转换为JSON字符串"""
+        return json.dumps(self.to_dict(), ensure_ascii=False, indent=2)
+
+    def __str__(self) -> str:
+        return f"[{self.error_code}] {self.message} (trace_id: {self.trace_id})"
+
+
+class ErrorResponseBuilder:
+    """错误响应构建器"""
+
+    @staticmethod
+    def system_error(
+        error_code: str = None,
+        message: str = "系统内部错误",
+        details: dict[str, Any] | None = None,
+        trace_id: str | None = None,
+    ) -> ErrorResponse:
+        """构建系统错误响应"""
+        return ErrorResponse(
+            error_code=error_code or ErrorCode.SYSTEM_INTERNAL_ERROR.code,
+            message=message,
+            category=ErrorCategory.SYSTEM,
+            details=details,
+            trace_id=trace_id,
+        )
+
+    @staticmethod
+    def business_error(
+        error_code: str,
+        message: str,
+        details: dict[str, Any] | None = None,
+        trace_id: str | None = None,
+    ) -> ErrorResponse:
+        """构建业务错误响应"""
+        return ErrorResponse(
+            error_code=error_code,
+            message=message,
+            category=ErrorCategory.BUSINESS,
+            details=details,
+            trace_id=trace_id,
+        )
+
+    @staticmethod
+    def validation_error(
+        error_code: str = None,
+        message: str = "参数验证失败",
+        details: dict[str, Any] | None = None,
+        trace_id: str | None = None,
+    ) -> ErrorResponse:
+        """构建验证错误响应"""
+        return ErrorResponse(
+            error_code=error_code or ErrorCode.VALIDATION_INVALID_PARAM.code,
+            message=message,
+            category=ErrorCategory.VALIDATION,
+            details=details,
+            trace_id=trace_id,
+        )
+
+    @staticmethod
+    def from_exception(
+        exception: Exception,
+        error_code: str | None = None,
+        trace_id: str | None = None,
+        additional_details: dict[str, Any] | None = None,
+    ) -> ErrorResponse:
+        """从异常对象构建错误响应"""
+        from .core_exceptions import TradingSystemError
+
+        details = additional_details or {}
+
+        if isinstance(exception, TradingSystemError):
+            # 使用异常对象的信息
+            error_dict = exception.to_dict()
+            details.update(error_dict.get("context", {}))
+
+            # 根据异常类型确定分类
+            category = ErrorCategory.SYSTEM
+            default_code = ErrorCode.SYSTEM_INTERNAL_ERROR.code
+
+            return ErrorResponse(
+                error_code=error_code or default_code,
+                message=error_dict.get("message", str(exception)),
+                category=category,
+                details=details,
+                trace_id=trace_id,
+            )
+        # 普通异常, 归类为系统错误
+        details["original_exception"] = {
+            "type": type(exception).__name__,
+            "message": str(exception),
+        }
+
+        return ErrorResponse(
+            error_code=error_code or ErrorCode.SYSTEM_INTERNAL_ERROR.code,
+            message=f"系统异常: {type(exception).__name__}",
+            category=ErrorCategory.SYSTEM,
+            details=details,
+            trace_id=trace_id,
+        )
+
+
+def create_error_response(
+    error_code: str,
+    message: str,
+    category: ErrorCategory | str = ErrorCategory.SYSTEM,
+    details: dict[str, Any] | None = None,
+    trace_id: str | None = None,
+) -> ErrorResponse:
+    """便捷函数: 创建错误响应"""
+    if isinstance(category, str):
+        category = ErrorCategory(category)
+
+    return ErrorResponse(
+        error_code=error_code,
+        message=message,
+        category=category,
+        details=details,
+        trace_id=trace_id,
+    )
+
+
+def create_validation_error(
+    message: str,
+    details: dict[str, Any] | None = None,
+    trace_id: str | None = None,
+) -> ErrorResponse:
+    """便捷函数: 创建验证错误响应"""
+    return ErrorResponse(
+        error_code=ErrorCode.VALIDATION_INVALID_PARAM.code,
+        message=message,
+        category=ErrorCategory.VALIDATION,
+        details=details,
+        trace_id=trace_id,
+    )
+
+
+def create_system_error(
+    message: str,
+    details: dict[str, Any] | None = None,
+    trace_id: str | None = None,
+) -> ErrorResponse:
+    """便捷函数: 创建系统错误响应"""
+    return ErrorResponse(
+        error_code=ErrorCode.SYSTEM_INTERNAL_ERROR.code,
+        message=message,
+        category=ErrorCategory.SYSTEM,
+        details=details,
+        trace_id=trace_id,
+    )
+
+
+def format_api_error(
+    error_response: ErrorResponse,
+    include_stack_trace: bool = False,
+) -> dict[str, Any]:
+    """格式化API错误响应
+
+    Args:
+        error_response: 错误响应对象
+        include_stack_trace: 是否包含堆栈跟踪（仅开发环境）
+
+    Returns:
+        格式化的API错误响应
+
+    """
+    response = error_response.to_dict()
+
+    # 添加HTTP状态码映射
+    category_to_http_code = {
+        ErrorCategory.VALIDATION: 400,
+        ErrorCategory.AUTHENTICATION: 401,
+        ErrorCategory.AUTHORIZATION: 403,
+        ErrorCategory.NOT_FOUND: 404,
+        ErrorCategory.CONFLICT: 409,
+        ErrorCategory.RATE_LIMIT: 429,
+        ErrorCategory.BUSINESS: 422,
+        ErrorCategory.SYSTEM: 500,
+    }
+
+    response["http_status"] = category_to_http_code.get(error_response.category, 500)
+
+    if not include_stack_trace and "stack_trace" in response["error"]["details"]:
+        del response["error"]["details"]["stack_trace"]
+
+    return response

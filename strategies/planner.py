@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-交易计划生成器模块
+"""交易计划生成器模块
 """
 
 import logging
@@ -23,8 +22,7 @@ class Planner:
         execution_batches: int = 3,
         cash_buffer_ratio: float = 0.05,
     ):
-        """
-        初始化交易计划生成器
+        """初始化交易计划生成器
 
         参数:
         rebalance_policy: 再平衡策略
@@ -48,8 +46,7 @@ class Planner:
         logger.info("交易计划生成器初始化完成")
 
     def generate_plan(self, signals: dict[str, Any], portfolio: dict[str, Any]) -> dict[str, Any]:
-        """
-        生成交易计划
+        """生成交易计划
 
         Args:
             signals: 交易信号
@@ -57,6 +54,7 @@ class Planner:
 
         Returns:
             交易计划字典
+
         """
         try:
             if not signals:
@@ -116,7 +114,7 @@ class Planner:
             return {"passed": False, "reason": f"风险检查错误: {e}"}
 
     def _generate_orders(
-        self, signals: dict[str, Any], portfolio: dict[str, Any]
+        self, signals: dict[str, Any], portfolio: dict[str, Any],
     ) -> list[dict[str, Any]]:
         """生成订单"""
         orders = []
@@ -218,14 +216,14 @@ class Planner:
 
 
 def create_planner(config: dict[str, Any] | None = None) -> Planner:
-    """
-    创建交易计划生成器实例
+    """创建交易计划生成器实例
 
     Args:
         config: 配置参数
 
     Returns:
         Planner实例
+
     """
     if config:
         return Planner(**config)

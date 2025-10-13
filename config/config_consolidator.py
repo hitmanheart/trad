@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-配置整合工具
+"""配置整合工具
 将分散的配置文件整合到主配置文件中，保持向后兼容性
 """
 
@@ -173,7 +172,6 @@ class ConfigConsolidator:
 
 def main():
     """主函数 - 执行配置整合"""
-
     logging.basicConfig(level=logging.INFO)
 
     consolidator = ConfigConsolidator()

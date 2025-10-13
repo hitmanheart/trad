@@ -1,5 +1,4 @@
-"""
-评估契约数据类定义
+"""评估契约数据类定义
 
 定义UnifiedTrainingEvaluator的标准化配置和结果格式，
 确保3种评估器（SSOTEvaluator、BacktestEngine、autogen/evaluator.py）
@@ -165,7 +164,7 @@ class EvaluationResult:
     @property
     def overall_fitness(self) -> float:
         """获取整体适应度，优先从PerformanceMetrics获取，保持向后兼容性"""
-        if self.performance_metrics and hasattr(self.performance_metrics, 'overall_fitness'):
+        if self.performance_metrics and hasattr(self.performance_metrics, "overall_fitness"):
             return self.performance_metrics.overall_fitness
         return 0.0
 
@@ -223,11 +222,11 @@ class EvaluationResult:
             "portfolio_history": self.portfolio_history,
             "trade_history": self.trade_history,
             "evaluation_start_time": (
-                self.evaluation_start_time.isoformat() 
+                self.evaluation_start_time.isoformat()
                 if self.evaluation_start_time else None
             ),
             "evaluation_end_time": (
-                self.evaluation_end_time.isoformat() 
+                self.evaluation_end_time.isoformat()
                 if self.evaluation_end_time else None
             ),
             "evaluation_duration_seconds": self.evaluation_duration_seconds,

@@ -1,7 +1,5 @@
-"""
-持久化适配器契约测试
-
-验证所有持久化适配器实现的一致性和接口兼容性
+"""持久化适配器契约测试
+验证所有持久化适配器类的一致性和兼容性
 """
 
 import tempfile
@@ -49,7 +47,7 @@ class TestBaseAdapterContract:
 
 
 class TestAdapterImplementationConsistency:
-    """测试各适配器实现的一致性"""
+    """测试适配器类的一致性"""
 
     @pytest.fixture
     def temp_dir(self):
@@ -81,7 +79,7 @@ class TestAdapterImplementationConsistency:
 
     @pytest.fixture
     def sample_generation_data(self):
-        """示例代数据"""
+        """示例代数"""
         return {
             "generation": 5,
             "population_size": 50,
@@ -118,7 +116,6 @@ class TestAdapterImplementationConsistency:
     @patch("autogen.persistence.mongo_adapter.MongoClient")
     def test_mongo_adapter_implements_base_adapter(self, mock_client):
         """验证MongoPersistenceAdapter正确实现BaseAdapter"""
-
         # 使用MagicMock支持字典访问
         mock_collection = MagicMock()
         mock_monitoring_collection = MagicMock()
@@ -161,7 +158,6 @@ class TestAdapterImplementationConsistency:
     @patch("autogen.persistence.mongo_adapter.MongoClient")
     def test_result_persistence_implements_base_adapter(self, mock_client):
         """验证ResultPersistence正确实现BaseAdapter"""
-
         # 使用MagicMock支持字典访问
         mock_monitoring_collection = MagicMock()
         mock_results_collection = MagicMock()
@@ -179,7 +175,7 @@ class TestAdapterImplementationConsistency:
         mock_client.return_value = mock_client_instance
 
         adapter = ResultPersistence(
-            connection_string="mongodb://localhost:27017", database_name="test_db"
+            connection_string="mongodb://localhost:27017", database_name="test_db",
         )
 
         # 验证继承关系
@@ -220,7 +216,7 @@ class TestAdapterMethodSignatures:
         # 测试基本调用
         test_data = {"trader1": {"fitness": 0.8}}
         try:
-            adapter.save_monitoring_data(1, test_data)
+            adapter.save_monitoring_data(test_data)
         except Exception as e:
             pytest.fail(f"save_monitoring_data调用失败: {e}")
 
@@ -285,7 +281,7 @@ class TestAdapterBehaviorConsistency:
         with FileSystemAdapter(base_path=temp_dir) as adapter:
             assert adapter is not None
             # 在上下文中应该可以正常使用
-            adapter.save_monitoring_data(1, {"test": {"fitness": 0.8}})
+            adapter.save_monitoring_data({"test": {"fitness": 0.8}})
 
         # 退出上下文后应该正常关闭
         # FileSystemAdapter的close方法应该不抛出异常
@@ -298,19 +294,17 @@ class TestAdapterBehaviorConsistency:
         """测试错误处理一致性"""
         adapter = FileSystemAdapter(base_path=temp_dir)
 
-        # 测试无效输入的处理 - 使用更宽松的异常检查
+        # 测试无效输入的处理 - 使用更宽泛的异常检查
         try:
-            adapter.save_monitoring_data(None, None)
-            # 如果没有抛出异常，检查是否有合理的默认行为
+            adapter.save_monitoring_data({})
         except Exception as e:
-            # 接受任何异常类型，只要有适当的错误处理
+            # 接受任何异常类型，只要有一定的错误处理
             assert e is not None
 
         try:
-            adapter.save_generation_results(None)
-            # 如果没有抛出异常，检查是否有合理的默认行为
+            adapter.save_generation_results({})
         except Exception as e:
-            # 接受任何异常类型，只要有适当的错误处理
+            # 接受任何异常类型，只要有一定的错误处理
             assert e is not None
 
 

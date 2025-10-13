@@ -1,5 +1,4 @@
-"""
-强化学习增强评估器
+"""强化学习增强评估器
 提供RL模型的增强评估功能，包含详细的性能分析和可视化
 """
 
@@ -36,10 +35,10 @@ logger = logging.getLogger(__name__)
 
 
 def evaluate_rl_enhanced(
-    model_or_engine: Any, test_env: Any, config: EvaluationConfig, enhanced_config: dict[str, Any] | None = None
+    model_or_engine: Any, test_env: Any, config: EvaluationConfig,
+    enhanced_config: dict[str, Any] | None = None,
 ) -> EvaluationResult:
-    """
-    强化学习模型增强评估
+    """强化学习模型增强评估
 
     Args:
         model_or_engine: RL模型或训练引擎
@@ -49,6 +48,7 @@ def evaluate_rl_enhanced(
 
     Returns:
         EvaluationResult: 增强评估结果
+
     """
     logger.info(f"开始强化学习增强评估，模式: {config.evaluation_mode.value}")
 
@@ -69,15 +69,19 @@ def evaluate_rl_enhanced(
         model = _extract_model(model_or_engine)
 
         # 执行策略评估
-        n_episodes = enhanced_config.get('n_episodes', config.evaluator_specific_config.get('n_episodes', 10))
+        n_episodes = enhanced_config.get(
+            "n_episodes", config.evaluator_specific_config.get("n_episodes", 10),
+        )
         mean_reward, std_reward = _evaluate_policy_safe(model, test_env, n_episodes)
 
         # 收集详细的回合数据
-        portfolio_history, trade_history = _collect_episode_data_enhanced(model, test_env, n_episodes, enhanced_config)
+        portfolio_history, trade_history = _collect_episode_data_enhanced(
+            model, test_env, n_episodes, enhanced_config,
+        )
 
         # 计算增强性能指标
         metrics = _calculate_rl_enhanced_metrics(
-            portfolio_history, trade_history, mean_reward, std_reward, enhanced_config
+            portfolio_history, trade_history, mean_reward, std_reward, enhanced_config,
         )
 
         # 创建增强评估结果
@@ -92,12 +96,12 @@ def evaluate_rl_enhanced(
             evaluation_end_time=datetime.datetime.now(),
             evaluation_duration_seconds=60.0,
             metadata={
-                'model_name': getattr(model, 'model_name', 'unknown_rl_model'),
-                'mean_reward': mean_reward,
-                'std_reward': std_reward,
-                'n_episodes': n_episodes,
-                'enhanced_features': list(enhanced_config.keys()),
-                'evaluation_type': 'rl_enhanced',
+                "model_name": getattr(model, "model_name", "unknown_rl_model"),
+                "mean_reward": mean_reward,
+                "std_reward": std_reward,
+                "n_episodes": n_episodes,
+                "enhanced_features": list(enhanced_config.keys()),
+                "evaluation_type": "rl_enhanced",
             },
         )
 
@@ -111,7 +115,7 @@ def evaluate_rl_enhanced(
 
 def _extract_model(model_or_engine: Any) -> Any:
     """提取模型对象"""
-    if hasattr(model_or_engine, 'get_trained_model'):
+    if hasattr(model_or_engine, "get_trained_model"):
         model = model_or_engine.get_trained_model()
         if model is None:
             raise ValueError("训练引擎中没有可用的模型")
@@ -142,9 +146,8 @@ def _evaluate_policy_safe(model: Any, test_env: Any, n_episodes: int) -> tuple[f
                     std_val = float(std_val)
 
                 return mean_val, std_val
-            else:
-                logger.warning(f"evaluate_policy返回了意外的类型: {type(result)}")
-                return 0.0, 0.0
+            logger.warning(f"evaluate_policy返回了意外的类型: {type(result)}")
+            return 0.0, 0.0
         except Exception as e:
             logger.warning(f"SB3评估失败，使用简化评估: {e}")
 
@@ -153,7 +156,7 @@ def _evaluate_policy_safe(model: Any, test_env: Any, n_episodes: int) -> tuple[f
 
 
 def _collect_episode_data_enhanced(
-    model: Any, env: Any, n_episodes: int, enhanced_config: dict[str, Any]
+    model: Any, env: Any, n_episodes: int, enhanced_config: dict[str, Any],
 ) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
     """收集增强的回合数据"""
     if not GYM_AVAILABLE:
@@ -171,11 +174,11 @@ def _collect_episode_data_enhanced(
 
             done = False
             step = 0
-            max_steps = enhanced_config.get('max_steps_per_episode', 1000)
+            max_steps = enhanced_config.get("max_steps_per_episode", 1000)
 
             while not done and step < max_steps:
                 # 获取动作
-                if hasattr(model, 'predict'):
+                if hasattr(model, "predict"):
                     action, _ = model.predict(obs, deterministic=True)
                 else:
                     # 随机动作作为后备
@@ -185,34 +188,34 @@ def _collect_episode_data_enhanced(
                 obs, reward, done, truncated, info = env.step(action)
 
                 # 记录投资组合数据
-                portfolio_value = info.get('portfolio_value', 10000 + step * 10)
+                portfolio_value = info.get("portfolio_value", 10000 + step * 10)
                 episode_portfolio.append(
                     {
-                        'episode': episode,
-                        'step': step,
-                        'portfolio_value': portfolio_value,
-                        'reward': reward,
-                        'action': action,
-                    }
+                        "episode": episode,
+                        "step": step,
+                        "portfolio_value": portfolio_value,
+                        "reward": reward,
+                        "action": action,
+                    },
                 )
 
                 # 记录交易数据
-                if info.get('trade_executed', False):
+                if info.get("trade_executed", False):
                     episode_trades.append(
                         {
-                            'episode': episode,
-                            'step': step,
-                            'action': action,
-                            'price': info.get('price', 100.0),
-                            'quantity': info.get('quantity', 1),
-                            'trade_type': info.get('trade_type', 'buy'),
-                        }
+                            "episode": episode,
+                            "step": step,
+                            "action": action,
+                            "price": info.get("price", 100.0),
+                            "quantity": info.get("quantity", 1),
+                            "trade_type": info.get("trade_type", "buy"),
+                        },
                     )
 
                 step += 1
 
                 # 检查是否被截断
-                if hasattr(env, 'truncated') and env.truncated:
+                if hasattr(env, "truncated") and env.truncated:
                     done = True
 
             portfolio_values.extend(episode_portfolio)
@@ -238,9 +241,7 @@ def _calculate_rl_enhanced_metrics(
 
     使用MetricType驱动的分类逻辑，确保指标按类型组织生成
     """
-
     # 分类初始化指标 - 按MetricType组织
-    metric_values = {}
 
     # RETURN类指标计算
     total_return = 0.0
@@ -282,8 +283,8 @@ def _calculate_rl_enhanced_metrics(
     # 从投资组合历史计算指标
     if not portfolio_history.empty:
         # RETURN类指标
-        initial_value = portfolio_history['portfolio_value'].iloc[0]
-        final_value = portfolio_history['portfolio_value'].iloc[-1]
+        initial_value = portfolio_history["portfolio_value"].iloc[0]
+        final_value = portfolio_history["portfolio_value"].iloc[-1]
         total_return = (final_value - initial_value) / initial_value
 
         # 假设年化（简化）
@@ -293,7 +294,7 @@ def _calculate_rl_enhanced_metrics(
         alpha = annualized_return - 0.02  # 假设无风险利率2%
 
         # RISK类指标
-        returns = portfolio_history['portfolio_value'].pct_change().dropna()
+        returns = portfolio_history["portfolio_value"].pct_change().dropna()
         if len(returns) > 1:
             volatility = returns.std() * np.sqrt(252)
 
@@ -309,18 +310,27 @@ def _calculate_rl_enhanced_metrics(
 
             # 下行偏差
             negative_returns = returns[returns < 0]
-            downside_deviation = negative_returns.std() * np.sqrt(252) if len(negative_returns) > 0 else 0.0
+            downside_deviation = (
+                negative_returns.std() * np.sqrt(252)
+                if len(negative_returns) > 0 else 0.0
+            )
 
             # EFFICIENCY类指标
-            sharpe_ratio = returns.mean() / returns.std() * np.sqrt(252) if returns.std() > 0 else 0.0
-            sortino_ratio = returns.mean() / downside_deviation * np.sqrt(252) if downside_deviation > 0 else 0.0
+            sharpe_ratio = (
+                returns.mean() / returns.std() * np.sqrt(252)
+                if returns.std() > 0 else 0.0
+            )
+            sortino_ratio = (
+                returns.mean() / downside_deviation * np.sqrt(252)
+                if downside_deviation > 0 else 0.0
+            )
             calmar_ratio = annualized_return / abs(max_drawdown) if max_drawdown != 0 else 0.0
             information_ratio = sharpe_ratio  # 简化版本
 
     # 从交易历史计算BEHAVIORAL和STABILITY指标
     if trade_history:
-        profitable_trades = [t for t in trade_history if t.get('profit', 0) > 0]
-        loss_trades = [t for t in trade_history if t.get('profit', 0) < 0]
+        profitable_trades = [t for t in trade_history if t.get("profit", 0) > 0]
+        loss_trades = [t for t in trade_history if t.get("profit", 0) < 0]
 
         # STABILITY类指标
         winning_trades = len(profitable_trades)
@@ -328,15 +338,15 @@ def _calculate_rl_enhanced_metrics(
         win_rate = winning_trades / len(trade_history)
 
         if profitable_trades and loss_trades:
-            avg_profit = np.mean([t['profit'] for t in profitable_trades])
-            avg_loss = np.mean([t['profit'] for t in loss_trades])
+            avg_profit = np.mean([t["profit"] for t in profitable_trades])
+            avg_loss = np.mean([t["profit"] for t in loss_trades])
             profit_factor = abs(avg_profit / avg_loss) if avg_loss != 0 else 0.0
 
         # BEHAVIORAL类指标
         trade_frequency = len(trade_history) / max(len(portfolio_history), 1) * 252  # 年化交易频率
 
         if trade_history:
-            durations = [t.get('duration', 1) for t in trade_history]
+            durations = [t.get("duration", 1) for t in trade_history]
             avg_trade_duration = np.mean(durations)
             avg_holding_period = avg_trade_duration
 
@@ -354,14 +364,19 @@ def _calculate_rl_enhanced_metrics(
     stability_score = consistency_score
 
     # OVERALL指标
-    overall_fitness = sharpe_ratio * 0.3 + win_rate * 0.2 + consistency_score * 0.2 + (1.0 - abs(max_drawdown)) * 0.3
+    overall_fitness = (
+        sharpe_ratio * 0.3 + win_rate * 0.2 +
+        consistency_score * 0.2 + (1.0 - abs(max_drawdown)) * 0.3
+    )
 
     # 按MetricType分类的日志记录
     logger.debug("RL指标按类型生成完成")
     logger.debug(f"RETURN类: total_return={total_return:.4f}, alpha={alpha:.4f}")
     logger.debug(f"RISK类: volatility={volatility:.4f}, max_drawdown={max_drawdown:.4f}")
-    logger.debug(f"EFFICIENCY类: sharpe_ratio={sharpe_ratio:.4f}, calmar_ratio={calmar_ratio:.4f}")
-    logger.debug(f"STABILITY类: win_rate={win_rate:.4f}, consistency_score={consistency_score:.4f}")
+    logger.debug(f"EFFICIENCY类: sharpe_ratio={sharpe_ratio:.4f}, "
+                f"calmar_ratio={calmar_ratio:.4f}")
+    logger.debug(f"STABILITY类: win_rate={win_rate:.4f}, "
+                f"consistency_score={consistency_score:.4f}")
     logger.debug(f"OVERALL类: overall_fitness={overall_fitness:.4f}")
 
     return PerformanceMetrics(
@@ -424,7 +439,7 @@ def _safe_to_dict(df: pd.DataFrame) -> list[dict[str, Any]]:
     if df is None or df.empty:
         return []
     try:
-        records = df.to_dict('records')
+        records = df.to_dict("records")
         # 确保返回类型为 list[dict[str, Any]]
         return [{str(k): v for k, v in record.items()} for record in records]
     except Exception as e:
@@ -432,7 +447,11 @@ def _safe_to_dict(df: pd.DataFrame) -> list[dict[str, Any]]:
         return []
 
 
-def _create_fallback_result(config: EvaluationConfig, model_or_engine: Any, error_message: str) -> EvaluationResult:
+def _create_fallback_result(
+    config: EvaluationConfig,
+    model_or_engine: Any,
+    error_message: str,
+) -> EvaluationResult:
     """创建后备评估结果"""
     return EvaluationResult(
         evaluator_type=EvaluatorType.RL_UNIFIED,
@@ -446,7 +465,7 @@ def _create_fallback_result(config: EvaluationConfig, model_or_engine: Any, erro
         evaluation_end_time=datetime.datetime.now(),
         evaluation_duration_seconds=0.0,
         metadata={
-            'model_name': getattr(model_or_engine, 'model_name', 'unknown'),
-            'evaluation_type': 'rl_enhanced_fallback',
+            "model_name": getattr(model_or_engine, "model_name", "unknown"),
+            "evaluation_type": "rl_enhanced_fallback",
         },
     )

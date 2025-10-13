@@ -46,7 +46,7 @@ def check_minimal_baseline():
     print("🔍 检查最小基线要求")
 
     # 1. 编码检查
-    success, output = run_command("python scripts/check_encoding.py", "编码检查")
+    success, output = run_command("python scripts/check_encoding_clean.py", "编码检查")
 
     if not success:
         print("❌ 编码检查失败")

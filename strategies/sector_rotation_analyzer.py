@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-行业轮动分析器模块
+"""行业轮动分析器模块
 
 用于分析和预测行业轮动趋势，为投资决策提供参考
 """
@@ -17,14 +16,14 @@ class SectorRotationAnalyzer:
     """行业轮动分析器类"""
 
     def __init__(self, config: dict[str, Any] | None = None):
-        """
-        初始化行业轮动分析器
+        """初始化行业轮动分析器
 
         Args:
             config: 配置参数字典，可包含:
                 - lookback_period: 回看周期（天数）
                 - momentum_window: 动量计算窗口
                 - volatility_window: 波动率计算窗口
+
         """
         self.config = config or {}
         self.lookback_period = self.config.get("lookback_period", 60)
@@ -33,14 +32,13 @@ class SectorRotationAnalyzer:
 
         logger.info(
             f"行业轮动分析器初始化完成，"
-            f"回看周期: {self.lookback_period}天，动量窗口: {self.momentum_window}天"
+            f"回看周期: {self.lookback_period}天，动量窗口: {self.momentum_window}天",
         )
 
     def analyze_sector_rotation(
-        self, returns: pd.DataFrame, market_returns: pd.Series, sector_data: dict[str, pd.DataFrame]
+        self, returns: pd.DataFrame, market_returns: pd.Series, sector_data: dict[str, pd.DataFrame],
     ) -> dict[str, Any]:
-        """
-        分析行业轮动趋势
+        """分析行业轮动趋势
 
         Args:
             returns: 各行业收益率数据，列为行业代码，行为日期
@@ -53,6 +51,7 @@ class SectorRotationAnalyzer:
                 - relative_strength: 相对强度
                 - volatility: 波动率
                 - recommendations: 投资建议
+
         """
         try:
             if returns.empty or market_returns.empty:
@@ -76,12 +75,12 @@ class SectorRotationAnalyzer:
 
             # 生成轮动信号
             rotation_signals = self._generate_rotation_signals(
-                relative_strength, volatility, market_returns
+                relative_strength, volatility, market_returns,
             )
 
             # 生成投资建议
             recommendations = self._generate_recommendations(
-                relative_strength, volatility, sector_heat
+                relative_strength, volatility, sector_heat,
             )
 
             return {
@@ -104,10 +103,9 @@ class SectorRotationAnalyzer:
             }
 
     def _calculate_relative_strength(
-        self, sector_returns: pd.DataFrame, market_returns: pd.Series
+        self, sector_returns: pd.DataFrame, market_returns: pd.Series,
     ) -> pd.Series:
-        """
-        计算行业相对强度
+        """计算行业相对强度
 
         Args:
             sector_returns: 行业收益率数据
@@ -115,6 +113,7 @@ class SectorRotationAnalyzer:
 
         Returns:
             pd.Series: 各行业相对强度值
+
         """
         try:
             # 计算行业相对于市场的超额收益
@@ -129,14 +128,14 @@ class SectorRotationAnalyzer:
             return pd.Series(dtype=float)
 
     def _calculate_volatility(self, sector_returns: pd.DataFrame) -> pd.Series:
-        """
-        计算行业波动率
+        """计算行业波动率
 
         Args:
             sector_returns: 行业收益率数据
 
         Returns:
             pd.Series: 各行业波动率
+
         """
         try:
             # 计算滚动波动率
@@ -148,14 +147,14 @@ class SectorRotationAnalyzer:
             return pd.Series(dtype=float)
 
     def _calculate_sector_heat(self, sector_data: dict[str, pd.DataFrame]) -> pd.Series:
-        """
-        计算行业热度
+        """计算行业热度
 
         Args:
             sector_data: 行业基本面数据
 
         Returns:
             pd.Series: 各行业热度值
+
         """
         try:
             heat_scores = {}
@@ -185,10 +184,9 @@ class SectorRotationAnalyzer:
             return pd.Series(dtype=float)
 
     def _generate_rotation_signals(
-        self, relative_strength: pd.Series, volatility: pd.Series, market_returns: pd.Series
+        self, relative_strength: pd.Series, volatility: pd.Series, market_returns: pd.Series,
     ) -> dict[str, str]:
-        """
-        生成轮动信号
+        """生成轮动信号
 
         Args:
             relative_strength: 相对强度
@@ -197,6 +195,7 @@ class SectorRotationAnalyzer:
 
         Returns:
             Dict[str, str]: 轮动信号字典
+
         """
         signals = {}
 
@@ -216,13 +215,12 @@ class SectorRotationAnalyzer:
                         signals[sector] = "rotation_in"
                     else:
                         signals[sector] = "rotation_out"
-                else:  # bear market
-                    if rs > 0.01 and vol < 0.2:
-                        signals[sector] = "defensive_rotation_in"
-                    elif rs > 0:
-                        signals[sector] = "rotation_in"
-                    else:
-                        signals[sector] = "rotation_out"
+                elif rs > 0.01 and vol < 0.2:
+                    signals[sector] = "defensive_rotation_in"
+                elif rs > 0:
+                    signals[sector] = "rotation_in"
+                else:
+                    signals[sector] = "rotation_out"
 
         except Exception as e:
             logger.error(f"生成轮动信号失败: {e}")
@@ -230,10 +228,9 @@ class SectorRotationAnalyzer:
         return signals
 
     def _generate_recommendations(
-        self, relative_strength: pd.Series, volatility: pd.Series, sector_heat: pd.Series
+        self, relative_strength: pd.Series, volatility: pd.Series, sector_heat: pd.Series,
     ) -> dict[str, str]:
-        """
-        生成投资建议
+        """生成投资建议
 
         Args:
             relative_strength: 相对强度
@@ -242,6 +239,7 @@ class SectorRotationAnalyzer:
 
         Returns:
             Dict[str, str]: 投资建议字典
+
         """
         recommendations = {}
 
@@ -303,11 +301,11 @@ class SectorRotationAnalyzer:
         return recommendations
 
     def update_config(self, new_config: dict[str, Any]):
-        """
-        更新配置参数
+        """更新配置参数
 
         Args:
             new_config: 新的配置参数字典
+
         """
         self.config.update(new_config)
         self.lookback_period = self.config.get("lookback_period", self.lookback_period)
@@ -317,11 +315,11 @@ class SectorRotationAnalyzer:
         logger.info(f"配置已更新: {new_config}")
 
     def get_status(self) -> dict[str, Any]:
-        """
-        获取分析器状态
+        """获取分析器状态
 
         Returns:
             Dict[str, Any]: 分析器状态信息
+
         """
         return {
             "analyzer_name": "SectorRotationAnalyzer",
@@ -333,13 +331,13 @@ class SectorRotationAnalyzer:
 
 
 def create_sector_rotation_analyzer(config: dict[str, Any] | None = None) -> SectorRotationAnalyzer:
-    """
-    创建行业轮动分析器实例的工厂函数
+    """创建行业轮动分析器实例的工厂函数
 
     Args:
         config: 配置参数
 
     Returns:
         SectorRotationAnalyzer: 行业轮动分析器实例
+
     """
     return SectorRotationAnalyzer(config)

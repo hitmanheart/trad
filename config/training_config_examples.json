@@ -1,0 +1,360 @@
+{
+  "training_config_examples": {
+    "description": "训练配置示例 - 展示不同场景下的配置使用方法",
+    
+    "basic_ppo_training": {
+      "description": "基础PPO训练配置",
+      "training": {
+        "algorithm": "ppo",
+        "epochs": 100,
+        "batch_size": 32,
+        "learning_rate": 0.001,
+        "evaluation_episodes": 100,
+        "validation_split": 0.2,
+        "algorithm_specific": {
+          "ppo": {
+            "rl_params": {
+              "n_steps": 2048,
+              "gamma": 0.99,
+              "gae_lambda": 0.95,
+              "clip_range": 0.2,
+              "ent_coef": 0.01,
+              "vf_coef": 0.5,
+              "max_grad_norm": 0.5
+            }
+          }
+        },
+        "parameter_conversion": {
+          "enabled": true,
+          "validation": true,
+          "auto_mapping": true,
+          "strict_mode": false
+        },
+        "environment": {
+          "parallel_envs": 1,
+          "seed": 42,
+          "deterministic": false,
+          "device": "auto"
+        }
+      }
+    },
+    
+    "supervised_learning": {
+      "description": "监督学习配置示例",
+      "training": {
+        "algorithm": "supervised",
+        "epochs": 200,
+        "batch_size": 64,
+        "learning_rate": 0.0001,
+        "evaluation_episodes": 50,
+        "validation_split": 0.3,
+        "algorithm_specific": {
+          "supervised": {
+            "sl_params": {
+              "optimizer": "adam",
+              "loss_function": "mse",
+              "weight_decay": 0.0001,
+              "scheduler": "cosine"
+            }
+          }
+        },
+        "parameter_conversion": {
+          "enabled": true,
+          "validation": true,
+          "auto_mapping": true,
+          "strict_mode": true
+        },
+        "environment": {
+          "parallel_envs": 1,
+          "seed": 123,
+          "deterministic": true,
+          "device": "cuda"
+        }
+      }
+    },
+    
+    "sac_training": {
+      "description": "SAC算法训练配置",
+      "training": {
+        "algorithm": "sac",
+        "epochs": 150,
+        "batch_size": 128,
+        "learning_rate": 0.0003,
+        "evaluation_episodes": 200,
+        "validation_split": 0.25,
+        "algorithm_specific": {
+          "sac": {
+            "rl_params": {
+              "buffer_size": 1000000,
+              "tau": 0.005,
+              "gamma": 0.99,
+              "target_update_interval": 1,
+              "gradient_steps": 1
+            }
+          }
+        },
+        "parameter_conversion": {
+          "enabled": true,
+          "validation": true,
+          "auto_mapping": true,
+          "strict_mode": false
+        },
+        "environment": {
+          "parallel_envs": 4,
+          "seed": 456,
+          "deterministic": false,
+          "device": "auto"
+        }
+      }
+    },
+    
+    "parameter_conversion_example": {
+      "description": "参数转换功能示例 - 展示如何使用别名和映射",
+      "training": {
+        "algorithm": "ppo",
+        "ep": 100,
+        "bs": 32,
+        "lr": 0.001,
+        "evaluation_episodes": 100,
+        "validation_split": 0.2,
+        "algorithm_specific": {
+          "ppo": {
+            "rl_params": {
+              "steps": 2048,
+              "discount": 0.99,
+              "lambda": 0.95,
+              "clip_range": 0.2,
+              "ent_coef": 0.01,
+              "vf_coef": 0.5,
+              "max_grad_norm": 0.5
+            }
+          }
+        },
+        "parameter_conversion": {
+          "enabled": true,
+          "validation": true,
+          "auto_mapping": true,
+          "strict_mode": false,
+          "mapping_rules": {
+            "common": {
+              "lr": "learning_rate",
+              "bs": "batch_size",
+              "ep": "epochs"
+            },
+            "ppo_specific": {
+              "steps": "n_steps",
+              "discount": "gamma",
+              "lambda": "gae_lambda"
+            }
+          }
+        }
+      }
+    },
+    
+    "multi_algorithm_config": {
+      "description": "多算法配置示例 - 包含所有算法的参数",
+      "training": {
+        "algorithm": "ppo",
+        "epochs": 100,
+        "batch_size": 32,
+        "learning_rate": 0.001,
+        "evaluation_episodes": 100,
+        "validation_split": 0.2,
+        "algorithm_specific": {
+          "ppo": {
+            "rl_params": {
+              "n_steps": 2048,
+              "gamma": 0.99,
+              "gae_lambda": 0.95,
+              "clip_range": 0.2,
+              "ent_coef": 0.01,
+              "vf_coef": 0.5,
+              "max_grad_norm": 0.5
+            }
+          },
+          "supervised": {
+            "sl_params": {
+              "optimizer": "adam",
+              "loss_function": "mse",
+              "weight_decay": 0.0001,
+              "scheduler": "cosine"
+            }
+          },
+          "sac": {
+            "rl_params": {
+              "buffer_size": 1000000,
+              "tau": 0.005,
+              "gamma": 0.99,
+              "target_update_interval": 1,
+              "gradient_steps": 1
+            }
+          }
+        },
+        "parameter_conversion": {
+          "enabled": true,
+          "validation": true,
+          "auto_mapping": true,
+          "strict_mode": false
+        },
+        "environment": {
+          "parallel_envs": 1,
+          "seed": 42,
+          "deterministic": false,
+          "device": "auto"
+        }
+      }
+    },
+    
+    "production_config": {
+      "description": "生产环境配置示例 - 包含完整的日志和保存配置",
+      "training": {
+        "algorithm": "ppo",
+        "epochs": 500,
+        "batch_size": 32,
+        "learning_rate": 0.0001,
+        "evaluation_episodes": 200,
+        "validation_split": 0.3,
+        "algorithm_specific": {
+          "ppo": {
+            "rl_params": {
+              "n_steps": 2048,
+              "gamma": 0.99,
+              "gae_lambda": 0.95,
+              "clip_range": 0.2,
+              "ent_coef": 0.01,
+              "vf_coef": 0.5,
+              "max_grad_norm": 0.5
+            }
+          }
+        },
+        "parameter_conversion": {
+          "enabled": true,
+          "validation": true,
+          "auto_mapping": true,
+          "strict_mode": true
+        },
+        "environment": {
+          "parallel_envs": 4,
+          "seed": 42,
+          "deterministic": false,
+          "device": "cuda"
+        },
+        "evaluation": {
+          "enabled": true,
+          "frequency": 10,
+          "episodes": 200,
+          "deterministic": true,
+          "metrics": [
+            "total_return",
+            "sharpe_ratio",
+            "max_drawdown",
+            "win_rate",
+            "profit_factor"
+          ]
+        },
+        "model_saving": {
+          "enabled": true,
+          "save_frequency": 50,
+          "save_best_only": true,
+          "save_path": "models/production",
+          "checkpoint": {
+            "enabled": true,
+            "frequency": 25,
+            "max_to_keep": 10
+          }
+        },
+        "logging": {
+          "enabled": true,
+          "level": "INFO",
+          "log_frequency": 10,
+          "tensorboard": {
+            "enabled": true,
+            "log_dir": "logs/production"
+          },
+          "audit": {
+            "enabled": true,
+            "stage": "production_training",
+            "trace_id_enabled": true
+          }
+        }
+      }
+    },
+    
+    "debug_config": {
+      "description": "调试配置示例 - 快速验证和调试",
+      "training": {
+        "algorithm": "supervised",
+        "epochs": 5,
+        "batch_size": 8,
+        "learning_rate": 0.01,
+        "evaluation_episodes": 10,
+        "validation_split": 0.1,
+        "algorithm_specific": {
+          "supervised": {
+            "sl_params": {
+              "optimizer": "sgd",
+              "loss_function": "mae",
+              "weight_decay": 0.001,
+              "scheduler": "step"
+            }
+          }
+        },
+        "parameter_conversion": {
+          "enabled": true,
+          "validation": true,
+          "auto_mapping": true,
+          "strict_mode": false
+        },
+        "environment": {
+          "parallel_envs": 1,
+          "seed": 999,
+          "deterministic": true,
+          "device": "cpu"
+        },
+        "evaluation": {
+          "enabled": true,
+          "frequency": 1,
+          "episodes": 5,
+          "deterministic": true
+        },
+        "logging": {
+          "enabled": true,
+          "level": "DEBUG",
+          "log_frequency": 1,
+          "audit": {
+            "enabled": true,
+            "stage": "debug_training",
+            "trace_id_enabled": true
+          }
+        }
+      }
+    }
+  },
+  
+  "usage_instructions": {
+    "description": "使用说明",
+    "steps": [
+      "1. 选择合适的配置示例作为起点",
+      "2. 根据具体需求修改参数值",
+      "3. 使用UnifiedConfigManagerV2加载配置",
+      "4. 通过DI容器获取训练服务",
+      "5. 启动训练流程"
+    ],
+    "code_example": {
+      "python": [
+        "from config.unified_config_v2 import get_training_config",
+        "from zinfra.di.service_locator import ServiceLocator",
+        "",
+        "# 获取训练配置",
+        "training_config = get_training_config()",
+        "",
+        "# 获取训练服务",
+        "service_locator = ServiceLocator.get_instance()",
+        "training_engine = service_locator.get_service('opportunistic_training_engine')",
+        "",
+        "# 启动训练",
+        "training_engine.train(training_config)"
+      ]
+    }
+  }
+}

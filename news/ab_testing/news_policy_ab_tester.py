@@ -1,5 +1,4 @@
-"""
-新闻策略A/B测试框架
+"""新闻策略A/B测试框架
 用于实现BayesianABPolicy的扩展实现
 """
 
@@ -7,18 +6,16 @@ from typing import Any
 
 import pandas as pd  # type: ignore
 
-from core.governance.canary_policy import BayesianABPolicy
+from zservices.governance.canary_policy import BayesianABPolicy
 
 
 class NewsPolicyABTester(BayesianABPolicy):
-    """
-    新闻策略A/B测试框架
+    """新闻策略A/B测试框架
     扩展实现，添加新闻策略实验配置
     """
 
     def __init__(self, config: dict[str, Any] | None = None):
-        """
-        初始化新闻策略A/B测试器
+        """初始化新闻策略A/B测试器
         Args:
             config: 实验配置
                 - promotion_threshold: 晋升阈值(默认0.95)
@@ -34,10 +31,9 @@ class NewsPolicyABTester(BayesianABPolicy):
         }
 
     def setup_news_experiment(
-        self, variants: list[str], experiment_type: str = "news_weight"
+        self, variants: list[str], experiment_type: str = "news_weight",
     ) -> dict[str, Any]:
-        """
-        设置新闻策略对比实验
+        """设置新闻策略对比实验
 
         Args:
             variants: 实验变体名称列表
@@ -45,6 +41,7 @@ class NewsPolicyABTester(BayesianABPolicy):
 
         Returns:
             实验配置信息
+
         """
         experiment_config = {
             "variants": variants,
@@ -61,8 +58,7 @@ class NewsPolicyABTester(BayesianABPolicy):
         challenger_data: pd.DataFrame,
         experiment_type: str = "news_weight",
     ) -> dict[str, Any]:
-        """
-        评估新闻策略影响
+        """评估新闻策略影响
 
         Args:
             champion_data: 冠军策略相关数据
@@ -71,6 +67,7 @@ class NewsPolicyABTester(BayesianABPolicy):
 
         Returns:
             评估结果包含新闻策略相关指标
+
         """
         # 调用父类的评估方法
         # base_evaluation = super().evaluate(champion_data, challenger_data)
@@ -92,8 +89,7 @@ class NewsPolicyABTester(BayesianABPolicy):
         challenger_data: pd.DataFrame,
         experiment_type: str,
     ) -> dict[str, float]:
-        """
-        计算新闻策略相关指标
+        """计算新闻策略相关指标
 
         Args:
             champion_data: 冠军数据
@@ -102,6 +98,7 @@ class NewsPolicyABTester(BayesianABPolicy):
 
         Returns:
             新闻策略相关指标
+
         """
         metrics: dict[str, float] = {}
         # 临时实现，仅计算差异指标
@@ -126,14 +123,14 @@ class NewsPolicyABTester(BayesianABPolicy):
         return metrics
 
     def get_experiment_summary(self, experiment_id: str) -> dict[str, Any]:
-        """
-        获取实验摘要
+        """获取实验摘要
 
         Args:
             experiment_id: 实验ID
 
         Returns:
             实验摘要信息
+
         """
         return {
             "experiment_id": experiment_id,

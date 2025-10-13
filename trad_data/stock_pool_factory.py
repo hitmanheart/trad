@@ -2,16 +2,17 @@
 
 提供统一的StockPoolManager实例创建和管理机制，
 确保DataLoader正确注入，避免重复创建和配置问题。
-支持从统一配置中读取数据源设置，避免硬编码。"""
+支持从统一配置中读取数据源设置，避免硬编码。
+"""
 
 import logging
 from threading import Lock
 from typing import Any, Optional
 
 from config.unified_config_v2 import get_data_source_config
-from core.data_manager_factory import get_loader
 from trad_data.loader.data_loader import DataLoader
 from trad_data.stock_pool_manager import StockPoolManager
+from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
 
 
 class StockPoolManagerFactory:
@@ -42,7 +43,7 @@ class StockPoolManagerFactory:
             self.logger.info("StockPoolManagerFactory 初始化完成")
 
     def get_stock_pool_manager(
-        self, config_manager: Any | None = None, force_recreate: bool = False
+        self, config_manager: Any | None = None, force_recreate: bool = False,
     ) -> StockPoolManager:
         """获取StockPoolManager实例
 
@@ -52,6 +53,7 @@ class StockPoolManagerFactory:
 
         Returns:
             配置好DataLoader的StockPoolManager实例
+
         """
         with self._lock:
             if self._stock_pool_manager is None or force_recreate:
@@ -64,6 +66,7 @@ class StockPoolManagerFactory:
 
         Args:
             config_manager: 配置管理器实例
+
         """
         try:
             # 创建StockPoolManager实例
@@ -90,6 +93,7 @@ class StockPoolManagerFactory:
 
         Returns:
             DataLoader实例
+
         """
         try:
             # 从统一配置中获取数据源设置
@@ -98,7 +102,7 @@ class StockPoolManagerFactory:
 
             # 获取股票基础信息的数据源优先级
             stock_basic_sources = source_priority.get(
-                "stock_basic", ["tushare", "akshare", "baostock"]
+                "stock_basic", ["tushare", "akshare", "baostock"],
             )
 
             # 使用优先级最高的数据源
@@ -107,18 +111,21 @@ class StockPoolManagerFactory:
             self.logger.info(f"使用数据源: {preferred_source}，优先级: {stock_basic_sources}")
 
             # 创建DataLoader实例
-            return get_loader(singleton=True, source=preferred_source)
+            return get_unified_data_manager_factory().get_instance(
+                source=preferred_source,
+            ).get_loader()
 
         except Exception as e:
             self.logger.warning(f"从配置获取数据源失败，使用默认tushare: {e}")
             # 降级到默认的tushare数据源
-            return get_loader(singleton=True, source="tushare")
+            return get_unified_data_manager_factory().get_instance(source="tushare").get_loader()
 
     def get_data_loader(self) -> DataLoader | None:
         """获取DataLoader实例
 
         Returns:
             DataLoader实例
+
         """
         if self._data_loader is None:
             try:
@@ -145,6 +152,7 @@ class StockPoolManagerFactory:
 
         Returns:
             包含工厂状态的字典
+
         """
         return {
             "stock_pool_manager_created": self._stock_pool_manager is not None,
@@ -158,6 +166,7 @@ class StockPoolManagerFactory:
 
         Returns:
             StockPoolManagerFactory实例
+
         """
         return get_stock_pool_manager_factory()
 
@@ -172,6 +181,7 @@ def get_stock_pool_manager_factory() -> StockPoolManagerFactory:
 
     Returns:
         StockPoolManagerFactory实例
+
     """
     global _factory_instance
     if _factory_instance is None:
@@ -189,6 +199,7 @@ def get_configured_stock_pool_manager(config_manager: Any | None = None) -> Stoc
 
     Returns:
         配置好DataLoader的StockPoolManager实例
+
     """
     factory = get_stock_pool_manager_factory()
     return factory.get_stock_pool_manager(config_manager)

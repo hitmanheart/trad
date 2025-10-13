@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-依赖检查脚本
+"""依赖检查脚本
 用于验证所有关键依赖是否正确安装，特别是在Docker 容器中的环境配置是否完整，以及检测缺失导致的问题。
 """
 
@@ -19,8 +18,7 @@ print(f"Python 路径已包含: {project_root in sys.path}")
 
 
 def check_dependencies(dep_list: list[str], check_type: str) -> dict[str, bool]:
-    """
-    依赖检查函数
+    """依赖检查函数
     :param dep_list: 要检查的依赖列表
     :param check_type: 检查类型，例如 "关键依赖" 或 "项目模块"
     :return: 包含检查结果的字典
@@ -42,8 +40,7 @@ def check_dependencies(dep_list: list[str], check_type: str) -> dict[str, bool]:
 
 
 def check_dotenv_functionality() -> bool:
-    """
-    额外检查dotenv 功能是否正常
+    """额外检查dotenv 功能是否正常
 
     :return: 如果功能正常返回True，否则返回False
     """
@@ -84,8 +81,7 @@ def check_dotenv_functionality() -> bool:
 
 
 def main() -> int:
-    """
-    主检查函数，执行各种检查并汇总结果
+    """主检查函数，执行各种检查并汇总结果
 
     :return: 成功返回 0，失败返回1
     """
@@ -143,9 +139,8 @@ def main() -> int:
     if not has_errors:
         print("✅ 所有检查通过!")
         return 0
-    else:
-        print("\n❌ 出现问题，请检查上述内容!")
-        return 1
+    print("\n❌ 出现问题，请检查上述内容!")
+    return 1
 
 
 if __name__ == "__main__":

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-本地数据加载器
+"""本地数据加载器
 从本地CSV文件直接读取股票数据，避免依赖API
 """
 
@@ -10,23 +9,22 @@ from pathlib import Path
 
 import pandas as pd
 
-from core.base.base_data_loader import BaseDataLoader
+from zinfra.base import BaseDataLoader
 
 logger = logging.getLogger(__name__)
 
 
 class LocalLoader(BaseDataLoader):
-    """
-    本地数据加载器
+    """本地数据加载器
     直接从本地CSV文件读取股票数据
     """
 
     def __init__(self, data_root: str = None):
-        """
-        初始化本地数据加载器
+        """初始化本地数据加载器
 
         Args:
             data_root: 数据根目录，默认为项目的trad_data/unified/raw目录
+
         """
         super().__init__()
 
@@ -58,6 +56,7 @@ class LocalLoader(BaseDataLoader):
 
         Returns:
             股票数据DataFrame
+
         """
         try:
             # 查找对应的CSV文件
@@ -92,12 +91,12 @@ class LocalLoader(BaseDataLoader):
             return None
 
     def load_stock_basic(self) -> pd.DataFrame:
-        """
-        从本地文件加载股票基本信息
+        """从本地文件加载股票基本信息
         优先读取basic目录下的stock_basic.csv文件，如果不存在则从daily目录扫描
 
         Returns:
             包含股票基本信息的DataFrame
+
         """
         try:
             # 首先尝试读取basic目录下的stock_basic.csv文件
@@ -110,11 +109,10 @@ class LocalLoader(BaseDataLoader):
                 if not df.empty:
                     logger.info(f"Successfully loaded {len(df)} stocks from basic file")
                     return df
-                else:
-                    logger.warning(f"Basic file is empty: {basic_file}")
+                logger.warning(f"Basic file is empty: {basic_file}")
             else:
                 logger.info(
-                    f"Basic file not found: {basic_file}, falling back to daily directory scan"
+                    f"Basic file not found: {basic_file}, falling back to daily directory scan",
                 )
 
             # 回退方案：扫描daily目录下的所有CSV文件
@@ -177,7 +175,7 @@ class LocalLoader(BaseDataLoader):
                                     "board": board,
                                     "list_status": "L",  # 假设都是上市状态
                                     "is_hs": "N",  # 默认非沪深通
-                                }
+                                },
                             )
 
                 except Exception as e:
@@ -204,7 +202,7 @@ class LocalLoader(BaseDataLoader):
                     "board": "area",
                     "list_status": "list_status",
                     "is_hs": "is_hs",
-                }
+                },
             )
 
             logger.info(f"Successfully loaded {len(df)} stocks from local files")
@@ -215,19 +213,18 @@ class LocalLoader(BaseDataLoader):
             return pd.DataFrame()
 
     def get_stock_basic(self) -> pd.DataFrame:
-        """
-        获取股票基本信息的别名方法
+        """获取股票基本信息的别名方法
 
         Returns:
             包含股票基本信息的DataFrame
+
         """
         return self.load_stock_basic()
 
     def load_stock_daily(
-        self, symbol: str, start_date: str = None, end_date: str = None
+        self, symbol: str, start_date: str = None, end_date: str = None,
     ) -> pd.DataFrame:
-        """
-        加载单只股票的日线数据
+        """加载单只股票的日线数据
 
         Args:
             symbol: 股票代码，如 '000001.SZ'
@@ -236,6 +233,7 @@ class LocalLoader(BaseDataLoader):
 
         Returns:
             股票日线数据DataFrame
+
         """
         try:
             # 查找对应的CSV文件 - 支持平铺存储格式
@@ -277,11 +275,11 @@ class LocalLoader(BaseDataLoader):
             return pd.DataFrame()
 
     def get_available_symbols(self) -> list[str]:
-        """
-        获取所有可用的股票代码
+        """获取所有可用的股票代码
 
         Returns:
             股票代码列表
+
         """
         try:
             csv_files = list(self.stock_daily_dir.glob("*.csv"))
@@ -312,8 +310,7 @@ class LocalLoader(BaseDataLoader):
         with_indicators: bool = False,
         **kwargs,
     ) -> pd.DataFrame:
-        """
-        加载股票数据的兼容性方法，用于保持与其他数据源接口一致
+        """加载股票数据的兼容性方法，用于保持与其他数据源接口一致
 
         Args:
             symbol: 股票代码，如 '000001.SZ'
@@ -324,16 +321,17 @@ class LocalLoader(BaseDataLoader):
 
         Returns:
             股票数据DataFrame
+
         """
         # 调用现有的load_stock_daily方法
         return self.load_stock_daily(symbol, start_date, end_date)
 
     def get_data_info(self) -> dict:
-        """
-        获取数据信息统计
+        """获取数据信息统计
 
         Returns:
             数据信息字典
+
         """
         try:
             symbols = self.get_available_symbols()

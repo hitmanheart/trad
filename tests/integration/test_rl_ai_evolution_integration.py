@@ -1,16 +1,9 @@
 """
 AI进化框架与RL评估系统集成测试
 
-验证AI进化框架与RL评估系统的协同工作，特别是111目录标准融合后的完整流程。
-
-测试覆盖：
-1. 个体配置解析与模型构建
-2. RL模型评估流程
-3. 性能指标计算与返回
-4. 111目录标准兼容性
-5. 向后兼容性验证
-6. 错误处理和降级机制
-"""
+验证AI进化框架与RL评估系统的协同工作，特别�?11目录标准融合后的完整流程�?
+测试覆盖�?1. 个体配置解析与模型构�?2. RL模型评估流程
+3. 性能指标计算与返�?4. 111目录标准兼容�?5. 向后兼容性验�?6. 错误处理和降级机�?"""
 
 
 import pytest
@@ -64,7 +57,7 @@ class TestEnhancedIndividualConfigIntegration:
         }
 
     def test_enhanced_individual_config_parsing(self, enhanced_individual_111_standard):
-        """测试增强个体配置解析（111目录标准）"""
+        """测试增强个体配置解析�?11目录标准�?""
         # 测试配置解析
         enhanced_config = EnhancedIndividualConfig.from_dict(enhanced_individual_111_standard)
         
@@ -83,8 +76,7 @@ class TestEnhancedIndividualConfigIntegration:
 
     def test_parameter_validation(self):
         """测试参数验证"""
-        # 测试无效学习率
-        with pytest.raises(ValueError):
+        # 测试无效学习�?        with pytest.raises(ValueError):
             EnhancedIndividualConfig(learning_rate=-1.0)
         
         # 测试无效批次大小
@@ -96,18 +88,16 @@ class TestEnhancedIndividualConfigIntegration:
             EnhancedIndividualConfig(model_type="INVALID_MODEL")
 
     def test_serialization_integration(self, enhanced_individual_111_standard):
-        """测试序列化集成"""
+        """测试序列化集�?""
         # 创建配置
         config = EnhancedIndividualConfig.from_dict(enhanced_individual_111_standard)
         
-        # 序列化
-        serialized = config.to_dict()
+        # 序列�?        serialized = config.to_dict()
         
         # 反序列化
         restored = EnhancedIndividualConfig.from_dict(serialized)
         
-        # 验证往返一致性
-        assert restored.model_type == config.model_type
+        # 验证往返一致�?        assert restored.model_type == config.model_type
         assert restored.learning_rate == config.learning_rate
         assert restored.batch_size == config.batch_size
         assert restored.policy_kwargs == config.policy_kwargs
@@ -129,15 +119,14 @@ class TestEnhancedIndividualConfigIntegration:
         
         config = EnhancedIndividualConfig.from_dict(legacy_config)
         
-        # 验证参数正确迁移到对应字段
-        assert config.algorithm_kwargs["gamma"] == 0.98
+        # 验证参数正确迁移到对应字�?        assert config.algorithm_kwargs["gamma"] == 0.98
         assert config.algorithm_kwargs["gae_lambda"] == 0.9
         assert config.policy_kwargs["net_arch"] == [128, 64]
         assert config.network_arch["activation"] == "sigmoid"
         assert config.network_arch["hidden_sizes"] == [128, 64]
 
     def test_backward_compatibility_config(self, legacy_individual):
-        """测试向后兼容性配置"""
+        """测试向后兼容性配�?""
         config = EnhancedIndividualConfig.from_dict(legacy_individual)
         
         # 验证基础参数
@@ -145,8 +134,7 @@ class TestEnhancedIndividualConfigIntegration:
         assert config.learning_rate == 7e-4
         assert config.batch_size == 64
         
-        # 验证迁移的参数
-        assert config.algorithm_kwargs["gamma"] == 0.98
+        # 验证迁移的参�?        assert config.algorithm_kwargs["gamma"] == 0.98
         assert config.policy_kwargs["net_arch"] == [128, 128]
 
 
@@ -169,32 +157,29 @@ class TestRLEvaluationConfigIntegration:
 
     def test_rl_evaluation_config_integration(self, rl_evaluation_config):
         """测试RL评估配置集成"""
-        # 验证配置正确性
-        assert rl_evaluation_config.evaluator_type == EvaluatorType.RL_UNIFIED
+        # 验证配置正确�?        assert rl_evaluation_config.evaluator_type == EvaluatorType.RL_UNIFIED
         assert rl_evaluation_config.evaluation_mode == EvaluationMode.TESTING
         assert rl_evaluation_config.n_eval_episodes == 20
         assert rl_evaluation_config.deterministic is True
 
     def test_performance_metrics_40_fields_compatibility(self):
-        """测试40字段性能指标兼容性"""
+        """测试40字段性能指标兼容�?""
         metrics = PerformanceMetrics()
         
-        # 验证40字段存在（基于之前的调研结果）
-        expected_fields = [
+        # 验证40字段存在（基于之前的调研结果�?        expected_fields = [
             'total_return', 'annualized_return', 'cumulative_return',
             'volatility', 'max_drawdown', 'var_95', 'cvar_95',
             'sharpe_ratio', 'sortino_ratio', 'calmar_ratio',
         ]
         
-        for field in expected_fields[:10]:  # 测试前10个字段
-            assert hasattr(metrics, field), f"缺少字段: {field}"
+        for field in expected_fields[:10]:  # 测试�?0个字�?            assert hasattr(metrics, field), f"缺少字段: {field}"
 
 
 class TestContractIntegration:
     """契约集成测试"""
 
     def test_contract_field_consistency(self):
-        """测试契约字段一致性"""
+        """测试契约字段一致�?""
         # 创建默认配置
         config = EnhancedIndividualConfig()
         
@@ -220,11 +205,10 @@ class TestContractIntegration:
         assert 'network_arch' in annotations
 
     def test_contract_default_values(self):
-        """测试契约默认值"""
+        """测试契约默认�?""
         config = EnhancedIndividualConfig()
         
-        # 验证默认值
-        assert config.model_type == "PPO"
+        # 验证默认�?        assert config.model_type == "PPO"
         assert config.learning_rate == 3e-4
         assert config.batch_size == 64
         assert isinstance(config.policy_kwargs, dict)
@@ -236,8 +220,7 @@ class TestContractIntegration:
         # 测试各种错误情况
         error_cases = [
             {"model_type": "INVALID_MODEL"},  # 无效模型类型
-            {"learning_rate": -1.0},  # 无效学习率
-            {"batch_size": 0},  # 无效批次大小
+            {"learning_rate": -1.0},  # 无效学习�?            {"batch_size": 0},  # 无效批次大小
         ]
         
         for error_case in error_cases:
@@ -245,7 +228,7 @@ class TestContractIntegration:
                 EnhancedIndividualConfig.from_dict(error_case)
 
     def test_111_standard_compatibility(self):
-        """测试111目录标准兼容性"""
+        """测试111目录标准兼容�?""
         # 111目录标准配置
         config_111 = {
             "model_type": "SAC",

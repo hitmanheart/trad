@@ -1,0 +1,44 @@
+# 进化能力增强配置
+evolution_enhancement:
+  # 可视化配置
+  visualization:
+    enabled: true
+    chart_config:
+      default_height: 400
+      color_palette: ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd']
+      animation_duration: 500
+    cache_config:
+      ttl_seconds: 30
+      max_cache_size: 100
+    refresh_config:
+      auto_refresh_enabled: true
+      refresh_interval_seconds: 30
+  
+  # 分区进化配置
+  zoned_evolution:
+    enabled: true
+    market_environment:
+      bull_market_threshold: 0.05    # 牛市阈值
+      bear_market_threshold: -0.05   # 熊市阈值
+      volatility_threshold: 0.02     # 波动率阈值
+      window_size: 20                # 分析窗口
+    parallel_execution:
+      enabled: true
+      max_workers: 4
+      timeout_seconds: 3600
+  
+  # 参数优化配置
+  parameter_optimization:
+    enabled: false  # 默认关闭，可选功能
+    default_config:
+      population_size: 50
+      generations: 100
+      mutation_rate: 0.1
+      crossover_rate: 0.8
+      elite_ratio: 0.1
+      early_stopping_patience: 20
+    reward_mechanism:
+      default_weights:
+        sharpe_ratio: 0.4
+        max_drawdown: 0.3
+        win_rate: 0.3

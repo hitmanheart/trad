@@ -21,9 +21,6 @@ from contracts.training_orchestrator_schema import (
     TrainingTaskStatus,
     TrainingTaskType,
 )
-from core.data_manager_factory import get_loader
-from core.data_source_helper import get_preferred_data_source
-from core.logging.log_config import get_logger
 from news.analyzers.news_policy_baseloader import BaseNewsLoader
 from news.entity_relation_extractor import EntityRelationExtractor
 from news.loaders.akshare_news_loader import AkShareNewsLoader
@@ -34,9 +31,13 @@ from strategies.ai_traders.unified_training_coordinator import (
     TrainingTask,
     UnifiedTrainingCoordinator,
 )
-from strategies.market_env_judge import MarketEnvJudge
 from strategies.risk.risk_manager import RiskManager
+from strategies.training_orchestrator import TrainingOrchestrator
 from trad_data.stock_pool_manager import StockPoolManager
+from zinfra.config.data_source_helper import get_preferred_data_source
+from zinfra.logging.log_config import get_logger
+from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
+from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 
 if TYPE_CHECKING:
     from trad_data.loader.data_loader import DataLoader
@@ -75,7 +76,7 @@ class TrainingManager(TrainingOrchestratorInterface):
         # 保留原有属性以支持向后兼容
         self.data_loader: DataLoader | None = None
         self.stock_pool_manager: StockPoolManager | None = None
-        self.market_judge: MarketEnvJudge | None = None
+        self.market_judge: MarketEnvJudgeService | None = None
         self.risk_manager: RiskManager | None = None
         self.traders: dict[str, StableTrader | TrendTrader | OpportunisticTrader] = {}
 
@@ -98,9 +99,12 @@ class TrainingManager(TrainingOrchestratorInterface):
             "task_queue_size": 100,
         }
 
+        # 初始化统一训练编排器
+        self.orchestrator = TrainingOrchestrator()
+
         # 任务管理
         self.task_coordinator = UnifiedTrainingCoordinator(
-            max_concurrent_tasks=self.orchestrator_config["max_concurrent_tasks"]
+            max_concurrent_tasks=self.orchestrator_config["max_concurrent_tasks"],
         )
         self.active_tasks: dict[str, TrainingTaskResult] = {}
         self.task_lock = threading.Lock()
@@ -130,7 +134,9 @@ class TrainingManager(TrainingOrchestratorInterface):
             self.data_loader = data_loader
         else:
             preferred_source = get_preferred_data_source("stock_basic")
-            self.data_loader = get_loader(singleton=True, source=preferred_source)
+            self.data_loader = get_unified_data_manager_factory().get_instance(
+                source=preferred_source,
+            ).get_loader()
             self.logger.info(f"TrainingManager使用数据源: {preferred_source}")
         self.stock_pool_manager = (
             stock_pool_manager if stock_pool_manager else StockPoolManager(get_config())
@@ -142,20 +148,131 @@ class TrainingManager(TrainingOrchestratorInterface):
         _news_loader = news_loader if news_loader else AkShareNewsLoader()
         _entity_extractor = entity_extractor if entity_extractor else EntityRelationExtractor()
 
-        self.market_judge = MarketEnvJudge(
-            news_loader=_news_loader,
-            entity_extractor=_entity_extractor,
-        )
+        self.market_judge = MarketEnvJudgeService()
         self.risk_manager = RiskManager()
         unified_config = get_config()
         self.traders = {
             "stable": StableTrader(
-                unified_config, news_loader=_news_loader, entity_extractor=_entity_extractor
+                unified_config, news_loader=_news_loader, entity_extractor=_entity_extractor,
             ),
             "trend": TrendTrader(unified_config),
             "opportunistic": OpportunisticTrader(unified_config),
         }
+
+        # 注册训练引擎到编排器
+        if hasattr(self, "orchestrator") and self.orchestrator:
+            self._register_training_engines()
+
         return self
+
+    def _register_training_engines(self):
+        """注册训练引擎到编排器"""
+        try:
+            from strategies.ai_traders.role_training_engines import (
+                ModelType,
+                RoleType,
+                TrainingConfig,
+                TrainingMode,
+                create_role_training_engine,
+            )
+
+            # 创建默认训练配置
+            default_config = TrainingConfig(
+                model_type=ModelType.NEURAL_NETWORK,
+                mode=TrainingMode.HYBRID,
+                epochs=100,
+                batch_size=32,
+                learning_rate=0.001,
+                validation_split=0.2,
+                seed=42,
+            )
+
+            # 注册各种角色的训练引擎
+            role_engines = {
+                "trend": create_role_training_engine(RoleType.TREND, default_config),
+                "opportunistic": create_role_training_engine(
+                    RoleType.OPPORTUNISTIC, default_config,
+                ),
+                "stable": create_role_training_engine(RoleType.STABLE, default_config),
+            }
+
+            for trader_type, engine in role_engines.items():
+                self.orchestrator.register_training_engine(trader_type, engine)
+                self.logger.info(f"已注册 {trader_type} 训练引擎")
+
+            # 注册MoE训练引擎
+            self._register_moe_training_engine()
+
+            self.logger.info("所有训练引擎注册完成")
+
+        except Exception as e:
+            self.logger.error(f"训练引擎注册失败: {e}")
+            # 不抛出异常，允许系统继续运行
+
+    def _register_moe_training_engine(self):
+        """注册MoE训练引擎"""
+        try:
+            from strategies.moe.moe_training_engine import MoETrainingConfig, MoETrainingEngine
+
+            # 创建MoE训练配置
+            moe_config = MoETrainingConfig(
+                # 基础训练配置
+                model_type="moe",
+                mode="hybrid",
+                epochs=100,
+                batch_size=32,
+                learning_rate=0.001,
+                validation_split=0.2,
+                seed=42,
+
+                # MoE特有配置
+                training_mode="joint",
+                joint_training_epochs=50,
+                gating_training_epochs=100,
+                expert_training_epochs=200,
+                num_experts=3,
+                gating_hidden_dims=[64, 32],
+
+                # 学习率调度
+                learning_rate_schedule={
+                    "gating": {"initial": 0.001, "decay": 0.95, "step_size": 10},
+                    "expert": {"initial": 0.0005, "decay": 0.9, "step_size": 15},
+                },
+
+                # 损失权重
+                loss_weights={
+                    "gating": 0.3,
+                    "expert": 0.7,
+                    "consistency": 0.1,
+                },
+
+                # 正则化
+                diversity_regularization=0.01,
+                sparsity_regularization=0.005,
+
+                # 早停和保存
+                early_stopping_patience=15,
+                model_save_interval=10,
+
+                # 审计配置
+                enable_detailed_logging=True,
+                log_expert_weights=True,
+                log_gating_decisions=True,
+            )
+
+            # 创建MoE训练引擎
+            moe_engine = MoETrainingEngine(
+                config=moe_config,
+                trader_id="moe_trader",
+            )
+
+            # 注册到编排器
+            self.orchestrator.register_training_engine("moe", moe_engine)
+            self.logger.info("已注册 MoE 训练引擎")
+
+        except Exception as e:
+            self.logger.error(f"MoE训练引擎注册失败: {e}")
+            # 不抛出异常，允许系统继续运行
 
     def _init_distributed(self) -> None:
         try:
@@ -167,7 +284,7 @@ class TrainingManager(TrainingOrchestratorInterface):
                 if self.use_distributed:
                     logger.info(
                         f"Distributed training enabled. Rank: {self.rank}, "
-                        f"World Size: {self.world_size}"
+                        f"World Size: {self.world_size}",
                     )
             else:
                 logger.info("Distributed training not enabled.")
@@ -179,7 +296,7 @@ class TrainingManager(TrainingOrchestratorInterface):
         """提交训练任务"""
         if not self.legacy_mode:
             # 新编排器模式：使用UnifiedTrainingCoordinator
-            from infra.jobs.data_update_scheduler import TaskPriority
+            from zinfra.jobs.data_update_scheduler import TaskPriority
 
             priority_mapping = {
                 TrainingTaskPriority.LOW: TaskPriority.LOW,
@@ -214,20 +331,19 @@ class TrainingManager(TrainingOrchestratorInterface):
             logger.info(f"任务已提交: {task_config.task_id}, 类型: {task_config.task_type.value}")
             return task_config.task_id
 
-        else:
-            # Legacy模式：直接处理
-            task_result = TrainingTaskResult(
-                task_id=task_config.task_id,
-                status=TrainingTaskStatus.PENDING,
-                config=task_config,
-                created_at=datetime.now(),
-            )
+        # Legacy模式：直接处理
+        task_result = TrainingTaskResult(
+            task_id=task_config.task_id,
+            status=TrainingTaskStatus.PENDING,
+            config=task_config,
+            created_at=datetime.now(),
+        )
 
-            with self.task_lock:
-                self.active_tasks[task_config.task_id] = task_result
+        with self.task_lock:
+            self.active_tasks[task_config.task_id] = task_result
 
-            logger.info(f"Legacy模式任务已提交: {task_config.task_id}")
-            return task_config.task_id
+        logger.info(f"Legacy模式任务已提交: {task_config.task_id}")
+        return task_config.task_id
 
     def get_task_status(self, task_id: str) -> TrainingTaskResult:
         """获取任务状态"""
@@ -282,11 +398,11 @@ class TrainingManager(TrainingOrchestratorInterface):
                             task_result.error_message = coordinator_task.error_message
 
                     logger.debug(
-                        f"任务状态同步: {task_id} {old_status.value} -> {new_status.value}"
+                        f"任务状态同步: {task_id} {old_status.value} -> {new_status.value}",
                     )
 
         except Exception as e:
-            logger.warning(f"任务状态同步失败 {task_id}: {str(e)}")
+            logger.warning(f"任务状态同步失败 {task_id}: {e!s}")
 
     def cancel_task(self, task_id: str) -> bool:
         """取消任务"""
@@ -308,13 +424,13 @@ class TrainingManager(TrainingOrchestratorInterface):
                     coordinator_result = self.task_coordinator.cancel_task(task_id)
                     logger.debug(f"协调器取消任务结果: {task_id} -> {coordinator_result}")
                 except Exception as e:
-                    logger.warning(f"通知协调器取消任务失败 {task_id}: {str(e)}")
+                    logger.warning(f"通知协调器取消任务失败 {task_id}: {e!s}")
 
             logger.info(f"任务已取消: {task_id}")
             return True
 
     def list_tasks(
-        self, status_filter: TrainingTaskStatus | None = None
+        self, status_filter: TrainingTaskStatus | None = None,
     ) -> list[TrainingTaskResult]:
         """列出任务"""
         with self.task_lock:
@@ -347,28 +463,28 @@ class TrainingManager(TrainingOrchestratorInterface):
                             t
                             for t in self.active_tasks.values()
                             if t.status == TrainingTaskStatus.PENDING
-                        ]
+                        ],
                     ),
                     "running_tasks": len(
                         [
                             t
                             for t in self.active_tasks.values()
                             if t.status == TrainingTaskStatus.RUNNING
-                        ]
+                        ],
                     ),
                     "completed_tasks": len(
                         [
                             t
                             for t in self.active_tasks.values()
                             if t.status == TrainingTaskStatus.COMPLETED
-                        ]
+                        ],
                     ),
                     "failed_tasks": len(
                         [
                             t
                             for t in self.active_tasks.values()
                             if t.status == TrainingTaskStatus.FAILED
-                        ]
+                        ],
                     ),
                     "coordinator_status": coordinator_status,
                 }
@@ -383,29 +499,31 @@ class TrainingManager(TrainingOrchestratorInterface):
                             t
                             for t in self.active_tasks.values()
                             if t.status == TrainingTaskStatus.PENDING
-                        ]
+                        ],
                     ),
                     "running_tasks": len(
                         [
                             t
                             for t in self.active_tasks.values()
                             if t.status == TrainingTaskStatus.RUNNING
-                        ]
+                        ],
                     ),
                     "completed_tasks": len(
                         [
                             t
                             for t in self.active_tasks.values()
                             if t.status == TrainingTaskStatus.COMPLETED
-                        ]
+                        ],
                     ),
                     "failed_tasks": len(
                         [
                             t
                             for t in self.active_tasks.values()
                             if t.status == TrainingTaskStatus.FAILED
-                        ]
+                        ],
                     ),
+                    "max_concurrent_tasks": self.orchestrator_config["max_concurrent_tasks"],
+                    "legacy_mode_enabled": self.legacy_mode,
                 }
 
     def stage_one_training(self, start_date: str, end_date: str) -> dict[str, Any]:
@@ -413,34 +531,32 @@ class TrainingManager(TrainingOrchestratorInterface):
         if self.legacy_mode:
             logger.info("使用向后兼容模式执行第一阶段训练")
             return self._legacy_stage_one_training(start_date, end_date)
-        else:
-            # 使用新的编排器模式
-            task_config = TrainingTaskConfig(
-                task_id=f"stage_one_{uuid.uuid4().hex[:8]}",
-                task_type=TrainingTaskType.STAGE_ONE,
-                priority=TrainingTaskPriority.HIGH,
-                parameters={"start_date": start_date, "end_date": end_date},
-                dependencies=[],
-            )
-            task_id = self.submit_task(task_config)
-            return {"task_id": task_id, "status": "submitted"}
+        # 使用新的编排器模式
+        task_config = TrainingTaskConfig(
+            task_id=f"stage_one_{uuid.uuid4().hex[:8]}",
+            task_type=TrainingTaskType.STAGE_ONE,
+            priority=TrainingTaskPriority.HIGH,
+            parameters={"start_date": start_date, "end_date": end_date},
+            dependencies=[],
+        )
+        task_id = self.submit_task(task_config)
+        return {"task_id": task_id, "status": "submitted"}
 
     def stage_two_training(self, recent_days: int = 5, training_rounds: int = 3) -> dict[str, Any]:
         """向后兼容的第二阶段训练接口"""
         if self.legacy_mode:
             logger.info("使用向后兼容模式执行第二阶段训练")
             return self._legacy_stage_two_training(recent_days, training_rounds)
-        else:
-            # 使用新的编排器模式
-            task_config = TrainingTaskConfig(
-                task_id=f"stage_two_{uuid.uuid4().hex[:8]}",
-                task_type=TrainingTaskType.STAGE_TWO,
-                priority=TrainingTaskPriority.HIGH,
-                parameters={"recent_days": recent_days, "training_rounds": training_rounds},
-                dependencies=[],
-            )
-            task_id = self.submit_task(task_config)
-            return {"task_id": task_id, "status": "submitted"}
+        # 使用新的编排器模式
+        task_config = TrainingTaskConfig(
+            task_id=f"stage_two_{uuid.uuid4().hex[:8]}",
+            task_type=TrainingTaskType.STAGE_TWO,
+            priority=TrainingTaskPriority.HIGH,
+            parameters={"recent_days": recent_days, "training_rounds": training_rounds},
+            dependencies=[],
+        )
+        task_id = self.submit_task(task_config)
+        return {"task_id": task_id, "status": "submitted"}
 
     def _legacy_stage_one_training(self, start_date: str, end_date: str) -> dict[str, Any]:
         """原有的第一阶段训练实现（向后兼容）"""
@@ -468,7 +584,7 @@ class TrainingManager(TrainingOrchestratorInterface):
             stock_pool = self.stock_pool_manager.get_stock_pool()
             if not stock_pool:
                 logger.error("Stock pool is empty. Cannot proceed with stage one training.")
-                return
+                return None
 
             stock_data = self.data_loader.load_stock_data(stock_pool, start_date, end_date)
             index_data = self.data_loader.load_index_data(start_date, end_date)
@@ -481,13 +597,13 @@ class TrainingManager(TrainingOrchestratorInterface):
                 or (isinstance(stock_data, list | tuple | set | dict) and len(stock_data) == 0)
             ):
                 logger.error("Failed to load stock data or data is empty. Cannot proceed.")
-                return
+                return None
 
             market_data = {"index_data": index_data, "concept_data": concept_data}
 
         except Exception as e:
             logger.error(f"Failed to load training data: {e}")
-            return
+            return None
 
         trader_names = list(self.traders.keys())
         for i, name in enumerate(trader_names):
@@ -497,7 +613,7 @@ class TrainingManager(TrainingOrchestratorInterface):
                     with self.status_lock:
                         self.training_status["stage_one"]["current_trader"] = name
                         self.training_status["stage_one"]["progress"] = int(
-                            (i / len(trader_names)) * 100
+                            (i / len(trader_names)) * 100,
                         )
                         self.save_training_status()
 
@@ -507,13 +623,13 @@ class TrainingManager(TrainingOrchestratorInterface):
                     if self.rank == 0:
                         base_model_path = os.path.join(self.models_path, f"{name}_base_model.pth")
                         logger.info(
-                            f"Base model for {name} trader trained and saved to: {base_model_path}"
+                            f"Base model for {name} trader trained and saved to: {base_model_path}",
                         )
                 except Exception as e:
                     logger.error(f"Failed to train model for {name} trader: {e}")
                     if self.use_distributed:
                         dist.barrier()
-                    return
+                    return None
 
         if self.use_distributed:
             dist.barrier()
@@ -525,18 +641,21 @@ class TrainingManager(TrainingOrchestratorInterface):
                     market_data.get("index_data") is not None
                     and market_data.get("concept_data") is not None
                 ):
-                    self.market_judge.train(market_data["index_data"], market_data["concept_data"])
+                    self.market_judge.train(
+                        index_data=market_data["index_data"],
+                        concept_data=market_data["concept_data"],
+                    )
                     market_model_path = os.path.join(self.models_path, "market_judge_model.pth")
                     logger.info(
-                        f"Market environment judge model trained and saved to: {market_model_path}"
+                        f"Market environment judge model trained and saved to: {market_model_path}",
                     )
                 else:
                     logger.warning(
-                        "Index or concept data is incomplete. Skipping market judge training."
+                        "Index or concept data is incomplete. Skipping market judge training.",
                     )
             except Exception as e:
                 logger.error(f"Failed to train market environment judge model: {e}")
-                return
+                return None
 
         if self.rank == 0:
             with self.status_lock:
@@ -547,7 +666,7 @@ class TrainingManager(TrainingOrchestratorInterface):
             logger.info("Stage one training completed.")
 
     def _legacy_stage_two_training(
-        self, recent_days: int = 5, training_rounds: int = 3
+        self, recent_days: int = 5, training_rounds: int = 3,
     ) -> dict[str, Any]:
         """原有的第二阶段训练实现（向后兼容）"""
         if not self.data_loader or not self.stock_pool_manager:
@@ -557,7 +676,7 @@ class TrainingManager(TrainingOrchestratorInterface):
         if self.rank == 0:
             logger.info(
                 f"Starting stage two training with recent {recent_days} days "
-                f"data for {training_rounds} rounds."
+                f"data for {training_rounds} rounds.",
             )
             with self.status_lock:
                 if self.training_status["stage_two"]["completed"]:
@@ -587,12 +706,12 @@ class TrainingManager(TrainingOrchestratorInterface):
                 stock_pool = self.stock_pool_manager.get_stock_pool()
                 if not stock_pool:
                     logger.error("Stock pool is empty. Cannot proceed with stage two training.")
-                    return
+                    return None
 
                 stock_data = self.data_loader.load_stock_data(stock_pool, start_date, end_date)
                 if stock_data is None or (hasattr(stock_data, "empty") and stock_data.empty):
                     logger.error("Failed to load stock data or data is empty. Cannot proceed.")
-                    return
+                    return None
 
             except Exception as e:
                 logger.error(f"Failed to load training data for round {round_num}: {e}")
@@ -608,26 +727,26 @@ class TrainingManager(TrainingOrchestratorInterface):
                             progress = int(
                                 ((round_num - 1) * len(trader_names) + i)
                                 / (training_rounds * len(trader_names))
-                                * 100
+                                * 100,
                             )
                             self.training_status["stage_two"]["progress"] = progress
                             self.save_training_status()
 
                     logger.info(
-                        f"Rank {self.rank} improving model for {name} trader in round {round_num}."
+                        f"Rank {self.rank} improving model for {name} trader in round {round_num}.",
                     )
                     try:
                         trader.train_models(stock_data, is_improvement=True)
                         if self.rank == 0:
                             improved_model_path = os.path.join(
-                                self.models_path, f"{name}_improved_model_round_{round_num}.pth"
+                                self.models_path, f"{name}_improved_model_round_{round_num}.pth",
                             )
                             logger.info(
-                                f"Improved model for {name} trader saved to: {improved_model_path}"
+                                f"Improved model for {name} trader saved to: {improved_model_path}",
                             )
                     except Exception as e:
                         logger.error(
-                            f"Failed to improve model for {name} trader in round {round_num}: {e}"
+                            f"Failed to improve model for {name} trader in round {round_num}: {e}",
                         )
 
             if self.use_distributed:

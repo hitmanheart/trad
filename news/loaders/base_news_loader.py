@@ -1,5 +1,4 @@
-"""
-新闻数据加载器基类
+"""新闻数据加载器基类
 
 提供新闻数据加载器的统一接口和基础功能。
 所有新闻加载器都应继承此基类以确保接口一致性。
@@ -49,12 +48,12 @@ class BaseNewsLoader(ABC):
                 - symbol: 相关股票代码 (str)
                 - importance: 重要性评分 (int, 1-5)
                 - keywords: 关键词列表 (List[str])
+
         """
-        pass
 
     @abstractmethod
     def fetch_latest_news(
-        self, start_date: str = None, end_date: str = None, **kwargs
+        self, start_date: str = None, end_date: str = None, **kwargs,
     ) -> list[dict[str, Any]]:
         """获取最新新闻数据的抽象方法
 
@@ -65,14 +64,15 @@ class BaseNewsLoader(ABC):
 
         Returns:
             List[Dict[str, Any]]: 新闻数据列表，格式同fetch_news_data
+
         """
-        pass
 
     def get_source_info(self) -> dict[str, Any]:
         """获取数据源信息
 
         Returns:
             Dict[str, Any]: 包含数据源名称、权重、分类等信息
+
         """
         return {
             "name": self.source_name,
@@ -89,6 +89,7 @@ class BaseNewsLoader(ABC):
 
         Returns:
             List[Dict[str, Any]]: 验证后的新闻数据列表
+
         """
         validated_news = []
 

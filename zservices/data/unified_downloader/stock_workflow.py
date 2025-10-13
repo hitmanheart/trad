@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""
+股票数据下载工作�?
+专门处理股票数据的下载、验证和保存流程
+基于UnifiedDataDownloader提供覆盖股票相关逻辑
+"""
+from typing import Any
+
+import pandas as pd
+
+from .gap_download_mixin import GapDownloadMixin
+from .validation import DataValidator
+
+
+class StockDownloadWorkflow(GapDownloadMixin):
+    """股票数据下载工作�?""
+    
+    def __init__(self, config_manager):
+        """初始化工作流
+        
+        Args:
+            config_manager: 配置管理�?
+        """
+        self.config_manager = config_manager
+        # 数据加载器和管理器将通过依赖注入获取
+        self.data_loader = None  # 将通过工厂获取
+        self.validator = DataValidator(config_manager)
+        # 延迟初始化数据管理器
+        self._dsm = None
+        # 错误处理配置
+        self.fail_fast = config_manager.get_config_value("downloader.fail_fast", True)
+    
+    def _get_dsm(self):
+        """获取统一数据管理�?延迟初始�?"""
+        if self._dsm is None:
+            # 数据管理器将通过依赖注入获取
+            self._dsm = None  # 需要通过工厂或服务定位器获取
+            if self._dsm and self.data_loader:
+                self._dsm.set_data_loader(self.data_loader)
+        return self._dsm
+    
+    def execute_gap_download(self, gaps: list[dict[str, Any]], trace_id: str) -> bool:
+        """股票数据缺口下载的实现方�?
+        
+        Args:
+            gaps: 数据缺口列表
+            trace_id: 跟踪ID
+        Returns:
+            bool: 是否成功
+        """
+        def data_getter(symbol: str, start_date: str, end_date: str):
+            """股票数据获取"""
+            return self._download_stock_data(symbol, start_date, end_date)
+        
+        def validator_saver(symbol: str, data, start_date: str, end_date: str) -> bool:
+            """股票数据验证保存"""
+            return self.validator.validate_and_save_stock_data(
+                symbol, data, start_date, end_date
+            )
+        
+        return self.execute_gap_download_template(
+            gaps=gaps,
+            data_type="stock",
+            data_getter=data_getter,
+            validator_saver=validator_saver,
+            trace_id=trace_id,
+            display_name="股票",
+            config_key="stock_download"
+        )
+    
+    def download_specific_stocks(
+        self,
+        symbols: list[str],
+        start_date: str = None,
+        end_date: str = None
+    ) -> bool:
+        """下载股票数据
+        
+        Args:
+            symbols: 股票代码列表
+            start_date: 开始日�? 格式YYYY-MM-DD
+            end_date: 结束日期, 格式YYYY-MM-DD
+        Returns:
+            是否成功启动下载任务
+        """
+        if not symbols:
+            print("股票代码列表为空")
+            return False
+        
+        try:
+            if start_date and end_date:
+                # 直接下载指定日期范围
+                gaps = [
+                    {"symbol": symbol, "date_range": {"start": start_date, "end": end_date}}
+                    for symbol in symbols
+                ]
+                print(f"指定下载 {len(symbols)} 只股�? 日期范围: {start_date} �?{end_date}")
+                # 生成trace_id
+                from zinfra.base.audit import generate_trace_id
+                trace_id = generate_trace_id()
+                return self.execute_gap_download(gaps, trace_id)
+            else:
+                print("请指定开始和结束日期")
+                return False
+        except Exception as e:
+            print(f"下载指定股票数据失败: {e}")
+            return False
+    
+    def download_single_stock(self, symbol: str, start_date: str, end_date: str) -> pd.DataFrame:
+        """下载单只股票数据
+        
+        Args:
+            symbol: 股票代码
+            start_date: 开始日�?
+            end_date: 结束日期
+        Returns:
+            股票数据DataFrame
+        """
+        try:
+            # 使用统一数据管理器下载数�?
+            dsm = self._get_dsm()
+            # 调用数据管理器的下载方法
+            stock_data = dsm.download_stock_daily_data(
+                symbol=symbol,
+                start_date=start_date,
+                end_date=end_date
+            )
+            if stock_data is None or (isinstance(stock_data, pd.DataFrame) and stock_data.empty):
+                print(f"⚠️ {symbol} 获取不到数据")
+                return pd.DataFrame()
+            return stock_data
+        except Exception as e:
+            print(f"�?{symbol} 数据下载异常: {e}")
+            raise e

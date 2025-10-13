@@ -1,0 +1,59 @@
+{
+  "commit_message_generation": {
+    "system_prompt": "你是一个专业的Git提交信息生成助手。你需要根据代码变更生成符合conventional commits规范的提交信息。",
+    "user_prompt_template": "请根据以下Git变更信息，生成一个简洁的提交描述（不超过50个字符）：\n\n变更摘要：\n{change_summary}\n\n要求：\n1. 使用中文\n2. 描述要简洁明了\n3. 突出主要变更内容\n4. 不需要包含文件路径\n5. 只返回描述文本，不要其他内容",
+    "examples": [
+      {
+        "input": "- 修改: core/data_loader.py (+15, -8)\n- 修改: tests/test_data_loader.py (+25, -5)",
+        "output": "优化数据加载器性能并增加测试"
+      },
+      {
+        "input": "- 新增: aicommit/ai_commit_generator.py (+200, -0)\n- 新增: aicommit/__init__.py (+15, -0)",
+        "output": "新增AI提交信息生成功能"
+      },
+      {
+        "input": "- 修改: README.md (+10, -5)\n- 修改: docs/usage.md (+8, -3)",
+        "output": "更新项目文档"
+      }
+    ]
+  },
+  "commit_type_detection": {
+    "system_prompt": "你是一个Git提交类型检测助手。根据文件变更确定最合适的conventional commits类型。",
+    "user_prompt_template": "根据以下文件变更，确定最合适的提交类型：\n\n{file_changes}\n\n可选类型：feat, fix, docs, style, refactor, test, chore\n\n只返回类型名称，不要其他内容。",
+    "type_rules": {
+      "feat": "新功能、新特性",
+      "fix": "bug修复、错误修正",
+      "docs": "文档更新、说明修改",
+      "style": "代码格式、样式调整",
+      "refactor": "代码重构、优化",
+      "test": "测试相关变更",
+      "chore": "构建、配置、依赖更新"
+    }
+  },
+  "scope_detection": {
+    "system_prompt": "你是一个Git提交范围检测助手。根据变更的文件确定合适的scope。",
+    "user_prompt_template": "根据以下变更的文件路径，确定最合适的scope（范围）：\n\n{file_paths}\n\n如果变更涉及多个不相关的模块，返回空。如果变更集中在一个模块，返回模块名。\n\n只返回scope名称或空，不要其他内容。",
+    "scope_rules": {
+      "single_module": "如果所有变更都在同一个模块下，使用该模块名作为scope",
+      "multiple_modules": "如果变更涉及多个不相关模块，不使用scope",
+      "common_prefixes": "提取文件路径的公共前缀作为scope候选"
+    }
+  },
+  "breaking_change_detection": {
+    "system_prompt": "你是一个破坏性变更检测助手。分析代码变更是否包含破坏性变更。",
+    "user_prompt_template": "分析以下变更是否包含破坏性变更：\n\n{diff_content}\n\n破坏性变更包括：\n- 删除公共API\n- 修改函数签名\n- 删除配置选项\n- 修改数据结构\n\n如果包含破坏性变更，返回'true'，否则返回'false'。",
+    "breaking_patterns": [
+      "删除公共函数或方法",
+      "修改函数参数",
+      "删除类或接口",
+      "修改配置文件结构",
+      "删除数据库字段"
+    ]
+  },
+  "model_config": {
+    "model": "gpt-3.5-turbo",
+    "temperature": 0.3,
+    "max_tokens": 100,
+    "timeout": 30
+  }
+}

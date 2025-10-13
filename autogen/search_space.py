@@ -31,8 +31,7 @@ class StrategySearchSpace:
 
 
 def get_default_search_space() -> StrategySearchSpace:
-    """
-    返回一个默认的策略搜索空间，用于演示和测试。
+    """返回一个默认的策略搜索空间，用于演示和测试。
     这个函数定义了可以用于生成策略的各种技术指标及其参数范围。
     """
     # --- Entry/Exit Signal Indicators ---
@@ -129,7 +128,7 @@ def get_default_search_space() -> StrategySearchSpace:
     # 1. Trailing Stop Loss
     trailing_stop_loss = IndicatorSpace(
         name="TrailingStopLoss",
-        indicator_class="rules.stop_loss.TrailingStopLoss",
+        indicator_class="zcore.rules.stop_loss.TrailingStopLoss",
         parameters=[
             ParameterSpace(name="percentage", param_type="float", range=[0.01, 0.05, 0.1]),
         ],
@@ -138,7 +137,7 @@ def get_default_search_space() -> StrategySearchSpace:
     # 2. ATR based Stop Loss
     atr_stop_loss = IndicatorSpace(
         name="ATRStopLoss",
-        indicator_class="rules.stop_loss.ATRStopLoss",
+        indicator_class="zcore.rules.stop_loss.ATRStopLoss",
         parameters=[
             ParameterSpace(name="atr_period", param_type="int", range=[14, 21]),
             ParameterSpace(name="multiplier", param_type="float", range=[1.5, 2.0, 3.0]),

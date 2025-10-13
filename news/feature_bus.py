@@ -5,8 +5,7 @@ import pandas as pd
 
 
 class FeatureBus:
-    """
-    特征总线类，负责特征对齐和日期处理
+    """特征总线类，负责特征对齐和日期处理
     """
 
     def __init__(self):
@@ -14,10 +13,9 @@ class FeatureBus:
         self.feature_cache: dict[str, pd.DataFrame] = {}
 
     def align_features_to_dates(
-        self, features: list[dict[str, Any]], target_dates: list[date]
+        self, features: list[dict[str, Any]], target_dates: list[date],
     ) -> pd.DataFrame:
-        """
-        将特征对齐到指定日期
+        """将特征对齐到指定日期
         :param features: 特征列表
         :param target_dates: 目标日期列表
         :return: 对齐后的DataFrame
@@ -46,14 +44,14 @@ class FeatureBus:
         return aligned_df
 
     def align_features(self, features: pd.DataFrame) -> pd.DataFrame:
-        """
-        对齐特征数据
+        """对齐特征数据
 
         Args:
             features: 特征DataFrame
 
         Returns:
             对齐后的特征DataFrame
+
         """
         if features.empty:
             return features
@@ -65,7 +63,7 @@ class FeatureBus:
         # 如果有日期列，需要进行日期对齐
         if "date" in features.columns:
             date_range = pd.date_range(
-                start=features["date"].min(), end=features["date"].max(), freq="D"
+                start=features["date"].min(), end=features["date"].max(), freq="D",
             )
             aligned_df = pd.DataFrame(index=date_range)
             features.set_index(pd.to_datetime(features["date"]), inplace=True)
@@ -78,17 +76,17 @@ class FeatureBus:
         return features  # 如果没有日期列，无法对齐
 
     def aggregate_features_by_date(self, features: pd.DataFrame) -> pd.DataFrame:
-        """
-        按日期聚合特征
+        """按日期聚合特征
         Args:
             features: 特征DataFrame
 
         Returns:
             聚合后的特征DataFrame
+
         """
         if features.empty or "date" not in features.columns:
             return pd.DataFrame(
-                columns=["date", "news_signal", "policy_signal", "composite_signal"]
+                columns=["date", "news_signal", "policy_signal", "composite_signal"],
             )
 
         # 按日期聚合
@@ -101,8 +99,7 @@ class FeatureBus:
         return aggregated
 
     def normalize_features(self, df: pd.DataFrame, method: str = "zscore") -> pd.DataFrame:
-        """
-        对特征进行标准化处理
+        """对特征进行标准化处理
         :param df: 特征DataFrame
         :param method: 标准化方法('zscore', 'minmax', 'robust')
         :return: 标准化后的DataFrame
@@ -136,8 +133,7 @@ class FeatureBus:
         return normalized_df
 
     def get_feature_stats(self, df: pd.DataFrame) -> dict[str, Any]:
-        """
-        获取特征统计信息
+        """获取特征统计信息
         :param df: 特征DataFrame
         :return: 统计信息字典
         """

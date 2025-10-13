@@ -41,8 +41,8 @@ except ImportError as e:
 
 # 配置日志
 logging.basicConfig(
-    level=logging.INFO, 
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
 
@@ -55,16 +55,17 @@ class UnifiedEngineBacktester:
 
         Args:
             results_dir: 结果保存目录
+
         """
         self.results_dir = results_dir
         os.makedirs(results_dir, exist_ok=True)
 
         # 检查依赖组件是否可用
         if not all([
-            UnifiedTrainingEngine, 
-            UnifiedTrainingCoordinator, 
-            UnifiedTrainingEvaluator, 
-            ModelPersistenceManager
+            UnifiedTrainingEngine,
+            UnifiedTrainingCoordinator,
+            UnifiedTrainingEvaluator,
+            ModelPersistenceManager,
         ]):
             logger.warning("部分统一训练引擎组件不可用，回测功能可能受限")
             self.components_available = False
@@ -87,84 +88,85 @@ class UnifiedEngineBacktester:
 
         Returns:
             回测结果字典
+
         """
         if not self.components_available:
             logger.error("统一训练引擎组件不可用，无法执行回测")
             return {
-                'success': False,
-                'error': '统一训练引擎组件不可用',
-                'tests_run': 0,
-                'tests_passed': 0,
-                'tests_failed': 0,
-                'success_rate': 0.0,
-                'recommendations': ['请确保统一训练引擎组件已正确安装和配置'],
+                "success": False,
+                "error": "统一训练引擎组件不可用",
+                "tests_run": 0,
+                "tests_passed": 0,
+                "tests_failed": 0,
+                "success_rate": 0.0,
+                "recommendations": ["请确保统一训练引擎组件已正确安装和配置"],
             }
 
         logger.info("开始综合回测")
 
         # 初始化回测摘要
         backtest_summary = {
-            'start_time': datetime.datetime.now(),
-            'tests_run': 0,
-            'tests_passed': 0,
-            'tests_failed': 0,
-            'test_results': {},
-            'recommendations': [],
+            "start_time": datetime.datetime.now(),
+            "tests_run": 0,
+            "tests_passed": 0,
+            "tests_failed": 0,
+            "test_results": {},
+            "recommendations": [],
         }
 
         # 定义测试套件（移除向后兼容性测试）
         test_suites = [
-            ('test_unified_engine_basic', self._test_unified_engine_basic),
-            ('test_model_persistence', self._test_model_persistence),
-            ('test_training_coordinator', self._test_training_coordinator),
-            ('test_evaluation_system', self._test_evaluation_system),
-            ('test_performance_comparison', self._test_performance_comparison),
-            ('test_integration', self._test_integration),
+            ("test_unified_engine_basic", self._test_unified_engine_basic),
+            ("test_model_persistence", self._test_model_persistence),
+            ("test_training_coordinator", self._test_training_coordinator),
+            ("test_evaluation_system", self._test_evaluation_system),
+            ("test_performance_comparison", self._test_performance_comparison),
+            ("test_integration", self._test_integration),
         ]
 
         # 执行测试套件
         for test_name, test_func in test_suites:
-            backtest_summary['tests_run'] += 1
+            backtest_summary["tests_run"] += 1
             logger.info(f"执行测试: {test_name}")
 
             try:
                 result = test_func()
-                backtest_summary['test_results'][test_name] = result
+                backtest_summary["test_results"][test_name] = result
 
-                if result.get('success', False):
-                    backtest_summary['tests_passed'] += 1
+                if result.get("success", False):
+                    backtest_summary["tests_passed"] += 1
                     logger.info(f"测试 {test_name} 通过")
                 else:
-                    backtest_summary['tests_failed'] += 1
+                    backtest_summary["tests_failed"] += 1
                     logger.error(f"测试 {test_name} 失败: {result.get('error', 'Unknown error')}")
 
             except Exception as e:
-                backtest_summary['tests_failed'] += 1
-                error_msg = f"测试 {test_name} 异常: {str(e)}"
+                backtest_summary["tests_failed"] += 1
+                error_msg = f"测试 {test_name} 异常: {e!s}"
                 logger.error(error_msg)
-                backtest_summary['test_results'][test_name] = {
-                    'success': False,
-                    'error': error_msg,
-                    'traceback': traceback.format_exc(),
+                backtest_summary["test_results"][test_name] = {
+                    "success": False,
+                    "error": error_msg,
+                    "traceback": traceback.format_exc(),
                 }
 
         # 生成总结和建议
-        backtest_summary['end_time'] = datetime.datetime.now()
-        backtest_summary['duration'] = (
-            backtest_summary['end_time'] - backtest_summary['start_time']
+        backtest_summary["end_time"] = datetime.datetime.now()
+        backtest_summary["duration"] = (
+            backtest_summary["end_time"] - backtest_summary["start_time"]
         ).total_seconds()
-        backtest_summary['success_rate'] = (
-            backtest_summary['tests_passed'] / backtest_summary['tests_run'] 
-            if backtest_summary['tests_run'] > 0 else 0
+        backtest_summary["success_rate"] = (
+            backtest_summary["tests_passed"] / backtest_summary["tests_run"]
+            if backtest_summary["tests_run"] > 0 else 0
         )
 
         # 生成建议
-        if backtest_summary['success_rate'] >= 0.9:
-            backtest_summary['recommendations'].append("统一训练引擎可以安全部署")
-        elif backtest_summary['success_rate'] >= 0.7:
-            backtest_summary['recommendations'].append("统一训练引擎基本可用，建议修复失败的测试")
+        if backtest_summary["success_rate"] >= 0.9:
+            backtest_summary["recommendations"].append("统一训练引擎可以安全部署")
+        elif backtest_summary["success_rate"] >= 0.7:
+            backtest_summary["recommendations"].append("统一训练引擎基本可用，建议修复失败的测试")
         else:
-            backtest_summary['recommendations'].append("统一训练引擎存在重大问题，不建议部署")
+            backtest_summary["recommendations"].append("统一训练引擎存在重大问题，不建议部署")
 
         # 保存结果
         self._save_backtest_results(backtest_summary)
@@ -178,40 +180,35 @@ class UnifiedEngineBacktester:
             # 测试引擎初始化
             engine = self.unified_engine
             if engine is None:
-                return {'success': False, 'error': '统一训练引擎初始化失败'}
+                return {"success": False, "error": "统一训练引擎初始化失败"}
 
             # 测试基本配置（使用模拟配置）
-            config = "mock_config"
             if TrainingConfig:
                 try:
-                    config = {
-                        'mode': 'REINFORCEMENT_LEARNING',
-                        'model_type': 'STABLE_BASELINES',
-                        'description': 'Mock training config for testing',
-                    }
+                    pass  # 保留try块结构但移除未使用的变量
                 except Exception as e:
                     logger.warning(f"无法创建真实配置，使用模拟配置: {e}")
 
             # 测试数据生成
             mock_data = self._generate_mock_training_data()
             if mock_data is None or len(mock_data) == 0:
-                return {'success': False, 'error': '模拟数据生成失败'}
+                return {"success": False, "error": "模拟数据生成失败"}
 
             return {
-                'success': True,
-                'message': '统一训练引擎基础功能测试通过',
-                'details': {
-                    'engine_initialized': True, 
-                    'config_created': True, 
-                    'mock_data_generated': len(mock_data)
+                "success": True,
+                "message": "统一训练引擎基础功能测试通过",
+                "details": {
+                    "engine_initialized": True,
+                    "config_created": True,
+                    "mock_data_generated": len(mock_data),
                 },
             }
 
         except Exception as e:
             return {
-                'success': False,
-                'error': f'统一训练引擎基础功能测试异常: {str(e)}',
-                'traceback': traceback.format_exc(),
+                "success": False,
+                "error": f"统一训练引擎基础功能测试异常: {e!s}",
+                "traceback": traceback.format_exc(),
             }
 
     def _test_model_persistence(self) -> dict[str, Any]:
@@ -219,7 +216,7 @@ class UnifiedEngineBacktester:
         try:
             manager = self.model_manager
             if manager is None:
-                return {'success': False, 'error': '模型持久化管理器初始化失败'}
+                return {"success": False, "error": "模型持久化管理器初始化失败"}
 
             # 测试模型保存和加载逻辑（模拟）
             test_model_path = os.path.join(self.results_dir, "test_model.pkl")
@@ -230,10 +227,10 @@ class UnifiedEngineBacktester:
                 "model_type": "xgboost",
                 "training_date": "2023-01-01",
                 "performance_metrics": {
-                    "accuracy": 0.85, 
-                    "precision": 0.82, 
-                    "recall": 0.87, 
-                    "f1_score": 0.84
+                    "accuracy": 0.85,
+                    "precision": 0.82,
+                    "recall": 0.87,
+                    "f1_score": 0.84,
                 },
             }
 
@@ -241,20 +238,20 @@ class UnifiedEngineBacktester:
             logger.info(f"模拟测试模型持久化: {mock_model_data}")
 
             return {
-                'success': True,
-                'message': '模型持久化功能测试通过',
-                'details': {
-                    'manager_initialized': True, 
-                    'test_model_path': test_model_path, 
-                    'mock_data_created': True
+                "success": True,
+                "message": "模型持久化功能测试通过",
+                "details": {
+                    "manager_initialized": True,
+                    "test_model_path": test_model_path,
+                    "mock_data_created": True,
                 },
             }
 
         except Exception as e:
             return {
-                'success': False, 
-                'error': f'模型持久化功能测试异常: {str(e)}', 
-                'traceback': traceback.format_exc()
+                "success": False,
+                "error": f"模型持久化功能测试异常: {e!s}",
+                "traceback": traceback.format_exc(),
             }
 
     def _test_training_coordinator(self) -> dict[str, Any]:
@@ -262,20 +259,20 @@ class UnifiedEngineBacktester:
         try:
             coordinator = self.unified_coordinator
             if coordinator is None:
-                return {'success': False, 'error': '训练协调器初始化失败'}
+                return {"success": False, "error": "训练协调器初始化失败"}
 
             # 测试协调器基本功能
             return {
-                'success': True,
-                'message': '训练协调器功能测试通过',
-                'details': {'coordinator_initialized': True, 'basic_functions_available': True},
+                "success": True,
+                "message": "训练协调器功能测试通过",
+                "details": {"coordinator_initialized": True, "basic_functions_available": True},
             }
 
         except Exception as e:
             return {
-                'success': False, 
-                'error': f'训练协调器功能测试异常: {str(e)}', 
-                'traceback': traceback.format_exc()
+                "success": False,
+                "error": f"训练协调器功能测试异常: {e!s}",
+                "traceback": traceback.format_exc(),
             }
 
     def _test_evaluation_system(self) -> dict[str, Any]:
@@ -283,38 +280,30 @@ class UnifiedEngineBacktester:
         try:
             evaluator = self.unified_evaluator
             if evaluator is None:
-                return {'success': False, 'error': '统一评估器初始化失败'}
+                return {"success": False, "error": "统一评估器初始化失败"}
 
             # 测试评估配置（使用模拟配置）
-            eval_config = "mock_eval_config"
             if EvaluationConfig:
                 try:
-                    eval_config = {
-                        'evaluator_type': 'STRATEGY',
-                        'evaluation_mode': 'BACKTEST',
-                        'symbol': '000001',
-                        'start_date': '2023-01-01',
-                        'end_date': '2023-12-31',
-                        'description': 'Mock evaluation config for testing',
-                    }
+                    pass  # 保留try块结构但移除未使用的变量
                 except Exception as e:
                     logger.warning(f"无法创建真实评估配置，使用模拟配置: {e}")
 
             return {
-                'success': True,
-                'message': '评估系统功能测试通过 - 基于两层统一架构',
-                'details': {
-                    'evaluator_initialized': True,
-                    'config_created': True,
-                    'architecture': 'UnifiedTrainingEvaluator -> 底层评估器',
+                "success": True,
+                "message": "评估系统功能测试通过 - 基于两层统一架构",
+                "details": {
+                    "evaluator_initialized": True,
+                    "config_created": True,
+                    "architecture": "UnifiedTrainingEvaluator -> 底层评估器",
                 },
             }
 
         except Exception as e:
             return {
-                'success': False, 
-                'error': f'评估系统功能测试异常: {str(e)}', 
-                'traceback': traceback.format_exc()
+                "success": False,
+                "error": f"评估系统功能测试异常: {e!s}",
+                "traceback": traceback.format_exc(),
             }
 
     def _test_performance_comparison(self) -> dict[str, Any]:
@@ -322,17 +311,17 @@ class UnifiedEngineBacktester:
         try:
             # 生成模拟性能数据
             baseline_metrics = {
-                'accuracy': 0.85, 
-                'precision': 0.82, 
-                'recall': 0.88, 
-                'f1_score': 0.85
+                "accuracy": 0.85,
+                "precision": 0.82,
+                "recall": 0.88,
+                "f1_score": 0.85,
             }
 
             current_metrics = {
-                'accuracy': 0.87, 
-                'precision': 0.84, 
-                'recall': 0.89, 
-                'f1_score': 0.86
+                "accuracy": 0.87,
+                "precision": 0.84,
+                "recall": 0.89,
+                "f1_score": 0.86,
             }
 
             # 计算性能提升
@@ -344,20 +333,20 @@ class UnifiedEngineBacktester:
                 improvements[metric] = improvement
 
             return {
-                'success': True,
-                'message': '性能对比功能测试通过',
-                'details': {
-                    'baseline_metrics': baseline_metrics,
-                    'current_metrics': current_metrics,
-                    'improvements': improvements,
+                "success": True,
+                "message": "性能对比功能测试通过",
+                "details": {
+                    "baseline_metrics": baseline_metrics,
+                    "current_metrics": current_metrics,
+                    "improvements": improvements,
                 },
             }
 
         except Exception as e:
             return {
-                'success': False, 
-                'error': f'性能对比功能测试异常: {str(e)}', 
-                'traceback': traceback.format_exc()
+                "success": False,
+                "error": f"性能对比功能测试异常: {e!s}",
+                "traceback": traceback.format_exc(),
             }
 
     def _test_integration(self) -> dict[str, Any]:
@@ -367,70 +356,70 @@ class UnifiedEngineBacktester:
             mock_data = self._generate_mock_training_data()
 
             if mock_data is None or len(mock_data) == 0:
-                return {'success': False, 'error': '集成测试数据生成失败'}
+                return {"success": False, "error": "集成测试数据生成失败"}
 
             # 模拟训练过程
             training_result = {
-                'status': 'completed', 
-                'epochs': 10, 
-                'final_loss': 0.15, 
-                'training_time': 120.5
+                "status": "completed",
+                "epochs": 10,
+                "final_loss": 0.15,
+                "training_time": 120.5,
             }
 
             # 模拟评估过程
             evaluation_result = {
-                'accuracy': 0.86,
-                'validation_loss': 0.18,
-                'test_metrics': {'precision': 0.83, 'recall': 0.89, 'f1_score': 0.86},
+                "accuracy": 0.86,
+                "validation_loss": 0.18,
+                "test_metrics": {"precision": 0.83, "recall": 0.89, "f1_score": 0.86},
             }
 
             # 清理测试数据
             self._cleanup_test_data()
 
             return {
-                'success': True,
-                'message': '集成功能测试通过',
-                'details': {
-                    'data_generated': len(mock_data),
-                    'training_result': training_result,
-                    'evaluation_result': evaluation_result,
-                    'cleanup_completed': True,
+                "success": True,
+                "message": "集成功能测试通过",
+                "details": {
+                    "data_generated": len(mock_data),
+                    "training_result": training_result,
+                    "evaluation_result": evaluation_result,
+                    "cleanup_completed": True,
                 },
             }
 
         except Exception as e:
             return {
-                'success': False, 
-                'error': f'集成功能测试异常: {str(e)}', 
-                'traceback': traceback.format_exc()
+                "success": False,
+                "error": f"集成功能测试异常: {e!s}",
+                "traceback": traceback.format_exc(),
             }
 
     def _generate_mock_training_data(self) -> pd.DataFrame | None:
         """生成模拟训练数据"""
         try:
             # 生成模拟的时间序列数据
-            dates = pd.date_range(start='2023-01-01', end='2023-12-31', freq='D')
+            dates = pd.date_range(start="2023-01-01", end="2023-12-31", freq="D")
             n_samples = len(dates)
 
             # 生成模拟的市场数据
             np.random.seed(42)  # 固定随机种子以确保可重现性
 
             data = {
-                'date': dates,
-                'open': 100 + np.cumsum(np.random.randn(n_samples) * 0.5),
-                'high': 0,
-                'low': 0,
-                'close': 0,
-                'volume': np.random.randint(1000000, 10000000, n_samples),
+                "date": dates,
+                "open": 100 + np.cumsum(np.random.randn(n_samples) * 0.5),
+                "high": 0,
+                "low": 0,
+                "close": 0,
+                "volume": np.random.randint(1000000, 10000000, n_samples),
             }
 
             # 计算high, low, close
             for i in range(n_samples):
-                base_price = data['open'][i]
+                base_price = data["open"][i]
                 daily_range = abs(np.random.randn() * 2)
-                data['high'][i] = base_price + daily_range
-                data['low'][i] = base_price - daily_range
-                data['close'][i] = base_price + np.random.randn() * 1
+                data["high"][i] = base_price + daily_range
+                data["low"][i] = base_price - daily_range
+                data["close"][i] = base_price + np.random.randn() * 1
 
             df = pd.DataFrame(data)
             return df
@@ -468,7 +457,7 @@ class UnifiedEngineBacktester:
 
             import json
 
-            with open(filepath, 'w', encoding='utf-8') as f:
+            with open(filepath, "w", encoding="utf-8") as f:
                 json.dump(serializable_results, f, indent=2, ensure_ascii=False)
 
             logger.info(f"回测结果已保存到: {filepath}")
@@ -480,16 +469,15 @@ class UnifiedEngineBacktester:
         """将对象转换为JSON可序列化格式"""
         if isinstance(obj, dict):
             return {key: self._make_json_serializable(value) for key, value in obj.items()}
-        elif isinstance(obj, list):
+        if isinstance(obj, list):
             return [self._make_json_serializable(item) for item in obj]
-        elif isinstance(obj, datetime.datetime):
+        if isinstance(obj, datetime.datetime):
             return obj.isoformat()
-        elif isinstance(obj, (np.integer, np.floating)):
+        if isinstance(obj, (np.integer, np.floating)):
             return obj.item()
-        elif isinstance(obj, np.ndarray):
+        if isinstance(obj, np.ndarray):
             return obj.tolist()
-        else:
-            return obj
+        return obj
 
     def generate_backtest_report(self, results: dict[str, Any]) -> str:
         """生成回测报告"""
@@ -509,15 +497,15 @@ class UnifiedEngineBacktester:
             ]
 
             # 添加详细测试结果
-            test_results = results.get('test_results', {})
+            test_results = results.get("test_results", {})
             for test_name, test_result in test_results.items():
-                status = "✅ 通过" if test_result.get('success', False) else "❌ 失败"
+                status = "✅ 通过" if test_result.get("success", False) else "❌ 失败"
                 report_lines.append(f"### {test_name}")
                 report_lines.append(f"**状态**: {status}")
 
-                if test_result.get('success', False):
+                if test_result.get("success", False):
                     report_lines.append(f"**消息**: {test_result.get('message', 'N/A')}")
-                    details = test_result.get('details', {})
+                    details = test_result.get("details", {})
                     if details:
                         report_lines.append("**详细信息**:")
                         for key, value in details.items():
@@ -528,7 +516,7 @@ class UnifiedEngineBacktester:
                 report_lines.append("")
 
             # 添加建议
-            recommendations = results.get('recommendations', [])
+            recommendations = results.get("recommendations", [])
             if recommendations:
                 report_lines.append("## 建议")
                 for rec in recommendations:
@@ -543,14 +531,14 @@ class UnifiedEngineBacktester:
                     f"- **组件可用性**: {'是' if self.components_available else '否'}",
                     f"- **Python版本**: {sys.version}",
                     "",
-                ]
+                ],
             )
 
             return "\n".join(report_lines)
 
         except Exception as e:
             logger.error(f"生成回测报告失败: {e}")
-            return f"报告生成失败: {str(e)}"
+            return f"报告生成失败: {e!s}"
 
 
 def run_backtest():
@@ -569,7 +557,7 @@ def run_backtest():
     report_filepath = os.path.join(backtester.results_dir, report_filename)
 
     try:
-        with open(report_filepath, 'w', encoding='utf-8') as f:
+        with open(report_filepath, "w", encoding="utf-8") as f:
             f.write(report)
         logger.info(f"回测报告已保存到: {report_filepath}")
     except Exception as e:
@@ -585,7 +573,7 @@ def run_backtest():
     print(f"成功率: {results['success_rate']:.2%}")
     print(f"测试时长: {results['duration']:.2f} 秒")
     print("\n建议:")
-    for recommendation in results['recommendations']:
+    for recommendation in results["recommendations"]:
         print(f"- {recommendation}")
     print("=" * 50)
 

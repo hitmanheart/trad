@@ -1,12 +1,9 @@
 """
 TrainingManager增强功能单元测试
 
-测试覆盖：
-- 任务状态同步机制
-- 编排器模式与Legacy模式切换
+测试覆盖�?- 任务状态同步机�?- 编排器模式与Legacy模式切换
 - 任务生命周期管理
-- 错误处理和边界条件
-"""
+- 错误处理和边界条�?"""
 
 from datetime import datetime
 from unittest.mock import Mock, patch
@@ -66,7 +63,7 @@ class TestTrainingManagerEnhanced:
     def test_submit_task_orchestrator_mode(
         self, training_manager, mock_coordinator, sample_task_config
     ):
-        """测试编排器模式下的任务提交"""
+        """测试编排器模式下的任务提�?""
         # 执行
         task_id = training_manager.submit_task(sample_task_config)
 
@@ -103,9 +100,8 @@ class TestTrainingManagerEnhanced:
             assert task_result.config == sample_task_config
 
     def test_task_status_sync(self, training_manager, mock_coordinator, sample_task_config):
-        """测试任务状态同步机制"""
-        # 准备：提交任务
-        task_id = training_manager.submit_task(sample_task_config)
+        """测试任务状态同步机�?""
+        # 准备：提交任�?        task_id = training_manager.submit_task(sample_task_config)
 
         # 模拟协调器返回的任务信息
         mock_task_info = Mock()
@@ -116,8 +112,7 @@ class TestTrainingManagerEnhanced:
         mock_task_info.error_message = None
         mock_coordinator.get_task_info.return_value = mock_task_info
 
-        # 执行：获取任务状态（触发同步）
-        task_result = training_manager.get_task_status(task_id)
+        # 执行：获取任务状态（触发同步�?        task_result = training_manager.get_task_status(task_id)
 
         # 验证
         mock_coordinator.get_task_info.assert_called_with(task_id)
@@ -127,9 +122,8 @@ class TestTrainingManagerEnhanced:
     def test_task_status_sync_completed(
         self, training_manager, mock_coordinator, sample_task_config
     ):
-        """测试完成任务的状态同步"""
-        # 准备：提交任务
-        task_id = training_manager.submit_task(sample_task_config)
+        """测试完成任务的状态同�?""
+        # 准备：提交任�?        task_id = training_manager.submit_task(sample_task_config)
 
         # 模拟协调器返回的完成任务信息
         mock_task_info = Mock()
@@ -140,8 +134,7 @@ class TestTrainingManagerEnhanced:
         mock_task_info.error_message = None
         mock_coordinator.get_task_info.return_value = mock_task_info
 
-        # 执行：获取任务状态
-        task_result = training_manager.get_task_status(task_id)
+        # 执行：获取任务状�?        task_result = training_manager.get_task_status(task_id)
 
         # 验证
         assert task_result.status == TrainingTaskStatus.COMPLETED
@@ -149,9 +142,8 @@ class TestTrainingManagerEnhanced:
         assert task_result.result == mock_task_info.result
 
     def test_task_status_sync_failed(self, training_manager, mock_coordinator, sample_task_config):
-        """测试失败任务的状态同步"""
-        # 准备：提交任务
-        task_id = training_manager.submit_task(sample_task_config)
+        """测试失败任务的状态同�?""
+        # 准备：提交任�?        task_id = training_manager.submit_task(sample_task_config)
 
         # 模拟协调器返回的失败任务信息
         mock_task_info = Mock()
@@ -162,8 +154,7 @@ class TestTrainingManagerEnhanced:
         mock_task_info.error_message = "Training failed due to data corruption"
         mock_coordinator.get_task_info.return_value = mock_task_info
 
-        # 执行：获取任务状态
-        task_result = training_manager.get_task_status(task_id)
+        # 执行：获取任务状�?        task_result = training_manager.get_task_status(task_id)
 
         # 验证
         assert task_result.status == TrainingTaskStatus.FAILED
@@ -172,12 +163,10 @@ class TestTrainingManagerEnhanced:
     def test_sync_task_status_exception_handling(
         self, training_manager, mock_coordinator, sample_task_config
     ):
-        """测试状态同步异常处理"""
-        # 准备：提交任务
-        task_id = training_manager.submit_task(sample_task_config)
+        """测试状态同步异常处�?""
+        # 准备：提交任�?        task_id = training_manager.submit_task(sample_task_config)
 
-        # 模拟协调器抛出异常
-        mock_coordinator.get_task_info.side_effect = Exception("Network error")
+        # 模拟协调器抛出异�?        mock_coordinator.get_task_info.side_effect = Exception("Network error")
 
         # 执行：获取任务状态（应该不抛出异常）
         with patch("strategies.training_manager.logger") as mock_logger:
@@ -190,9 +179,8 @@ class TestTrainingManagerEnhanced:
     def test_cancel_task_orchestrator_mode(
         self, training_manager, mock_coordinator, sample_task_config
     ):
-        """测试编排器模式下的任务取消"""
-        # 准备：提交任务
-        task_id = training_manager.submit_task(sample_task_config)
+        """测试编排器模式下的任务取�?""
+        # 准备：提交任�?        task_id = training_manager.submit_task(sample_task_config)
 
         # 配置mock：cancel_task返回True，get_task_info返回cancelled状态的任务
         mock_coordinator.cancel_task.return_value = True
@@ -204,8 +192,7 @@ class TestTrainingManagerEnhanced:
         mock_task.error_message = None
         mock_coordinator.get_task_info.return_value = mock_task
 
-        # 执行：取消任务
-        result = training_manager.cancel_task(task_id)
+        # 执行：取消任�?        result = training_manager.cancel_task(task_id)
 
         # 验证
         assert result is True
@@ -214,27 +201,22 @@ class TestTrainingManagerEnhanced:
 
     def test_cancel_completed_task(self, training_manager, sample_task_config):
         """测试取消已完成的任务"""
-        # 准备：提交任务并标记为完成
-        task_id = training_manager.submit_task(sample_task_config)
+        # 准备：提交任务并标记为完�?        task_id = training_manager.submit_task(sample_task_config)
         with training_manager.task_lock:
             training_manager.active_tasks[task_id].status = TrainingTaskStatus.COMPLETED
 
-        # 执行：尝试取消已完成的任务
-        result = training_manager.cancel_task(task_id)
+        # 执行：尝试取消已完成的任�?        result = training_manager.cancel_task(task_id)
 
-        # 验证：不能取消已完成的任务
-        assert result is False
+        # 验证：不能取消已完成的任�?        assert result is False
 
     def test_cancel_nonexistent_task(self, training_manager):
         """测试取消不存在的任务"""
-        # 执行：尝试取消不存在的任务
-        with pytest.raises(ValueError, match="任务不存在"):
+        # 执行：尝试取消不存在的任�?        with pytest.raises(ValueError, match="任务不存�?):
             training_manager.cancel_task("nonexistent_task")
 
     def test_list_tasks_with_sync(self, training_manager, mock_coordinator, sample_task_config):
         """测试任务列表获取（带状态同步）"""
-        # 准备：提交多个任务
-        task_configs = [
+        # 准备：提交多个任�?        task_configs = [
             sample_task_config,
             TrainingTaskConfig(
                 task_id="test_task_002",
@@ -264,8 +246,7 @@ class TestTrainingManagerEnhanced:
 
         mock_coordinator.get_task_info.side_effect = mock_get_task_info
 
-        # 执行：获取任务列表
-        all_tasks = training_manager.list_tasks()
+        # 执行：获取任务列�?        all_tasks = training_manager.list_tasks()
         running_tasks = training_manager.list_tasks(TrainingTaskStatus.RUNNING)
         completed_tasks = training_manager.list_tasks(TrainingTaskStatus.COMPLETED)
 
@@ -279,20 +260,17 @@ class TestTrainingManagerEnhanced:
     def test_get_orchestrator_status_orchestrator_mode(
         self, training_manager, mock_coordinator, sample_task_config
     ):
-        """测试编排器模式下的状态获取"""
-        # 准备：提交任务
-        training_manager.submit_task(sample_task_config)
+        """测试编排器模式下的状态获�?""
+        # 准备：提交任�?        training_manager.submit_task(sample_task_config)
 
-        # 模拟协调器状态
-        mock_coordinator.get_status.return_value = {
+        # 模拟协调器状�?        mock_coordinator.get_status.return_value = {
             "active_tasks": 1,
             "pending_tasks": 1,
             "running_tasks": 0,
             "completed_tasks": 0,
         }
 
-        # 执行：获取编排器状态
-        status = training_manager.get_orchestrator_status()
+        # 执行：获取编排器状�?        status = training_manager.get_orchestrator_status()
 
         # 验证
         assert status["mode"] == "orchestrator"
@@ -301,12 +279,10 @@ class TestTrainingManagerEnhanced:
         assert "coordinator_status" in status
 
     def test_get_orchestrator_status_legacy_mode(self, legacy_training_manager, sample_task_config):
-        """测试Legacy模式下的状态获取"""
-        # 准备：提交任务
-        legacy_training_manager.submit_task(sample_task_config)
+        """测试Legacy模式下的状态获�?""
+        # 准备：提交任�?        legacy_training_manager.submit_task(sample_task_config)
 
-        # 执行：获取编排器状态
-        status = legacy_training_manager.get_orchestrator_status()
+        # 执行：获取编排器状�?        status = legacy_training_manager.get_orchestrator_status()
 
         # 验证
         assert status["mode"] == "legacy"
@@ -315,8 +291,8 @@ class TestTrainingManagerEnhanced:
         assert "coordinator_status" not in status
 
     def test_priority_mapping(self, training_manager, mock_coordinator):
-        """测试任务优先级映射"""
-        from infra.jobs.data_update_scheduler import TaskPriority
+        """测试任务优先级映�?""
+        from zinfra.jobs.data_update_scheduler import TaskPriority
 
         # 测试所有优先级映射
         priority_tests = [
@@ -335,15 +311,13 @@ class TestTrainingManagerEnhanced:
                 dependencies=[],
             )
 
-            # 执行：提交任务
-            training_manager.submit_task(config)
+            # 执行：提交任�?            training_manager.submit_task(config)
 
-            # 验证：检查传递给协调器的优先级
-            call_args = mock_coordinator.add_task.call_args[0][0]
+            # 验证：检查传递给协调器的优先�?            call_args = mock_coordinator.add_task.call_args[0][0]
             assert call_args.priority == expected_task_priority
 
     def test_thread_safety(self, training_manager, sample_task_config):
-        """测试线程安全性"""
+        """测试线程安全�?""
         import threading
 
         results = []
@@ -369,27 +343,21 @@ class TestTrainingManagerEnhanced:
             thread = threading.Thread(target=submit_task_worker, args=(i,))
             threads.append(thread)
 
-        # 启动所有线程
-        for thread in threads:
+        # 启动所有线�?        for thread in threads:
             thread.start()
 
-        # 等待所有线程完成
-        for thread in threads:
+        # 等待所有线程完�?        for thread in threads:
             thread.join()
 
-        # 验证：所有任务都成功提交，没有错误
-        assert len(errors) == 0, f"线程安全测试出现错误: {errors}"
-        assert len(results) == 10, f"期望提交10个任务，实际提交{len(results)}个"
-        assert len(set(results)) == 10  # 所有任务ID都是唯一的
-
+        # 验证：所有任务都成功提交，没有错�?        assert len(errors) == 0, f"线程安全测试出现错误: {errors}"
+        assert len(results) == 10, f"期望提交10个任务，实际提交{len(results)}�?
+        assert len(set(results)) == 10  # 所有任务ID都是唯一�?
     def test_task_result_fields(self, training_manager, sample_task_config):
-        """测试任务结果字段完整性"""
-        # 执行：提交任务
-        task_id = training_manager.submit_task(sample_task_config)
+        """测试任务结果字段完整�?""
+        # 执行：提交任�?        task_id = training_manager.submit_task(sample_task_config)
         task_result = training_manager.get_task_status(task_id)
 
-        # 验证：任务结果包含所有必要字段
-        assert task_result.task_id == task_id
+        # 验证：任务结果包含所有必要字�?        assert task_result.task_id == task_id
         assert task_result.status == TrainingTaskStatus.PENDING
         assert task_result.config == sample_task_config
         assert task_result.created_at is not None
@@ -404,7 +372,7 @@ class TestTrainingManagerEnhanced:
         ],
     )
     def test_different_task_types(self, training_manager, task_type):
-        """测试不同任务类型的处理"""
+        """测试不同任务类型的处�?""
         config = TrainingTaskConfig(
             task_id=f"test_{task_type.value}",
             task_type=task_type,
@@ -413,10 +381,8 @@ class TestTrainingManagerEnhanced:
             dependencies=[],
         )
 
-        # 执行：提交任务
-        task_id = training_manager.submit_task(config)
+        # 执行：提交任�?        task_id = training_manager.submit_task(config)
 
-        # 验证：任务成功提交
-        assert task_id == config.task_id
+        # 验证：任务成功提�?        assert task_id == config.task_id
         task_result = training_manager.get_task_status(task_id)
         assert task_result.config.task_type == task_type

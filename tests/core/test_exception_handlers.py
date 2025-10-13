@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
-"""异常处理器测试模块
-
+"""异常处理器测试模�?
 测试核心异常处理机制，包括：
 1. 异常处理策略测试
-2. 异常上下文管理测试
-3. 装饰器功能测试
-4. 错误恢复机制测试
-5. 边界情况和异常场景测试
-"""
+2. 异常上下文管理测�?3. 装饰器功能测�?4. 错误恢复机制测试
+5. 边界情况和异常场景测�?"""
 
 import logging
 import time
@@ -15,8 +11,17 @@ from unittest.mock import Mock
 
 import pytest
 
-from core.error_response import ErrorResponse
-from core.exception_handlers import (
+from zcore.error_response import ErrorResponse
+from zcore.kernel.exceptions import (
+    APIError,
+    CacheError,
+    DataError,
+    ServiceError,
+    StrategyError,
+    TradingSystemError,
+    UIError,
+)
+from zinfra.exception_handlers import (
     APIExceptionHandler,
     BaseExceptionHandler,
     CacheExceptionHandler,
@@ -30,29 +35,20 @@ from core.exception_handlers import (
     exception_handler,
     get_exception_handler,
 )
-from core.exceptions import (
-    APIError,
-    CacheError,
-    DataError,
-    ServiceError,
-    StrategyError,
-    TradingSystemError,
-    UIError,
-)
 
 
 class TestExceptionHandlingStrategy:
     """测试异常处理策略枚举"""
 
     def test_strategy_values(self):
-        """测试策略枚举值"""
+        """测试策略枚举�?""
         assert ExceptionHandlingStrategy.FAIL_FAST.value == "fail_fast"
         assert ExceptionHandlingStrategy.LOG_AND_CONTINUE.value == "log_and_continue"
         assert ExceptionHandlingStrategy.RETRY.value == "retry"
         assert ExceptionHandlingStrategy.FALLBACK.value == "fallback"
 
     def test_strategy_completeness(self):
-        """测试策略枚举的完整性"""
+        """测试策略枚举的完整�?""
         expected_strategies = {"fail_fast", "log_and_continue", "retry", "fallback", "silent"}
 
         actual_strategies = {strategy.value for strategy in ExceptionHandlingStrategy}
@@ -60,10 +56,10 @@ class TestExceptionHandlingStrategy:
 
 
 class TestExceptionContext:
-    """测试异常上下文"""
+    """测试异常上下�?""
 
     def test_context_creation(self):
-        """测试上下文创建"""
+        """测试上下文创�?""
         context = ExceptionContext("test_operation", "test_module")
 
         assert context.operation == "test_operation"
@@ -80,7 +76,7 @@ class TestExceptionContext:
         assert context.trace_id == trace_id
 
     def test_add_context(self):
-        """测试添加上下文信息"""
+        """测试添加上下文信�?""
         context = ExceptionContext("test_op", "test_module")
         context.add_context("key1", "value1")
         context.add_context("key2", {"nested": "value"})
@@ -99,16 +95,16 @@ class TestExceptionContext:
 
 
 class TestBaseExceptionHandler:
-    """测试基础异常处理器"""
+    """测试基础异常处理�?""
 
     @pytest.fixture
     def mock_logger(self):
-        """模拟日志记录器"""
+        """模拟日志记录�?""
         return Mock(spec=logging.Logger)
 
     @pytest.fixture
     def handler(self, mock_logger):
-        """创建处理器实例"""
+        """创建处理器实�?""
         return BaseExceptionHandler(
             logger=mock_logger,
             strategy=ExceptionHandlingStrategy.LOG_AND_CONTINUE,
@@ -117,24 +113,22 @@ class TestBaseExceptionHandler:
         )
 
     def test_handler_creation(self, handler):
-        """测试处理器创建"""
+        """测试处理器创�?""
         assert handler.strategy == ExceptionHandlingStrategy.LOG_AND_CONTINUE
         assert handler.max_retries == 3
         assert handler.retry_delay == 0.1
 
     def test_handle_exception_log_and_continue(self, handler):
-        """测试记录并继续策略"""
+        """测试记录并继续策�?""
         error = ValueError("Test error")
         context = ExceptionContext("test_op", "test_module")
 
-        # LOG_AND_CONTINUE策略不应该抛出异常
-        handler.handle(error, context)
+        # LOG_AND_CONTINUE策略不应该抛出异�?        handler.handle(error, context)
 
-        # 验证日志被调用
-        handler.logger.log.assert_called()
+        # 验证日志被调�?        handler.logger.log.assert_called()
 
     def test_handle_exception_fail_fast(self, mock_logger):
-        """测试快速失败策略"""
+        """测试快速失败策�?""
         handler = BaseExceptionHandler(
             logger=mock_logger, strategy=ExceptionHandlingStrategy.FAIL_FAST
         )
@@ -162,10 +156,10 @@ class TestBaseExceptionHandler:
 
 
 class TestDataExceptionHandler:
-    """测试数据异常处理器"""
+    """测试数据异常处理�?""
 
     def test_data_handler_creation(self):
-        """测试数据处理器创建"""
+        """测试数据处理器创�?""
         handler = DataExceptionHandler()
         assert isinstance(handler, BaseExceptionHandler)
 
@@ -187,16 +181,15 @@ class TestDataExceptionHandler:
         existing_error = DataError("Original data error", error_code="DATA_001")
         context = ExceptionContext("data_op", "data_module")
 
-        # 使用LOG_AND_CONTINUE策略，应该返回None而不是抛出异常
-        result = handler.handle(existing_error, context)
+        # 使用LOG_AND_CONTINUE策略，应该返回None而不是抛出异�?        result = handler.handle(existing_error, context)
         assert result is None
 
 
 class TestCacheExceptionHandler:
-    """测试缓存异常处理器"""
+    """测试缓存异常处理�?""
 
     def test_cache_handler_creation(self):
-        """测试缓存处理器创建"""
+        """测试缓存处理器创�?""
         handler = CacheExceptionHandler()
         assert isinstance(handler, BaseExceptionHandler)
 
@@ -214,10 +207,10 @@ class TestCacheExceptionHandler:
 
 
 class TestAPIExceptionHandler:
-    """测试API异常处理器"""
+    """测试API异常处理�?""
 
     def test_api_handler_creation(self):
-        """测试API处理器创建"""
+        """测试API处理器创�?""
         handler = APIExceptionHandler()
         assert isinstance(handler, BaseExceptionHandler)
 
@@ -234,10 +227,10 @@ class TestAPIExceptionHandler:
 
 
 class TestStrategyExceptionHandler:
-    """测试策略异常处理器"""
+    """测试策略异常处理�?""
 
     def test_strategy_handler_creation(self):
-        """测试策略处理器创建"""
+        """测试策略处理器创�?""
         handler = StrategyExceptionHandler()
         assert isinstance(handler, BaseExceptionHandler)
 
@@ -254,10 +247,10 @@ class TestStrategyExceptionHandler:
 
 
 class TestUIExceptionHandler:
-    """测试UI异常处理器"""
+    """测试UI异常处理�?""
 
     def test_ui_handler_creation(self):
-        """测试UI处理器创建"""
+        """测试UI处理器创�?""
         handler = UIExceptionHandler()
         assert isinstance(handler, BaseExceptionHandler)
         # UI处理器默认使用FALLBACK策略
@@ -276,10 +269,10 @@ class TestUIExceptionHandler:
 
 
 class TestServiceExceptionHandler:
-    """测试服务异常处理器"""
+    """测试服务异常处理�?""
 
     def test_service_handler_creation(self):
-        """测试服务处理器创建"""
+        """测试服务处理器创�?""
         handler = ServiceExceptionHandler()
         assert isinstance(handler, BaseExceptionHandler)
         # 服务处理器默认使用LOG_AND_CONTINUE策略
@@ -299,45 +292,45 @@ class TestServiceExceptionHandler:
 
 
 class TestExceptionHandlerFactory:
-    """测试异常处理器工厂"""
+    """测试异常处理器工�?""
 
     def test_get_default_handler(self):
-        """测试获取默认处理器"""
+        """测试获取默认处理�?""
         handler = get_exception_handler()
         assert isinstance(handler, BaseExceptionHandler)
 
     def test_get_data_handler(self):
-        """测试获取数据处理器"""
+        """测试获取数据处理�?""
         handler = get_exception_handler("data")
         assert isinstance(handler, DataExceptionHandler)
 
     def test_get_cache_handler(self):
-        """测试获取缓存处理器"""
+        """测试获取缓存处理�?""
         handler = get_exception_handler("cache")
         assert isinstance(handler, CacheExceptionHandler)
 
     def test_get_api_handler(self):
-        """测试获取API处理器"""
+        """测试获取API处理�?""
         handler = get_exception_handler("api")
         assert isinstance(handler, APIExceptionHandler)
 
     def test_get_strategy_handler(self):
-        """测试获取策略处理器"""
+        """测试获取策略处理�?""
         handler = get_exception_handler("strategy")
         assert isinstance(handler, StrategyExceptionHandler)
 
     def test_get_ui_handler(self):
-        """测试获取UI处理器"""
+        """测试获取UI处理�?""
         handler = get_exception_handler("ui")
         assert isinstance(handler, UIExceptionHandler)
 
     def test_get_service_handler(self):
-        """测试获取服务处理器"""
+        """测试获取服务处理�?""
         handler = get_exception_handler("service")
         assert isinstance(handler, ServiceExceptionHandler)
 
     def test_get_unknown_handler_type(self):
-        """测试获取未知类型处理器"""
+        """测试获取未知类型处理�?""
         handler = get_exception_handler("unknown_type")
         assert isinstance(handler, BaseExceptionHandler)
 
@@ -366,19 +359,17 @@ class TestExceptionContextManager:
         assert ctx.context["key"] == "value"
 
     def test_context_manager_with_exception_log_and_continue(self):
-        """测试上下文管理器异常处理 - 记录并继续"""
+        """测试上下文管理器异常处理 - 记录并继�?""
         with exception_context(
             "test_op", "test_module", strategy=ExceptionHandlingStrategy.LOG_AND_CONTINUE
         ) as ctx:
             ctx.add_context("operation_type", "test")
             raise ValueError("Test error")
 
-        # LOG_AND_CONTINUE策略应该不抛出异常
-        # 如果到达这里，说明异常被正确处理了
-        assert True
+        # LOG_AND_CONTINUE策略应该不抛出异�?        # 如果到达这里，说明异常被正确处理�?        assert True
 
     def test_context_manager_with_exception_fail_fast(self):
-        """测试上下文管理器异常处理 - 快速失败"""
+        """测试上下文管理器异常处理 - 快速失�?""
         with pytest.raises(TradingSystemError):
             with exception_context(
                 "test_op", "test_module", strategy=ExceptionHandlingStrategy.FAIL_FAST
@@ -397,15 +388,14 @@ class TestExceptionContextManager:
             ctx.add_context("operation_type", "test")
             raise ValueError("Test error")
 
-        # FALLBACK策略应该不抛出异常
-        assert True
+        # FALLBACK策略应该不抛出异�?        assert True
 
 
 class TestExceptionHandlerDecorator:
-    """测试异常处理装饰器"""
+    """测试异常处理装饰�?""
 
     def test_decorator_success(self):
-        """测试装饰器成功场景"""
+        """测试装饰器成功场�?""
 
         @exception_handler("test_func", "test_module")
         def test_function():
@@ -415,7 +405,7 @@ class TestExceptionHandlerDecorator:
         assert result == "success"
 
     def test_decorator_with_exception_log_and_continue(self):
-        """测试装饰器异常处理 - 记录并继续"""
+        """测试装饰器异常处�?- 记录并继�?""
 
         @exception_handler(
             "test_func", "test_module", strategy=ExceptionHandlingStrategy.LOG_AND_CONTINUE
@@ -424,13 +414,12 @@ class TestExceptionHandlerDecorator:
             raise ValueError("Test error")
             return "should_not_reach"
 
-        # LOG_AND_CONTINUE策略应该不抛出异常
-        result = failing_function()
+        # LOG_AND_CONTINUE策略应该不抛出异�?        result = failing_function()
         # 函数应该正常返回，不抛出异常
         assert result is None or result == "should_not_reach"
 
     def test_decorator_with_exception_fail_fast(self):
-        """测试装饰器异常处理 - 快速失败"""
+        """测试装饰器异常处�?- 快速失�?""
 
         @exception_handler("test_func", "test_module", strategy=ExceptionHandlingStrategy.FAIL_FAST)
         def failing_function():
@@ -452,11 +441,10 @@ class TestExceptionHandlerDecorator:
             raise ValueError("Test error")
 
         result = failing_function()
-        # FALLBACK策略应该返回回退值或不抛出异常
-        assert result is None or result == "fallback_result"
+        # FALLBACK策略应该返回回退值或不抛出异�?        assert result is None or result == "fallback_result"
 
     def test_decorator_with_args_and_kwargs(self):
-        """测试装饰器处理带参数的函数"""
+        """测试装饰器处理带参数的函�?""
 
         @exception_handler("test_func", "test_module")
         def function_with_args(a, b, c=None):
@@ -474,7 +462,7 @@ class TestExceptionHandlerDecorator:
 
 
 class TestBoundaryConditions:
-    """测试边界条件和异常场景"""
+    """测试边界条件和异常场�?""
 
     def test_empty_operation_name(self):
         """测试空操作名"""
@@ -489,16 +477,15 @@ class TestBoundaryConditions:
         assert context.module == ""
 
     def test_none_additional_context(self):
-        """测试None额外上下文"""
+        """测试None额外上下�?""
         context = ExceptionContext("test_op", "test_module", additional_context=None)
         assert context.context == {}
 
     def test_large_context_data(self):
-        """测试大量上下文数据"""
+        """测试大量上下文数�?""
         context = ExceptionContext("test_op", "test_module")
 
-        # 添加大量上下文数据
-        for i in range(1000):
+        # 添加大量上下文数�?        for i in range(1000):
             context.add_context(f"key_{i}", f"value_{i}")
 
         assert len(context.context) == 1000
@@ -526,8 +513,7 @@ class TestBoundaryConditions:
             # 处理嵌套异常
             result = handler.handle(e, context)
             # LOG_AND_CONTINUE策略应该正常处理
-            assert result is not None or result is None  # 允许任何返回值
-
+            assert result is not None or result is None  # 允许任何返回�?
 
 class TestIntegrationScenarios:
     """测试集成场景"""
@@ -553,14 +539,13 @@ class TestIntegrationScenarios:
         assert True
 
     def test_full_workflow_api_call(self):
-        """测试完整的API调用工作流"""
-        # 模拟API调用失败的场景
-        with pytest.raises(APIError):
+        """测试完整的API调用工作�?""
+        # 模拟API调用失败的场�?        with pytest.raises(APIError):
             with exception_context("api_call", "api_module", handler_type="api"):
-                raise ConnectionError("API服务器连接超时")
+                raise ConnectionError("API服务器连接超�?)
 
     def test_multiple_handler_types(self):
-        """测试多种处理器类型"""
+        """测试多种处理器类�?""
         handlers = {
             "data": get_exception_handler("data"),
             "cache": get_exception_handler("cache"),
@@ -570,8 +555,7 @@ class TestIntegrationScenarios:
             "service": get_exception_handler("service"),
         }
 
-        # 验证所有处理器都正确创建
-        assert isinstance(handlers["data"], DataExceptionHandler)
+        # 验证所有处理器都正确创�?        assert isinstance(handlers["data"], DataExceptionHandler)
         assert isinstance(handlers["cache"], CacheExceptionHandler)
         assert isinstance(handlers["api"], APIExceptionHandler)
         assert isinstance(handlers["strategy"], StrategyExceptionHandler)

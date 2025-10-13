@@ -212,7 +212,11 @@ DATA_TYPE_CONFIGS = {
         "description": "基金相关数据（统一类型）",
         "data_directory": "/app/trad_data/unified/raw/fund",
         "metadata_storage": "/app/trad_data/metadata/storage/fund_data",
-        "file_patterns": ["*.csv", "*fund*.csv", "*基金*.csv"],
+        "file_patterns": [
+            "*.csv", "*fund*.csv", "*基金*.csv",
+            "*dragon_tiger*.csv", "*enhanced_money*.csv", "*institutional*.csv",
+            "*money_flow*.csv", "*capital_flow*.csv",
+        ],
         "date_columns": ["date", "Date", "DATE", "trade_date", "trading_date", "日期", "交易日期"],
         "quality_checks": [
             "file_exists",
@@ -439,7 +443,7 @@ def get_data_type_config(data_type: str) -> dict[str, Any]:
     """
     if data_type not in DATA_TYPE_CONFIGS:
         raise ValueError(
-            f"不支持的数据类型: {data_type}. 支持的类型: {list(DATA_TYPE_CONFIGS.keys())}"
+            f"不支持的数据类型: {data_type}. 支持的类型: {list(DATA_TYPE_CONFIGS.keys())}",
         )
 
     cfg = DATA_TYPE_CONFIGS[data_type].copy()
@@ -464,9 +468,10 @@ def get_quality_check_config(check_name: str) -> dict[str, Any]:
 
     Returns:
         质量检查配置字典
+
     """
     return QUALITY_CHECK_CONFIGS.get(
-        check_name, {"name": check_name, "description": "未知检查", "severity": "info"}
+        check_name, {"name": check_name, "description": "未知检查", "severity": "info"},
     )
 
 
@@ -478,6 +483,7 @@ def get_status_info(status: str) -> dict[str, Any]:
 
     Returns:
         状态信息字典
+
     """
     return DATA_STATUS.get(status, DATA_STATUS["unknown"])
 
@@ -490,6 +496,7 @@ def create_metadata_template(data_type: str) -> dict[str, Any]:
 
     Returns:
         元数据模板字典
+
     """
     template = DEFAULT_METADATA_TEMPLATE.copy()
     template["data_type"] = data_type

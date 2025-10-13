@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-第一阶段：环境稳定化
+"""第一阶段：环境稳定化
 ==================
 
 解决torch/scipy与覆盖率工具的冲突问题，建立稳定的开发环境基线。
@@ -140,15 +139,15 @@ filterwarnings =
             ]
 
             result = subprocess.run(
-                cmd, cwd=self.project_root, capture_output=True, text=True, timeout=60
+                cmd, check=False, cwd=self.project_root,
+                capture_output=True, text=True, timeout=60,
             )
 
             if result.returncode == 0:
                 logger.info("✅ 覆盖率报告生成成功")
                 return True, result.stdout
-            else:
-                logger.warning(f"⚠️ 覆盖率测试有警告: {result.stderr}")
-                return True, result.stderr  # 即使有警告也认为成功
+            logger.warning(f"⚠️ 覆盖率测试有警告: {result.stderr}")
+            return True, result.stderr  # 即使有警告也认为成功
 
         except subprocess.TimeoutExpired:
             logger.error("❌ 覆盖率测试超时")
@@ -173,7 +172,7 @@ filterwarnings =
             try:
                 result = subprocess.run(
                     ["python", "-c", test_import],
-                    cwd=self.project_root,
+                    check=False, cwd=self.project_root,
                     capture_output=True,
                     text=True,
                     timeout=10,
@@ -199,8 +198,9 @@ filterwarnings =
         try:
             # 生成依赖快照
             result = subprocess.run(
-                ["pip", "freeze"], cwd=self.project_root, capture_output=True, text=True
-            )
+            ["pip", "freeze"], check=False, cwd=self.project_root,
+            capture_output=True, text=True,
+        )
 
             if result.returncode == 0:
                 snapshot_file = self.project_root / "scripts" / "environment_snapshot.txt"
@@ -208,17 +208,16 @@ filterwarnings =
 
                 with open(snapshot_file, "w", encoding="utf-8") as f:
                     f.write(f"# 环境快照 - {sys.version}\n")
-                    f.write(
-                        f"# 创建时间: "
-                        f"{subprocess.run(['date'], capture_output=True, text=True).stdout}\n"
-                    )
+                    date_out = subprocess.run(
+                        ['date'], check=False, capture_output=True, text=True,
+                    ).stdout
+                    f.write(f"# 创建时间: {date_out}\n")
                     f.write(result.stdout)
 
                 logger.info(f"✅ 环境快照已保存: {snapshot_file}")
                 return True
-            else:
-                logger.error("❌ 无法生成环境快照")
-                return False
+            logger.error("❌ 无法生成环境快照")
+            return False
 
         except Exception as e:
             logger.error(f"❌ 创建环境快照失败: {e}")
@@ -311,9 +310,8 @@ def main():
         if results["overall_success"]:
             print("🎉 环境稳定化完成，可以进入下一阶段！")
             return 0
-        else:
-            print("⚠️ 部分任务需要关注，但核心功能正常")
-            return 0
+        print("⚠️ 部分任务需要关注，但核心功能正常")
+        return 0
 
     except Exception as e:
         logger.error(f"❌ 主程序执行失败: {e}")

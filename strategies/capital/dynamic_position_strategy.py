@@ -1,5 +1,4 @@
-"""
-动态仓位管理策略，根据市场环境和风控目标，在不同复杂度的策略间切换。
+"""动态仓位管理策略，根据市场环境和风控目标，在不同复杂度的策略间切换。
 - **Phase 1: Multi-Armed Bandit (MAB)** - 探索期，快速试验不同仓位分布的有效性。
 - **Phase 2: Constrained Optimization** - 稳定期，在满足风控限制（如最大回撤）
     的前提下，最大化夏普比率。
@@ -67,16 +66,14 @@ class ActorCriticConfig(PositionConfig):
 
 
 class RiskHardFence:
-    """
-    独立的风控硬标，提供基于规则的最终仓位检查。
+    """独立的风控硬标，提供基于规则的最终仓位检查。
     """
 
     @staticmethod
     def validate_position(
-        position: float, market_data: dict, max_pos: float, min_pos: float
+        position: float, market_data: dict, max_pos: float, min_pos: float,
     ) -> float:
-        """
-        根据市场极端情况进行仓位调整。
+        """根据市场极端情况进行仓位调整。
         Args:
             position: 策略设计的仓位。
             market_data: 包含'volatility', 'liquidity_ratio'等指标的市场数据。
@@ -113,12 +110,10 @@ class BasePositionStrategy(ABC):
     @abstractmethod
     def get_position(self, market_data: dict) -> float:
         """根据市场数据计算设计仓位"""
-        pass
 
     @abstractmethod
     def update(self, reward: float, market_data: dict) -> None:
         """根据奖励信号更新策略"""
-        pass
 
 
 # ==============================================================================
@@ -127,8 +122,7 @@ class BasePositionStrategy(ABC):
 
 
 class MABPositionStrategy(BasePositionStrategy):
-    """
-    使用Epsilon-Greedy多臂老虎机算法决定仓位。
+    """使用Epsilon-Greedy多臂老虎机算法决定仓位。
     每个 "臂" 代表一个独立的仓位分布。
     """
 
@@ -136,7 +130,7 @@ class MABPositionStrategy(BasePositionStrategy):
         super().__init__(config)
         self.config: MABConfig
         self.actions = np.linspace(
-            self.config.min_position, self.config.max_position, self.config.n_actions
+            self.config.min_position, self.config.max_position, self.config.n_actions,
         )
         self.counts = [0] * self.config.n_actions
         self.values = [0.0] * self.config.n_actions
@@ -171,8 +165,7 @@ class MABPositionStrategy(BasePositionStrategy):
 
 
 class ConstrainedPositionStrategy(BasePositionStrategy):
-    """
-    在满足风控限制（如夏普比率）的前提下，优化仓位。
+    """在满足风控限制（如夏普比率）的前提下，优化仓位。
     使用梯度上升法调整仓位以接近目标夏普比率。
     """
 
@@ -206,7 +199,7 @@ class ConstrainedPositionStrategy(BasePositionStrategy):
         gradient = error * self.config.learning_rate
         self.current_position += gradient
         self.current_position = np.clip(
-            self.current_position, self.config.min_position, self.config.max_position
+            self.current_position, self.config.min_position, self.config.max_position,
         )
 
 
@@ -216,8 +209,7 @@ class ConstrainedPositionStrategy(BasePositionStrategy):
 
 
 class ActorCriticPositionStrategy(BasePositionStrategy):
-    """
-    使用Actor-Critic强化学习框架动态调整仓位。
+    """使用Actor-Critic强化学习框架动态调整仓位。
     - Actor: 策略函数，决定在特定状态下采取的动作（仓位）。
     - Critic: 价值函数，评估状态的优劣，指导Actor学习。
     """
@@ -282,8 +274,7 @@ class ActorCriticPositionStrategy(BasePositionStrategy):
 
 
 class DynamicPositionManager:
-    """
-    管理不同阶段的仓位策略，并集成风控。
+    """管理不同阶段的仓位策略，并集成风控。
     """
 
     def __init__(self, phase: str = "phase1"):
@@ -299,16 +290,14 @@ class DynamicPositionManager:
         """根据当前阶段初始化策略实例"""
         if self.current_phase == "phase1":
             return MABPositionStrategy(self.config["phase1"])  # type: ignore
-        elif self.current_phase == "phase2":
+        if self.current_phase == "phase2":
             return ConstrainedPositionStrategy(self.config["phase2"])  # type: ignore
-        elif self.current_phase == "phase3":
+        if self.current_phase == "phase3":
             return ActorCriticPositionStrategy(self.config["phase3"])  # type: ignore
-        else:
-            raise ValueError(f"无效的策略阶段 {self.current_phase}")
+        raise ValueError(f"无效的策略阶段 {self.current_phase}")
 
     def get_position(self, market_data: dict, environment: str) -> float:
-        """
-        获取最终仓位设计。
+        """获取最终仓位设计。
         1. 调用当前策略获取设计仓位。
         2. 应用风控硬标进行调整。
         """
@@ -324,7 +313,7 @@ class DynamicPositionManager:
 
         logger.info(
             f"[{self.current_phase.upper()}/{environment}] 设计仓位: {suggested_position:.2f}, "
-            f"风控后仓位 {final_position:.2f}"
+            f"风控后仓位 {final_position:.2f}",
         )
         return final_position
 
@@ -357,13 +346,13 @@ class DynamicPositionManager:
         """获取当前策略的内部状态"""
         if isinstance(self.strategy, MABPositionStrategy):
             return {"counts": self.strategy.counts, "values": self.strategy.values}
-        elif isinstance(self.strategy, ConstrainedPositionStrategy):
+        if isinstance(self.strategy, ConstrainedPositionStrategy):
             return {
                 "current_position": self.strategy.current_position,
                 "position_history": self.strategy.position_history,
                 "reward_history": self.strategy.reward_history,
             }
-        elif isinstance(self.strategy, ActorCriticPositionStrategy):
+        if isinstance(self.strategy, ActorCriticPositionStrategy):
             return {
                 "actor_weights": self.strategy.actor_weights.tolist(),
                 "critic_weights": self.strategy.critic_weights.tolist(),

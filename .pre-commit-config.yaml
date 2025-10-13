@@ -112,6 +112,13 @@ repos:
   # ✅ 新增本地钩子：激活 scripts/check_tests_changed.py
   - repo: local
     hooks:
+      - id: enforce-utf8
+        name: Enforce UTF-8 Encoding
+        entry: python scripts/verify_utf8.py
+        language: system
+        pass_filenames: true
+        types: [text]
+        stages: [pre-commit]
       - id: check-tests-changed
         name: Check tests changed with source changes
         entry: python scripts/check_tests_changed.py

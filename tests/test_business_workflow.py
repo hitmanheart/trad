@@ -1,6 +1,4 @@
-"""
-业务工作流集成测试
-
+"""业务工作流集成测试
 测试核心业务流程的端到端集成
 """
 
@@ -101,8 +99,7 @@ class TestTradingWorkflow:
             "order_type": "LIMIT",
         }
 
-        # 测试风险检查
-        risk_result = env["risk"].check_risk(test_order)
+        # 测试风险检查        risk_result = env["risk"].check_risk(test_order)
         assert risk_result["status"] == "pass"
 
         # 测试订单执行
@@ -124,7 +121,6 @@ class TestTradingWorkflow:
 
         position_size = env["risk"].calculate_position_size(symbol, risk_params)
         assert position_size == 1000  # Mock返回值
-
         # 测试订单验证
         test_order = {"symbol": symbol, "quantity": position_size, "side": "BUY"}
 
@@ -147,8 +143,7 @@ class TestTradingWorkflow:
         assert "available" in account_info
         assert account_info["balance"] >= account_info["available"]
 
-        # 测试资金充足性检查
-        required_funds = 50000
+        # 测试资金充足性检查        required_funds = 50000
         available_funds = account_info["available"]
 
         assert available_funds >= required_funds, "资金不足"
@@ -164,7 +159,7 @@ class TestErrorHandlingWorkflow:
 
         # 找到网络超时场景
         network_error = next(
-            (e for e in error_scenarios if e["scenario"] == "network_timeout"), None
+            (e for e in error_scenarios if e["scenario"] == "network_timeout"), None,
         )
         assert network_error is not None
 
@@ -182,15 +177,14 @@ class TestErrorHandlingWorkflow:
 
         # 找到数据验证错误场景
         validation_error = next(
-            (e for e in error_scenarios if e["scenario"] == "invalid_data"), None
+            (e for e in error_scenarios if e["scenario"] == "invalid_data"), None,
         )
         assert validation_error is not None
 
         # 测试无效数据处理
         invalid_data = validation_error["data"]
 
-        # 验证数据格式检查
-        schema = {"price": (int, float, Decimal)}
+        # 验证数据格式检查        schema = {"price": (int, float, Decimal)}
         validate_test_data(invalid_data, schema)
 
         # 负价格应该被检测为无效
@@ -255,8 +249,7 @@ class TestPerformanceWorkflow:
             env["database"].save_signals(batch)
             processed_batches += 1
 
-        # 验证所有批次都被处理
-        assert processed_batches == len(batches)
+        # 验证所有批次都被处理        assert processed_batches == len(batches)
         assert env["database"].save_signals.call_count == len(batches)
 
 
@@ -271,7 +264,7 @@ class TestConfigurationWorkflow:
         # 验证配置结构
         required_sections = ["trading", "risk", "data"]
         for section in required_sections:
-            assert section in config, f"缺少配置节: {section}"
+            assert section in config, f"缺少配置段: {section}"
 
         # 验证交易配置
         trading_config = config["trading"]
@@ -296,15 +289,12 @@ class TestConfigurationWorkflow:
         env = integration_test_environment
         config = env["config"]
 
-        # 测试配置值范围验证
-        trading_config = config["trading"]
+        # 测试配置值范围验证        trading_config = config["trading"]
 
-        # 验证百分比值
-        assert 0 <= trading_config["stop_loss_pct"] <= 1
+        # 验证百分比值        assert 0 <= trading_config["stop_loss_pct"] <= 1
         assert 0 <= trading_config["take_profit_pct"] <= 1
 
-        # 验证整数值
-        assert isinstance(trading_config["max_daily_trades"], int)
+        # 验证整数值        assert isinstance(trading_config["max_daily_trades"], int)
         assert trading_config["max_daily_trades"] > 0
 
         # 验证风险参数

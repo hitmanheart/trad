@@ -1,23 +1,22 @@
 import pandas as pd
 from pymongo import MongoClient
 
-from core.logging.log_config import get_logger
+from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
 
 class PerformanceRetriever:
-    """
-    负责从性能数据库（如MongoDB）中检索策略的历史表现数据。
+    """负责从性能数据库（如MongoDB）中检索策略的历史表现数据。
     """
 
     def __init__(self, db_config: dict | None):
-        """
-        初始化数据库连接。
+        """初始化数据库连接。
 
         Args:
             db_config (dict): 包含数据库连接信息的字典，例如 host, port, database, collection。
             如果为 None，则该检索器将处于禁用状态。
+
         """
         self.db_config = db_config
         self.client: MongoClient | None = None
@@ -49,8 +48,7 @@ class PerformanceRetriever:
             self.client = None
 
     def get_performance(self, strategy_id: str, start_date=None, end_date=None) -> pd.DataFrame:
-        """
-        获取指定策略在特定时间范围内的每日表现数据。
+        """获取指定策略在特定时间范围内的每日表现数据。
 
         Args:
             strategy_id (str): 策略的唯一标识符。
@@ -60,6 +58,7 @@ class PerformanceRetriever:
         Returns:
             pd.DataFrame: 包含每日收益率、波动率等指标的DataFrame，
             如果找不到数据则返回空的DataFrame。
+
         """
         if not self.client or self.collection is None:
             logger.error("数据库未连接，无法获取性能数据。")

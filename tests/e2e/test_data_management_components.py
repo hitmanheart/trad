@@ -1,7 +1,6 @@
 # tests/e2e/test_data_management_components.py
 """
-数据管理组件端到端测试
-验证修复后的组件能正确处理用户交互和依赖注入
+数据管理组件端到端测�?验证修复后的组件能正确处理用户交互和依赖注入
 """
 from __future__ import annotations
 
@@ -11,13 +10,13 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from contracts.ui_components import RenderContext
-from ui.components.data_management.data_operations import DataOperationsComponent
-from ui.components.data_management.data_overview import DataOverviewComponent
-from ui.components.data_management.data_statistics import DataStatisticsComponent
+from zui.components.data_management.data_operations import DataOperationsComponent
+from zui.components.data_management.data_overview import DataOverviewComponent
+from zui.components.data_management.data_statistics import DataStatisticsComponent
 
 
 def _set_seed(seed: int) -> None:
-    """固定随机性，确保 E2E 结果可重复。"""
+    """固定随机性，确保 E2E 结果可重复�?""
     random.seed(seed)
     try:
         import numpy as np  # type: ignore
@@ -28,10 +27,10 @@ def _set_seed(seed: int) -> None:
 
 
 class TestDataManagementComponentsE2E:
-    """数据管理组件端到端测试"""
+    """数据管理组件端到端测�?""
     
     def setup_method(self):
-        """测试前准备"""
+        """测试前准�?""
         _set_seed(42)  # 固定随机种子
         
     def create_mock_services(self) -> dict[str, MagicMock]:
@@ -46,7 +45,7 @@ class TestDataManagementComponentsE2E:
         }
     
     def create_render_context(self, services: dict[str, MagicMock]) -> RenderContext:
-        """创建渲染上下文"""
+        """创建渲染上下�?""
         return RenderContext(
             page_name="data_management",
             tab_name="operations",
@@ -61,26 +60,21 @@ class TestDataManagementComponentsE2E:
         services = self.create_mock_services()
         context = self.create_render_context(services)
         
-        # 初始化组件
-        component = DataOperationsComponent(context)
+        # 初始化组�?        component = DataOperationsComponent(context)
         
-        # 验证组件正确初始化
-        assert component is not None
+        # 验证组件正确初始�?        assert component is not None
         assert component.get_service("data_adapter") is services["data_adapter"]
         assert component.get_service("refresh_manager") is services["refresh_manager"]
         
-        # 验证组件激活
-        assert component.activate() is True
+        # 验证组件激�?        assert component.activate() is True
         
-        # 模拟渲染过程（不实际调用streamlit）
-        with patch('streamlit.subheader'), \
+        # 模拟渲染过程（不实际调用streamlit�?        with patch('streamlit.subheader'), \
              patch('streamlit.tabs'), \
              patch('streamlit.button'), \
              patch('streamlit.text_input'), \
              patch('streamlit.selectbox'):
             
-            # 验证渲染不抛出异常
-            try:
+            # 验证渲染不抛出异�?            try:
                 component.render(context)
                 render_success = True
             except Exception as e:
@@ -105,8 +99,7 @@ class TestDataManagementComponentsE2E:
             # 调用内部方法验证业务逻辑
             component._query_single_stock("000001")
             
-            # 验证服务被正确调用
-            services["data_adapter"].query_stock_data.assert_called_with("000001")
+            # 验证服务被正确调�?            services["data_adapter"].query_stock_data.assert_called_with("000001")
     
     @pytest.mark.e2e
     def test_data_overview_component_full_workflow(self):
@@ -120,8 +113,7 @@ class TestDataManagementComponentsE2E:
         assert component.get_service("catalog_ui_service") is services["catalog_ui_service"]
         assert component.get_service("catalog_display") is services["catalog_display"]
         
-        # 验证激活
-        assert component.activate() is True
+        # 验证激�?        assert component.activate() is True
         
         # 模拟渲染
         with patch('streamlit.subheader'), \
@@ -148,8 +140,7 @@ class TestDataManagementComponentsE2E:
         assert component.get_service("config_manager") is services["config_manager"]
         assert component.get_service("logger") is services["logger"]
         
-        # 验证激活
-        assert component.activate() is True
+        # 验证激�?        assert component.activate() is True
         
         # 模拟渲染
         with patch('streamlit.subheader'), \
@@ -170,19 +161,16 @@ class TestDataManagementComponentsE2E:
         services = self.create_mock_services()
         context = self.create_render_context(services)
         
-        # 初始化所有组件
-        ops_component = DataOperationsComponent(context)
+        # 初始化所有组�?        ops_component = DataOperationsComponent(context)
         overview_component = DataOverviewComponent(context)
         stats_component = DataStatisticsComponent(context)
         
         components = [ops_component, overview_component, stats_component]
         
-        # 验证所有组件都能正确激活
-        for component in components:
+        # 验证所有组件都能正确激�?        for component in components:
             assert component.activate() is True
         
-        # 验证所有组件都能正确渲染
-        with patch('streamlit.subheader'), \
+        # 验证所有组件都能正确渲�?        with patch('streamlit.subheader'), \
              patch('streamlit.tabs'), \
              patch('streamlit.columns'), \
              patch('streamlit.button'), \
@@ -199,38 +187,34 @@ class TestDataManagementComponentsE2E:
                 
                 assert render_success is True
         
-        # 验证组件状态一致性
-        from contracts.ui_components import ComponentStatus
+        # 验证组件状态一致�?        from contracts.ui_components import ComponentStatus
         for component in components:
             assert component.status == ComponentStatus.ACTIVE
         
-        # 验证去激活
-        for component in components:
+        # 验证去激�?        for component in components:
             component.deactivate()
             assert component.status == ComponentStatus.INACTIVE
     
     @pytest.mark.e2e
     def test_error_handling_and_recovery(self):
-        """测试错误处理和恢复机制"""
+        """测试错误处理和恢复机�?""
         services = self.create_mock_services()
         context = self.create_render_context(services)
         
         # 模拟服务异常
-        services["data_adapter"].get_stock_data.side_effect = Exception("数据库连接失败")
+        services["data_adapter"].get_stock_data.side_effect = Exception("数据库连接失�?)
         
         component = DataOperationsComponent(context)
         assert component.activate() is True
         
-        # 验证组件能优雅处理服务异常
-        with patch('streamlit.error'), \
+        # 验证组件能优雅处理服务异�?        with patch('streamlit.error'), \
              patch('streamlit.subheader'), \
              patch('streamlit.tabs'):
             
             component.render(context)
             
             # 验证错误被正确处理和显示
-            # 注意：这里不强制要求error被调用，因为具体的错误处理可能在内部方法中
-            
+            # 注意：这里不强制要求error被调用，因为具体的错误处理可能在内部方法�?            
         # 恢复服务并验证组件能继续工作
         services["data_adapter"].get_stock_data.side_effect = None
         services["data_adapter"].get_stock_data.return_value = {"code": "000001"}

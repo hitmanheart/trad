@@ -14,18 +14,20 @@ if project_root not in sys.path:
 
 
 def test_imports():
-    "测试åºæ¬å¯¼å¥"
+    """测试关键模块的导入路径是否正�?""
     try:
-        from core.audit import audit_logger
-        from indicators.atr import ATR
-        from ui.utils.router import Router
+        # 测试zinfra模块
+        # 测试zcore模块
+        from zcore.enums import HealthStatus
+        from zcore.kernel.exceptions import BaseError
+        from zinfra.base.audit import audit_logger
 
         assert audit_logger is not None
-        assert ATR is not None
-        assert Router is not None
+        assert HealthStatus is not None
+        assert BaseError is not None
 
-        print("â?ææå¯¼å¥测试éè")
+        print("�?所有导入测试通过")
         assert True
     except ImportError as e:
-        print(f"â?å¯¼å¥测试å¤±è´¥: {e}")
+        print(f"�?导入测试失败: {e}")
         pytest.fail(f"Import failed: {e}")

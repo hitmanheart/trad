@@ -1,15 +1,8 @@
 """
 统一评估器接口契约测试
-
-验证UnifiedTrainingEvaluator是否符合统一评估接口契约。
-确保接口一致性、方法签名正确性和返回值格式标准化。
-
-测试覆盖：
-1. 接口方法存在性验证
-2. 方法签名一致性检查
-3. 返回值类型和格式验证
-4. 异常处理标准化验证
-5. 配置验证功能测试
+验证UnifiedTrainingEvaluator是否符合统一评估接口契约。确保接口一致性、方法签名正确性和返回值格式标准化。
+测试覆盖：1. 接口方法存在性验证 2. 方法签名一致性检查 3. 返回值类型和格式验证
+4. 异常处理标准化验证 5. 配置验证功能测试
 
 注：原适配器层已移除，现直接测试UnifiedTrainingEvaluator
 """
@@ -251,13 +244,12 @@ class TestUnifiedEvaluatorContracts:
             threads.append(thread)
             thread.start()
 
-        # 等待所有线程完成
-        for thread in threads:
+        # 等待所有线程完�?        for thread in threads:
             thread.join()
 
         # 验证结果
         assert len(errors) == 0, f"并发评估出现错误: {errors}"
-        assert len(results) == 3, "并发评估结果数量不正确"
+        assert len(results) == 3, "并发评估结果数量不正�?
 
         # 验证所有结果都是有效的字典
         for result in results:
@@ -267,7 +259,7 @@ class TestUnifiedEvaluatorContracts:
 
 
 class TestUnifiedTrainingEvaluator:
-    """统一训练评估器测试套件"""
+    """统一训练评估器测试套�?""
 
     @pytest.fixture
     def sample_reward_config(self):
@@ -281,7 +273,7 @@ class TestUnifiedTrainingEvaluator:
         }
 
     def test_unified_evaluator_creation(self, sample_reward_config):
-        """测试统一评估器创建"""
+        """测试统一评估器创�?""
         evaluator = UnifiedTrainingEvaluator(reward_config=sample_reward_config)
         
         # 验证评估器具有必要的方法
@@ -291,7 +283,7 @@ class TestUnifiedTrainingEvaluator:
         assert hasattr(evaluator, "get_supported_modes")
 
     def test_unified_evaluator_interface_compatibility(self, sample_reward_config):
-        """测试统一评估器接口兼容性"""
+        """测试统一评估器接口兼容�?""
         evaluator = UnifiedTrainingEvaluator(reward_config=sample_reward_config)
         
         # 验证方法签名
@@ -299,7 +291,6 @@ class TestUnifiedTrainingEvaluator:
         params = list(sig.parameters.keys())
         assert "request" in params or "config" in params  # 支持两种参数形式
         
-        # 验证支持的模式
-        supported_modes = evaluator.get_supported_modes()
+        # 验证支持的模�?        supported_modes = evaluator.get_supported_modes()
         assert isinstance(supported_modes, list)
         assert len(supported_modes) > 0

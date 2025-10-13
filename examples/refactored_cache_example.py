@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-重构后的缓存实现示例
+"""重构后的缓存实现示例
 
 展示缓存实现的最佳实践，提供统一的错误处理、性能监控和连接管理。
 """
@@ -36,22 +35,18 @@ class BaseCache(ABC):
     @abstractmethod
     def get(self, key: str) -> Any | None:
         """获取缓存值"""
-        pass
 
     @abstractmethod
     def set(self, key: str, value: Any, ttl: int | None = None) -> bool:
         """设置缓存值"""
-        pass
 
     @abstractmethod
     def delete(self, key: str) -> bool:
         """删除缓存值"""
-        pass
 
     @abstractmethod
     def close(self):
         """关闭缓存连接"""
-        pass
 
 
 class RefactoredMemoryCache(BaseCache):
@@ -231,7 +226,7 @@ class RefactoredDataCache:
 
         # 初始化缓存层
         self.memory_cache = RefactoredMemoryCache(
-            capacity=self.config.get("memory_capacity", 1000)
+            capacity=self.config.get("memory_capacity", 1000),
         )
 
         redis_config = self.config.get("redis", {})
@@ -343,7 +338,7 @@ class RefactoredDataCache:
 if __name__ == "__main__":
     # 创建重构后的缓存实例
     cache = RefactoredDataCache(
-        {"memory_capacity": 1000, "redis": {"host": "redis", "port": 6379, "db": 0}}
+        {"memory_capacity": 1000, "redis": {"host": "redis", "port": 6379, "db": 0}},
     )
 
     # 基本操作

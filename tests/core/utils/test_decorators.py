@@ -13,14 +13,14 @@ import unittest
 from io import StringIO
 from unittest.mock import patch
 
-from core.utils.decorators import timer_decorator
+from zinfra.utils.decorators import timer_decorator
 
 
 class TestDecorators(unittest.TestCase):
-    """装饰器功能测试"""
+    """装饰器功能测�?""
 
     def test_timer_decorator_basic(self):
-        """测试基本计时器功能"""
+        """测试基本计时器功�?""
 
         @timer_decorator
         def test_function():
@@ -32,15 +32,14 @@ class TestDecorators(unittest.TestCase):
         with patch("sys.stdout", captured_output):
             result = test_function()
 
-        # 验证返回值
-        self.assertEqual(result, "test_result")
+        # 验证返回�?        self.assertEqual(result, "test_result")
 
         # 验证输出包含计时信息
         output = captured_output.getvalue()
         self.assertIn("test_function", output)
 
     def test_timer_decorator_with_args(self):
-        """测试带参数函数的计时器"""
+        """测试带参数函数的计时�?""
 
         @timer_decorator
         def add_numbers(a, b):
@@ -52,15 +51,14 @@ class TestDecorators(unittest.TestCase):
         with patch("sys.stdout", captured_output):
             result = add_numbers(3, 5)
 
-        # 验证返回值
-        self.assertEqual(result, 8)
+        # 验证返回�?        self.assertEqual(result, 8)
 
         # 验证输出包含计时信息
         output = captured_output.getvalue()
         self.assertIn("add_numbers", output)
 
     def test_timer_decorator_exception_handling(self):
-        """测试异常处理时的计时器"""
+        """测试异常处理时的计时�?""
 
         @timer_decorator
         def failing_function():
@@ -73,8 +71,7 @@ class TestDecorators(unittest.TestCase):
             try:
                 failing_function()
             except ValueError:
-                pass  # 预期的异常
-
+                pass  # 预期的异�?
         # 验证输出包含计时信息（即使函数抛出异常）
         output = captured_output.getvalue()
         self.assertIn("failing_function", output)
@@ -85,8 +82,7 @@ class TestDecorators(unittest.TestCase):
         @timer_decorator
         def void_function():
             time.sleep(0.005)
-            # 不返回任何值
-
+            # 不返回任何�?
         # 捕获输出
         captured_output = StringIO()
         with patch("sys.stdout", captured_output):

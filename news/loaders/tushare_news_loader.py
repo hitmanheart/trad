@@ -4,15 +4,14 @@ from typing import Any
 import pandas as pd
 import tushare as ts
 
-from core.logging.log_config import get_logger
 from news.analyzers.news_policy_baseloader import BaseNewsLoader
+from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
 
 class TushareNewsLoader(BaseNewsLoader):
-    """
-    Tushare Pro新闻数据爬虫，继承自BaseNewsLoader
+    """Tushare Pro新闻数据爬虫，继承自BaseNewsLoader
     注意：此爬虫需要购买Tushare Pro新闻数据服务，
     2000年起，如未购买服务，代码将作为演示用途，
     每次获取少量新闻数据，仅供参考使用。
@@ -20,8 +19,7 @@ class TushareNewsLoader(BaseNewsLoader):
     """
 
     def __init__(self, token: str | None = None):
-        """
-        初始化Tushare新闻爬虫
+        """初始化Tushare新闻爬虫
         :param token: Tushare Pro API token，如果为None则尝试从配置文件获取
         """
         if token:
@@ -46,8 +44,7 @@ class TushareNewsLoader(BaseNewsLoader):
         self._initialize_api()
 
     def _initialize_api(self):
-        """
-        初始化Tushare Pro API客户端
+        """初始化Tushare Pro API客户端
         """
         try:
             if self.token:
@@ -59,10 +56,9 @@ class TushareNewsLoader(BaseNewsLoader):
             self.pro = None
 
     def fetch_latest_news(
-        self, start_date: str | None = None, end_date: str | None = None, **kwargs
+        self, start_date: str | None = None, end_date: str | None = None, **kwargs,
     ) -> list[dict[str, Any]]:
-        """
-        从Tushare Pro获取新闻数据
+        """从Tushare Pro获取新闻数据
         :param start_date: 开始时间，格式 YYYY-MM-DD HH:MM:SS
         :param end_date: 结束时间，格式 YYYY-MM-DD HH:MM:SS
         :param kwargs: 其他参数，如'src' (来源，默认sina'), 'limit' (限制，默认00)
@@ -126,8 +122,7 @@ class TushareNewsLoader(BaseNewsLoader):
             return []
 
     def _format_date(self, date_str: str) -> str:
-        """
-        格式化日期字符串
+        """格式化日期字符串
 
         :param date_str: 日期字符串
         :return: 格式化后的日期字符串 YYYY-MM-DD HH:MM:SS
@@ -144,16 +139,14 @@ class TushareNewsLoader(BaseNewsLoader):
                 # 解析日期格式
                 parsed_date = pd.to_datetime(date_str)
                 return parsed_date.strftime("%Y-%m-%d %H:%M:%S")
-            else:
-                # 如果是datetime对象
-                return pd.to_datetime(date_str).strftime("%Y-%m-%d %H:%M:%S")
+            # 如果是datetime对象
+            return pd.to_datetime(date_str).strftime("%Y-%m-%d %H:%M:%S")
         except (ValueError, TypeError) as e:
             logger.warning(f"日期格式化失败 {date_str}, 原因: {e}")
             return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     def get_available_sources(self) -> list[str]:
-        """
-        获取可用的新闻来源
+        """获取可用的新闻来源
 
         :return: 新闻来源列表
         """
@@ -161,8 +154,7 @@ class TushareNewsLoader(BaseNewsLoader):
         return ["sina", "10jqka", "eastmoney", "yuncaijing"]
 
     def test_connection(self) -> bool:
-        """
-        测试Tushare Pro API客户端
+        """测试Tushare Pro API客户端
 
         :return: 测试结果
         """
@@ -172,7 +164,7 @@ class TushareNewsLoader(BaseNewsLoader):
         try:
             # 尝试获取少量新闻数据测试连接
             test_df = self.pro.news(
-                src="sina", start_date="2024-01-01 00:00:00", end_date="2024-01-01 23:59:59"
+                src="sina", start_date="2024-01-01 00:00:00", end_date="2024-01-01 23:59:59",
             )
             return test_df is not None
         except Exception as e:

@@ -1,7 +1,6 @@
-"""
-测试配置和全局固定装置
+"""测试配置和全局固定装置
 
-提供测试所需的全局配置、固定装置和工具函数
+提供测试所需的全局配置、固定设置和工具函数
 """
 
 import asyncio
@@ -24,14 +23,14 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 # 导入测试管理器 - 需要在path设置后导入
 # ruff: noqa: E402
-from tests.test_container_manager import ContainerContext, get_test_container_manager
-from tests.test_state_manager import TestContext, get_test_state_manager
+from .test_container_manager import ContainerContext, get_test_container_manager
+from .test_state_manager import TestContext, get_test_state_manager
 
 # 导入业务数据生成器
 try:
     from .test_data_generator import BusinessDataGenerator, TestDataFactory
 except ImportError:
-    # 如果模块不存在，创建Mock实现
+    # 濡傛灉妯潡涓嶅瓨鍦紝鍒涘缓Mock瀹炵幇
     class BusinessDataGenerator:
         def __init__(self, seed=None):
             self.seed = seed
@@ -45,25 +44,25 @@ except ImportError:
             return {"mock": "test_data"}
 
 
-# 导入项目模块
+# 瀵煎叆椤圭洰妯潡
 try:
-    from core.services.data_type_specific_handler import DataTypeSpecificHandler
-    from services.error_status_handler import ErrorStatusHandler
     from trad_data.metadata.unified_data_meta_manager import UnifiedDataMetaManager
+    from zservices.error_status_handler import ErrorStatusHandler
+    from zservices.services.data_type_specific_handler import DataTypeSpecificHandler
 except ImportError as e:
-    # 在某些测试环境中可能无法导入，使用Mock对象
+    # 鍦煇浜涙祴璇曠幆澧冧腑鍙兘鏃犳硶瀵煎叆锛屼娇鐢ock瀵硅薄
     print(f"Warning: Could not import project modules: {e}")
     UnifiedDataMetaManager = Mock
     ErrorStatusHandler = Mock
     DataTypeSpecificHandler = Mock
 
-# 配置日志
+# 閰嶇疆鏃織
 logging.basicConfig(
     level=logging.DEBUG if os.getenv("TESTING") else logging.INFO,
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 
-# 测试配置
+# 娴嬭瘯閰嶇疆
 TEST_CONFIG = {
     "cache": {"type": "memory", "ttl": 300},
     "data": {"source": "mock", "base_path": "test_data"},
@@ -89,14 +88,14 @@ def event_loop():
     loop.close()
 
 
-# ==================== 增强的测试Fixtures ====================
+# ==================== 澧炲己鐨勬祴璇旻ixtures ====================
 
 
 @pytest.fixture(scope="function", autouse=True)
 def isolated_test_environment(request) -> Iterator[TestContext]:
     """自动隔离测试环境fixture
 
-    为每个测试函数提供完全隔离的环境：
+    为每个测试函数提供完全隔离的环境:
     - 重置所有单例实例
     - 清理所有缓存
     - 确保测试间状态隔离
@@ -112,7 +111,7 @@ def isolated_test_environment(request) -> Iterator[TestContext]:
 def clean_database(request) -> Iterator[ContainerContext]:
     """清洁数据库fixture
 
-    为需要数据库的测试提供独立的数据库容器：
+    为需要数据库的测试提供独立的数据库容器:
     - 独立的MongoDB和Redis实例
     - 测试间完全隔离
     - 自动清理资源
@@ -155,7 +154,7 @@ def mock_config():
 def isolated_app_config(mock_config, reset_singletons):
     """隔离的应用配置fixture"""
     try:
-        from core.app_config import AppConfig
+        from zinfra.app_config import AppConfig
 
         # 创建独立的配置实例
         app_config = AppConfig()
@@ -197,7 +196,7 @@ def mock_redis_client():
 
 @pytest.fixture
 def mock_mongo_client():
-    """Mock MongoDB客户端"""
+    """Mock MongoDB client"""
     mock_client = Mock()
     mock_db = Mock()
     mock_collection = Mock()
@@ -302,7 +301,7 @@ def mock_risk_service():
 
 @pytest.fixture
 def integration_test_environment(
-    mock_database_service, mock_trading_service, mock_risk_service, complete_workflow_data
+    mock_database_service, mock_trading_service, mock_risk_service, complete_workflow_data,
 ):
     """集成测试环境"""
     return {
@@ -360,3 +359,4 @@ def validate_test_data(data: Any, schema: dict[str, Any]) -> bool:
             return False
 
     return True
+

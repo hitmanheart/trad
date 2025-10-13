@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-批量更新domain层导入路径脚本
+"""批量更新domain层导入路径脚本
 
 将以下导入路径进行更新:
 - core.interfaces -> domain.interfaces
@@ -56,7 +55,7 @@ def update_imports_in_file(file_path: Path) -> bool:
 
 def main():
     """主函数"""
-    project_root = Path(".")
+    project_root = Path()
 
     # 文件类型过滤
     file_extensions = {".py", ".md"}

@@ -1,10 +1,8 @@
 """增强奖励系统测试套件
 
 该测试套件专门测试EnhancedRewardMechanism的功能，
-确保新奖励系统的稳定性和完整性。
-
-测试覆盖：
-- 基础功能测试（初始化、添加函数、计算奖励）
+确保新奖励系统的稳定性和完整性�?
+测试覆盖�?- 基础功能测试（初始化、添加函数、计算奖励）
 - 新系统特性测试（奖励函数注册、类型特定奖励）
 - 性能测试（基准测试）
 - 异常处理测试
@@ -15,11 +13,11 @@ import time
 
 import pytest
 
-from core.evaluation.enhanced_reward_mechanism import EnhancedRewardMechanism
+from zcore.evaluation.enhanced_reward_mechanism import EnhancedRewardMechanism
 
 
 class TestEnhancedRewardSystemConsolidated:
-    """增强奖励系统测试类"""
+    """增强奖励系统测试�?""
 
     @pytest.fixture
     def reward_mechanism(self):
@@ -47,7 +45,7 @@ class TestEnhancedRewardSystemConsolidated:
     # ========== 基础功能测试 ==========
 
     def test_initialization(self, reward_mechanism):
-        """测试初始化"""
+        """测试初始�?""
         assert hasattr(reward_mechanism, 'reward_functions')
         assert hasattr(reward_mechanism, 'calculate_reward')
         assert hasattr(reward_mechanism, 'calculate_total_reward')
@@ -55,7 +53,7 @@ class TestEnhancedRewardSystemConsolidated:
         assert hasattr(reward_mechanism, 'market_environment')
 
     def test_add_reward_function_basic(self, reward_mechanism, simple_func):
-        """测试添加奖励函数的基本功能"""
+        """测试添加奖励函数的基本功�?""
         initial_count = len(reward_mechanism.reward_functions)
         reward_mechanism.add_reward_function(simple_func, weight=0.5)
         assert len(reward_mechanism.reward_functions) == initial_count + 1
@@ -100,20 +98,19 @@ class TestEnhancedRewardSystemConsolidated:
         """测试无效数据类型"""
         reward_mechanism.add_reward_function(simple_func, weight=1.0)
         
-        # 测试非字典数据
-        result = reward_mechanism.calculate_total_reward("invalid_data")
+        # 测试非字典数�?        result = reward_mechanism.calculate_total_reward("invalid_data")
         assert isinstance(result, (int, float))
 
     # ========== 边界条件测试 ==========
 
     def test_zero_weight(self, reward_mechanism, simple_func):
-        """测试零权重"""
+        """测试零权�?""
         reward_mechanism.add_reward_function(simple_func, weight=0.0)
         result = reward_mechanism.calculate_total_reward({"returns": [0.1, 0.2]})
         assert result == 0.0
 
     def test_empty_data(self, reward_mechanism, simple_func):
-        """测试空数据"""
+        """测试空数�?""
         reward_mechanism.add_reward_function(simple_func, weight=1.0)
         result = reward_mechanism.calculate_total_reward({})
         assert result == 0.0
@@ -153,14 +150,12 @@ class TestEnhancedRewardSystemConsolidated:
         end_time = time.time()
         
         # 应该在合理时间内完成
-        assert end_time - start_time < 5.0  # 5秒内完成100次计算
-
-    # ========== 新系统特性测试 ==========
+        assert end_time - start_time < 5.0  # 5秒内完成100次计�?
+    # ========== 新系统特性测�?==========
 
     def test_enhanced_features(self, reward_mechanism):
         """测试增强功能"""
-        # 测试新系统启用
-        reward_mechanism.enable_new_system()
+        # 测试新系统启�?        reward_mechanism.enable_new_system()
         assert reward_mechanism._use_new_system is True
         
         # 测试奖励分解功能

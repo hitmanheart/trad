@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-策略评估器选择器模块
+"""策略评估器选择器模块
 """
 
 from typing import Any
@@ -8,12 +7,12 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from core.logging.log_config import get_logger
-from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
-
 # 导入UnifiedTrainingEvaluator
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
-from strategies.market_env_judge import MarketEnvJudge
+from zinfra.logging.log_config import get_logger
+from zservices.ai.ai_evolutionary_framework import AIEvolutionaryFramework
+from zservices.market_env.market_env_factory import MarketEnvJudge
+from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 
 logger = get_logger(__name__)
 
@@ -24,11 +23,10 @@ class StrategySelector:
     def __init__(
         self,
         evaluator: UnifiedTrainingEvaluator,
-        market_judge: MarketEnvJudge,
+        market_judge: MarketEnvJudgeService,
         evolutionary_framework: AIEvolutionaryFramework,
     ):
-        """
-        初始化策略评估器和选择器
+        """初始化策略评估器和选择器
 
         参数:
             evaluator: UnifiedTrainingEvaluator 实例，用于执行评估（统一评估器）
@@ -53,10 +51,9 @@ class StrategySelector:
         logger.info("策略选择器初始化完成")
 
     def evaluate_strategies(
-        self, strategies: list[str], market_data: pd.DataFrame
+        self, strategies: list[str], market_data: pd.DataFrame,
     ) -> dict[str, Any]:
-        """
-        评估多个策略的表现
+        """评估多个策略的表现
 
         Args:
             strategies: 策略名称列表
@@ -64,6 +61,7 @@ class StrategySelector:
 
         Returns:
             策略评估结果
+
         """
         try:
             if not strategies:
@@ -99,19 +97,27 @@ class StrategySelector:
             return {"status": "error", "error": str(e)}
 
     def _evaluate_single_strategy(
-        self, strategy_name: str, market_data: pd.DataFrame, config: dict[str, Any]
+        self, strategy_name: str, market_data: pd.DataFrame, config: dict[str, Any],
     ) -> dict[str, Any]:
         """评估单个策略"""
         try:
             # 判断市场环境
-            market_env = self.market_judge.judge_market_environment(market_data)
+            market_env_result = self.market_judge.judge_market_state(
+                index_data=market_data,
+                concept_data=None,
+                macro_data=None,
+                industry_data=None,
+                timestamp=pd.Timestamp.now(),
+            )
+            # 转换为旧版格式
+            market_env = market_env_result.environment.value
 
             # 根据市场环境调整策略参数
             adjusted_config = self._adjust_strategy_for_market(strategy_name, config, market_env)
 
             # 执行回测评估
             backtest_result = self.evaluator.evaluate_strategy(
-                strategy_name, market_data, adjusted_config
+                strategy_name, market_data, adjusted_config,
             )
 
             # 计算性能指标
@@ -120,7 +126,7 @@ class StrategySelector:
             # AI策略特殊处理
             if self._is_ai_strategy(strategy_name):
                 ai_metrics = self.evolutionary_framework.evaluate_ai_strategy(
-                    strategy_name, backtest_result
+                    strategy_name, backtest_result,
                 )
                 performance_metrics.update(ai_metrics)
 
@@ -137,7 +143,7 @@ class StrategySelector:
             return {"strategy_name": strategy_name, "error": str(e), "performance_metrics": {}}
 
     def _adjust_strategy_for_market(
-        self, strategy_name: str, config: dict[str, Any], market_env: str
+        self, strategy_name: str, config: dict[str, Any], market_env: str,
     ) -> dict[str, Any]:
         """根据市场环境调整策略参数"""
         adjusted_config = config.copy()
@@ -228,7 +234,7 @@ class StrategySelector:
             return {}
 
     def _calculate_strategy_rankings(
-        self, evaluation_results: dict[str, Any]
+        self, evaluation_results: dict[str, Any],
     ) -> list[dict[str, Any]]:
         """计算策略排名"""
         try:
@@ -261,7 +267,7 @@ class StrategySelector:
                 )
 
                 rankings.append(
-                    {"strategy_name": strategy_name, "score": score, "metrics": metrics}
+                    {"strategy_name": strategy_name, "score": score, "metrics": metrics},
                 )
 
             # 按得分排序
@@ -306,7 +312,7 @@ class StrategySelector:
             logger.error(f"更新性能历史时发生错误: {e}")
 
     def select_best_strategy(
-        self, strategies: list[str], market_data: pd.DataFrame
+        self, strategies: list[str], market_data: pd.DataFrame,
     ) -> dict[str, Any]:
         """选择最佳策略"""
         try:
@@ -374,8 +380,7 @@ def create_strategy_selector(
     market_judge: MarketEnvJudge,
     evolutionary_framework: AIEvolutionaryFramework,
 ) -> StrategySelector:
-    """
-    创建策略选择器实例
+    """创建策略选择器实例
 
     Args:
         evaluator: UnifiedTrainingEvaluator统一评估器实例
@@ -384,5 +389,6 @@ def create_strategy_selector(
 
     Returns:
         StrategySelector实例
+
     """
     return StrategySelector(evaluator, market_judge, evolutionary_framework)

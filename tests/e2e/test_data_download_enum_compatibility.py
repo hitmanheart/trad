@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """
-E2E测试：数据下载枚举兼容性
-
+E2E测试：数据下载枚举兼容�?
 测试从UI组件到下载适配器的完整数据类型枚举转换流程
 """
 
@@ -9,18 +8,18 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from core.audit import generate_trace_id
-from infra.int_data.i_data_download_service import DataTypeEnum
-from services.data_download_adapter import DataDownloadAdapter
-from trad_data.data_type_definitions import DataType
+from share.types.data_types import DataType
+from zinfra.base.audit import generate_trace_id
+from zinfra.interfaces.i_data_download_service import DataTypeEnum
+from zservices.data.data_download_adapter import DataDownloadAdapter
 
 
 @pytest.mark.e2e
 class TestDataDownloadEnumCompatibilityE2E:
-    """E2E测试：数据下载枚举兼容性"""
+    """E2E测试：数据下载枚举兼容�?""
 
     def setup_method(self):
-        """测试前准备"""
+        """测试前准�?""
         self.trace_id = generate_trace_id()
         
     @patch('services.data_download_adapter.UnifiedDataDownloadService')
@@ -30,8 +29,7 @@ class TestDataDownloadEnumCompatibilityE2E:
         mock_service_instance = Mock()
         mock_unified_service.return_value = mock_service_instance
         
-        # 创建适配器
-        adapter = DataDownloadAdapter()
+        # 创建适配�?        adapter = DataDownloadAdapter()
         
         # 模拟成功的dry-run结果
         mock_dry_run_result = {
@@ -63,8 +61,7 @@ class TestDataDownloadEnumCompatibilityE2E:
         mock_service_instance = Mock()
         mock_unified_service.return_value = mock_service_instance
         
-        # 创建适配器
-        adapter = DataDownloadAdapter()
+        # 创建适配�?        adapter = DataDownloadAdapter()
         
         # 模拟成功的dry-run结果
         mock_dry_run_result = {
@@ -96,8 +93,7 @@ class TestDataDownloadEnumCompatibilityE2E:
         mock_service_instance = Mock()
         mock_unified_service.return_value = mock_service_instance
         
-        # 创建适配器
-        adapter = DataDownloadAdapter()
+        # 创建适配�?        adapter = DataDownloadAdapter()
         
         # 模拟成功的dry-run结果
         mock_dry_run_result = {
@@ -123,12 +119,11 @@ class TestDataDownloadEnumCompatibilityE2E:
             assert isinstance(result, dict)
             
     def test_data_operations_component_enum_usage_simulation(self):
-        """模拟数据操作组件的枚举使用场景"""
+        """模拟数据操作组件的枚举使用场�?""
         # 模拟UI组件中的枚举使用
         data_types = [DataTypeEnum.STOCK, DataTypeEnum.FUND, DataTypeEnum.INDEX]
         
-        # 验证每个枚举都能被正确处理
-        from core.config.unified_data_type_manager import unified_data_type_manager
+        # 验证每个枚举都能被正确处�?        from zinfra.config.unified_data_type_manager import unified_data_type_manager
         
         for data_type in data_types:
             normalized = unified_data_type_manager.normalize_type(data_type)
@@ -142,13 +137,12 @@ class TestDataDownloadEnumCompatibilityE2E:
         
     @patch('services.data_download_adapter.UnifiedDataDownloadService')
     def test_full_pipeline_dry_run_to_actual_download(self, mock_unified_service):
-        """测试完整流程：从dry-run到实际下载"""
+        """测试完整流程：从dry-run到实际下�?""
         # 模拟统一下载服务
         mock_service_instance = Mock()
         mock_unified_service.return_value = mock_service_instance
         
-        # 创建适配器
-        adapter = DataDownloadAdapter()
+        # 创建适配�?        adapter = DataDownloadAdapter()
         
         # 第一步：dry-run分析
         mock_dry_run_result = {
@@ -195,8 +189,8 @@ class TestDataDownloadEnumCompatibilityE2E:
             assert download_result is not None
             
     def test_error_handling_for_unsupported_enum(self):
-        """测试不支持的枚举类型的错误处理"""
-        from core.config.unified_data_type_manager import unified_data_type_manager
+        """测试不支持的枚举类型的错误处�?""
+        from zinfra.config.unified_data_type_manager import unified_data_type_manager
         
         # 模拟不支持的枚举
         mock_enum = Mock()
@@ -205,5 +199,4 @@ class TestDataDownloadEnumCompatibilityE2E:
         
         result = unified_data_type_manager.normalize_type(mock_enum)
         
-        # 应该返回None而不是抛出异常
-        assert result is None
+        # 应该返回None而不是抛出异�?        assert result is None

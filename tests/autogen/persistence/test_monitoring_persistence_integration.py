@@ -1,8 +1,6 @@
-"""
-监控持久化集成测试
-
-验证监控系统与持久化适配器的完整集成
-测试数据流从监控收集到持久化存储的端到端流程
+"""监控持久化集成测试
+验证监控系统中持久化适配器的完整集成
+测试数据从监控收集到持久化存储的端到端流程
 """
 import os
 import shutil
@@ -45,11 +43,11 @@ class MockEvolutionMonitor:
     def save_monitoring_metrics(self, metrics: dict[str, dict[str, Any]]) -> None:
         """保存监控指标"""
         self.generation += 1
-        # 构造符合BaseAdapter接口的数据格式
+        # 构造符合BaseAdapter格式的数据结构
         monitoring_data = {
             "generation": self.generation,
             "metrics": metrics,
-            "timestamp": "auto"  # 适配器会自动生成时间戳
+            "timestamp": "auto",  # 适配器会自动生成时间戳
         }
         self.adapter.save_monitoring_data(monitoring_data)
         self.metrics_history.append(metrics)
@@ -106,7 +104,7 @@ class TestMonitoringPersistenceIntegration:
         }
 
     def test_file_system_integration_complete_workflow(
-        self, temp_dir, sample_traders, sample_generation_data
+        self, temp_dir, sample_traders, sample_generation_data,
     ):
         """测试文件系统适配器的完整工作流程"""
         # 创建文件系统适配器
@@ -126,7 +124,7 @@ class TestMonitoringPersistenceIntegration:
         monitoring_history = adapter.get_monitoring_history()
         assert len(monitoring_history) == 1
 
-        # FileSystemAdapter将数据保存在"data"字段下
+        # FileSystemAdapter将数据存储在"data"字段中
         retrieved_data = monitoring_history[0]["data"]
         retrieved_metrics = retrieved_data["metrics"]
         assert len(retrieved_metrics) == 3
@@ -136,13 +134,13 @@ class TestMonitoringPersistenceIntegration:
         # 4. 验证代数数据可以检索
         generation_results = adapter.get_generation_results()
         assert len(generation_results) == 1
-        # FileSystemAdapter将数据保存在"generation_data"字段下
+        # FileSystemAdapter将数据存储在"generation_data"字段中
         generation_data = generation_results[0]["generation_data"]
         assert generation_data["best_fitness"] == 0.91
         assert generation_data["best_strategy"]["trader_id"] == "trader_003"
 
         # 5. 测试数据过滤功能
-        # FileSystemAdapter的get_monitoring_history不支持trader_type过滤
+        # FileSystemAdapter的get_monitoring_history中支持trader_type过滤
         # 改为测试时间过滤功能
         all_history = adapter.get_monitoring_history()
         assert len(all_history) == 1
@@ -188,11 +186,11 @@ class TestMonitoringPersistenceIntegration:
         assert len(all_generations) == 5
 
         # 验证代数过滤
-        # FileSystemAdapter的get_monitoring_history不支持generation过滤
+        # FileSystemAdapter的get_monitoring_history中支持generation过滤
         # 改为验证数据结构
         assert all_monitoring[2]["data"]["generation"] == 3
 
-        # 验证数量限制 - FileSystemAdapter的get_generation_results不支持limit参数
+        # 验证数量限制 - FileSystemAdapter的get_generation_results中支持limit参数
         # 改为获取所有结果并验证数量
         all_generation_results = adapter.get_generation_results()
         assert len(all_generation_results) >= 2
@@ -201,7 +199,7 @@ class TestMonitoringPersistenceIntegration:
 
     @patch("autogen.persistence.mongo_adapter.MongoClient")
     def test_mongo_adapter_integration_mock(
-        self, mock_client, sample_traders, sample_generation_data
+        self, mock_client, sample_traders, sample_generation_data,
     ):
         """测试MongoDB适配器集成（使用Mock）"""
         # 设置Mock
@@ -210,8 +208,8 @@ class TestMonitoringPersistenceIntegration:
 
         mock_client_instance = Mock()
         mock_client.return_value = mock_client_instance
-        
-        # 正确模拟client[database_name]访问数据库
+
+        # 正确模拟client[database_name]访问数据源
         mock_client_instance.__getitem__ = Mock(return_value=mock_db)
         # 正确模拟db[collection_name]访问集合
         mock_db.__getitem__ = Mock(return_value=mock_collection)
@@ -239,7 +237,7 @@ class TestMonitoringPersistenceIntegration:
 
     @patch("autogen.persistence.mongo_adapter.MongoClient")
     def test_result_persistence_compatibility_integration(
-        self, mock_client, sample_generation_data
+        self, mock_client, sample_generation_data,
     ):
         """测试ResultPersistence兼容性集成"""
         # 设置Mock
@@ -248,8 +246,8 @@ class TestMonitoringPersistenceIntegration:
 
         mock_client_instance = Mock()
         mock_client.return_value = mock_client_instance
-        
-        # 正确模拟client[database_name]访问数据库
+
+        # 正确模拟client[database_name]访问数据源
         mock_client_instance.__getitem__ = Mock(return_value=mock_db)
         # 正确模拟db[collection_name]访问集合
         mock_db.__getitem__ = Mock(return_value=mock_collection)
@@ -329,7 +327,7 @@ class TestMonitoringPersistenceIntegration:
             trader_key = f"trader_001_monitor_{i}"
             found = False
             for record in all_monitoring:
-                # FileSystemAdapter将数据保存在"data"字段下
+                # FileSystemAdapter将数据存储在"data"字段中
                 record_data = record.get("data", {})
                 if trader_key in record_data.get("metrics", {}):
                     found = True
@@ -343,7 +341,7 @@ class TestMonitoringPersistenceIntegration:
         adapter = FileSystemAdapter(base_path=temp_dir)
         monitor = MockEvolutionMonitor(adapter)
 
-        # 保存原始数据
+        # 保存初始数据
         original_metrics = monitor.collect_metrics(sample_traders)
         monitor.save_monitoring_metrics(original_metrics)
 
@@ -380,7 +378,7 @@ class TestMonitoringPersistencePerformance:
         adapter = FileSystemAdapter(base_path=temp_dir)
         monitor = MockEvolutionMonitor(adapter)
 
-        # 创建大量交易者数据
+        # 创建大交易者数据
         large_traders = {}
         for i in range(100):  # 100个交易者
             large_traders[f"trader_{i:03d}"] = {

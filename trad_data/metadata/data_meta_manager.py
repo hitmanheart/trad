@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import Any
 
 from config.path_manager import PathManager
-from core.base.unified_base_manager import UnifiedBaseManager
-from core.events import MetadataUpdateEvent, UnifiedQueueProcessor
+from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zservices.events import MetadataUpdateEvent, UnifiedQueueProcessor
 
 
 class DataMetaManager(UnifiedBaseManager):
@@ -44,6 +44,7 @@ class DataMetaManager(UnifiedBaseManager):
         Args:
             data_type: 数据类型（stock, fund, news, policy）
             **kwargs: 其他初始化参数
+
         """
         self.data_type = data_type
 
@@ -80,8 +81,8 @@ class DataMetaManager(UnifiedBaseManager):
 
         Returns:
             数据目录路径
+
         """
-        pass
 
     @abstractmethod
     def scan_data_files(self) -> list[Path]:
@@ -91,8 +92,8 @@ class DataMetaManager(UnifiedBaseManager):
 
         Returns:
             数据文件路径列表
+
         """
-        pass
 
     @abstractmethod
     def extract_date_from_file(self, file_path: Path) -> tuple[datetime, datetime] | None:
@@ -105,8 +106,8 @@ class DataMetaManager(UnifiedBaseManager):
 
         Returns:
             (开始日期, 结束日期) 或 None（如果无法提取）
+
         """
-        pass
 
     def get_metadata(self, force_refresh: bool = False) -> dict[str, Any]:
         """获取元数据信息
@@ -116,6 +117,7 @@ class DataMetaManager(UnifiedBaseManager):
 
         Returns:
             元数据字典
+
         """
         # 检查缓存是否有效
         if not force_refresh and self._is_cache_valid():
@@ -134,6 +136,7 @@ class DataMetaManager(UnifiedBaseManager):
 
         Returns:
             缓存是否有效
+
         """
         if not self.enable_cache or self._metadata_cache is None:
             return False
@@ -150,6 +153,7 @@ class DataMetaManager(UnifiedBaseManager):
 
         Returns:
             元数据字典
+
         """
         self.logger.info(f"开始计算{self.data_type}数据元信息")
 
@@ -213,7 +217,7 @@ class DataMetaManager(UnifiedBaseManager):
                         "file": str(file_path),
                         "issue": f"处理失败: {e}",
                         "timestamp": datetime.now().isoformat(),
-                    }
+                    },
                 )
 
         # 更新总体统计
@@ -230,7 +234,7 @@ class DataMetaManager(UnifiedBaseManager):
         self.logger.info(
             # 拆分为两段，避免超过100列
             f"{self.data_type}数据元信息计算完成: {metadata['file_count']}个文件, "
-            f"{metadata['total_size_mb']}MB"
+            f"{metadata['total_size_mb']}MB",
         )
 
         return metadata
@@ -243,6 +247,7 @@ class DataMetaManager(UnifiedBaseManager):
 
         Returns:
             摘要信息
+
         """
         summary = {
             "status": "healthy" if not metadata["quality_issues"] else "warning",
@@ -266,6 +271,7 @@ class DataMetaManager(UnifiedBaseManager):
 
         Args:
             metadata: 元数据字典
+
         """
         self._metadata_cache = metadata
         self._last_update_time = datetime.now()
@@ -273,7 +279,7 @@ class DataMetaManager(UnifiedBaseManager):
         # 保存到文件（使用原子写入防护）
         if self.enable_cache:
             try:
-                from core.utils.atomic_file_writer import AtomicFileWriter
+                from zcore.utils.atomic_file_writer import AtomicFileWriter
 
                 cache_data = {
                     "metadata": metadata,
@@ -293,6 +299,7 @@ class DataMetaManager(UnifiedBaseManager):
 
         Returns:
             是否成功加载缓存
+
         """
         if not self.cache_file.exists():
             return False
@@ -314,6 +321,7 @@ class DataMetaManager(UnifiedBaseManager):
 
         Returns:
             (开始日期, 结束日期) 或 None
+
         """
         metadata = self.get_metadata()
         date_range = metadata.get("date_range", {})
@@ -331,6 +339,7 @@ class DataMetaManager(UnifiedBaseManager):
 
         Returns:
             文件数量
+
         """
         metadata = self.get_metadata()
         return metadata.get("file_count", 0)
@@ -340,6 +349,7 @@ class DataMetaManager(UnifiedBaseManager):
 
         Returns:
             总文件大小
+
         """
         metadata = self.get_metadata()
         return metadata.get("total_size_mb", 0.0)
@@ -349,6 +359,7 @@ class DataMetaManager(UnifiedBaseManager):
 
         Returns:
             最新数据日期或None
+
         """
         date_range = self.get_date_range()
         if date_range:
@@ -360,6 +371,7 @@ class DataMetaManager(UnifiedBaseManager):
 
         Returns:
             是否有质量问题
+
         """
         metadata = self.get_metadata()
         return len(metadata.get("quality_issues", [])) > 0
@@ -369,6 +381,7 @@ class DataMetaManager(UnifiedBaseManager):
 
         Returns:
             质量问题列表
+
         """
         metadata = self.get_metadata()
         return metadata.get("quality_issues", [])
@@ -380,6 +393,7 @@ class DataMetaManager(UnifiedBaseManager):
 
         Returns:
             管理器是否已实现
+
         """
         return True
 
@@ -413,6 +427,7 @@ class DataMetaManager(UnifiedBaseManager):
 
         Returns:
             导出文件路径
+
         """
         if output_path is None:
             output_path = self.metadata_file
@@ -420,7 +435,7 @@ class DataMetaManager(UnifiedBaseManager):
         metadata = self.get_metadata()
 
         try:
-            from core.utils.atomic_file_writer import AtomicFileWriter
+            from zcore.utils.atomic_file_writer import AtomicFileWriter
 
             content = json.dumps(metadata, indent=2, ensure_ascii=False)
             AtomicFileWriter.write_text(output_path, content, encoding="utf-8", backup=True)
@@ -447,6 +462,7 @@ class DataMetaManager(UnifiedBaseManager):
             - status: 数据状态
             - quality_issues_count: 质量问题数量
             - last_update: 最后更新时间
+
         """
         metadata = self.get_metadata()
         summary = metadata.get("summary", {})

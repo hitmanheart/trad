@@ -12,16 +12,16 @@ logger = logging.getLogger(__name__)
 
 
 def load_env() -> dict[str, Any]:
-    """
-    加载环境配置，兼容原 env_loader 接口
+    """加载环境配置，兼容原 env_loader 接口
     
     Returns:
         dict: 包含环境配置的字典，结构与原 env_loader 兼容
+
     """
     try:
         # 从统一配置系统获取配置
         config = get_unified_config()
-        
+
         # 构建与原 env_loader 兼容的配置结构
         env_config = {
             # 系统配置
@@ -29,54 +29,53 @@ def load_env() -> dict[str, Any]:
             "TZ": config.system.timezone,
             "PYTHONUNBUFFERED": str(config.system.python_unbuffered),
             "RANDOM_SEED": str(config.system.random_seed),
-            
+
             # 数据源配置
             "TUSHARE_TOKEN": config.data_sources.tushare.get("token", ""),
             "TUSHARE_RATE_LIMIT": str(config.data_sources.tushare.get("rate_limit", 1000)),
-            
+
             # 数据库配置
             "MONGO_HOST": config.mongodb.host,
             "MONGO_PORT": str(config.mongodb.port),
             "MONGO_DATABASE": config.mongodb.database,
             "MONGO_USERNAME": config.mongodb.username or "",
             "MONGO_PASSWORD": config.mongodb.password or "",
-            
+
             # Redis配置
             "REDIS_HOST": config.redis.host,
             "REDIS_PORT": str(config.redis.port),
             "REDIS_DB": str(config.redis.db),
             "REDIS_PASSWORD": config.redis.password or "",
-            
+
             # 路径配置
             "MODEL_SAVE_PATH": config.model_save_path,
             "DATA_CACHE_PATH": config.data_cache_path,
-            
+
             # 训练配置
             "TRAINING_EPOCHS": str(config.training.epochs),
             "BATCH_SIZE": str(config.training.batch_size),
             "LEARNING_RATE": str(config.training.learning_rate),
         }
-        
+
         # 添加其他配置项
-        if hasattr(config, 'fund_behavior'):
+        if hasattr(config, "fund_behavior"):
             env_config["FUND_BEHAVIOR"] = json.dumps(config.fund_behavior)
-        
+
         # 添加股票池配置路径
         stock_pool_config_path = get_config_value(
-            "stock_pool_config_path", "config/stock_pool_config.json"
+            "stock_pool_config_path", "config/stock_pool_config.json",
         )
         env_config["STOCK_POOL_CONFIG_PATH"] = stock_pool_config_path
-        
+
         return env_config
-        
+
     except Exception as e:
         logger.error(f"从统一配置系统加载环境配置失败: {e}")
         return {}
 
 
 def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
-    """
-    加载、验证并返回配置。
+    """加载、验证并返回配置。
     如果配置文件不存在，会尝试从统一配置系统加载并创建一个默认的。
     
     Args:
@@ -89,11 +88,12 @@ def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
         IOError: 如果无法创建默认配置文件。
         ValueError: 如果配置无效。
         json.JSONDecodeError: 如果JSON文件格式错误。
+
     """
     if not os.path.exists(config_file):
         logger.warning(f"配置文件 '{config_file}' 不存在。将尝试从统一配置系统创建默认配置。")
         env_config = load_env()  # 使用新的 load_env 函数
-        
+
         # 定义默认结构
         default_config = {
             "global": {
@@ -113,10 +113,10 @@ def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
                     "host": env_config.get("REDIS_HOST", "localhost"),
                     "port": int(env_config.get("REDIS_PORT", "6379")),
                     "db": int(env_config.get("REDIS_DB", "0")),
-                }
-            }
+                },
+            },
         }
-        
+
         if not save_config(default_config, config_file):
             raise OSError(f"无法创建默认配置文件于 '{config_file}'")
         config = default_config
@@ -146,8 +146,7 @@ def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
 
 
 def save_config(config_data: dict[str, Any], config_file: str = "config/config.json") -> bool:
-    """
-    将配置字典保存到JSON文件。
+    """将配置字典保存到JSON文件。
     
     Args:
         config_data (dict): 要保存的配置数据。
@@ -155,6 +154,7 @@ def save_config(config_data: dict[str, Any], config_file: str = "config/config.j
         
     Returns:
         bool: 保存成功返回True，否则返回False。
+
     """
     try:
         # 确保目录存在

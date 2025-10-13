@@ -3,19 +3,14 @@ DateUtils 测试用例
 
 测试覆盖:
 1. 日期解析功能
-2. 日期格式化
-3. 日期范围处理
-4. 文件名日期提取
-5. 日期连续性检查
-6. 日期范围合并
-7. 交易日计算
-8. 边界情况和错误处理
-"""
+2. 日期格式�?3. 日期范围处理
+4. 文件名日期提�?5. 日期连续性检�?6. 日期范围合并
+7. 交易日计�?8. 边界情况和错误处�?"""
 
 import unittest
 from datetime import datetime
 
-from core.utils.date_utils import DateUtils
+from zcore.utils.date_utils import DateUtils
 
 
 class TestDateUtils(unittest.TestCase):
@@ -67,7 +62,7 @@ class TestDateUtils(unittest.TestCase):
                 self.assertEqual(result, expected)
 
     def test_format_date_default(self):
-        """测试默认日期格式化"""
+        """测试默认日期格式�?""
         date_obj = datetime(2024, 1, 15, 10, 30, 0)
         result = DateUtils.format_date(date_obj)
         self.assertEqual(result, "2024-01-15")
@@ -89,7 +84,7 @@ class TestDateUtils(unittest.TestCase):
                 self.assertEqual(result, expected)
 
     def test_format_date_none(self):
-        """测试None日期格式化"""
+        """测试None日期格式�?""
         result = DateUtils.format_date(None)
         self.assertEqual(result, "")
 
@@ -145,7 +140,7 @@ class TestDateUtils(unittest.TestCase):
                 self.assertEqual(result, expected)
 
     def test_extract_date_from_filename_no_date(self):
-        """测试从无日期文件名提取"""
+        """测试从无日期文件名提�?""
         test_cases = [
             "data.csv",
             "report.xlsx",
@@ -159,7 +154,7 @@ class TestDateUtils(unittest.TestCase):
                 self.assertIsNone(result)
 
     def test_is_consecutive_date_true(self):
-        """测试连续日期检查 - 正面情况"""
+        """测试连续日期检�?- 正面情况"""
         date1 = datetime(2024, 1, 15)
         date2 = datetime(2024, 1, 16)
 
@@ -171,28 +166,24 @@ class TestDateUtils(unittest.TestCase):
         self.assertTrue(result)
 
     def test_is_consecutive_date_false(self):
-        """测试连续日期检查 - 负面情况"""
+        """测试连续日期检�?- 负面情况"""
         date1 = datetime(2024, 1, 15)
-        date2 = datetime(2024, 1, 18)  # 间隔3天
-
+        date2 = datetime(2024, 1, 18)  # 间隔3�?
         result = DateUtils.is_consecutive_date(date1, date2)
         self.assertFalse(result)
 
     def test_is_consecutive_date_custom_gap(self):
-        """测试自定义间隔的连续日期检查"""
+        """测试自定义间隔的连续日期检�?""
         date1 = datetime(2024, 1, 15)
-        date2 = datetime(2024, 1, 18)  # 间隔3天
-
-        # 允许3天间隔
-        result = DateUtils.is_consecutive_date(date1, date2, max_gap_days=3)
+        date2 = datetime(2024, 1, 18)  # 间隔3�?
+        # 允许3天间�?        result = DateUtils.is_consecutive_date(date1, date2, max_gap_days=3)
         self.assertTrue(result)
 
-        # 只允许2天间隔
-        result = DateUtils.is_consecutive_date(date1, date2, max_gap_days=2)
+        # 只允�?天间�?        result = DateUtils.is_consecutive_date(date1, date2, max_gap_days=2)
         self.assertFalse(result)
 
     def test_is_consecutive_date_none_input(self):
-        """测试None输入的连续日期检查"""
+        """测试None输入的连续日期检�?""
         date1 = datetime(2024, 1, 15)
 
         result = DateUtils.is_consecutive_date(None, date1)
@@ -218,7 +209,7 @@ class TestDateUtils(unittest.TestCase):
         self.assertEqual(result, ranges)
 
     def test_merge_date_ranges_with_overlap(self):
-        """测试合并重叠的日期范围"""
+        """测试合并重叠的日期范�?""
         ranges = [
             (datetime(2024, 1, 1), datetime(2024, 1, 10)),
             (datetime(2024, 1, 5), datetime(2024, 1, 15)),
@@ -231,7 +222,7 @@ class TestDateUtils(unittest.TestCase):
         self.assertEqual(result[0], (datetime(2024, 1, 1), datetime(2024, 1, 20)))
 
     def test_merge_date_ranges_consecutive(self):
-        """测试合并连续的日期范围"""
+        """测试合并连续的日期范�?""
         ranges = [
             (datetime(2024, 1, 1), datetime(2024, 1, 5)),
             (datetime(2024, 1, 6), datetime(2024, 1, 10)),  # 连续
@@ -245,7 +236,7 @@ class TestDateUtils(unittest.TestCase):
         self.assertEqual(result[1], (datetime(2024, 1, 15), datetime(2024, 1, 20)))
 
     def test_merge_date_ranges_empty(self):
-        """测试合并空日期范围列表"""
+        """测试合并空日期范围列�?""
         result = DateUtils.merge_date_ranges([])
         self.assertEqual(result, [])
 
@@ -260,36 +251,33 @@ class TestDateUtils(unittest.TestCase):
         result = DateUtils.merge_date_ranges(ranges)
 
         self.assertEqual(len(result), 2)
-        # 应该合并前两个范围
-        self.assertEqual(result[0], (datetime(2024, 1, 1), datetime(2024, 1, 8)))
+        # 应该合并前两个范�?        self.assertEqual(result[0], (datetime(2024, 1, 1), datetime(2024, 1, 8)))
         self.assertEqual(result[1], (datetime(2024, 1, 10), datetime(2024, 1, 15)))
 
     def test_get_trading_days_count_valid(self):
-        """测试有效交易日计算"""
+        """测试有效交易日计�?""
         start_date = datetime(2024, 1, 1)  # 周一
         end_date = datetime(2024, 1, 7)  # 周日
 
         result = DateUtils.get_trading_days_count(start_date, end_date)
 
-        # 7天中约5个交易日
+        # 7天中�?个交易日
         self.assertEqual(result, 5)
 
     def test_get_trading_days_count_longer_period(self):
         """测试较长期间的交易日计算"""
         start_date = datetime(2024, 1, 1)
-        end_date = datetime(2024, 1, 31)  # 31天
-
+        end_date = datetime(2024, 1, 31)  # 31�?
         result = DateUtils.get_trading_days_count(start_date, end_date)
 
-        # 31天中约22个交易日
+        # 31天中�?2个交易日
         expected = int(31 * 5 / 7)
         self.assertEqual(result, expected)
 
     def test_get_trading_days_count_invalid(self):
-        """测试无效交易日计算"""
+        """测试无效交易日计�?""
         start_date = datetime(2024, 1, 15)
-        end_date = datetime(2024, 1, 10)  # 结束日期早于开始日期
-
+        end_date = datetime(2024, 1, 10)  # 结束日期早于开始日�?
         result = DateUtils.get_trading_days_count(start_date, end_date)
         self.assertEqual(result, 0)
 
@@ -304,25 +292,23 @@ class TestDateUtils(unittest.TestCase):
         self.assertEqual(result, 0)
 
     def test_get_current_date_str_default(self):
-        """测试获取当前日期字符串 - 默认格式"""
+        """测试获取当前日期字符�?- 默认格式"""
         result = DateUtils.get_current_date_str()
 
-        # 验证格式是否正确（YYYY-MM-DD）
-        self.assertRegex(result, r"^\d{4}-\d{2}-\d{2}$")
+        # 验证格式是否正确（YYYY-MM-DD�?        self.assertRegex(result, r"^\d{4}-\d{2}-\d{2}$")
 
         # 验证是否能解析回日期
         parsed = DateUtils.parse_date(result)
         self.assertIsNotNone(parsed)
 
     def test_get_current_date_str_custom_format(self):
-        """测试获取当前日期字符串 - 自定义格式"""
+        """测试获取当前日期字符�?- 自定义格�?""
         result = DateUtils.get_current_date_str("%Y%m%d")
 
-        # 验证格式是否正确（YYYYMMDD）
-        self.assertRegex(result, r"^\d{8}$")
+        # 验证格式是否正确（YYYYMMDD�?        self.assertRegex(result, r"^\d{8}$")
 
     def test_add_days_positive(self):
-        """测试日期加天数"""
+        """测试日期加天�?""
         base_date = datetime(2024, 1, 15)
 
         result = DateUtils.add_days(base_date, 5)
@@ -331,7 +317,7 @@ class TestDateUtils(unittest.TestCase):
         self.assertEqual(result, expected)
 
     def test_add_days_negative(self):
-        """测试日期减天数"""
+        """测试日期减天�?""
         base_date = datetime(2024, 1, 15)
 
         result = DateUtils.add_days(base_date, -5)
@@ -340,7 +326,7 @@ class TestDateUtils(unittest.TestCase):
         self.assertEqual(result, expected)
 
     def test_add_days_zero(self):
-        """测试日期加0天"""
+        """测试日期�?�?""
         base_date = datetime(2024, 1, 15)
 
         result = DateUtils.add_days(base_date, 0)
@@ -358,8 +344,7 @@ class TestDateUtils(unittest.TestCase):
 
     def test_add_days_leap_year(self):
         """测试闰年日期计算"""
-        base_date = datetime(2024, 2, 28)  # 2024是闰年
-
+        base_date = datetime(2024, 2, 28)  # 2024是闰�?
         result = DateUtils.add_days(base_date, 1)
         expected = datetime(2024, 2, 29)
 

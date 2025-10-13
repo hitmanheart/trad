@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-Quant Trading System Command-Line Interface (CLI)
+"""Quant Trading System Command-Line Interface (CLI)
 
 This script provides a CLI for interacting with the quant trading system.
 It supports various modes of operation:

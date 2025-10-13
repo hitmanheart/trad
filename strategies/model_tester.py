@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-模型测试器模块
+"""模型测试器模块
 
 用于测试和评估交易模型的性能
 """
@@ -18,11 +17,11 @@ class ModelTester:
     """模型测试器类"""
 
     def __init__(self, config: dict[str, Any] | None = None):
-        """
-        初始化模型测试器
+        """初始化模型测试器
 
         Args:
             config: 配置参数字典
+
         """
         self.config = config or {}
         self.test_results = {}
@@ -37,8 +36,7 @@ class ModelTester:
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> dict[str, Any]:
-        """
-        运行回测
+        """运行回测
 
         Args:
             model: 交易模型
@@ -48,6 +46,7 @@ class ModelTester:
 
         Returns:
             Dict[str, Any]: 回测结果
+
         """
         try:
             # 记录开始时间
@@ -99,8 +98,7 @@ class ModelTester:
             return {"status": "error", "message": str(e)}
 
     def _execute_backtest(self, model: Any, data: pd.DataFrame) -> list[dict[str, Any]]:
-        """
-        执行回测逻辑
+        """执行回测逻辑
 
         Args:
             model: 交易模型
@@ -108,6 +106,7 @@ class ModelTester:
 
         Returns:
             List[Dict[str, Any]]: 交易历史记录
+
         """
         trade_history = []
 
@@ -168,11 +167,11 @@ class ModelTester:
             logger.error(f"计算性能指标时发生错误: {e}")
 
     def get_test_report(self) -> dict[str, Any]:
-        """
-        获取测试报告
+        """获取测试报告
 
         Returns:
             Dict[str, Any]: 测试报告
+
         """
         return {
             "test_results": self.test_results,
@@ -181,21 +180,21 @@ class ModelTester:
         }
 
     def update_config(self, new_config: dict[str, Any]):
-        """
-        更新配置参数
+        """更新配置参数
 
         Args:
             new_config: 新的配置参数字典
+
         """
         self.config.update(new_config)
         logger.info(f"配置已更新: {new_config}")
 
     def get_status(self) -> dict[str, Any]:
-        """
-        获取测试器状态
+        """获取测试器状态
 
         Returns:
             Dict[str, Any]: 测试器状态信息
+
         """
         return {
             "tester_name": "ModelTester",
@@ -206,13 +205,13 @@ class ModelTester:
 
 
 def create_model_tester(config: dict[str, Any] | None = None) -> ModelTester:
-    """
-    创建模型测试器实例的工厂函数
+    """创建模型测试器实例的工厂函数
 
     Args:
         config: 配置参数
 
     Returns:
         ModelTester: 模型测试器实例
+
     """
     return ModelTester(config)

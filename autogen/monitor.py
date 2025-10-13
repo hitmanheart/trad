@@ -6,14 +6,12 @@ import numpy as np
 
 
 class StrategyEvolutionMonitor:
-    """
-    策略进化监察官 (Strategy Evolution Monitor)
+    """策略进化监察官 (Strategy Evolution Monitor)
     作为进化生态的独立监控与干预系统，解决早熟收敛、进化停滞和种群多样性丧失等问题。
     """
 
     def __init__(self, config_path: str = "config/monitor_config.json"):
-        """
-        初始化监察官。
+        """初始化监察官。
         Args:
             config_path (str): 监控配置文件的路径。
         """
@@ -30,15 +28,14 @@ class StrategyEvolutionMonitor:
             alt_path = Path(__file__).parent.parent / config_path
             if not alt_path.exists():
                 raise FileNotFoundError(
-                    f"Monitor config file not found at: {config_path} or {alt_path}"
-                )
+                f"Monitor config file not found at: {config_path} or {alt_path}",
+            )
             path = alt_path
         with open(path, encoding="utf-8") as f:
             return json.load(f)
 
     def _calculate_diversity(self, strategies: list[Any]) -> float:
-        """
-        计算种群多样性。
+        """计算种群多样性。
         通过计算种群中所有策略对之间参数的Jaccard距离的平均值来衡量。
         """
         if len(strategies) < 2:
@@ -65,13 +62,12 @@ class StrategyEvolutionMonitor:
         return total_distance / num_pairs if num_pairs > 0 else 0.0
 
     def observe(
-        self, 
-        generation: int, 
-        populations: dict[str, list[Any]], 
-        fitnesses: dict[str, list[float]]
+        self,
+        generation: int,
+        populations: dict[str, list[Any]],
+        fitnesses: dict[str, list[float]],
     ):
-        """
-        观察并记录每个部落在当前代的状态。
+        """观察并记录每个部落在当前代的状态。
         Args:
             generation (int): 当前进化的代数。
             populations (Dict[str, List[Any]]): 所有部落的种群，以交易员类型为键。
@@ -92,8 +88,7 @@ class StrategyEvolutionMonitor:
         self.history.append(gen_data)
 
     def diagnose(self) -> dict[str, list[str]]:
-        """
-        根据历史观察数据，诊断进化过程中的问题。
+        """根据历史观察数据，诊断进化过程中的问题。
         Returns:
             Dict[str, List[str]]: 每个部落的诊断问题列表。
         """
@@ -124,18 +119,17 @@ class StrategyEvolutionMonitor:
                 ]
                 # 如果过去N代的最大适应度没有显著提升
                 if (
-                    len(recent_max_fitnesses) == stagnation_generations 
+                    len(recent_max_fitnesses) == stagnation_generations
                     and np.std(recent_max_fitnesses) < 1e-6
                 ):
                     diagnoses[trader_type].append("stagnation")
         return diagnoses
 
     def recommend_interventions(
-        self, 
-        diagnoses: dict[str, list[str]]
+        self,
+        diagnoses: dict[str, list[str]],
     ) -> dict[str, list[dict[str, Any]]]:
-        """
-        根据诊断结果，推荐干预措施。
+        """根据诊断结果，推荐干预措施。
         Args:
             diagnoses (Dict[str, List[str]]): 每个部落的诊断问题列表。
         Returns:
@@ -148,20 +142,21 @@ class StrategyEvolutionMonitor:
                 if problem == "premature_convergence" or problem == "stagnation":
                     # 建议增加变异率以跳出局部最优
                     increase_mutation_config = self.config.get(
-                        "interventions", {}
+                        "interventions", {},
                     ).get("increase_mutation_rate", {})
                     if increase_mutation_config:
-                        recommendations[trader_type].append(
-                            {"action": "increase_mutation_rate", "params": increase_mutation_config}
-                        )
+                        recommendations[trader_type].append({
+                            "action": "increase_mutation_rate",
+                            "params": increase_mutation_config,
+                        })
                     # 如果停滞非常严重，可以考虑触发"大灾变"
                     if problem == "stagnation":
                         cataclysm_config = self.config.get(
-                            "interventions", {}
+                            "interventions", {},
                         ).get("trigger_cataclysm", {})
                         if cataclysm_config:
                             recommendations[trader_type].append(
-                                {"action": "trigger_cataclysm", "params": cataclysm_config}
+                                {"action": "trigger_cataclysm", "params": cataclysm_config},
                             )
         return recommendations
 

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-异常重构模式识别
+"""异常重构模式识别
 自动识别代码中的异常处理模式并进行重构
 
 """
@@ -13,7 +12,7 @@ from typing import Any
 try:
     exception_refactor_module = importlib.import_module("core.exception_refactor")
     ExceptionPatternAnalyzer = exception_refactor_module.ExceptionPatternAnalyzer
-    from core.logging.log_config import get_logger
+    from zinfra.logging.log_config import get_logger
 
     imports_available = True
 except ImportError:
@@ -105,29 +104,26 @@ class ExceptionPatternRefactor:
         # 检查是否已使用异常处理装饰器
         if self._has_exception_handler_import(lines):
             return self._replace_with_context_manager(lines, pattern)
-        else:
-            return self._add_import_and_replace(lines, pattern, file_path)
+        return self._add_import_and_replace(lines, pattern, file_path)
 
     def _refactor_data_pattern(self, lines: list[str], pattern: Any, file_path: Path) -> list[str]:
         """重构数据操作模式的异常处理"""
         if self._has_exception_handler_import(lines):
             return self._replace_with_data_decorator(lines, pattern)
-        else:
-            return self._add_import_and_replace_data(lines, pattern, file_path)
+        return self._add_import_and_replace_data(lines, pattern, file_path)
 
     def _refactor_strategy_pattern(
-        self, lines: list[str], pattern: Any, file_path: Path
+        self, lines: list[str], pattern: Any, file_path: Path,
     ) -> list[str]:
         """重构策略操作模式的异常处理"""
         if self._has_exception_handler_import(lines):
             return self._replace_with_strategy_decorator(lines, pattern)
-        else:
-            return self._add_import_and_replace_strategy(lines, pattern, file_path)
+        return self._add_import_and_replace_strategy(lines, pattern, file_path)
 
     def _has_exception_handler_import(self, lines: list[str]) -> bool:
         """检查是否已导入异常处理装饰器"""
         for line in lines:
-            if "from core.exception_handlers import" in line:
+            if "from zinfra.exception_handlers import" in line:
                 return True
         return False
 
@@ -143,7 +139,7 @@ class ExceptionPatternRefactor:
 
         # 添加导入语句
         import_lines = [
-            "from core.exception_handlers import (",
+            "from zinfra.exception_handlers import (",
             "    exception_context,",
             "    data_exception_handler,",
             "    strategy_exception_handler,",
@@ -167,9 +163,9 @@ class ExceptionPatternRefactor:
             if line.startswith("try:"):
                 in_try_block = True
                 continue
-            elif line.startswith("except"):
+            if line.startswith("except"):
                 break
-            elif in_try_block and line and not line.startswith("#"):
+            if in_try_block and line and not line.startswith("#"):
                 try_content.append(lines[i])
 
         # 生成新代码
@@ -236,7 +232,7 @@ class ExceptionPatternRefactor:
         return self._replace_with_context_manager(lines_with_import, pattern)
 
     def _add_import_and_replace_data(
-        self, lines: list[str], pattern: Any, file_path: Path
+        self, lines: list[str], pattern: Any, file_path: Path,
     ) -> list[str]:
         """添加导入并替换数据异常处理"""
         # 添加导入
@@ -246,7 +242,7 @@ class ExceptionPatternRefactor:
         return self._replace_with_data_decorator(lines_with_import, pattern)
 
     def _add_import_and_replace_strategy(
-        self, lines: list[str], pattern: Any, file_path: Path
+        self, lines: list[str], pattern: Any, file_path: Path,
     ) -> list[str]:
         """添加导入并替换策略异常处理"""
         # 添加导入
@@ -272,12 +268,11 @@ class ExceptionPatternRefactor:
         path = Path(file_path)
         if "trad_data" in path.parts:
             return "data_module"
-        elif "strategies" in path.parts:
+        if "strategies" in path.parts:
             return "strategy_module"
-        elif "core" in path.parts:
+        if "core" in path.parts:
             return "core_module"
-        else:
-            return "generic_module"
+        return "generic_module"
 
     def _remove_try_except_keep_logic(self, lines: list[str], pattern: Any) -> list[str]:
         """移除try-except块但保留业务逻辑"""
@@ -295,9 +290,9 @@ class ExceptionPatternRefactor:
             if stripped.startswith("try:"):
                 in_try_block = True
                 continue
-            elif stripped.startswith("except"):
+            if stripped.startswith("except"):
                 break
-            elif in_try_block and stripped and not stripped.startswith("#"):
+            if in_try_block and stripped and not stripped.startswith("#"):
                 # 减少一级缩进
                 dedented_line = self._dedent_line(line)
                 business_logic.append(dedented_line)
@@ -307,13 +302,9 @@ class ExceptionPatternRefactor:
 
     def _dedent_line(self, line: str) -> str:
         """减少一级缩进"""
-        if line.startswith("        "):  # 8个空格
+        if line.startswith("        ") or line.startswith("    "):  # 8个空格
             return line[4:]  # 减少4个空格
-        elif line.startswith("    "):  # 4个空格
-            return line[4:]  # 减少4个空格
-        elif line.startswith("\t\t"):  # 2个tab
-            return line[1:]  # 减少1个tab
-        elif line.startswith("\t"):  # 1个tab
+        if line.startswith("\t\t") or line.startswith("\t"):  # 2个tab
             return line[1:]  # 减少1个tab
         return line
 

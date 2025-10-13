@@ -258,6 +258,7 @@ class PerformanceMetrics:
 
         Returns:
             Dictionary with category names as keys and their metrics as values.
+
         """
         if categories is None:
             categories = list(MetricType)
@@ -279,6 +280,7 @@ class PerformanceMetrics:
 
         Returns:
             Dictionary of field names and their values, sorted by absolute value
+
         """
         field_names = self.fields_for_metric_type(metric_type)
         metrics = {}
@@ -297,6 +299,7 @@ class PerformanceMetrics:
 
         Returns:
             Dictionary with category summaries including count, sum, average, etc.
+
         """
         summary = {}
 
@@ -366,11 +369,11 @@ class IEvaluator(ABC):
 
     @abstractmethod
     def evaluate(
-        self, 
-        model_or_engine: Any, 
-        test_data: Any, 
-        config: EvaluationConfig | None = None, 
-        model_type: str = "auto"
+        self,
+        model_or_engine: Any,
+        test_data: Any,
+        config: EvaluationConfig | None = None,
+        model_type: str = "auto",
     ) -> EvaluationResult:
         """统一评估接口
 
@@ -382,8 +385,8 @@ class IEvaluator(ABC):
 
         Returns:
             EvaluationResult: 评估结果
+
         """
-        pass
 
     @abstractmethod
     def get_supported_evaluators(self) -> list[EvaluatorType]:
@@ -391,8 +394,8 @@ class IEvaluator(ABC):
 
         Returns:
             List[EvaluatorType]: 支持的评估器类型列表
+
         """
-        pass
 
     @abstractmethod
     def health_check(self) -> dict[str, Any]:
@@ -400,8 +403,8 @@ class IEvaluator(ABC):
 
         Returns:
             Dict[str, Any]: 健康状态信息
+
         """
-        pass
 
 
 # I/O对齐矩阵
@@ -429,10 +432,10 @@ IO_ALIGNMENT_MATRIX = {
         "output": {"type": "List[EvaluatorType]", "description": "支持的评估器类型列表"},
     },
     "health_check": {
-        "input": {}, 
+        "input": {},
         "output": {
-            "type": "Dict[str, Any]", 
-            "description": "健康状态信息"
-        }
+            "type": "Dict[str, Any]",
+            "description": "健康状态信息",
+        },
     },
 }

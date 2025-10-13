@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-Redis缓存容量规划
+"""Redis缓存容量规划
 基于GB级数据量的Redis配置建议
 """
 
@@ -47,7 +46,6 @@ REDIS_CONFIGS = {
 
 def recommend_redis_config(env="production", data_gb=2):
     """根据数据量推荐Redis配置"""
-    pass
     # if data_gb <= 0.5:
     # elif data_gb <= 3:
     # else:

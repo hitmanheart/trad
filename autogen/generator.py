@@ -13,13 +13,11 @@ logger = logging.getLogger(__name__)
 
 
 class StrategyGenerator:
-    """
-    负责根据预定义的组件和规则，自动生成新的交易策略配置。
+    """负责根据预定义的组件和规则，自动生成新的交易策略配置。
     """
 
     def __init__(self, search_space: StrategySearchSpace):
-        """
-        初始化生成器。
+        """初始化生成器。
         :param search_space: 一个定义了策略生成搜索空间的 StrategySearchSpace 对象。
         """
         self.search_space = self._convert_search_space(search_space)
@@ -60,7 +58,7 @@ class StrategyGenerator:
         }
 
     def _resolve_conditions(
-        self, conditions_sample: list[tuple[str, str, Any]], indicator_map: dict[str, list[str]]
+        self, conditions_sample: list[tuple[str, str, Any]], indicator_map: dict[str, list[str]],
     ) -> list[tuple[str, str, Any]]:
         """解析条件中的指标引用"""
         resolved = []
@@ -81,8 +79,7 @@ class StrategyGenerator:
         return resolved
 
     def generate(self, strategy_id: str) -> GeneratedStrategy:
-        """
-        生成一个新的策略配置实例。
+        """生成一个新的策略配置实例。
         :param strategy_id: 新生成策略的唯一标识符。
         :return: 一个 GeneratedStrategy 数据类的实例。
         """
@@ -90,11 +87,11 @@ class StrategyGenerator:
         for _ in range(max_attempts):
             # 1. 生成指标实例配置
             num_indicators = secrets.randbelow(
-                min(len(self.search_space["indicators"]), 5)
+                min(len(self.search_space["indicators"]), 5),
             ) + 1
             indicator_names_to_use = random.sample(
-                list(self.search_space["indicators"].keys()), 
-                num_indicators
+                list(self.search_space["indicators"].keys()),
+                num_indicators,
             )
 
             indicators_config = []
@@ -121,18 +118,18 @@ class StrategyGenerator:
 
             # 2. 生成买卖条件
             num_buy_conditions = secrets.randbelow(
-                len(self.search_space.get("buy_conditions", []))
+                len(self.search_space.get("buy_conditions", [])),
             ) + 1
             num_sell_conditions = secrets.randbelow(
-                len(self.search_space.get("sell_conditions", []))
+                len(self.search_space.get("sell_conditions", [])),
             ) + 1
             buy_conditions_sample = random.sample(
-                self.search_space.get("buy_conditions", []), 
-                num_buy_conditions
+                self.search_space.get("buy_conditions", []),
+                num_buy_conditions,
             )
             sell_conditions_sample = random.sample(
-                self.search_space.get("sell_conditions", []), 
-                num_sell_conditions
+                self.search_space.get("sell_conditions", []),
+                num_sell_conditions,
             )
 
             buy_conditions = self._resolve_conditions(buy_conditions_sample, indicator_map)
@@ -162,7 +159,7 @@ class StrategyGenerator:
         # 如果尝试了最大次数仍未成功，生成一个简单的策略
         logger.warning(
             f"Failed to generate valid strategy after {max_attempts} attempts, "
-            "returning a simple one"
+            "returning a simple one",
         )
         return GeneratedStrategy(
             parameters={
@@ -174,8 +171,7 @@ class StrategyGenerator:
         )
 
     def mutate(self, strategy: GeneratedStrategy, max_retries: int = 10) -> GeneratedStrategy:
-        """
-        对给定的策略进行变异，生成一个新的策略实例。
+        """对给定的策略进行变异，生成一个新的策略实例。
         :param strategy: 要变异的原始策略。
         :param max_retries: 在放弃之前尝试变异的最大次数。
         :return: 一个新的、经过变异的 GeneratedStrategy 实例，如果失败则返回原策略副本。
@@ -196,7 +192,7 @@ class StrategyGenerator:
 
             # 选择变异算子
             operator_func = random.choices(
-                list(mutation_operators.keys()), weights=list(mutation_operators.values()), k=1
+                list(mutation_operators.keys()), weights=list(mutation_operators.values()), k=1,
             )[0]
 
             # 执行变异
@@ -209,15 +205,15 @@ class StrategyGenerator:
                 available_ids = [ind["id"] for ind in params.get("indicators", [])]
                 if params.get("buy_logic", {}).get("conditions"):
                     params["buy_logic"]["conditions"] = self._validate_and_repair_conditions(
-                        params["buy_logic"]["conditions"], available_ids
+                        params["buy_logic"]["conditions"], available_ids,
                     )
                 if params.get("sell_logic", {}).get("conditions"):
                     params["sell_logic"]["conditions"] = self._validate_and_repair_conditions(
-                        params["sell_logic"]["conditions"], available_ids
+                        params["sell_logic"]["conditions"], available_ids,
                     )
 
                 # 确保逻辑不为空
-                if (params.get("buy_logic", {}).get("conditions") and 
+                if (params.get("buy_logic", {}).get("conditions") and
                     params.get("sell_logic", {}).get("conditions")):
                     # 更新内容
                     strategy_content = {
@@ -386,7 +382,7 @@ class StrategyGenerator:
         return True
 
     def _validate_and_repair_conditions(
-        self, conditions: list[tuple[str, str, Any]], available_ids: list[str]
+        self, conditions: list[tuple[str, str, Any]], available_ids: list[str],
     ) -> list[tuple[str, str, Any]]:
         """验证和修复条件中的指标引用"""
         if not conditions:
@@ -424,6 +420,7 @@ class StrategyGenerator:
             
         Returns:
             变异操作符名称
+
         """
         # 简化实现，返回随机选择的变异操作
         operators = ["mutate_parameter", "add_condition", "remove_condition"]
@@ -438,6 +435,7 @@ class StrategyGenerator:
             
         Returns:
             变异后的个体
+
         """
         try:
             # 这里应该根据operator执行相应的变异操作
@@ -446,6 +444,6 @@ class StrategyGenerator:
             return individual
         except Exception as e:
             logger.error(
-                f"变异操作失败，个体 {individual.strategy_id}，错误: {e}"
+                f"变异操作失败，个体 {individual.strategy_id}，错误: {e}",
             )
             return individual

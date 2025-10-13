@@ -4,8 +4,8 @@ from typing import Any
 from autogen.evaluator import StrategyEvaluator as Evaluator
 from autogen.generator import StrategyGenerator
 from autogen.persistence.mongo_adapter import MongoPersistenceAdapter as MongoAdapter
-from core.enums import TraderType
-from core.governance.evolution_monitor import EvolutionMonitor
+from zcore.enums import TraderType
+from zservices.governance.evolution_monitor import EvolutionMonitor
 
 logger = logging.getLogger(__name__)
 
@@ -20,14 +20,14 @@ class AutogenService:
         persistence: MongoAdapter,
         monitor: EvolutionMonitor,
     ):
-        """
-        初始化自动策略进化服务
+        """初始化自动策略进化服务
 
         Args:
             generator: 策略生成器
             evaluator: 策略评估器
             persistence: 数据持久化适配器
             monitor: 进化监控器
+
         """
         self.generator = generator
         self.evaluator = evaluator
@@ -64,14 +64,14 @@ class AutogenService:
                     new_individuals_count = len(population) - survivor_count
                     new_individuals = [
                         self.generator.generate(
-                            strategy_id=f"{trader_type.value}_cataclysm_new_{i + 1}"
+                            strategy_id=f"{trader_type.value}_cataclysm_new_{i + 1}",
                         )
                         for i in range(new_individuals_count)
                     ]
                     self.populations[trader_type] = survivors + new_individuals
                     print(
                         f"  - 大灾变已触发！保留了 {survivor_count} 个幸存者，"
-                        f"并新增了 {new_individuals_count} 个新个体。"
+                        f"并新增了 {new_individuals_count} 个新个体。",
                     )
 
     def run_evolution(
@@ -82,8 +82,7 @@ class AutogenService:
         crossover_rate: float = 0.7,
         mutation_rate: float = 0.1,
     ):
-        """
-        运行分区进化的主流程。
+        """运行分区进化的主流程。
 
         :param generations: 进化代数。
         :param population_size: 每个部落的种群大小。
@@ -103,11 +102,11 @@ class AutogenService:
             for trader_type in TraderType:
                 current_mutation_rate = self.get_current_mutation_rate(trader_type)
                 evaluated_population = self._evolve_one_generation(
-                    trader_type, {}, crossover_rate, current_mutation_rate
+                    trader_type, {}, crossover_rate, current_mutation_rate,
                 )
                 all_evaluated_populations[trader_type] = evaluated_population
                 fitnesses = [
-                    eval_result[1]["trader_fitness"][trader_type.value] 
+                    eval_result[1]["trader_fitness"][trader_type.value]
                     for eval_result in evaluated_population
                 ]
                 all_fitnesses_for_monitor[trader_type.value] = fitnesses
@@ -125,8 +124,8 @@ class AutogenService:
                 if not evaluated_pop:
                     continue
                 evaluated_pop.sort(
-                    key=lambda x: x[1]["trader_fitness"][trader_type.value], 
-                    reverse=True
+                    key=lambda x: x[1]["trader_fitness"][trader_type.value],
+                    reverse=True,
                 )
                 self.best_strategies[trader_type] = evaluated_pop[:top_k]
 
@@ -161,8 +160,7 @@ class AutogenService:
         crossover_rate: float,
         mutation_rate: float,
     ) -> list[tuple[Any, dict[str, Any]]]:
-        """
-        为单个部落执行一代进化。
+        """为单个部落执行一代进化。
         评估当前种群，然后通过选择、交叉、变异生成下一代种群。
         返回对当前种群的评估结果。
         """
@@ -184,10 +182,10 @@ class AutogenService:
                 if isinstance(evaluation, dict):
                     eval_keys = list(evaluation.keys())
                 else:
-                    eval_keys = 'Not a dict'
+                    eval_keys = "Not a dict"
                 print(f"DEBUG: evaluation keys: {eval_keys}")
-                if isinstance(evaluation, dict) and 'trader_fitness' in evaluation:
-                    trader_fitness_keys = list(evaluation['trader_fitness'].keys())
+                if isinstance(evaluation, dict) and "trader_fitness" in evaluation:
+                    trader_fitness_keys = list(evaluation["trader_fitness"].keys())
                     print(f"DEBUG: trader_fitness keys: {trader_fitness_keys}")
                 population_with_eval.append((strategy_config, evaluation))
             except Exception as e:

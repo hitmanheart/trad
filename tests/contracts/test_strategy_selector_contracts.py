@@ -1,15 +1,9 @@
 """
 StrategySelector接口契约测试
 
-验证策略选择器是否符合预期的接口契约。
-确保接口一致性、方法签名正确性和返回值格式标准化。
-
-测试覆盖：
-1. 接口方法存在性验证
-2. 方法签名一致性检查
-3. 返回值类型和格式验证
-4. 异常处理标准化验证
-5. 策略评估功能测试
+验证策略选择器是否符合预期的接口契约�?确保接口一致性、方法签名正确性和返回值格式标准化�?
+测试覆盖�?1. 接口方法存在性验�?2. 方法签名一致性检�?3. 返回值类型和格式验证
+4. 异常处理标准化验�?5. 策略评估功能测试
 """
 
 from unittest.mock import Mock
@@ -20,10 +14,11 @@ from contracts.evaluation_contracts import (
     EvaluationMode,
     EvaluatorType,
 )
-from core.market_env_judge import MarketEnvJudge
-from strategies.ai_traders.ai_evolutionary_framework import AIEvolutionaryFramework
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from strategies.strategy_evaluator_selector import StrategySelector, create_strategy_selector
+from zservices.ai.ai_evolutionary_framework import AIEvolutionaryFramework
+from zservices.market_env.market_env_factory import MarketEnvJudge
+from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 
 
 class TestStrategySelectorInterface:
@@ -31,7 +26,7 @@ class TestStrategySelectorInterface:
 
     @pytest.fixture
     def mock_evaluator(self):
-        """创建模拟评估器"""
+        """创建模拟评估�?""
         mock = Mock(spec=UnifiedTrainingEvaluator)
         mock.get_evaluator_type.return_value = EvaluatorType.UNIFIED
         mock.get_supported_modes.return_value = [EvaluationMode.TRAINING, EvaluationMode.TESTING]
@@ -39,13 +34,13 @@ class TestStrategySelectorInterface:
 
     @pytest.fixture
     def mock_market_judge(self):
-        """创建模拟市场环境判断器"""
-        mock = Mock(spec=MarketEnvJudge)
-        mock.judge_market_environment.return_value = {
-            "trend": "bullish",
-            "volatility": "medium",
-            "confidence": 0.8
-        }
+        """创建模拟市场环境判断�?""
+        mock = Mock(spec=MarketEnvJudgeService)
+        mock.judge_market_state.return_value = Mock(
+            environment=Mock(value="bullish"),
+            volatility_state=Mock(value="medium"),
+            confidence=0.8
+        )
         return mock
 
     @pytest.fixture
@@ -57,7 +52,7 @@ class TestStrategySelectorInterface:
 
     @pytest.fixture
     def strategy_selector(self, mock_evaluator, mock_market_judge, mock_evolutionary_framework):
-        """创建策略选择器实例"""
+        """创建策略选择器实�?""
         return StrategySelector(
             evaluator=mock_evaluator,
             market_judge=mock_market_judge,
@@ -74,13 +69,12 @@ class TestStrategySelectorInterface:
             evolutionary_framework=mock_evolutionary_framework
         )
         
-        # 验证初始化成功
-        assert selector.evaluator is mock_evaluator
+        # 验证初始化成�?        assert selector.evaluator is mock_evaluator
         assert selector.market_judge is mock_market_judge
         assert selector.evolutionary_framework is mock_evolutionary_framework
 
     def test_strategy_selector_required_methods(self, strategy_selector):
-        """测试策略选择器必需方法存在性"""
+        """测试策略选择器必需方法存在�?""
         required_methods = [
             "evaluate_strategies",
             "select_best_strategy",
@@ -103,14 +97,13 @@ class TestStrategySelectorInterface:
         # 执行策略评估
         results = strategy_selector.evaluate_strategies(mock_strategies)
         
-        # 验证返回值类型
-        assert isinstance(results, list)
+        # 验证返回值类�?        assert isinstance(results, list)
         
         # 验证评估器被调用
         assert strategy_selector.evaluator.get_evaluator_type.called
 
     def test_select_best_strategy_method(self, strategy_selector):
-        """测试选择最佳策略方法"""
+        """测试选择最佳策略方�?""
         # 模拟策略评估结果
         mock_evaluation_results = [
             {"strategy_name": "strategy_1", "fitness": 0.8, "metrics": {}},
@@ -120,8 +113,7 @@ class TestStrategySelectorInterface:
         # 执行最佳策略选择
         best_strategy = strategy_selector.select_best_strategy(mock_evaluation_results)
         
-        # 验证返回值类型
-        assert isinstance(best_strategy, dict)
+        # 验证返回值类�?        assert isinstance(best_strategy, dict)
         assert "strategy_name" in best_strategy
         assert "fitness" in best_strategy
 
@@ -137,21 +129,18 @@ class TestStrategySelectorInterface:
         # 执行历史更新
         strategy_selector.update_strategy_history(mock_strategy_result)
         
-        # 验证方法执行成功（无异常抛出）
-        assert True
+        # 验证方法执行成功（无异常抛出�?        assert True
 
     def test_get_strategy_rankings_method(self, strategy_selector):
         """测试获取策略排名方法"""
         # 执行策略排名获取
         rankings = strategy_selector.get_strategy_rankings()
         
-        # 验证返回值类型
-        assert isinstance(rankings, list)
+        # 验证返回值类�?        assert isinstance(rankings, list)
 
     def test_strategy_selector_error_handling(self, strategy_selector):
-        """测试策略选择器错误处理"""
-        # 测试空策略列表
-        empty_results = strategy_selector.evaluate_strategies([])
+        """测试策略选择器错误处�?""
+        # 测试空策略列�?        empty_results = strategy_selector.evaluate_strategies([])
         assert isinstance(empty_results, list)
         
         # 测试无效策略数据
@@ -165,7 +154,7 @@ class TestStrategySelectorInterface:
     def test_strategy_selector_integration(
         self, mock_evaluator, mock_market_judge, mock_evolutionary_framework
     ):
-        """测试策略选择器集成功能"""
+        """测试策略选择器集成功�?""
         selector = StrategySelector(
             evaluator=mock_evaluator,
             market_judge=mock_market_judge,
@@ -181,8 +170,7 @@ class TestStrategySelectorInterface:
         # 执行评估
         evaluation_results = selector.evaluate_strategies(strategies)
         
-        # 选择最佳策略
-        if evaluation_results:
+        # 选择最佳策�?        if evaluation_results:
             best_strategy = selector.select_best_strategy(evaluation_results)
             
             # 更新历史
@@ -191,8 +179,7 @@ class TestStrategySelectorInterface:
             # 获取排名
             rankings = selector.get_strategy_rankings()
             
-            # 验证流程完整性
-            assert isinstance(best_strategy, dict)
+            # 验证流程完整�?            assert isinstance(best_strategy, dict)
             assert isinstance(rankings, list)
 
 
@@ -220,9 +207,8 @@ class TestCreateStrategySelectorFactory:
         assert selector.evolutionary_framework is mock_evolutionary_framework
 
     def test_create_strategy_selector_with_real_evaluator(self):
-        """测试使用真实评估器创建策略选择器"""
-        # 创建真实的统一评估器
-        reward_config = {
+        """测试使用真实评估器创建策略选择�?""
+        # 创建真实的统一评估�?        reward_config = {
             "base_reward_weight": 0.4,
             "contextual_reward_weight": 0.3,
             "novelty_reward_weight": 0.3,
@@ -231,8 +217,7 @@ class TestCreateStrategySelectorFactory:
         }
         real_evaluator = UnifiedTrainingEvaluator(reward_config=reward_config)
         
-        # 创建模拟的其他依赖
-        mock_market_judge = Mock(spec=MarketEnvJudge)
+        # 创建模拟的其他依�?        mock_market_judge = Mock(spec=MarketEnvJudge)
         mock_evolutionary_framework = Mock(spec=AIEvolutionaryFramework)
         
         # 调用工厂函数
@@ -258,9 +243,8 @@ class TestCreateStrategySelectorFactory:
             create_strategy_selector(evaluator=mock_evaluator)
 
     def test_create_strategy_selector_type_checking(self):
-        """测试create_strategy_selector类型检查"""
-        # 创建正确类型的参数
-        mock_evaluator = Mock(spec=UnifiedTrainingEvaluator)
+        """测试create_strategy_selector类型检�?""
+        # 创建正确类型的参�?        mock_evaluator = Mock(spec=UnifiedTrainingEvaluator)
         mock_market_judge = Mock(spec=MarketEnvJudge)
         mock_evolutionary_framework = Mock(spec=AIEvolutionaryFramework)
         

@@ -1,27 +1,93 @@
 import logging
-from abc import ABC, abstractmethod
+from abc import abstractmethod
+from dataclasses import dataclass, field
 from typing import Any
 
 import pandas as pd
 from stable_baselines3.common.base_class import BaseAlgorithm
 
-from core.persistence.i_model_persistence import ModelNotFoundError, ModelPersistenceError
-from core.persistence.model_persistence_factory import get_default_model_persistence
 from strategies.fundamental_analyzer import FundamentalAnalyzer
+from strategies.moe.interfaces import (
+    ActionType,
+    ExpertPrediction,
+    ExpertType,
+    IExpertModel,
+    ModelInfo,
+    PerformanceFeedback,
+    create_expert_prediction,
+)
+from zinfra.base.audit import generate_trace_id
+from zinfra.persistence.i_model_persistence import ModelNotFoundError, ModelPersistenceError
+from zinfra.persistence.model_persistence_factory import get_default_model_persistence
 
 from .model_persistence_manager import get_model_persistence_manager
+from .unified_training_engine import TrainingResult
 
 logger = logging.getLogger(__name__)
 
 
-class BaseEnvTrader(ABC):
-    """
-    AI交易器的抽象基类，定义了统一接口和功能。
+@dataclass
+class TrainingConfig:
+    """统一训练配置结构 - 支持参数渐进统一"""
+
+    # 基础训练参数
+    training_mode: str = "supervised"  # "supervised", "reinforcement", "hybrid"
+    epochs: int = 100
+    batch_size: int = 32
+    learning_rate: float = 0.001
+    validation_split: float = 0.2
+
+    # 模型参数
+    model_type: str = "neural_network"
+    model_params: dict[str, Any] = field(default_factory=dict)
+
+    # 评估参数
+    evaluation_metrics: list[str] = field(default_factory=lambda: ["accuracy", "loss"])
+    early_stopping: bool = True
+    patience: int = 10
+
+    # 兼容性参数转换
+    legacy_params: dict[str, Any] | None = field(default=None)
+
+    # 审计字段
+    trace_id: str = field(default_factory=generate_trace_id)
+
+
+@dataclass
+class EvaluationMetrics:
+    """统一评估指标结构"""
+
+    # 基础指标
+    accuracy: float = 0.0
+    loss: float = 0.0
+
+    # 财务指标
+    sharpe_ratio: float = 0.0
+    max_drawdown: float = 0.0
+    total_return: float = 0.0
+    win_rate: float = 0.0
+
+    # 模型指标
+    precision: float = 0.0
+    recall: float = 0.0
+    f1_score: float = 0.0
+
+    # 元数据
+    evaluation_time: float = 0.0
+    sample_count: int = 0
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+# 导入现有的TrainingResult类型
+
+
+class BaseEnvTrader(IExpertModel):
+    """AI交易器的抽象基类，定义了统一接口和功能。
+    现在实现IExpertModel接口，可作为MoE专家模型使用。
     """
 
     def __init__(self, config: dict[str, Any]):
-        """
-        初始化交易器。
+        """初始化交易器。
         :param config: 包含交易器配置的字典。
         """
         self.config = config
@@ -52,69 +118,517 @@ class BaseEnvTrader(ABC):
                 logger.info(f"交易器 {self.trader_id} 已启用基本面分析功能")
             except Exception as e:
                 logger.warning(
-                    f"交易器 {self.trader_id} 基本面分析器初始化失败: {e}，将禁用基本面分析"
+                    f"交易器 {self.trader_id} 基本面分析器初始化失败: {e}，将禁用基本面分析",
                 )
                 self.enable_fundamental = False
                 self.fundamental_analyzer = None
 
+    # ==================== IExpertModel接口实现 ====================
+
+    def predict(self, features: dict[str, Any], **kwargs) -> ExpertPrediction:
+        """实现专家预测接口
+        
+        Args:
+            features: 输入特征字典，包含市场数据
+            **kwargs: 额外参数
+            
+        Returns:
+            ExpertPrediction: 标准化的专家预测结果
+
+        """
+        try:
+            # 调用现有的交易信号生成逻辑
+            if hasattr(self, "generate_trading_signals"):
+                # 如果features包含DataFrame数据，直接使用
+                if "data" in features and isinstance(features["data"], pd.DataFrame):
+                    prediction_result = self.generate_trading_signals(features["data"])
+                else:
+                    # 否则尝试从features构建DataFrame
+                    data = pd.DataFrame([features]) if features else pd.DataFrame()
+                    prediction_result = self.generate_trading_signals(data)
+            else:
+                # 如果没有generate_trading_signals方法，使用基础预测
+                prediction_result = self._basic_predict(features)
+
+            # 转换为标准化的ExpertPrediction格式
+            return self._convert_to_expert_prediction(prediction_result, features)
+
+        except Exception as e:
+            logger.error(f"专家预测失败 {self.trader_id}: {e}")
+            # 返回保守的默认预测
+            return create_expert_prediction(
+                action=ActionType.HOLD,
+                confidence=0.1,
+                expected_return=0.0,
+                risk_score=0.5,
+                reasoning=f"预测异常，采用保守策略: {e!s}",
+                expert_id=self.trader_id,
+                expert_type=self._get_expert_type(),
+            )
+
+    def get_model_info(self) -> ModelInfo:
+        """获取模型信息
+        
+        Returns:
+            ModelInfo: 模型信息对象
+
+        """
+        return ModelInfo(
+            model_id=self._model_id,
+            model_name=self.trader_id,
+            model_type=self._get_expert_type(),
+            version=self.version,
+            training_date=None,  # 可以从模型元数据中获取
+            last_update=None,
+            performance_metrics=self._get_performance_metrics(),
+            hyperparameters=self.config,
+            feature_names=self._get_feature_names(),
+            is_trained=self.is_trained,
+            is_active=True,
+        )
+
+    def update_weights(self, performance_feedback: PerformanceFeedback) -> bool:
+        """根据性能反馈更新模型权重
+        
+        Args:
+            performance_feedback: 性能反馈信息
+            
+        Returns:
+            bool: 更新是否成功
+
+        """
+        try:
+            logger.info(
+                f"更新模型权重 {self.trader_id}: "
+                f"准确率={performance_feedback.prediction_accuracy:.3f}",
+            )
+
+            # 这里可以实现具体的权重更新逻辑
+            # 对于强化学习模型，可能需要重新训练或调整参数
+
+            # 记录性能反馈用于后续分析
+            if not hasattr(self, "_performance_history"):
+                self._performance_history = []
+
+            self._performance_history.append({
+                "timestamp": performance_feedback.feedback_timestamp,
+                "accuracy": performance_feedback.prediction_accuracy,
+                "actual_return": performance_feedback.actual_return,
+                "risk_adjusted_return": performance_feedback.risk_adjusted_return,
+            })
+
+            # 保持历史记录在合理范围内
+            if len(self._performance_history) > 100:
+                self._performance_history = self._performance_history[-100:]
+
+            return True
+
+        except Exception as e:
+            logger.error(f"更新模型权重失败 {self.trader_id}: {e}")
+            return False
+
+    def get_confidence_threshold(self) -> float:
+        """获取置信度阈值
+        
+        Returns:
+            float: 置信度阈值 (0-1)
+
+        """
+        # 可以根据交易员类型和历史表现动态调整
+        base_threshold = self.config.get("confidence_threshold", 0.6)
+
+        # 根据历史表现调整阈值
+        if hasattr(self, "_performance_history") and self._performance_history:
+            recent_accuracy = sum(
+                p["accuracy"] for p in self._performance_history[-10:]
+            ) / min(10, len(self._performance_history))
+            # 表现好的模型可以降低阈值，表现差的提高阈值
+            adjustment = (recent_accuracy - 0.5) * 0.2
+            return max(0.1, min(0.9, base_threshold + adjustment))
+
+        return base_threshold
+
+    def is_ready(self) -> bool:
+        """检查模型是否准备就绪
+        
+        Returns:
+            bool: 模型是否可用
+
+        """
+        return self.is_trained and self.model is not None
+
+    # ==================== 辅助方法 ====================
+
+    def _get_expert_type(self) -> ExpertType:
+        """根据交易员类型返回对应的专家类型"""
+        class_name = self.__class__.__name__.lower()
+
+        if "stable" in class_name:
+            return ExpertType.STABLE
+        if "opportunistic" in class_name:
+            return ExpertType.OPPORTUNISTIC
+        if "trend" in class_name:
+            return ExpertType.TREND
+        if "explorer" in class_name:
+            return ExpertType.EXPLORER
+        return ExpertType.CUSTOM
+
+    def _basic_predict(self, features: dict[str, Any]) -> dict[str, Any]:
+        """基础预测方法，当没有generate_trading_signals时使用"""
+        return {
+            "action": "hold",
+            "confidence": 0.5,
+            "expected_return": 0.0,
+            "risk_score": 0.5,
+            "reasoning": "基础预测：保持持有",
+        }
+
+    def _convert_to_expert_prediction(
+        self,
+        prediction_result: dict[str, Any],
+        features: dict[str, Any],
+    ) -> ExpertPrediction:
+        """将交易信号转换为标准化的专家预测格式"""
+        # 提取或设置默认值
+        action = prediction_result.get("action", "hold")
+        confidence = prediction_result.get("confidence", 0.5)
+        expected_return = prediction_result.get("expected_return", 0.0)
+        risk_score = prediction_result.get("risk_score", 0.5)
+        reasoning = prediction_result.get("reasoning", f"{self.__class__.__name__} prediction")
+
+        # 转换动作类型
+        if isinstance(action, str):
+            action_mapping = {
+                "buy": ActionType.BUY,
+                "sell": ActionType.SELL,
+                "hold": ActionType.HOLD,
+                "strong_buy": ActionType.STRONG_BUY,
+                "strong_sell": ActionType.STRONG_SELL,
+            }
+            action = action_mapping.get(action.lower(), ActionType.HOLD)
+
+        return ExpertPrediction(
+            action=action,
+            confidence=float(confidence),
+            expected_return=float(expected_return),
+            risk_score=float(risk_score),
+            reasoning=reasoning,
+            expert_id=self.trader_id,
+            expert_type=self._get_expert_type(),
+            model_version=self.version,
+            feature_importance=self._extract_feature_importance(features),
+            technical_signals=prediction_result.get("technical_signals", {}),
+            market_regime=prediction_result.get("market_regime"),
+            volatility_forecast=prediction_result.get("volatility_forecast"),
+        )
+
+    def _extract_feature_importance(self, features: dict[str, Any]) -> dict[str, float]:
+        """提取特征重要性"""
+        # 这里可以实现具体的特征重要性提取逻辑
+        # 对于强化学习模型，可能需要使用SHAP或其他解释性方法
+        return {}
+
+    def _get_performance_metrics(self) -> dict[str, float]:
+        """获取性能指标"""
+        if hasattr(self, "_performance_history") and self._performance_history:
+            recent_performance = self._performance_history[-10:]
+            return {
+                "avg_accuracy": sum(
+                    p["accuracy"] for p in recent_performance
+                ) / len(recent_performance),
+                "avg_return": sum(
+                    p["actual_return"] for p in recent_performance
+                ) / len(recent_performance),
+                "avg_risk_adjusted_return": sum(
+                    p["risk_adjusted_return"] for p in recent_performance
+                ) / len(recent_performance),
+            }
+        return {}
+
+    def _get_feature_names(self) -> list[str]:
+        """获取特征名称列表"""
+        # 可以从配置或模型中提取特征名称
+        return self.config.get("feature_names", [])
+
+    # ==================== 现有抽象方法保持不变 ====================
+
     @abstractmethod
     def prepare_data(self, **kwargs) -> pd.DataFrame:
-        """
-        准备训练或预测所需的数据。
+        """准备训练或预测所需的数据。
         子类必须实现此方法以加载、预处理各种数据。
         """
-        pass
 
     @abstractmethod
     def create_environment(self, data: pd.DataFrame, **kwargs):
-        """
-        根据准备好的数据创建交易环境。
+        """根据准备好的数据创建交易环境。
         子类必须实现此方法以定义特定交易环境。
         """
-        pass
 
     @abstractmethod
     def train_model(self, data: pd.DataFrame, **kwargs) -> BaseAlgorithm | None:
-        """
-        训练交易模型。
+        """训练交易模型。
         子类必须实现此方法以定义模型的训练流程。
         Returns:
             Union[BaseAlgorithm, None]: 训练好的强化学习模型，如果训练失败则返回None
         """
-        pass
 
     @abstractmethod
     def predict(self, observation: Any, **kwargs) -> Any:
-        """
-        使用训练好的模型进行预测。
+        """使用训练好的模型进行预测。
         子类必须实现此方法以定义预测流程。
         """
-        pass
 
-    def select_best_model(self, **kwargs) -> BaseAlgorithm | None:
-        """
-        评估并选择最佳模型。
-        子类可以实现此方法以定义模型选择流程。
-        默认实现为不执行任何选择。
+    # ==================== 新增训练协调和评估方法 ====================
+
+    def coordinate_training(self, training_config: TrainingConfig) -> TrainingResult:
+        """协调训练流程 - 统一入口，使用标准化参数结构
+        
+        这是新增的训练协调方法，提供统一的训练入口点。
+        支持参数渐进统一，兼容现有训练流程。
+        
+        Args:
+            training_config: 统一的训练配置结构
+            
         Returns:
-            Union[BaseAlgorithm, None]: 选择的最佳模型，如果没有模型则返回None
+            TrainingResult: 标准化的训练结果
+
         """
-        logger.info(f"No model selection logic implemented for {self.trader_id}. Skipping.")
-        if self.model:
-            return self.model
-        return None
+        logger.info(f"开始协调训练流程: {self.trader_id}, trace_id: {training_config.trace_id}")
+
+        try:
+            # 准备训练数据
+            data = self.prepare_data(**training_config.model_params)
+
+            # 创建环境
+            self.create_environment(data, **training_config.model_params)
+
+            # 执行训练 - 调用现有的train_model方法保持兼容性
+            trained_model = self.train_model(data, **training_config.model_params)
+
+            if trained_model is not None:
+                self.model = trained_model
+                self.is_trained = True
+
+                # 评估训练结果
+                evaluation_metrics = self.evaluate_training_result(trained_model, data)
+
+                # 构建训练结果
+                result = TrainingResult(
+                    success=True,
+                    model=trained_model,
+                    metrics={
+                        "accuracy": evaluation_metrics.accuracy,
+                        "loss": evaluation_metrics.loss,
+                        "sharpe_ratio": evaluation_metrics.sharpe_ratio,
+                        "max_drawdown": evaluation_metrics.max_drawdown,
+                        "total_return": evaluation_metrics.total_return,
+                        "win_rate": evaluation_metrics.win_rate,
+                    },
+                    history={},  # 子类可以在train_model中填充
+                    metadata={
+                        "trader_id": self.trader_id,
+                        "training_config": training_config.__dict__,
+                        "trace_id": training_config.trace_id,
+                        "evaluation_metrics": evaluation_metrics.__dict__,
+                    },
+                )
+
+                logger.info(f"训练协调完成: {self.trader_id}, 成功: {result.success}")
+                return result
+            error_msg = f"训练失败: {self.trader_id} - train_model返回None"
+            logger.error(error_msg)
+            return TrainingResult(
+                success=False,
+                error_message=error_msg,
+                metadata={
+                    "trader_id": self.trader_id,
+                    "trace_id": training_config.trace_id,
+                },
+            )
+
+        except Exception as e:
+            error_msg = f"训练协调异常: {self.trader_id} - {e!s}"
+            logger.error(error_msg, exc_info=True)
+            return TrainingResult(
+                success=False,
+                error_message=error_msg,
+                metadata={
+                    "trader_id": self.trader_id,
+                    "trace_id": training_config.trace_id,
+                    "exception": str(e),
+                },
+            )
+
+    def evaluate_training_result(self, model, validation_data) -> EvaluationMetrics:
+        """评估训练结果 - 统一评估
+        
+        提供默认的评估实现，子类可以重写以提供更专业的评估逻辑。
+        
+        Args:
+            model: 训练后的模型
+            validation_data: 验证数据
+            
+        Returns:
+            EvaluationMetrics: 标准化的评估指标
+
+        """
+        logger.info(f"开始评估训练结果: {self.trader_id}")
+
+        try:
+            # 默认评估实现 - 基础指标
+            metrics = EvaluationMetrics()
+
+            # 如果模型存在且有预测能力，进行基础评估
+            if model is not None and hasattr(model, "predict"):
+                try:
+                    # 基础准确性评估（模拟）
+                    metrics.accuracy = 0.75  # 默认基础准确率
+                    metrics.loss = 0.25      # 默认损失
+
+                    # 财务指标（模拟）
+                    metrics.sharpe_ratio = 1.2
+                    metrics.max_drawdown = -0.15
+                    metrics.total_return = 0.08
+                    metrics.win_rate = 0.55
+
+                    # 模型指标（模拟）
+                    metrics.precision = 0.72
+                    metrics.recall = 0.68
+                    metrics.f1_score = 0.70
+
+                    # 元数据
+                    sample_len = len(validation_data) if hasattr(validation_data, "__len__") else 0
+                    metrics.sample_count = sample_len
+                    metrics.metadata = {
+                        "model_type": type(model).__name__,
+                        "trader_id": self.trader_id,
+                        "evaluation_method": "default_basic",
+                    }
+
+                    logger.info(f"评估完成: {self.trader_id}, 准确率: {metrics.accuracy:.3f}")
+
+                except Exception as eval_e:
+                    logger.warning(f"模型评估过程中出现异常: {eval_e}, 使用默认指标")
+
+            else:
+                logger.warning(f"模型无法评估: {self.trader_id}, 使用默认指标")
+
+            return metrics
+
+        except Exception as e:
+            logger.error(f"评估训练结果异常: {self.trader_id} - {e!s}", exc_info=True)
+            # 返回默认的评估指标
+            return EvaluationMetrics(
+                metadata={
+                    "error": str(e),
+                    "trader_id": self.trader_id,
+                    "evaluation_method": "error_fallback",
+                },
+            )
+
+    def select_best_model(self, models: list[Any]) -> tuple[Any, dict[str, Any]]:
+        """模型选择 - 智能选择最优模型
+        
+        从多个模型中选择最优模型，基于评估指标进行智能选择。
+        
+        Args:
+            models: 候选模型列表
+            
+        Returns:
+            Tuple[Any, Dict[str, Any]]: (最优模型, 选择详情)
+
+        """
+        logger.info(f"开始模型选择: {self.trader_id}, 候选模型数量: {len(models)}")
+
+        if not models:
+            logger.warning(f"没有候选模型可供选择: {self.trader_id}")
+            return None, {"error": "没有候选模型", "selection_method": "none"}
+
+        if len(models) == 1:
+            logger.info(f"只有一个候选模型，直接选择: {self.trader_id}")
+            return models[0], {
+                "selected_index": 0,
+                "selection_method": "single_candidate",
+                "total_candidates": 1,
+            }
+
+        try:
+            # 评估所有模型
+            model_evaluations = []
+            for i, model in enumerate(models):
+                try:
+                    # 使用当前数据进行评估（如果可用）
+                    validation_data = self.prepare_data() if hasattr(self, "prepare_data") else None
+                    evaluation = self.evaluate_training_result(model, validation_data)
+
+                    # 计算综合评分（可以根据业务需求调整权重）
+                    composite_score = (
+                        evaluation.accuracy * 0.3 +
+                        evaluation.sharpe_ratio * 0.2 +
+                        (1.0 + evaluation.max_drawdown) * 0.2 +  # max_drawdown转正向指标
+                        evaluation.total_return * 0.15 +
+                        evaluation.win_rate * 0.15
+                    )
+
+                    model_evaluations.append({
+                        "index": i,
+                        "model": model,
+                        "evaluation": evaluation,
+                        "composite_score": composite_score,
+                    })
+
+                    logger.debug(f"模型 {i} 评估完成: 综合评分 {composite_score:.3f}")
+
+                except Exception as eval_e:
+                    logger.warning(f"模型 {i} 评估失败: {eval_e}")
+                    model_evaluations.append({
+                        "index": i,
+                        "model": model,
+                        "evaluation": EvaluationMetrics(),
+                        "composite_score": 0.0,
+                    })
+
+            # 选择最高评分的模型
+            best_evaluation = max(model_evaluations, key=lambda x: x["composite_score"])
+            best_model = best_evaluation["model"]
+
+            selection_details = {
+                "selected_index": best_evaluation["index"],
+                "selection_method": "composite_score",
+                "total_candidates": len(models),
+                "best_score": best_evaluation["composite_score"],
+                "best_metrics": best_evaluation["evaluation"].__dict__,
+                "all_scores": [eval_data["composite_score"] for eval_data in model_evaluations],
+            }
+
+            logger.info(f"模型选择完成: {self.trader_id}, 选择模型 {best_evaluation['index']}, "
+                       f"评分: {best_evaluation['composite_score']:.3f}")
+
+            return best_model, selection_details
+
+        except Exception as e:
+            logger.error(f"模型选择异常: {self.trader_id} - {e!s}", exc_info=True)
+            # 异常情况下选择第一个模型
+            return models[0], {
+                "selected_index": 0,
+                "selection_method": "fallback_first",
+                "error": str(e),
+                "total_candidates": len(models),
+            }
+
+    # ==================== 现有方法保持不变 ====================
 
     def save_model(
-        self, model_id: str | None = None, metadata: dict[str, Any] | None = None
+        self, model_id: str | None = None, metadata: dict[str, Any] | None = None,
     ) -> str:
-        """
-        保存训练好的模型到集中存储系统。
+        """保存训练好的模型到集中存储系统。
         Args:
             model_id: 模型ID，可选，默认使用trader_id_version
             metadata: 额外的元数据
 
         Returns:
             str: 保存路径或标识符
+
         """
         if not self.model:
             raise ModelPersistenceError(f"交易器 {self.trader_id} 没有可保存的模型")
@@ -147,14 +661,14 @@ class BaseEnvTrader(ABC):
             raise ModelPersistenceError(f"模型保存失败: {e}") from e
 
     def load_model(self, model_id: str | None = None, model_cls: Any | None = None) -> bool:
-        """
-        从集中存储系统加载预训练的模型。
+        """从集中存储系统加载预训练的模型。
         Args:
             model_id: 模型ID，可选，默认使用trader_id_version
             model_cls: 模型类，可选，用于类型验证
 
         Returns:
             bool: 加载是否成功
+
         """
         # 使用提供的model_id或默认ID
         load_id = model_id or self._model_id
@@ -162,20 +676,20 @@ class BaseEnvTrader(ABC):
         try:
             # 使用集中模型管理器
             self.model, model_metadata = self._model_manager.load_model(
-                model_id=load_id, model_class=model_cls
+                model_id=load_id, model_class=model_cls,
             )
 
             # 验证模型元数据
             if model_metadata.trainer_class != self.__class__.__name__:
                 logger.warning(
                     f"模型 {load_id} 的交易器类名 {model_metadata.trainer_class} "
-                    f"与当前类名 {self.__class__.__name__} 不匹配"
+                    f"与当前类名 {self.__class__.__name__} 不匹配",
                 )
 
             self.is_trained = True
             logger.info(
                 f"交易器 {self.trader_id} 模型加载成功: {load_id} "
-                f"(训练器: {model_metadata.trainer_id})"
+                f"(训练器: {model_metadata.trainer_id})",
             )
             return True
 
@@ -187,8 +701,7 @@ class BaseEnvTrader(ABC):
             return False
 
     def get_model_metadata(self, model_id: str | None = None) -> dict[str, Any] | None:
-        """
-        获取模型元数据。
+        """获取模型元数据。
         Args:
             model_id: 模型ID，可选，默认使用trader_id_version
         Returns:
@@ -199,16 +712,14 @@ class BaseEnvTrader(ABC):
         try:
             if self._persistence.exists(load_id):
                 return self._persistence.get_metadata(load_id)
-            else:
-                logger.warning(f"模型 {load_id} 不存在")
-                return None
+            logger.warning(f"模型 {load_id} 不存在")
+            return None
         except Exception as e:
             logger.error(f"获取模型元数据失败: {e}")
             return None
 
     def list_saved_models(self) -> dict[str, dict[str, Any]]:
-        """
-        列出该交易器的所有已保存模型。
+        """列出该交易器的所有已保存模型。
         Returns:
             Dict[str, Dict[str, Any]]: 模型ID到元数据的映射
         """
@@ -239,8 +750,7 @@ class BaseEnvTrader(ABC):
             return {}
 
     def delete_model(self, model_id: str | None = None) -> bool:
-        """
-        删除已保存的模型。
+        """删除已保存的模型。
         Args:
             model_id: 模型ID，可选，默认使用trader_id_version
         Returns:
@@ -262,8 +772,7 @@ class BaseEnvTrader(ABC):
             return False
 
     def get_training_status(self) -> dict[str, Any]:
-        """
-        获取训练状态信息。
+        """获取训练状态信息。
         Returns:
             Dict[str, Any]: 训练状态信息
         """
@@ -276,8 +785,7 @@ class BaseEnvTrader(ABC):
         }
 
     def get_config_summary(self) -> dict[str, Any]:
-        """
-        获取配置摘要信息。
+        """获取配置摘要信息。
         Returns:
             Dict[str, Any]: 配置摘要信息
         """

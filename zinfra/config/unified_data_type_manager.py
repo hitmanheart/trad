@@ -1,0 +1,758 @@
+#!/usr/bin/env python3
+"""统一数据类型管理�?- 方案C核心实现
+
+这是项目中唯一的数据类型管理器实现，提供：
+1. 基于DataType枚举的统一类型管理
+2. 数据格式和压缩配置管�?3. 路径管理集成
+4. 审计日志支持
+
+设计原则�?- DataType枚举作为唯一权威数据�?- 简化的CoreTypeInfo替代复杂的配置结�?- 统一的类型查询和转换接口
+- 完整的审计追踪机�?"""
+
+from dataclasses import dataclass, field
+from enum import Enum
+from pathlib import Path
+from typing import Any
+
+from share.types.data_types import DataType
+from zinfra.base.audit import audit_logger, generate_trace_id
+from zinfra.logging.log_config import get_logger
+
+# ============================================================================
+# 数据格式和压缩相关枚�?# ============================================================================
+
+class DataFormat(Enum):
+    """数据格式枚举"""
+    JSON = "json"
+    CSV = "csv"
+    PARQUET = "parquet"
+    PICKLE = "pickle"
+    XML = "xml"
+
+
+class CompressionType(Enum):
+    """压缩类型枚举"""
+    NONE = "none"
+    GZIP = "gzip"
+    BZIP2 = "bzip2"
+    LZ4 = "lz4"
+    SNAPPY = "snappy"
+
+
+# ============================================================================
+# 数据类型配置相关�?# ============================================================================
+
+@dataclass
+class DataTypeConfig:
+    """数据类型配置
+    
+    包含数据类型的格式、压缩、验证规则等配置信息
+    """
+    data_type: DataType
+    format: DataFormat
+    compression: CompressionType
+    schema_version: str
+    validation_rules: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self):
+        if not self.validation_rules:
+            self.validation_rules = {}
+        if not self.metadata:
+            self.metadata = {}
+
+
+@dataclass
+class CoreTypeInfo:
+    """核心类型信息
+
+    简化的类型信息结构, 只保留核心必要字�?    """
+
+    data_type: DataType
+    display_name: str
+    storage_key: str  # 用于文件存储和路径的标识�?    category: str  # 数据类别: stock/fund/index/other
+    is_primary: bool = True  # 是否为主要类型（用于UI显示优先级）
+    
+    # 新增：配置信�?    config: DataTypeConfig | None = None
+
+    def __post_init__(self):
+        """后处�? 自动推导category如果未设�?""
+        if not hasattr(self, "_category_set"):
+            if DataType.is_stock_related(self.data_type):
+                self.category = "stock"
+            elif DataType.is_fund_related(self.data_type):
+                self.category = "fund"
+            elif DataType.is_index_related(self.data_type):
+                self.category = "index"
+            else:
+                self.category = "other"
+            self._category_set = True
+
+
+# ============================================================================
+# 统一数据类型管理�?# ============================================================================
+
+class UnifiedDataTypeManager:
+    """统一数据类型管理�?- 方案C核心实现
+
+    职责�?    1. 管理核心数据类型信息（CoreTypeInfo�?    2. 提供统一的类型查询和转换接口
+    3. 集成路径管理�?    4. 支持配置管理（格式、压缩、验证规则）
+    5. 提供审计日志功能
+    """
+
+    def __init__(self):
+        self.logger = get_logger(__name__)
+        self._trace_id = generate_trace_id()
+        
+        # 核心类型集合
+        self._core_types: dict[DataType, CoreTypeInfo] = {}
+        
+        # 配置管理
+        self._configurations: dict[DataType, DataTypeConfig] = {}
+        
+        # 路径管理器集成（延迟初始化）
+        self._path_manager = None
+        
+        # 初始�?        self._initialize_core_types()
+        self._initialize_default_configs()
+        
+        audit_logger.log(
+            stage="unified_data_type_manager_init",
+            event="initialization_completed",
+            data={
+                "core_types_count": len(self._core_types),
+                "configurations_count": len(self._configurations)
+            },
+            trace_id=self._trace_id
+        )
+
+    def _initialize_core_types(self):
+        """初始化核心类型集�?
+        基于现有DataTypeConfigManager的配�? 建立简化的核心类型集合
+        """
+        # 定义核心类型配置
+        core_type_configs = [
+            # 股票类型 - STOCK使用stock存储�? STOCK_DAILY使用stock_daily存储�?            (DataType.STOCK, "股票数据", "stock", True),
+            (DataType.STOCK_DAILY, "股票日线数据", "stock_daily", True),  # 独立的存储键
+            (DataType.STOCK_BASIC, "股票基本信息", "stock_basic", True),
+            # 基金类型 - 统一为fund_data
+            (DataType.FUND_DATA, "基金数据", "fund_data", True),
+            # 注释: 原有的基金细分类型（FUND_BASIC、FUND_DAILY、FUND_NAV�?            # FUND_PORTFOLIO等）已统一为FUND_DATA
+            # 注释: 原有的指数细分类型已合并到INDEX_DAILY
+            # 原INDEX等已统一为INDEX_DAILY
+            (DataType.INDEX_DAILY, "指数日线", "index_daily", False),  # 合并到INDEX
+            # 其他类型
+            (DataType.NEWS, "新闻数据", "news", True),
+            (DataType.POLICY, "政策数据", "policy", True),
+            (DataType.SHARE_CAPITAL, "股本数据", "share_capital", True),
+        ]
+
+        for data_type, display_name, storage_key, is_primary in core_type_configs:
+            # 自动推导category
+            if DataType.is_stock_related(data_type):
+                category = "stock"
+            elif DataType.is_fund_related(data_type):
+                category = "fund"
+            elif DataType.is_index_related(data_type):
+                category = "index"
+            else:
+                category = "other"
+                
+            core_info = CoreTypeInfo(
+                data_type=data_type,
+                display_name=display_name,
+                storage_key=storage_key,
+                category=category,
+                is_primary=is_primary
+            )
+            self._core_types[data_type] = core_info
+
+        self.logger.info(f"初始化了{len(self._core_types)}个核心数据类�?)
+        
+        # 审计日志
+        audit_logger.log(
+            stage="unified_data_type_manager_init",
+            event="core_types_initialized", 
+            data={
+                "count": len(self._core_types),
+                "types": [dt.value for dt in self._core_types.keys()]
+            },
+            trace_id=self._trace_id
+        )
+
+    def _initialize_default_configs(self):
+        """初始化默认配�?""
+        default_configs = {
+            DataType.STOCK: DataTypeConfig(
+                data_type=DataType.STOCK,
+                format=DataFormat.PARQUET,
+                compression=CompressionType.SNAPPY,
+                schema_version="1.0",
+                validation_rules={
+                    "required_columns": ["date", "open", "high", "low", "close", "volume"],
+                    "date_format": "%Y-%m-%d",
+                },
+                metadata={"frequency": "daily", "market": "stock"},
+            ),
+            DataType.STOCK_DAILY: DataTypeConfig(
+                data_type=DataType.STOCK_DAILY,
+                format=DataFormat.PARQUET,
+                compression=CompressionType.SNAPPY,
+                schema_version="1.0",
+                validation_rules={
+                    "required_columns": ["date", "open", "high", "low", "close", "volume"],
+                    "date_format": "%Y-%m-%d",
+                },
+                metadata={"frequency": "daily", "market": "stock"},
+            ),
+            DataType.FUND_DATA: DataTypeConfig(
+                data_type=DataType.FUND_DATA,
+                format=DataFormat.PARQUET,
+                compression=CompressionType.SNAPPY,
+                schema_version="1.0",
+                validation_rules={
+                    "required_columns": ["date", "nav", "accumulated_nav"],
+                    "date_format": "%Y-%m-%d",
+                },
+                metadata={"frequency": "daily", "market": "fund"},
+            ),
+            DataType.INDEX_DAILY: DataTypeConfig(
+                data_type=DataType.INDEX_DAILY,
+                format=DataFormat.PARQUET,
+                compression=CompressionType.SNAPPY,
+                schema_version="1.0",
+                validation_rules={
+                    "required_columns": ["date", "open", "high", "low", "close"],
+                    "date_format": "%Y-%m-%d",
+                },
+                metadata={"frequency": "daily", "market": "index"},
+            ),
+            DataType.NEWS: DataTypeConfig(
+                data_type=DataType.NEWS,
+                format=DataFormat.JSON,
+                compression=CompressionType.GZIP,
+                schema_version="1.0",
+                validation_rules={
+                    "required_fields": ["title", "content", "publish_time"],
+                    "date_format": "%Y-%m-%d %H:%M:%S",
+                },
+                metadata={"frequency": "realtime", "market": "news"},
+            ),
+        }
+
+        for data_type, config in default_configs.items():
+            self._configurations[data_type] = config
+            # 将配置关联到核心类型信息
+            if data_type in self._core_types:
+                self._core_types[data_type].config = config
+
+        self.logger.info(f"初始化了{len(default_configs)}个默认配�?)
+        
+        # 审计日志
+        audit_logger.log(
+            stage="unified_data_type_manager_init",
+            event="default_configs_initialized",
+            data={"count": len(default_configs), "configs": list(default_configs.keys())},
+            trace_id=self._trace_id
+        )
+
+    # ============================================================================
+    # 核心类型查询接口
+    # ============================================================================
+
+    def get_core_type_info(self, data_type: DataType) -> CoreTypeInfo | None:
+        """获取核心类型信息"""
+        return self._core_types.get(data_type)
+
+    def get_all_core_types(self) -> list[DataType]:
+        """获取所有核心类�?""
+        return list(self._core_types.keys())
+
+    def get_primary_types(self) -> list[DataType]:
+        """获取主要类型（用于UI显示�?""
+        return [dt for dt, info in self._core_types.items() if info.is_primary]
+
+    def get_types_by_category(self, category: str) -> list[DataType]:
+        """按类别获取数据类�?""
+        return [dt for dt, info in self._core_types.items() if info.category == category]
+
+    # ============================================================================
+    # 配置管理接口
+    # ============================================================================
+
+    def get_config(self, data_type: DataType) -> DataTypeConfig | None:
+        """获取数据类型配置"""
+        return self._configurations.get(data_type)
+
+    def register_config(self, config: DataTypeConfig, allow_override: bool = False):
+        """注册数据类型配置
+        
+        Args:
+            config: 数据类型配置
+            allow_override: 是否允许覆盖现有配置
+        """
+        if not allow_override and config.data_type in self._configurations:
+            raise ValueError(
+                f"数据类型 {config.data_type} 的配置已存在，使�?allow_override=True 强制覆盖"
+            )
+        
+        self._configurations[config.data_type] = config
+        
+        # 更新核心类型信息中的配置
+        if config.data_type in self._core_types:
+            self._core_types[config.data_type].config = config
+        
+        audit_logger.log(
+            stage="unified_data_type_manager",
+            event="register_data_type_config",
+            data={
+                "data_type": config.data_type.name,
+                "format": config.format.value,
+                "compression": config.compression.value,
+                "allow_override": allow_override
+            },
+            trace_id=self._trace_id
+        )
+
+    def update_config(self, data_type: DataType, **updates):
+        """更新数据类型配置
+        
+        Args:
+            data_type: 数据类型
+            **updates: 要更新的配置�?        """
+        if data_type not in self._configurations:
+            raise ValueError(f"数据类型 {data_type} 的配置不存在")
+        
+        config = self._configurations[data_type]
+        
+        # 更新配置�?        for key, value in updates.items():
+            if hasattr(config, key):
+                setattr(config, key, value)
+            else:
+                raise ValueError(f"配置�?{key} 不存�?)
+        
+        # 更新核心类型信息中的配置
+        if data_type in self._core_types:
+            self._core_types[data_type].config = config
+        
+        audit_logger.log(
+            stage="unified_data_type_manager",
+            event="update_data_type_config",
+            data={
+                "data_type": data_type.name,
+                "updates": updates
+            },
+            trace_id=self._trace_id
+        )
+
+    def get_all_configs(self) -> dict[DataType, DataTypeConfig]:
+        """获取所有配�?""
+        return self._configurations.copy()
+
+    def validate_config(self, data_type: DataType) -> list[str]:
+        """验证数据类型配置
+        
+        Returns:
+            配置问题列表
+        """
+        issues = []
+        config = self._configurations.get(data_type)
+        
+        if not config:
+            issues.append(f"数据类型 {data_type} 缺少配置")
+            return issues
+        
+        # 验证必要字段
+        if not config.schema_version:
+            issues.append(f"数据类型 {data_type} 缺少 schema_version")
+        
+        if not config.validation_rules:
+            issues.append(f"数据类型 {data_type} 缺少 validation_rules")
+        
+        # 验证格式和压缩类型的兼容�?        if config.format == DataFormat.JSON and config.compression == CompressionType.SNAPPY:
+            issues.append(f"数据类型 {data_type}: JSON格式不建议使用SNAPPY压缩")
+        
+        return issues
+
+    def export_configs(self) -> dict[str, Any]:
+        """导出所有配置为字典格式"""
+        export_data = {}
+        
+        for data_type, config in self._configurations.items():
+            export_data[data_type.name] = {
+                "format": config.format.value,
+                "compression": config.compression.value,
+                "schema_version": config.schema_version,
+                "validation_rules": config.validation_rules,
+                "metadata": config.metadata
+            }
+        
+        return export_data
+
+    def import_configs(self, config_data: dict[str, Any], allow_override: bool = False):
+        """从字典格式导入配�?        
+        Args:
+            config_data: 配置数据字典
+            allow_override: 是否允许覆盖现有配置
+        """
+        imported_count = 0
+        
+        for type_name, config_dict in config_data.items():
+            try:
+                # 查找对应的DataType
+                data_type = None
+                for dt in DataType:
+                    if dt.name == type_name:
+                        data_type = dt
+                        break
+                
+                if not data_type:
+                    self.logger.warning(f"未找到数据类�? {type_name}")
+                    continue
+                
+                # 创建配置对象
+                config = DataTypeConfig(
+                    data_type=data_type,
+                    format=DataFormat(config_dict["format"]),
+                    compression=CompressionType(config_dict["compression"]),
+                    schema_version=config_dict["schema_version"],
+                    validation_rules=config_dict.get("validation_rules", {}),
+                    metadata=config_dict.get("metadata", {})
+                )
+                
+                # 注册配置
+                self.register_config(config, allow_override=allow_override)
+                imported_count += 1
+                
+            except Exception as e:
+                self.logger.error(f"导入配置失败 {type_name}: {e}")
+        
+        audit_logger.log(
+            stage="unified_data_type_manager",
+            event="import_configs_from_dict",
+            data={
+                "imported_count": imported_count,
+                "total_configs": len(config_data),
+                "allow_override": allow_override
+            },
+            trace_id=self._trace_id
+        )
+
+    # ============================================================================
+    # 统一转换接口
+    # ============================================================================
+
+    def get_storage_key(self, data_type: DataType) -> str:
+        """获取存储标识符（用于文件路径和数据库键）"""
+        info = self._core_types.get(data_type)
+        return info.storage_key if info else data_type.value
+
+    def get_display_name(self, data_type: DataType) -> str:
+        """获取显示名称（用于UI展示�?""
+        info = self._core_types.get(data_type)
+        return info.display_name if info else data_type.value
+
+    def normalize_type(
+        self, 
+        input_type: DataType | str, 
+        trace_id: str | None = None
+    ) -> DataType | None:
+        """标准化类型输�?
+        支持DataType枚举、字符串、infra.int_data.DataTypeEnum等多种输入格�? 统一转换为DataType枚举
+
+        Args:
+            input_type: 输入的数据类型（DataType枚举、字符串或DataTypeEnum�?            trace_id: 追踪ID, 用于审计日志串联
+
+        Returns:
+            标准化后的DataType枚举, 失败时返回None
+        """
+        if trace_id is None:
+            trace_id = generate_trace_id()
+
+        original_input = input_type
+        conversion_method = None
+        result = None
+
+        if isinstance(input_type, DataType):
+            result = input_type if input_type in self._core_types else None
+            conversion_method = "direct_enum"
+
+        elif isinstance(input_type, str):
+            # 尝试直接匹配DataType枚举�?            try:
+                result = DataType(input_type)
+                conversion_method = "enum_value"
+            except ValueError:
+                # 尝试按名称匹�?                for dt in DataType:
+                    if dt.name.lower() == input_type.lower():
+                        result = dt
+                        conversion_method = "name_match"
+                        break
+
+                # 如果还没找到，尝试通用映射
+                if result is None:
+                    common_mappings = {
+                        "fund": DataType.FUND_DATA,
+                        "index": DataType.INDEX_DAILY,
+                        "stock": DataType.STOCK,
+                        "news": DataType.NEWS,
+                        "policy": DataType.POLICY,
+                    }
+                    result = common_mappings.get(input_type.lower())
+                    if result:
+                        conversion_method = "common_mapping"
+
+        elif hasattr(input_type, '__class__') and input_type.__class__.__name__ == 'DataTypeEnum':
+            # 处理 infra.int_data.DataTypeEnum 类型
+            # 使用类名检查避免循环导入问�?            infra_enum_mappings = {
+                "STOCK": DataType.STOCK,
+                "FUND": DataType.FUND_DATA, 
+                "INDEX": DataType.INDEX_DAILY,
+                "NEWS": DataType.NEWS,
+                "FINANCIAL": DataType.STOCK_FUNDAMENTAL,  # 预留财报数据映射
+            }
+            result = infra_enum_mappings.get(input_type.name)
+            if result:
+                conversion_method = "infra_enum_mapping"
+
+        # 记录类型转换审计日志
+        audit_logger.log(
+            stage="type_conversion",
+            event="normalize_type",
+            data={
+                "input_type": str(original_input),
+                "input_type_class": type(original_input).__name__,
+                "result_type": result.name if result else None,
+                "conversion_method": conversion_method,
+                "success": result is not None,
+                "core_types_count": len(self._core_types),
+            },
+            trace_id=trace_id,
+        )
+
+        return result
+
+    # ============================================================================
+    # 统一字符串转换接�?    # ============================================================================
+
+    def get_catalog_string(self, data_type: DataType) -> str:
+        """获取catalog字符串（统一后直接使用DataType.value�?
+        Args:
+            data_type: DataType枚举
+
+        Returns:
+            catalog字符�? 即DataType.value
+        """
+        return data_type.value
+
+    def from_catalog_string(self, catalog_string: str) -> DataType | None:
+        """从catalog字符串转换为DataType
+
+        Args:
+            catalog_string: catalog字符�?
+        Returns:
+            DataType枚举, 失败时返回None
+        """
+        return self.normalize_type(catalog_string)
+
+    # ============================================================================
+    # 路径管理接口
+    # ============================================================================
+
+    def get_path_manager(self):
+        """获取路径管理器实例（延迟初始化）"""
+        if self._path_manager is None:
+            from config.path_manager import get_path_manager
+            self._path_manager = get_path_manager()
+        return self._path_manager
+
+    def get_data_path(self, data_type: DataType, sub_path: str | None = None) -> Path:
+        """获取数据类型的存储路�?
+        Args:
+            data_type: 数据类型枚举
+            sub_path: 子路径（可选）
+
+        Returns:
+            Path: 完整的数据存储路�?        """
+
+        # 获取存储�?        storage_key = self.get_storage_key(data_type)
+        if not storage_key:
+            raise ValueError(f"未找到数据类型{data_type}的存储键")
+
+        # 获取路径管理�?        path_manager = self.get_path_manager()
+
+        # 构建路径: 基础数据目录 + raw + 存储键路�?        if storage_key == "stock":
+            base_path = path_manager.get_data_dir("raw/stock")
+        elif storage_key == "stock_daily":
+            base_path = path_manager.get_data_dir("raw/stock/daily")
+        elif storage_key == "fund_data":
+            base_path = path_manager.get_data_dir("raw/fund")
+        elif storage_key == "index_daily":
+            base_path = path_manager.get_data_dir("raw/index/daily")
+        elif storage_key == "news":
+            base_path = path_manager.get_data_dir("raw/news")
+        elif storage_key == "financial":
+            base_path = path_manager.get_data_dir("raw/financial")
+        elif storage_key == "market_data":
+            base_path = path_manager.get_data_dir("raw/market")
+        elif storage_key == "share_capital":
+            base_path = path_manager.get_data_dir("raw/share_capital")
+        elif storage_key == "stock_basic":
+            base_path = path_manager.get_data_dir("raw/stock/basic")
+        else:
+            # 默认路径: raw/{storage_key}
+            base_path = path_manager.get_data_dir(f"raw/{storage_key}")
+
+        # 添加子路�?        if sub_path:
+            base_path = base_path / sub_path
+
+        return base_path
+
+    def get_processed_data_path(self, data_type: DataType, sub_path: str | None = None) -> Path:
+        """获取数据类型的处理后数据路径
+
+        Args:
+            data_type: 数据类型枚举
+            sub_path: 子路径（可选）
+
+        Returns:
+            Path: 完整的处理后数据路径
+        """
+
+        # 获取存储�?        storage_key = self.get_storage_key(data_type)
+        if not storage_key:
+            raise ValueError(f"未找到数据类型{data_type}的存储键")
+
+        # 获取路径管理�?        path_manager = self.get_path_manager()
+
+        # 构建处理后数据路�?        base_path = path_manager.get_processed_data_dir() / storage_key
+
+        # 添加子路�?        if sub_path:
+            base_path = base_path / sub_path
+
+        return base_path
+
+    # ============================================================================
+    # 批量操作和验证接�?    # ============================================================================
+
+    def get_type_mapping_summary(self) -> dict[str, Any]:
+        """获取类型映射摘要"""
+        categories = {}
+        for dt, info in self._core_types.items():
+            if info.category not in categories:
+                categories[info.category] = []
+            categories[info.category].append(
+                {
+                    "type": dt.name,
+                    "display_name": info.display_name,
+                    "storage_key": info.storage_key,
+                    "is_primary": info.is_primary,
+                    "has_config": info.config is not None,
+                }
+            )
+
+        return {
+            "total_types": len(self._core_types),
+            "primary_types": len(self.get_primary_types()),
+            "configured_types": len(self._configurations),
+            "categories": categories,
+        }
+
+    def validate_type_consistency(self) -> list[str]:
+        """验证类型一致�?""
+        issues = []
+
+        # 检查核心类型是否都在DataType枚举中定�?        for data_type in self._core_types:
+            if not isinstance(data_type, DataType):
+                issues.append(f"核心类型{data_type}不是有效的DataType枚举")
+
+        # 检查存储键的唯一性（对于主要类型�?        storage_keys = {}
+        for dt, info in self._core_types.items():
+            if info.is_primary:
+                if info.storage_key in storage_keys:
+                    issues.append(
+                        f"存储键冲�? {info.storage_key} �?"
+                        f"{storage_keys[info.storage_key]} �?{dt} 使用"
+                    )
+                else:
+                    storage_keys[info.storage_key] = dt
+
+        # 检查配置一致�?        for data_type in self._core_types:
+            config_issues = self.validate_config(data_type)
+            issues.extend(config_issues)
+
+        return issues
+
+    def validate_path_consistency(self) -> list[str]:
+        """验证路径一致�?
+        Returns:
+            List[str]: 路径一致性问题列�?        """
+        issues = []
+
+        try:
+            # 检查每个主要类型的路径是否可访�?            for data_type in self.get_primary_types():
+                try:
+                    data_path = self.get_data_path(data_type)
+                    processed_path = self.get_processed_data_path(data_type)
+
+                    # 检查路径是否存在（会自动创建）
+                    if not data_path.exists():
+                        issues.append(f"数据类型{data_type}的原始数据路径不存在: {data_path}")
+
+                    if not processed_path.exists():
+                        issues.append(
+                            f"数据类型{data_type}的处理后数据路径不存�? "
+                            f"{processed_path}"
+                        )
+
+                except Exception as e:
+                    issues.append(f"数据类型{data_type}的路径验证失�? {e}")
+
+        except Exception as e:
+            issues.append(f"路径管理器初始化失败: {e}")
+
+        return issues
+
+    def get_path_mapping_summary(self) -> dict[str, Any]:
+        """获取路径映射摘要
+
+        Returns:
+            Dict[str, Any]: 路径映射摘要信息
+        """
+        summary = {
+            "path_manager_available": False,
+            "primary_type_paths": {},
+            "path_consistency_issues": [],
+        }
+
+        try:
+            summary["path_manager_available"] = True
+
+            # 获取主要类型的路径信�?            for data_type in self.get_primary_types():
+                try:
+                    data_path = self.get_data_path(data_type)
+                    processed_path = self.get_processed_data_path(data_type)
+
+                    summary["primary_type_paths"][data_type.name] = {
+                        "storage_key": self.get_storage_key(data_type),
+                        "raw_path": str(data_path),
+                        "processed_path": str(processed_path),
+                        "raw_exists": data_path.exists(),
+                        "processed_exists": processed_path.exists(),
+                    }
+                except Exception as e:
+                    summary["primary_type_paths"][data_type.name] = {"error": str(e)}
+
+            # 检查路径一致�?            summary["path_consistency_issues"] = self.validate_path_consistency()
+
+        except Exception as e:
+            summary["path_manager_error"] = str(e)
+
+        return summary
+
+
+# ============================================================================
+# 全局实例
+# ============================================================================
+
+# 创建全局实例
+unified_data_type_manager = UnifiedDataTypeManager()

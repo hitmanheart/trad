@@ -1,7 +1,6 @@
 """
-端到端集成测试 - 完整业务流程验证
-测试从数据获取到策略执行的完整链路
-"""
+端到端集成测�?- 完整业务流程验证
+测试从数据获取到策略执行的完整链�?"""
 
 from datetime import datetime, timedelta
 from unittest.mock import Mock, patch
@@ -9,20 +8,20 @@ from unittest.mock import Mock, patch
 import pandas as pd
 import pytest
 
-from core.data import DataLoaderImpl, EnhancedDataManagerImpl
 from indicators.manager import IndicatorManager
 from strategies.base_trader import BaseTrader
-from tests.fixtures.test_fixtures import MockDataService, TestDataValidator
+from zinfra.persistence import DataLoaderImpl, EnhancedDataManagerImpl
+
+from ..fixtures.test_fixtures import MockDataService, TestDataValidator
 
 
 class TestEndToEndWorkflow:
-    """端到端业务流程集成测试"""
+    """端到端业务流程集成测�?""
 
     @pytest.fixture
     def mock_data_source(self):
-        """Mock数据源"""
-        # 创建Mock数据源
-        mock_data_service = MockDataService()
+        """Mock数据�?""
+        # 创建Mock数据�?        mock_data_service = MockDataService()
         test_data = pd.DataFrame(
             {
                 "open": [100, 101, 102],
@@ -37,14 +36,14 @@ class TestEndToEndWorkflow:
 
     @pytest.fixture
     def data_loader(self, mock_data_source):
-        """数据加载器"""
+        """数据加载�?""
         loader = DataLoaderImpl()
         loader._data_source = mock_data_source
         return loader
 
     @pytest.fixture
     def data_manager(self):
-        """数据管理器"""
+        """数据管理�?""
         manager = EnhancedDataManagerImpl()
         # Mock存储后端
         manager._storage_backend = Mock()
@@ -89,8 +88,7 @@ class TestEndToEndWorkflow:
             # 使用mock数据
             raw_data[symbol] = test_data
 
-        # 2. 数据存储与管理
-        for symbol, data in raw_data.items():
+        # 2. 数据存储与管�?        for symbol, data in raw_data.items():
             data_manager.store_data(symbol, data, "daily")
 
         # 验证数据存储
@@ -99,12 +97,10 @@ class TestEndToEndWorkflow:
             assert stored_data is not None
             assert len(stored_data) > 0
 
-        # 3. 技术指标计算
-        for symbol in symbols:
+        # 3. 技术指标计�?        for symbol in symbols:
             data = raw_data[symbol]
 
-            # 计算多个技术指标
-            indicators = indicator_manager.calculate_indicators(
+            # 计算多个技术指�?            indicators = indicator_manager.calculate_indicators(
                 data, indicators=["sma_20", "rsi_14", "macd", "bb_20"]
             )
 
@@ -118,13 +114,12 @@ class TestEndToEndWorkflow:
             for indicator_name, values in indicators.items():
                 assert isinstance(values, pd.Series)
                 assert len(values) > 0
-                # RSI应该在0-100范围内
-                if indicator_name == "rsi_14":
+                # RSI应该�?-100范围�?                if indicator_name == "rsi_14":
                     valid_rsi = values.dropna()
                     assert all(0 <= val <= 100 for val in valid_rsi)
 
     def test_strategy_execution_workflow(self, data_loader, mock_trader):
-        """测试策略执行工作流"""
+        """测试策略执行工作�?""
         # 1. 准备市场数据
         symbols = ["000001.SZ", "000002.SZ", "600000.SH"]
         market_data = {}
@@ -169,7 +164,7 @@ class TestEndToEndWorkflow:
             assert abs(signal) <= abs(signals[symbol])
 
     def test_data_quality_and_validation(self, data_loader):
-        """测试数据质量和验证流程"""
+        """测试数据质量和验证流�?""
         validator = TestDataValidator()
 
         # 获取测试数据
@@ -183,27 +178,23 @@ class TestEndToEndWorkflow:
         validation_result = validator.validate_test_data(test_data)
         assert validation_result is True
 
-        # 数据完整性检查
-        required_columns = ["open", "high", "low", "close", "volume"]
+        # 数据完整性检�?        required_columns = ["open", "high", "low", "close", "volume"]
         for col in required_columns:
             assert col in test_data.columns
             assert not test_data[col].isna().all()
 
-        # 数据逻辑性检查
-        for _idx, row in test_data.iterrows():
+        # 数据逻辑性检�?        for _idx, row in test_data.iterrows():
             # 最高价应该 >= 开盘价、收盘价
             assert row["high"] >= row["open"]
             assert row["high"] >= row["close"]
             # 最低价应该 <= 开盘价、收盘价
             assert row["low"] <= row["open"]
             assert row["low"] <= row["close"]
-            # 成交量应该为非负数
-            assert row["volume"] >= 0
+            # 成交量应该为非负�?            assert row["volume"] >= 0
 
     def test_error_handling_and_recovery(self, data_loader, data_manager):
-        """测试错误处理和恢复机制"""
-        # 1. 测试数据源异常处理
-        with patch.object(
+        """测试错误处理和恢复机�?""
+        # 1. 测试数据源异常处�?        with patch.object(
             data_loader, "_fetch_from_source", side_effect=Exception("Network timeout")
         ):
             # 应该有优雅的错误处理
@@ -237,12 +228,11 @@ class TestEndToEndWorkflow:
                 assert "Storage error" in str(e)
 
     def test_performance_and_scalability(self, data_loader, indicator_manager):
-        """测试性能和可扩展性"""
+        """测试性能和可扩展�?""
         import time
 
         # 测试批量数据处理性能
-        symbols = [f"00000{i}.SZ" for i in range(1, 6)]  # 5只股票
-
+        symbols = [f"00000{i}.SZ" for i in range(1, 6)]  # 5只股�?
         start_time = time.time()
 
         # 批量数据获取
@@ -273,7 +263,7 @@ class TestEndToEndWorkflow:
         assert indicator_calc_time < 5.0  # 指标计算应在5秒内完成
 
     def test_concurrent_operations(self, data_manager):
-        """测试并发操作安全性"""
+        """测试并发操作安全�?""
         import threading
 
         test_data = pd.DataFrame(
@@ -290,7 +280,7 @@ class TestEndToEndWorkflow:
         errors = []
 
         def store_data_worker(symbol_suffix):
-            """并发存储数据的工作函数"""
+            """并发存储数据的工作函�?""
             try:
                 symbol = f"TEST{symbol_suffix}.SZ"
                 data_manager.store_data(symbol, test_data, "daily")
@@ -307,18 +297,15 @@ class TestEndToEndWorkflow:
             thread = threading.Thread(target=store_data_worker, args=(i,))
             threads.append(thread)
 
-        # 启动所有线程
-        for thread in threads:
+        # 启动所有线�?        for thread in threads:
             thread.start()
 
-        # 等待所有线程完成
-        for thread in threads:
+        # 等待所有线程完�?        for thread in threads:
             thread.join(timeout=10)
 
         # 验证并发操作结果
         assert len(errors) == 0, f"并发操作出现错误: {errors}"
-        assert len(results) == 5, f"并发操作结果数量不正确: {len(results)}"
+        assert len(results) == 5, f"并发操作结果数量不正�? {len(results)}"
 
-        # 验证数据完整性
-        for symbol, data_len in results:
-            assert data_len == len(test_data), f"数据长度不匹配: {symbol}"
+        # 验证数据完整�?        for symbol, data_len in results:
+            assert data_len == len(test_data), f"数据长度不匹�? {symbol}"

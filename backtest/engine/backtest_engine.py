@@ -1,5 +1,4 @@
-"""
-回测引擎模块
+"""回测引擎模块
 
 提供完整的回测功能，包括事件驱动回测、滚动窗口回测等
 """
@@ -12,27 +11,26 @@ from typing import Any
 
 import pandas as pd
 
-from backtest.reports import StandardReport
-from core.events import MarketEvent, OrderEvent, SignalEvent
-from infra.persistence.structures import MarketData, Portfolio
+from zinfra.persistence.structures import MarketData, Portfolio
+from zservices.backtest.reports.standard_report import StandardReport
+from zservices.events import MarketEvent, OrderEvent, SignalEvent
 
 logger = logging.getLogger(__name__)
 
 
 class BacktestEngine:
-    """
-    回测引擎类，用于评估交易策略的历史表现
+    """回测引擎类，用于评估交易策略的历史表现
 
     功能包括：单策略回测、多线程处理、优化的数据加载和预处理
     """
 
     def __init__(self, config_manager=None, config=None):
-        """
-        初始化回测引擎
+        """初始化回测引擎
 
         Args:
             config_manager: 配置管理器
             config: 配置字典
+
         """
         if config_manager:
             self.config_manager = config_manager
@@ -93,10 +91,9 @@ class BacktestEngine:
         #         logger.warning("无法加载SSOTEvaluator，策略评估功能不可用")
 
     def load_and_preprocess_data(
-        self, symbol: str, start_date=None, end_date=None, data_source=None, force_refresh=False
+        self, symbol: str, start_date=None, end_date=None, data_source=None, force_refresh=False,
     ) -> pd.DataFrame:
-        """
-        加载并预处理数据
+        """加载并预处理数据
 
         Args:
             symbol: 标的符号
@@ -107,6 +104,7 @@ class BacktestEngine:
 
         Returns:
             处理后的DataFrame
+
         """
         # 使用配置中的日期如果没有提供
         start_date = start_date or self.config.get("backtest", {}).get("start_date")
@@ -130,14 +128,14 @@ class BacktestEngine:
         return self._preprocess_data(data)
 
     def _preprocess_data(self, data: pd.DataFrame) -> pd.DataFrame:
-        """
-        数据预处理
+        """数据预处理
 
         Args:
             data: 原始数据
 
         Returns:
             预处理后的数据
+
         """
         if data.empty:
             return data
@@ -161,20 +159,19 @@ class BacktestEngine:
                 ]
                 if cand_cols:
                     data = data.set_index(cand_cols[0])
-                else:
-                    # 备备选：尝试将现有索引解析成日期
-                    if not isinstance(data.index, pd.DatetimeIndex):
-                        try:
-                            new_index = pd.to_datetime(data.index, errors="coerce")
-                            # 检查是否大量解析失败
-                            if new_index.isna().sum() < len(data) * 0.5:
-                                data.index = new_index
-                            else:
-                                logger.warning(
-                                    "数据缺少可识别的日期列且索引无法完全解析为日期，保持原样以避免数据损失"
-                                )
-                        except Exception:
-                            logger.warn("数据索引日期解析失败，保持原样")
+                # 备备选：尝试将现有索引解析成日期
+                elif not isinstance(data.index, pd.DatetimeIndex):
+                    try:
+                        new_index = pd.to_datetime(data.index, errors="coerce")
+                        # 检查是否大量解析失败
+                        if new_index.isna().sum() < len(data) * 0.5:
+                            data.index = new_index
+                        else:
+                            logger.warning(
+                                "数据缺少可识别的日期列且索引无法完全解析为日期，保持原样以避免数据损失",
+                            )
+                    except Exception:
+                        logger.warning("数据索引日期解析失败，保持原样")
         except Exception as e:
             logger.error(f"预处理阶段设置日期索引失败: {e}")
 
@@ -198,7 +195,7 @@ class BacktestEngine:
                 # 波动率需要returns滚动窗口
                 data["volatility"] = data["returns"].rolling(window=20).std()
         except Exception as e:
-            logger.warn(f"计算技术指标失败: {e}")
+            logger.warning(f"计算技术指标失败: {e}")
 
         return data
 
@@ -212,8 +209,7 @@ class BacktestEngine:
         start_date=None,
         end_date=None,
     ) -> dict[str, Any]:
-        """
-        运行事件驱动回测，支持多策略
+        """运行事件驱动回测，支持多策略
 
         Args:
             strategy_manager: 策略管理器
@@ -225,6 +221,7 @@ class BacktestEngine:
 
         Returns:
             一个字典，包含每个策略标签及其对应的最终资产组合
+
         """
         logger.info(f"开始事件驱动回测，初始资金: {initial_cash}，支持多策略")
 
@@ -290,7 +287,7 @@ class BacktestEngine:
             first_portfolio = list(portfolios.values())[0]
             if hasattr(first_portfolio, "portfolio_history") and first_portfolio.portfolio_history:
                 self.report = StandardReport(
-                    first_portfolio.portfolio_history, first_portfolio.trades
+                    first_portfolio.portfolio_history, first_portfolio.trades,
                 )
             else:
                 # 如果历史记录为空或格式不正确，则创建一个空的报告
@@ -308,8 +305,7 @@ class BacktestEngine:
         start_date=None,
         end_date=None,
     ) -> dict[str, Any]:
-        """
-        为单个、动态生成的策略运行事件驱动回测。
+        """为单个、动态生成的策略运行事件驱动回测。
 
         Args:
             strategy (BaseStrategy): 单个策略的实例。
@@ -322,6 +318,7 @@ class BacktestEngine:
 
         Returns:
             一个字典，包含该策略账户的资产组合和历史和交易历史。
+
         """
         # 根据 start_date 和 end_date 筛选 market_data
         if start_date or end_date:
@@ -357,9 +354,8 @@ class BacktestEngine:
                 "portfolio_history": portfolios[strategy.name].portfolio_history,
                 "trades": portfolios[strategy.name].trades,
             }
-        else:
-            logger.error(f"策略 '{strategy.name}' 的回测结果未找到")
-            return {}
+        logger.error(f"策略 '{strategy.name}' 的回测结果未找到")
+        return {}
 
     def run_rolling_window_backtest(
         self,
@@ -371,8 +367,7 @@ class BacktestEngine:
         window_size: int = 252,
         step_size: int = 21,
     ) -> dict[str, list]:
-        """
-        滚动窗口回测，支持通过 StrategyManager 运行多策略回测
+        """滚动窗口回测，支持通过 StrategyManager 运行多策略回测
 
         Args:
             strategy_manager: 策略管理器实例
@@ -385,6 +380,7 @@ class BacktestEngine:
 
         Returns:
             滚动回测结果，包含每个策略在每个窗口的表现
+
         """
         logger.info("开始多策略滚动回测")
 
@@ -432,7 +428,7 @@ class BacktestEngine:
                         "window_end": window_end,
                         "final_value": final_value,
                         "return": (final_value - initial_cash) / initial_cash,
-                    }
+                    },
                 )
 
         # 将窗口索引排序
@@ -443,8 +439,7 @@ class BacktestEngine:
         return results
 
     def generate_report(self, output_dir: str = None, report_name: str = None) -> str:
-        """
-        生成回测报告
+        """生成回测报告
 
         Args:
             output_dir: 报告输出目录
@@ -452,6 +447,7 @@ class BacktestEngine:
 
         Returns:
             报告文件路径
+
         """
         if not self.report:
             raise ValueError("请先运行回测并生成报告对象")

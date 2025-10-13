@@ -8,7 +8,7 @@ from datetime import datetime
 import pytest
 from pydantic import ValidationError
 
-from api.models.evolution_models import EvolutionRun, Generation, Strategy
+from zapi.models.evolution_models import EvolutionRun, Generation, Strategy
 
 
 class TestStrategyModel:
@@ -209,7 +209,7 @@ class TestEvolutionRunModel:
         strategy = Strategy(strategy_id="s1", code="def s1(): pass", fitness=0.8, metrics={})
 
         generation = Generation(
-            generation_id="gen_001", run_id="run_001", generation_number=1, strategies=[strategy]
+            generation_id="gen_001", run_id="run_001", generation_number=1, strategies=[strategy],
         )
 
         run_data = {"run_id": "run_001", "start_time": datetime.now(), "generations": [generation]}
@@ -234,7 +234,7 @@ class TestModelIntegration:
         )
 
         generation = Generation(
-            generation_id="gen_001", run_id="run_001", generation_number=1, strategies=[strategy]
+            generation_id="gen_001", run_id="run_001", generation_number=1, strategies=[strategy],
         )
 
         evolution_run = EvolutionRun(
@@ -253,7 +253,7 @@ class TestModelIntegration:
     def test_model_json_serialization(self):
         """测试模型JSON序列化"""
         strategy = Strategy(
-            strategy_id="s1", code="def s1(): pass", fitness=0.8, metrics={"test": 1}
+            strategy_id="s1", code="def s1(): pass", fitness=0.8, metrics={"test": 1},
         )
 
         # 测试JSON序列化

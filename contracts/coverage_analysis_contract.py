@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-覆盖率分析接口契约
+"""覆盖率分析接口契约
 
 定义准确的数据覆盖率分析接口规范，替代CatalogService中不准确的覆盖率计算。
 新接口基于交易日历和数据基线，提供准确的业务分析结果。
@@ -14,7 +13,7 @@ from typing import Any
 
 class CoverageAccuracy(Enum):
     """覆盖率计算准确性级别"""
-    
+
     BASIC = "basic"  # 基础文件扫描（不推荐）
     ACCURATE = "accurate"  # 基于交易日历的准确计算
     ENHANCED = "enhanced"  # 增强模式，包含预测和建议
@@ -23,12 +22,12 @@ class CoverageAccuracy(Enum):
 @dataclass
 class DateRange:
     """日期范围"""
-    
+
     start: str  # YYYY-MM-DD
     end: str    # YYYY-MM-DD
     trading_days: int = 0  # 交易日天数
     calendar_days: int = 0  # 自然日天数
-    
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "start": self.start,
@@ -41,7 +40,7 @@ class DateRange:
 @dataclass
 class CoverageRange:
     """覆盖范围详情"""
-    
+
     date_range: DateRange
     records_count: int
     file_count: int
@@ -49,7 +48,7 @@ class CoverageRange:
     data_quality_score: float = 0.0  # 数据质量评分 0-1
     completeness_ratio: float = 0.0  # 完整性比例 0-1
     file_paths: list[str] = field(default_factory=list)
-    
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "date_range": self.date_range.to_dict(),
@@ -65,14 +64,14 @@ class CoverageRange:
 @dataclass
 class GapInfo:
     """数据缺口信息"""
-    
+
     date_range: DateRange
     gap_type: str  # "missing", "partial", "quality_issue"
     priority: str  # "low", "medium", "high", "critical"
     estimated_download_time_minutes: float = 0.0
     estimated_data_size_mb: float = 0.0
     business_impact: str = "unknown"  # "low", "medium", "high"
-    
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "date_range": self.date_range.to_dict(),
@@ -87,41 +86,41 @@ class GapInfo:
 @dataclass
 class AccurateSymbolCoverage:
     """准确的标的覆盖率信息"""
-    
+
     symbol: str
     data_type: str
     analysis_timestamp: datetime
     accuracy_level: CoverageAccuracy
-    
+
     # 基础统计
     total_files: int
     total_size_mb: float
     total_records: int
-    
+
     # 覆盖范围
     covered_ranges: list[CoverageRange]
     gaps: list[GapInfo]
-    
+
     # 准确性指标
     expected_trading_days: int  # 基于交易日历的预期天数
     actual_trading_days: int    # 实际覆盖的交易日天数
     coverage_ratio: float       # 覆盖率 = actual / expected
-    
+
     # 质量指标
     data_quality_score: float   # 整体数据质量评分 0-1
     completeness_score: float   # 完整性评分 0-1
     consistency_score: float    # 一致性评分 0-1
-    
+
     # 业务指标
     business_readiness: str     # "ready", "partial", "insufficient"
     recommended_action: str     # "none", "download_gaps", "quality_check"
-    
+
     # 元数据
     baseline_version: str = "unknown"
     calendar_source: str = "unknown"
     cache_hit: bool = False
     trace_id: str = ""
-    
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "symbol": self.symbol,
@@ -151,47 +150,47 @@ class AccurateSymbolCoverage:
 @dataclass
 class AccurateDataTypeCoverage:
     """准确的数据类型覆盖率信息"""
-    
+
     data_type: str
     analysis_timestamp: datetime
     accuracy_level: CoverageAccuracy
-    
+
     # 基础统计
     symbols_count: int
     total_files: int
     total_size_mb: float
     total_records: int
-    
+
     # 符号级别覆盖
     symbol_coverage: dict[str, AccurateSymbolCoverage]
-    
+
     # 聚合指标
     average_coverage_ratio: float
     min_coverage_ratio: float
     max_coverage_ratio: float
-    
+
     # 质量指标
     overall_quality_score: float
     symbols_ready_count: int      # business_readiness = "ready" 的符号数
     symbols_partial_count: int    # business_readiness = "partial" 的符号数
     symbols_insufficient_count: int  # business_readiness = "insufficient" 的符号数
-    
+
     # 缺口汇总
     total_gaps: int
     critical_gaps: int
     high_priority_gaps: int
-    
+
     # 建议
     recommended_symbols_for_download: list[str]
     estimated_total_download_time_minutes: float
     estimated_total_download_size_mb: float
-    
+
     # 元数据
     baseline_version: str = "unknown"
     calendar_source: str = "unknown"
     cache_hit: bool = False
     trace_id: str = ""
-    
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "data_type": self.data_type,
@@ -228,7 +227,7 @@ class AccurateCoverageAnalysisInterface:
     替代CatalogService中不准确的覆盖率计算方法，
     提供基于交易日历和数据基线的准确业务分析。
     """
-    
+
     def get_accurate_symbol_coverage(
         self,
         symbol: str,
@@ -256,9 +255,10 @@ class AccurateCoverageAnalysisInterface:
         Raises:
             ValueError: 参数无效
             GapAnalysisException: 分析过程出错
+
         """
         raise NotImplementedError("子类必须实现此方法")
-    
+
     def get_accurate_data_type_coverage(
         self,
         data_type: str,
@@ -288,9 +288,10 @@ class AccurateCoverageAnalysisInterface:
         Raises:
             ValueError: 参数无效
             GapAnalysisException: 分析过程出错
+
         """
         raise NotImplementedError("子类必须实现此方法")
-    
+
     def batch_analyze_coverage(
         self,
         requests: list[dict[str, Any]],
@@ -304,6 +305,7 @@ class AccurateCoverageAnalysisInterface:
             
         Returns:
             批量分析结果
+
         """
         raise NotImplementedError("子类必须实现此方法")
 
@@ -311,41 +313,41 @@ class AccurateCoverageAnalysisInterface:
 # 错误处理规范
 class CoverageAnalysisError(Exception):
     """覆盖率分析基础异常"""
-    pass
+
 
 
 class InvalidParameterError(CoverageAnalysisError):
     """无效参数异常"""
-    pass
+
 
 
 class DataBaselineUnavailableError(CoverageAnalysisError):
     """数据基线不可用异常"""
-    pass
+
 
 
 class CalendarServiceUnavailableError(CoverageAnalysisError):
     """交易日历服务不可用异常"""
-    pass
+
 
 
 class CoverageAnalysisTimeoutError(CoverageAnalysisError):
     """覆盖率分析超时异常"""
-    pass
+
 
 
 # 向后兼容性规范
 @dataclass
 class LegacyCoverageFormat:
     """旧版覆盖率格式（用于适配器）"""
-    
+
     symbol: str
     data_type: str
     covered_ranges: list[dict[str, Any]]  # 简化的日期范围
     total_files: int
     file_size_mb: float
     total_records: int
-    
+
     @classmethod
     def from_accurate_coverage(cls, accurate: AccurateSymbolCoverage) -> "LegacyCoverageFormat":
         """从准确覆盖率转换为旧格式"""
@@ -357,7 +359,7 @@ class LegacyCoverageFormat:
                 "records": coverage_range.records_count,
                 "file_path": coverage_range.file_paths[0] if coverage_range.file_paths else "",
             })
-        
+
         return cls(
             symbol=accurate.symbol,
             data_type=accurate.data_type,
@@ -366,7 +368,7 @@ class LegacyCoverageFormat:
             file_size_mb=accurate.total_size_mb,
             total_records=accurate.total_records,
         )
-    
+
     def to_dict(self) -> dict[str, Any]:
         """转换为字典（兼容旧接口）"""
         return {

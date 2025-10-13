@@ -2,38 +2,33 @@
 """错误处理模块测试
 
 测试统一错误处理机制，包括：
-1. 错误严重性分级测试
-2. 错误分类测试
-3. 错误上下文测试
-4. 错误分类器测试
-5. 错误处理器测试
-"""
+1. 错误严重性分级测�?2. 错误分类测试
+3. 错误上下文测�?4. 错误分类器测�?5. 错误处理器测�?"""
 
 import time
 from unittest.mock import patch
 
-from core.error_handler import (
-    ErrorCategory,
+from zcore.error_response import ErrorCategory, ErrorSeverity
+from zinfra.exception_handlers import (
     ErrorClassifier,
     ErrorContext,
     ErrorHandler,
     ErrorRecoveryStrategy,
-    ErrorSeverity,
 )
 
 
 class TestErrorSeverity:
-    """测试错误严重性枚举"""
+    """测试错误严重性枚�?""
 
     def test_severity_values(self):
-        """测试严重性枚举值"""
+        """测试严重性枚举�?""
         assert ErrorSeverity.LOW.value == "low"
         assert ErrorSeverity.MEDIUM.value == "medium"
         assert ErrorSeverity.HIGH.value == "high"
         assert ErrorSeverity.CRITICAL.value == "critical"
 
     def test_severity_ordering(self):
-        """测试严重性排序"""
+        """测试严重性排�?""
         severities = [
             ErrorSeverity.LOW,
             ErrorSeverity.MEDIUM,
@@ -50,7 +45,7 @@ class TestErrorCategory:
     """测试错误分类枚举"""
 
     def test_category_values(self):
-        """测试错误分类值"""
+        """测试错误分类�?""
         expected_categories = {
             "network",
             "data",
@@ -69,7 +64,7 @@ class TestErrorContext:
     """测试错误上下文类"""
 
     def test_error_context_creation(self):
-        """测试错误上下文创建"""
+        """测试错误上下文创�?""
         error = ValueError("Test error")
         context = ErrorContext(
             error=error,
@@ -95,10 +90,10 @@ class TestErrorContext:
 
 
 class TestErrorClassifier:
-    """测试错误分类器"""
+    """测试错误分类�?""
 
     def test_classifier_creation(self):
-        """测试分类器创建"""
+        """测试分类器创�?""
         classifier = ErrorClassifier()
         assert classifier is not None
 
@@ -133,7 +128,7 @@ class TestErrorClassifier:
         assert severity == ErrorSeverity.MEDIUM
 
     def test_get_severity(self):
-        """测试获取错误严重性"""
+        """测试获取错误严重�?""
         classifier = ErrorClassifier()
         error = TimeoutError("Request timeout")
         context = ErrorContext(error=error, operation="test_op", timestamp=time.time())
@@ -168,10 +163,10 @@ class TestErrorRecoveryStrategy:
 
 
 class TestErrorHandler:
-    """测试错误处理器"""
+    """测试错误处理�?""
 
     def test_error_handler_creation(self):
-        """测试错误处理器创建"""
+        """测试错误处理器创�?""
         handler = ErrorHandler()
         assert handler is not None
         assert handler.classifier is not None
@@ -186,12 +181,11 @@ class TestErrorHandler:
         # 模拟错误处理
         context = ErrorContext(error=error, operation="test_operation", timestamp=time.time())
 
-        # 验证分类器工作正常
-        category, severity = handler.classifier.classify(context)
+        # 验证分类器工作正�?        category, severity = handler.classifier.classify(context)
         assert category == ErrorCategory.DATA
         assert severity == ErrorSeverity.MEDIUM
 
-    @patch("core.error_handler.audit_logger")
+    @patch("zinfra.exception_handlers.audit_logger")
     def test_handle_error_with_audit(self, mock_audit):
         """测试带审计的错误处理"""
         handler = ErrorHandler()
@@ -211,18 +205,17 @@ class TestErrorHandler:
 
 
 class TestBoundaryConditions:
-    """测试边界条件和异常场景"""
+    """测试边界条件和异常场�?""
 
     def test_empty_error_message(self):
-        """测试空错误消息"""
+        """测试空错误消�?""
         error = ValueError("")
         context = ErrorContext(error=error, operation="test_op", timestamp=time.time())
 
         classifier = ErrorClassifier()
         category, severity = classifier.classify(context)
 
-        # 即使消息为空，也应该能正确分类
-        assert category == ErrorCategory.DATA
+        # 即使消息为空，也应该能正确分�?        assert category == ErrorCategory.DATA
         assert severity == ErrorSeverity.MEDIUM
 
     def test_none_metadata(self):
@@ -232,11 +225,10 @@ class TestBoundaryConditions:
             error=error, operation="test_op", timestamp=time.time(), metadata=None
         )
 
-        # 应该自动初始化为空字典
-        assert context.metadata == {}
+        # 应该自动初始化为空字�?        assert context.metadata == {}
 
     def test_custom_error_type(self):
-        """测试自定义错误类型"""
+        """测试自定义错误类�?""
 
         class CustomError(Exception):
             pass
@@ -274,8 +266,7 @@ class TestIntegrationScenarios:
         assert category == ErrorCategory.NETWORK
         assert severity == ErrorSeverity.HIGH
 
-        # 2. 检查是否可以恢复
-        can_recover = handler.recovery_strategy.can_recover(category, context)
+        # 2. 检查是否可以恢�?        can_recover = handler.recovery_strategy.can_recover(category, context)
         assert can_recover  # 网络错误通常可以恢复
 
         # 3. 验证重试策略存在
@@ -285,8 +276,7 @@ class TestIntegrationScenarios:
         """测试错误统计跟踪"""
         handler = ErrorHandler()
 
-        # 处理多个不同类型的错误
-        errors = [
+        # 处理多个不同类型的错�?        errors = [
             ValueError("Data error 1"),
             ConnectionError("Network error 1"),
             ValueError("Data error 2"),

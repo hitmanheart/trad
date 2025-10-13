@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-覆盖率提升计划
+"""覆盖率提升计划
 ============
 
 当前状态：18% 覆盖率，276个测试通过
@@ -183,7 +182,7 @@ class CoverageAnalyzer:
         return gap_analysis
 
     def generate_test_plan(
-        self, priority_modules: list[ModuleCoverage], gap_analysis: dict
+        self, priority_modules: list[ModuleCoverage], gap_analysis: dict,
     ) -> dict:
         """生成测试计划"""
         logger.info("📋 生成测试补充计划...")
@@ -326,7 +325,7 @@ class Test{module_name.title().replace("_", "")}(unittest.TestCase):
         return sample_tests
 
     def save_improvement_plan(
-        self, test_plan: dict, filename: str = "coverage_improvement_plan.json"
+        self, test_plan: dict, filename: str = "coverage_improvement_plan.json",
     ):
         """保存改进计划"""
         plan_file = self.project_root / "scripts" / filename
@@ -400,8 +399,7 @@ def main():
 
             print("=" * 60)
             return 0
-        else:
-            return 1
+        return 1
 
     except Exception as e:
         logger.error(f"❌ 分析过程出错: {e}")

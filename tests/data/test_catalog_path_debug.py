@@ -50,9 +50,9 @@ def test_path_configuration():
     # 3. 测试CatalogServiceæ«æ
     print("\n3. 测试CatalogServiceæ«æ:")
     try:
-        from infra.interfaces.data_catalog_service import IDataCatalogService
+        from zinfra.interfaces.data_catalog_service import IDataCatalogService
 
-        from core.di.bootstrap import get_initialized_container
+        from zinfra.di.bootstrap import get_initialized_container
 
         container = get_initialized_container()
         catalog_service = container.get(IDataCatalogService)
@@ -72,8 +72,7 @@ def test_path_configuration():
     print("  å®éè·¯å¾: /app/trad_data/unified/raw/stock/daily")
     print("  å·®å¼: éç½®ä¸­å¤äºä¸å±?'data' ç®å½")
 
-    # 5. æ£æ¥æææ°æ®类åçè·¯å¾éç½®
-    print("\n5. æ£æ¥æææ°æ®类åçè·¯å¾éç½®:")
+    # 5. æ£æ¥æææ°æ®类åçè·¯å¾éç½�?    print("\n5. æ£æ¥æææ°æ®类åçè·¯å¾éç½�?")
     for data_type, config in DATA_TYPE_CONFIGS.items():
         configured_path = config.get("data_directory", "")
         path_exists = Path(configured_path).exists()

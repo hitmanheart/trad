@@ -1,0 +1,97 @@
+# Smart syntax check policy configuration
+[smart_syntax_check]
+version = "1.0"
+description = "smart syntax check policy; only run full compile when necessary"
+
+[triggers]
+# Run a full project check when modified files reach this number
+min_modified_files = 15
+
+# Core directories; only trigger full check when edits exceed the threshold below
+core_directories = [
+    "core/",
+    "zinfra/",
+    "trad_data/",
+    "zapi/",
+    "config/",
+    "services/"
+]
+
+# Minimum number of touched files inside core directories that forces a full check
+core_directory_full_threshold = 5
+
+# Always run a full check when these files change
+critical_files = [
+    "requirements.txt",
+    "pyproject.toml",
+    "docker-compose.yml",
+    "Dockerfile",
+    "app.py",
+    "quant_cli.py"
+]
+
+# Operations that should still force a full check
+trigger_operations = [
+    "refactor",
+    "rename_files",
+    "move_files",
+    "delete_files",
+    "interface_change",
+    "dependency_change"
+]
+
+[alternatives]
+# Prefer Ruff syntax rules for fast checks
+use_ruff_syntax = true
+ruff_syntax_rules = ["E", "F"]
+
+# Use incremental checks whenever possible
+incremental_check = true
+max_files_for_incremental = 10
+
+# Optionally run the quick syntax helper which scans affected directories
+use_quick_syntax = true
+quick_check_hours = 24
+
+[skip_conditions]
+# Skip syntax checks when only these file types change
+skip_file_types = [
+    "*.md",
+    "*.txt",
+    "*.json",
+    "*.yml",
+    "*.yaml",
+    "*.toml",
+    "*.cfg",
+    "*.ini"
+]
+
+# Skip syntax checks when only these directories change
+skip_directories = [
+    "docs/",
+    "tests/fixtures/",
+    "data/",
+    "logs/",
+    "backups/",
+    ".github/"
+]
+
+[performance]
+enable_parallel = true
+max_workers = 4
+enable_cache = true
+cache_duration_hours = 24
+timeout_seconds = 300
+
+[reporting]
+verbose = false
+log_skipped_checks = true
+log_file = "logs/syntax_check.log"
+track_performance = true
+performance_log = "logs/syntax_check_performance.log"
+
+[integration]
+# Keep the CI behaviour configurable; default is still full check
+force_full_check_in_ci = true
+integrate_with_precommit = true
+provide_ide_interface = true

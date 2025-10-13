@@ -3,12 +3,9 @@ import json
 import threading
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-from core.base.unified_base_manager import UnifiedBaseManager
-
-if TYPE_CHECKING:
-    pass
+from zinfra.base.unified_base_manager import UnifiedBaseManager
 
 
 class IndexManager(UnifiedBaseManager):
@@ -29,6 +26,7 @@ class IndexManager(UnifiedBaseManager):
             index_file_path: 索引文件路径
             alias_file_path: 别名文件路径
             **kwargs: 其他初始化参数
+
         """
         # 从配置中获取文件路径，如果配置中没有则使用默认值
         index_config = self.get_config_value("index_manager", {})
@@ -50,8 +48,8 @@ class IndexManager(UnifiedBaseManager):
                     "alias_file_path": str(self.alias_file_path),
                     "cache_ttl_seconds": self.cache_ttl_seconds,
                     "index_version": self.index_version,
-                }
-            }
+                },
+            },
         )
 
         self._load_symbol_aliases_safe()
@@ -65,7 +63,7 @@ class IndexManager(UnifiedBaseManager):
                     self._alias_to_canonical = json.load(f)
                 self.logger.info(
                     f"Loaded {len(self._alias_to_canonical)} symbol aliases "
-                    f"from {self.alias_file_path}"
+                    f"from {self.alias_file_path}",
                 )
         except Exception as e:
             self.logger.warning(f"Could not load symbol aliases from {self.alias_file_path}: {e}")
@@ -80,12 +78,12 @@ class IndexManager(UnifiedBaseManager):
                         self.index_cache = data.get("index", {})
                         self.last_update_time = datetime.now()
                         self.logger.info(
-                            f"Successfully loaded index with {len(self.index_cache)} entries."
+                            f"Successfully loaded index with {len(self.index_cache)} entries.",
                         )
                 else:
                     self.logger.warning(
                         f"Index file not found at {self.index_file_path}. "
-                        f"Starting with an empty index."
+                        f"Starting with an empty index.",
                     )
                     self.index_cache = {}
             except (OSError, json.JSONDecodeError) as e:
@@ -223,7 +221,7 @@ class IndexManager(UnifiedBaseManager):
                             "last_modified",
                             "date_range",
                         )
-                    }
+                    },
                 )
 
             self.index_cache[key] = upgraded
@@ -258,13 +256,13 @@ class IndexManager(UnifiedBaseManager):
                         "last_modified",
                         "date_range",
                     )
-                }
+                },
             )
 
     def batch_update_index(self, data_type: str = "daily"):
         """Batch updates the index by scanning the data directory."""
-        from core.unified_data_manager import (
-            EnhancedDataManager as UnifiedDataManager,  # Local import to avoid circular dependency
+        from zinfra.persistence.unified_data_manager import (
+            UnifiedDataManager,  # Local import to avoid circular dependency
         )
 
         with self.update_lock:
@@ -311,7 +309,7 @@ class IndexManager(UnifiedBaseManager):
 
                     if key not in aggregations:
                         aggregations[key] = self._ensure_aggregated_structure(
-                            key, symbol, data_type
+                            key, symbol, data_type,
                         )
 
                     self._merge_file_into_entry(aggregations[key], file_info)
@@ -325,7 +323,7 @@ class IndexManager(UnifiedBaseManager):
             self.save_index()
             self.logger.info(
                 f"Batch update complete. Processed {processed_count} files "
-                f"into {len(aggregations)} index entries."
+                f"into {len(aggregations)} index entries.",
             )
 
     def get_symbol_coverage_map(self, data_type: str = "daily") -> dict[str, dict[str, Any]]:
@@ -379,6 +377,26 @@ class IndexManager(UnifiedBaseManager):
             "latest": latest,
         }
 
+    def _get_default_config(self) -> dict[str, Any]:
+        """获取索引管理器的默认配置
+        
+        Returns:
+            dict: 默认配置
+
+        """
+        return {
+            "index_manager": {
+                "index_file_path": "/app/trad_data/unified/index.json",
+                "alias_file_path": "/app/trad_data/unified/symbol_aliases.json",
+                "cache_ttl_seconds": 3600,
+                "index_version": "1.0",
+                "auto_rebuild_on_corruption": True,
+                "backup_count": 5,
+                "enable_compression": False,
+                "max_memory_usage_mb": 512,
+            },
+        }
+
 
 # Global Index Manager Instance
-global_index_manager = IndexManager()
+global_index_manager = IndexManager("index_manager")

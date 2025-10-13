@@ -1,0 +1,571 @@
+"""训练评估器 - 模型性能评估
+
+负责评估训练模型的性能，包括：
+- 模型性能指标计算
+- 评估结果分析和比较
+- 评估报告生成
+- 模型质量评分
+"""
+
+import logging
+from datetime import datetime
+from enum import Enum
+from typing import Any, Protocol
+
+import numpy as np
+
+from zinfra.base.audit import generate_trace_id
+from zinfra.base.unified_base_manager import UnifiedBaseManager
+
+
+class EvaluationMetric(Enum):
+    """评估指标枚举"""
+
+    ACCURACY = "accuracy"
+    PRECISION = "precision"
+    RECALL = "recall"
+    F1_SCORE = "f1_score"
+    ROC_AUC = "roc_auc"
+    SHARPE_RATIO = "sharpe_ratio"
+    MAX_DRAWDOWN = "max_drawdown"
+    TOTAL_RETURN = "total_return"
+    WIN_RATE = "win_rate"
+    PROFIT_FACTOR = "profit_factor"
+
+
+class ModelProtocol(Protocol):
+    """模型协议"""
+
+    def predict(self, X: Any) -> Any:
+        """模型预测"""
+        ...
+
+    def get_model_info(self) -> dict[str, Any]:
+        """获取模型信息"""
+        ...
+
+
+class EvaluationResult:
+    """评估结果类"""
+
+    def __init__(
+        self,
+        model_id: str,
+        metrics: dict[str, float],
+        metadata: dict[str, Any] | None = None,
+        timestamp: datetime | None = None,
+    ):
+        self.model_id = model_id
+        self.metrics = metrics
+        self.metadata = metadata or {}
+        self.timestamp = timestamp or datetime.now()
+        self.trace_id = generate_trace_id()
+
+    def get_score(self, metric: str | EvaluationMetric) -> float | None:
+        """获取指定指标的分数"""
+        metric_name = metric.value if isinstance(metric, EvaluationMetric) else metric
+        return self.metrics.get(metric_name)
+
+    def to_dict(self) -> dict[str, Any]:
+        """转换为字典格式"""
+        return {
+            "model_id": self.model_id,
+            "metrics": self.metrics,
+            "metadata": self.metadata,
+            "timestamp": self.timestamp.isoformat(),
+            "trace_id": self.trace_id,
+        }
+
+
+class TrainingEvaluator(UnifiedBaseManager):
+    """训练评估器
+    
+    提供统一的模型评估功能，包括：
+    - 性能指标计算
+    - 模型比较分析
+    - 评估报告生成
+    - 质量评分
+    """
+
+    def __init__(
+        self,
+        config: dict[str, Any] | None = None,
+        config_manager=None,
+        logger: logging.Logger | None = None,
+        **kwargs,
+    ):
+        """初始化训练评估器
+        
+        Args:
+            config: 配置字典
+            config_manager: 配置管理器
+            logger: 日志记录器
+            **kwargs: 其他初始化参数
+
+        """
+        super().__init__(
+            manager_name="training_evaluator",
+            config=config,
+            config_manager=config_manager,
+            logger=logger,
+            **kwargs,
+        )
+
+        # 评估配置
+        self._default_metrics = self._config.get("default_metrics", [
+            EvaluationMetric.ACCURACY.value,
+            EvaluationMetric.SHARPE_RATIO.value,
+            EvaluationMetric.MAX_DRAWDOWN.value,
+        ])
+        self._evaluation_threshold = self._config.get("evaluation_threshold", 0.6)
+        self._enable_cross_validation = self._config.get("enable_cross_validation", True)
+        self._cv_folds = self._config.get("cv_folds", 5)
+
+        # 评估历史
+        self._evaluation_history: list[EvaluationResult] = []
+        self._model_rankings: dict[str, float] = {}
+
+    def _initialize(self, **kwargs) -> None:
+        """初始化训练评估器"""
+        self._logger.info("训练评估器初始化完成")
+
+    def evaluate_model(
+        self,
+        model: ModelProtocol,
+        test_data: Any,
+        test_labels: Any,
+        model_id: str | None = None,
+        metrics: list[str | EvaluationMetric] | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> EvaluationResult:
+        """评估单个模型
+        
+        Args:
+            model: 待评估的模型
+            test_data: 测试数据
+            test_labels: 测试标签
+            model_id: 模型ID
+            metrics: 评估指标列表
+            metadata: 额外元数据
+            
+        Returns:
+            评估结果
+
+        """
+        if model_id is None:
+            model_id = f"model_{generate_trace_id()}"
+
+        if metrics is None:
+            metrics = self._default_metrics
+
+        # 标准化指标名称
+        metric_names = []
+        for metric in metrics:
+            if isinstance(metric, EvaluationMetric):
+                metric_names.append(metric.value)
+            else:
+                metric_names.append(metric)
+
+        self._logger.info(f"开始评估模型: {model_id}, 指标: {metric_names}")
+
+        try:
+            # 获取模型预测
+            predictions = model.predict(test_data)
+
+            # 计算各项指标
+            calculated_metrics = {}
+            for metric_name in metric_names:
+                try:
+                    score = self._calculate_metric(metric_name, test_labels, predictions)
+                    calculated_metrics[metric_name] = score
+                except Exception as e:
+                    self._logger.warning(f"计算指标 {metric_name} 失败: {e}")
+                    calculated_metrics[metric_name] = None
+
+            # 创建评估结果
+            evaluation_result = EvaluationResult(
+                model_id=model_id,
+                metrics=calculated_metrics,
+                metadata={
+                    **(metadata or {}),
+                    "model_info": model.get_model_info(),
+                    "test_data_shape": getattr(test_data, "shape", None),
+                    "evaluator_config": {
+                        "cv_enabled": self._enable_cross_validation,
+                        "cv_folds": self._cv_folds,
+                    },
+                },
+            )
+
+            # 保存评估历史
+            self._evaluation_history.append(evaluation_result)
+
+            # 更新模型排名
+            overall_score = self._calculate_overall_score(calculated_metrics)
+            self._model_rankings[model_id] = overall_score
+
+            self._logger.info(f"模型评估完成: {model_id}, 综合得分: {overall_score:.4f}")
+            return evaluation_result
+
+        except Exception as e:
+            self._logger.error(f"模型评估失败 {model_id}: {e}")
+            raise
+
+    def _calculate_metric(self, metric_name: str, y_true: Any, y_pred: Any) -> float:
+        """计算单个评估指标
+        
+        Args:
+            metric_name: 指标名称
+            y_true: 真实标签
+            y_pred: 预测结果
+            
+        Returns:
+            指标值
+
+        """
+        # 转换为numpy数组
+        if hasattr(y_true, "values"):
+            y_true = y_true.values
+        if hasattr(y_pred, "values"):
+            y_pred = y_pred.values
+
+        y_true = np.asarray(y_true)
+        y_pred = np.asarray(y_pred)
+
+        if metric_name == EvaluationMetric.ACCURACY.value:
+            return self._calculate_accuracy(y_true, y_pred)
+        if metric_name == EvaluationMetric.PRECISION.value:
+            return self._calculate_precision(y_true, y_pred)
+        if metric_name == EvaluationMetric.RECALL.value:
+            return self._calculate_recall(y_true, y_pred)
+        if metric_name == EvaluationMetric.F1_SCORE.value:
+            return self._calculate_f1_score(y_true, y_pred)
+        if metric_name == EvaluationMetric.SHARPE_RATIO.value:
+            return self._calculate_sharpe_ratio(y_pred)
+        if metric_name == EvaluationMetric.MAX_DRAWDOWN.value:
+            return self._calculate_max_drawdown(y_pred)
+        if metric_name == EvaluationMetric.TOTAL_RETURN.value:
+            return self._calculate_total_return(y_pred)
+        if metric_name == EvaluationMetric.WIN_RATE.value:
+            return self._calculate_win_rate(y_pred)
+        raise ValueError(f"不支持的评估指标: {metric_name}")
+
+    def _calculate_accuracy(self, y_true: np.ndarray, y_pred: np.ndarray) -> float:
+        """计算准确率"""
+        # 对于回归问题，使用阈值判断
+        if len(np.unique(y_true)) > 10:  # 假设是回归问题
+            threshold = np.std(y_true) * 0.1
+            correct = np.abs(y_true - y_pred) <= threshold
+            return np.mean(correct)
+        # 分类问题
+        return np.mean(y_true == np.round(y_pred))
+
+    def _calculate_precision(self, y_true: np.ndarray, y_pred: np.ndarray) -> float:
+        """计算精确率"""
+        y_pred_binary = np.round(y_pred).astype(int)
+        y_true_binary = y_true.astype(int)
+
+        tp = np.sum((y_pred_binary == 1) & (y_true_binary == 1))
+        fp = np.sum((y_pred_binary == 1) & (y_true_binary == 0))
+
+        return tp / (tp + fp) if (tp + fp) > 0 else 0.0
+
+    def _calculate_recall(self, y_true: np.ndarray, y_pred: np.ndarray) -> float:
+        """计算召回率"""
+        y_pred_binary = np.round(y_pred).astype(int)
+        y_true_binary = y_true.astype(int)
+
+        tp = np.sum((y_pred_binary == 1) & (y_true_binary == 1))
+        fn = np.sum((y_pred_binary == 0) & (y_true_binary == 1))
+
+        return tp / (tp + fn) if (tp + fn) > 0 else 0.0
+
+    def _calculate_f1_score(self, y_true: np.ndarray, y_pred: np.ndarray) -> float:
+        """计算F1分数"""
+        precision = self._calculate_precision(y_true, y_pred)
+        recall = self._calculate_recall(y_true, y_pred)
+
+        return 2 * (precision * recall) / (precision + recall) if (precision + recall) > 0 else 0.0
+
+    def _calculate_sharpe_ratio(self, returns: np.ndarray, risk_free_rate: float = 0.02) -> float:
+        """计算夏普比率"""
+        if len(returns) == 0:
+            return 0.0
+
+        excess_returns = returns - risk_free_rate / 252  # 假设日收益率
+        return (
+            np.mean(excess_returns) / np.std(excess_returns)
+            if np.std(excess_returns) > 0 else 0.0
+        )
+
+    def _calculate_max_drawdown(self, returns: np.ndarray) -> float:
+        """计算最大回撤"""
+        if len(returns) == 0:
+            return 0.0
+
+        cumulative = np.cumprod(1 + returns)
+        running_max = np.maximum.accumulate(cumulative)
+        drawdown = (cumulative - running_max) / running_max
+        return np.min(drawdown)
+
+    def _calculate_total_return(self, returns: np.ndarray) -> float:
+        """计算总收益率"""
+        if len(returns) == 0:
+            return 0.0
+        return np.prod(1 + returns) - 1
+
+    def _calculate_win_rate(self, returns: np.ndarray) -> float:
+        """计算胜率"""
+        if len(returns) == 0:
+            return 0.0
+        return np.mean(returns > 0)
+
+    def _calculate_overall_score(self, metrics: dict[str, float]) -> float:
+        """计算综合评分
+        
+        Args:
+            metrics: 指标字典
+            
+        Returns:
+            综合评分 (0-1)
+
+        """
+        # 定义指标权重
+        weights = {
+            EvaluationMetric.ACCURACY.value: 0.2,
+            EvaluationMetric.SHARPE_RATIO.value: 0.3,
+            EvaluationMetric.MAX_DRAWDOWN.value: 0.2,  # 负向指标，需要转换
+            EvaluationMetric.TOTAL_RETURN.value: 0.2,
+            EvaluationMetric.WIN_RATE.value: 0.1,
+        }
+
+        total_score = 0.0
+        total_weight = 0.0
+
+        for metric_name, value in metrics.items():
+            if value is None:
+                continue
+
+            weight = weights.get(metric_name, 0.1)
+
+            # 标准化指标值到0-1范围
+            if metric_name == EvaluationMetric.MAX_DRAWDOWN.value:
+                # 最大回撤是负向指标，转换为正向
+                normalized_value = max(0, 1 + value)  # value通常是负数
+            elif metric_name in [EvaluationMetric.SHARPE_RATIO.value]:
+                # 夏普比率标准化
+                normalized_value = min(1.0, max(0.0, (value + 2) / 4))  # 假设范围-2到2
+            else:
+                # 其他指标假设已经在0-1范围内
+                normalized_value = min(1.0, max(0.0, value))
+
+            total_score += weight * normalized_value
+            total_weight += weight
+
+        return total_score / total_weight if total_weight > 0 else 0.0
+
+    def compare_models(self, model_ids: list[str]) -> dict[str, Any]:
+        """比较多个模型
+        
+        Args:
+            model_ids: 模型ID列表
+            
+        Returns:
+            比较结果
+
+        """
+        # 获取指定模型的评估结果
+        model_results = {}
+        for model_id in model_ids:
+            results = [r for r in self._evaluation_history if r.model_id == model_id]
+            if results:
+                model_results[model_id] = results[-1]  # 使用最新的评估结果
+
+        if not model_results:
+            return {"error": "没有找到指定模型的评估结果"}
+
+        # 生成比较报告
+        comparison = {
+            "models": list(model_results.keys()),
+            "metrics_comparison": {},
+            "rankings": {},
+            "best_model": None,
+            "summary": {},
+        }
+
+        # 按指标比较
+        all_metrics = set()
+        for result in model_results.values():
+            all_metrics.update(result.metrics.keys())
+
+        for metric in all_metrics:
+            metric_scores = {}
+            for model_id, result in model_results.items():
+                score = result.metrics.get(metric)
+                if score is not None:
+                    metric_scores[model_id] = score
+
+            if metric_scores:
+                comparison["metrics_comparison"][metric] = metric_scores
+                # 找出该指标的最佳模型
+                if metric == EvaluationMetric.MAX_DRAWDOWN.value:
+                    # 最大回撤越小越好
+                    best_model = max(metric_scores.items(), key=lambda x: x[1])[0]
+                else:
+                    # 其他指标越大越好
+                    best_model = max(metric_scores.items(), key=lambda x: x[1])[0]
+                comparison["rankings"][metric] = best_model
+
+        # 综合排名
+        overall_scores = {model_id: self._model_rankings.get(model_id, 0.0)
+                         for model_id in model_ids}
+        comparison["best_model"] = max(overall_scores.items(), key=lambda x: x[1])[0]
+        comparison["summary"] = {
+            "total_models": len(model_results),
+            "evaluated_metrics": len(all_metrics),
+            "best_overall": comparison["best_model"],
+            "overall_scores": overall_scores,
+        }
+
+        return comparison
+
+    def get_evaluation_history(self, model_id: str | None = None) -> list[dict[str, Any]]:
+        """获取评估历史
+        
+        Args:
+            model_id: 模型ID，如果不提供则返回所有历史
+            
+        Returns:
+            评估历史列表
+
+        """
+        if model_id is None:
+            return [result.to_dict() for result in self._evaluation_history]
+        return [result.to_dict() for result in self._evaluation_history
+               if result.model_id == model_id]
+
+    def get_model_rankings(self) -> dict[str, float]:
+        """获取模型排名
+        
+        Returns:
+            模型排名字典 {model_id: score}
+
+        """
+        return dict(sorted(self._model_rankings.items(), key=lambda x: x[1], reverse=True))
+
+    def clear_history(self, model_id: str | None = None) -> int:
+        """清理评估历史
+        
+        Args:
+            model_id: 模型ID，如果不提供则清理所有历史
+            
+        Returns:
+            清理的记录数量
+
+        """
+        if model_id is None:
+            count = len(self._evaluation_history)
+            self._evaluation_history.clear()
+            self._model_rankings.clear()
+            self._logger.info(f"清理了所有评估历史: {count} 条记录")
+            return count
+        original_count = len(self._evaluation_history)
+        self._evaluation_history = [r for r in self._evaluation_history
+                                  if r.model_id != model_id]
+        self._model_rankings.pop(model_id, None)
+        cleared_count = original_count - len(self._evaluation_history)
+        self._logger.info(f"清理了模型 {model_id} 的评估历史: {cleared_count} 条记录")
+        return cleared_count
+
+    def _get_default_config(self) -> dict[str, Any]:
+        """获取默认配置
+        
+        Returns:
+            默认配置字典
+
+        """
+        return {
+            "default_metrics": [
+                EvaluationMetric.ACCURACY.value,
+                EvaluationMetric.SHARPE_RATIO.value,
+                EvaluationMetric.MAX_DRAWDOWN.value,
+            ],
+            "evaluation_threshold": 0.6,
+            "enable_cross_validation": True,
+            "cv_folds": 5,
+            "risk_free_rate": 0.02,
+            "evaluation_episodes": 100,
+            "batch_size": 32,
+        }
+
+    def _validate_config_impl(self) -> None:
+        """配置验证的具体实现"""
+        # 验证评估阈值
+        threshold = self._config.get("evaluation_threshold", 0.6)
+        if not 0 <= threshold <= 1:
+            raise ValueError(f"evaluation_threshold 必须在 0-1 范围内，当前值: {threshold}")
+
+        # 验证交叉验证折数
+        cv_folds = self._config.get("cv_folds", 5)
+        if not isinstance(cv_folds, int) or cv_folds < 2:
+            raise ValueError(f"cv_folds 必须是大于等于2的整数，当前值: {cv_folds}")
+
+        # 验证默认指标
+        default_metrics = self._config.get("default_metrics", [])
+        valid_metrics = [metric.value for metric in EvaluationMetric]
+        for metric in default_metrics:
+            if metric not in valid_metrics:
+                raise ValueError(f"无效的评估指标: {metric}，有效指标: {valid_metrics}")
+
+    def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
+        """配置更新回调
+        
+        Args:
+            config_updates: 更新的配置项
+
+        """
+        # 更新评估配置
+        if "default_metrics" in config_updates:
+            self._default_metrics = config_updates["default_metrics"]
+            self._logger.info(f"更新默认评估指标: {self._default_metrics}")
+
+        if "evaluation_threshold" in config_updates:
+            self._evaluation_threshold = config_updates["evaluation_threshold"]
+            self._logger.info(f"更新评估阈值: {self._evaluation_threshold}")
+
+        if "enable_cross_validation" in config_updates:
+            self._enable_cross_validation = config_updates["enable_cross_validation"]
+            self._logger.info(f"更新交叉验证设置: {self._enable_cross_validation}")
+
+        if "cv_folds" in config_updates:
+            self._cv_folds = config_updates["cv_folds"]
+            self._logger.info(f"更新交叉验证折数: {self._cv_folds}")
+
+    def _perform_health_check(self) -> dict[str, Any]:
+        """执行子类特定的健康检查
+        
+        Returns:
+            健康检查结果字典
+
+        """
+        health_status = {
+            "evaluator_status": "healthy",
+            "evaluation_history_count": len(self._evaluation_history),
+            "model_rankings_count": len(self._model_rankings),
+            "config_valid": True,
+            "metrics_available": len(self._default_metrics) > 0,
+        }
+
+        try:
+            # 检查配置有效性
+            self._validate_config_impl()
+        except Exception as e:
+            health_status["config_valid"] = False
+            health_status["config_error"] = str(e)
+            health_status["evaluator_status"] = "unhealthy"
+
+        # 检查评估历史是否过多（可能影响性能）
+        if len(self._evaluation_history) > 1000:
+            health_status["warning"] = "评估历史记录过多，建议清理"
+
+        return health_status

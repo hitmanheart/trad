@@ -1,7 +1,6 @@
 """测试状态管理器
 
-提供统一的测试状态管理和清理机制，确保测试间的完全隔离。
-"""
+提供统一的测试状态管理和清理机制，确保测试间的完全隔离。"""
 
 import logging
 import threading
@@ -9,6 +8,8 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Optional, Protocol
+
+import zinfra.persistence.unified_data_manager
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +117,7 @@ class TestStateManager:
         """重置已知的系统单例"""
         try:
             # 重置AppConfig全局实例
-            from core.app_config import reset_app
+            from zinfra.app_config import reset_app
 
             reset_app()
             reset_list.append("AppConfig")
@@ -125,7 +126,7 @@ class TestStateManager:
 
         try:
             # 重置Container
-            from core.di import reset_container
+            from zinfra.di import reset_container
 
             reset_container()
             reset_list.append("Container")
@@ -133,20 +134,21 @@ class TestStateManager:
             self.logger.debug(f"重置Container失败: {e}")
 
         try:
-            # 重置DataManagerFactory
-            from core.data_manager_factory import DataManagerFactory
+            # 重置UnifiedDataManagerFactory
+            from zinfra.persistence.unified_data_manager_factory import (
+                get_unified_data_manager_factory,
+            )
 
-            DataManagerFactory.reset_instances()
-            reset_list.append("DataManagerFactory")
+            get_unified_data_manager_factory().clear_instances()
+            reset_list.append("UnifiedDataManagerFactory")
         except Exception as e:
-            self.logger.debug(f"重置DataManagerFactory失败: {e}")
+            self.logger.debug(f"重置UnifiedDataManagerFactory失败: {e}")
 
         try:
             # 重置UnifiedDataManager全局实例
-            import core.unified_data_manager
-
-            if hasattr(core.unified_data_manager, "_unified_data_manager"):
-                core.unified_data_manager._unified_data_manager = None
+            if hasattr(zinfra.persistence.unified_data_manager, "_unified_data_manager"):
+                # 重置统一数据管理器实例（已迁移到 zinfra）
+                zinfra.persistence.unified_data_manager._unified_data_manager = None
                 reset_list.append("UnifiedDataManager")
         except Exception as e:
             self.logger.debug(f"重置UnifiedDataManager失败: {e}")
@@ -162,7 +164,7 @@ class TestStateManager:
 
         try:
             # 重置AppBootstrap
-            from core.bootstrap.app_bootstrap import reset_app as reset_bootstrap
+            from zservices.bootstrap.app_bootstrap import reset_app as reset_bootstrap
 
             reset_bootstrap()
             reset_list.append("AppBootstrap")
@@ -171,7 +173,7 @@ class TestStateManager:
 
         try:
             # 重置ServiceLocator
-            from core.service_locator import ServiceLocator
+            from zinfra.service_locator import ServiceLocator
 
             ServiceLocator.clear()
             reset_list.append("ServiceLocator")
@@ -180,7 +182,7 @@ class TestStateManager:
 
         try:
             # 重置ModelPersistenceFactory缓存
-            from infra.persistence.model_persistence_factory import ModelPersistenceFactory
+            from zinfra.persistence.model_persistence_factory import ModelPersistenceFactory
 
             ModelPersistenceFactory.clear_cache()
             reset_list.append("ModelPersistenceFactory")
@@ -189,13 +191,13 @@ class TestStateManager:
 
         try:
             # 重置缓存管理器
-            from core.cache.enhanced_status_cache_manager import EnhancedStatusCacheManager
+            from zinfra.web_performance.unified_cache_engine import get_unified_cache_engine
 
-            cache_manager = EnhancedStatusCacheManager.get_instance()
-            cache_manager.clear_all()
-            reset_list.append("EnhancedStatusCacheManager")
+            cache_manager = get_unified_cache_engine()
+            cache_manager.clear()
+            reset_list.append("UnifiedCacheEngine")
         except Exception as e:
-            self.logger.debug(f"重置EnhancedStatusCacheManager失败: {e}")
+            self.logger.debug(f"重置UnifiedCacheEngine失败: {e}")
 
     @contextmanager
     def isolate_test_environment(self, test_name: str):

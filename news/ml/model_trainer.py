@@ -12,8 +12,7 @@ class ModelTrainer:
     """模型训练器类，提供完整的训练和验证功能"""
 
     def __init__(self, model: nn.Module, device: str = "cpu"):
-        """
-        初始化训练器。
+        """初始化训练器。
         Args:
             model: 待训练的 PyTorch 模型。
             device: 训练设备 ('cpu' 或 'cuda')。
@@ -23,8 +22,7 @@ class ModelTrainer:
         self.best_val_loss = float("inf")
 
     def train_epoch(self, train_loader: DataLoader, optimizer, criterion) -> float:
-        """
-        训练一个 epoch。
+        """训练一个 epoch。
         Args:
             train_loader: 训练数据加载器。
             optimizer: 优化器。
@@ -48,8 +46,7 @@ class ModelTrainer:
         return avg_loss
 
     def validate_epoch(self, val_loader: DataLoader, criterion) -> float:
-        """
-        验证一个 epoch。
+        """验证一个 epoch。
         Args:
             val_loader: 验证数据加载器。
             criterion: 损失函数。
@@ -79,8 +76,7 @@ class ModelTrainer:
         save_best: bool = True,
         save_path: str | None = None,
     ) -> dict[str, Any]:
-        """
-        执行完整的训练循环。
+        """执行完整的训练循环。
         Args:
             train_loader: 训练数据加载器。
             val_loader: 验证数据加载器。

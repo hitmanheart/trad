@@ -4,16 +4,14 @@ from pathlib import Path
 
 
 def main():
-    # 模拟我们的项目根目录和文件路径
-    project_root = Path("g:/gp/trad")
+    # 模拟我们的项目根目录和文件路�?    project_root = Path("g:/gp/trad")
     file_path = Path("g:/gp/trad/news/config/ml_config.py")
 
     # 计算相对路径
     relative_path = file_path.relative_to(project_root).as_posix()
     print(f"文件相对路径: {relative_path}")
 
-    # 我们的包含目录列表
-    include_dirs = {
+    # 我们的包含目录列�?    include_dirs = {
         "config",
         "docs",
         "scripts",
@@ -24,13 +22,12 @@ def main():
         "news/config",
     }
 
-    # 检查是否匹配
-    for include_dir in include_dirs:
+    # 检查是否匹�?    for include_dir in include_dirs:
         if relative_path.startswith(include_dir + "/") or relative_path == include_dir:
             print(f"匹配包含目录: {include_dir}")
             break
     else:
-        print("没有匹配的包含目录")
+        print("没有匹配的包含目�?)
 
 
 if __name__ == "__main__":

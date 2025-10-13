@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-新闻数据迁移工具
+"""新闻数据迁移工具
 将现有文件数据迁移至MongoDB+Redis
 """
 
@@ -73,7 +72,7 @@ class NewsStorageMigrator:
                             "file": str(file_path),
                             "status": "success",
                             "timestamp": datetime.now(),
-                        }
+                        },
                     )
                     logger.info(f"已迁移配置文件: {file_path}")
                 else:
@@ -87,7 +86,7 @@ class NewsStorageMigrator:
                         "status": "failed",
                         "error": str(e),
                         "timestamp": datetime.now(),
-                    }
+                    },
                 )
 
     def migrate_analysis_data(self):
@@ -112,7 +111,7 @@ class NewsStorageMigrator:
                         collection.delete_many({})  # 清空旧数据
                         if isinstance(data, list):
                             collection.insert_many(
-                                [{**item, "migrated_at": datetime.now()} for item in data]
+                                [{**item, "migrated_at": datetime.now()} for item in data],
                             )
                         else:
                             collection.replace_one(
@@ -127,7 +126,7 @@ class NewsStorageMigrator:
                             "file": str(file_path),
                             "status": "success",
                             "timestamp": datetime.now(),
-                        }
+                        },
                     )
                     logger.info(f"已迁移分析数据: {file_path} 至 {collection_name}")
                 else:
@@ -141,7 +140,7 @@ class NewsStorageMigrator:
                         "status": "failed",
                         "error": str(e),
                         "timestamp": datetime.now(),
-                    }
+                    },
                 )
 
     def generate_migration_report(self):

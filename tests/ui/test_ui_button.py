@@ -1,37 +1,33 @@
 #!/usr/bin/env python3
 """
-测试UI按钮功能：获取近3年股票、基金、指数数据
-"""
+测试UI按钮功能：获取近3年股票、基金、指数数�?"""
 
 import sys
 
 sys.path.insert(0, "/app")
 
-from core.audit import generate_trace_id
-from services.data_operation_service import DataOperationService
+from zinfra.base.audit import generate_trace_id
+from zservices.data.data_operation_service import DataOperationService
 
 
 def test_ui_button():
     """测试UI按钮点击功能"""
 
     # 创建DataOperationService实例
-    data_service = DataOperationService()
+    data_service = DataOperationService(manager_name="test_data_operation")
 
-    # 测试UI按钮点击：获取近3年股票、基金、指数数据
-    print("=== 测试UI按钮点击：获取近3年数据 ===")
+    # 测试UI按钮点击：获取近3年股票、基金、指数数�?    print("=== 测试UI按钮点击：获取近3年数�?===")
 
     trace_id = generate_trace_id()
 
-    # 获取股票和指数代码
-    stock_symbols = ["000001.SZ", "000002.SZ", "600000.SH", "600036.SH", "000858.SZ"]
+    # 获取股票和指数代�?    stock_symbols = ["000001.SZ", "000002.SZ", "600000.SH", "600036.SH", "000858.SZ"]
     index_symbols = ["000001.SH", "399001.SZ", "399006.SZ"]
 
     print(f"股票代码数量: {len(stock_symbols)}")
     print(f"指数代码数量: {len(index_symbols)}")
     print(f"跟踪ID: {trace_id}")
 
-    # 执行数据分析和下载流程
-    result = data_service.orchestrate_unified_data_analysis_and_download(
+    # 执行数据分析和下载流�?    result = data_service.orchestrate_unified_data_analysis_and_download(
         stock_symbols=stock_symbols,
         index_symbols=index_symbols,
         enable_integrity_check=True,
@@ -54,7 +50,7 @@ def test_ui_button():
 
                 print(f"{data_type.upper()}数据:")
                 print(f"  总缺口数: {analysis.total_gaps}")
-                print(f"  需要下载: {needs_download}")
+                print(f"  需要下�? {needs_download}")
 
                 if hasattr(analysis, "gate_decision"):
                     print(f"  Gate决策: {analysis.gate_decision.value}")
@@ -64,16 +60,16 @@ def test_ui_button():
                     print(f"  预计时间: {analysis.estimated_time_minutes}分钟")
 
                 if hasattr(analysis, "estimated_volume_mb"):
-                    print(f"  预计数据量: {analysis.estimated_volume_mb}MB")
+                    print(f"  预计数据�? {analysis.estimated_volume_mb}MB")
 
                 print(f"  分析对象类型: {type(analysis).__name__}")
-                print(f"  分析对象属性: " f"{[attr for attr in dir(analysis) if not attr.startswith('_')]}")
+                print(f"  分析对象属�? " f"{[attr for attr in dir(analysis) if not attr.startswith('_')]}")
 
-        print("\n--- 汇总信息 ---")
+        print("\n--- 汇总信�?---")
         print(f"总缺口数: {summary.get('total_gaps', 0)}")
-        print(f"需要下载: {summary.get('needs_download', False)}")
-        print(f"股票代码数: {summary.get('stock_symbols_count', 0)}")
-        print(f"指数代码数: {summary.get('index_symbols_count', 0)}")
+        print(f"需要下�? {summary.get('needs_download', False)}")
+        print(f"股票代码�? {summary.get('stock_symbols_count', 0)}")
+        print(f"指数代码�? {summary.get('index_symbols_count', 0)}")
         print(f"分析时间: {result.get('timestamp', 'N/A')}")
     else:
         print(f"分析失败: {result.get('error', '未知错误')}")

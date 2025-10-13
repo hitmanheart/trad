@@ -1,5 +1,4 @@
 """自动化验证机制测试
-
 测试 auto_validation.py 模块的核心功能，包括：
 - ValidationMetrics 指标统计
 - ValidationRegistry 注册表管理
@@ -11,7 +10,8 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from core.kernel.auto_validation import (
+from share.types.validation_types import ValidationResult
+from zcore.kernel.auto_validation import (
     ValidationMetrics,
     ValidationRegistry,
     clear_validation_cache,
@@ -22,8 +22,8 @@ from core.kernel.auto_validation import (
     reset_validation_metrics,
     validate_data,
 )
-from core.kernel.contracts import DataContract, ServiceContract, ValidationResult
-from core.kernel.validation_decorators import ContractValidationResult
+from zcore.kernel.contracts import DataContract, ServiceContract
+from zcore.kernel.validation_decorators import ContractValidationResult
 
 
 class TestValidationMetrics:
@@ -347,21 +347,21 @@ class TestGlobalAPI:
         registry = get_validation_registry()
         assert isinstance(registry, ValidationRegistry)
 
-    @patch("core.kernel.auto_validation._global_registry")
+    @patch("zcore.kernel.auto_validation._global_registry")
     def test_register_data_contract_global(self, mock_registry):
         """测试全局数据契约注册"""
         contract = Mock(spec=DataContract)
         register_data_contract(contract)
         mock_registry.register_data_contract.assert_called_once_with(contract)
 
-    @patch("core.kernel.auto_validation._global_registry")
+    @patch("zcore.kernel.auto_validation._global_registry")
     def test_register_service_contract_global(self, mock_registry):
         """测试全局服务契约注册"""
         contract = Mock(spec=ServiceContract)
         register_service_contract(contract)
         mock_registry.register_service_contract.assert_called_once_with(contract)
 
-    @patch("core.kernel.auto_validation._global_registry")
+    @patch("zcore.kernel.auto_validation._global_registry")
     def test_validate_data_global_with_cache(self, mock_registry):
         """测试全局数据验证（使用缓存）"""
         mock_result = ContractValidationResult(
@@ -378,10 +378,10 @@ class TestGlobalAPI:
 
         assert result == mock_result
         mock_registry.validate_data_with_cache.assert_called_once_with(
-            "test_contract", {"field": "value"}, "latest"
+            "test_contract", {"field": "value"}, "latest",
         )
 
-    @patch("core.kernel.auto_validation._global_registry")
+    @patch("zcore.kernel.auto_validation._global_registry")
     def test_validate_data_global_without_cache(self, mock_registry):
         """测试全局数据验证（不使用缓存）"""
         # 模拟契约
@@ -421,13 +421,13 @@ class TestGlobalAPI:
         assert "strict_mode" in config
         assert "timeout" in config
 
-    @patch("core.kernel.auto_validation._global_registry")
+    @patch("zcore.kernel.auto_validation._global_registry")
     def test_clear_validation_cache_global(self, mock_registry):
         """测试全局清空验证缓存"""
         clear_validation_cache()
         mock_registry.clear_cache.assert_called_once()
 
-    @patch("core.kernel.auto_validation._global_registry")
+    @patch("zcore.kernel.auto_validation._global_registry")
     def test_reset_validation_metrics_global(self, mock_registry):
         """测试全局重置验证指标"""
         reset_validation_metrics()

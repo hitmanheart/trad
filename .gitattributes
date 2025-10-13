@@ -1,1 +1,12 @@
-* text=auto eol=lf
+# Enforce UTF-8 encoding and consistent LF endings so Git never re-encodes text.
+# For tools that insist on CRLF (e.g. Windows batch/PowerShell) override below.
+* text eol=lf working-tree-encoding=UTF-8
+
+# Windows scripts need CRLF to remain executable in cmd/PowerShell.
+*.{bat,cmd,ps1} text eol=crlf
+
+# Shell scripts stay LF to keep shebang compatibility on *nix.
+*.{sh,bash} text eol=lf
+
+# Treat common binary assets explicitly so Git skips any conversions.
+*.{png,jpg,jpeg,gif,ico,zip,tar.gz,tar,7z,pdf} binary

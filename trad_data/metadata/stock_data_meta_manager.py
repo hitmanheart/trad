@@ -35,7 +35,7 @@ class StockDataMetaManager(DataMetaManager):
 
         # 支持的文件模式
         self.file_patterns = config.get(
-            "file_patterns", ["*.csv", "*stock*.csv", "*price*.csv", "*ohlc*.csv"]
+            "file_patterns", ["*.csv", "*stock*.csv", "*price*.csv", "*ohlc*.csv"],
         )
 
         # 日期列名候选
@@ -51,6 +51,7 @@ class StockDataMetaManager(DataMetaManager):
 
         Returns:
             股票数据目录路径
+
         """
         return self.data_root
 
@@ -59,6 +60,7 @@ class StockDataMetaManager(DataMetaManager):
 
         Returns:
             股票数据文件路径列表
+
         """
         data_files = []
 
@@ -86,6 +88,7 @@ class StockDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 或 None（如果无法提取）
+
         """
         try:
             # 首先尝试从文件名中提取日期
@@ -108,6 +111,7 @@ class StockDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 或 None
+
         """
         filename = file_path.stem
 
@@ -132,15 +136,15 @@ class StockDataMetaManager(DataMetaManager):
                         start_date = datetime.strptime(start_str, "%Y%m%d")
                         end_date = datetime.strptime(end_str, "%Y%m%d")
                         return (start_date, end_date)
-                    else:  # 单个日期
-                        date_str = matches[0] if isinstance(matches[0], str) else matches[0][0]
-                        if "-" in date_str:
-                            date = datetime.strptime(date_str, "%Y-%m-%d")
-                        elif "_" in date_str:
-                            date = datetime.strptime(date_str, "%Y_%m_%d")
-                        else:
-                            date = datetime.strptime(date_str, "%Y%m%d")
-                        return (date, date)
+                    # 单个日期
+                    date_str = matches[0] if isinstance(matches[0], str) else matches[0][0]
+                    if "-" in date_str:
+                        date = datetime.strptime(date_str, "%Y-%m-%d")
+                    elif "_" in date_str:
+                        date = datetime.strptime(date_str, "%Y_%m_%d")
+                    else:
+                        date = datetime.strptime(date_str, "%Y%m%d")
+                    return (date, date)
                 except ValueError:
                     continue
 
@@ -154,6 +158,7 @@ class StockDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 或 None
+
         """
         try:
             # 读取CSV文件的前几行和后几行来确定日期范围
@@ -202,6 +207,7 @@ class StockDataMetaManager(DataMetaManager):
 
         Returns:
             质量问题列表
+
         """
         issues = []
 
@@ -248,7 +254,7 @@ class StockDataMetaManager(DataMetaManager):
                         issues.append(f"列{col}包含负数值")
 
         except Exception as e:
-            issues.append(f"数据质量检查失败: {str(e)}")
+            issues.append(f"数据质量检查失败: {e!s}")
 
         return issues
 
@@ -257,6 +263,7 @@ class StockDataMetaManager(DataMetaManager):
 
         Returns:
             数据覆盖摘要字典
+
         """
         metadata = self.get_metadata()
 
@@ -277,6 +284,7 @@ class StockDataMetaManager(DataMetaManager):
 
         Returns:
             统一格式的摘要统计字典，包含股票数据特定信息
+
         """
         # 调用基类方法获取标准统计信息
         statistics = super().get_summary_statistics()

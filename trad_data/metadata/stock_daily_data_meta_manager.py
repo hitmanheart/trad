@@ -32,7 +32,7 @@ class StockDailyDataMetaManager(DataMetaManager):
 
         # 股票日线数据特定配置
         self.data_root = Path(
-            config.get("data_directory", "/app/trad_data/unified/raw/stock/daily")
+            config.get("data_directory", "/app/trad_data/unified/raw/stock/daily"),
         )
 
         # 支持的文件模式
@@ -46,7 +46,7 @@ class StockDailyDataMetaManager(DataMetaManager):
 
         # 关键数据列
         self.key_columns = config.get(
-            "key_columns", ["open", "high", "low", "close", "volume", "amount"]
+            "key_columns", ["open", "high", "low", "close", "volume", "amount"],
         )
 
         self.logger.info("股票日线数据元信息管理器初始化完成")
@@ -56,6 +56,7 @@ class StockDailyDataMetaManager(DataMetaManager):
 
         Returns:
             股票日线数据目录路径
+
         """
         return self.data_root
 
@@ -64,6 +65,7 @@ class StockDailyDataMetaManager(DataMetaManager):
 
         Returns:
             股票日线数据文件路径列表
+
         """
         data_files = []
 
@@ -84,7 +86,7 @@ class StockDailyDataMetaManager(DataMetaManager):
         return data_files
 
     def _extract_date_from_content(
-        self, file_path: Path
+        self, file_path: Path,
     ) -> tuple[datetime | None, datetime | None]:
         """从文件内容中提取日期范围
 
@@ -93,6 +95,7 @@ class StockDailyDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 元组，如果无法提取则返回 (None, None)
+
         """
         try:
             # 读取CSV文件的前几行和后几行来确定日期范围
@@ -125,7 +128,7 @@ class StockDailyDataMetaManager(DataMetaManager):
             return start_date, end_date
 
         except Exception as e:
-            self.logger.error(f"从文件 {file_path} 提取日期时出错: {str(e)}")
+            self.logger.error(f"从文件 {file_path} 提取日期时出错: {e!s}")
             return None, None
 
     def _validate_stock_data_quality(self, file_path: Path) -> dict:
@@ -136,6 +139,7 @@ class StockDailyDataMetaManager(DataMetaManager):
 
         Returns:
             质量检查结果字典
+
         """
         quality_result = {"quality_score": 0.0, "issues": [], "warnings": [], "info": []}
 
@@ -202,7 +206,7 @@ class StockDailyDataMetaManager(DataMetaManager):
             quality_result["quality_score"] = max(0.0, min(1.0, score))
 
         except Exception as e:
-            quality_result["issues"].append(f"质量检查时出错: {str(e)}")
+            quality_result["issues"].append(f"质量检查时出错: {e!s}")
             quality_result["quality_score"] = 0.0
 
         return quality_result
@@ -215,6 +219,7 @@ class StockDailyDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 或 None（如果无法提取）
+
         """
         try:
             # 首先尝试从文件名中提取日期
@@ -237,6 +242,7 @@ class StockDailyDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 或 None
+
         """
         filename = file_path.stem
 
@@ -261,15 +267,15 @@ class StockDailyDataMetaManager(DataMetaManager):
                         start_date = datetime.strptime(start_str, "%Y%m%d")
                         end_date = datetime.strptime(end_str, "%Y%m%d")
                         return (start_date, end_date)
-                    else:  # 单个日期
-                        date_str = matches[0] if isinstance(matches[0], str) else matches[0][0]
-                        if "-" in date_str:
-                            date = datetime.strptime(date_str, "%Y-%m-%d")
-                        elif "_" in date_str:
-                            date = datetime.strptime(date_str, "%Y_%m_%d")
-                        else:
-                            date = datetime.strptime(date_str, "%Y%m%d")
-                        return (date, date)
+                    # 单个日期
+                    date_str = matches[0] if isinstance(matches[0], str) else matches[0][0]
+                    if "-" in date_str:
+                        date = datetime.strptime(date_str, "%Y-%m-%d")
+                    elif "_" in date_str:
+                        date = datetime.strptime(date_str, "%Y_%m_%d")
+                    else:
+                        date = datetime.strptime(date_str, "%Y%m%d")
+                    return (date, date)
                 except ValueError:
                     continue
 
@@ -283,6 +289,7 @@ class StockDailyDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 或 None
+
         """
         try:
             # 读取CSV文件的前几行来确定日期范围
@@ -328,6 +335,7 @@ class StockDailyDataMetaManager(DataMetaManager):
 
         Returns:
             数据覆盖摘要字典
+
         """
         metadata = self.get_metadata()
 
@@ -348,6 +356,7 @@ class StockDailyDataMetaManager(DataMetaManager):
 
         Returns:
             统一格式的摘要统计字典，包含日线数据特定信息
+
         """
         # 调用基类方法获取标准统计信息
         statistics = super().get_summary_statistics()
@@ -378,5 +387,6 @@ class StockDailyDataMetaManager(DataMetaManager):
 
         Returns:
             True表示已实现
+
         """
         return True

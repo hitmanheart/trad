@@ -1,5 +1,4 @@
-"""
-国家发改委(NDA)政策解读爬虫
+"""国家发改委(NDA)政策解读爬虫
 """
 
 import json
@@ -9,19 +8,17 @@ from typing import Any
 import akshare as ak
 import requests
 
-from core.logging.log_config import get_logger
+from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
 
 class NDAPolicyLoader:
-    """
-    国家发改委(NDA)政策解读爬虫
+    """国家发改委(NDA)政策解读爬虫
     """
 
     def __init__(self, config: dict[str, Any] | None = None):
-        """
-        初始化NDA政策解读爬虫
+        """初始化NDA政策解读爬虫
         :param config: 配置参数
         """
         self.config = config or {
@@ -33,14 +30,13 @@ class NDAPolicyLoader:
         }
         self.session = requests.Session()
         self.session.headers.update(
-            {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+            {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
         )
 
     def fetch_policy_interpretations(
-        self, start_date: str | None = None, end_date: str | None = None, limit: int = 100
+        self, start_date: str | None = None, end_date: str | None = None, limit: int = 100,
     ) -> list[dict[str, Any]]:
-        """
-        获取政策解读/新闻公告 - 使用AkShare获取最新的政策新闻
+        """获取政策解读/新闻公告 - 使用AkShare获取最新的政策新闻
         :param start_date: 开始日期(YYYY-MM-DD)
         :param end_date: 结束日期(YYYY-MM-DD)
         :param limit: 返回数量
@@ -54,7 +50,7 @@ class NDAPolicyLoader:
                 news_df = ak.news_cctv(
                     date=start_date.replace("-", "")
                     if start_date
-                    else datetime.now().strftime("%Y%m%d")
+                    else datetime.now().strftime("%Y%m%d"),
                 )
             except Exception as e:
                 logger.warning(f"央视新闻获取失败: {e}, 使用东方财富")
@@ -101,8 +97,7 @@ class NDAPolicyLoader:
             return []
 
     def fetch_policy_by_id(self, policy_id: str) -> dict[str, Any] | None:
-        """
-        根据ID获取特定政策解读
+        """根据ID获取特定政策解读
         :param policy_id: 政策ID
         :return: 政策解读数据
         """
@@ -135,13 +130,12 @@ class NDAPolicyLoader:
             return None
         except Exception as e:
             logger.error(
-                f"Unexpected error when fetching policy interpretation by ID from NDA: {e}"
+                f"Unexpected error when fetching policy interpretation by ID from NDA: {e}",
             )
             return None
 
     def search_policies(self, keywords: list[str], limit: int = 50) -> list[dict[str, Any]]:
-        """
-        根据关键词搜索政策解读
+        """根据关键词搜索政策解读
         :param keywords: 关键词列表
         :param limit: 返回数量
         :return: 政策解读数据列表

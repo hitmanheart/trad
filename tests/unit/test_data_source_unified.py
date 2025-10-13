@@ -16,7 +16,7 @@ class TestDataSourceUnified:
     """测试数据源层接口统一"""
 
     def setup_method(self):
-        """测试前准备"""
+        """测试前准�?""
         self.test_symbol = "000001"
         self.test_start_date = "20240101"
         self.test_end_date = "20240131"
@@ -37,13 +37,10 @@ class TestDataSourceUnified:
     @pytest.fixture
     def mock_baostock_loader(self):
         """Mock BaostockLoader - 使用精确的模块级Mock路径"""
-        # 直接Mock整个baostock模块，确保所有调用都被拦截
-        with patch('trad_data.sources.baostock.baostock_loader.bs') as mock_bs:
-            # 设置login方法的返回值
-            mock_bs.login.return_value = Mock(error_code="0")
+        # 直接Mock整个baostock模块，确保所有调用都被拦�?        with patch('trad_data.sources.baostock.baostock_loader.bs') as mock_bs:
+            # 设置login方法的返回�?            mock_bs.login.return_value = Mock(error_code="0")
 
-            # 设置query_history_k_data_plus的返回值
-            mock_result = Mock()
+            # 设置query_history_k_data_plus的返回�?            mock_result = Mock()
             mock_result.error_code = "0"
             mock_result.get_data.return_value = pd.DataFrame({
                 'date': ['2024-01-01', '2024-01-02'],
@@ -91,8 +88,7 @@ class TestDataSourceUnified:
         assert result is not None
         assert 'symbol' in result.columns
         assert 'date' in result.columns
-        assert result['symbol'].iloc[0] == "000001.SZ"  # TushareLoader返回完整的股票代码格式
-
+        assert result['symbol'].iloc[0] == "000001.SZ"  # TushareLoader返回完整的股票代码格�?
     def test_baostock_load_stock_daily_interface(self, mock_baostock_loader):
         """测试BaostockLoader.load_stock_daily接口统一"""
         loader, mock_query = mock_baostock_loader
@@ -152,22 +148,19 @@ class TestDataSourceUnified:
             assert result is not None
             assert 'symbol' in result.columns
             assert 'trade_time' in result.columns
-            assert result['symbol'].iloc[0] == "000001.SZ"  # TushareLoader返回完整的股票代码格式
-
+            assert result['symbol'].iloc[0] == "000001.SZ"  # TushareLoader返回完整的股票代码格�?
     def test_baostock_load_stock_minute_interface(self, mock_baostock_loader):
         """测试BaostockLoader.load_stock_minute接口统一"""
         loader, mock_query = mock_baostock_loader
 
-        # 调用统一接口（当前返回None，因为未实现）
-        result = loader.load_stock_minute(
+        # 调用统一接口（当前返回None，因为未实现�?        result = loader.load_stock_minute(
             symbol=self.test_symbol,
             start_date=self.test_start_date,
             end_date=self.test_end_date,
             freq="5min"
         )
 
-        # 验证接口调用（当前应该返回None）
-        assert result is None
+        # 验证接口调用（当前应该返回None�?        assert result is None
 
     def test_tushare_load_stock_basic_interface(self, mock_tushare_loader):
         """测试TushareLoader.load_stock_basic接口统一"""
@@ -224,8 +217,7 @@ class TestDataSourceUnified:
             assert len(result) == 2
             # 验证symbol字段已清理前缀
             assert all(not symbol.startswith(('sh.', 'sz.')) for symbol in result['symbol'])
-            # 验证symbol格式为完整格式（包含交易所后缀）
-            assert result['symbol'].iloc[0] == "600000.SH", (
+            # 验证symbol格式为完整格式（包含交易所后缀�?            assert result['symbol'].iloc[0] == "600000.SH", (
                 f"symbol字段格式错误: {result['symbol'].iloc[0]}"
             )
             assert result['symbol'].iloc[1] == "000001.SZ", (
@@ -233,9 +225,8 @@ class TestDataSourceUnified:
             )
 
     def test_interface_consistency(self):
-        """测试两个数据源接口一致性"""
-        # 验证方法签名一致性
-        tushare_methods = [
+        """测试两个数据源接口一致�?""
+        # 验证方法签名一致�?        tushare_methods = [
             'load_stock_daily',
             'load_stock_minute',
             'load_stock_basic'
@@ -248,8 +239,7 @@ class TestDataSourceUnified:
 
         assert set(tushare_methods) == set(baostock_methods)
 
-        # 验证load_stock_daily参数一致性
-        import inspect
+        # 验证load_stock_daily参数一致�?        import inspect
         tushare_sig = inspect.signature(TushareLoader.load_stock_daily)
         baostock_sig = inspect.signature(BaostockLoader.load_stock_daily)
 
@@ -259,11 +249,11 @@ class TestDataSourceUnified:
         assert tushare_params == baostock_params
 
         # 验证第一个参数都是symbol
-        assert tushare_params[1] == 'symbol'  # 第0个是self
+        assert tushare_params[1] == 'symbol'  # �?个是self
         assert baostock_params[1] == 'symbol'
 
     def test_symbol_conversion_consistency(self):
-        """测试symbol转换逻辑一致性"""
+        """测试symbol转换逻辑一致�?""
         # 测试TushareLoader的_to_ts_symbol方法
         ts_symbol = TushareLoader._to_ts_symbol("000001")
         assert ts_symbol == "000001.SZ"
@@ -281,7 +271,7 @@ class TestDataSourceUnified:
             assert bs_symbol == "sh.600000"
 
     def test_error_handling_consistency(self, mock_tushare_loader, mock_baostock_loader):
-        """测试错误处理一致性"""
+        """测试错误处理一致�?""
         tushare_loader, tushare_api = mock_tushare_loader
         baostock_loader, baostock_query = mock_baostock_loader
 
@@ -296,7 +286,7 @@ class TestDataSourceUnified:
         assert result is None
 
     def test_return_format_consistency(self, mock_tushare_loader, mock_baostock_loader):
-        """测试返回格式一致性"""
+        """测试返回格式一致�?""
         tushare_loader, tushare_api = mock_tushare_loader
         baostock_loader, baostock_query = mock_baostock_loader
 
@@ -334,9 +324,7 @@ class TestDataSourceUnified:
         # 验证返回格式一致性（列名一致）
         assert set(tushare_result.columns) == set(baostock_result.columns)
         # 注意：TushareLoader返回完整ts_code格式（如000001.SZ），
-        # BaostockLoader返回6位数字格式（如000001）
-        # 验证两者symbol字段非空且格式一致（都包含交易所后缀）
-        assert len(tushare_result['symbol'].iloc[0]) > 0  # TushareLoader symbol非空
+        # BaostockLoader返回6位数字格式（�?00001�?        # 验证两者symbol字段非空且格式一致（都包含交易所后缀�?        assert len(tushare_result['symbol'].iloc[0]) > 0  # TushareLoader symbol非空
         assert len(baostock_result['symbol'].iloc[0]) > 0  # BaostockLoader symbol非空
         assert '.' in tushare_result['symbol'].iloc[0]  # TushareLoader symbol包含交易所后缀
         assert '.' in baostock_result['symbol'].iloc[0]  # BaostockLoader symbol包含交易所后缀

@@ -27,8 +27,8 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                     "AppleWebKit/537.36 (KHTML, like Gecko) "
                     "Chrome/91.0.4472.124 Safari/537.36"
-                )
-            }
+                ),
+            },
         )
 
     def fetch_news_data(
@@ -39,8 +39,7 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
         end_date: str | None = None,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
-        """
-        获取财联社和新华社新闻数据
+        """获取财联社和新华社新闻数据
         由于这两个是实时性机构，start_date和end_date参数可能不适用于历史数据查询
         """
         news_list = []
@@ -156,7 +155,7 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
         try:
             if isinstance(date_str, int):
                 return datetime.datetime.fromtimestamp(date_str)
-            elif isinstance(date_str, str):
+            if isinstance(date_str, str):
                 # 尝试多种日期格式
                 formats = [
                     "%Y-%m-%d %H:%M:%S",

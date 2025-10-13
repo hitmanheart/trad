@@ -1,0 +1,401 @@
+"""Unified queue processor.
+
+Integrates event-driven and file-watcher sources to provide:
+- Debounce and batch processing
+- Fingerprint de-duplication
+- WAL (write-ahead log) crash recovery
+- Atomic file operations
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import threading
+import time
+from collections import defaultdict
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from .event_queue import EventQueue
+from .event_types import EventType
+from .events import DataSaveEvent
+
+
+@dataclass
+class FileFingerprint:
+    """File fingerprint for de-duplication."""
+
+    path: str
+    mtime: float
+    size: int
+    hash_sha256: str | None = None  # optional file content hash
+
+    def __str__(self) -> str:
+        return f"{self.path}:{self.mtime}:{self.size}:{self.hash_sha256 or 'no_hash'}"
+
+
+@dataclass
+class ProcessingTask:
+    """Processing task bundled with its fingerprint."""
+
+    event: Any
+    fingerprint: FileFingerprint
+    timestamp: datetime = field(default_factory=datetime.now)
+    retry_count: int = 0
+
+
+class UnifiedQueueProcessor:
+    """Unified queue processor.
+
+    Core features:
+    1) Debounce + batch processing: merge repeated changes to the same file
+    2) Fingerprint de-duplication: avoid repeated processing via (mtime, size, hash)
+    3) WAL crash recovery: ensure atomicity of processing via write-ahead log
+    4) Atomic file operations: prevent half-written files from being processed
+    """
+
+    _instance: UnifiedQueueProcessor | None = None
+    _lock_instance = threading.Lock()
+
+    @classmethod
+    def get_instance(cls) -> UnifiedQueueProcessor | None:
+        """Get singleton instance."""
+        return cls._instance
+
+    @classmethod
+    def set_instance(cls, instance: UnifiedQueueProcessor) -> None:
+        """Set singleton instance."""
+        with cls._lock_instance:
+            cls._instance = instance
+
+    def __init__(
+        self,
+        event_queue: EventQueue,
+        debounce_seconds: float = 2.0,
+        batch_window_seconds: float = 10.0,
+        max_batch_size: int = 100,
+        wal_file_path: str | None = None,
+        enable_file_hash: bool = False,
+    ):
+        self.event_queue = event_queue
+        self.debounce_seconds = debounce_seconds
+        self.batch_window_seconds = batch_window_seconds
+        self.max_batch_size = max_batch_size
+        self.enable_file_hash = enable_file_hash
+
+        # WAL write-ahead log file path
+        self.wal_file_path = wal_file_path or "data_cache/metadata_update.wal"
+
+        # Internal state
+        self._pending_tasks: dict[str, ProcessingTask] = {}  # file_path -> task
+        self._processed_fingerprints: set[str] = set()  # processed fingerprint set
+        self._batch_timer: threading.Timer | None = None
+        self._lock = threading.RLock()
+        self._running = False
+        self._worker_thread: threading.Thread | None = None
+
+        # Stats
+        self._stats = {
+            "events_received": 0,
+            "events_deduplicated": 0,
+            "batches_processed": 0,
+            "files_processed": 0,
+            "errors": 0,
+        }
+
+        # Registered processors: event_type -> callable
+        self._processors: dict[EventType, Callable] = {}
+
+    def register_processor(self, event_type: EventType, processor: Callable):
+        """Register an event processor for a given event type."""
+        self._processors[event_type] = processor
+
+    def start(self):
+        """Start the processor."""
+        with self._lock:
+            if self._running:
+                return
+
+            self._running = True
+            # Recover unfinished tasks from WAL
+            self._recover_from_wal()
+
+            # Start worker thread
+            self._worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
+            self._worker_thread.start()
+
+    def stop(self):
+        """Stop the processor."""
+        with self._lock:
+            self._running = False
+            if self._batch_timer:
+                self._batch_timer.cancel()
+
+        if self._worker_thread:
+            self._worker_thread.join(timeout=5.0)
+
+    def submit_event(self, event: Any) -> bool:
+        """Submit an event to the processor.
+        Returns:
+            bool: True if accepted, False if deduplicated and dropped.
+        """
+        with self._lock:
+            if not self._running:
+                return False
+
+            self._stats["events_received"] += 1
+
+            # Only special-handle DataSaveEvent; others go to the normal queue
+            if not isinstance(event, DataSaveEvent):
+                self.event_queue.put(event)
+                return True
+
+            # Generate fingerprint
+            fingerprint = self._generate_fingerprint(event.file_path)
+            if not fingerprint:
+                return False
+
+            # Check if the same fingerprint has already been processed
+            fingerprint_str = str(fingerprint)
+            if fingerprint_str in self._processed_fingerprints:
+                self._stats["events_deduplicated"] += 1
+                return False
+
+            # Create processing task
+            task = ProcessingTask(event=event, fingerprint=fingerprint)
+
+            # If repeated events for the same file, update the task (debounce)
+            if event.file_path in self._pending_tasks:
+                old_task = self._pending_tasks[event.file_path]
+                task.retry_count = old_task.retry_count
+
+            self._pending_tasks[event.file_path] = task
+
+            # Start or reset batch processing timer
+            self._schedule_batch_processing()
+
+            return True
+
+    def _generate_fingerprint(self, file_path: str) -> FileFingerprint | None:
+        """Generate file fingerprint."""
+        try:
+            path_obj = Path(file_path)
+            if not path_obj.exists():
+                return None
+
+            stat = path_obj.stat()
+            fingerprint = FileFingerprint(path=file_path, mtime=stat.st_mtime, size=stat.st_size)
+
+            # Optionally compute file content hash (for small files)
+            if self.enable_file_hash and stat.st_size < 10 * 1024 * 1024:  # < 10MB
+                try:
+                    with open(file_path, "rb") as f:
+                        content = f.read()
+                        fingerprint.hash_sha256 = hashlib.sha256(content).hexdigest()
+                except Exception:
+                    pass  # hash computation failure does not block main flow
+
+            return fingerprint
+
+        except Exception:
+            return None
+
+    def _schedule_batch_processing(self):
+        """Schedule batch processing."""
+        if self._batch_timer:
+            self._batch_timer.cancel()
+
+        # Check if batch processing conditions are met
+        should_process_now = len(self._pending_tasks) >= self.max_batch_size or any(
+            datetime.now() - task.timestamp > timedelta(seconds=self.batch_window_seconds)
+            for task in self._pending_tasks.values()
+        )
+
+        if should_process_now:
+            self._process_batch()
+        else:
+            # Set debounce timer
+            self._batch_timer = threading.Timer(self.debounce_seconds, self._process_batch)
+            self._batch_timer.start()
+
+    def _process_batch(self):
+        """Process the current batch."""
+        with self._lock:
+            if not self._pending_tasks:
+                return
+
+            # Get current batch tasks and clear pending
+            current_batch = dict(self._pending_tasks)
+            self._pending_tasks.clear()
+
+            # Write WAL entry
+            wal_entry = {
+                "timestamp": datetime.now().isoformat(),
+                "batch_id": f"batch_{int(time.time() * 1000)}",
+                "tasks": [
+                    {
+                        "file_path": task.fingerprint.path,
+                        "event_type": task.event.type.value,
+                        "fingerprint": str(task.fingerprint),
+                        "data_type": getattr(task.event, "data_type", None),
+                        "metadata": getattr(task.event, "metadata", {}),
+                    }
+                    for task in current_batch.values()
+                ],
+            }
+
+            self._write_wal_entry(wal_entry)
+
+        try:
+            # Execute the batch
+            self._execute_batch(current_batch, wal_entry["batch_id"])
+
+            # Update processed fingerprint set and stats
+            with self._lock:
+                for task in current_batch.values():
+                    self._processed_fingerprints.add(str(task.fingerprint))
+
+                self._stats["batches_processed"] += 1
+                self._stats["files_processed"] += len(current_batch)
+
+            # Clear WAL entry
+            self._clear_wal_entry(wal_entry["batch_id"])
+
+        except Exception as e:
+            # Record error
+            with self._lock:
+                self._stats["errors"] += 1
+
+            print(f"Batch processing failed: {e}")
+
+    def _execute_batch(self, batch: dict[str, ProcessingTask], batch_id: str):
+        """Execute batch tasks."""
+        # Group events by type
+        events_by_type = defaultdict(list)
+        for task in batch.values():
+            events_by_type[task.event.type].append(task.event)
+
+        # Call corresponding processors
+        for event_type, events in events_by_type.items():
+            if event_type in self._processors:
+                processor = self._processors[event_type]
+                processor(events, batch_id)
+
+    def _write_wal_entry(self, entry: dict[str, Any]):
+        """Write WAL entry."""
+        try:
+            os.makedirs(os.path.dirname(self.wal_file_path), exist_ok=True)
+            with open(self.wal_file_path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        except Exception as e:
+            print(f"WAL write failed: {e}")
+
+    def _clear_wal_entry(self, batch_id: str):
+        """Clear completed WAL entry."""
+        try:
+            if not os.path.exists(self.wal_file_path):
+                return
+
+            remaining_entries: list[str] = []
+            with open(self.wal_file_path, encoding="utf-8") as f:
+                for line in f:
+                    if line.strip():
+                        entry = json.loads(line)
+                        if entry.get("batch_id") != batch_id:
+                            remaining_entries.append(line)
+
+            # Rewrite file
+            with open(self.wal_file_path, "w", encoding="utf-8") as f:
+                f.writelines(remaining_entries)
+
+        except Exception as e:
+            print(f"WAL clear failed: {e}")
+
+    def _recover_from_wal(self):
+        """Recover unfinished tasks from WAL."""
+        recovered_count = 0
+        try:
+            if not os.path.exists(self.wal_file_path):
+                return
+
+            with open(self.wal_file_path, encoding="utf-8") as f:
+                lines = f.readlines()
+
+            # Process each WAL entry
+            for line in lines:
+                if line.strip():
+                    try:
+                        entry = json.loads(line)
+                        batch_id = entry.get("batch_id")
+                        tasks_data = entry.get("tasks", [])
+
+                        # Rebuild event objects
+                        recovered_events: list[Any] = []
+                        for t in tasks_data:
+                            etype_value = t.get("event_type")
+                            try:
+                                event_type = EventType(etype_value)
+                            except Exception:
+                                continue
+
+                            if event_type == EventType.DATA_SAVE:
+                                event = DataSaveEvent(
+                                    file_path=t.get("file_path"),
+                                    data_type=t.get("data_type"),
+                                    metadata=t.get("metadata", {}),
+                                )
+                                recovered_events.append(event)
+
+                        # Re-process recovered events
+                        if recovered_events:
+                            event_type = recovered_events[0].type
+                            if event_type in self._processors:
+                                processor = self._processors[event_type]
+                                processor(recovered_events, batch_id)
+                                recovered_count += 1
+                                print(f"Recovered WAL entry: {batch_id} ({len(recovered_events)} events)")
+
+                    except Exception as entry_error:
+                        print(f"WAL recovery entry failed: {entry_error}")
+
+            # Clear WAL file (recovery completed)
+            if recovered_count > 0:
+                open(self.wal_file_path, "w").close()
+                print(f"WAL recovery completed, recovered {recovered_count} batches")
+
+        except Exception as e:
+            print(f"WAL recovery failed: {e}")
+
+        return recovered_count
+
+    def _worker_loop(self):
+        """Worker thread main loop."""
+        while self._running:
+            try:
+                # Process normal events from the event queue
+                if not self.event_queue.empty():
+                    event = self.event_queue.get()
+                    if event.type in self._processors:
+                        processor = self._processors[event.type]
+                        processor([event], f"single_{int(time.time() * 1000)}")
+
+                time.sleep(0.1)  # avoid high CPU usage
+
+            except Exception as e:
+                print(f"Worker thread error: {e}")
+                time.sleep(1.0)
+
+    def get_stats(self) -> dict[str, Any]:
+        """Get statistics."""
+        with self._lock:
+            return dict(self._stats)
+
+    def clear_fingerprint_cache(self):
+        """Clear fingerprint cache (for tests or reset)."""
+        with self._lock:
+            self._processed_fingerprints.clear()

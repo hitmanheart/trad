@@ -7,11 +7,12 @@ PerformanceMetrics工厂测试
 import pytest
 
 from contracts.unified_evaluator_schema import PerformanceMetrics
-from tests.fixtures.performance_metrics_factory import PerformanceMetricsFactory
+
+from .performance_metrics_factory import PerformanceMetricsFactory
 
 
 class TestPerformanceMetricsFactory:
-    """PerformanceMetrics工厂测试类"""
+    """PerformanceMetrics工厂测试�?""
 
     def test_create_default(self):
         """测试创建默认数据"""
@@ -78,8 +79,7 @@ class TestPerformanceMetricsFactory:
         assert isinstance(metrics, PerformanceMetrics)
         assert PerformanceMetricsFactory.validate_completeness(metrics)
         
-        # 验证自定义值
-        assert metrics.total_return == 0.25
+        # 验证自定义�?        assert metrics.total_return == 0.25
         assert metrics.sharpe_ratio == 1.8
         assert metrics.win_rate == 0.68
         assert metrics.total_trades == 120
@@ -100,12 +100,11 @@ class TestPerformanceMetricsFactory:
             PerformanceMetricsFactory.create_batch(3, "invalid_scenario")
 
     def test_get_field_names(self):
-        """测试获取字段名列表"""
+        """测试获取字段名列�?""
         field_names = PerformanceMetricsFactory.get_field_names()
         
         assert isinstance(field_names, list)
-        assert len(field_names) >= 40  # 至少40个字段
-        
+        assert len(field_names) >= 40  # 至少40个字�?        
         # 验证关键字段存在
         required_fields = [
             "total_return", "sharpe_ratio", "max_drawdown", "win_rate",
@@ -130,20 +129,19 @@ class TestPerformanceMetricsFactory:
         assert "sharpe_ratio" in float_fields
         assert "overall_fitness" in float_fields
         
-        # 验证字段不重叠
-        assert int_fields.isdisjoint(float_fields)
+        # 验证字段不重�?        assert int_fields.isdisjoint(float_fields)
 
 
 class TestPerformanceMetricsValidation:
-    """PerformanceMetrics验证测试类"""
+    """PerformanceMetrics验证测试�?""
 
     def test_validate_completeness_success(self):
-        """测试完整性验证成功"""
+        """测试完整性验证成�?""
         metrics = PerformanceMetricsFactory.create_realistic()
         assert PerformanceMetricsFactory.validate_completeness(metrics)
 
     def test_validate_completeness_failure(self):
-        """测试不完整数据验证失败"""
+        """测试不完整数据验证失�?""
         # 创建一个缺少字段的对象（通过直接构造）
         incomplete_data = {"total_return": 0.1}
         
@@ -152,29 +150,25 @@ class TestPerformanceMetricsValidation:
         assert PerformanceMetricsFactory.validate_completeness(complete_metrics)
 
     def test_field_value_ranges(self):
-        """测试字段值范围验证"""
+        """测试字段值范围验�?""
         realistic_metrics = PerformanceMetricsFactory.create_realistic()
         
-        # 验证概率字段在[0,1]范围内
-        assert 0.0 <= realistic_metrics.win_rate <= 1.0
+        # 验证概率字段在[0,1]范围�?        assert 0.0 <= realistic_metrics.win_rate <= 1.0
         
-        # 验证最大回撤为负值
-        assert realistic_metrics.max_drawdown <= 0.0
+        # 验证最大回撤为负�?        assert realistic_metrics.max_drawdown <= 0.0
         
-        # 验证波动率为非负值
-        assert realistic_metrics.volatility >= 0.0
+        # 验证波动率为非负�?        assert realistic_metrics.volatility >= 0.0
         
-        # 验证交易数量一致性
-        assert realistic_metrics.total_trades == (
+        # 验证交易数量一致�?        assert realistic_metrics.total_trades == (
             realistic_metrics.winning_trades + realistic_metrics.losing_trades
         )
 
 
 class TestPerformanceMetricsIntegration:
-    """PerformanceMetrics集成测试类"""
+    """PerformanceMetrics集成测试�?""
 
     def test_all_scenarios_complete(self):
-        """测试所有预设场景数据完整性"""
+        """测试所有预设场景数据完整�?""
         scenarios = ["default", "realistic", "high_performance", "low_performance"]
         
         for scenario in scenarios:
@@ -183,7 +177,7 @@ class TestPerformanceMetricsIntegration:
             assert PerformanceMetricsFactory.validate_completeness(metrics)
 
     def test_to_dict_compatibility(self):
-        """测试字典转换兼容性"""
+        """测试字典转换兼容�?""
         metrics = PerformanceMetricsFactory.create_realistic()
         metrics_dict = metrics.to_dict()
         
@@ -192,12 +186,11 @@ class TestPerformanceMetricsIntegration:
         for field in required_fields:
             assert field in metrics_dict
         
-        # 验证可以从字典重新创建
-        recreated_metrics = PerformanceMetricsFactory.create_from_dict(metrics_dict)
+        # 验证可以从字典重新创�?        recreated_metrics = PerformanceMetricsFactory.create_from_dict(metrics_dict)
         assert PerformanceMetricsFactory.validate_completeness(recreated_metrics)
 
     def test_field_types_consistency(self):
-        """测试字段类型一致性"""
+        """测试字段类型一致�?""
         metrics = PerformanceMetricsFactory.create_realistic()
         
         int_fields = PerformanceMetricsFactory.get_int_fields()
@@ -211,7 +204,7 @@ class TestPerformanceMetricsIntegration:
         # 验证浮点字段类型
         for field in float_fields:
             value = getattr(metrics, field)
-            assert isinstance(value, (int, float)), f"字段 {field} 应为数值类型，实际为 {type(value)}"
+            assert isinstance(value, (int, float)), f"字段 {field} 应为数值类型，实际�?{type(value)}"
 
     def test_test_scenarios_metadata(self):
         """测试预定义场景元数据"""

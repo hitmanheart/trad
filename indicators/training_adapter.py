@@ -1,5 +1,4 @@
-"""
-训练工具适配器
+"""训练工具适配器
 
 为training_utils.py中的技术指标功能提供适配器，
 实现与indicators系统的无缝集成，保持向后兼容性。
@@ -42,39 +41,39 @@ class IndicatorConfig:
 
 class TechnicalIndicators:
     """技术指标计算工具类 - 适配器模式"""
-    
+
     @staticmethod
     def calculate_rsi(prices: pd.Series, period: int = 14) -> pd.Series:
         """计算RSI指标"""
         try:
             # 构造DataFrame格式以适配indicators系统
-            data = pd.DataFrame({'close': prices})
+            data = pd.DataFrame({"close": prices})
             rsi_indicator = RSI()
             result = rsi_indicator.calculate(data, period=period)
-            return result['rsi']
+            return result["rsi"]
         except Exception as e:
             logger.error(f"计算RSI失败: {e}")
             return pd.Series(dtype=float, index=prices.index)
 
     @staticmethod
     def calculate_macd(
-        prices: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9
+        prices: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9,
     ) -> tuple[pd.Series, pd.Series, pd.Series]:
         """计算MACD指标"""
         try:
             # 计算快速和慢速EMA
             ema_fast = prices.ewm(span=fast).mean()
             ema_slow = prices.ewm(span=slow).mean()
-            
+
             # MACD线
             macd_line = ema_fast - ema_slow
-            
+
             # 信号线
             signal_line = macd_line.ewm(span=signal).mean()
-            
+
             # 柱状图
             histogram = macd_line - signal_line
-            
+
             return macd_line, signal_line, histogram
         except Exception as e:
             logger.error(f"计算MACD失败: {e}")
@@ -83,15 +82,15 @@ class TechnicalIndicators:
 
     @staticmethod
     def calculate_bollinger_bands(
-        prices: pd.Series, period: int = 20, std_dev: float = 2.0
+        prices: pd.Series, period: int = 20, std_dev: float = 2.0,
     ) -> tuple[pd.Series, pd.Series, pd.Series]:
         """计算布林带指标"""
         try:
             # 构造DataFrame格式以适配indicators系统
-            data = pd.DataFrame({'close': prices})
+            data = pd.DataFrame({"close": prices})
             bb_indicator = BB()
             result = bb_indicator.calculate(data, period=period, std_dev=std_dev)
-            return result['upper'], result['middle'], result['lower']
+            return result["upper"], result["middle"], result["lower"]
         except Exception as e:
             logger.error(f"计算布林带失败: {e}")
             empty_series = pd.Series(dtype=float, index=prices.index)
@@ -101,30 +100,30 @@ class TechnicalIndicators:
     def calculate_moving_averages(prices: pd.Series, windows: list[int]) -> dict[str, pd.Series]:
         """计算多周期移动平均线"""
         try:
-            data = pd.DataFrame({'close': prices})
+            data = pd.DataFrame({"close": prices})
             result = {}
-            
+
             for window in windows:
                 sma_indicator = SMA(period=window)
                 ma_result = sma_indicator.calculate(data)
                 # 保持向后兼容性：使用 bfill() 填充前面的 NaN 值，并重置 name 属性
-                ma_series = ma_result[f'sma_{window}'].bfill()
+                ma_series = ma_result[f"sma_{window}"].bfill()
                 ma_series.name = None  # 重置 name 属性以匹配测试期望
-                result[f'ma_{window}'] = ma_series
-            
+                result[f"ma_{window}"] = ma_series
+
             return result
         except Exception as e:
             logger.error(f"计算移动平均线失败: {e}")
-            return {f'ma_{w}': pd.Series(dtype=float, index=prices.index) for w in windows}
+            return {f"ma_{w}": pd.Series(dtype=float, index=prices.index) for w in windows}
 
     @staticmethod
     def calculate_volatility(
-        prices: pd.Series, windows: list[int], method: str = "std"
+        prices: pd.Series, windows: list[int], method: str = "std",
     ) -> dict[str, pd.Series]:
         """计算多周期波动率"""
         try:
             result = {}
-            
+
             for window in windows:
                 if method == "std":
                     volatility = prices.rolling(window=window).std()
@@ -134,14 +133,14 @@ class TechnicalIndicators:
                     volatility = high_low.rolling(window=window).mean()
                 else:
                     volatility = prices.rolling(window=window).std()
-                
-                result[f'volatility_{window}'] = volatility
-            
+
+                result[f"volatility_{window}"] = volatility
+
             return result
         except Exception as e:
             logger.error(f"计算波动率失败: {e}")
             return {
-                f'volatility_{w}': pd.Series(dtype=float, index=prices.index) 
+                f"volatility_{w}": pd.Series(dtype=float, index=prices.index)
                 for w in windows
             }
 
@@ -149,10 +148,10 @@ class TechnicalIndicators:
     def calculate_sma(data: pd.Series, period: int = 20) -> pd.Series:
         """计算简单移动平均线"""
         try:
-            df = pd.DataFrame({'close': data})
+            df = pd.DataFrame({"close": data})
             sma_indicator = SMA()
             result = sma_indicator.calculate(df, period=period)
-            return result['sma']
+            return result["sma"]
         except Exception as e:
             logger.error(f"计算SMA失败: {e}")
             return pd.Series(dtype=float, index=data.index)
@@ -165,15 +164,217 @@ class TechnicalIndicators:
             price_changes = data.diff()
             positive_changes = price_changes.where(price_changes > 0, 0)
             negative_changes = price_changes.where(price_changes < 0, 0).abs()
-            
+
             avg_positive = positive_changes.rolling(window=period).mean()
             avg_negative = negative_changes.rolling(window=period).mean()
-            
+
             # 趋势强度 = 正向变化 / (正向变化 + 负向变化)
             trend_strength = avg_positive / (avg_positive + avg_negative)
             return trend_strength.fillna(0.5)  # 中性值
         except Exception as e:
             logger.error(f"计算趋势强度失败: {e}")
+            return pd.Series(0.5, index=data.index)
+
+    @staticmethod
+    def calculate_trend_consistency(
+        data: pd.Series,
+        window: int = 60,
+        method: str = "hybrid",
+        min_periods: int = None,
+        outlier_threshold: float = 3.0,
+    ) -> pd.Series:
+        """计算趋势一致性指标
+        
+        趋势一致性衡量价格趋势在时间窗口内的稳定性和可靠性。
+        与趋势强度不同，一致性关注趋势方向的稳定程度而非强度大小。
+        
+        Args:
+            data: 价格序列（通常是收盘价）
+            window: 计算窗口大小，默认60期
+            method: 计算方法 ("direction", "regression", "hybrid")
+                - "direction": 基于价格变化方向的一致性
+                - "regression": 基于线性回归拟合度
+                - "hybrid": 综合两种方法（推荐）
+            min_periods: 最小有效期数，默认为window的一半
+            outlier_threshold: 异常值检测阈值（标准差倍数）
+            
+        Returns:
+            pd.Series: 趋势一致性评分，范围[0, 1]
+                - 0.0: 完全不一致（随机波动）
+                - 0.5: 中性（无明显趋势）
+                - 1.0: 完全一致（单调趋势）
+                
+        Business Logic:
+            - 用于AI交易引擎的特征工程
+            - 帮助模型评估趋势的可靠性
+            - 与trend_strength配合使用，提供更全面的趋势分析
+
+        """
+        try:
+            if data.empty or len(data) < 2:
+                logger.warning("数据不足，返回中性一致性值")
+                return pd.Series(0.5, index=data.index)
+
+            # 参数验证和默认值设置
+            if min_periods is None:
+                min_periods = max(window // 2, 3)
+
+            if window < 3:
+                logger.warning(f"窗口大小过小 ({window})，调整为3")
+                window = 3
+
+            # 异常值处理：使用滚动Z-score检测
+            rolling_mean = data.rolling(window=min(window, len(data))).mean()
+            rolling_std = data.rolling(window=min(window, len(data))).std()
+            z_scores = np.abs((data - rolling_mean) / rolling_std)
+
+            # 对异常值进行平滑处理
+            cleaned_data = data.copy()
+            outlier_mask = z_scores > outlier_threshold
+            if outlier_mask.any():
+                cleaned_data[outlier_mask] = rolling_mean[outlier_mask]
+                logger.debug(f"检测到 {outlier_mask.sum()} 个异常值并进行平滑处理")
+
+            # 根据方法选择计算逻辑
+            if method == "direction":
+                consistency = TechnicalIndicators._calculate_direction_consistency(
+                    cleaned_data, window, min_periods,
+                )
+            elif method == "regression":
+                consistency = TechnicalIndicators._calculate_regression_consistency(
+                    cleaned_data, window, min_periods,
+                )
+            elif method == "hybrid":
+                # 混合方法：结合方向一致性和回归拟合度
+                dir_consistency = TechnicalIndicators._calculate_direction_consistency(
+                    cleaned_data, window, min_periods,
+                )
+                reg_consistency = TechnicalIndicators._calculate_regression_consistency(
+                    cleaned_data, window, min_periods,
+                )
+                # 加权平均：方向一致性权重0.6，回归拟合度权重0.4
+                consistency = 0.6 * dir_consistency + 0.4 * reg_consistency
+            else:
+                raise ValueError(f"不支持的计算方法: {method}")
+
+            # 确保结果在[0, 1]范围内
+            consistency = np.clip(consistency, 0.0, 1.0)
+
+            # 处理NaN值：用中性值填充
+            consistency = consistency.fillna(0.5)
+
+            return consistency
+
+        except Exception as e:
+            logger.error(f"计算趋势一致性失败: {e}")
+            # 返回中性值序列
+            return pd.Series(0.5, index=data.index)
+
+    @staticmethod
+    def _calculate_direction_consistency(
+        data: pd.Series, window: int, min_periods: int,
+    ) -> pd.Series:
+        """基于价格变化方向计算一致性
+        
+        算法逻辑：
+        1. 计算价格变化（diff）
+        2. 确定主导趋势方向（上涨/下跌）
+        3. 统计与主导方向一致的变化比例
+        """
+        try:
+            # 计算价格变化
+            price_changes = data.diff()
+
+            def _rolling_direction_consistency(window_data):
+                if len(window_data) < min_periods:
+                    return np.nan
+
+                # 过滤掉接近零的变化（噪声）
+                threshold = window_data.std() * 0.1
+                significant_changes = window_data[np.abs(window_data) > threshold]
+
+                if len(significant_changes) < 2:
+                    return 0.5  # 无显著变化，返回中性值
+
+                # 确定主导方向
+                positive_count = (significant_changes > 0).sum()
+                negative_count = (significant_changes < 0).sum()
+                total_count = len(significant_changes)
+
+                # 计算主导方向的比例
+                dominant_ratio = max(positive_count, negative_count) / total_count
+
+                # 转换为一致性评分：比例越高，一致性越强
+                return dominant_ratio
+
+            # 滚动计算方向一致性
+            consistency = price_changes.rolling(
+                window=window, min_periods=min_periods,
+            ).apply(_rolling_direction_consistency, raw=False)
+
+            return consistency
+
+        except Exception as e:
+            logger.error(f"计算方向一致性失败: {e}")
+            return pd.Series(0.5, index=data.index)
+
+    @staticmethod
+    def _calculate_regression_consistency(
+        data: pd.Series, window: int, min_periods: int,
+    ) -> pd.Series:
+        """基于线性回归拟合度计算一致性
+        
+        算法逻辑：
+        1. 对时间窗口内的价格进行线性回归
+        2. 计算R²（决定系数）作为拟合度指标
+        3. R²越高，趋势一致性越强
+        """
+        try:
+            def _rolling_regression_consistency(window_data):
+                if len(window_data) < min_periods:
+                    return np.nan
+
+                # 创建时间序列索引（0, 1, 2, ...）
+                x = np.arange(len(window_data))
+                y = window_data.values
+
+                # 处理常数序列
+                if np.std(y) < 1e-10:
+                    return 0.5  # 常数序列，返回中性值
+
+                # 线性回归计算
+                try:
+                    # 使用numpy的最小二乘法
+                    A = np.vstack([x, np.ones(len(x))]).T
+                    coeffs, residuals, rank, s = np.linalg.lstsq(A, y, rcond=None)
+
+                    # 计算R²
+                    y_pred = coeffs[0] * x + coeffs[1]
+                    ss_res = np.sum((y - y_pred) ** 2)
+                    ss_tot = np.sum((y - np.mean(y)) ** 2)
+
+                    if ss_tot < 1e-10:
+                        return 0.5  # 避免除零
+
+                    r_squared = 1 - (ss_res / ss_tot)
+
+                    # 确保R²在合理范围内
+                    r_squared = max(0.0, min(1.0, r_squared))
+
+                    return r_squared
+
+                except np.linalg.LinAlgError:
+                    return 0.5  # 线性代数计算失败，返回中性值
+
+            # 滚动计算回归一致性
+            consistency = data.rolling(
+                window=window, min_periods=min_periods,
+            ).apply(_rolling_regression_consistency, raw=False)
+
+            return consistency
+
+        except Exception as e:
+            logger.error(f"计算回归一致性失败: {e}")
             return pd.Series(0.5, index=data.index)
 
     @staticmethod
@@ -188,75 +389,72 @@ class TechnicalIndicators:
 
     @staticmethod
     def calculate_roc(
-        data: pd.Series, period: int = 12, periods: list[int] = None
+        data: pd.Series, period: int = 12, periods: list[int] = None,
     ) -> pd.Series | dict[str, pd.Series]:
         """计算变化率指标"""
         try:
             if periods is None:
                 # 单周期ROC
-                df = pd.DataFrame({'close': data})
+                df = pd.DataFrame({"close": data})
                 roc_indicator = ROC()
                 result = roc_indicator.calculate(df, period=period)
-                return result['roc']
-            else:
-                # 多周期ROC
-                df = pd.DataFrame({'close': data})
-                roc_indicator = ROC()
-                result = {}
-                
-                for p in periods:
-                    roc_result = roc_indicator.calculate(df, period=p)
-                    result[f'roc_{p}'] = roc_result['roc']
-                
-                return result
+                return result["roc"]
+            # 多周期ROC
+            df = pd.DataFrame({"close": data})
+            roc_indicator = ROC()
+            result = {}
+
+            for p in periods:
+                roc_result = roc_indicator.calculate(df, period=p)
+                result[f"roc_{p}"] = roc_result["roc"]
+
+            return result
         except Exception as e:
             logger.error(f"计算ROC失败: {e}")
             if periods is None:
                 return pd.Series(dtype=float, index=data.index)
-            else:
-                return {f'roc_{p}': pd.Series(dtype=float, index=data.index) for p in periods}
+            return {f"roc_{p}": pd.Series(dtype=float, index=data.index) for p in periods}
 
     @staticmethod
     def calculate_support_resistance_strength(
-        data: pd.Series, window: int = 20, threshold: float = 0.02
+        data: pd.Series, window: int = 20, threshold: float = 0.02,
     ) -> dict[str, pd.Series]:
         """计算支撑阻力强度"""
         try:
             # 计算局部高点和低点
             rolling_max = data.rolling(window=window, center=True).max()
             rolling_min = data.rolling(window=window, center=True).min()
-            
+
             # 支撑强度：当前价格接近局部低点的程度
             support_strength = 1 - ((data - rolling_min) / (rolling_max - rolling_min))
             support_strength = support_strength.clip(0, 1)
-            
+
             # 阻力强度：当前价格接近局部高点的程度
             resistance_strength = (data - rolling_min) / (rolling_max - rolling_min)
             resistance_strength = resistance_strength.clip(0, 1)
-            
+
             return {
-                'support_strength': support_strength.fillna(0.5),
-                'resistance_strength': resistance_strength.fillna(0.5)
+                "support_strength": support_strength.fillna(0.5),
+                "resistance_strength": resistance_strength.fillna(0.5),
             }
         except Exception as e:
             logger.error(f"计算支撑阻力强度失败: {e}")
             return {
-                'support_strength': pd.Series(0.5, index=data.index),
-                'resistance_strength': pd.Series(0.5, index=data.index)
+                "support_strength": pd.Series(0.5, index=data.index),
+                "resistance_strength": pd.Series(0.5, index=data.index),
             }
 
 
 # 便捷函数
 def safe_divide(
-    numerator: float | pd.Series, denominator: float | pd.Series, default: float = 0.0
+    numerator: float | pd.Series, denominator: float | pd.Series, default: float = 0.0,
 ) -> float | pd.Series:
     """安全除法，避免除零错误"""
     try:
         if isinstance(denominator, pd.Series):
             result = numerator / denominator.replace(0, np.nan)
             return result.fillna(default)
-        else:
-            return numerator / denominator if denominator != 0 else default
+        return numerator / denominator if denominator != 0 else default
     except (ZeroDivisionError, TypeError, ValueError):
         return default
 
@@ -266,10 +464,9 @@ def ensure_series(data: list | np.ndarray | pd.Series, index: pd.Index | None = 
     try:
         if isinstance(data, pd.Series):
             return data
-        elif isinstance(data, list | np.ndarray):
+        if isinstance(data, list | np.ndarray):
             return pd.Series(data, index=index)
-        else:
-            return pd.Series([data], index=index)
+        return pd.Series([data], index=index)
     except (TypeError, ValueError):
         return pd.Series(dtype=float)
 
@@ -297,10 +494,10 @@ def log_execution_time(func):
 
 # 导出的公共接口
 __all__ = [
+    "IndicatorConfig",
     "IndicatorType",
-    "IndicatorConfig", 
     "TechnicalIndicators",
-    "safe_divide",
     "ensure_series",
     "log_execution_time",
+    "safe_divide",
 ]

@@ -1,0 +1,920 @@
+#!/usr/bin/env python3
+"""Feature Builder - 特征构建器
+
+为MoE系统提供统一的特征工程接口
+整合技术指标、基本面特征、市场环境特征
+支持特征缓存、增量更新和特征重要性分析
+"""
+
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import Enum
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from config.unified_config_v2 import get_moe_detailed_config
+from strategies.fundamental_analyzer import FundamentalAnalyzer
+from zinfra.logging.log_config import get_logger
+
+logger = get_logger(__name__)
+
+
+class FeatureType(Enum):
+    """特征类型"""
+
+    TECHNICAL = "technical"        # 技术指标
+    FUNDAMENTAL = "fundamental"    # 基本面
+    MARKET_ENV = "market_env"     # 市场环境
+    SENTIMENT = "sentiment"       # 情绪指标
+    VOLUME = "volume"            # 成交量
+    VOLATILITY = "volatility"    # 波动率
+    MOMENTUM = "momentum"        # 动量
+    MEAN_REVERSION = "mean_reversion"  # 均值回归
+
+
+@dataclass
+class FeatureMetadata:
+    """特征元数据"""
+
+    name: str                      # 特征名称
+    feature_type: FeatureType      # 特征类型
+    description: str               # 特征描述
+    data_type: str                # 数据类型
+    valid_range: tuple[float, float]  # 有效范围
+    missing_value_strategy: str    # 缺失值处理策略
+    normalization_method: str      # 归一化方法
+    importance_score: float = 0.0  # 重要性评分
+    last_updated: datetime = field(default_factory=datetime.now)
+
+    # 统计信息
+    mean: float | None = None
+    std: float | None = None
+    min_val: float | None = None
+    max_val: float | None = None
+
+    # 审计信息
+    created_by: str = "feature_builder"
+    version: str = "1.0"
+
+    @property
+    def statistics(self) -> dict[str, float]:
+        """获取统计信息"""
+        return {
+            "mean": self.mean or 0.0,
+            "std": self.std or 0.0,
+            "min": self.min_val or 0.0,
+            "max": self.max_val or 0.0,
+        }
+
+    def is_valid_value(self, value: float) -> bool:
+        """检查值是否在有效范围内"""
+        min_val, max_val = self.valid_range
+        return min_val <= value <= max_val
+
+    def update_statistics(self, values: np.ndarray) -> None:
+        """更新统计信息"""
+        if len(values) > 0:
+            self.mean = float(np.mean(values))
+            self.std = float(np.std(values))
+            self.min_val = float(np.min(values))
+            self.max_val = float(np.max(values))
+            self.last_updated = datetime.now()
+
+
+@dataclass
+class FeatureSet:
+    """特征集合"""
+
+    features: dict[str, Any]                    # 特征值
+    metadata: dict[str, FeatureMetadata]        # 特征元数据
+    timestamp: datetime                         # 时间戳
+    trace_id: str                              # 审计追踪ID
+
+    # 质量指标
+    completeness_score: float = 1.0            # 完整性评分
+    quality_score: float = 1.0                 # 质量评分
+
+    # 缓存信息
+    cache_key: str = ""                        # 缓存键
+    cache_hit: bool = False                    # 是否命中缓存
+
+    # 调试信息
+    debug_info: dict[str, Any] = field(default_factory=dict)
+
+    def calculate_quality_metrics(self) -> dict[str, float]:
+        """计算质量指标"""
+        return {
+            "completeness": self.completeness_score,
+            "consistency": 1.0,  # 简化实现
+            "validity": 1.0,      # 简化实现
+        }
+
+    def get_cache_key(self) -> str:
+        """获取缓存键"""
+        if not self.cache_key:
+            # 生成基于特征和时间戳的缓存键
+            feature_hash = hash(str(sorted(self.features.keys())))
+            time_hash = hash(self.timestamp.isoformat())
+            self.cache_key = f"feature_set_{feature_hash}_{time_hash}"
+        return self.cache_key
+
+    def is_cache_valid(self, max_age_minutes: int = 30) -> bool:
+        """检查缓存是否有效"""
+        if not self.cache_hit:
+            return False
+
+        # 检查缓存是否过期
+        age = datetime.now() - self.timestamp
+        return age.total_seconds() / 60 <= max_age_minutes
+
+
+class FeatureBuilder:
+    """特征构建器
+
+    为MoE系统提供统一的特征工程接口
+    支持多种特征类型的计算、缓存和管理
+    """
+
+    def __init__(
+        self,
+        config: dict[str, Any] | None = None,
+    ):
+        """初始化特征构建器
+
+        Args:
+            config: 可选的配置字典
+
+        """
+        self.config = config or {}
+
+        # 加载配置
+        self._load_feature_config()
+
+        # 特征缓存
+        self.feature_cache: dict[str, FeatureSet] = {}
+        self.cache_ttl = self.config.get("cache_ttl", 300)  # 5分钟
+        self.max_cache_size = self.config.get("max_cache_size", 1000)
+
+        # 特征元数据注册表
+        self.feature_registry: dict[str, FeatureMetadata] = {}
+
+        # 特征计算配置
+        self.enable_technical = self.config.get("enable_technical", True)
+        self.enable_fundamental = self.config.get("enable_fundamental", True)
+        self.enable_market_env = self.config.get("enable_market_env", True)
+        self.enable_sentiment = self.config.get("enable_sentiment", False)
+
+        # 性能配置
+        self.parallel_computation = self.config.get("parallel_computation", False)
+        self.batch_size = self.config.get("batch_size", 100)
+
+        # 初始化特征注册表
+        self._register_default_features()
+
+        # 初始化基本面分析器
+        self.fundamental_analyzer = None
+        if self.enable_fundamental:
+            try:
+                fundamental_config = self.config.get("fundamental_config", {})
+                self.fundamental_analyzer = FundamentalAnalyzer(fundamental_config)
+                logger.info("基本面分析器初始化成功")
+            except Exception as e:
+                logger.warning(f"基本面分析器初始化失败: {e}，将使用模拟数据")
+                self.fundamental_analyzer = None
+
+        # 初始化情绪特征缓存相关组件
+        self._sentiment_cache: dict[str, dict] = {}
+        self._cache_lock = threading.RLock()
+        self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="sentiment")
+
+        logger.info(
+            f"特征构建器初始化完成: 缓存TTL={self.cache_ttl}s, "
+            f"最大缓存={self.max_cache_size}",
+        )
+
+    def _load_feature_config(self):
+        """加载特征配置"""
+        try:
+            # 从统一配置加载
+            detailed_config = get_moe_detailed_config()
+
+            if detailed_config and "feature_builder" in detailed_config:
+                feature_config = detailed_config["feature_builder"]
+                self.config.update(feature_config)
+
+        except Exception as e:
+            logger.warning(f"加载特征配置失败，使用默认配置: {e}")
+
+    def _register_default_features(self):
+        """注册默认特征"""
+        # 技术指标特征
+        technical_features = [
+            ("rsi_14", "14日RSI", (0, 100), "技术分析中的相对强弱指数"),
+            ("macd_signal", "MACD信号", (-1, 1), "MACD与信号线的关系"),
+            ("bb_position", "布林带位置", (0, 1), "价格在布林带中的相对位置"),
+            ("sma_ratio_20", "20日均线比率", (0.5, 2.0), "当前价格与20日均线的比率"),
+            ("volume_ratio", "成交量比率", (0, 10), "当前成交量与平均成交量的比率"),
+            ("atr_normalized", "标准化ATR", (0, 1), "标准化的平均真实波幅"),
+        ]
+
+        for name, _desc, valid_range, description in technical_features:
+            self.feature_registry[name] = FeatureMetadata(
+                name=name,
+                feature_type=FeatureType.TECHNICAL,
+                description=description,
+                data_type="float",
+                valid_range=valid_range,
+                missing_value_strategy="interpolate",
+                normalization_method="minmax",
+            )
+
+        # 基本面特征
+        fundamental_features = [
+            ("pe_ratio", "市盈率", (0, 100), "价格收益比"),
+            ("pb_ratio", "市净率", (0, 20), "价格净值比"),
+            ("roe", "净资产收益率", (-1, 1), "净资产收益率"),
+            ("debt_ratio", "负债率", (0, 1), "总负债与总资产的比率"),
+            ("revenue_growth", "营收增长率", (-1, 5), "营业收入同比增长率"),
+            ("profit_margin", "净利润率", (-1, 1), "净利润与营业收入的比率"),
+        ]
+
+        for name, _desc, valid_range, description in fundamental_features:
+            self.feature_registry[name] = FeatureMetadata(
+                name=name,
+                feature_type=FeatureType.FUNDAMENTAL,
+                description=description,
+                data_type="float",
+                valid_range=valid_range,
+                missing_value_strategy="median",
+                normalization_method="zscore",
+            )
+
+        # 市场环境特征
+        market_env_features = [
+            ("market_volatility", "市场波动率", (0, 1), "市场整体波动水平"),
+            ("market_trend", "市场趋势", (-1, 1), "市场整体趋势方向"),
+            ("sector_momentum", "行业动量", (-1, 1), "所属行业的动量指标"),
+            ("market_sentiment", "市场情绪", (-1, 1), "市场整体情绪指标"),
+            ("liquidity_score", "流动性评分", (0, 1), "市场流动性评分"),
+        ]
+
+        for name, _desc, valid_range, description in market_env_features:
+            self.feature_registry[name] = FeatureMetadata(
+                name=name,
+                feature_type=FeatureType.MARKET_ENV,
+                description=description,
+                data_type="float",
+                valid_range=valid_range,
+                missing_value_strategy="forward_fill",
+                normalization_method="robust",
+            )
+
+    def build_features(
+        self,
+        market_data: pd.DataFrame,
+        stock_code: str,
+        market_env: dict[str, Any],
+        trace_id: str | None = None,
+        use_cache: bool = True,
+    ) -> FeatureSet:
+        """构建特征集合
+
+        Args:
+            market_data: 市场数据
+            stock_code: 股票代码
+            market_env: 市场环境
+            trace_id: 审计追踪ID
+            use_cache: 是否使用缓存
+
+        Returns:
+            特征集合
+
+        """
+        if trace_id is None:
+            trace_id = str(uuid.uuid4())
+
+        # 生成缓存键
+        cache_key = self._generate_cache_key(market_data, stock_code, market_env)
+
+        # 检查缓存
+        if use_cache and cache_key in self.feature_cache:
+            cached_features = self.feature_cache[cache_key]
+            if self._is_cache_valid(cached_features):
+                cached_features.cache_hit = True
+                cached_features.trace_id = trace_id
+                logger.debug(f"特征缓存命中: {cache_key}")
+                return cached_features
+
+        try:
+            # 构建特征
+            features = {}
+            metadata = {}
+
+            # 技术指标特征
+            if self.enable_technical:
+                tech_features, tech_metadata = self._build_technical_features(
+                    market_data, stock_code,
+                )
+                features.update(tech_features)
+                metadata.update(tech_metadata)
+
+            # 基本面特征
+            if self.enable_fundamental:
+                fund_features, fund_metadata = self._build_fundamental_features(
+                    market_data, stock_code,
+                )
+                features.update(fund_features)
+                metadata.update(fund_metadata)
+
+            # 市场环境特征
+            if self.enable_market_env:
+                env_features, env_metadata = self._build_market_env_features(market_env, stock_code)
+                features.update(env_features)
+                metadata.update(env_metadata)
+
+            # 情绪特征（可选）
+            if self.enable_sentiment:
+                sent_features, sent_metadata = self._build_sentiment_features(
+                    market_data, stock_code,
+                )
+                features.update(sent_features)
+                metadata.update(sent_metadata)
+
+            # 计算质量指标
+            completeness_score = self._calculate_completeness_score(features, metadata)
+            quality_score = self._calculate_quality_score(features, metadata)
+
+            # 创建特征集合
+            feature_set = FeatureSet(
+                features=features,
+                metadata=metadata,
+                timestamp=datetime.now(),
+                trace_id=trace_id,
+                completeness_score=completeness_score,
+                quality_score=quality_score,
+                cache_key=cache_key,
+                cache_hit=False,
+                debug_info={
+                    "stock_code": stock_code,
+                    "feature_count": len(features),
+                    "enabled_types": [
+                        t for t, enabled in [
+                            ("technical", self.enable_technical),
+                            ("fundamental", self.enable_fundamental),
+                            ("market_env", self.enable_market_env),
+                            ("sentiment", self.enable_sentiment),
+                        ] if enabled
+                    ],
+                },
+            )
+
+            # 缓存特征
+            if use_cache:
+                self._cache_features(cache_key, feature_set)
+
+            logger.info(
+                f"特征构建完成 [trace_id={trace_id}]: "
+                f"股票={stock_code}, 特征数={len(features)}, "
+                f"完整性={completeness_score:.3f}, 质量={quality_score:.3f}",
+            )
+
+            return feature_set
+
+        except Exception as e:
+            logger.error(f"特征构建失败 [trace_id={trace_id}]: {e}")
+            return self._create_empty_feature_set(trace_id, cache_key, str(e))
+
+    def _build_technical_features(
+        self,
+        market_data: pd.DataFrame,
+        stock_code: str,
+    ) -> tuple[dict[str, Any], dict[str, FeatureMetadata]]:
+        """构建技术指标特征"""
+        features = {}
+        metadata = {}
+
+        try:
+            if market_data.empty:
+                return features, metadata
+
+            # 确保数据按时间排序
+            if "timestamp" in market_data.columns:
+                market_data = market_data.sort_values("timestamp")
+
+            # 基础价格数据
+            close_prices = market_data["close"].values if "close" in market_data.columns else None
+            high_prices = market_data["high"].values if "high" in market_data.columns else None
+            low_prices = market_data["low"].values if "low" in market_data.columns else None
+            volumes = market_data["volume"].values if "volume" in market_data.columns else None
+
+            if close_prices is None or len(close_prices) < 2:
+                return features, metadata
+
+            # RSI (14日)
+            if len(close_prices) >= 14:
+                rsi = self._calculate_rsi(close_prices, 14)
+                features["rsi_14"] = rsi
+                metadata["rsi_14"] = self.feature_registry.get("rsi_14")
+
+            # 移动平均线比率
+            if len(close_prices) >= 20:
+                sma_20 = np.mean(close_prices[-20:])
+                current_price = close_prices[-1]
+                sma_ratio = current_price / sma_20 if sma_20 > 0 else 1.0
+                features["sma_ratio_20"] = sma_ratio
+                metadata["sma_ratio_20"] = self.feature_registry.get("sma_ratio_20")
+
+            # MACD信号
+            if len(close_prices) >= 26:
+                macd_signal = self._calculate_macd_signal(close_prices)
+                features["macd_signal"] = macd_signal
+                metadata["macd_signal"] = self.feature_registry.get("macd_signal")
+
+            # 布林带位置
+            if len(close_prices) >= 20:
+                bb_position = self._calculate_bollinger_position(close_prices, 20)
+                features["bb_position"] = bb_position
+                metadata["bb_position"] = self.feature_registry.get("bb_position")
+
+            # 成交量比率
+            if volumes is not None and len(volumes) >= 20:
+                avg_volume = np.mean(volumes[-20:])
+                current_volume = volumes[-1]
+                volume_ratio = current_volume / avg_volume if avg_volume > 0 else 1.0
+                features["volume_ratio"] = volume_ratio
+                metadata["volume_ratio"] = self.feature_registry.get("volume_ratio")
+
+            # 标准化ATR
+            if high_prices is not None and low_prices is not None and len(close_prices) >= 14:
+                atr = self._calculate_atr(high_prices, low_prices, close_prices, 14)
+                current_price = close_prices[-1]
+                atr_normalized = atr / current_price if current_price > 0 else 0.0
+                features["atr_normalized"] = atr_normalized
+                metadata["atr_normalized"] = self.feature_registry.get("atr_normalized")
+
+        except Exception as e:
+            logger.warning(f"技术指标特征计算失败 [{stock_code}]: {e}")
+
+        return features, metadata
+
+    def _build_fundamental_features(
+        self,
+        market_data: pd.DataFrame,
+        stock_code: str,
+    ) -> tuple[dict[str, Any], dict[str, FeatureMetadata]]:
+        """构建基本面特征"""
+        features = {}
+        metadata = {}
+
+        try:
+            if self.fundamental_analyzer is not None:
+                # 使用真实的基本面数据
+                fundamental_data = self.fundamental_analyzer.get_fundamental_data([stock_code])
+
+                if not fundamental_data.empty:
+                    # 获取最新数据
+                    latest_data = fundamental_data.iloc[-1]
+
+                    # 估值指标
+                    if "pe_ratio" in latest_data and not pd.isna(latest_data["pe_ratio"]):
+                        features["pe_ratio"] = float(latest_data["pe_ratio"])
+
+                    if "pb_ratio" in latest_data and not pd.isna(latest_data["pb_ratio"]):
+                        features["pb_ratio"] = float(latest_data["pb_ratio"])
+
+                    # 盈利能力指标
+                    if "roe" in latest_data and not pd.isna(latest_data["roe"]):
+                        features["roe"] = float(latest_data["roe"]) / 100.0  # 转换为小数
+
+                    if "profit_margin" in latest_data and not pd.isna(latest_data["profit_margin"]):
+                        features["profit_margin"] = float(latest_data["profit_margin"]) / 100.0
+
+                    # 偿债能力指标
+                    if "debt_ratio" in latest_data and not pd.isna(latest_data["debt_ratio"]):
+                        features["debt_ratio"] = float(latest_data["debt_ratio"]) / 100.0
+
+                    # 成长性指标
+                    if (
+                        "revenue_growth" in latest_data
+                        and not pd.isna(latest_data["revenue_growth"])
+                    ):
+                        features["revenue_growth"] = (
+                            float(latest_data["revenue_growth"]) / 100.0
+                        )
+
+                    logger.debug(f"获取到基本面特征 [{stock_code}]: {list(features.keys())}")
+                else:
+                    logger.warning(f"基本面数据为空 [{stock_code}]")
+
+            else:
+                # 基本面分析器不可用时，使用模拟数据
+                logger.warning(f"基本面分析器不可用，使用模拟数据 [{stock_code}]")
+
+                mock_fundamentals = {
+                    "pe_ratio": np.random.uniform(5, 50),
+                    "pb_ratio": np.random.uniform(0.5, 10),
+                    "roe": np.random.uniform(-0.2, 0.3),
+                    "debt_ratio": np.random.uniform(0.1, 0.8),
+                    "revenue_growth": np.random.uniform(-0.5, 2.0),
+                    "profit_margin": np.random.uniform(-0.1, 0.2),
+                }
+                features.update(mock_fundamentals)
+
+            # 应用特征注册表中的有效范围限制和元数据
+            for feature_name, value in list(features.items()):
+                if feature_name in self.feature_registry:
+                    feature_meta = self.feature_registry[feature_name]
+                    min_val, max_val = feature_meta.valid_range
+
+                    # 处理异常值
+                    if pd.isna(value) or np.isinf(value):
+                        # 使用中位数策略处理缺失值
+                        if feature_name == "pe_ratio":
+                            value = 15.0  # PE的合理默认值
+                        elif feature_name == "pb_ratio":
+                            value = 2.0   # PB的合理默认值
+                        elif feature_name == "roe":
+                            value = 0.1   # ROE的合理默认值
+                        elif feature_name == "debt_ratio":
+                            value = 0.4   # 负债率的合理默认值
+                        else:
+                            value = (min_val + max_val) / 2  # 使用范围中位数
+
+                    # 应用有效范围限制
+                    value = np.clip(value, min_val, max_val)
+                    features[feature_name] = value
+                    metadata[feature_name] = feature_meta
+                else:
+                    # 未注册的特征，移除
+                    del features[feature_name]
+
+        except Exception as e:
+            logger.warning(f"基本面特征计算失败 [{stock_code}]: {e}")
+            # 发生异常时提供默认值
+            default_features = {
+                "pe_ratio": 15.0,
+                "pb_ratio": 2.0,
+                "roe": 0.1,
+                "debt_ratio": 0.4,
+                "revenue_growth": 0.1,
+                "profit_margin": 0.05,
+            }
+
+            for feature_name, default_value in default_features.items():
+                if feature_name in self.feature_registry:
+                    features[feature_name] = default_value
+                    metadata[feature_name] = self.feature_registry[feature_name]
+
+        return features, metadata
+
+    def _build_market_env_features(
+        self,
+        market_env: dict[str, Any],
+        stock_code: str,
+    ) -> tuple[dict[str, Any], dict[str, FeatureMetadata]]:
+        """构建市场环境特征"""
+        features = {}
+        metadata = {}
+
+        try:
+            # 从市场环境中提取特征
+
+            # 市场波动率
+            if "market_volatility" in market_env:
+                features["market_volatility"] = market_env["market_volatility"]
+                metadata["market_volatility"] = self.feature_registry.get("market_volatility")
+
+            # 市场趋势
+            if "market_trend" in market_env:
+                features["market_trend"] = market_env["market_trend"]
+                metadata["market_trend"] = self.feature_registry.get("market_trend")
+
+            # 行业动量
+            if "sector_momentum" in market_env:
+                features["sector_momentum"] = market_env["sector_momentum"]
+                metadata["sector_momentum"] = self.feature_registry.get("sector_momentum")
+
+            # 市场情绪
+            if "market_sentiment" in market_env:
+                features["market_sentiment"] = market_env["market_sentiment"]
+                metadata["market_sentiment"] = self.feature_registry.get("market_sentiment")
+
+            # 流动性评分
+            if "liquidity_score" in market_env:
+                features["liquidity_score"] = market_env["liquidity_score"]
+                metadata["liquidity_score"] = self.feature_registry.get("liquidity_score")
+
+            # 如果市场环境中没有这些特征，使用默认值
+            default_env_features = {
+                "market_volatility": 0.2,
+                "market_trend": 0.0,
+                "sector_momentum": 0.0,
+                "market_sentiment": 0.0,
+                "liquidity_score": 0.5,
+            }
+
+            for feature_name, default_value in default_env_features.items():
+                if feature_name not in features and feature_name in self.feature_registry:
+                    features[feature_name] = default_value
+                    metadata[feature_name] = self.feature_registry[feature_name]
+
+        except Exception as e:
+            logger.warning(f"市场环境特征计算失败 [{stock_code}]: {e}")
+
+        return features, metadata
+
+    def _build_sentiment_features(
+        self,
+        market_data: pd.DataFrame,
+        stock_code: str,
+    ) -> tuple[dict[str, Any], dict[str, FeatureMetadata]]:
+        """构建情绪特征，集成NewsPolicyAnalyzer"""
+        features = {}
+        metadata = {}
+
+        try:
+            # 获取目标日期
+            if not market_data.empty:
+                target_date = (
+                    market_data.index[-1]
+                    if hasattr(market_data.index[-1], "date")
+                    else pd.to_datetime(market_data.index[-1])
+                )
+            else:
+                target_date = pd.Timestamp.now()
+
+            # 使用缓存机制获取情绪特征
+            sentiment_features = self._get_cached_sentiment_features(target_date, stock_code)
+
+            # 创建特征元数据
+            for feature_name, value in sentiment_features.items():
+                temp_metadata = FeatureMetadata(
+                    name=feature_name,
+                    feature_type=FeatureType.SENTIMENT,
+                    description=f"情绪指标: {feature_name}",
+                    data_type="float",
+                    valid_range=(-1, 1) if "sentiment" in feature_name else (0, 1),
+                    missing_value_strategy="zero",
+                    normalization_method="none",
+                )
+
+                features[feature_name] = value
+                metadata[feature_name] = temp_metadata
+
+        except Exception as e:
+            logger.error(f"情绪特征计算失败 [{stock_code}]: {e}")
+            # 使用默认值
+            sentiment_features = self._get_default_sentiment_features()
+            for feature_name, value in sentiment_features.items():
+                temp_metadata = FeatureMetadata(
+                    name=feature_name,
+                    feature_type=FeatureType.SENTIMENT,
+                    description=f"默认情绪指标: {feature_name}",
+                    data_type="float",
+                    valid_range=(-1, 1) if "sentiment" in feature_name else (0, 1),
+                    missing_value_strategy="zero",
+                    normalization_method="none",
+                )
+                features[feature_name] = value
+                metadata[feature_name] = temp_metadata
+
+        return features, metadata
+
+    def _get_cached_sentiment_features(
+        self,
+        target_date: pd.Timestamp,
+        stock_code: str,
+    ) -> dict[str, float]:
+        """获取缓存的情绪特征，优化版本支持LRU和批量处理"""
+        cache_key = f"sentiment_{stock_code}_{target_date.strftime('%Y%m%d')}"
+
+        with self._cache_lock:
+            # 检查缓存
+            if cache_key in self._sentiment_cache:
+                cached_data = self._sentiment_cache[cache_key]
+                # 检查缓存是否过期
+                if (pd.Timestamp.now() - cached_data["timestamp"]).total_seconds() < self.cache_ttl:
+                    # 更新访问时间（LRU）
+                    cached_data["last_access"] = pd.Timestamp.now()
+                    logger.debug(f"使用缓存的情绪特征: {cache_key}")
+                    return cached_data["features"]
+                # 缓存过期，删除
+                del self._sentiment_cache[cache_key]
+
+        # 缓存清理（LRU策略）
+        self._cleanup_cache()
+
+        # 重试机制（优化版）
+        max_retries = 3
+        base_delay = 0.5  # 减少基础延迟
+
+        for attempt in range(max_retries):
+            try:
+                # 异步获取真实情绪特征
+                features = self._build_real_sentiment_features_optimized(target_date, stock_code)
+
+                # 简单数据质量检查
+                if features and isinstance(features, dict) and len(features) > 0:
+                    # 更新缓存
+                    with self._cache_lock:
+                        self._sentiment_cache[cache_key] = {
+                            "features": features,
+                            "timestamp": pd.Timestamp.now(),
+                            "last_access": pd.Timestamp.now(),
+                            "access_count": 1,
+                        }
+                    logger.info(f"成功获取并缓存情绪特征: {cache_key}")
+                    return features
+                logger.warning(f"情绪特征数据质量检查失败，尝试 {attempt + 1}/{max_retries}")
+
+            except Exception as e:
+                logger.warning(f"获取情绪特征失败，尝试 {attempt + 1}/{max_retries}: {e}")
+
+            # 指数退避（优化）
+            if attempt < max_retries - 1:
+                import time
+                time.sleep(base_delay * (1.5 ** attempt))  # 更温和的退避策略
+
+        # 所有重试失败，返回默认值
+        logger.error(f"所有重试失败，使用默认情绪特征: {cache_key}")
+        return self._get_default_sentiment_features()
+
+    def _cleanup_cache(self):
+        """清理过期和最少使用的缓存项（LRU策略）"""
+        with self._cache_lock:
+            if len(self._sentiment_cache) <= self.max_cache_size:
+                return
+
+            # 按最后访问时间排序，删除最旧的项
+            sorted_items = sorted(
+                self._sentiment_cache.items(),
+                key=lambda x: x[1]["last_access"],
+            )
+
+            # 删除最旧的20%项目
+            items_to_remove = len(sorted_items) // 5
+            for i in range(items_to_remove):
+                key = sorted_items[i][0]
+                del self._sentiment_cache[key]
+
+            logger.debug(f"缓存清理完成，删除了 {items_to_remove} 个项目")
+
+    def _build_real_sentiment_features_optimized(
+        self,
+        target_date: pd.Timestamp,
+        stock_code: str,
+    ) -> dict[str, float]:
+        """构建真实的情绪特征（优化版本）"""
+        # 延迟初始化NewsPolicyAnalyzer（单例模式）
+        if not hasattr(self, "_news_analyzer") or self._news_analyzer is None:
+            try:
+                from news.analyzers.news_policy_analyzer import NewsPolicyAnalyzer
+                from news.entity_relation_extractor import EntityRelationExtractor
+                from news.loaders.akshare_news_loader import AkShareNewsLoader
+
+                news_loader = AkShareNewsLoader()
+                entity_extractor = EntityRelationExtractor()
+                self._news_analyzer = NewsPolicyAnalyzer(
+                    news_loader=news_loader,
+                    entity_extractor=entity_extractor,
+                )
+                logger.info("成功初始化NewsPolicyAnalyzer")
+            except Exception as init_error:
+                logger.error(f"初始化NewsPolicyAnalyzer失败: {init_error}")
+                self._news_analyzer = None
+                raise init_error
+
+        if not self._news_analyzer:
+            raise ValueError("NewsPolicyAnalyzer未正确初始化")
+
+        try:
+            # 并行获取数据
+            future_impacts = self._executor.submit(
+                self._news_analyzer.get_impact_on_date, target_date.date(),
+            )
+            future_signal = self._executor.submit(
+                self._news_analyzer.calculate_composite_signal, target_date.date(),
+            )
+
+            # 等待结果
+            impacts = future_impacts.result(timeout=10)  # 10秒超时
+            composite_signal = future_signal.result(timeout=5)  # 5秒超时
+
+            # 快速计算各类情绪指标
+            news_impacts = [imp for imp in impacts if imp.get("type") == "news"]
+            policy_impacts = [imp for imp in impacts if imp.get("type") == "policy"]
+
+            # 向量化计算情绪指标
+            news_sentiment = self._calculate_sentiment_vectorized(tuple(news_impacts))
+            policy_sentiment = self._calculate_sentiment_vectorized(tuple(policy_impacts))
+
+            # 媒体关注度（基于影响事件数量）
+            media_attention = min(len(impacts) / 10.0, 1.0)  # 标准化到[0,1]
+
+            # 情绪波动性（基于影响分数的标准差）
+            impact_scores = [imp.get("decayed_impact_score", 0) for imp in impacts]
+            sentiment_volatility = float(np.std(impact_scores)) if impact_scores else 0.0
+            sentiment_volatility = min(max(sentiment_volatility, 0.0), 1.0)  # 限制范围
+
+            # 综合情绪（加权平均）
+            composite_sentiment = float(
+                0.4 * news_sentiment +
+                0.3 * policy_sentiment +
+                0.3 * composite_signal,
+            )
+            composite_sentiment = max(min(composite_sentiment, 1.0), -1.0)  # 限制范围
+
+            return {
+                "news_sentiment": news_sentiment,
+                "policy_sentiment": policy_sentiment,
+                "composite_sentiment": composite_sentiment,
+                "media_attention": media_attention,
+                "sentiment_volatility": sentiment_volatility,
+            }
+
+        except Exception as e:
+            logger.error(f"情绪特征计算失败: {e}")
+            raise
+
+    def _calculate_sentiment_vectorized(self, impacts_tuple: tuple) -> float:
+        """向量化计算情绪指标（带缓存）"""
+        if not impacts_tuple:
+            return 0.0
+
+        # 转换为numpy数组进行向量化计算
+        scores = np.array([imp.get("decayed_impact_score", 0) for imp in impacts_tuple])
+        sentiment = float(np.mean(scores)) if len(scores) > 0 else 0.0
+        return max(min(sentiment, 1.0), -1.0)  # 限制范围
+
+    def get_batch_sentiment_features(
+        self,
+        stock_codes: list[str],
+        target_date: pd.Timestamp,
+    ) -> dict[str, dict[str, float]]:
+        """批量获取多个股票的情绪特征"""
+        results = {}
+
+        # 并行处理多个股票
+        futures = {}
+        for stock_code in stock_codes:
+            future = self._executor.submit(
+                self._get_cached_sentiment_features,
+                target_date,
+                stock_code,
+            )
+            futures[stock_code] = future
+
+        # 收集结果
+        for stock_code, future in futures.items():
+            try:
+                results[stock_code] = future.result(timeout=15)
+            except Exception as e:
+                logger.error(f"批量获取情绪特征失败 [{stock_code}]: {e}")
+                results[stock_code] = self._get_default_sentiment_features()
+
+        return results
+
+    def __del__(self):
+        """清理资源"""
+        if hasattr(self, "_executor"):
+            self._executor.shutdown(wait=True)
+
+    def _get_default_sentiment_features(self) -> dict[str, float]:
+        """获取默认情绪特征"""
+        return {
+            "news_sentiment": 0.0,  # 中性情绪
+            "policy_sentiment": 0.0,
+            "composite_sentiment": 0.0,
+            "media_attention": 0.0,
+            "sentiment_volatility": 0.0,
+        }
+
+
+# 模块级别的工厂函数
+def create_feature_builder(config: dict[str, Any] | None = None) -> FeatureBuilder:
+    """创建特征构建器实例"""
+    return FeatureBuilder(config)
+
+
+def build_stock_features(
+    stock_code: str,
+    target_date: pd.Timestamp,
+    config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """构建股票特征的便捷函数"""
+    builder = create_feature_builder(config)
+    return builder.build_features(stock_code, target_date)
+
+
+def get_feature_importance_ranking(
+    feature_set: dict[str, Any],
+    config: dict[str, Any] | None = None,
+) -> list[tuple[str, float]]:
+    """获取特征重要性排名"""
+    builder = create_feature_builder(config)
+    return builder.get_feature_importance_ranking(feature_set)

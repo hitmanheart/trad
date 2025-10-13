@@ -83,7 +83,7 @@ class ResultAnalyzer:
                     "performance_metrics.sharpe_ratio": "mean",
                     "performance_metrics.total_return": "mean",
                     "strategy_id": "count",
-                }
+                },
             )
             .rename(columns={"strategy_id": "策略数量"})
             .sort_values(by="performance_metrics.sharpe_ratio", ascending=False)
@@ -128,7 +128,7 @@ class ResultAnalyzer:
         # 按部落展示最佳策略
         for trader_type in self.trad_data:
             trader_df = df[df["trader_type"] == trader_type].sort_values(
-                by="sharpe_ratio", ascending=False
+                by="sharpe_ratio", ascending=False,
             )
             if not trader_df.empty:
                 best_strategy = trader_df.iloc[0]

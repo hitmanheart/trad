@@ -1,15 +1,11 @@
 """contracts模块测试
 
 测试数据契约和服务契约的各种功能，包括：
-- DataContract的字段验证、约束验证、业务规则验证
-- ServiceContract的输入输出验证
-- 契约的序列化和反序列化
-- 复杂验证规则和约束条件
-"""
+- DataContract的字段验证、约束验证、业务规则验�?- ServiceContract的输入输出验�?- 契约的序列化和反序列�?- 复杂验证规则和约束条�?"""
 
 from datetime import datetime, timedelta
 
-from core.kernel.contracts import (
+from zcore.kernel.contracts import (
     ContractStatus,
     DataContract,
     ServiceContract,
@@ -20,7 +16,7 @@ class TestDataContractValidation:
     """测试数据契约验证功能"""
 
     def test_validate_required_fields_missing(self):
-        """测试缺少必需字段的验证"""
+        """测试缺少必需字段的验�?""
         contract = DataContract(
             name="test_contract",
             version="1.0",
@@ -34,7 +30,7 @@ class TestDataContractValidation:
         assert "缺少必需字段: field2" in result.errors
 
     def test_validate_required_fields_null(self):
-        """测试必需字段为空的验证"""
+        """测试必需字段为空的验�?""
         contract = DataContract(
             name="test_contract", version="1.0", required_fields=["field1", "field2"]
         )
@@ -95,7 +91,7 @@ class TestDataContractValidation:
         assert any("长度超限" in error for error in result.errors)
 
     def test_validate_field_value_range(self):
-        """测试字段数值范围验证"""
+        """测试字段数值范围验�?""
         contract = DataContract(
             name="test_contract",
             version="1.0",
@@ -105,17 +101,15 @@ class TestDataContractValidation:
 
         result = contract.validate_data(
             {
-                "field1": 5,  # 值过小
-                "field2": 150,  # 值过大
-            }
+                "field1": 5,  # 值过�?                "field2": 150,  # 值过�?            }
         )
 
         assert not result.is_valid
-        assert any("值过小" in error for error in result.errors)
-        assert any("值过大" in error for error in result.errors)
+        assert any("值过�? in error for error in result.errors)
+        assert any("值过�? in error for error in result.errors)
 
     def test_validate_field_allowed_values(self):
-        """测试字段枚举值验证"""
+        """测试字段枚举值验�?""
         contract = DataContract(
             name="test_contract",
             version="1.0",
@@ -148,18 +142,16 @@ class TestDataContractConstraints:
             },
         )
 
-        # 当type=user时，email是必需的
-        result = contract.validate_data({"type": "user"})
+        # 当type=user时，email是必需�?        result = contract.validate_data({"type": "user"})
 
         assert not result.is_valid
         assert "条件必需字段缺失: email" in result.errors[0]
 
-        # 当type不是user时，email不是必需的
-        result = contract.validate_data({"type": "admin"})
+        # 当type不是user时，email不是必需�?        result = contract.validate_data({"type": "admin"})
         assert result.is_valid
 
     def test_cross_field_comparison_constraint(self):
-        """测试跨字段比较约束"""
+        """测试跨字段比较约�?""
         contract = DataContract(
             name="test_contract",
             version="1.0",
@@ -186,7 +178,7 @@ class TestDataContractConstraints:
         )
 
         assert not result.is_valid
-        assert "跨字段验证失败" in result.errors[0]
+        assert "跨字段验证失�? in result.errors[0]
 
     def test_sum_validation_constraint(self):
         """测试求和验证约束"""
@@ -208,8 +200,7 @@ class TestDataContractConstraints:
             },
         )
 
-        # 求和不等于期望值
-        result = contract.validate_data(
+        # 求和不等于期望�?        result = contract.validate_data(
             {
                 "part1": 30,
                 "part2": 40,
@@ -225,8 +216,7 @@ class TestDataContractConstraints:
             {
                 "part1": 30,
                 "part2": 40,
-                "part3": 30,  # 总和100，等于期望值
-            }
+                "part3": 30,  # 总和100，等于期望�?            }
         )
 
         assert result.is_valid
@@ -236,7 +226,7 @@ class TestDataContractBusinessRules:
     """测试数据契约业务规则"""
 
     def test_range_check_business_rule(self):
-        """测试范围检查业务规则"""
+        """测试范围检查业务规�?""
         contract = DataContract(
             name="test_contract",
             version="1.0",
@@ -253,7 +243,7 @@ class TestDataContractBusinessRules:
         result = contract.validate_data({"score": 150})
 
         assert not result.is_valid
-        assert "大于最大值" in result.errors[0]
+        assert "大于最大�? in result.errors[0]
 
     def test_pattern_match_business_rule(self):
         """测试模式匹配业务规则"""
@@ -277,14 +267,14 @@ class TestDataContractBusinessRules:
         result = contract.validate_data({"email": "invalid-email"})
 
         assert not result.is_valid
-        assert "不匹配模式" in result.errors[0]
+        assert "不匹配模�? in result.errors[0]
 
         # 有效邮箱格式
         result = contract.validate_data({"email": "test@example.com"})
         assert result.is_valid
 
     def test_custom_function_business_rule(self):
-        """测试自定义函数业务规则"""
+        """测试自定义函数业务规�?""
         contract = DataContract(
             name="test_contract",
             version="1.0",
@@ -299,14 +289,14 @@ class TestDataContractBusinessRules:
         result = contract.validate_data({"field1": "value"})
 
         assert not result.is_valid
-        assert "自定义函数验证暂未实现" in result.errors[0]
+        assert "自定义函数验证暂未实�? in result.errors[0]
 
 
 class TestDataContractProperties:
     """测试数据契约属性和方法"""
 
     def test_is_expired_property(self):
-        """测试契约过期检查"""
+        """测试契约过期检�?""
         # 未过期的契约
         future_time = datetime.utcnow() + timedelta(hours=1)
         contract = DataContract(
@@ -326,7 +316,7 @@ class TestDataContractProperties:
         assert not contract.is_expired
 
     def test_all_fields_property(self):
-        """测试所有字段属性"""
+        """测试所有字段属�?""
         contract = DataContract(
             name="test_contract",
             version="1.0",
@@ -338,7 +328,7 @@ class TestDataContractProperties:
         assert set(all_fields) == {"field1", "field2", "field3", "field4"}
 
     def test_to_dict_method(self):
-        """测试转换为字典方法"""
+        """测试转换为字典方�?""
         expires_at = datetime.utcnow() + timedelta(hours=1)
         contract = DataContract(
             name="test_contract",
@@ -482,7 +472,7 @@ class TestServiceContract:
         assert "缺少必需字段: error_message" in result.errors
 
     def test_service_contract_to_dict(self):
-        """测试服务契约转换为字典"""
+        """测试服务契约转换为字�?""
         input_contract = DataContract(
             name="input_contract", version="1.0", required_fields=["param1"]
         )
@@ -521,16 +511,14 @@ class TestValidationHelpers:
         """测试值比较操作符"""
         contract = DataContract(name="test_contract", version="1.0", required_fields=["field1"])
 
-        # 测试各种比较操作符
-        assert contract._compare_values(5, 3, ">") is True
+        # 测试各种比较操作�?        assert contract._compare_values(5, 3, ">") is True
         assert contract._compare_values(5, 3, "<") is False
         assert contract._compare_values(5, 5, "==") is True
         assert contract._compare_values(5, 3, "!=") is True
         assert contract._compare_values(5, 5, ">=") is True
         assert contract._compare_values(3, 5, "<=") is True
 
-        # 测试无效操作符
-        assert contract._compare_values(5, 3, "invalid") is False
+        # 测试无效操作�?        assert contract._compare_values(5, 3, "invalid") is False
 
         # 测试类型错误
         assert contract._compare_values("string", 5, ">") is False
@@ -580,8 +568,7 @@ class TestComplexValidationScenarios:
             },
         )
 
-        # 完全有效的数据
-        valid_data = {
+        # 完全有效的数�?        valid_data = {
             "user_id": 123,
             "username": "testuser",
             "email": "test@example.com",
@@ -593,8 +580,7 @@ class TestComplexValidationScenarios:
         result = contract.validate_data(valid_data)
         assert result.is_valid
 
-        # 包含多种错误的数据
-        invalid_data = {
+        # 包含多种错误的数�?        invalid_data = {
             "user_id": -1,  # 违反min_value
             "username": "ab",  # 违反min_length
             "email": "invalid-email",  # 违反pattern
@@ -604,5 +590,4 @@ class TestComplexValidationScenarios:
 
         result = contract.validate_data(invalid_data)
         assert not result.is_valid
-        assert len(result.errors) >= 4  # 至少4个错误
-        assert len(result.warnings) >= 1  # 至少1个警告（未知字段）
+        assert len(result.errors) >= 4  # 至少4个错�?        assert len(result.warnings) >= 1  # 至少1个警告（未知字段�?

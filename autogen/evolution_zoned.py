@@ -39,8 +39,7 @@ class ZonedEvolutionRunner:
         partitioner: EnvironmentDataPartitioner | None = None,
         strategy_manager: StrategyManager | None = None,
     ):
-        """
-        初始化分区进化执行器
+        """初始化分区进化执行器
         Args:
             partitioner: 数据分区器实例
             strategy_manager: 策略管理器实例
@@ -113,8 +112,8 @@ class ZonedEvolutionRunner:
             },
         }
         self.strategy_evaluator = StrategyEvaluator(
-            backtesting_engine=backtest_engine, 
-            fitness_weights=fitness_weights
+            backtesting_engine=backtest_engine,
+            fitness_weights=fitness_weights,
         )
 
     def run_zoned_evolution(
@@ -125,8 +124,7 @@ class ZonedEvolutionRunner:
         population_size: int = 30,
         parallel: bool = True,
     ) -> list[ZonedEvolutionResult]:
-        """
-        执行分区进化
+        """执行分区进化
         Args:
             data: 历史行情数据
             symbol: 股票代码
@@ -147,11 +145,11 @@ class ZonedEvolutionRunner:
             # 2. 分区进化
             if parallel and len(partitions) > 1:
                 results = self._run_parallel_evolution(
-                    partitions, max_generations, population_size, symbol
+                    partitions, max_generations, population_size, symbol,
                 )
             else:
                 results = self._run_sequential_evolution(
-                    partitions, max_generations, population_size, symbol
+                    partitions, max_generations, population_size, symbol,
                 )
             logger.info(f"成功注册 {len(results)} 个环境专家策略")
             return results
@@ -176,7 +174,7 @@ class ZonedEvolutionRunner:
                     continue
                 # 执行进化
                 evolved_strategy = self._evolve_single_environment(
-                    env, env_data, max_generations, population_size, symbol
+                    env, env_data, max_generations, population_size, symbol,
                 )
                 results.append(evolved_strategy)
                 logger.info(f"环境 {env} 进化完成，策略ID: {evolved_strategy.strategy_id}")
@@ -190,7 +188,7 @@ class ZonedEvolutionRunner:
                         strategy_config={},
                         success=False,
                         error_message=str(e),
-                    )
+                    ),
                 )
         return results
 
@@ -233,7 +231,7 @@ class ZonedEvolutionRunner:
                             strategy_config={},
                             success=False,
                             error_message=str(e),
-                        )
+                        ),
                     )
         return results
 
@@ -260,8 +258,8 @@ class ZonedEvolutionRunner:
             }
             # 3. 注册策略
             strategy_id = self.strategy_manager.register_strategy(
-                strategy_config, 
-                environment=f"{environment}_expert"
+                strategy_config,
+                environment=f"{environment}_expert",
             )
             # 4. 计算性能指标
             performance_metrics = self._evaluate_strategy(strategy_config, env_data, symbol)
@@ -284,7 +282,7 @@ class ZonedEvolutionRunner:
             )
 
     def _evaluate_strategy(
-        self, strategy_config: dict[str, Any], env_data: pd.DataFrame, symbol: str
+        self, strategy_config: dict[str, Any], env_data: pd.DataFrame, symbol: str,
     ) -> dict[str, float]:
         """评估策略性能"""
         try:

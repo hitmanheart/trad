@@ -19,7 +19,7 @@ def main():
         "news/config/news_entity_mapping.json",
     ]
 
-    print("检查目标文件是否在备份列表中:")
+    print("检查目标文件是否在备份列表�?")
     for target_file in target_files:
         found = False
         for file_path in files_to_backup:
@@ -27,7 +27,7 @@ def main():
                 found = True
                 print(f"找到文件: {file_path.relative_to(Path(__file__).parent).as_posix()}")
                 break
-        print(f"{target_file}: {'找到' if found else '未找到'}")
+        print(f"{target_file}: {'找到' if found else '未找�?}")
 
 
 if __name__ == "__main__":

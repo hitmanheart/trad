@@ -1,5 +1,4 @@
-"""
-新闻政策机器学习配置
+"""新闻政策机器学习配置
 """
 
 import os
@@ -140,7 +139,7 @@ LOGGING_CONFIG = {
     "formatters": {
         "standard": {"format": "%(asctime)s [%(levelname)s] %(name)s: %(message)s"},
         "detailed": {
-            "format": "%(asctime)s [%(levelname)s] %(name)s.%(funcName)s:%(lineno)d: %(message)s"
+            "format": "%(asctime)s [%(levelname)s] %(name)s.%(funcName)s:%(lineno)d: %(message)s",
         },
     },
     "handlers": {

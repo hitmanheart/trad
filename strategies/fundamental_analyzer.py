@@ -2,16 +2,15 @@ import pandas as pd
 from sklearn.cluster import KMeans
 from sklearn.preprocessing import StandardScaler
 
-from core.logging.log_config import get_logger
 from trad_data.sources.tushare.tushare_config import TushareConfig
 from trad_data.sources.tushare.tushare_loader import TushareLoader
+from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
 
 class FundamentalAnalyzer:
-    """
-    基本面分析模块，负责分析公司的财报指标、股东结构和估值水平
+    """基本面分析模块，负责分析公司的财报指标、股东结构和估值水平
     整合财报数据和股东数据，提供估值、成长和盈利能力分析
     """
 
@@ -21,8 +20,7 @@ class FundamentalAnalyzer:
         data_processor=None,
         tushare_loader: TushareLoader | None = None,
     ):
-        """
-        初始化基本面分析模块
+        """初始化基本面分析模块
         :param config: 配置字典
         :param data_processor: 数据处理器
         :param tushare_loader: Tushare数据加载器实例
@@ -39,7 +37,7 @@ class FundamentalAnalyzer:
         self.config = default_config
         self.scaler = StandardScaler()
         self.cluster_model = KMeans(
-            n_clusters=self.config["cluster_num"], random_state=42, n_init=10
+            n_clusters=self.config["cluster_num"], random_state=42, n_init=10,
         )
         self.data_processor = data_processor
         self.tushare_loader = tushare_loader
@@ -57,10 +55,9 @@ class FundamentalAnalyzer:
         logger.info("基本面分析模块初始化完成")
 
     def get_fundamental_data(
-        self, symbols: list[str], start_date: str | None = None, end_date: str | None = None
+        self, symbols: list[str], start_date: str | None = None, end_date: str | None = None,
     ) -> pd.DataFrame:
-        """
-        获取基本面数据（包含股本数据）
+        """获取基本面数据（包含股本数据）
         :param symbols: 股票代码列表
         :param start_date: 开始日期，格式YYYYMMDD
         :param end_date: 结束日期，格式YYYYMMDD
@@ -104,9 +101,8 @@ class FundamentalAnalyzer:
 
                 logger.info(f"成功获取{len(df)}条基本面数据")
                 return df
-            else:
-                logger.warning("未获取到有效的基本面数据")
-                return pd.DataFrame()
+            logger.warning("未获取到有效的基本面数据")
+            return pd.DataFrame()
 
         except Exception as e:
             logger.error(f"获取基本面数据失败: {e}")
@@ -119,8 +115,7 @@ class FundamentalAnalyzer:
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> dict:
-        """
-        分析估值指标
+        """分析估值指标
         :param financial_data: 财务数据（可选，如果不提供则从Tushare获取）
         :param symbols: 股票代码列表（当financial_data为None时使用）
         :param start_date: 开始日期（当financial_data为None时使用）
@@ -200,8 +195,7 @@ class FundamentalAnalyzer:
             return {"error": str(e)}
 
     def analyze_growth(self, financial_data: pd.DataFrame) -> dict:
-        """
-        分析成长能力
+        """分析成长能力
         :param financial_data: 财务数据
         :return: 成长能力分析结果
         """
@@ -250,8 +244,7 @@ class FundamentalAnalyzer:
             return {"error": str(e)}
 
     def analyze_profitability(self, financial_data: pd.DataFrame) -> dict:
-        """
-        分析盈利能力
+        """分析盈利能力
         :param financial_data: 财务数据
         :return: 盈利能力分析结果
         """
@@ -291,8 +284,7 @@ class FundamentalAnalyzer:
             return {"error": str(e)}
 
     def analyze_solvency(self, financial_data: pd.DataFrame) -> dict:
-        """
-        分析偿债能力
+        """分析偿债能力
         :param financial_data: 财务数据
         :return: 偿债能力分析结果
         """
@@ -330,8 +322,7 @@ class FundamentalAnalyzer:
             return {"error": str(e)}
 
     def analyze_shareholders(self, shareholder_data: pd.DataFrame) -> dict:
-        """
-        分析股东结构
+        """分析股东结构
         :param shareholder_data: 股东数据
         :return: 股东结构分析结果
         """
@@ -387,10 +378,9 @@ class FundamentalAnalyzer:
             return {"error": str(e)}
 
     def comprehensive_analysis(
-        self, financial_data: pd.DataFrame, shareholder_data: pd.DataFrame | None = None
+        self, financial_data: pd.DataFrame, shareholder_data: pd.DataFrame | None = None,
     ) -> dict:
-        """
-        综合基本面分析
+        """综合基本面分析
         :param financial_data: 财务数据
         :param shareholder_data: 股东数据
         :return: 综合分析结果
@@ -448,10 +438,9 @@ class FundamentalAnalyzer:
             return {"error": str(e)}
 
     def industry_comparison(
-        self, financial_data: pd.DataFrame, industry_data: pd.DataFrame
+        self, financial_data: pd.DataFrame, industry_data: pd.DataFrame,
     ) -> dict:
-        """
-        行业对比分析
+        """行业对比分析
         :param financial_data: 公司财务数据
         :param industry_data: 行业数据
         :return: 行业对比分析结果
@@ -504,10 +493,9 @@ class FundamentalAnalyzer:
             return {"error": str(e)}
 
     def calculate_valuation_percentiles(
-        self, financial_data: pd.DataFrame, lookback_days: int = 252
+        self, financial_data: pd.DataFrame, lookback_days: int = 252,
     ) -> dict:
-        """
-        计算估值指标的历史分位数
+        """计算估值指标的历史分位数
         :param financial_data: 财务数据
         :param lookback_days: 回看天数，默认252天（1年）
         :return: 分位数结果
@@ -566,10 +554,9 @@ class FundamentalAnalyzer:
             return {"error": str(e)}
 
     def detect_valuation_deviation(
-        self, financial_data: pd.DataFrame, deviation_threshold: float = 20.0
+        self, financial_data: pd.DataFrame, deviation_threshold: float = 20.0,
     ) -> dict:
-        """
-        检测估值偏离
+        """检测估值偏离
         :param financial_data: 财务数据
         :param deviation_threshold: 偏差阈值（分位数）
         :return: 偏差检测结果
@@ -598,7 +585,7 @@ class FundamentalAnalyzer:
                                 "percentile": percentile,
                                 "signal_strength": (deviation_threshold - percentile)
                                 / deviation_threshold,
-                            }
+                            },
                         )
                     elif percentile >= (100 - deviation_threshold):
                         deviation_signals["overvalued_signals"].append(
@@ -607,11 +594,11 @@ class FundamentalAnalyzer:
                                 "percentile": percentile,
                                 "signal_strength": (percentile - (100 - deviation_threshold))
                                 / deviation_threshold,
-                            }
+                            },
                         )
                     else:
                         deviation_signals["neutral_signals"].append(
-                            {"metric": metric.replace("_percentile", ""), "percentile": percentile}
+                            {"metric": metric.replace("_percentile", ""), "percentile": percentile},
                         )
 
             # 计算综合偏离评分
@@ -650,13 +637,12 @@ class FundamentalAnalyzer:
             return {"error": str(e)}
 
     def update_parameters(self, params: dict) -> None:
-        """
-        更新分析参数
+        """更新分析参数
         :param params: 新的参数字典
         """
         self.config.update(params)
         self.cluster_model = KMeans(
-            n_clusters=self.config["cluster_num"], random_state=42, n_init=10
+            n_clusters=self.config["cluster_num"], random_state=42, n_init=10,
         )
         logger.info("更新基本面分析模块参数: %s", params)
 
@@ -692,7 +678,7 @@ if __name__ == "__main__":
                 "debt_ratio": [0.4, 0.38, 0.35, 0.32],
                 "current_ratio": [1.5, 1.6, 1.7, 1.8],
                 "quick_ratio": [1.2, 1.3, 1.4, 1.5],
-            }
+            },
         )
 
         shareholder_data = pd.DataFrame(
@@ -700,7 +686,7 @@ if __name__ == "__main__":
                 "shareholder_name": ["机构A", "机构B", "基金C", "外资D", "大股东E"],
                 "shareholder_type": ["institution", "institution", "fund", "foreign", "major"],
                 "hold_ratio": [15, 10, 8, 6, 20],
-            }
+            },
         )
 
         industry_data = pd.DataFrame(
@@ -709,7 +695,7 @@ if __name__ == "__main__":
                 "pb": [4, 4.5, 3.8, 5, 4.2],
                 "roe": [0.12, 0.14, 0.13, 0.11, 0.12],
                 "revenue_growth": [0.1, 0.12, 0.09, 0.11, 0.08],
-            }
+            },
         )
 
         # 执行各种分析

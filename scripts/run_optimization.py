@@ -8,8 +8,8 @@ from datetime import datetime
 # 将项目根目录添加到Python 搜索路径
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core.settings import get_config
 from strategies.strategy_registry import StrategyRegistry
+from zservices.settings import get_config
 
 # --- 配置日志记录 ---
 log = logging.getLogger(__name__)
@@ -32,8 +32,7 @@ RULES_PATH = os.path.join(PROJECT_ROOT, "config", "hpo", "parameter_adjustment_r
 
 
 def run_parameter_optimization() -> bool:
-    """
-    执行二级优化，参数调优。
+    """执行二级优化，参数调优。
     对已生成的策略进行精细的参数调整。
     """
     log.info("--- 开始参数调优流程 ---")
@@ -79,8 +78,7 @@ def run_parameter_optimization() -> bool:
 
 
 def run_strategy_generation() -> bool:
-    """
-    执行一级优化，策略生成。
+    """执行一级优化，策略生成。
     在广阔空间中搜索并生成新的策略组合。
     """
     log.info("--- 开始策略生成流程 ---")
@@ -131,8 +129,7 @@ def run_strategy_generation() -> bool:
 
 
 def run_full_pipeline() -> bool:
-    """
-    执行完整两级优化，策略生成 + 参数调优。
+    """执行完整两级优化，策略生成 + 参数调优。
     """
     log.info("--- 开始完整两级优化流程 ---")
     # 1. 策略生成
@@ -140,14 +137,12 @@ def run_full_pipeline() -> bool:
         log.info("策略生成完成，开始参数调优...")
         # 2. 参数调优
         return run_parameter_optimization()
-    else:
-        log.error("策略生成阶段失败，跳过参数调优。")
-        return False
+    log.error("策略生成阶段失败，跳过参数调优。")
+    return False
 
 
 def main():
-    """
-    统一入口任务调度器。
+    """统一入口任务调度器。
     """
     parser = argparse.ArgumentParser(description="执行策略生成和优化。")
     parser.add_argument(

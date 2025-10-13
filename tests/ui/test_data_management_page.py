@@ -4,14 +4,13 @@
 
 from unittest.mock import MagicMock, patch
 
-from infra.int_services.i_gap_analysis_service import GateDecision
+from zservices.interfaces.i_gap_analysis_service import GateDecision
 
-# 导入被测试的类
-from ui.pages.data_management_page import DataManagementPage
+# 导入被测试的�?from zui.pages.data_management_page import DataManagementPage
 
 
 def _immediate_submit(task_key, func, *args, **kwargs):
-    """同步执行后台任务以便测试观察结果。"""
+    """同步执行后台任务以便测试观察结果�?""
     result = func(*args, **kwargs)
 
     class _ImmediateFuture:
@@ -26,7 +25,7 @@ def _immediate_submit(task_key, func, *args, **kwargs):
 
 # 基本测试函数
 def test_data_management_page_init():
-    """测试数据管理页面初始化"""
+    """测试数据管理页面初始�?""
     page = DataManagementPage()
 
     assert page is not None
@@ -35,10 +34,9 @@ def test_data_management_page_init():
 def test_download_unified_data():
     """测试统一数据下载功能"""
 
-    from ui.pages.data_management_page import DataManagementPage
+    from zui.pages.data_management_page import DataManagementPage
 
-    # 创建模拟适配器
-
+    # 创建模拟适配�?
     mock_adapter_class = MagicMock()
 
     def immediate_submit(task_key, func, *args, **kwargs):
@@ -63,14 +61,12 @@ def test_download_unified_data():
         patch("streamlit.button", return_value=False),
         patch("ui.services.task_dispatcher.submit_background_task", side_effect=immediate_submit),
     ):
-        # 创建模拟适配器实例
-
+        # 创建模拟适配器实�?
         mock_adapter = MagicMock()
 
         mock_adapter_class.return_value = mock_adapter
 
-        # 设置模拟返回值
-
+        # 设置模拟返回�?
         mock_adapter.trigger_unified_download.return_value = {
             "success": True,
             "message": "下载成功",
@@ -95,20 +91,20 @@ def test_download_unified_data():
         ):
             from datetime import datetime
 
-            from infra.int_services.i_gap_analysis_service import (
-                GapInfo,
-                UnifiedGapAnalysisResult,
-            )
-            from services.unified_data_status_service import (
+            from zservices.unified_data_status_service import (
                 DataStatusInfo,
                 DataStatusLevel,
             )
 
-            # 创建模拟状态信息
+            from zservices.interfaces.i_gap_analysis_service import (
+                GapInfo,
+                UnifiedGapAnalysisResult,
+            )
 
+            # 创建模拟状态信�?
             DataStatusInfo(
                 status_level=DataStatusLevel.GOOD,
-                message="数据状态良好",
+                message="数据状态良�?,
                 gaps=[],  # type: ignore
                 total_symbols=1,
                 symbols_with_gaps=1,
@@ -142,8 +138,7 @@ def test_download_unified_data():
                 analysis_timestamp=datetime.now().isoformat(),
             )
 
-            # 设置模拟返回值
-            mock_orchestrate.return_value = {
+            # 设置模拟返回�?            mock_orchestrate.return_value = {
                 "success": True,
                 "analysis_results": {
                     "stock": {"status": "ok"},
@@ -168,24 +163,20 @@ def test_download_unified_data():
                 patch.object(page, "_render_download_confirmation"),
                 patch.object(page, "_data_operations_component", create=True) as mock_component,
             ):
-                # 模拟组件的方法
-                mock_component._download_unified_data = MagicMock()
+                # 模拟组件的方�?                mock_component._download_unified_data = MagicMock()
                 
                 # 执行下载功能
                 page._download_unified_data()
 
-            # 验证调用 - 应该调用组件的方法
-            mock_component._download_unified_data.assert_called_once()
-            # 移除对 mock_is_running 的验证，因为新的实现不再调用它
-
+            # 验证调用 - 应该调用组件的方�?            mock_component._download_unified_data.assert_called_once()
+            # 移除�?mock_is_running 的验证，因为新的实现不再调用�?
 
 def test_run_incremental_update_task():
     """测试增量更新任务"""
 
-    from ui.pages.data_management_page import DataManagementPage
+    from zui.pages.data_management_page import DataManagementPage
 
-    # 创建模拟适配器
-
+    # 创建模拟适配�?
     mock_adapter_class = MagicMock()
 
     with (
@@ -198,8 +189,7 @@ def test_run_incremental_update_task():
         patch("streamlit.button", return_value=False),
         patch("services.unified_data_download_service.UnifiedDataDownloadService") as _mock_service_class,
     ):
-        # 创建模拟适配器实例
-
+        # 创建模拟适配器实�?
         mock_adapter = MagicMock()
 
         mock_adapter_class.return_value = mock_adapter
@@ -210,8 +200,7 @@ def test_run_incremental_update_task():
 
         page.data_adapter = mock_adapter
 
-        # 模拟统一数据状态服务
-
+        # 模拟统一数据状态服�?
         with (
             patch(
                 "services.unified_data_status_service.unified_data_status_service.analyze_data_status_and_gaps"
@@ -220,13 +209,14 @@ def test_run_incremental_update_task():
         ):
             from datetime import datetime
 
-            from infra.int_services.i_gap_analysis_service import (
-                GapInfo,
-                UnifiedGapAnalysisResult,
-            )
-            from services.unified_data_status_service import (
+            from zservices.unified_data_status_service import (
                 DataStatusInfo,
                 DataStatusLevel,
+            )
+
+            from zservices.interfaces.i_gap_analysis_service import (
+                GapInfo,
+                UnifiedGapAnalysisResult,
             )
 
             # 创建模拟数据
@@ -270,17 +260,14 @@ def test_run_incremental_update_task():
             # 执行增量更新（模拟方法不存在的情况）
 
             try:
-                # 由于_run_incremental_update_task方法不存在，我们模拟其行为
-
-                # 验证适配器的get_task_status方法被调用
-
+                # 由于_run_incremental_update_task方法不存在，我们模拟其行�?
+                # 验证适配器的get_task_status方法被调�?
                 status = mock_adapter.get_task_status()
 
                 assert status is not None
 
             except Exception:
-                # 允许某些预期的异常
-
+                # 允许某些预期的异�?
                 pass
 
             # 验证基本调用
@@ -290,15 +277,14 @@ def test_run_incremental_update_task():
 
 def test_get_stock_symbols_for_download():
     """测试获取股票代码列表功能"""
-    # 创建模拟适配器
-    mock_adapter = MagicMock()
+    # 创建模拟适配�?    mock_adapter = MagicMock()
 
     with patch("ui.pages.data_management_page.DataDownloadAdapter", return_value=mock_adapter):
         with patch("streamlit.session_state", {}):
             # 创建页面实例
             page = DataManagementPage()
 
-            # 创建符合契约的 SymbolResult 对象
+            # 创建符合契约�?SymbolResult 对象
             from contracts.symbol_service_contracts import SymbolResult, SymbolType
             mock_result = SymbolResult(
                 symbols=["000001.SZ", "000002.SZ", "600000.SH"],
@@ -325,16 +311,14 @@ def test_get_stock_symbols_for_download():
                     assert "000002.SZ" in symbols
                     assert "600000.SH" in symbols
                     
-                    # 验证服务被正确调用
-                    mock_class.assert_called_once()
+                    # 验证服务被正确调�?                    mock_class.assert_called_once()
                     mock_symbol_service_instance.get_stock_symbols.assert_called_once()
                     mock_config_class.assert_called_once()
 
 
 def test_get_stock_symbols_for_download_exception():
-    """测试获取股票代码列表功能的异常处理"""
-    # 创建模拟适配器
-    mock_adapter = MagicMock()
+    """测试获取股票代码列表功能的异常处�?""
+    # 创建模拟适配�?    mock_adapter = MagicMock()
 
     with patch("ui.pages.data_management_page.DataDownloadAdapter", return_value=mock_adapter):
         with patch("streamlit.session_state", {}):
@@ -354,21 +338,19 @@ def test_get_stock_symbols_for_download_exception():
                 # 测试异常处理
                 symbols = page._get_stock_symbols_for_download()
 
-                # 验证返回空列表
-                assert symbols == []
+                # 验证返回空列�?                assert symbols == []
 
 
 def test_get_index_symbols_for_download():
     """测试获取指数代码列表功能"""
-    # 创建模拟适配器
-    mock_adapter = MagicMock()
+    # 创建模拟适配�?    mock_adapter = MagicMock()
 
     with patch("ui.pages.data_management_page.DataDownloadAdapter", return_value=mock_adapter):
         with patch("streamlit.session_state", {}):
             # 创建页面实例
             page = DataManagementPage()
 
-            # 创建符合契约的 SymbolResult 对象
+            # 创建符合契约�?SymbolResult 对象
             from contracts.symbol_service_contracts import SymbolResult, SymbolType
             mock_result = SymbolResult(
                 symbols=["000001.SH", "399001.SZ"],
@@ -394,16 +376,14 @@ def test_get_index_symbols_for_download():
                     assert "000001.SH" in symbols
                     assert "399001.SZ" in symbols
                     
-                    # 验证服务被正确调用
-                    mock_class.assert_called_once()
+                    # 验证服务被正确调�?                    mock_class.assert_called_once()
                     mock_symbol_service_instance.get_index_symbols.assert_called_once()
                     mock_config_class.assert_called_once()
 
 
 def test_get_index_symbols_for_download_exception():
     """测试获取指数代码列表异常处理"""
-    # 创建模拟适配器
-    mock_adapter = MagicMock()
+    # 创建模拟适配�?    mock_adapter = MagicMock()
 
     with patch("ui.pages.data_management_page.DataDownloadAdapter", return_value=mock_adapter):
         with patch("streamlit.session_state", {}):
@@ -429,14 +409,12 @@ def test_get_index_symbols_for_download_exception():
                         assert "000300.SH" in symbols
                         assert "000905.SH" in symbols
 
-                        # 验证错误信息被显示
-                        mock_error.assert_called_once()
+                        # 验证错误信息被显�?                        mock_error.assert_called_once()
 
 
 def test_is_download_task_running():
-    """测试下载任务运行状态检查"""
-    # 创建模拟适配器
-    mock_adapter = MagicMock()
+    """测试下载任务运行状态检�?""
+    # 创建模拟适配�?    mock_adapter = MagicMock()
 
     with patch("ui.pages.data_management_page.DataDownloadAdapter", return_value=mock_adapter):
         with patch("streamlit.session_state", {}):
@@ -447,21 +425,18 @@ def test_is_download_task_running():
             with patch("ui.services.unified_status_query_service.unified_status_service") as mock_status_service:
                 mock_status_service.is_any_download_running.return_value = False
 
-                # 测试检查下载状态
-                is_running = page._is_download_task_running()
+                # 测试检查下载状�?                is_running = page._is_download_task_running()
 
                 # 验证结果
                 assert isinstance(is_running, bool)
                 assert not is_running
 
-                # 验证服务被调用
-                mock_status_service.is_any_download_running.assert_called_once()
+                # 验证服务被调�?                mock_status_service.is_any_download_running.assert_called_once()
 
 
 def test_refresh_all_caches():
-    """测试刷新所有缓存功能"""
-    # 创建模拟适配器
-    mock_adapter = MagicMock()
+    """测试刷新所有缓存功�?""
+    # 创建模拟适配�?    mock_adapter = MagicMock()
 
     with patch("ui.pages.data_management_page.DataDownloadAdapter", return_value=mock_adapter):
         with patch("streamlit.session_state", {}):
@@ -481,11 +456,9 @@ def test_refresh_all_caches():
                             # 测试刷新缓存
                             page._refresh_all_caches()
 
-                            # 验证 refresh_manager 的 refresh_all_caches 被调用
-                            mock_refresh_manager.refresh_all_caches.assert_called_once()
+                            # 验证 refresh_manager �?refresh_all_caches 被调�?                            mock_refresh_manager.refresh_all_caches.assert_called_once()
 
-                            # 验证成功消息被显示
-                            mock_success.assert_called_once_with("所有缓存已刷新")
+                            # 验证成功消息被显�?                            mock_success.assert_called_once_with("所有缓存已刷新")
 
 
 def test_validate_data_integrity_with_symbols():
@@ -502,11 +475,11 @@ def test_validate_data_integrity_with_symbols():
 
 
 def test_error_handling_in_init():
-    """测试初始化过程中的异常处理"""
+    """测试初始化过程中的异常处�?""
     with patch("streamlit.session_state", {}):
         # 模拟配置管理器初始化失败
         with patch("config.unified_config.UnifiedConfigManager", side_effect=Exception("Config error")):
-            with patch("core.system_status.SystemStatus", side_effect=Exception("System error")):
+            with patch("zservices.governance.service_orchestrator.ServiceOrchestrator", side_effect=Exception("System error")):
                 with patch(
                     "ui.utils.data_status_checker.DataStatusChecker",
                     side_effect=Exception("Checker error"),
@@ -514,17 +487,14 @@ def test_error_handling_in_init():
                     # 创建页面实例应该不会抛出异常
                     page = DataManagementPage()
 
-                    # 验证异常被正确处理
-                    assert page.config_manager is None
+                    # 验证异常被正确处�?                    assert page.config_manager is None
                     assert page.system_status is None
-                    assert page.data_dir == "/app/data"  # 默认值
-
+                    assert page.data_dir == "/app/data"  # 默认�?
 
 def test_download_unified_data_error_handling():
-    """测试统一数据下载的异常处理 - 已迁移到DataOperationsComponent"""
-    # 此测试保留用于验证向后兼容，但不再测试实际方法
-    # 新的错误处理逻辑由DataOperationsComponent提供
-    from ui.pages.data_management_page import DataManagementPage
+    """测试统一数据下载的异常处�?- 已迁移到DataOperationsComponent"""
+    # 此测试保留用于验证向后兼容，但不再测试实际方�?    # 新的错误处理逻辑由DataOperationsComponent提供
+    from zui.pages.data_management_page import DataManagementPage
 
     # 验证页面能正常初始化
     page = DataManagementPage()
@@ -532,16 +502,15 @@ def test_download_unified_data_error_handling():
 
 
 def test_data_operations_component_unified_download_confirmation():
-    """测试DataOperationsComponent统一下载的确认流程"""
+    """测试DataOperationsComponent统一下载的确认流�?""
     from contracts.ui_components import RenderContext
-    from ui.components.data_management.data_operations import DataOperationsComponent
+    from zui.components.data_management.data_operations import DataOperationsComponent
 
     # 创建模拟服务
     mock_data_adapter = MagicMock()
     mock_refresh_manager = MagicMock()
 
-    # 设置干运行返回结果
-    mock_data_adapter.trigger_unified_download.return_value = {
+    # 设置干运行返回结�?    mock_data_adapter.trigger_unified_download.return_value = {
         "success": True,
         "total_gaps": 5,
         "estimated_time": "10分钟",
@@ -562,15 +531,13 @@ def test_data_operations_component_unified_download_confirmation():
                         # 第一次调用：应该执行dry-run分析
                         component._download_unified_data()
 
-                        # 验证dry-run被调用
-                        assert mock_data_adapter.trigger_unified_download.call_count == 3  # 三种数据类型
+                        # 验证dry-run被调�?                        assert mock_data_adapter.trigger_unified_download.call_count == 3  # 三种数据类型
 
                         # 验证所有调用都是dry_run=True
                         for call in mock_data_adapter.trigger_unified_download.call_args_list:
                             assert call[1]["dry_run"] is True
 
-                        # 验证session_state被设置
-                        assert "unified_download_analysis" in mock_session_state
+                        # 验证session_state被设�?                        assert "unified_download_analysis" in mock_session_state
 
                         # 验证页面重新运行
                         mock_rerun.assert_called_once()
@@ -579,15 +546,14 @@ def test_data_operations_component_unified_download_confirmation():
 def test_data_operations_component_confirmation_stage():
     """测试DataOperationsComponent确认阶段的显示和按钮功能"""
     from contracts.ui_components import RenderContext
-    from ui.components.data_management.data_operations import DataOperationsComponent
-    from ui.components.download_entry import DownloadEntry
+    from zui.components.data_management.data_operations import DataOperationsComponent
+    from zui.components.download_entry import DownloadEntry
 
     # 创建模拟服务
     mock_data_adapter = MagicMock()
     mock_refresh_manager = MagicMock()
 
-    # 模拟已有的分析结果
-    analysis_results = [
+    # 模拟已有的分析结�?    analysis_results = [
         {"data_type": "STOCK", "result": {"success": True, "total_gaps": 3}},
         {"data_type": "FUND", "result": {"success": True, "total_gaps": 2}},
     ]
@@ -611,11 +577,9 @@ def test_data_operations_component_confirmation_stage():
                             # 调用确认阶段
                             component._download_unified_data()
 
-                            # 验证确认按钮被创建
-                            mock_button.assert_called()
+                            # 验证确认按钮被创�?                            mock_button.assert_called()
 
-                            # 验证后台下载被启动
-                            mock_start_download.assert_called_once()
+                            # 验证后台下载被启�?                            mock_start_download.assert_called_once()
 
                             # 验证启动参数
                             call_args = mock_start_download.call_args
@@ -624,9 +588,9 @@ def test_data_operations_component_confirmation_stage():
 
 
 def test_data_operations_component_no_gaps_scenario():
-    """测试DataOperationsComponent无缺口场景"""
+    """测试DataOperationsComponent无缺口场�?""
     from contracts.ui_components import RenderContext
-    from ui.components.data_management.data_operations import DataOperationsComponent
+    from zui.components.data_management.data_operations import DataOperationsComponent
 
     # 创建模拟服务
     mock_data_adapter = MagicMock()
@@ -648,43 +612,41 @@ def test_data_operations_component_no_gaps_scenario():
                 # 调用方法
                 component._download_unified_data()
 
-                # 验证session_state被清理
-                assert "unified_download_analysis" not in mock_session_state
+                # 验证session_state被清�?                assert "unified_download_analysis" not in mock_session_state
 
 
 if __name__ == "__main__":
     print("运行 DataManagementPage 测试...")
 
-    # 运行所有测试
-    test_data_management_page_init()
-    print("✅ test_data_management_page_init 通过")
+    # 运行所有测�?    test_data_management_page_init()
+    print("�?test_data_management_page_init 通过")
 
     test_get_stock_symbols_for_download()
-    print("✅ test_get_stock_symbols_for_download 通过")
+    print("�?test_get_stock_symbols_for_download 通过")
 
     test_get_stock_symbols_for_download_exception()
-    print("✅ test_get_stock_symbols_for_download_exception 通过")
+    print("�?test_get_stock_symbols_for_download_exception 通过")
 
     test_get_index_symbols_for_download()
-    print("✅ test_get_index_symbols_for_download 通过")
+    print("�?test_get_index_symbols_for_download 通过")
 
     test_get_index_symbols_for_download_exception()
-    print("✅ test_get_index_symbols_for_download_exception 通过")
+    print("�?test_get_index_symbols_for_download_exception 通过")
 
     test_is_download_task_running()
-    print("✅ test_is_download_task_running 通过")
+    print("�?test_is_download_task_running 通过")
 
     test_run_incremental_update_task()
-    print("✅ test_run_incremental_update_task 通过")
+    print("�?test_run_incremental_update_task 通过")
 
     # 新增的DataOperationsComponent测试
     test_data_operations_component_unified_download_confirmation()
-    print("✅ test_data_operations_component_unified_download_confirmation 通过")
+    print("�?test_data_operations_component_unified_download_confirmation 通过")
 
     test_data_operations_component_confirmation_stage()
-    print("✅ test_data_operations_component_confirmation_stage 通过")
+    print("�?test_data_operations_component_confirmation_stage 通过")
 
     test_data_operations_component_no_gaps_scenario()
-    print("✅ test_data_operations_component_no_gaps_scenario 通过")
+    print("�?test_data_operations_component_no_gaps_scenario 通过")
 
-    print("🎉 所有测试通过！")
+    print("🎉 所有测试通过�?)

@@ -1,0 +1,600 @@
+"""增强数据管理器实现
+通过适配器模式包装现有的UnifiedDataManager,
+提供符合IDataManager接口的统一访问方式.
+确保向后兼容性和架构一致性.
+"""
+from datetime import datetime
+from typing import Any
+
+try:
+    import pandas as pd
+except ImportError:
+    pd = None
+
+from zinfra.base.unified_base_manager import UnifiedBaseManager
+
+try:
+    from zinfra.interfaces.i_cache_manager import ICacheManager
+except ImportError:
+    ICacheManager = None
+from zinfra.interfaces.i_data_manager import IDataManager
+from zinfra.persistence.unified_data_manager import UnifiedDataManager
+
+
+class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
+    """增强数据管理器实现
+
+    通过适配器模式包装现有的UnifiedDataManager,
+    提供符合IDataManager接口的统一访问方式.
+    使用项目统一的DI容器和配置管理.
+    """
+
+    def __init__(
+        self,
+        enhanced_manager: UnifiedDataManager | None = None,
+        cache_manager = None,
+        validation_provider: Any = None,
+        config_manager=None,
+        **kwargs,
+    ):
+        """初始化数据管理器实现
+
+        Args:
+            enhanced_manager: 现有增强数据管理器实例
+            cache_manager: 缓存管理器实例
+            validation_provider: 验证服务提供者
+            config_manager: 统一配置管理器
+            **kwargs: 其他初始化参数
+
+        """
+        super().__init__(
+            "enhanced_data_manager",
+            config=config_manager.get_config("enhanced_data_manager", {})
+            if config_manager else None,
+            config_manager=config_manager,
+        )
+
+        # 使用现有实例或通过DI容器获取新实例
+        if enhanced_manager is not None:
+            self._enhanced_manager = enhanced_manager
+        else:
+            # 通过DI容器获取UnifiedDataManager实例
+            try:
+                from zinfra.di.service_locator import get_service_locator
+                service_locator = get_service_locator()
+                self._enhanced_manager = service_locator.get_service("unified_data_manager")
+            except Exception as e:
+                self.logger.warning(f"通过DI容器获取UnifiedDataManager失败: {e}")
+                self._enhanced_manager = UnifiedDataManager(**kwargs)
+
+        # 获取缓存管理器（通过DI容器）
+        if cache_manager is not None:
+            self._cache_manager = cache_manager
+        else:
+            try:
+                from zinfra.di.service_locator import get_service_locator
+                service_locator = get_service_locator()
+                self._cache_manager = service_locator.get_service("cache_manager")
+            except Exception as e:
+                self.logger.warning(f"通过DI容器获取缓存管理器失败: {e}")
+                self._cache_manager = None
+
+        # 设置验证服务提供者
+        self._validation_provider = validation_provider
+        self._validation_service = None
+
+        # 初始化审计字段
+        self._init_trace_id = self._generate_trace_id()
+        self._service_start_time = datetime.now()
+
+        self.logger.info(
+            f"增强数据管理器初始化完成: {self.manager_name}",
+            extra={
+                "trace_id": self._init_trace_id,
+                "service_name": self.manager_name,
+                "start_time": self._service_start_time.isoformat(),
+            },
+        )
+
+    def _get_default_config(self) -> dict[str, Any]:
+        """获取默认配置"""
+        return {
+            "cache_enabled": True,
+            "cache_ttl": 3600,  # 1小时
+            "validation_enabled": True,
+            "max_retry_attempts": 3,
+            "retry_delay": 1.0,
+            "timeout": 30.0,
+            "batch_size": 100,
+            "data_sources": ["local", "remote"],
+            "fallback_enabled": True,
+        }
+
+    def _initialize(self, **kwargs) -> None:
+        """执行子类特定的初始化"""
+        # 初始化逻辑已经在__init__中完成
+        # 这里只需要标记初始化成功
+
+    def _generate_trace_id(self) -> str:
+        """生成追踪ID"""
+        import uuid
+        return str(uuid.uuid4())
+
+    def get_available_symbols(self, data_type: str = "stock") -> list[str]:
+        """获取可用的股票/指数代码列表"""
+        try:
+            return self._enhanced_manager.get_available_symbols(data_type)
+        except Exception as e:
+            self.logger.error(
+                f"获取可用代码列表失败: {e}",
+                extra={
+                    "trace_id": self._generate_trace_id(),
+                    "data_type": data_type,
+                    "error": str(e),
+                },
+            )
+            # 返回默认测试符号列表
+            if data_type == "stock":
+                return ["000001.SZ", "000002.SZ", "600000.SH", "600036.SH"]
+            if data_type == "index":
+                return ["000001.SH", "399001.SZ", "399006.SZ"]
+            return []
+
+    def get_data_range(self, symbol: str) -> dict[str, Any]:
+        """获取数据时间范围"""
+        try:
+            return self._enhanced_manager.get_data_range(symbol)
+        except Exception as e:
+            self.logger.error(
+                f"获取数据范围失败: {e}",
+                extra={
+                    "trace_id": self._generate_trace_id(),
+                    "symbol": symbol,
+                    "error": str(e),
+                },
+            )
+            return {"status": "error", "error": str(e)}
+
+    def get_latest_trading_date(self) -> tuple[str, str]:
+        """获取最新交易日期"""
+        try:
+            today = datetime.now().strftime("%Y-%m-%d")
+            return today, today
+        except Exception as e:
+            self.logger.error(
+                f"获取最新交易日期失败: {e}",
+                extra={
+                    "trace_id": self._generate_trace_id(),
+                    "error": str(e),
+                },
+            )
+            return "", ""
+
+    def get_stock_data(
+        self,
+        symbol: str,
+        start_date: str | datetime,
+        end_date: str | datetime,
+        frequency: str = "daily",
+        **kwargs,
+    ):
+        """获取股票数据
+
+        Args:
+            symbol: 股票代码
+            start_date: 开始日期
+            end_date: 结束日期
+            frequency: 数据频率 (daily, 1min, 5min等)
+            **kwargs: 其他参数
+
+        Returns:
+            股票数据, 失败返回None
+
+        """
+        try:
+            # 转换日期格式
+            if isinstance(start_date, datetime):
+                start_date = start_date.strftime("%Y-%m-%d")
+            if isinstance(end_date, datetime):
+                end_date = end_date.strftime("%Y-%m-%d")
+
+            return self._enhanced_manager.load_stock_data(
+                symbol=symbol, start_date=start_date, end_date=end_date, **kwargs,
+            )
+        except Exception as e:
+            self.logger.error(
+                f"获取股票数据失败: {e}",
+                extra={
+                    "trace_id": self._generate_trace_id(),
+                    "symbol": symbol,
+                    "start_date": start_date,
+                    "end_date": end_date,
+                    "frequency": frequency,
+                    "error": str(e),
+                },
+            )
+            return None
+
+    def get_index_data(
+        self,
+        index_code: str,
+        start_date: str | datetime,
+        end_date: str | datetime,
+        frequency: str = "daily",
+        **kwargs,
+    ) -> pd.DataFrame | None:
+        """获取指数数据
+
+        Args:
+            index_code: 指数代码
+            start_date: 开始日期
+            end_date: 结束日期
+            frequency: 数据频率
+            **kwargs: 其他参数
+
+        Returns:
+            指数数据DataFrame, 失败返回None
+
+        """
+        try:
+            # 转换日期格式
+            if isinstance(start_date, datetime):
+                start_date = start_date.strftime("%Y-%m-%d")
+            if isinstance(end_date, datetime):
+                end_date = end_date.strftime("%Y-%m-%d")
+
+            # 使用现有数据加载器获取指数数据
+            return self._enhanced_manager.data_loader.load_index_data(
+                symbol=index_code, start_date=start_date, end_date=end_date, **kwargs,
+            )
+        except Exception as e:
+            self.logger.error(
+                f"获取指数数据失败: {e}",
+                extra={
+                    "trace_id": self._generate_trace_id(),
+                    "index_code": index_code,
+                    "start_date": start_date,
+                    "end_date": end_date,
+                    "frequency": frequency,
+                    "error": str(e),
+                },
+            )
+            return None
+
+    def get_financial_data(
+        self, symbol: str, report_type: str = "annual", **kwargs,
+    ) -> pd.DataFrame | None:
+        """获取财务数据
+
+        Args:
+            symbol: 股票代码
+            report_type: 报告类型 (annual, quarterly)
+            **kwargs: 其他参数
+
+        Returns:
+            财务数据DataFrame, 失败返回None
+
+        """
+        try:
+            # 通过现有接口获取财务数据
+            fund_data = self._enhanced_manager.get_fund_data(symbol=symbol, **kwargs)
+            if fund_data is not None:
+                if isinstance(fund_data, dict):
+                    return fund_data.get(report_type)
+                if isinstance(fund_data, pd.DataFrame):
+                    return fund_data
+                return fund_data
+        except Exception as e:
+            self.logger.error(
+                f"获取财务数据失败: {e}",
+                extra={
+                    "trace_id": self._generate_trace_id(),
+                    "symbol": symbol,
+                    "report_type": report_type,
+                    "error": str(e),
+                },
+            )
+            return None
+
+    def get_multiple_stocks_data(
+        self,
+        symbols: list[str],
+        start_date: str | datetime,
+        end_date: str | datetime,
+        frequency: str = "daily",
+        **kwargs,
+    ) -> dict[str, pd.DataFrame]:
+        """批量获取多只股票数据
+
+        Args:
+            symbols: 股票代码列表
+            start_date: 开始日期
+            end_date: 结束日期
+            frequency: 数据频率
+            **kwargs: 其他参数
+
+        Returns:
+            股票代码数据DataFrame映射
+
+        """
+        try:
+            # 转换日期格式
+            if isinstance(start_date, datetime):
+                start_date = start_date.strftime("%Y-%m-%d")
+            if isinstance(end_date, datetime):
+                end_date = end_date.strftime("%Y-%m-%d")
+
+            return self._enhanced_manager.load_stock_pool_data(
+                symbols=symbols, start_date=start_date, end_date=end_date, **kwargs,
+            )
+        except Exception as e:
+            self.logger.error(
+                f"批量获取股票数据失败: {e}",
+                extra={
+                    "trace_id": self._generate_trace_id(),
+                    "symbols_count": len(symbols),
+                    "start_date": start_date,
+                    "end_date": end_date,
+                    "frequency": frequency,
+                    "error": str(e),
+                },
+            )
+            return {}
+
+    async def get_batch_stock_data(
+        self,
+        symbols: list[str],
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs,
+    ) -> dict[str, pd.DataFrame]:
+        """批量获取股票数据(异步版本)
+
+        Args:
+            symbols: 股票代码列表
+            start_date: 开始日期
+            end_date: 结束日期
+            **kwargs: 其他参数
+
+        Returns:
+            股票数据字典
+
+        """
+        return self.get_multiple_stocks_data(
+            symbols=symbols,
+            start_date=start_date or "2020-01-01",
+            end_date=end_date or datetime.now().strftime("%Y-%m-%d"),
+            **kwargs,
+        )
+
+    async def get_batch_index_data(
+        self,
+        symbols: list[str],
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs,
+    ) -> dict[str, pd.DataFrame]:
+        """批量获取指数数据
+
+        Args:
+            symbols: 指数代码列表
+            start_date: 开始日期
+            end_date: 结束日期
+            **kwargs: 其他参数
+
+        Returns:
+            指数数据字典
+
+        """
+        try:
+            results = {}
+            for symbol in symbols:
+                # 确保日期参数不为None
+                actual_start_date = start_date or "2020-01-01"
+                actual_end_date = end_date or datetime.now().strftime("%Y-%m-%d")
+
+                data = self.get_index_data(
+                    symbol=symbol,
+                    start_date=actual_start_date,
+                    end_date=actual_end_date,
+                    **kwargs,
+                )
+                if data is not None:
+                    results[symbol] = data
+            return results
+        except Exception as e:
+            self.logger.error(
+                f"批量获取指数数据失败: {e}",
+                extra={
+                    "trace_id": self._generate_trace_id(),
+                    "symbols_count": len(symbols),
+                    "start_date": start_date,
+                    "end_date": end_date,
+                    "error": str(e),
+                },
+            )
+            return {}
+
+    def validate_data(self, data: pd.DataFrame, data_type: str = "stock") -> bool:
+        """验证数据完整性和有效性（向后兼容方法）
+        Args:
+            data: 待验证的数据
+            data_type: 数据类型 (stock, index, financial)
+
+        Returns:
+            验证是否通过
+
+        Warning:
+            此方法已弃用, 建议使用get_validation_service()获取统一验证服务实例
+
+        """
+        import warnings
+        warnings.warn(
+            "validate_data方法已弃用，请使用get_validation_service()",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+
+        try:
+            # 使用统一验证服务进行验证
+            validation_service = self.get_validation_service()
+            if validation_service is not None:
+                result = validation_service.validate_dataframe(data, data_type)
+                return result.is_valid if hasattr(result, "is_valid") else False
+            # 如果没有验证服务, 进行基本验证
+            return self.validate_data_integrity(data)
+        except Exception as e:
+            self._logger.error(f"数据验证失败: {e}")
+            return False
+
+    def get_validation_service(self) -> Any:
+        """获取验证服务实例"""
+        try:
+            return self._validation_service
+        except Exception as e:
+            self.logger.error(
+                f"获取验证服务失败: {e}",
+                extra={
+                    "trace_id": self._generate_trace_id(),
+                    "error": str(e),
+                },
+            )
+            return None
+
+    def validate_data_integrity(self, symbol: str, data_type: str = "stock") -> dict[str, Any]:
+        """验证数据完整性"""
+        try:
+            if self._validation_service:
+                return self._validation_service.validate_data_integrity(symbol, data_type)
+            return {"status": "warning", "message": "验证服务未配置"}
+        except Exception as e:
+            self.logger.error(
+                f"验证数据完整性失败: {e}",
+                extra={
+                    "trace_id": self._generate_trace_id(),
+                    "symbol": symbol,
+                    "data_type": data_type,
+                    "error": str(e),
+                },
+            )
+            return {"status": "error", "error": str(e)}
+
+    def clear_cache(self) -> bool:
+        """清空缓存"""
+        try:
+            if hasattr(self._enhanced_manager, "clear_cache"):
+                return self._enhanced_manager.clear_cache()
+            return True
+        except Exception as e:
+            self.logger.error(
+                f"清空缓存失败: {e}",
+                extra={
+                    "trace_id": self._generate_trace_id(),
+                    "error": str(e),
+                },
+            )
+            return False
+
+    def get_cache_stats(self) -> dict[str, Any]:
+        """获取缓存统计信息"""
+        try:
+            if hasattr(self._enhanced_manager, "get_cache_stats"):
+                return self._enhanced_manager.get_cache_stats()
+            return {"status": "not_supported"}
+        except Exception as e:
+            self.logger.error(
+                f"获取缓存统计失败: {e}",
+                extra={
+                    "trace_id": self._generate_trace_id(),
+                    "error": str(e),
+                },
+            )
+            return {"status": "error", "error": str(e)}
+
+    def health_check(self) -> dict[str, Any]:
+        """健康检查"""
+        try:
+            health_info = {
+                "service_name": self.manager_name,
+                "status": "healthy",
+                "timestamp": datetime.now().isoformat(),
+                "enhanced_manager_status": "unknown",
+            }
+
+            # 检查底层管理器状态
+            if self._enhanced_manager:
+                if hasattr(self._enhanced_manager, "health_check"):
+                    enhanced_health = self._enhanced_manager.health_check()
+                    health_info["enhanced_manager_status"] = enhanced_health.get(
+                        "status", "unknown",
+                    )
+                else:
+                    health_info["enhanced_manager_status"] = "healthy"
+
+            return health_info
+        except Exception as e:
+            self.logger.error(
+                f"健康检查失败: {e}",
+                extra={
+                    "trace_id": self._generate_trace_id(),
+                    "service_name": self.manager_name,
+                    "error": str(e),
+                },
+            )
+            return {
+                "service_name": self.service_name,
+                "status": "unhealthy",
+                "error": str(e),
+                "timestamp": datetime.now().isoformat(),
+            }
+
+    def get_data(
+        self,
+        symbol: str,
+        start_date: str,
+        end_date: str,
+        data_type: str = "stock",
+        fields: list[str] = None,
+    ) -> pd.DataFrame:
+        """通用数据获取方法"""
+        try:
+            if data_type == "stock":
+                return self.get_stock_data(symbol, start_date, end_date, fields)
+            if data_type == "index":
+                return self.get_index_data(symbol, start_date, end_date, fields)
+            if data_type == "financial":
+                return self.get_financial_data(symbol, start_date, end_date, fields)
+            raise ValueError(f"不支持的数据类型: {data_type}")
+        except Exception as e:
+            self.logger.error(
+                f"获取数据失败: {e}",
+                extra={
+                    "trace_id": self._generate_trace_id(),
+                    "symbol": symbol,
+                    "start_date": start_date,
+                    "end_date": end_date,
+                    "data_type": data_type,
+                    "fields": fields,
+                    "error": str(e),
+                },
+            )
+            return pd.DataFrame()
+
+    def save_data(self, symbol: str, data: pd.DataFrame, data_type: str = "stock") -> bool:
+        """保存数据"""
+        try:
+            if hasattr(self._enhanced_manager, "save_data"):
+                return self._enhanced_manager.save_data(symbol, data, data_type)
+            return False
+        except Exception as e:
+            self.logger.error(
+                f"保存数据失败: {e}",
+                extra={
+                    "trace_id": self._generate_trace_id(),
+                    "symbol": symbol,
+                    "data_type": data_type,
+                    "data_shape": data.shape if data is not None else None,
+                    "error": str(e),
+                },
+            )
+            return False

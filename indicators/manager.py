@@ -9,26 +9,25 @@ from .base import BaseIndicator
 
 
 class IndicatorManager:
-    """
-    Manages the loading and calculation of technical indicators.
+    """Manages the loading and calculation of technical indicators.
     """
 
     def __init__(self, indicators_dir: str = "indicators"):
-        """
-        Initializes the IndicatorManager.
+        """Initializes the IndicatorManager.
 
         Args:
             indicators_dir (str): The directory where indicator modules are located.
+
         """
         self.indicators_package_name = indicators_dir
         self.indicators: dict[str, type[BaseIndicator]] = self._load_indicators()
 
     def _load_indicators(self) -> dict[str, type[BaseIndicator]]:
-        """
-        Dynamically loads all indicator classes from the specified package.
+        """Dynamically loads all indicator classes from the specified package.
 
         Returns:
             A dictionary mapping indicator names to their corresponding classes.
+
         """
         indicators: dict[str, type[BaseIndicator]] = {}
         try:
@@ -38,7 +37,7 @@ class IndicatorManager:
                     continue
                 try:
                     module = importlib.import_module(
-                        f".{module_name}", package=self.indicators_package_name
+                        f".{module_name}", package=self.indicators_package_name,
                     )
                     for name, obj in inspect.getmembers(module):
                         if (
@@ -56,10 +55,9 @@ class IndicatorManager:
         return indicators
 
     def calculate(
-        self, data: pd.DataFrame, indicator_configs: list[dict[str, Any]]
+        self, data: pd.DataFrame, indicator_configs: list[dict[str, Any]],
     ) -> pd.DataFrame:
-        """
-        Calculates the specified indicators on the given data.
+        """Calculates the specified indicators on the given data.
 
         Args:
             data (pd.DataFrame): DataFrame with price data.
@@ -72,6 +70,7 @@ class IndicatorManager:
 
         Returns:
             pd.DataFrame: DataFrame with the calculated indicators added.
+
         """
         df = data.copy()
         for config in indicator_configs:
@@ -93,10 +92,9 @@ class IndicatorManager:
         return df
 
     def calculate_indicators(
-        self, data: pd.DataFrame, indicators: list[str]
+        self, data: pd.DataFrame, indicators: list[str],
     ) -> dict[str, pd.Series]:
-        """
-        计算指定的技术指标（为测试兼容性添加的方法）
+        """计算指定的技术指标（为测试兼容性添加的方法）
 
         Args:
             data (pd.DataFrame): 价格数据
@@ -104,6 +102,7 @@ class IndicatorManager:
 
         Returns:
             dict[str, pd.Series]: 指标名称到计算结果的映射
+
         """
         result = {}
         for indicator_name in indicators:

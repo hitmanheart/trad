@@ -1,31 +1,27 @@
 import threading
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import pandas as pd
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 
-from core.base.unified_base_manager import UnifiedBaseManager
 from trad_data.loader.data_loader import DataLoader
-
-if TYPE_CHECKING:
-    pass
+from zinfra.base.unified_base_manager import UnifiedBaseManager
 
 
 class StockPoolManager(UnifiedBaseManager):
-    """
-    股票池管理器，负责筛选非垃圾股并维护股票池
+    """股票池管理器，负责筛选非垃圾股并维护股票池
     继承BaseManager以统一配置管理和初始化模式
     """
 
     def _initialize(self, data_cache: Any | None = None, **kwargs) -> None:
-        """
-        股票池管理器特定的初始化逻辑
+        """股票池管理器特定的初始化逻辑
 
         Args:
             data_cache: 数据缓存实例
             **kwargs: 其他初始化参数
+
         """
         # 保持向后兼容的属性名
         self.cm = self.config_manager
@@ -89,9 +85,42 @@ class StockPoolManager(UnifiedBaseManager):
         if self._auto_retry_enabled:
             self.start_auto_retry()
 
-    def __del__(self):
+    def _get_default_config(self) -> dict[str, Any]:
+        """获取股票池管理器的默认配置
+        
+        Returns:
+            默认配置字典
+
         """
-        析构函数，确保调度器正确关闭
+        return {
+            "stock_pool": {
+                # 垃圾股筛选参数
+                "st_threshold": True,  # 排除ST/*ST股票
+                "loss_threshold": 2,  # 排除连续亏损年数
+                "float_cap_threshold": 12,  # 流通市值阈值(亿)
+                "avg_volume_threshold": 5000,  # 日均成交额阈值(万元)
+                "price_threshold": 1,  # 股价阈值(元)
+                "delisting_risk": True,  # 排除有退市风险的股票
+                # 股票池更新频率(天)
+                "update_frequency": 30,
+            },
+            "data_cache": {
+                "enabled": True,
+                "ttl": 3600,  # 缓存过期时间(秒)
+            },
+            "retry": {
+                "max_daily_retries": 3,
+                "retry_interval_minutes": 60,
+                "auto_retry_enabled": True,
+            },
+            "fallback": {
+                "data_retention_days": 30,
+                "max_fallback_usage_days": 7,
+            },
+        }
+
+    def __del__(self):
+        """析构函数，确保调度器正确关闭
         """
         try:
             self.stop_auto_retry()
@@ -99,15 +128,13 @@ class StockPoolManager(UnifiedBaseManager):
             self.logger.warning(f"析构时发生异常: {e}")  # 记录析构时的异常
 
     def set_data_loader(self, data_loader: "DataLoader"):
-        """
-        注入 DataLoader 实例
+        """注入 DataLoader 实例
         :param data_loader: DataLoader实例
         """
         self.data_loader = data_loader
 
     def get_all_stocks(self) -> pd.DataFrame:
-        """
-        获取所有A股股票基本信息
+        """获取所有A股股票基本信息
         优先使用DataLoader，失败时尝试LocalLoader作为备用方案
         当天3次失败后自动使用历史数据
         :return: 股票基本信息DataFrame
@@ -144,8 +171,7 @@ class StockPoolManager(UnifiedBaseManager):
             return self._try_local_fallback()
 
     def _try_local_fallback(self) -> pd.DataFrame:
-        """
-        尝试使用LocalLoader作为备用方案获取股票基本信息
+        """尝试使用LocalLoader作为备用方案获取股票基本信息
         如果本地方案也失败，则尝试使用历史数据
         :return: 股票基本信息DataFrame
         """
@@ -162,12 +188,11 @@ class StockPoolManager(UnifiedBaseManager):
                 self._cache_current_data(stock_basic)
                 self._record_success(is_fallback=True)
                 return stock_basic
-            else:
-                error_msg = "LocalLoader也无法获取股票基本信息"
-                self.logger.warning(error_msg)
-                self._record_error(error_msg)
-                # 尝试使用历史数据作为最后的降级方案
-                return self._get_fallback_data()
+            error_msg = "LocalLoader也无法获取股票基本信息"
+            self.logger.warning(error_msg)
+            self._record_error(error_msg)
+            # 尝试使用历史数据作为最后的降级方案
+            return self._get_fallback_data()
 
         except Exception as e:
             error_msg = f"LocalLoader备用方案失败: {e}"
@@ -177,8 +202,7 @@ class StockPoolManager(UnifiedBaseManager):
             return self._get_fallback_data()
 
     def filter_junk_stocks(self, stocks: pd.DataFrame, lightweight: bool = False) -> pd.DataFrame:
-        """
-        筛选出非垃圾股
+        """筛选出非垃圾股
         :param stocks: 股票基本信息DataFrame
         :param lightweight: 是否使用轻量级筛选模式（仅基于基本信息，不调用历史数据API）
         :return: 筛选后的股票池DataFrame
@@ -215,7 +239,7 @@ class StockPoolManager(UnifiedBaseManager):
                 try:
                     # 获取最近几年的财务数据
                     financial_data = self.data_loader.get_financial_reports(
-                        symbol, years=loss_threshold
+                        symbol, years=loss_threshold,
                     )
                     if len(financial_data) >= loss_threshold:
                         consecutive_losses = 0
@@ -303,8 +327,7 @@ class StockPoolManager(UnifiedBaseManager):
         return filtered_stocks
 
     def get_all_stocks_full(self) -> pd.DataFrame:
-        """
-        获取全量A股股票数据（不进行垃圾股过滤）
+        """获取全量A股股票数据（不进行垃圾股过滤）
         用于新的下载逻辑，支持全量数据下载
         :return: 全量股票DataFrame
         """
@@ -318,8 +341,7 @@ class StockPoolManager(UnifiedBaseManager):
         return all_stocks
 
     def apply_junk_filter(self, stocks: pd.DataFrame) -> pd.DataFrame:
-        """
-        对股票列表应用垃圾股过滤
+        """对股票列表应用垃圾股过滤
         这是一个独立的过滤方法，可以在任何阶段调用
         :param stocks: 待过滤的股票DataFrame
         :return: 过滤后的股票DataFrame
@@ -333,8 +355,7 @@ class StockPoolManager(UnifiedBaseManager):
         return filtered_stocks
 
     def build_stock_pool(self, lightweight: bool = True) -> pd.DataFrame:
-        """
-        构建股票池
+        """构建股票池
         :param lightweight: 是否使用轻量级模式（默认True，避免大量API调用）
         :return: 股票池DataFrame
         """
@@ -356,8 +377,7 @@ class StockPoolManager(UnifiedBaseManager):
         return self.stock_pool
 
     def update_stock_pool(self, lightweight: bool = True) -> pd.DataFrame:
-        """
-        更新股票池
+        """更新股票池
         :param lightweight: 是否使用轻量级模式（默认True，避免大量API调用）
         :return: 更新后的股票池DataFrame
         """
@@ -375,8 +395,7 @@ class StockPoolManager(UnifiedBaseManager):
         return self.build_stock_pool(lightweight=lightweight)
 
     def get_stock_pool(self, lightweight: bool = True) -> pd.DataFrame:
-        """
-        获取股票池
+        """获取股票池
         :param lightweight: 是否使用轻量级模式（默认True，避免大量API调用）
         :return: 股票池DataFrame
         """
@@ -391,7 +410,7 @@ class StockPoolManager(UnifiedBaseManager):
                         self.stock_pool = cached_pool
                         mode_desc = "轻量级" if lightweight else "完整"
                         self.logger.info(
-                            f"从缓存加载{mode_desc}股票池，包含{len(self.stock_pool)}只股票"
+                            f"从缓存加载{mode_desc}股票池，包含{len(self.stock_pool)}只股票",
                         )
                         # 简单的过期检查
                         # 注意：更复杂的逻辑可能需要检查缓存的元数据中的时间戳
@@ -401,15 +420,13 @@ class StockPoolManager(UnifiedBaseManager):
 
             # 如果缓存没有或加载失败，则构建
             return self.build_stock_pool(lightweight=lightweight)
-        else:
-            # 检查是否需要更新
-            return self.update_stock_pool(lightweight=lightweight)
+        # 检查是否需要更新
+        return self.update_stock_pool(lightweight=lightweight)
 
     def load_all_stocks_data(
-        self, start_date: str, end_date: str, apply_filter: bool = False
+        self, start_date: str, end_date: str, apply_filter: bool = False,
     ) -> dict[str, pd.DataFrame]:
-        """
-        加载全量或过滤后的股票数据
+        """加载全量或过滤后的股票数据
         :param start_date: 开始日期
         :param end_date: 结束日期
         :param apply_filter: 是否应用垃圾股过滤
@@ -446,8 +463,7 @@ class StockPoolManager(UnifiedBaseManager):
         return stock_data
 
     def load_stock_pool_data(self, start_date: str, end_date: str) -> dict[str, pd.DataFrame]:
-        """
-        加载股票池中的所有股票数据（保持向后兼容）
+        """加载股票池中的所有股票数据（保持向后兼容）
         :param start_date: 开始日期
         :param end_date: 结束日期
         :return: 股票数据字典 {股票代码: 数据DataFrame}
@@ -455,8 +471,7 @@ class StockPoolManager(UnifiedBaseManager):
         return self.load_all_stocks_data(start_date, end_date, apply_filter=True)
 
     def _record_error(self, error_message: str) -> None:
-        """
-        记录错误状态
+        """记录错误状态
         :param error_message: 错误信息
         """
         current_time = datetime.now()
@@ -477,8 +492,7 @@ class StockPoolManager(UnifiedBaseManager):
                 self._consecutive_error_days += 1
 
     def _record_success(self, is_fallback: bool = False) -> None:
-        """
-        记录成功状态
+        """记录成功状态
         :param is_fallback: 是否为备用方案成功
         """
         current_time = datetime.now()
@@ -492,8 +506,7 @@ class StockPoolManager(UnifiedBaseManager):
         # 备用方案成功时，不完全重置错误状态，但记录成功时间
 
     def get_error_status(self) -> dict[str, Any]:
-        """
-        获取当前错误状态信息
+        """获取当前错误状态信息
         :return: 错误状态字典
         """
         return {
@@ -509,29 +522,25 @@ class StockPoolManager(UnifiedBaseManager):
         }
 
     def _get_status_level(self) -> str:
-        """
-        根据错误状态确定状态级别
+        """根据错误状态确定状态级别
         :return: 状态级别 ("OK", "WARNING", "ERROR", "CRITICAL")
         """
         if self._consecutive_error_days == 0:
             return "OK"
-        elif self._consecutive_error_days <= 3:
+        if self._consecutive_error_days <= 3:
             return "WARNING"
-        elif self._consecutive_error_days == 4:
+        if self._consecutive_error_days == 4:
             return "CRITICAL"
-        else:
-            return "ERROR"
+        return "ERROR"
 
     def should_stop_analysis(self) -> bool:
-        """
-        判断是否应该停止数据分析
+        """判断是否应该停止数据分析
         :return: True表示应该停止分析
         """
         return self._consecutive_error_days >= 4
 
     def start_auto_retry(self) -> None:
-        """
-        启动自动重试调度器
+        """启动自动重试调度器
         """
         if not self._auto_retry_enabled:
             self.logger.info("自动重试功能已禁用")
@@ -558,12 +567,11 @@ class StockPoolManager(UnifiedBaseManager):
 
             self._retry_scheduler.start()
             self.logger.info(
-                f"股票池自动重试调度器已启动，间隔: {self._retry_interval_minutes}分钟"
+                f"股票池自动重试调度器已启动，间隔: {self._retry_interval_minutes}分钟",
             )
 
     def stop_auto_retry(self) -> None:
-        """
-        停止自动重试调度器
+        """停止自动重试调度器
         """
         with self._retry_lock:
             if self._retry_scheduler is not None:
@@ -572,8 +580,7 @@ class StockPoolManager(UnifiedBaseManager):
                 self.logger.info("股票池自动重试调度器已停止")
 
     def _auto_retry_task(self) -> None:
-        """
-        自动重试任务的核心逻辑
+        """自动重试任务的核心逻辑
         """
         try:
             # 检查是否需要重试
@@ -589,7 +596,7 @@ class StockPoolManager(UnifiedBaseManager):
 
             if self._daily_retry_count >= self._max_daily_retries:
                 self.logger.warning(
-                    f"今日重试次数已达上限({self._max_daily_retries}次)，跳过本次重试"
+                    f"今日重试次数已达上限({self._max_daily_retries}次)，跳过本次重试",
                 )
                 return
 
@@ -614,8 +621,7 @@ class StockPoolManager(UnifiedBaseManager):
             # 异常情况下不需要再次增加计数，因为已经在开始时增加了
 
     def _should_retry(self) -> bool:
-        """
-        判断是否应该进行重试
+        """判断是否应该进行重试
         :return: True表示应该重试
         """
         # 如果没有错误，不需要重试
@@ -636,8 +642,7 @@ class StockPoolManager(UnifiedBaseManager):
         return True
 
     def get_retry_status(self) -> dict[str, Any]:
-        """
-        获取重试机制状态信息
+        """获取重试机制状态信息
         :return: 重试状态字典
         """
         return {
@@ -659,8 +664,7 @@ class StockPoolManager(UnifiedBaseManager):
         retry_interval_minutes: int = None,
         auto_retry_enabled: bool = None,
     ) -> None:
-        """
-        设置重试配置
+        """设置重试配置
         :param max_daily_retries: 每日最大重试次数
         :param retry_interval_minutes: 重试间隔(分钟)
         :param auto_retry_enabled: 是否启用自动重试
@@ -679,8 +683,7 @@ class StockPoolManager(UnifiedBaseManager):
                 self.start_auto_retry()
 
     def _should_use_fallback_data(self) -> bool:
-        """
-        判断是否应该使用历史数据
+        """判断是否应该使用历史数据
         当天重试次数达到上限时使用历史数据
         :return: 是否使用历史数据
         """
@@ -695,15 +698,14 @@ class StockPoolManager(UnifiedBaseManager):
         if self._daily_retry_count >= self._max_daily_retries:
             if self._has_valid_fallback_data():
                 self.logger.warning(
-                    f"当天重试次数已达上限({self._max_daily_retries})，使用历史数据"
+                    f"当天重试次数已达上限({self._max_daily_retries})，使用历史数据",
                 )
                 return True
 
         return False
 
     def _has_valid_fallback_data(self) -> bool:
-        """
-        检查是否有有效的历史数据
+        """检查是否有有效的历史数据
         :return: 是否有有效历史数据
         """
         if not self._fallback_data_cache:
@@ -721,8 +723,7 @@ class StockPoolManager(UnifiedBaseManager):
         return len(self._fallback_data_cache) > 0
 
     def _get_fallback_data(self) -> pd.DataFrame:
-        """
-        获取历史数据作为降级方案
+        """获取历史数据作为降级方案
         优先使用前1天的数据
         :return: 历史股票数据DataFrame
         """
@@ -744,7 +745,7 @@ class StockPoolManager(UnifiedBaseManager):
                 self._update_fallback_usage_stats(target_date)
 
                 self.logger.warning(
-                    f"使用{days_back}天前({date_key})的历史数据，连续使用历史数据{self._fallback_usage_days}天"
+                    f"使用{days_back}天前({date_key})的历史数据，连续使用历史数据{self._fallback_usage_days}天",
                 )
 
                 # 检查告警条件
@@ -756,8 +757,7 @@ class StockPoolManager(UnifiedBaseManager):
         return pd.DataFrame()
 
     def _cache_current_data(self, data: pd.DataFrame) -> None:
-        """
-        缓存当前成功获取的数据
+        """缓存当前成功获取的数据
         :param data: 当前股票数据
         """
         if data.empty:
@@ -779,8 +779,7 @@ class StockPoolManager(UnifiedBaseManager):
         self.logger.info(f"缓存当前数据: {date_key}, 数据量: {len(data)}")
 
     def _update_fallback_usage_stats(self, fallback_date: datetime.date) -> None:
-        """
-        更新降级使用统计
+        """更新降级使用统计
         :param fallback_date: 使用的历史数据日期
         """
         today = datetime.now().date()
@@ -795,26 +794,24 @@ class StockPoolManager(UnifiedBaseManager):
         self._last_fallback_date = today
 
     def _check_fallback_alerts(self) -> None:
-        """
-        检查降级使用告警条件
+        """检查降级使用告警条件
         连用3天告警，第4天严重告警并停止数据差异分析
         """
         if self._fallback_usage_days >= 4:
             # 第4天严重告警
             self.logger.error(
-                f"严重告警：连续使用历史数据{self._fallback_usage_days}天，数据差异分析功能已停止"
+                f"严重告警：连续使用历史数据{self._fallback_usage_days}天，数据差异分析功能已停止",
             )
             # 这里可以添加停止数据差异分析的逻辑
             # 由于用户确认其他功能继续，所以只记录日志
         elif self._fallback_usage_days >= 3:
             # 连用3天告警
             self.logger.warning(
-                f"告警：连续使用历史数据{self._fallback_usage_days}天，请检查数据源状态"
+                f"告警：连续使用历史数据{self._fallback_usage_days}天，请检查数据源状态",
             )
 
     def _cleanup_expired_cache(self) -> None:
-        """
-        清理过期的历史数据缓存
+        """清理过期的历史数据缓存
         """
         today = datetime.now().date()
         expired_keys = []
@@ -829,8 +826,7 @@ class StockPoolManager(UnifiedBaseManager):
             self.logger.info(f"清理过期历史数据: {key}")
 
     def get_fallback_status(self) -> dict[str, Any]:
-        """
-        获取历史数据降级状态
+        """获取历史数据降级状态
         :return: 降级状态信息
         """
         return {
@@ -845,15 +841,13 @@ class StockPoolManager(UnifiedBaseManager):
         }
 
     def _get_fallback_alert_level(self) -> str:
-        """
-        获取降级告警级别
+        """获取降级告警级别
         :return: 告警级别
         """
         if self._fallback_usage_days >= 4:
             return "CRITICAL"  # 严重告警
-        elif self._fallback_usage_days >= 3:
+        if self._fallback_usage_days >= 3:
             return "WARNING"  # 告警
-        elif self._fallback_usage_days > 0:
+        if self._fallback_usage_days > 0:
             return "INFO"  # 信息
-        else:
-            return "NORMAL"  # 正常
+        return "NORMAL"  # 正常

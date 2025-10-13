@@ -1,7 +1,7 @@
 import re
 from datetime import datetime
 
-from core.logging.log_config import get_logger
+from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
@@ -14,6 +14,7 @@ def validate_symbol(symbol: str) -> bool:
 
     Returns:
         bool: 是否有效
+
     """
     if not isinstance(symbol, str):
         return False
@@ -31,6 +32,7 @@ def format_date(date_str: str, input_format="%Y-%m-%d", output_format="%Y%m%d") 
 
     Returns:
         str: 格式化后的日期字符串
+
     """
     try:
         return datetime.strptime(date_str, input_format).strftime(output_format)
@@ -38,14 +40,13 @@ def format_date(date_str: str, input_format="%Y-%m-%d", output_format="%Y%m%d") 
         # 如果格式化失败，返回原字符串，并记录警告
         logger.debug(
             f"Date formatting failed for '{date_str}' with format "
-            f"'{input_format}'. Returning original."
+            f"'{input_format}'. Returning original.",
         )
         return date_str
 
 
 def normalize_symbol_format(symbol: str) -> str:
-    """
-    标准化股票代码格式，确保在不同数据源之间保持一致。
+    """标准化股票代码格式，确保在不同数据源之间保持一致。
     - 移除 'sh.' 或 'sz.' 前缀（不区分大小写）。
     - 转换为 'xxxxxx.SH' 或 'xxxxxx.SZ' 的标准格式。
 

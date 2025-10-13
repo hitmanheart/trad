@@ -1,0 +1,412 @@
+#!/usr/bin/env python3
+"""
+MarketEnvJudgeService 市场环境识别服务单元测试
+
+测试市场环境识别服务的核心功能：
+1. 市场状态判断功能测�?2. 交易员环境适应性评分测�?3. 输出契约验证测试
+4. 错误处理和边界条件测�?5. 配置管理集成测试
+"""
+
+from datetime import datetime
+from unittest.mock import patch
+
+import numpy as np
+import pandas as pd
+
+from share.contracts.market_env_contracts import (
+    MarketEnvJudgeOutputContract,
+    TraderAdaptationContract,
+)
+from share.types.market_environment_types import (
+    MarketEnvironment,
+    TrendDirection,
+    VolatilityState,
+)
+from tests.base import BaseTestCase
+from zcore.enums import TraderType
+from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
+
+
+class TestMarketEnvJudgeService(BaseTestCase):
+    """MarketEnvJudgeService 单元测试�?""
+
+    def setup_method(self, method=None) -> None:
+        """测试前设�?""
+        super().setup_method(method)
+        
+        # 创建测试实例
+        self.service = MarketEnvJudgeService()
+        
+        # 创建测试数据
+        self.test_index_data = self._create_test_index_data()
+        self.test_concept_data = self._create_test_concept_data()
+        self.test_macro_data = self._create_test_macro_data()
+        self.test_industry_data = self._create_test_industry_data()
+        
+        # 创建简单的测试数据用于基本测试
+        self.index_data = pd.DataFrame({
+            'close': [100, 102, 104, 103, 105],
+            'volume': [1000, 1100, 1200, 1050, 1300],
+            'high': [101, 103, 105, 104, 106],
+            'low': [99, 101, 103, 102, 104],
+            'trade_date': pd.date_range('2024-01-01', periods=5)
+        })
+
+    def _create_test_index_data(self) -> pd.DataFrame:
+        """创建测试指数数据"""
+        dates = pd.date_range('2024-01-01', periods=30, freq='D')
+        np.random.seed(42)  # 固定随机种子
+        
+        # 创建上涨趋势数据
+        base_price = 100
+        returns = np.random.normal(0.01, 0.02, 30)  # 平均1%日收�?        prices = base_price * np.cumprod(1 + returns)
+        
+        return pd.DataFrame({
+            'close': prices,
+            'open': prices * np.random.uniform(0.99, 1.01, 30),
+            'high': prices * np.random.uniform(1.00, 1.03, 30),
+            'low': prices * np.random.uniform(0.97, 1.00, 30),
+            'volume': np.random.normal(1000000, 200000, 30),
+            'pct_chg': returns * 100,
+        }, index=dates)
+
+    def _create_test_concept_data(self) -> pd.DataFrame:
+        """创建测试概念数据"""
+        dates = pd.date_range('2024-01-01', periods=30, freq='D')
+        concepts = ['AI概念', '新能�?, '半导�?]
+        
+        data = []
+        for date in dates:
+            for concept in concepts:
+                data.append({
+                    'trade_date': date.strftime('%Y%m%d'),
+                    'concept_name': concept,
+                    'close': np.random.uniform(50, 150),
+                    'pct_chg': np.random.normal(0, 3),
+                    'volume': np.random.normal(500000, 100000),
+                })
+        
+        return pd.DataFrame(data)
+
+    def _create_test_macro_data(self) -> pd.DataFrame:
+        """创建测试宏观数据"""
+        dates = pd.date_range('2024-01-01', periods=30, freq='D')
+        indicators = ['CPI', 'GDP增长�?, '利率']
+        
+        data = []
+        for date in dates:
+            for indicator in indicators:
+                data.append({
+                    'trade_date': date.strftime('%Y%m%d'),
+                    'indicator_name': indicator,
+                    'value': np.random.uniform(1, 10),
+                })
+        
+        return pd.DataFrame(data)
+
+    def _create_test_industry_data(self) -> pd.DataFrame:
+        """创建测试行业数据"""
+        dates = pd.date_range('2024-01-01', periods=30, freq='D')
+        industries = ['银行', '地产', '科技']
+        
+        data = []
+        for date in dates:
+            for industry in industries:
+                data.append({
+                    'trade_date': date.strftime('%Y%m%d'),
+                    'industry_name': industry,
+                    'close': np.random.uniform(80, 120),
+                    'pct_chg': np.random.normal(0, 2),
+                    'volume': np.random.normal(800000, 150000),
+                })
+        
+        return pd.DataFrame(data)
+
+    def test_judge_market_state_normal_case(self):
+        """测试正常情况下的市场状态判�?""
+        result = self.service.judge_market_state(
+            index_data=self.index_data,
+            concept_data=self.test_concept_data,
+            macro_data=self.test_macro_data,
+            industry_data=self.test_industry_data,
+        )
+        
+        # 验证返回类型
+        assert isinstance(result, MarketEnvJudgeOutputContract)
+        
+        # 验证必需字段
+        assert isinstance(result.environment, MarketEnvironment)
+        assert isinstance(result.confidence, float)
+        assert 0.0 <= result.confidence <= 1.0
+        assert isinstance(result.probability_distribution, dict)
+        assert isinstance(result.volatility_state, VolatilityState)
+        assert isinstance(result.trend_direction, TrendDirection)
+        assert isinstance(result.trend_strength, float)
+        assert -1.0 <= result.trend_strength <= 1.0
+        assert isinstance(result.timestamp, datetime)
+        
+        # 验证返回结果
+        assert result.environment in [e for e in MarketEnvironment]
+        assert result.volatility_state in [v for v in VolatilityState]
+        assert result.trend_direction in [t for t in TrendDirection]
+        
+        # 验证概率分布
+        total_prob = sum(result.probability_distribution.values())
+        assert 0.99 <= total_prob <= 1.01  # 允许浮点误差
+
+    def test_judge_market_state_with_timestamp(self):
+        """测试带时间戳的市场状态判�?""
+        test_timestamp = datetime(2024, 1, 15, 10, 30, 0)
+        
+        result = self.service.judge_market_state(
+            index_data=self.test_index_data,
+            timestamp=test_timestamp,
+        )
+        
+        assert result.timestamp == test_timestamp
+
+    def test_judge_market_state_minimal_data(self):
+        """测试最小数据集的市场状态判�?""
+        # 只提供指数数�?        result = self.service.judge_market_state(
+            index_data=self.test_index_data,
+        )
+        
+        assert isinstance(result, MarketEnvJudgeOutputContract)
+        assert isinstance(result.environment, MarketEnvironment)
+
+    def test_judge_market_state_empty_data(self):
+        """测试空数据的处理"""
+        empty_data = pd.DataFrame()
+        
+        result = self.service.judge_market_state(
+            index_data=empty_data,
+        )
+        
+        # 应该返回默认结果而不是抛出异�?        assert isinstance(result, MarketEnvJudgeOutputContract)
+        assert result.environment == MarketEnvironment.NEUTRAL
+        assert result.confidence == 0.5
+
+    def test_judge_market_state_invalid_data(self):
+        """测试无效数据的处�?""
+        # 缺少必要列的数据
+        invalid_data = pd.DataFrame({
+            'price': [100, 101, 102],  # 错误的列�?        })
+        
+        result = self.service.judge_market_state(
+            index_data=invalid_data,
+        )
+        
+        # 应该返回默认结果
+        assert isinstance(result, MarketEnvJudgeOutputContract)
+        assert result.environment == MarketEnvironment.NEUTRAL
+        assert result.confidence == 0.5
+
+    def test_get_trader_environment_score_normal_case(self):
+        """测试正常情况下的交易员环境适应性评�?""
+        # 先获取市场状�?        market_state = self.service.judge_market_state(
+            index_data=self.test_index_data,
+        )
+        
+        # 测试所有交易员类型
+        for trader_type in TraderType:
+            result = self.service.get_trader_environment_score(
+                trader_type=trader_type,
+                market_state=market_state,
+            )
+            
+            # 验证返回类型
+            assert isinstance(result, TraderAdaptationContract)
+            
+            # 验证必需字段
+            assert result.trader_type == trader_type
+            assert result.environment == market_state.environment
+            assert isinstance(result.adaptation_score, float)
+            assert 0.0 <= result.adaptation_score <= 1.0
+            assert isinstance(result.performance_expectation, float)
+            assert -1.0 <= result.performance_expectation <= 1.0
+            assert result.risk_level in ['low', 'medium', 'high']
+            assert isinstance(result.recommended_position_size, float)
+            assert 0.0 <= result.recommended_position_size <= 1.0
+            assert isinstance(result.timestamp, datetime)
+
+    def test_get_trader_environment_score_specific_combinations(self):
+        """测试特定交易员类型和市场环境组合的评�?""
+        # 创建市场状�?        market_state = MarketEnvJudgeOutputContract(
+            environment=MarketEnvironment.BULL_MARKET,
+            confidence=0.8,
+            probability_distribution={MarketEnvironment.BULL_MARKET: 1.0},
+            volatility_state=VolatilityState.LOW,
+            trend_direction=TrendDirection.UPWARD,
+            trend_strength=0.7,
+            timestamp=datetime.now(),
+        )
+        
+        # 测试稳健型交易员在牛市中的表�?        score = self.service.get_trader_environment_score(
+            trader_type=TraderType.STABLE,
+            market_state=market_state
+        )
+        assert isinstance(score, TraderAdaptationContract)
+        assert 0.0 <= score.adaptation_score <= 1.0
+        
+        # 创建震荡市状�?        sideways_state = MarketEnvJudgeOutputContract(
+            environment=MarketEnvironment.VOLATILE_SIDEWAYS,
+            confidence=0.7,
+            probability_distribution={MarketEnvironment.VOLATILE_SIDEWAYS: 1.0},
+            volatility_state=VolatilityState.HIGH,
+            trend_direction=TrendDirection.SIDEWAYS,
+            trend_strength=0.3,
+            timestamp=datetime.now(),
+        )
+        
+        # 测试趋势型交易员在震荡市中的表现
+        score = self.service.get_trader_environment_score(
+            trader_type=TraderType.TREND,
+            market_state=sideways_state
+        )
+        assert isinstance(score, TraderAdaptationContract)
+        assert 0.0 <= score.adaptation_score <= 1.0
+
+    def test_market_environment_enum_coverage(self):
+        """测试MarketEnvironment枚举的完整�?""
+        # 验证所有枚举值都能被正确处理
+        for env in MarketEnvironment:
+            # 创建对应的市场状�?            market_state = MarketEnvJudgeOutputContract(
+                environment=env,
+                confidence=0.5,
+                probability_distribution={env: 1.0},
+                volatility_state=VolatilityState.MEDIUM,
+                trend_direction=TrendDirection.SIDEWAYS,
+                trend_strength=0.5,
+                timestamp=datetime.now(),
+            )
+            
+            # 验证能正确处理每种环�?            score = self.service.get_trader_environment_score(
+                trader_type=TraderType.STABLE,
+                market_state=market_state
+            )
+            assert isinstance(score, TraderAdaptationContract)
+            assert score.environment == env
+
+    def test_trader_type_enum_coverage(self):
+        """测试TraderType枚举覆盖�?""
+        market_state = self.service.judge_market_state(
+            index_data=self.test_index_data,
+        )
+        
+        # 验证所有交易员类型都能被正确处�?        for trader_type in TraderType:
+            result = self.service.get_trader_environment_score(
+                trader_type=trader_type,
+                market_state=market_state,
+            )
+            
+            assert result.trader_type == trader_type
+
+    def test_caching_functionality(self):
+        """测试缓存功能"""
+        # 启用缓存
+        with patch.object(self.service.config, 'enable_cache', True):
+            # 第一次调�?            result1 = self.service.judge_market_state(
+                index_data=self.test_index_data,
+            )
+            
+            # 第二次调用相同数�?            result2 = self.service.judge_market_state(
+                index_data=self.test_index_data,
+            )
+            
+            # 结果应该相同（来自缓存）
+            assert result1.environment == result2.environment
+            assert result1.confidence == result2.confidence
+
+    def test_logging_integration(self):
+        """测试日志集成"""
+        # 简化测试，只验证方法能正常执行
+        result = self.service.judge_market_state(
+            index_data=self.test_index_data,
+        )
+        
+        # 验证返回结果正常
+        assert isinstance(result, MarketEnvJudgeOutputContract)
+        assert isinstance(result.environment, MarketEnvironment)
+
+    def test_model_fallback_strategy(self):
+        """测试模型回退策略"""
+        # 模拟模型未加载的情况
+        with patch.object(self.service, '_is_model_loaded', False):
+            result = self.service.judge_market_state(
+                index_data=self.test_index_data,
+            )
+            
+            # 应该使用回退策略并返回有效结�?            assert isinstance(result, MarketEnvJudgeOutputContract)
+            assert isinstance(result.environment, MarketEnvironment)
+
+    def test_error_handling_robustness(self):
+        """测试错误处理的健壮�?""
+        # 测试各种异常情况
+        test_cases = [
+            (None, None, None, None),  # 全部为None
+            (pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame()),  # 空DataFrame
+        ]
+        
+        for index_data, concept_data, macro_data, industry_data in test_cases:
+            result = self.service.judge_market_state(
+                index_data=index_data,
+                concept_data=concept_data,
+                macro_data=macro_data,
+                industry_data=industry_data
+            )
+            
+            # 所有情况都应该返回有效的默认结�?            assert isinstance(result, MarketEnvJudgeOutputContract)
+            assert result.environment == MarketEnvironment.NEUTRAL
+            assert result.confidence == 0.5
+
+    def test_performance_metrics(self):
+        """测试性能指标"""
+        start_time = datetime.now()
+        
+        result = self.service.judge_market_state(
+            index_data=self.test_index_data,
+        )
+        
+        end_time = datetime.now()
+        processing_time = (end_time - start_time).total_seconds() * 1000
+        
+        # 验证处理时间合理（应该在合理范围内）
+        assert processing_time < 5000  # 5秒内完成
+        
+        # 验证返回的处理时间字�?        if result.processing_time_ms is not None:
+            assert isinstance(result.processing_time_ms, float)
+            assert result.processing_time_ms > 0
+
+    def test_contract_validation(self):
+        """测试契约验证"""
+        result = self.service.judge_market_state(
+            index_data=self.test_index_data,
+        )
+        
+        # 验证输出契约的所有约�?        assert 0.0 <= result.confidence <= 1.0
+        assert -1.0 <= result.trend_strength <= 1.0
+        
+        # 验证概率分布约束
+        total_prob = sum(result.probability_distribution.values())
+        assert 0.99 <= total_prob <= 1.01
+        
+        # 验证所有概率都是非负的
+        for prob in result.probability_distribution.values():
+            assert prob >= 0.0
+
+    def test_data_consistency(self):
+        """测试数据一致�?""
+        # 多次调用相同数据应该得到一致的结果
+        results = []
+        for _ in range(3):
+            result = self.service.judge_market_state(
+                index_data=self.test_index_data,
+            )
+            results.append(result)
+        
+        # 验证结果一致性（在没有随机性的情况下）
+        base_result = results[0]
+        for result in results[1:]:
+            assert result.environment == base_result.environment
+            # 置信度可能有小的差异，但应该在合理范围内
+            assert abs(result.confidence - base_result.confidence) < 0.1

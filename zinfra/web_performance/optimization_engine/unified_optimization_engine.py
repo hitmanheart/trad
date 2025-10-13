@@ -1,0 +1,906 @@
+"""统一优化引擎
+
+整合所有优化功能，提供统一的优化接口�?
+"""
+
+import functools
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any, TypeVar
+
+import streamlit as st
+
+from zinfra.base.audit import audit_logger
+from zinfra.logging import get_logger
+from zinfra.web_performance.contracts.i_optimizer import IOptimizer, OptimizationType
+
+from .optimization_scheduler import (
+    OptimizationScheduler,
+    OptimizationTask,
+    ScheduleMode,
+    TaskPriority,
+)
+from .optimization_strategy_manager import (
+    OptimizationConfig,
+    OptimizationLevel,
+    OptimizationResult,
+    OptimizationStrategyManager,
+    PerformanceMetrics,
+)
+from .performance_analyzer import PerformanceAnalyzer, PerformanceIssue
+
+# 类型变量
+T = TypeVar("T")
+R = TypeVar("R")
+
+
+@dataclass
+class OptimizationSession:
+    """优化会话"""
+
+    session_id: str
+    start_time: float
+    end_time: float | None = None
+    optimization_types: set[OptimizationType] = field(default_factory=set)
+    optimization_level: OptimizationLevel = OptimizationLevel.BALANCED
+
+    # 结果统计
+    total_optimizations: int = 0
+    successful_optimizations: int = 0
+    failed_optimizations: int = 0
+    total_improvement: float = 0.0
+
+    # 任务ID列表
+    task_ids: list[str] = field(default_factory=list)
+
+    # 元数�?    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class OptimizationReport:
+    """优化报告"""
+
+    session_id: str
+    timestamp: float
+    duration: float
+
+    # 性能改进
+    performance_before: PerformanceMetrics
+    performance_after: PerformanceMetrics
+    improvement_percentage: float
+
+    # 优化详情
+    optimizations_performed: list[OptimizationResult]
+    issues_resolved: list[PerformanceIssue]
+
+    # 建议
+    recommendations: list[str]
+
+    # 元数�?    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+class UnifiedOptimizationEngine(IOptimizer):
+    """统一优化引擎"""
+
+    def __init__(self):
+        self.logger = get_logger(self.__class__.__name__)
+        self._lock = threading.RLock()
+
+        # 核心组件
+        self._strategy_manager = OptimizationStrategyManager()
+        self._performance_analyzer = PerformanceAnalyzer()
+        self._scheduler = OptimizationScheduler()
+
+        # 引擎状�?        self._is_initialized = False
+        self._is_running = False
+
+        # 会话管理
+        self._active_sessions: dict[str, OptimizationSession] = {}
+        self._session_counter = 0
+
+        # 配置
+        self._config = {
+            "auto_optimization": True,
+            "continuous_monitoring": True,
+            "adaptive_thresholds": True,
+            "performance_tracking": True,
+            "report_generation": True,
+        }
+
+        # 性能基线
+        self._performance_baseline: PerformanceMetrics | None = None
+        self._last_performance_check = 0.0
+
+        # 回调函数
+        self._optimization_callbacks: list[Callable[[OptimizationResult], None]] = []
+        self._session_callbacks: list[Callable[[OptimizationSession], None]] = []
+
+        # 统计信息
+        self._engine_stats = {
+            "total_sessions": 0,
+            "total_optimizations": 0,
+            "total_improvement": 0.0,
+            "average_improvement": 0.0,
+            "uptime": 0.0,
+        }
+
+        self.logger.info("统一优化引擎初始化完成")
+
+    def initialize(self) -> None:
+        """初始化引擎"""
+        with self._lock:
+            if self._is_initialized:
+                self.logger.warning("引擎已初始化")
+                return
+
+            try:
+                # 初始化组件
+                self._strategy_manager.initialize_default_strategies()
+                self._scheduler.set_performance_analyzer(self._performance_analyzer)
+
+                # 启动调度器
+                self._scheduler.start()
+
+                # 设置性能基线
+                self._establish_performance_baseline()
+
+                self._is_initialized = True
+                self._is_running = True
+
+                self.logger.info("统一优化引擎初始化成功")
+
+            except Exception as e:
+                self.logger.error(f"引擎初始化失败: {e}", exc_info=True)
+                raise
+
+    def shutdown(self) -> None:
+        """关闭引擎"""
+        with self._lock:
+            if not self._is_running:
+                return
+
+            try:
+                # 停止调度器
+                self._scheduler.stop(wait_for_completion=True)
+
+                # 完成所有活跃会话
+                for session in list(self._active_sessions.values()):
+                    self._end_session(session.session_id)
+
+                self._is_running = False
+
+                self.logger.info("统一优化引擎已关闭")
+
+            except Exception as e:
+                self.logger.error(f"引擎关闭失败: {e}", exc_info=True)
+
+    def optimize(self, optimization_type: OptimizationType,
+                config: dict[str, Any] | None = None) -> OptimizationResult:
+        """执行单次优化"""
+        if not self._is_running:
+            raise RuntimeError("优化引擎未运行")
+
+        start_time = time.time()
+
+        try:
+            # 获取优化策略
+            strategy = self._strategy_manager.get_strategy(optimization_type)
+            if not strategy:
+                raise ValueError(f"未找到优化策略: {optimization_type}")
+
+            # 创建优化配置
+            optimization_config = OptimizationConfig(
+                optimization_type=optimization_type,
+                optimization_level=OptimizationLevel.BALANCED,
+                target_config=config or {},
+                priority=1,
+                timeout=300.0,
+            )
+
+            # 获取当前性能指标
+            current_metrics = self._get_current_performance_metrics()
+
+            # 执行优化
+            result = strategy.optimize(optimization_config, current_metrics)
+
+            # 更新统计
+            self._update_optimization_stats(result)
+
+            # 执行回调
+            self._execute_optimization_callbacks(result)
+
+            self.logger.info(f"优化完成: {optimization_type.value}, 改进: {result.improvement:.2%}")
+            return result
+
+        except Exception as e:
+            self.logger.error(f"优化失败: {optimization_type.value}, 错误: {e}")
+
+            # 返回失败结果
+            return OptimizationResult(
+                optimization_type=optimization_type,
+                success=False,
+                improvement=0.0,
+                execution_time=time.time() - start_time,
+                error_message=str(e),
+            )
+
+    def start_optimization_session(self,
+                                 optimization_types: list[OptimizationType],
+                                 optimization_level: OptimizationLevel = OptimizationLevel.BALANCED,
+                                 config: dict[str, Any] | None = None) -> str:
+        """开始优化会话"""
+        if not self._is_running:
+            raise RuntimeError("优化引擎未运行")
+
+        with self._lock:
+            # 生成会话ID
+            self._session_counter += 1
+            session_id = f"opt_session_{self._session_counter}_{int(time.time())}"
+
+            # 创建会话
+            session = OptimizationSession(
+                session_id=session_id,
+                start_time=time.time(),
+                optimization_types=set(optimization_types),
+                optimization_level=optimization_level,
+                metadata=config or {},
+            )
+
+            self._active_sessions[session_id] = session
+
+            # 创建优化任务
+            task_ids = []
+            for opt_type in optimization_types:
+                task = OptimizationTask(
+                    task_id=f"{session_id}_{opt_type.value}",
+                    optimization_type=opt_type,
+                    optimization_level=optimization_level,
+                    priority=TaskPriority.MEDIUM,
+                    schedule_mode=ScheduleMode.IMMEDIATE,
+                    target_config=config or {},
+                    metadata={"session_id": session_id},
+                )
+
+                task_id = self._scheduler.submit_task(task)
+                task_ids.append(task_id)
+                session.task_ids.append(task_id)
+
+            self.logger.info(f"优化会话已开启: {session_id}, 任务数: {len(task_ids)}")
+            return session_id
+
+    def end_optimization_session(self, session_id: str) -> OptimizationReport:
+        """结束优化会话"""
+        return self._end_session(session_id)
+
+    def get_session_status(self, session_id: str) -> dict[str, Any] | None:
+        """获取会话状态"""
+        session = self._active_sessions.get(session_id)
+        if not session:
+            return None
+
+        # 获取任务状态
+        task_statuses = {}
+        for task_id in session.task_ids:
+            status = self._scheduler.get_task_status(task_id)
+            result = self._scheduler.get_task_result(task_id)
+            task_statuses[task_id] = {
+                "status": status.value if status else "unknown",
+                "result": result,
+            }
+
+        return {
+            "session_id": session_id,
+            "start_time": session.start_time,
+            "duration": time.time() - session.start_time,
+            "optimization_types": [t.value for t in session.optimization_types],
+            "optimization_level": session.optimization_level.value,
+            "total_optimizations": session.total_optimizations,
+            "successful_optimizations": session.successful_optimizations,
+            "failed_optimizations": session.failed_optimizations,
+            "total_improvement": session.total_improvement,
+            "task_statuses": task_statuses,
+        }
+
+    def analyze_performance(self) -> dict[str, Any]:
+        """分析当前性能"""
+        if not self._is_running:
+            raise RuntimeError("优化引擎未运行")
+
+        # 获取当前性能指标
+        current_metrics = self._get_current_performance_metrics()
+        self._performance_analyzer.add_metrics(current_metrics)
+
+        # 执行分析
+        analysis_summary = self._performance_analyzer.get_analysis_summary()
+
+        return analysis_summary
+
+    def get_optimization_recommendations(self) -> list[str]:
+        """获取优化建议"""
+        if not self._is_running:
+            return ["优化引擎未运行"]
+
+        try:
+            # 分析性能
+            analysis_summary = self.analyze_performance()
+
+            recommendations = []
+
+            # 基于分析结果生成建议
+            if analysis_summary.get("status") == "analyzed":
+                analyses = analysis_summary.get("analyses", {})
+
+                # 当前问题建议
+                current_analysis = analyses.get("current")
+                if current_analysis and current_analysis.recommendations:
+                    recommendations.extend(current_analysis.recommendations)
+
+                # 趋势分析建议
+                trend_analysis = analyses.get("trends")
+                if trend_analysis and trend_analysis.recommendations:
+                    recommendations.extend(trend_analysis.recommendations)
+
+                # 瓶颈分析建议
+                bottleneck_analysis = analyses.get("bottlenecks")
+                if bottleneck_analysis and bottleneck_analysis.recommendations:
+                    recommendations.extend(bottleneck_analysis.recommendations)
+
+                # 优化优先级建�?                optimization_priorities = analysis_summary.get("optimization_priorities", {})
+                if optimization_priorities:
+                    sorted_priorities = sorted(
+                        optimization_priorities.items(),
+                        key=lambda x: x[1],
+                        reverse=True,
+                    )
+
+                    for opt_type, count in sorted_priorities[:3]:
+                        recommendations.append(f"优先优化 {opt_type} (发现 {count} 个相关问�?")
+
+            # 去重并限制数�?            unique_recommendations = list(dict.fromkeys(recommendations))[:10]
+
+            return unique_recommendations if unique_recommendations else [
+                "当前性能良好，无需特别优化",
+            ]
+
+        except Exception as e:
+            self.logger.error(f"获取优化建议失败: {e}")
+            return [f"获取建议失败: {e}"]
+
+    def schedule_adaptive_optimization(self) -> str:
+        """调度自适应优化"""
+        if not self._is_running:
+            raise RuntimeError("优化引擎未运行")
+
+        # 触发调度器的自适应优化
+        task_ids = self._scheduler.schedule_adaptive_optimization()
+
+        if task_ids:
+            # 创建自适应优化会话
+            session_id = self.start_optimization_session(
+                optimization_types=[OptimizationType.CPU_USAGE, OptimizationType.MEMORY_USAGE],
+                optimization_level=OptimizationLevel.ADAPTIVE,
+                config={"adaptive": True, "auto_generated": True},
+            )
+
+            self.logger.info(f"自适应优化已调度: {session_id}, 任务数: {len(task_ids)}")
+            return session_id
+        self.logger.info("当前无需自适应优化")
+        return ""
+
+    def get_engine_stats(self) -> dict[str, Any]:
+        """获取引擎统计信息"""
+        with self._lock:
+            # 更新运行时间
+            if self._is_running:
+                self._engine_stats["uptime"] = time.time() - getattr(
+                    self, "_start_time", time.time(),
+                )
+
+            # 获取调度器统计
+            scheduler_stats = self._scheduler.get_scheduler_stats()
+
+            return {
+                "engine_stats": self._engine_stats.copy(),
+                "scheduler_stats": scheduler_stats,
+                "active_sessions": len(self._active_sessions),
+                "performance_baseline": self._performance_baseline,
+                "last_performance_check": self._last_performance_check,
+                "is_running": self._is_running,
+                "is_initialized": self._is_initialized,
+            }
+
+    def add_optimization_callback(self, callback: Callable[[OptimizationResult], None]) -> None:
+        """添加优化回调"""
+        self._optimization_callbacks.append(callback)
+
+    def add_session_callback(self, callback: Callable[[OptimizationSession], None]) -> None:
+        """添加会话回调"""
+        self._session_callbacks.append(callback)
+
+    def update_config(self, config: dict[str, Any]) -> None:
+        """更新配置"""
+        with self._lock:
+            self._config.update(config)
+            self.logger.info(f"配置已更新: {config}")
+
+    def _establish_performance_baseline(self) -> None:
+        """建立性能基线"""
+        try:
+            # 获取当前性能指标作为基线
+            baseline_metrics = self._get_current_performance_metrics()
+            self._performance_baseline = baseline_metrics
+            self._last_performance_check = time.time()
+
+            # 添加到分析器
+            self._performance_analyzer.add_metrics(baseline_metrics)
+
+            self.logger.info("性能基线已建立")
+
+        except Exception as e:
+            self.logger.error(f"建立性能基线失败: {e}")
+
+    def _get_current_performance_metrics(self) -> PerformanceMetrics:
+        """获取当前性能指标"""
+        # 这里应该从实际的监控系统获取指标
+        # 暂时返回模拟数据
+        import random
+
+        import psutil
+
+        try:
+            cpu_usage = psutil.cpu_percent(interval=0.1)
+            memory_info = psutil.virtual_memory()
+            memory_usage = memory_info.percent
+
+            # 模拟其他指标
+            response_time = random.uniform(50, 200)
+            throughput = random.uniform(100, 500)
+            error_rate = random.uniform(0, 2)
+            cache_hit_rate = random.uniform(70, 95)
+            network_latency = random.uniform(10, 100)
+            database_query_time = random.uniform(20, 150)
+            ui_render_time = random.uniform(16, 100)
+
+        except Exception:
+            # 如果无法获取系统指标，使用模拟数据
+            cpu_usage = random.uniform(20, 80)
+            memory_usage = random.uniform(30, 70)
+            response_time = random.uniform(50, 200)
+            throughput = random.uniform(100, 500)
+            error_rate = random.uniform(0, 2)
+            cache_hit_rate = random.uniform(70, 95)
+            network_latency = random.uniform(10, 100)
+            database_query_time = random.uniform(20, 150)
+            ui_render_time = random.uniform(16, 100)
+
+        return PerformanceMetrics(
+            timestamp=time.time(),
+            cpu_usage=cpu_usage,
+            memory_usage=memory_usage,
+            response_time=response_time,
+            throughput=throughput,
+            error_rate=error_rate,
+            cache_hit_rate=cache_hit_rate,
+            network_latency=network_latency,
+            database_query_time=database_query_time,
+            ui_render_time=ui_render_time,
+        )
+
+    def _end_session(self, session_id: str) -> OptimizationReport:
+        """结束会话"""
+        with self._lock:
+            session = self._active_sessions.get(session_id)
+            if not session:
+                raise ValueError(f"会话不存在: {session_id}")
+
+            # 更新会话状态
+            session.end_time = time.time()
+
+            # 收集优化结果
+            optimizations_performed = []
+            for task_id in session.task_ids:
+                result = self._scheduler.get_task_result(task_id)
+                if result:
+                    optimizations_performed.append(result)
+
+                    if result.success:
+                        session.successful_optimizations += 1
+                        session.total_improvement += result.improvement
+                    else:
+                        session.failed_optimizations += 1
+
+                    session.total_optimizations += 1
+
+            # 获取性能对比
+            performance_after = self._get_current_performance_metrics()
+
+            # 生成报告
+            report = OptimizationReport(
+                session_id=session_id,
+                timestamp=session.end_time,
+                duration=session.end_time - session.start_time,
+                performance_before=self._performance_baseline or performance_after,
+                performance_after=performance_after,
+                improvement_percentage=session.total_improvement,
+                optimizations_performed=optimizations_performed,
+                issues_resolved=[],  # 需要从分析器获取                recommendations=self.get_optimization_recommendations(),
+                metadata=session.metadata,
+            )
+
+            # 移除活跃会话
+            del self._active_sessions[session_id]
+
+            # 更新统计
+            self._engine_stats["total_sessions"] += 1
+            self._engine_stats["total_optimizations"] += session.total_optimizations
+            self._engine_stats["total_improvement"] += session.total_improvement
+
+            if self._engine_stats["total_optimizations"] > 0:
+                self._engine_stats["average_improvement"] = (
+                    self._engine_stats["total_improvement"] /
+                    self._engine_stats["total_optimizations"]
+                )
+
+            # 执行会话回调
+            self._execute_session_callbacks(session)
+
+            self.logger.info(f"优化会话已结束: {session_id}, 改进: {session.total_improvement:.2%}")
+            return report
+
+    def _update_optimization_stats(self, result: OptimizationResult) -> None:
+        """更新优化统计"""
+        self._engine_stats["total_optimizations"] += 1
+
+        if result.success:
+            self._engine_stats["total_improvement"] += result.improvement
+
+            if self._engine_stats["total_optimizations"] > 0:
+                self._engine_stats["average_improvement"] = (
+                    self._engine_stats["total_improvement"] /
+                    self._engine_stats["total_optimizations"]
+                )
+
+    def _execute_optimization_callbacks(self, result: OptimizationResult) -> None:
+        """执行优化回调"""
+        for callback in self._optimization_callbacks:
+            try:
+                callback(result)
+            except Exception as e:
+                self.logger.error(f"优化回调执行失败: {e}")
+
+    def _execute_session_callbacks(self, session: OptimizationSession) -> None:
+        """执行会话回调"""
+        for callback in self._session_callbacks:
+            try:
+                callback(session)
+            except Exception as e:
+                self.logger.error(f"会话回调执行失败: {e}")
+
+    # ========== 性能装饰器方�?==========
+
+    def measure_execution_time(self, func: Callable[..., R]) -> Callable[..., R]:
+        """测量函数执行时间装饰�?
+        Args:
+            func: 要测量的函数
+
+        Returns:
+            装饰后的函数
+
+        """
+        @functools.wraps(func)
+        def wrapper(*args: Any, **kwargs: Any) -> R:
+            start_time = time.time()
+            result = func(*args, **kwargs)
+            end_time = time.time()
+            execution_time = end_time - start_time
+
+            # 记录执行时间审计
+            audit_logger.log(
+                "ui_performance",
+                {
+                    "function": func.__name__,
+                    "execution_time": execution_time,
+                    "args_count": len(args),
+                    "kwargs_count": len(kwargs),
+                },
+            )
+            return result
+
+        return wrapper
+
+    def lazy_load(self, func: Callable[..., T]) -> Callable[..., T]:
+        """延迟加载装饰器，仅在需要时执行函数
+
+        Args:
+            func: 要延迟加载的函数
+
+        Returns:
+            装饰后的函数
+
+        """
+    def lazy_load(self, func: Callable[..., T]) -> Callable[..., T]:
+        """懒加载装饰器，缓存函数结果
+
+        Args:
+            func: 要装饰的函数
+
+        Returns:
+            装饰后的函数
+
+        """
+        @functools.wraps(func)
+        def wrapper(*args: Any, **kwargs: Any) -> T:
+            # 生成缓存键
+            cache_key = f"lazy_load_{func.__name__}"
+            args_str = str(args) + str(kwargs)
+            cache_key_with_args = f"{cache_key}_{hash(args_str)}"
+
+            # 检查缓存
+            if cache_key_with_args in st.session_state:
+                return st.session_state[cache_key_with_args]
+
+            # 执行函数并缓存结果
+            result = func(*args, **kwargs)
+            st.session_state[cache_key_with_args] = result
+            return result
+
+        return wrapper
+
+    def debounce(self, wait_time: float) -> Callable[[Callable[..., R]], Callable[..., R]]:
+        """防抖装饰器，防止函数被频繁调用
+
+        Args:
+            wait_time: 等待时间（秒）
+
+        Returns:
+            装饰器函数
+
+        """
+        def decorator(func: Callable[..., R]) -> Callable[..., R]:
+            @functools.wraps(func)
+            def wrapper(*args: Any, **kwargs: Any) -> R:
+                # 生成缓存键
+                cache_key = f"debounce_{func.__name__}"
+                last_call_key = f"{cache_key}_last_call"
+                current_time = time.time()
+
+                # 检查上次调用时间
+                if last_call_key in st.session_state:
+                    last_call_time = st.session_state[last_call_key]
+                    if current_time - last_call_time < wait_time:
+                        # 如果距离上次调用时间太短，返回缓存结果
+                        result_key = f"{cache_key}_result"
+                        if result_key in st.session_state:
+                            return st.session_state[result_key]
+
+                # 执行函数
+                result = func(*args, **kwargs)
+
+                # 更新缓存
+                st.session_state[last_call_key] = current_time
+                st.session_state[f"{cache_key}_result"] = result
+                return result
+
+            return wrapper
+
+        return decorator
+
+    def optimize_component_rendering(self, component_func: Callable[..., T]) -> Callable[..., T]:
+        """优化组件渲染性能
+
+        Args:
+            component_func: 组件渲染函数
+
+        Returns:
+            优化后的组件函数
+
+        """
+        @functools.wraps(component_func)
+        def wrapper(*args: Any, **kwargs: Any) -> T:
+            # 生成缓存键
+            cache_key = f"component_{component_func.__name__}"
+            args_str = str(args) + str(kwargs)
+            cache_key_with_args = f"{cache_key}_{hash(args_str)}"
+
+            # 检查缓存
+            if cache_key_with_args in st.session_state:
+                return st.session_state[cache_key_with_args]
+
+            # 组件渲染
+            result = component_func(*args, **kwargs)
+
+            # 缓存结果
+            st.session_state[cache_key_with_args] = result
+            return result
+
+        return wrapper
+
+    def clear_performance_cache(self) -> None:
+        """清除性能优化相关的缓存"""
+        # 清除session_state中的lazy_load缓存
+        keys_to_clear = [
+            k
+            for k in st.session_state.keys()
+            if k.startswith("lazy_load_") or k.startswith("component_") or k.startswith("debounce_")
+        ]
+        for key in keys_to_clear:
+            del st.session_state[key]
+
+        # 清除st.cache_data缓存
+        st.cache_data.clear()
+
+        self.logger.info("性能缓存已清除")
+
+    @st.cache_data(ttl=300)  # 缓存5分钟
+    def cached_data_loader(self, data_source: str, **kwargs: Any) -> Any:
+        """缓存数据加载器
+
+        Args:
+            data_source: 数据源名称
+            **kwargs: 其他参数
+
+        Returns:
+            加载的数据
+
+        """
+        # 这里应该根据data_source加载实际数据
+        # 暂时返回空DataFrame作为示例
+        import pandas as pd
+        return pd.DataFrame()
+
+    def optimize_dataframe_display(self, df: Any, max_rows: int = 1000) -> Any:
+        """优化DataFrame显示性能
+
+        Args:
+            df: 要显示的DataFrame
+            max_rows: 最大显示行数
+
+        Returns:
+            优化后的DataFrame
+
+        """
+        import pandas as pd
+        if isinstance(df, pd.DataFrame) and len(df) > max_rows:
+            # 如果数据量太大，只显示前N行
+            return df.head(max_rows)
+        return df
+
+    def batch_process_data(
+        self, data: list[Any], batch_size: int = 100,
+        progress_callback: Callable[[int], None] | None = None,
+    ) -> list[Any]:
+        """批量处理数据以提高性能
+
+        Args:
+            data: 要处理的数据列表
+            batch_size: 批次大小
+            progress_callback: 进度回调函数
+
+        Returns:
+            处理后的数据列表
+
+        """
+        results = []
+        total_batches = len(data) // batch_size + (1 if len(data) % batch_size else 0)
+
+        for i in range(0, len(data), batch_size):
+            batch = data[i : i + batch_size]
+            # 这里应该实现实际的批处理逻辑
+            results.extend(batch)
+
+            if progress_callback:
+                current_batch = i // batch_size + 1
+                progress_callback(current_batch / total_batches)
+
+        return results
+
+    def optimize_all(
+        self,
+        exclude_types: list[OptimizationType] | None = None,
+    ) -> list[OptimizationResult]:
+        """执行所有类型的优化"""
+        available_types = self.get_available_optimizations()
+        if exclude_types:
+            available_types = [t for t in available_types if t not in exclude_types]
+
+        results = []
+        for opt_type in available_types:
+            try:
+                result = self.optimize(opt_type)
+                results.append(result)
+            except Exception as e:
+                self.logger.error(f"优化失败 {opt_type}: {e}")
+                results.append(OptimizationResult(
+                    optimization_type=opt_type,
+                    success=False,
+                    improvement_percentage=0.0,
+                    before_metrics={},
+                    after_metrics={},
+                    execution_time=0.0,
+                    message=str(e),
+                ))
+        return results
+
+    def get_optimization_suggestions(self) -> list[dict[str, Any]]:
+        """获取优化建议"""
+        return self.get_optimization_recommendations()
+
+    def register_optimization_strategy(self, optimization_type: OptimizationType,
+                                     strategy: Callable) -> None:
+        """注册优化策略"""
+        # 委托给策略管理器
+
+    def unregister_optimization_strategy(self, optimization_type: OptimizationType) -> None:
+        """注销优化策略"""
+        # 委托给策略管理器
+
+    def get_available_optimizations(self) -> list[OptimizationType]:
+        """获取可用的优化类型"""
+        return list(OptimizationType)
+
+    def measure_performance(self, func: Callable, *args, **kwargs) -> dict[str, Any]:
+        """测量性能"""
+        start_time = time.time()
+        try:
+            result = func(*args, **kwargs)
+            execution_time = time.time() - start_time
+            return {
+                "success": True,
+                "execution_time": execution_time,
+                "result": result,
+            }
+        except Exception as e:
+            execution_time = time.time() - start_time
+            return {
+                "success": False,
+                "execution_time": execution_time,
+                "error": str(e),
+            }
+
+    def create_performance_decorator(self, optimization_type: OptimizationType) -> Callable:
+        """创建性能装饰器"""
+        def decorator(func: Callable) -> Callable:
+            @functools.wraps(func)
+            def wrapper(*args, **kwargs):
+                return self.measure_performance(func, *args, **kwargs)
+            return wrapper
+        return decorator
+
+    def get_optimization_history(
+        self,
+        optimization_type: OptimizationType | None = None,
+    ) -> list[OptimizationResult]:
+        """获取优化历史"""
+        # 从会话中获取历史记录
+        history = []
+        for _session in self._active_sessions.values():
+            # 这里应该从会话中提取优化结果
+            pass
+        return history
+
+    def rollback_optimization(self, optimization_id: str) -> bool:
+        """回滚优化"""
+        # 实现优化回滚逻辑
+        return False
+
+    def set_optimization_threshold(self, optimization_type: OptimizationType,
+                                  threshold: dict[str, Any]) -> None:
+        """设置优化阈值"""
+        # 设置优化阈值
+
+    def auto_optimize(self, enable: bool = True) -> None:
+        """启用/禁用自动优化"""
+        self._config["auto_optimization"] = enable
+
+# 全局实例
+_unified_optimization_engine = None
+
+
+def get_unified_optimization_engine() -> UnifiedOptimizationEngine:
+    """获取统一优化引擎的单例实例"""
+    global _unified_optimization_engine
+    if _unified_optimization_engine is None:
+        _unified_optimization_engine = UnifiedOptimizationEngine()
+    return _unified_optimization_engine

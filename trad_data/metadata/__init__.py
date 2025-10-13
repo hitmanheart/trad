@@ -19,10 +19,10 @@ from .stock_data_meta_manager import StockDataMetaManager
 __all__ = [
     "DataMetaManager",
     "FundDataMetaManager",
-    "StockDataMetaManager",
     "NewsDataMetaManager",
     "PolicyDataMetaManager",
     "ShareCapitalDataMetaManager",
+    "StockDataMetaManager",
 ]
 
 # 版本信息
@@ -50,9 +50,13 @@ def get_meta_manager(data_type: str, **kwargs) -> DataMetaManager:
 
     Raises:
         ValueError: 不支持的数据类型
+
     """
     if data_type not in SUPPORTED_DATA_TYPES:
-        raise ValueError(f"不支持的数据类型: {data_type}. 支持的类型: {list(SUPPORTED_DATA_TYPES.keys())}")
+        raise ValueError(
+            f"不支持的数据类型: {data_type}. "
+            f"支持的类型: {list(SUPPORTED_DATA_TYPES.keys())}",
+        )
 
     manager_class = SUPPORTED_DATA_TYPES[data_type]
     return manager_class(**kwargs)

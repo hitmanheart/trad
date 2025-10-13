@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-fund→fund_data 迁移验证脚本
+"""fund→fund_data 迁移验证脚本
 
 用于验证迁移完成后系统的一致性和正确性。
 """
@@ -24,7 +23,7 @@ def test_metadata_manager():
 
     # 验证fund_data可以正常工作
     try:
-        manager = get_meta_manager("fund_data")
+        _ = get_meta_manager("fund_data")  # 变量被赋值但未使用，直接忽略返回值
         print("✓ fund_data键名正常工作")
     except Exception as e:
         print(f"✗ fund_data键名失败: {e}")
@@ -32,7 +31,7 @@ def test_metadata_manager():
 
     # 验证fund键名已被移除
     try:
-        manager = get_meta_manager("fund")
+        _ = get_meta_manager("fund")  # 变量被赋值但未使用，直接忽略返回值
         print("✗ fund键名仍然可用（应该被移除）")
         return False
     except ValueError:
@@ -55,11 +54,10 @@ def test_data_type_enum():
 
         # 测试旧的FUND枚举是否被移除
         # 使用hasattr检查而非直接访问
-        if hasattr(DataTypeCategory, 'FUND'):
+        if hasattr(DataTypeCategory, "FUND"):
             print("✗ DataTypeCategory.FUND仍然存在（应该被移除）")
             return False
-        else:
-            print("✓ DataTypeCategory.FUND已正确移除")
+        print("✓ DataTypeCategory.FUND已正确移除")
 
         return True
     except Exception as e:
@@ -89,8 +87,7 @@ def test_config_consistency():
         if "fund" in data_types_config:
             print("✗ fund配置仍然存在（应该被移除）")
             return False
-        else:
-            print("✓ fund配置已正确移除")
+        print("✓ fund配置已正确移除")
 
         return True
     except Exception as e:
@@ -144,9 +141,8 @@ def main():
     if passed == total:
         print("🎉 所有测试通过！fund→fund_data 迁移成功完成。")
         return 0
-    else:
-        print("❌ 部分测试失败，需要进一步检查。")
-        return 1
+    print("❌ 部分测试失败，需要进一步检查。")
+    return 1
 
 
 if __name__ == "__main__":

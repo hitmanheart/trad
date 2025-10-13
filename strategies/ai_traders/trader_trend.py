@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-趋势交易者策略模块
+"""趋势交易者策略模块
 """
 
 import logging
@@ -15,11 +14,11 @@ class TraderTrend:
     """趋势交易者策略类"""
 
     def __init__(self, config: dict[str, Any] | None = None):
-        """
-        初始化趋势交易者策略
+        """初始化趋势交易者策略
 
         Args:
             config: 配置参数
+
         """
         self.config = config or {}
         self.trend_window = self.config.get("trend_window", 20)
@@ -29,14 +28,14 @@ class TraderTrend:
         logger.info(f"趋势交易者策略初始化完成，趋势窗口: {self.trend_window}天")
 
     def generate_signals(self, data: pd.DataFrame) -> dict[str, Any]:
-        """
-        生成交易信号
+        """生成交易信号
 
         Args:
             data: 市场数据
 
         Returns:
             交易信号字典
+
         """
         try:
             if data.empty or len(data) < self.trend_window:
@@ -176,7 +175,7 @@ class TraderTrend:
         return signals
 
     def _calculate_macd(
-        self, prices: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9
+        self, prices: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9,
     ) -> tuple:
         """计算MACD指标"""
         try:
@@ -192,7 +191,7 @@ class TraderTrend:
             return pd.Series(dtype=float), pd.Series(dtype=float)
 
     def _combine_signals(
-        self, trend_signals: dict[str, float], momentum_signals: dict[str, float]
+        self, trend_signals: dict[str, float], momentum_signals: dict[str, float],
     ) -> dict[str, Any]:
         """组合信号生成最终决策"""
         try:
@@ -272,14 +271,14 @@ class TraderTrend:
 
 
 def create_trader_trend(config: dict[str, Any] | None = None) -> TraderTrend:
-    """
-    创建趋势交易者策略实例
+    """创建趋势交易者策略实例
 
     Args:
         config: 配置参数
 
     Returns:
         TraderTrend实例
+
     """
     return TraderTrend(config)
 

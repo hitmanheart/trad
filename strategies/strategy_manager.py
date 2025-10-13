@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-策略管理器模块
+"""策略管理器模块
 
 负责发现、加载、管理和融合项目中的所有交易策略。
 支持冠军/挑战者模式下的灰度发布。
@@ -13,21 +12,20 @@ import os
 import re
 from typing import TYPE_CHECKING, Any, Optional
 
-from core.audit import audit_logger, generate_trace_id
-from core.base.unified_base_manager import UnifiedBaseManager
-from core.logging.log_config import get_logger
+from zinfra.base.audit import audit_logger, generate_trace_id
+from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.logging.log_config import get_logger
 
 if TYPE_CHECKING:
-    from core.events import MarketEvent, SignalEvent
     from strategies.base_trader import BaseTrader
     from strategies.capital.canary_manager import CanaryManager
+    from zservices.events import MarketEvent, SignalEvent
 
 logger = get_logger(__name__)
 
 
 class StrategyManager(UnifiedBaseManager):
-    """
-    策略管理器，负责发现、加载、管理和融合项目中的所有交易策略。
+    """策略管理器，负责发现、加载、管理和融合项目中的所有交易策略。
     支持冠军/挑战者模式下的灰度发布。
     """
 
@@ -37,7 +35,7 @@ class StrategyManager(UnifiedBaseManager):
             "strategy_registry_path": "config/strategy_registry.json",
             "strategies": [],
             "enable_canary": False,
-            "canary_config": {}
+            "canary_config": {},
         }
 
     def _initialize(
@@ -45,16 +43,16 @@ class StrategyManager(UnifiedBaseManager):
         data_cache: Any,
         strategy_dir: str | None = None,
         load_strategies: bool = True,
-        **kwargs
+        **kwargs,
     ) -> None:
-        """
-        初始化策略管理器。
+        """初始化策略管理器。
 
         Args:
             data_cache (Any): 数据缓存实例。
             strategy_dir (Optional[str]): 包含策略实现的目录路径。
             load_strategies (bool): 是否在初始化时加载所有策略实例。
             **kwargs: 其他初始化参数
+
         """
         logger.info(f"传入的config: {self.config}")
         logger.info(f"传入的data_cache: {data_cache}")
@@ -137,13 +135,14 @@ class StrategyManager(UnifiedBaseManager):
         
         Returns:
             默认配置字典
+
         """
         return {
             "strategy_registry_path": "config/strategy_registry.json",
             "strategies": [],  # 默认为空列表
             "canary": {
-                "enabled": False
-            }
+                "enabled": False,
+            },
         }
 
     def list_strategies(self) -> list[str]:
@@ -156,8 +155,7 @@ class StrategyManager(UnifiedBaseManager):
         return re.sub("([a-z0-9])([A-Z])", r"\1_\2", s1).lower()
 
     def _load_strategies(self) -> None:
-        """
-        动态发现并加载所有在配置中启用的策略。
+        """动态发现并加载所有在配置中启用的策略。
         从注册表加载冠军/挑战者配置，并初始化CanaryManager。
         """
         logger.info("开始执行_load_strategies方法。")
@@ -182,11 +180,13 @@ class StrategyManager(UnifiedBaseManager):
     def _setup_canary(self):
         """设置灰度发布"""
         # 此处添加从注册表加载灰度配置的逻辑
-        pass
 
-    def _load_single_strategy(self, strategy_name: str, strategy_config: dict[str, Any]) -> Optional["BaseTrader"]:
-        """
-        加载单个策略实例。
+    def _load_single_strategy(
+        self,
+        strategy_name: str,
+        strategy_config: dict[str, Any],
+    ) -> Optional["BaseTrader"]:
+        """加载单个策略实例。
         """
         if not strategy_config.get("enabled", False):
             logger.info(f"策略 {strategy_name} 已被禁用，跳过加载。")
@@ -194,7 +194,7 @@ class StrategyManager(UnifiedBaseManager):
 
         strategy_type = strategy_config.get("type", "standard")
         class_path = strategy_config.get("class")
-        
+
         try:
             if strategy_type == "rl":
                 logger.info(f"正在加载RL策略: {strategy_name}")
@@ -212,13 +212,13 @@ class StrategyManager(UnifiedBaseManager):
                 logger.info(f"开始加载标准策略: {strategy_name}")
                 if not class_path or "." not in class_path:
                     logger.error(
-                        f"策略 '{strategy_name}' 的 'class' 配置 '{class_path}' 格式无效。"
+                        f"策略 '{strategy_name}' 的 'class' 配置 '{class_path}' 格式无效。",
                     )
                     return None
 
                 module_name, class_name = class_path.rsplit(".", 1)
                 logger.info(
-                    f"解析 class_path 得到 module_name: {module_name}, class_name: {class_name}"
+                    f"解析 class_path 得到 module_name: {module_name}, class_name: {class_name}",
                 )
 
                 try:
@@ -341,7 +341,10 @@ class StrategyManager(UnifiedBaseManager):
             del self.strategies[strategy_id]
             if strategy_id in self.strategies_config_dict:
                 del self.strategies_config_dict[strategy_id]
-            self.strategies_config_list = [s for s in self.strategies_config_list if s.get("name") != strategy_id]
+            self.strategies_config_list = [
+                s for s in self.strategies_config_list
+                if s.get("name") != strategy_id
+            ]
             logger.info(f"策略 {strategy_id} 已被移除。")
             return True
         logger.warning(f"尝试移除一个不存在的策略: {strategy_id}")
@@ -354,7 +357,11 @@ class StrategyManager(UnifiedBaseManager):
 
         if self.canary_manager and self.champion_strategy and self.challenger_strategy:
             # 灰度模式
-            signals = self.canary_manager.generate_signals(event, self.champion_strategy, self.challenger_strategy)
+            signals = self.canary_manager.generate_signals(
+                event,
+                self.champion_strategy,
+                self.challenger_strategy,
+            )
             all_signals.extend(signals)
         else:
             # 标准模式
@@ -365,8 +372,12 @@ class StrategyManager(UnifiedBaseManager):
                         if signals:
                             all_signals.extend(signals)
                             audit_logger.info(
-                                f"策略 {strategy_name} 生成了 {len(signals)} 个信号",
-                                extra={"trace_id": trace_id, "strategy": strategy_name, "event_time": event.timestamp},
+                                f"策略 {strategy_name} 生成了{len(signals)} 个信号",
+                                extra={
+                                    "trace_id": trace_id,
+                                    "strategy": strategy_name,
+                                    "event_time": event.timestamp,
+                                },
                             )
                     except Exception as e:
                         logger.error(f"策略 {strategy_name} 生成信号时出错: {e}", exc_info=True)

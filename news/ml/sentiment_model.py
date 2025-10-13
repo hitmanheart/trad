@@ -1,5 +1,4 @@
-"""
-新闻情绪机器学习模型集合
+"""新闻情绪机器学习模型集合
 
 包含BERT情感分析、LSTM政策影响预测、异常检测等功能
 """
@@ -70,24 +69,24 @@ class MockBertModel:
                     "probabilities": [1 - confidence, confidence]
                     if score > 0
                     else [confidence, 1 - confidence],
-                }
+                },
             )
         return results
 
 
 class MockTokenizer:
-    "模拟分词器"
+    """模拟分词器"""
 
     def __init__(self):
         self.max_length = 512
 
     def encode(self, text: str, **kwargs):
-        "编码"
+        """编码"""
         return [hash(c) % 1000 for c in text[: self.max_length]]
 
 
 class NewsSentimentAnalyzer:
-    "新闻情感分析器"
+    """新闻情感分析器"""
 
     def __init__(self, device: str = "cpu"):
         self.device = device
@@ -95,7 +94,7 @@ class NewsSentimentAnalyzer:
         self.tokenizer = MockTokenizer()
 
     def predict_sentiment(self, texts: list[str]) -> list[dict[str, Any]]:
-        "情感预测"
+        """情感预测"""
         if not texts:
             return []
 
@@ -115,7 +114,7 @@ class NewsSentimentAnalyzer:
             return self._get_fallback_results(texts)
 
     def _get_fallback_results(self, texts: list[str]) -> list[dict[str, Any]]:
-        "回退结果"
+        """回退结果"""
         return [
             {
                 "sentiment_score": 0.0,
@@ -127,7 +126,7 @@ class NewsSentimentAnalyzer:
         ]
 
     def analyze_news_batch(self, news_items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        "批量分析新闻"
+        """批量分析新闻"""
         if not news_items:
             return []
 
@@ -143,7 +142,7 @@ class NewsSentimentAnalyzer:
                     "bert_sentiment": sentiment["sentiment_score"],
                     "sentiment_confidence": sentiment["confidence"],
                     "sentiment_model": sentiment["model"],
-                }
+                },
             )
             results.append(result)
 
@@ -151,7 +150,7 @@ class NewsSentimentAnalyzer:
 
 
 class PolicyFeatureEngineer:
-    "政策特征工程"
+    """政策特征工程"""
 
     def __init__(self):
         self.features = [
@@ -168,12 +167,12 @@ class PolicyFeatureEngineer:
         ]
 
     def transform(self, data: dict[str, Any]) -> list[float]:
-        "转换为特征向量"
+        """转换为特征向量"""
         return [float(data.get(f, 0.0)) for f in self.features]
 
 
 class PolicyImpactPredictor:
-    "政策影响预测器"
+    """政策影响预测器"""
 
     def __init__(self):
         self.model_path = "models/policy_impact_model"
@@ -181,7 +180,7 @@ class PolicyImpactPredictor:
         logger.info("政策影响预测器初始化完成")
 
     def predict_impact(self, policy_sequence: list[dict[str, Any]]) -> dict[str, Any]:
-        "影响预测"
+        """影响预测"""
         if not policy_sequence:
             return self._get_fallback_prediction()
 
@@ -200,7 +199,7 @@ class PolicyImpactPredictor:
             return self._get_fallback_prediction()
 
     def _extract_features(self, sequence: list[dict[str, float]]) -> list[float]:
-        "提取特征"
+        """提取特征"""
         if not sequence:
             return [0.0] * 10
 
@@ -229,7 +228,7 @@ class PolicyImpactPredictor:
         return float(result)
 
     def _get_fallback_prediction(self) -> dict[str, Any]:
-        "回退预测"
+        """回退预测"""
         return {
             "predicted_impact": 0.5,
             "confidence": 0.5,
@@ -240,7 +239,7 @@ class PolicyImpactPredictor:
 
 
 class NewsAnomalyDetector:
-    "新闻异常检测器"
+    """新闻异常检测器"""
 
     def __init__(self, contamination: float = 0.1):
         self.contamination = contamination
@@ -254,7 +253,7 @@ class NewsAnomalyDetector:
         logger.info("新闻异常检测器初始化完成")
 
     def detect_anomalies(self, news_stream: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        "检测新闻流中的异常消息"
+        """检测新闻流中的异常消息"""
         anomalies = []
         if not news_stream:
             return anomalies
@@ -285,7 +284,7 @@ class NewsAnomalyDetector:
 
 # 主测试函数
 def run_ml_pipeline_test():
-    "端到端机器学习管道测试"
+    """端到端机器学习管道测试"""
     # 1. 新闻情感分析测试
     sentiment_analyzer = NewsSentimentAnalyzer()
     news_data = [
@@ -299,7 +298,7 @@ def run_ml_pipeline_test():
     for item in analyzed_news:
         print(
             f"ID: {item['id']}, Sentiment: {item['bert_sentiment']:.2f}, "
-            f"Conf: {item['sentiment_confidence']:.2f}"
+            f"Conf: {item['sentiment_confidence']:.2f}",
         )
 
     # 2. 政策影响预测测试
@@ -324,7 +323,7 @@ def run_ml_pipeline_test():
             "bert_sentiment": -0.95,
             "sentiment_confidence": 0.99,
             "publish_time": datetime.now(),
-        }
+        },
     )
     anomalies = anomaly_detector.detect_anomalies(analyzed_news)
 

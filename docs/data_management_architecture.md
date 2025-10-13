@@ -1,41 +1,41 @@
-# Êı¾İ¹ÜÀí¼Ü¹¹ËµÃ÷
+# æ•°æ®ç®¡ç†æ¶æ„è¯´æ˜
 
-±¾ÎÄµµ¼ÇÂ¼×îĞÂµÄÊı¾İ¹ÜÀíÒ³ÃæÓëºóÌ¨·şÎñÔÚÊı¾İ²ãÃæµÄĞ­×÷·½Ê½£¬²¢Ã÷È· Catalog Óë GapAnalysis Á½ÌõÁ´Â·µÄÖ°Ôğ»®·Ö¡£
+æœ¬æ–‡æ¡£è®°å½•æœ€æ–°çš„æ•°æ®ç®¡ç†é¡µé¢ä¸åå°æœåŠ¡åœ¨æ•°æ®å±‚é¢çš„åä½œæ–¹å¼ï¼Œå¹¶æ˜ç¡® Catalog ä¸ GapAnalysis ä¸¤æ¡é“¾è·¯çš„èŒè´£åˆ’åˆ†ã€‚
 
-## Catalog Óë GapAnalysis µÄ·Ö¹¤
+## Catalog ä¸ GapAnalysis çš„åˆ†å·¥
 
-- **Catalog£¨infra/persistence/catalog_service£©**£ºÎ¬»¤¸²¸ÇÂÊ¿ìÕÕ£¬¾Û½¹ÀúÊ·Êı¾İµÄ¡°ÒÑÓĞ·¶Î§¡±¡£UI ²ãÍ¨¹ı `CatalogUIDataService` »ã×Ü¸²¸ÇÂÊ¡¢È±¿ÚÊ¾ÀıºÍÎÄ¼şÁ¿µÈ¾²Ì¬Ö¸±ê¡£
-- **GapAnalysisService£¨core/services/gap_analysis_service£©**£º¸ºÔğÔÚÏßÈ±¿Ú·ÖÎöÓëË¢ĞÂ¾ö²ß¡£Ëü½áºÏË¢ĞÂ²ßÂÔ¡¢ÏÂÔØ¶ÓÁĞÓëÊµÊ±½¡¿µ¶È£¬ÔÚ DataManagement Ò³Ãæ´¥·¢ÔöÁ¿Ë¢ĞÂ»òºóÌ¨ÈÎÎñÖ®Ç°Ìá¹©¡°ÊÇ·ñĞèÒªĞĞ¶¯¡±µÄÅĞ¶Ï¡£
-- **Ğ­×÷·½Ê½**£º`CatalogUIDataService` ÈÔÒÔ Catalog Îª»ù´¡ÊÂÊµ£¬Í¬Ê±ÔÚ¹²Ïí×ÊÔ´¹¤³§ÖĞÖ±½Ó¸´ÓÃ `GapAnalysisService` µÄÕªÒª½á¹û£¬ÓÃÓÚ±ê¼ÇĞèÒªÓÅÏÈ´¦ÀíµÄÊı¾İÀàĞÍ£¬´Ó¶ø×öµ½¡°¾²Ì¬·¶Î§ + ¶¯Ì¬¾ö²ß¡±µÄ×éºÏ¡£
+- **Catalogï¼ˆinfra/persistence/catalog_serviceï¼‰**ï¼šç»´æŠ¤è¦†ç›–ç‡å¿«ç…§ï¼Œèšç„¦å†å²æ•°æ®çš„â€œå·²æœ‰èŒƒå›´â€ã€‚UI å±‚é€šè¿‡ `CatalogUIDataService` æ±‡æ€»è¦†ç›–ç‡ã€ç¼ºå£ç¤ºä¾‹å’Œæ–‡ä»¶é‡ç­‰é™æ€æŒ‡æ ‡ã€‚
+- **GapAnalysisServiceï¼ˆcore/services/gap_analysis_serviceï¼‰**ï¼šè´Ÿè´£åœ¨çº¿ç¼ºå£åˆ†æä¸åˆ·æ–°å†³ç­–ã€‚å®ƒç»“åˆåˆ·æ–°ç­–ç•¥ã€ä¸‹è½½é˜Ÿåˆ—ä¸å®æ—¶å¥åº·åº¦ï¼Œåœ¨ DataManagement é¡µé¢è§¦å‘å¢é‡åˆ·æ–°æˆ–åå°ä»»åŠ¡ä¹‹å‰æä¾›â€œæ˜¯å¦éœ€è¦è¡ŒåŠ¨â€çš„åˆ¤æ–­ã€‚
+- **åä½œæ–¹å¼**ï¼š`CatalogUIDataService` ä»ä»¥ Catalog ä¸ºåŸºç¡€äº‹å®ï¼ŒåŒæ—¶åœ¨å…±äº«èµ„æºå·¥å‚ä¸­ç›´æ¥å¤ç”¨ `GapAnalysisService` çš„æ‘˜è¦ç»“æœï¼Œç”¨äºæ ‡è®°éœ€è¦ä¼˜å…ˆå¤„ç†çš„æ•°æ®ç±»å‹ï¼Œä»è€Œåšåˆ°â€œé™æ€èŒƒå›´ + åŠ¨æ€å†³ç­–â€çš„ç»„åˆã€‚
 
-## ¹²Ïí×ÊÔ´¹¤³§
+## å…±äº«èµ„æºå·¥å‚
 
-`ui/services/shared_resources.py` ¼¯ÖĞÌá¹©ÒÔÏÂµ¥Àı×ÊÔ´£¬¹©Ò³ÃæÓë·şÎñ²ã¸´ÓÃ£º
+`ui/services/shared_resources.py` é›†ä¸­æä¾›ä»¥ä¸‹å•ä¾‹èµ„æºï¼Œä¾›é¡µé¢ä¸æœåŠ¡å±‚å¤ç”¨ï¼š
 
-- Í³Ò»ÅäÖÃ¹ÜÀíÆ÷¡¢Í³Ò»Êı¾İÏÂÔØÆ÷ÓëÊı¾İ²Ù×÷ÊÊÅäÆ÷£»
-- Catalog Ïà¹ØµÄ·şÎñÓëÕ¹Ê¾×é¼ş£»
-- ÏµÍ³×´Ì¬¡¢Êı¾İ×´Ì¬¼ì²éÆ÷¼°ÖÇÄÜË¢ĞÂ¹ÜÀíÆ÷£»
-- ºóÌ¨ÈÎÎñµ÷¶ÈÏß³Ì³Ø£¨`ui/services/task_dispatcher.py`£©¡£
+- ç»Ÿä¸€é…ç½®ç®¡ç†å™¨ã€ç»Ÿä¸€æ•°æ®ä¸‹è½½å™¨ä¸æ•°æ®æ“ä½œé€‚é…å™¨ï¼›
+- Catalog ç›¸å…³çš„æœåŠ¡ä¸å±•ç¤ºç»„ä»¶ï¼›
+- ç³»ç»ŸçŠ¶æ€ã€æ•°æ®çŠ¶æ€æ£€æŸ¥å™¨åŠæ™ºèƒ½åˆ·æ–°ç®¡ç†å™¨ï¼›
+- åå°ä»»åŠ¡è°ƒåº¦çº¿ç¨‹æ± ï¼ˆ`ui/services/task_dispatcher.py`ï¼‰ã€‚
 
-µ¥²â `tests/unit/ui/services/test_shared_resources.py` Õë¶ÔÕâĞ©¹¤³§Ôö¼ÓÁË»º´æÓëÒÀÀµ×¢ÈëµÄ»Ø¹éÓÃÀı£¬È·±£ÑÓ³Ù³õÊ¼»¯ºóµÄ×ÊÔ´¶¼Ö»¹¹ÔìÒ»´Î¡£
+å•æµ‹ `tests/unit/ui/services/test_shared_resources.py` é’ˆå¯¹è¿™äº›å·¥å‚å¢åŠ äº†ç¼“å­˜ä¸ä¾èµ–æ³¨å…¥çš„å›å½’ç”¨ä¾‹ï¼Œç¡®ä¿å»¶è¿Ÿåˆå§‹åŒ–åçš„èµ„æºéƒ½åªæ„é€ ä¸€æ¬¡
 
-## ÒÅÁô´úÂëÇåÀí
+## é—ç•™ä»£ç æ¸…ç†
 
-Îª±ÜÃâÍÅ¶ÓÔÚ¡°Ë«°æ±¾¡±ÊµÏÖ¼äÅÇ»²£¬ÒÔÏÂÎÄ¼şÒÑ´ÓÖ÷¸ÉÒÆ³ı£º
+ä¸ºé¿å…å›¢é˜Ÿåœ¨â€œåŒç‰ˆæœ¬â€å®ç°é—´å¾˜å¾Šï¼Œä»¥ä¸‹æ–‡ä»¶å·²ä»ä¸»å¹²ç§»é™¤ï¼š
 
-- `ui/pages/refactored_data_management_page.py`£¨ÖØ¹¹ÊÔÑé°æÒ³Ãæ£©£»
-- `ui/services/unified_ui_data_service.py` ¼°ÆäÅäÌ×Ç¨ÒÆ½Å±¾£¨`ui/adapters/data_access_migration_adapter.py`¡¢`ui/migration`¡¢`ui/components/migration_dashboard.py`£©£»
-- `config/ui_migration_config.json`¡£
+- `ui/pages/refactored_data_management_page.py`ï¼ˆé‡æ„è¯•éªŒç‰ˆé¡µé¢ï¼‰
+- `ui/services/unified_ui_data_service.py` åŠå…¶é…å¥—è¿ç§»è„šæœ¬ï¼ˆ`ui/adapters/data_access_migration_adapter.py`ã€`ui/migration`ã€`ui/components/migration_dashboard.py`ï¼‰
+- `config/ui_migration_config.json`
 
-ÏÖÓĞÒ³Ãæ `ui/pages/data_management_page.py` ²ÉÓÃÑÓ³Ù³õÊ¼»¯ + ¹²Ïí×ÊÔ´µÄÄ£Ê½£¬ÊÇÎ¨Ò»Èë¿Ú£»ºóÌ¨ÈÎÎñÍ³Ò»Í¨¹ı `task_dispatcher` Óë `smart_refresh_manager` ½»»¥¡£
+ç°æœ‰é¡µé¢ `ui/pages/data_management_page.py` é‡‡ç”¨å»¶è¿Ÿåˆå§‹åŒ– + å…±äº«èµ„æºçš„æ¨¡å¼ï¼Œæ˜¯å”¯ä¸€å…¥å£ï¼›åå°ä»»åŠ¡ç»Ÿä¸€é€šè¿‡ `task_dispatcher` ä¸ `smart_refresh_manager` äº¤äº’ã€‚
 
-## ²âÊÔ¸²¸Ç²¹³ä
+## æµ‹è¯•è¦†ç›–è¡¥å……
 
-ĞÂÔöÓÃÀı¸²¸ÇÏÂÁĞºËĞÄÂ·¾¶£º
+æ–°å¢ç”¨ä¾‹è¦†ç›–ä¸‹åˆ—æ ¸å¿ƒè·¯å¾„ï¼š
 
-- Catalog ¸²¸Ç»º´æÓë²ÉÑùÂß¼­£º`tests/unit/ui/services/test_catalog_cache.py`£»
-- ¹²Ïí×ÊÔ´¹¤³§»º´æ£º`tests/unit/ui/services/test_shared_resources.py`£»
-- ºóÌ¨ÈÎÎñµ÷¶È£º`tests/unit/ui/services/test_task_dispatcher.py`£»
-- ºóÌ¨·şÎñÒ³ÃæµÄ¸¨ÖúÂß¼­£º`tests/unit/ui/pages/test_background_service_page.py`¡£
+- Catalog è¦†ç›–ç¼“å­˜ä¸é‡‡æ ·é€»è¾‘ï¼š`tests/unit/ui/services/test_catalog_cache.py`
+- å…±äº«èµ„æºå·¥å‚ç¼“å­˜ï¼š`tests/unit/ui/services/test_shared_resources.py`
+- åå°ä»»åŠ¡è°ƒåº¦ï¼š`tests/unit/ui/services/test_task_dispatcher.py`
+- åå°æœåŠ¡é¡µé¢çš„è¾…åŠ©é€»è¾‘ï¼š`tests/unit/ui/pages/test_background_service_page.py`
 
-ÕâĞ©²âÊÔ¿É×÷ÎªºóĞøĞŞ¸ÄµÄ°²È«Íø£¬·ÀÖ¹»Ö¸´¾ÉÂß¼­»òÒıÈë¶àÖØ³õÊ¼»¯¡£
+è¿™äº›æµ‹è¯•å¯ä½œä¸ºåç»­ä¿®æ”¹çš„å®‰å…¨ç½‘ï¼Œé˜²æ­¢æ¢å¤æ—§é€»è¾‘æˆ–å¼•å…¥å¤šé‡åˆå§‹åŒ–ã€‚

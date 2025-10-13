@@ -10,8 +10,7 @@ logger = logging.getLogger(__name__)
 
 
 class DataCleaner:
-    """
-    数据清洗与转换工具：
+    """数据清洗与转换工具：
     - 类型统一（依据 StandardFieldsPool 定义）
     - 缺失值处理
     - 异常值处理（IQR 更稳健）
@@ -27,8 +26,7 @@ class DataCleaner:
 
     # ---------- 基础处理 ----------
     def enforce_data_types(self, df: pd.DataFrame) -> pd.DataFrame:
-        """
-        按标准字段池定义统一各列的数据类型。
+        """按标准字段池定义统一各列的数据类型。
         未在字段池中的列保持原样。
         """
         if df is None or df.empty:
@@ -54,8 +52,7 @@ class DataCleaner:
         return df_typed
 
     def handle_missing_values(self, df: pd.DataFrame, config: dict) -> pd.DataFrame:
-        """
-        统一缺失值处理：
+        """统一缺失值处理：
         config: {
         'default_strategy': 'mean'|'median'|'mode'|'ffill'|'bfill'|
                             {'method':'constant','value':X}|'drop',
@@ -101,10 +98,9 @@ class DataCleaner:
         return df_clean
 
     def handle_outliers(
-        self, df: pd.DataFrame, method: str = "clip", threshold: float = 3.0
+        self, df: pd.DataFrame, method: str = "clip", threshold: float = 3.0,
     ) -> pd.DataFrame:
-        """
-        IQR 方法检测异常值：
+        """IQR 方法检测异常值：
         - method='clip': 截断到 [Q1 - k*IQR, Q3 + k*IQR]
         - method='remove': 删除包含异常值的行（任一数值列越界即删除）
         """
@@ -150,8 +146,7 @@ class DataCleaner:
         columns: list[str] | None = None,
         fit: bool = True,
     ) -> pd.DataFrame:
-        """
-        对指定列做标准化/归一化。按列单独拟合，避免跨列污染统计量。
+        """对指定列做标准化/归一化。按列单独拟合，避免跨列污染统计量。
         """
         if df is None or df.empty:
             return df
@@ -173,8 +168,7 @@ class DataCleaner:
 
     # ---------- 技术指标（占位，确保导入安全） ----------
     def create_technical_indicators(self, df: pd.DataFrame) -> pd.DataFrame:
-        """
-        占位实现：不做计算，仅保证模块导入与调用安全。
+        """占位实现：不做计算，仅保证模块导入与调用安全。
         需要指标时，请在上层专用指标模块中完成。
         """
         return df

@@ -32,7 +32,7 @@ class StockTechnicalDataMetaManager(DataMetaManager):
 
         # 股票技术指标数据特定配置
         self.data_root = Path(
-            config.get("data_directory", "/app/trad_data/unified/raw/stock/technical")
+            config.get("data_directory", "/app/trad_data/unified/raw/stock/technical"),
         )
 
         # 支持的文件模式
@@ -83,6 +83,7 @@ class StockTechnicalDataMetaManager(DataMetaManager):
 
         Returns:
             股票技术指标数据目录路径
+
         """
         return self.data_root
 
@@ -91,6 +92,7 @@ class StockTechnicalDataMetaManager(DataMetaManager):
 
         Returns:
             股票技术指标数据文件路径列表
+
         """
         data_files = []
 
@@ -111,7 +113,7 @@ class StockTechnicalDataMetaManager(DataMetaManager):
         return data_files
 
     def _extract_date_from_content(
-        self, file_path: Path
+        self, file_path: Path,
     ) -> tuple[datetime | None, datetime | None]:
         """从文件内容中提取日期范围
 
@@ -120,6 +122,7 @@ class StockTechnicalDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 元组，如果无法提取则返回 (None, None)
+
         """
         try:
             # 读取CSV文件的前几行和后几行来确定日期范围
@@ -152,7 +155,7 @@ class StockTechnicalDataMetaManager(DataMetaManager):
             return start_date, end_date
 
         except Exception as e:
-            self.logger.error(f"从文件 {file_path} 提取日期时出错: {str(e)}")
+            self.logger.error(f"从文件 {file_path} 提取日期时出错: {e!s}")
             return None, None
 
     def _validate_stock_data_quality(self, file_path: Path) -> dict:
@@ -163,6 +166,7 @@ class StockTechnicalDataMetaManager(DataMetaManager):
 
         Returns:
             质量检查结果字典
+
         """
         quality_result = {"quality_score": 0.0, "issues": [], "warnings": [], "info": []}
 
@@ -286,7 +290,7 @@ class StockTechnicalDataMetaManager(DataMetaManager):
             quality_result["quality_score"] = max(0.0, min(1.0, score))
 
         except Exception as e:
-            quality_result["issues"].append(f"质量检查时出错: {str(e)}")
+            quality_result["issues"].append(f"质量检查时出错: {e!s}")
             quality_result["quality_score"] = 0.0
 
         return quality_result
@@ -299,6 +303,7 @@ class StockTechnicalDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 或 None（如果无法提取）
+
         """
         try:
             # 首先尝试从文件名中提取日期
@@ -321,6 +326,7 @@ class StockTechnicalDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 或 None
+
         """
         filename = file_path.stem
 
@@ -347,15 +353,15 @@ class StockTechnicalDataMetaManager(DataMetaManager):
                         start_date = datetime.strptime(start_str, "%Y%m%d")
                         end_date = datetime.strptime(end_str, "%Y%m%d")
                         return (start_date, end_date)
-                    else:  # 单个日期
-                        date_str = matches[0] if isinstance(matches[0], str) else matches[0][0]
-                        if "-" in date_str:
-                            date = datetime.strptime(date_str, "%Y-%m-%d")
-                        elif "_" in date_str:
-                            date = datetime.strptime(date_str, "%Y_%m_%d")
-                        else:
-                            date = datetime.strptime(date_str, "%Y%m%d")
-                        return (date, date)
+                    # 单个日期
+                    date_str = matches[0] if isinstance(matches[0], str) else matches[0][0]
+                    if "-" in date_str:
+                        date = datetime.strptime(date_str, "%Y-%m-%d")
+                    elif "_" in date_str:
+                        date = datetime.strptime(date_str, "%Y_%m_%d")
+                    else:
+                        date = datetime.strptime(date_str, "%Y%m%d")
+                    return (date, date)
                 except ValueError:
                     continue
 
@@ -369,6 +375,7 @@ class StockTechnicalDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 或 None
+
         """
         try:
             # 读取CSV文件的前几行来确定日期范围
@@ -414,6 +421,7 @@ class StockTechnicalDataMetaManager(DataMetaManager):
 
         Returns:
             数据覆盖摘要字典
+
         """
         metadata = self.get_metadata()
 
@@ -434,6 +442,7 @@ class StockTechnicalDataMetaManager(DataMetaManager):
 
         Returns:
             统一格式的摘要统计字典，包含技术指标数据特定信息
+
         """
         # 调用基类方法获取标准统计信息
         statistics = super().get_summary_statistics()
@@ -464,5 +473,6 @@ class StockTechnicalDataMetaManager(DataMetaManager):
 
         Returns:
             True表示已实现
+
         """
         return True

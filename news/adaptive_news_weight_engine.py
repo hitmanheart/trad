@@ -1,5 +1,4 @@
-"""
-新闻政策自适应权重引擎
+"""新闻政策自适应权重引擎
 用于动态调整不同新闻源的权重以优化预测准确性
 核心功能：
 1. 权重更新机制：基于贝叶斯更新原理
@@ -53,8 +52,7 @@ class TrainingTrigger:
 
 
 class AdaptiveNewsWeightEngine:
-    """
-    新闻政策自适应权重引擎
+    """新闻政策自适应权重引擎
 
     核心算法：
     1. 权重更新：P(weight|performance) ∝ P(performance|weight) * P(weight)
@@ -98,8 +96,7 @@ class AdaptiveNewsWeightEngine:
         return float(weight) if weight is not None else self.config["default_weight"]
 
     def update_weights_from_performance(self, performance_data: pd.DataFrame):
-        """
-        根据策略表现数据更新权重
+        """根据策略表现数据更新权重
         performance_data: DataFrame, 包含 ['source', 'prediction_outcome', 'timestamp']
                           prediction_outcome: 1 for correct, 0 for incorrect
         """
@@ -149,21 +146,21 @@ class AdaptiveNewsWeightEngine:
                 "smoothing_factor"
             ] * new_weight
             final_weight = np.clip(
-                smoothed_weight, self.config["min_weight"], self.config["max_weight"]
+                smoothed_weight, self.config["min_weight"], self.config["max_weight"],
             )
 
             # Anomaly detection
             if abs(final_weight - old_weight) > self.config["anomaly_threshold"]:
                 logger.warning(
                     f"来源 '{source}' 的权重变化异常: "
-                    f"{old_weight:.3f} -> {final_weight:.3f}。将限制变化幅度"
+                    f"{old_weight:.3f} -> {final_weight:.3f}。将限制变化幅度",
                 )
                 final_weight = (
                     old_weight
                     + np.sign(final_weight - old_weight) * self.config["anomaly_threshold"]
                 )
                 final_weight = np.clip(
-                    final_weight, self.config["min_weight"], self.config["max_weight"]
+                    final_weight, self.config["min_weight"], self.config["max_weight"],
                 )
 
             if final_weight != old_weight:
@@ -193,11 +190,10 @@ class AdaptiveNewsWeightEngine:
             logger.error(f"记录权重更新历史失败: {e}")
 
     def trigger_training(self, trigger_type: str, details: dict | None = None):
-        """
-        触发一次训练和评估
+        """触发一次训练和评估
         """
         trigger_record = TrainingTrigger(
-            trigger_time=datetime.utcnow(), trigger_type=trigger_type, details=details or {}
+            trigger_time=datetime.utcnow(), trigger_type=trigger_type, details=details or {},
         )
         logger.info(f"训练已触发: {trigger_record}")
         # In a real scenario, this would publish an event or call another service

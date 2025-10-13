@@ -63,6 +63,7 @@ def cache_operation_monitor(operation_type: str = "unknown"):
 
     Args:
         operation_type: 操作类型（get/set/delete等）
+
     """
 
     def decorator(func: Callable) -> Callable:
@@ -91,7 +92,7 @@ def cache_operation_monitor(operation_type: str = "unknown"):
                 cache_metrics.record_error(duration)
 
                 logger.error(
-                    f"Cache {operation_type} operation failed: {str(e)}",
+                    f"Cache {operation_type} operation failed: {e!s}",
                     extra={
                         "operation": operation_type,
                         "duration": duration,
@@ -103,8 +104,7 @@ def cache_operation_monitor(operation_type: str = "unknown"):
                 # 对于get操作，异常时返回None而不是抛出异常
                 if operation_type == "get":
                     return None
-                else:
-                    raise
+                raise
 
         return wrapper
 
@@ -117,6 +117,7 @@ def cache_exception_handler(fallback_value: Any = None, log_errors: bool = True)
     Args:
         fallback_value: 异常时的回退值
         log_errors: 是否记录错误日志
+
     """
 
     def decorator(func: Callable) -> Callable:
@@ -127,7 +128,7 @@ def cache_exception_handler(fallback_value: Any = None, log_errors: bool = True)
             except Exception as e:
                 if log_errors:
                     logger.warning(
-                        f"Cache operation {func.__name__} failed, using fallback: {str(e)}",
+                        f"Cache operation {func.__name__} failed, using fallback: {e!s}",
                         extra={"function": func.__name__, "error": str(e)},
                     )
                 return fallback_value
@@ -146,19 +147,20 @@ def cache_operation_context(operation_name: str, key: str = None):
     Args:
         operation_name: 操作名称
         key: 缓存键（可选）
+
     """
     start_time = time.time()
 
     try:
         logger.debug(
-            f"Starting cache {operation_name}", extra={"operation": operation_name, "key": key}
+            f"Starting cache {operation_name}", extra={"operation": operation_name, "key": key},
         )
         yield
 
     except Exception as e:
         duration = time.time() - start_time
         logger.error(
-            f"Cache {operation_name} failed after {duration:.3f}s: {str(e)}",
+            f"Cache {operation_name} failed after {duration:.3f}s: {e!s}",
             extra={"operation": operation_name, "key": key, "duration": duration, "error": str(e)},
         )
         raise
@@ -176,6 +178,7 @@ def get_cache_metrics() -> dict[str, int | float]:
 
     Returns:
         包含缓存指标的字典
+
     """
     return {
         "hit_count": cache_metrics.hit_count,

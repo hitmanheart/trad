@@ -1,5 +1,4 @@
-"""
-DataManagement 组件契约定义
+"""DataManagement 组件契约定义
 
 定义数据管理页面组件的接口契约和数据结构。
 确保组件间的接口一致性和数据传输规范。
@@ -9,6 +8,7 @@ from typing import Any, Protocol, TypedDict
 
 class RenderContext(TypedDict, total=False):
     """渲染上下文数据结构"""
+
     config_manager: Any
     unified_type_manager: Any
     meta_managers: dict[str, Any]
@@ -20,6 +20,7 @@ class RenderContext(TypedDict, total=False):
 
 class ComponentInitParams(TypedDict, total=False):
     """组件初始化参数"""
+
     config_manager: Any
     unified_type_manager: Any
     meta_managers: dict[str, Any]
@@ -33,8 +34,7 @@ class DataManagementComponent(Protocol):
     """数据管理组件契约接口"""
 
     def __init__(self, **params: Any) -> None:
-        """
-        组件初始化
+        """组件初始化
 
         契约要求:
         - 必须接受可变关键字参数
@@ -44,8 +44,7 @@ class DataManagementComponent(Protocol):
         ...
 
     def render(self) -> None:
-        """
-        渲染组件内容
+        """渲染组件内容
 
         契约要求:
         - 必须是无参数方法
@@ -60,8 +59,7 @@ class DataOverviewComponentContract(DataManagementComponent):
     """数据概览组件契约"""
 
     def render(self) -> None:
-        """
-        渲染数据概览内容
+        """渲染数据概览内容
 
         契约要求:
         - 必须显示数据状态总览
@@ -71,15 +69,13 @@ class DataOverviewComponentContract(DataManagementComponent):
         - 必须使用catalog_display组件渲染仪表板
         - 异常情况下必须显示错误信息而不是崩溃
         """
-        ...
 
 
 class DataOperationsComponentContract(DataManagementComponent):
     """数据操作组件契约"""
 
     def render(self) -> None:
-        """
-        渲染数据操作内容
+        """渲染数据操作内容
 
         契约要求:
         - 必须提供股票数据、新闻数据、政策数据三个子标签页
@@ -88,15 +84,13 @@ class DataOperationsComponentContract(DataManagementComponent):
         - 必须提供数据验证功能（完整性验证、质量检查）
         - 每个子功能必须有独立的错误处理
         """
-        ...
 
 
 class DataStatisticsComponentContract(DataManagementComponent):
     """数据统计组件契约"""
 
     def render(self) -> None:
-        """
-        渲染数据统计内容
+        """渲染数据统计内容
 
         契约要求:
         - 必须显示各类数据文件数量统计
@@ -104,15 +98,13 @@ class DataStatisticsComponentContract(DataManagementComponent):
         - 统计数据必须实时准确
         - 必须处理数据目录不存在的情况
         """
-        ...
 
 
 class DataManagementPageContract(Protocol):
     """数据管理页面契约"""
 
     def __init__(self) -> None:
-        """
-        页面初始化
+        """页面初始化
 
         契约要求:
         - 必须继承BasePage和DownloadMixin
@@ -122,8 +114,7 @@ class DataManagementPageContract(Protocol):
         ...
 
     def initialize_once(self) -> None:
-        """
-        一次性初始化
+        """一次性初始化
 
         契约要求:
         - 必须初始化所有依赖服务
@@ -133,8 +124,7 @@ class DataManagementPageContract(Protocol):
         ...
 
     def render(self) -> None:
-        """
-        渲染页面内容
+        """渲染页面内容
 
         契约要求:
         - 必须使用标签页组织三个功能模块
@@ -168,7 +158,7 @@ class ComponentFactory(Protocol):
 # 错误处理契约
 class ComponentError(Exception):
     """组件错误基类"""
-    
+
     def __init__(self, component_name: str, message: str, original_error: Exception | None = None):
         self.component_name = component_name
         self.message = message
@@ -178,18 +168,17 @@ class ComponentError(Exception):
 
 class ComponentInitializationError(ComponentError):
     """组件初始化错误"""
-    pass
+
 
 
 class ComponentRenderError(ComponentError):
     """组件渲染错误"""
-    pass
+
 
 
 # 验证函数
 def validate_component_contract(component: Any, contract_type: type) -> bool:
-    """
-    验证组件是否符合契约
+    """验证组件是否符合契约
 
     Args:
         component: 要验证的组件实例
@@ -200,19 +189,19 @@ def validate_component_contract(component: Any, contract_type: type) -> bool:
 
     Raises:
         ValueError: 契约验证失败
+
     """
-    if not hasattr(component, 'render'):
+    if not hasattr(component, "render"):
         raise ValueError(f"组件 {type(component).__name__} 缺少 render 方法")
-    
+
     if not callable(component.render):
         raise ValueError(f"组件 {type(component).__name__} 的 render 不是可调用方法")
-    
+
     return True
 
 
 def validate_render_context(context: dict[str, Any]) -> bool:
-    """
-    验证渲染上下文
+    """验证渲染上下文
 
     Args:
         context: 渲染上下文字典
@@ -222,11 +211,12 @@ def validate_render_context(context: dict[str, Any]) -> bool:
 
     Raises:
         ValueError: 上下文验证失败
+
     """
-    required_keys = ['config_manager', 'logger']
+    required_keys = ["config_manager", "logger"]
     missing_keys = [key for key in required_keys if key not in context]
-    
+
     if missing_keys:
         raise ValueError(f"渲染上下文缺少必需键: {missing_keys}")
-    
+
     return True

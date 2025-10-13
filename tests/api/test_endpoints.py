@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 
-from api.main import app
+from zapi.main import app
 
 
 class TestAPIEndpoints:
@@ -20,7 +20,7 @@ class TestAPIEndpoints:
 
     @patch("api.endpoints.get_db_adapter")
     def test_get_all_runs_success(self, mock_get_db):
-        """测试获取所有运行记录 - 成功情况"""
+        """测试获取所有运行记录- 成功情况"""
         # 准备测试数据
         mock_runs = [
             {
@@ -29,7 +29,7 @@ class TestAPIEndpoints:
                 "end_time": "2024-01-01T01:00:00",
                 "status": "completed",
                 "generations": [],
-            }
+            },
         ]
 
         mock_get_db.return_value.get_all_runs.return_value = mock_runs
@@ -43,7 +43,7 @@ class TestAPIEndpoints:
 
     @patch("api.endpoints.get_db_adapter")
     def test_get_all_runs_not_found(self, mock_get_db):
-        """测试获取所有运行记录 - 未找到数据"""
+        """测试获取所有运行记录- 未找到数据"""
         mock_get_db.return_value.get_all_runs.return_value = []
 
         response = self.client.get("/api/v1/runs")
@@ -53,10 +53,10 @@ class TestAPIEndpoints:
 
     @patch("api.endpoints.get_db_adapter")
     def test_get_generations_for_run_success(self, mock_get_db):
-        """测试获取指定运行的代数 - 成功情况"""
+        """测试获取指定运行的代数- 成功情况"""
         run_id = "run_001"
         mock_generations = [
-            {"generation_id": "gen_001", "run_id": run_id, "generation_number": 1, "strategies": []}
+            {"generation_id": "gen_001", "run_id": run_id, "generation_number": 1, "strategies": []},
         ]
 
         mock_get_db.return_value.get_generations_by_run_id.return_value = mock_generations
@@ -68,7 +68,7 @@ class TestAPIEndpoints:
 
     @patch("api.endpoints.get_db_adapter")
     def test_get_generations_for_run_not_found(self, mock_get_db):
-        """测试获取指定运行的代数 - 未找到数据"""
+        """测试获取指定运行的代数- 未找到数据"""
         run_id = "nonexistent_run"
         mock_get_db.return_value.get_generations_by_run_id.return_value = []
 
@@ -79,7 +79,7 @@ class TestAPIEndpoints:
 
     @patch("api.endpoints.get_db_adapter")
     def test_get_best_strategy_for_generation_success(self, mock_get_db):
-        """测试获取代数最佳策略 - 成功情况"""
+        """测试获取代数最佳策略- 成功情况"""
         generation_id = "gen_001"
         mock_strategy = {
             "strategy_id": "strategy_001",
@@ -97,7 +97,7 @@ class TestAPIEndpoints:
 
     @patch("api.endpoints.get_db_adapter")
     def test_get_best_strategy_for_generation_not_found(self, mock_get_db):
-        """测试获取代数最佳策略 - 未找到数据"""
+        """测试获取代数最佳策略- 未找到数据"""
         generation_id = "nonexistent_gen"
         mock_get_db.return_value.get_best_strategy_by_generation_id.return_value = None
 
@@ -116,7 +116,7 @@ class TestAPIEndpoints:
     def test_db_adapter_singleton(self, mock_get_db):
         """测试数据库适配器单例模式"""
         # 多次调用应该返回同一个实例
-        from api.endpoints import get_db_adapter
+        from zapi.endpoints import get_db_adapter
 
         adapter1 = get_db_adapter()
         adapter2 = get_db_adapter()

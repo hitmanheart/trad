@@ -1,5 +1,4 @@
-"""
-Architecture Compliance Checker
+"""Architecture Compliance Checker
 Checks if the project structure aligns with design guidelines from README.
 """
 
@@ -12,7 +11,8 @@ import yaml
 
 class ArchitectureGuidanceChecker:
     """Architecture Design Compliance Checker - Based on README design
-    recommendations and constraints"""
+    recommendations and constraints
+    """
 
     def __init__(self, project_root: str):
         self.project_root = Path(project_root)
@@ -28,7 +28,7 @@ class ArchitectureGuidanceChecker:
                 content = f.read()
                 # Use a broad regex pattern to find technology stack sections
                 tech_stack_match = re.search(
-                    r"技术栈.*?(.*?)架构", content, re.DOTALL | re.IGNORECASE
+                    r"技术栈.*?(.*?)架构", content, re.DOTALL | re.IGNORECASE,
                 )
                 if not tech_stack_match:
                     return tech_stack
@@ -57,12 +57,12 @@ class ArchitectureGuidanceChecker:
                     if "redis" not in content.lower():
                         suggestions.append(
                             "建议: trad_data/data_cache.py 可以引入 Redis 来实现分布式缓存，"
-                            "提升缓存的灵活性和扩展性。"
+                            "提升缓存的灵活性和扩展性。",
                         )
                     if "mongo" not in content.lower():
                         suggestions.append(
                             "建议: trad_data/data_cache.py 可以进一步整合 MongoDB 作为备选，"
-                            "提供更多样化的查询和管理功能。"
+                            "提供更多样化的查询和管理功能。",
                         )
             except Exception as e:
                 suggestions.append(f"警告: 无法读取 trad_data/data_cache.py: {e}")

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-简化的导入路径更新工具:批量更新 core.data 到 infra.persistence 的导入路径
+"""简化的导入路径更新工具:批量更新 core.data 到 infra.persistence 的导入路径
 使用字符串替换方法,避免AST复杂性
 """
 
@@ -39,20 +38,9 @@ IMPORT_MAPPING = {
 def update_file_imports(file_path: Path) -> tuple[bool, str]:
     """更新单个文件的导入路径"""
     try:
-        # 尝试多种编码格式
-        content = None
-        used_encoding = None
-        for encoding in ["utf-8", "gbk", "gb2312", "latin1"]:
-            try:
-                with open(file_path, encoding=encoding) as f:
-                    content = f.read()
-                used_encoding = encoding
-                break
-            except UnicodeDecodeError:
-                continue
-
-        if content is None:
-            return False, "无法解码文件编码"
+        # 统一使用UTF-8编码，严格错误处理
+        with open(file_path, encoding="utf-8") as f:
+            content = f.read()
 
         changes_made = False
 
@@ -78,12 +66,11 @@ def update_file_imports(file_path: Path) -> tuple[bool, str]:
                 logger.info(f"更新import: {old_path} -> {new_path}")
 
         if changes_made:
-            # 写回文件,使用原编码
-            with open(file_path, "w", encoding=used_encoding or "utf-8") as f:
+            # 写回文件，统一使用UTF-8编码
+            with open(file_path, "w", encoding="utf-8") as f:
                 f.write(content)
             return True, "已更新"
-        else:
-            return False, "无需更新"
+        return False, "无需更新"
 
     except Exception as e:
         return False, f"处理失败: {e}"
@@ -152,24 +139,13 @@ def main():
         if args.dry_run:
             # 预览模式:只检查不修改
             try:
-                # 尝试多种编码格式
-                content = None
-                for encoding in ["utf-8", "gbk", "gb2312", "latin1"]:
-                    try:
-                        with open(file_path, encoding=encoding) as f:
-                            content = f.read()
-                        break
-                    except UnicodeDecodeError:
-                        continue
-
-                if content is None:
-                    logger.error(f"编码错误 {relative_path}: 无法解码文件")
-                    failed_files.append((str(relative_path), "无法解码文件编码"))
-                    continue
+                # 统一使用UTF-8编码，严格错误处理
+                with open(file_path, encoding="utf-8") as f:
+                    content = f.read()
 
                 # 检查是否包含需要更新的导入
                 needs_update = False
-                for old_path in IMPORT_MAPPING.keys():
+                for old_path in IMPORT_MAPPING:
                     if f"from {old_path}" in content or f"import {old_path}" in content:
                         needs_update = True
                         break
@@ -178,6 +154,10 @@ def main():
                     logger.info(f"需要更新: {relative_path}")
                     updated_files.append(str(relative_path))
 
+            except UnicodeDecodeError as e:
+                logger.error(f"编码错误 {relative_path}: {e}")
+                logger.error(f"请确保文件使用UTF-8编码: {relative_path}")
+                failed_files.append((str(relative_path), f"编码错误: {e}"))
             except Exception as e:
                 logger.error(f"检查失败 {relative_path}: {e}")
                 failed_files.append((str(relative_path), str(e)))

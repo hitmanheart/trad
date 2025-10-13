@@ -83,7 +83,7 @@ class MockTradingService:
         return False
 
     def get_order_status(self, order_id: str):
-        """获取订单状态"""
+        """获取订单状�?""
         return self.orders.get(order_id, {})
 
     def get_account_info(self):
@@ -106,7 +106,7 @@ class MockRiskService:
         }
 
     def check_risk(self, order: dict):
-        """风险检查"""
+        """风险检�?""
         # 简单的风险检查逻辑
         quantity = order.get("quantity", 0)
         if quantity > 10000:
@@ -258,7 +258,7 @@ def integration_services(mock_data_service, mock_trading_service, mock_risk_serv
 def populated_test_environment(
     integration_services, sample_market_data, sample_signals, sample_positions, sample_config
 ):
-    """填充测试数据的测试环境"""
+    """填充测试数据的测试环�?""
     # 填充测试数据
     data_service = integration_services["data"]
 
@@ -284,7 +284,7 @@ def populated_test_environment(
 
 
 class TestDataValidator:
-    """测试数据验证器"""
+    """测试数据验证�?""
 
     @staticmethod
     def validate_market_data(data: list[dict]) -> bool:
@@ -302,8 +302,7 @@ class TestDataValidator:
             if not (item["low"] <= item["close"] <= item["high"]):
                 return False
 
-            # 验证数值类型
-            if item["volume"] < 0:
+            # 验证数值类�?            if item["volume"] < 0:
                 return False
 
         return True

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-移动平均线交易策略模块
+"""移动平均线交易策略模块
 
 基于简单移动平均线交叉的交易策略实现
 """
@@ -19,14 +18,14 @@ class MovingAverageTrader(BaseTrader):
     """移动平均线交易策略类"""
 
     def __init__(self, config: dict[str, Any] | None = None):
-        """
-        初始化移动平均线交易策略
+        """初始化移动平均线交易策略
 
         Args:
             config: 配置参数字典，可包含:
                 - short_window: 短期移动平均线窗口期
                 - long_window: 长期移动平均线窗口期
                 - position_size: 仓位大小
+
         """
         super().__init__(config)
 
@@ -37,14 +36,13 @@ class MovingAverageTrader(BaseTrader):
 
         logger.info(
             f"移动平均线交易策略初始化完成，"
-            f"短期窗口: {self.short_window}天，长期窗口: {self.long_window}天"
+            f"短期窗口: {self.short_window}天，长期窗口: {self.long_window}天",
         )
 
     def _core_decision_logic(
-        self, data: pd.DataFrame, market_data: Any = None, portfolio: Any = None
+        self, data: pd.DataFrame, market_data: Any = None, portfolio: Any = None,
     ) -> dict[str, Any]:
-        """
-        核心决策逻辑：基于移动平均线交叉生成交易信号
+        """核心决策逻辑：基于移动平均线交叉生成交易信号
 
         Args:
             data: 市场数据，应包含收盘价列
@@ -57,6 +55,7 @@ class MovingAverageTrader(BaseTrader):
                 - position: 仓位比例
                 - confidence: 信心度 (0-1)
                 - reason: 决策原因
+
         """
         try:
             if data.empty or len(data) < self.long_window:
@@ -89,7 +88,7 @@ class MovingAverageTrader(BaseTrader):
                         f"长期MA({current_long:.2f})"
                     ),
                 }
-            elif previous_short >= previous_long and current_short < current_long:
+            if previous_short >= previous_long and current_short < current_long:
                 # 死叉：短期均线下穿长期均线
                 return {
                     "action": "sell",
@@ -100,16 +99,15 @@ class MovingAverageTrader(BaseTrader):
                         f"长期MA({current_long:.2f})"
                     ),
                 }
-            else:
-                # 持有信号
-                return {
-                    "action": "hold",
-                    "position": 0.0,
-                    "confidence": 0.5,
-                    "reason": (
-                        f"持有信号：短期MA({current_short:.2f})与长期MA({current_long:.2f})无交叉"
-                    ),
-                }
+            # 持有信号
+            return {
+                "action": "hold",
+                "position": 0.0,
+                "confidence": 0.5,
+                "reason": (
+                    f"持有信号：短期MA({current_short:.2f})与长期MA({current_long:.2f})无交叉"
+                ),
+            }
 
         except Exception as e:
             logger.error(f"移动平均线策略决策逻辑执行失败: {e}")
@@ -117,15 +115,15 @@ class MovingAverageTrader(BaseTrader):
                 "action": "hold",
                 "position": 0.0,
                 "confidence": 0.0,
-                "reason": f"策略执行异常: {str(e)}",
+                "reason": f"策略执行异常: {e!s}",
             }
 
     def get_strategy_status(self) -> dict[str, Any]:
-        """
-        获取策略状态
+        """获取策略状态
 
         Returns:
             Dict[str, Any]: 策略状态信息
+
         """
         return {
             "strategy_name": "MovingAverageTrader",
@@ -137,14 +135,14 @@ class MovingAverageTrader(BaseTrader):
 
 
 def create_moving_average_trader(config: dict[str, Any] | None = None) -> MovingAverageTrader:
-    """
-    创建移动平均线交易策略实例的工厂函数
+    """创建移动平均线交易策略实例的工厂函数
 
     Args:
         config: 配置参数
 
     Returns:
         MovingAverageTrader: 移动平均线交易策略实例
+
     """
     return MovingAverageTrader(config)
 

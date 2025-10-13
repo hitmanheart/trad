@@ -11,7 +11,7 @@ from unittest.mock import Mock
 
 
 class TestDataServiceCoordinator(unittest.TestCase):
-    """测试数据服务协调器"""
+    """测试数据服务协调�?""
 
     def setUp(self):
         """测试前置设置"""
@@ -19,15 +19,14 @@ class TestDataServiceCoordinator(unittest.TestCase):
         self.mock_cache_service = Mock()
         self.mock_validation_service = Mock()
 
-        # 设置模拟服务的默认行为
-        self.mock_data_service.get_data.return_value = {"test": "data"}
+        # 设置模拟服务的默认行�?        self.mock_data_service.get_data.return_value = {"test": "data"}
         self.mock_cache_service.get.return_value = None
         self.mock_validation_service.validate.return_value = True
 
     def test_coordinator_initialization(self):
         """测试协调器初始化"""
         try:
-            from core.data_service_coordinator import DataServiceCoordinator
+            from zservices.data_service_coordinator import DataServiceCoordinator
 
             coordinator = DataServiceCoordinator()
             self.assertIsNotNone(coordinator)
@@ -39,8 +38,7 @@ class TestDataServiceCoordinator(unittest.TestCase):
             self.assertIsNotNone(coordinator)
 
         except ImportError:
-            # 创建基本协调器
-            class DataServiceCoordinator:
+            # 创建基本协调�?            class DataServiceCoordinator:
                 def __init__(self, data_service=None, cache_service=None, validation_service=None):
                     self.data_service = data_service
                     self.cache_service = cache_service
@@ -52,25 +50,22 @@ class TestDataServiceCoordinator(unittest.TestCase):
             self.assertIsNotNone(coordinator)
 
     def test_register_data_processor(self):
-        """测试注册数据处理器"""
+        """测试注册数据处理�?""
         try:
-            from core.data_service_coordinator import DataServiceCoordinator
+            from zservices.data_service_coordinator import DataServiceCoordinator
 
             coordinator = DataServiceCoordinator()
 
-            # 创建模拟处理器
-            mock_processor = Mock()
+            # 创建模拟处理�?            mock_processor = Mock()
             mock_processor.process.return_value = {"processed": True}
 
-            # 注册处理器
-            coordinator.register_processor("test_type", mock_processor)
+            # 注册处理�?            coordinator.register_processor("test_type", mock_processor)
 
             # 验证注册
             self.assertIn("test_type", coordinator.get_registered_processors())
 
         except ImportError:
-            # 基本协调器实现
-            class DataServiceCoordinator:
+            # 基本协调器实�?            class DataServiceCoordinator:
                 def __init__(self, data_service=None, cache_service=None):
                     self.data_service = data_service
                     self.cache_service = cache_service
@@ -91,14 +86,13 @@ class TestDataServiceCoordinator(unittest.TestCase):
     def test_process_data_request(self):
         """测试处理数据请求"""
         try:
-            from core.data_service_coordinator import DataServiceCoordinator
+            from zservices.data_service_coordinator import DataServiceCoordinator
 
             coordinator = DataServiceCoordinator(
                 data_service=self.mock_data_service, cache_service=self.mock_cache_service
             )
 
-            # 注册处理器
-            mock_processor = Mock()
+            # 注册处理�?            mock_processor = Mock()
             mock_processor.process.return_value = {"processed": True}
             coordinator.register_processor("test_type", mock_processor)
 
@@ -140,7 +134,7 @@ class TestDataServiceCoordinator(unittest.TestCase):
     def test_cache_integration(self):
         """测试缓存集成"""
         try:
-            from core.data_service_coordinator import DataServiceCoordinator
+            from zservices.data_service_coordinator import DataServiceCoordinator
 
             # 设置缓存命中
             self.mock_cache_service.get.return_value = {"cached": True}
@@ -151,8 +145,7 @@ class TestDataServiceCoordinator(unittest.TestCase):
 
             result = coordinator.get_data_with_cache("test_key")
 
-            # 验证缓存被调用
-            self.mock_cache_service.get.assert_called_with("test_key")
+            # 验证缓存被调�?            self.mock_cache_service.get.assert_called_with("test_key")
             self.assertEqual(result, {"cached": True})
 
         except ImportError:
@@ -163,14 +156,12 @@ class TestDataServiceCoordinator(unittest.TestCase):
                     self.cache_service = cache_service
 
                 def get_data_with_cache(self, key):
-                    # 先检查缓存
-                    if self.cache_service:
+                    # 先检查缓�?                    if self.cache_service:
                         cached_data = self.cache_service.get(key)
                         if cached_data is not None:
                             return cached_data
 
-                    # 缓存未命中，从数据服务获取
-                    if self.data_service:
+                    # 缓存未命中，从数据服务获�?                    if self.data_service:
                         data = self.data_service.get_data(key)
                         # 存入缓存
                         if self.cache_service and data:
@@ -189,9 +180,9 @@ class TestDataServiceCoordinator(unittest.TestCase):
             self.assertEqual(result, {"cached": True})
 
     def test_data_validation_workflow(self):
-        """测试数据验证工作流"""
+        """测试数据验证工作�?""
         try:
-            from core.data_service_coordinator import DataServiceCoordinator
+            from zservices.data_service_coordinator import DataServiceCoordinator
 
             coordinator = DataServiceCoordinator(
                 data_service=self.mock_data_service, validation_service=self.mock_validation_service
@@ -210,8 +201,7 @@ class TestDataServiceCoordinator(unittest.TestCase):
             self.assertFalse(result)
 
         except ImportError:
-            # 基本验证工作流
-            class DataServiceCoordinator:
+            # 基本验证工作�?            class DataServiceCoordinator:
                 def __init__(self, data_service=None, validation_service=None):
                     self.data_service = data_service
                     self.validation_service = validation_service
@@ -241,15 +231,14 @@ class TestDataServiceCoordinator(unittest.TestCase):
     def test_batch_processing(self):
         """测试批量处理"""
         try:
-            from core.data_service_coordinator import DataServiceCoordinator
+            from zservices.data_service_coordinator import DataServiceCoordinator
 
             coordinator = DataServiceCoordinator(data_service=self.mock_data_service)
 
             # 准备批量数据
             batch_data = [{"id": 1, "value": "a"}, {"id": 2, "value": "b"}, {"id": 3, "value": "c"}]
 
-            # 设置处理器
-            mock_processor = Mock()
+            # 设置处理�?            mock_processor = Mock()
             mock_processor.process_batch.return_value = [
                 {"id": 1, "processed": True},
                 {"id": 2, "processed": True},
@@ -279,8 +268,7 @@ class TestDataServiceCoordinator(unittest.TestCase):
 
                     processor = self.processors[data_type]
 
-                    # 如果处理器支持批量处理
-                    if hasattr(processor, "process_batch"):
+                    # 如果处理器支持批量处�?                    if hasattr(processor, "process_batch"):
                         return processor.process_batch(batch_data)
 
                     # 否则逐个处理
@@ -304,12 +292,11 @@ class TestDataServiceCoordinator(unittest.TestCase):
     def test_error_handling(self):
         """测试错误处理"""
         try:
-            from core.data_service_coordinator import DataServiceCoordinator
+            from zservices.data_service_coordinator import DataServiceCoordinator
 
             coordinator = DataServiceCoordinator(data_service=self.mock_data_service)
 
-            # 设置会抛出异常的处理器
-            mock_processor = Mock()
+            # 设置会抛出异常的处理�?            mock_processor = Mock()
             mock_processor.process.side_effect = Exception("处理错误")
             coordinator.register_processor("error_type", mock_processor)
 
@@ -343,7 +330,7 @@ class TestDataServiceCoordinator(unittest.TestCase):
                         return self.process_request(data_type, params)
                     except Exception as e:
                         # 记录错误日志
-                        print(f"处理请求时发生错误: {e}")
+                        print(f"处理请求时发生错�? {e}")
                         return None
 
             coordinator = DataServiceCoordinator(data_service=self.mock_data_service)
@@ -358,12 +345,11 @@ class TestDataServiceCoordinator(unittest.TestCase):
     def test_concurrent_processing(self):
         """测试并发处理"""
         try:
-            from core.data_service_coordinator import DataServiceCoordinator
+            from zservices.data_service_coordinator import DataServiceCoordinator
 
             coordinator = DataServiceCoordinator()
 
-            # 设置并发处理器
-            mock_processor = Mock()
+            # 设置并发处理�?            mock_processor = Mock()
             mock_processor.process.return_value = {"processed": True}
             coordinator.register_processor("concurrent_type", mock_processor)
 
@@ -428,12 +414,11 @@ class TestDataServiceCoordinator(unittest.TestCase):
     def test_performance_monitoring(self):
         """测试性能监控"""
         try:
-            from core.data_service_coordinator import DataServiceCoordinator
+            from zservices.data_service_coordinator import DataServiceCoordinator
 
             coordinator = DataServiceCoordinator()
 
-            # 设置监控处理器
-            mock_processor = Mock()
+            # 设置监控处理�?            mock_processor = Mock()
             mock_processor.process.return_value = {"processed": True}
             coordinator.register_processor("monitored_type", mock_processor)
 
@@ -504,12 +489,12 @@ class TestDataServiceCoordinator(unittest.TestCase):
 
 
 class TestDataServiceCoordinatorIntegration(unittest.TestCase):
-    """测试数据服务协调器集成功能"""
+    """测试数据服务协调器集成功�?""
 
     def test_full_workflow_integration(self):
-        """测试完整工作流集成"""
+        """测试完整工作流集�?""
         try:
-            from core.data_service_coordinator import DataServiceCoordinator
+            from zservices.data_service_coordinator import DataServiceCoordinator
 
             # 创建模拟服务
             mock_data_service = Mock()
@@ -517,8 +502,7 @@ class TestDataServiceCoordinatorIntegration(unittest.TestCase):
             mock_validation_service = Mock()
 
             # 设置服务行为
-            mock_cache_service.get.return_value = None  # 缓存未命中
-            mock_validation_service.validate.return_value = True
+            mock_cache_service.get.return_value = None  # 缓存未命�?            mock_validation_service.validate.return_value = True
             mock_data_service.get_data.return_value = {"data": "value"}
 
             coordinator = DataServiceCoordinator(
@@ -527,13 +511,11 @@ class TestDataServiceCoordinatorIntegration(unittest.TestCase):
                 validation_service=mock_validation_service,
             )
 
-            # 注册处理器
-            mock_processor = Mock()
+            # 注册处理�?            mock_processor = Mock()
             mock_processor.process.return_value = {"processed": "data"}
             coordinator.register_processor("integration_type", mock_processor)
 
-            # 执行完整工作流
-            result = coordinator.full_workflow("integration_type", {"input": "data"})
+            # 执行完整工作�?            result = coordinator.full_workflow("integration_type", {"input": "data"})
 
             # 验证各个步骤都被调用
             mock_validation_service.validate.assert_called()
@@ -560,8 +542,7 @@ class TestDataServiceCoordinatorIntegration(unittest.TestCase):
                         if not self.validation_service.validate(params):
                             return None
 
-                    # 2. 检查缓存
-                    cache_key = f"{data_type}_{hash(str(params))}"
+                    # 2. 检查缓�?                    cache_key = f"{data_type}_{hash(str(params))}"
                     if self.cache_service:
                         cached_result = self.cache_service.get(cache_key)
                         if cached_result:
@@ -601,21 +582,19 @@ class TestDataServiceCoordinatorIntegration(unittest.TestCase):
             self.assertEqual(result, {"processed": "data"})
 
     def test_service_health_check(self):
-        """测试服务健康检查"""
+        """测试服务健康检�?""
         try:
-            from core.data_service_coordinator import DataServiceCoordinator
+            from zservices.data_service_coordinator import DataServiceCoordinator
 
             coordinator = DataServiceCoordinator(data_service=Mock(), cache_service=Mock())
 
-            # 测试健康检查
-            health_status = coordinator.check_health()
+            # 测试健康检�?            health_status = coordinator.check_health()
 
             self.assertIsInstance(health_status, dict)
             self.assertIn("status", health_status)
 
         except ImportError:
-            # 基本健康检查
-            class DataServiceCoordinator:
+            # 基本健康检�?            class DataServiceCoordinator:
                 def __init__(self, data_service=None, cache_service=None):
                     self.data_service = data_service
                     self.cache_service = cache_service
@@ -623,11 +602,9 @@ class TestDataServiceCoordinatorIntegration(unittest.TestCase):
                 def check_health(self):
                     health = {"status": "healthy", "services": {}}
 
-                    # 检查数据服务
-                    if self.data_service:
+                    # 检查数据服�?                    if self.data_service:
                         try:
-                            # 假设有健康检查方法
-                            if hasattr(self.data_service, "health_check"):
+                            # 假设有健康检查方�?                            if hasattr(self.data_service, "health_check"):
                                 health["services"]["data_service"] = (
                                     self.data_service.health_check()
                                 )
@@ -637,8 +614,7 @@ class TestDataServiceCoordinatorIntegration(unittest.TestCase):
                             health["services"]["data_service"] = "unavailable"
                             health["status"] = "degraded"
 
-                    # 检查缓存服务
-                    if self.cache_service:
+                    # 检查缓存服�?                    if self.cache_service:
                         try:
                             if hasattr(self.cache_service, "health_check"):
                                 health["services"]["cache_service"] = (

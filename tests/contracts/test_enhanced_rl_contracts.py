@@ -1,7 +1,6 @@
 """增强RL契约测试
 
-测试EnhancedRLModelConfig和相关组件的契约一致性，确保111目录标准融合的正确性。
-"""
+测试EnhancedRLModelConfig和相关组件的契约一致性，确保111目录标准融合的正确性�?"""
 
 from dataclasses import asdict
 from datetime import date
@@ -15,8 +14,8 @@ from contracts.rl_environment_contracts import (
 )
 from contracts.rl_evaluation_contracts import RLEvaluationConfig
 from contracts.unified_evaluator_schema import PerformanceMetrics
-from core.evaluation.rl_model_manager import RLModelManager
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
+from zcore.evaluation.rl_model_manager import RLModelManager
 
 
 class TestEnhancedRLModelConfig:
@@ -54,7 +53,7 @@ class TestEnhancedRLModelConfig:
         assert config.model_name == "enhanced_ppo_model"
     
     def test_enhanced_config_serialization(self):
-        """测试增强配置序列化"""
+        """测试增强配置序列�?""
         config = EnhancedRLModelConfig(
             algorithm="SAC",
             policy="MlpPolicy",
@@ -72,13 +71,11 @@ class TestEnhancedRLModelConfig:
             }
         )
         
-        # 测试转换为字典
-        config_dict = asdict(config)
+        # 测试转换为字�?        config_dict = asdict(config)
         assert config_dict["algorithm"] == "SAC"
         assert config_dict["policy_kwargs"]["net_arch"] == [256, 256]
         
-        # 测试从字典重建
-        new_config = EnhancedRLModelConfig(**config_dict)
+        # 测试从字典重�?        new_config = EnhancedRLModelConfig(**config_dict)
         assert new_config.algorithm == config.algorithm
         assert new_config.policy_kwargs == config.policy_kwargs
     
@@ -133,8 +130,7 @@ class TestRLEvaluationConfig:
     
     def test_evaluation_mode_enum(self):
         """测试评估模式枚举"""
-        # 测试所有评估模式
-        assert EvaluationMode.BACKTEST.value == "backtest"
+        # 测试所有评估模�?        assert EvaluationMode.BACKTEST.value == "backtest"
         assert EvaluationMode.FORWARD_TEST.value == "forward_test"
         assert EvaluationMode.LIVE_TRADING.value == "live_trading"
         assert EvaluationMode.PAPER_TRADING.value == "paper_trading"
@@ -161,8 +157,7 @@ class TestRLModelManagerContracts:
         """测试create_enhanced_model方法签名"""
         manager = RLModelManager()
         
-        # 测试方法存在性
-        assert callable(getattr(manager, 'create_enhanced_model', None))
+        # 测试方法存在�?        assert callable(getattr(manager, 'create_enhanced_model', None))
         
         # 测试基本调用（不需要实际创建模型）
         config = EnhancedRLModelConfig(
@@ -174,18 +169,15 @@ class TestRLModelManagerContracts:
         try:
             # 这里可能会因为缺少环境而失败，但至少验证了方法签名
             result = manager.create_enhanced_model(config, env=None)
-            # 如果成功，验证返回类型
-            assert result is not None or result is None  # 允许返回None（无环境时）
+            # 如果成功，验证返回类�?            assert result is not None or result is None  # 允许返回None（无环境时）
         except Exception as e:
-            # 预期的异常（如缺少环境），验证异常类型合理
-            assert isinstance(e, (ValueError, ImportError, AttributeError))
+            # 预期的异常（如缺少环境），验证异常类型合�?            assert isinstance(e, (ValueError, ImportError, AttributeError))
     
     def test_create_model_comparison_signature(self):
         """测试create_model_comparison方法签名"""
         manager = RLModelManager()
         
-        # 测试方法存在性
-        assert callable(getattr(manager, 'create_model_comparison', None))
+        # 测试方法存在�?        assert callable(getattr(manager, 'create_model_comparison', None))
         
         # 测试基本调用
         configs = [
@@ -213,8 +205,7 @@ class TestUnifiedTrainingEvaluatorContracts:
         """测试evaluate_rl_model_enhanced方法签名"""
         evaluator = UnifiedTrainingEvaluator()
         
-        # 测试方法存在性
-        assert callable(getattr(evaluator, 'evaluate_rl_model_enhanced', None))
+        # 测试方法存在�?        assert callable(getattr(evaluator, 'evaluate_rl_model_enhanced', None))
         
         # 创建测试配置
         config = RLEvaluationConfig(
@@ -235,8 +226,7 @@ class TestUnifiedTrainingEvaluatorContracts:
             assert hasattr(result, 'performance_metrics')
             assert hasattr(result, 'metadata')
             
-            # 验证评估器类型
-            assert result.evaluator_type == EvaluatorType.RL_UNIFIED
+            # 验证评估器类�?            assert result.evaluator_type == EvaluatorType.RL_UNIFIED
             
             # 验证性能指标结构
             metrics = result.performance_metrics
@@ -247,8 +237,7 @@ class TestUnifiedTrainingEvaluatorContracts:
             assert hasattr(metrics, 'win_rate')
             
         except Exception as e:
-            # 允许的异常类型
-            assert isinstance(e, (ValueError, ImportError, AttributeError, RuntimeError))
+            # 允许的异常类�?            assert isinstance(e, (ValueError, ImportError, AttributeError, RuntimeError))
 
 
 class TestPerformanceMetricsContracts:
@@ -292,8 +281,7 @@ class TestPerformanceMetricsContracts:
             end_date=date(2023, 12, 31)
         )
         
-        # 验证所有22个字段存在
-        assert metrics.total_return == 0.15
+        # 验证所�?2个字段存�?        assert metrics.total_return == 0.15
         assert metrics.annualized_return == 0.12
         assert metrics.cumulative_return == 0.15
         assert metrics.benchmark_return == 0.08
@@ -330,7 +318,7 @@ class MockRLModel:
     
     def predict(self, obs, deterministic=True):
         """模拟预测方法"""
-        return 0, None  # 简单返回动作0
+        return 0, None  # 简单返回动�?
     
     def learn(self, total_timesteps):
         """模拟学习方法"""

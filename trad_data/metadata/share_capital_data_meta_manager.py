@@ -36,8 +36,8 @@ class ShareCapitalDataMetaManager(DataMetaManager):
         # 股本数据特定配置
         self.data_root = Path(
             share_capital_config.get(
-                "data_directory", "/app/trad_data/unified/raw/stock/fundamental"
-            )
+                "data_directory", "/app/trad_data/unified/raw/stock/fundamental",
+            ),
         )
         # 为了兼容性，同时设置data_directory属性
         self.data_directory = self.data_root
@@ -77,6 +77,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
 
         Returns:
             股本数据文件路径列表
+
         """
         return self.scan_data_files()
 
@@ -88,6 +89,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 字符串格式
+
         """
         date_range = self.extract_date_from_file(Path(file_path))
         if date_range:
@@ -103,6 +105,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
 
         Returns:
             问题列表
+
         """
         issues = []
 
@@ -125,7 +128,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
                             "severity": "error",
                             "description": f"{col}存在负值",
                             "count": negative_mask.sum(),
-                        }
+                        },
                     )
 
         # 检查市值逻辑
@@ -138,7 +141,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
                         "severity": "error",
                         "description": "流通市值大于总市值",
                         "count": invalid_mv_mask.sum(),
-                    }
+                    },
                 )
 
         # 检查股本逻辑
@@ -151,7 +154,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
                         "severity": "error",
                         "description": "流通股本大于总股本",
                         "count": invalid_shares_mask.sum(),
-                    }
+                    },
                 )
 
         # 检查估值比率
@@ -161,9 +164,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
                 # 检查负值或异常值
                 if col == "pe_ratio":
                     invalid_mask = (df[col] < 0) | (df[col] > 1000)
-                elif col == "pb_ratio":
-                    invalid_mask = (df[col] < 0) | (df[col] > 100)
-                elif col == "ps_ratio":
+                elif col == "pb_ratio" or col == "ps_ratio":
                     invalid_mask = (df[col] < 0) | (df[col] > 100)
 
                 if invalid_mask.any():
@@ -173,7 +174,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
                             "severity": "warning",
                             "description": f"估值比率{col}存在异常值",
                             "count": invalid_mask.sum(),
-                        }
+                        },
                     )
 
         return issues
@@ -245,6 +246,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
 
         Returns:
             股本数据目录路径
+
         """
         return self.data_root
 
@@ -253,6 +255,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
 
         Returns:
             股本数据文件路径列表
+
         """
         data_files = []
 
@@ -285,6 +288,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 或 None（如果无法提取）
+
         """
         try:
             # 首先尝试从文件名中提取日期
@@ -307,6 +311,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 或 None
+
         """
         import re
 
@@ -324,7 +329,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
                     date = datetime.strptime(date_str, "%Y%m%d")
                     return (date, date)
                 # 如果有多个日期，取第一个和最后一个作为范围
-                elif len(matches) >= 2:
+                if len(matches) >= 2:
                     start_date = datetime.strptime(matches[0], "%Y%m%d")
                     end_date = datetime.strptime(matches[-1], "%Y%m%d")
                     return (start_date, end_date)
@@ -341,6 +346,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 或 None
+
         """
         try:
             # 读取CSV文件的前几行和后几行来确定日期范围
@@ -387,6 +393,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
 
         Returns:
             float: 质量评分 (0-1)
+
         """
         if df.empty:
             return 0.0
@@ -398,7 +405,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
             validation_result = DataQualityStandards.validate_share_capital_data(df)
             return validation_result["quality_score"]
         except Exception as e:
-            self.logger.warning(f"股本数据质量验证失败 {file_path}: {str(e)}")
+            self.logger.warning(f"股本数据质量验证失败 {file_path}: {e!s}")
             return 0.0
 
     def get_data_quality_details(self, file_path: Path) -> dict:
@@ -409,6 +416,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
 
         Returns:
             dict: 质量详细信息
+
         """
         try:
             df = pd.read_csv(file_path, nrows=1000)  # 读取前1000行进行质量检查
@@ -416,11 +424,11 @@ class ShareCapitalDataMetaManager(DataMetaManager):
 
             return DataQualityStandards.validate_share_capital_data(df)
         except Exception as e:
-            self.logger.error(f"获取数据质量详情失败 {file_path}: {str(e)}")
+            self.logger.error(f"获取数据质量详情失败 {file_path}: {e!s}")
             return {
                 "is_valid": False,
                 "quality_score": 0.0,
-                "issues": [f"文件读取失败: {str(e)}"],
+                "issues": [f"文件读取失败: {e!s}"],
                 "warnings": [],
                 "statistics": {},
             }
@@ -433,6 +441,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
 
         Returns:
             Optional[str]: 股票代码，如果无法提取则返回None
+
         """
         # 尝试匹配股票代码模式
         patterns = [
@@ -456,6 +465,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
 
         Returns:
             dict: 数据摘要
+
         """
         summary = {
             "symbol": symbol,
@@ -534,6 +544,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
 
         Returns:
             数据覆盖摘要字典
+
         """
         metadata = self.get_metadata()
 
@@ -554,6 +565,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
 
         Returns:
             统一格式的摘要统计字典，包含股本数据特定信息
+
         """
         # 调用基类方法获取标准统计信息
         statistics = super().get_summary_statistics()
@@ -584,5 +596,6 @@ class ShareCapitalDataMetaManager(DataMetaManager):
 
         Returns:
             bool: 总是返回True，表示已实现
+
         """
         return True

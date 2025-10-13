@@ -36,7 +36,7 @@ class PolicyDataMetaManager(DataMetaManager):
 
         # 支持的文件模式
         self.file_patterns = config.get(
-            "file_patterns", ["*.csv", "*.json", "*policy*.csv", "*regulation*.csv"]
+            "file_patterns", ["*.csv", "*.json", "*policy*.csv", "*regulation*.csv"],
         )
 
         # 日期列名候选
@@ -61,6 +61,7 @@ class PolicyDataMetaManager(DataMetaManager):
 
         Returns:
             政策数据目录路径
+
         """
         return self.data_root
 
@@ -69,6 +70,7 @@ class PolicyDataMetaManager(DataMetaManager):
 
         Returns:
             政策数据文件路径列表
+
         """
         data_files = []
 
@@ -96,6 +98,7 @@ class PolicyDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 或 None（如果无法提取）
+
         """
         try:
             # 首先尝试从文件名中提取日期
@@ -106,8 +109,7 @@ class PolicyDataMetaManager(DataMetaManager):
             # 根据文件类型从内容中提取日期
             if file_path.suffix.lower() == ".json":
                 return self._extract_date_from_json(file_path)
-            else:
-                return self._extract_date_from_csv(file_path)
+            return self._extract_date_from_csv(file_path)
 
         except Exception as e:
             self.logger.warning(f"从文件{file_path}提取日期失败: {e}")
@@ -121,6 +123,7 @@ class PolicyDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 或 None
+
         """
         filename = file_path.stem
 
@@ -145,15 +148,15 @@ class PolicyDataMetaManager(DataMetaManager):
                         start_date = datetime.strptime(start_str, "%Y%m%d")
                         end_date = datetime.strptime(end_str, "%Y%m%d")
                         return (start_date, end_date)
-                    else:  # 单个日期
-                        date_str = matches[0] if isinstance(matches[0], str) else matches[0][0]
-                        if "-" in date_str:
-                            date = datetime.strptime(date_str, "%Y-%m-%d")
-                        elif "_" in date_str:
-                            date = datetime.strptime(date_str, "%Y_%m_%d")
-                        else:
-                            date = datetime.strptime(date_str, "%Y%m%d")
-                        return (date, date)
+                    # 单个日期
+                    date_str = matches[0] if isinstance(matches[0], str) else matches[0][0]
+                    if "-" in date_str:
+                        date = datetime.strptime(date_str, "%Y-%m-%d")
+                    elif "_" in date_str:
+                        date = datetime.strptime(date_str, "%Y_%m_%d")
+                    else:
+                        date = datetime.strptime(date_str, "%Y%m%d")
+                    return (date, date)
                 except ValueError:
                     continue
 
@@ -167,6 +170,7 @@ class PolicyDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 或 None
+
         """
         try:
             # 读取CSV文件的前几行来确定结构
@@ -215,6 +219,7 @@ class PolicyDataMetaManager(DataMetaManager):
 
         Returns:
             (开始日期, 结束日期) 或 None
+
         """
         try:
             with open(file_path, encoding="utf-8") as f:
@@ -268,6 +273,7 @@ class PolicyDataMetaManager(DataMetaManager):
 
         Returns:
             日期字符串或None
+
         """
         if not isinstance(obj, dict):
             return None
@@ -295,6 +301,7 @@ class PolicyDataMetaManager(DataMetaManager):
 
         Returns:
             质量问题列表
+
         """
         issues = []
 
@@ -313,7 +320,7 @@ class PolicyDataMetaManager(DataMetaManager):
                 issues.extend(self._validate_csv_quality(file_path))
 
         except Exception as e:
-            issues.append(f"数据质量检查失败: {str(e)}")
+            issues.append(f"数据质量检查失败: {e!s}")
 
         return issues
 
@@ -337,14 +344,14 @@ class PolicyDataMetaManager(DataMetaManager):
                     # 标准JSON格式
                     json.loads(content)
             except json.JSONDecodeError as e:
-                issues.append(f"JSON格式错误: {str(e)}")
+                issues.append(f"JSON格式错误: {e!s}")
 
             # 检查内容完整性
             if len(content.strip()) == 0:
                 issues.append("文件内容为空")
 
         except Exception as e:
-            issues.append(f"JSON质量检查失败: {str(e)}")
+            issues.append(f"JSON质量检查失败: {e!s}")
 
         return issues
 
@@ -414,11 +421,11 @@ class PolicyDataMetaManager(DataMetaManager):
                 if col in df.columns:
                     if df[col].isnull().sum() > len(df) * 0.3:  # 超过30%的空值
                         issues.append(
-                            f"列{col}（权威机构）空值过多: {df[col].isnull().sum()}/{len(df)}"
+                            f"列{col}（权威机构）空值过多: {df[col].isnull().sum()}/{len(df)}",
                         )
 
         except Exception as e:
-            issues.append(f"CSV质量检查失败: {str(e)}")
+            issues.append(f"CSV质量检查失败: {e!s}")
 
         return issues
 
@@ -427,6 +434,7 @@ class PolicyDataMetaManager(DataMetaManager):
 
         Returns:
             数据覆盖摘要字典
+
         """
         metadata = self.get_metadata()
 
@@ -447,6 +455,7 @@ class PolicyDataMetaManager(DataMetaManager):
 
         Returns:
             统一格式的摘要统计字典，包含政策数据特定信息
+
         """
         # 调用基类方法获取标准统计信息
         statistics = super().get_summary_statistics()

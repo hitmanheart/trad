@@ -3,9 +3,9 @@ from dataclasses import dataclass, field
 
 @dataclass
 class TushareConfig:
+    """Tushare API的配置类。
     """
-    Tushare API的配置类。
-    """
+
     token: str = ""
     supported_frequencies: list[str] | None = field(default=None)
     default_frequency: str = "30min"
@@ -20,8 +20,7 @@ class TushareConfig:
 
     @staticmethod
     def from_env_and_file(config: dict | None, minute_cfg: dict | None) -> "TushareConfig":
-        """
-        （此方法似乎未被使用或实现不完整，暂时保留结构）
+        """（此方法似乎未被使用或实现不完整，暂时保留结构）
         仅当配置中未提供 tushare_token 键时，才回退到环境变量；
         若显式提供为空字符串，则视为禁用，不回退（符合单测期望）。
         """
@@ -29,8 +28,7 @@ class TushareConfig:
 
     @staticmethod
     def from_unified_config(config: dict) -> "TushareConfig":
-        """
-        从统一配置字典中创建TushareConfig实例。
+        """从统一配置字典中创建TushareConfig实例。
         """
         import os
         tushare_section = config.get("tushare", {})

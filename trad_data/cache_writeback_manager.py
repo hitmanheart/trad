@@ -32,6 +32,7 @@ class CacheWritebackManager:
             memory_cache: 内存缓存实例
             redis_cache: Redis缓存实例
             mongo_cache: MongoDB缓存实例
+
         """
         self.memory_cache = memory_cache
         self.redis_cache = redis_cache
@@ -52,6 +53,7 @@ class CacheWritebackManager:
 
         Returns:
             (数据, 命中的缓存层级)
+
         """
         hit_level = None
         data = None
@@ -62,11 +64,7 @@ class CacheWritebackManager:
                 continue
 
             try:
-                if level == CacheLevel.MEMORY:
-                    data = cache_instance.get(key)
-                elif level == CacheLevel.REDIS:
-                    data = cache_instance.get(key)
-                elif level == CacheLevel.MONGO:
+                if level == CacheLevel.MEMORY or level == CacheLevel.REDIS or level == CacheLevel.MONGO:
                     data = cache_instance.get(key)
 
                 if data is not None:
@@ -75,7 +73,7 @@ class CacheWritebackManager:
 
             except Exception as e:
                 logger.warning(
-                    f"Failed to get data from {level.value} cache: {str(e)}",
+                    f"Failed to get data from {level.value} cache: {e!s}",
                     extra={"key": key, "cache_level": level.value},
                 )
                 continue
@@ -96,6 +94,7 @@ class CacheWritebackManager:
 
         Returns:
             是否成功设置到至少一个缓存层级
+
         """
         success_count = 0
 
@@ -104,9 +103,7 @@ class CacheWritebackManager:
                 continue
 
             try:
-                if level == CacheLevel.MEMORY:
-                    cache_instance.set(key, value, ttl)
-                elif level == CacheLevel.REDIS:
+                if level == CacheLevel.MEMORY or level == CacheLevel.REDIS:
                     cache_instance.set(key, value, ttl)
                 elif level == CacheLevel.MONGO:
                     cache_instance.set(key, value, ttl=ttl)
@@ -119,7 +116,7 @@ class CacheWritebackManager:
 
             except Exception as e:
                 logger.warning(
-                    f"Failed to set data in {level.value} cache: {str(e)}",
+                    f"Failed to set data in {level.value} cache: {e!s}",
                     extra={"key": key, "cache_level": level.value},
                 )
                 continue
@@ -134,6 +131,7 @@ class CacheWritebackManager:
 
         Returns:
             成功删除的层级数量
+
         """
         success_count = 0
 
@@ -142,11 +140,7 @@ class CacheWritebackManager:
                 continue
 
             try:
-                if level == CacheLevel.MEMORY:
-                    cache_instance.delete(key)
-                elif level == CacheLevel.REDIS:
-                    cache_instance.delete(key)
-                elif level == CacheLevel.MONGO:
+                if level == CacheLevel.MEMORY or level == CacheLevel.REDIS or level == CacheLevel.MONGO:
                     cache_instance.delete(key)
 
                 success_count += 1
@@ -157,7 +151,7 @@ class CacheWritebackManager:
 
             except Exception as e:
                 logger.warning(
-                    f"Failed to delete data from {level.value} cache: {str(e)}",
+                    f"Failed to delete data from {level.value} cache: {e!s}",
                     extra={"key": key, "cache_level": level.value},
                 )
                 continue
@@ -171,6 +165,7 @@ class CacheWritebackManager:
             key: 缓存键
             data: 缓存数据
             hit_level: 命中的缓存层级
+
         """
         # 找到命中层级的索引
         hit_index = None
@@ -190,11 +185,7 @@ class CacheWritebackManager:
                 continue
 
             try:
-                if level == CacheLevel.MEMORY:
-                    cache_instance.set(key, data)
-                elif level == CacheLevel.REDIS:
-                    cache_instance.set(key, data)
-                elif level == CacheLevel.MONGO:
+                if level == CacheLevel.MEMORY or level == CacheLevel.REDIS or level == CacheLevel.MONGO:
                     cache_instance.set(key, data)
 
                 logger.debug(
@@ -208,7 +199,7 @@ class CacheWritebackManager:
 
             except Exception as e:
                 logger.warning(
-                    f"Failed to writeback to {level.value} cache: {str(e)}",
+                    f"Failed to writeback to {level.value} cache: {e!s}",
                     extra={
                         "key": key,
                         "source_level": hit_level.value,
@@ -225,6 +216,7 @@ class CacheWritebackManager:
 
         Returns:
             键值对字典
+
         """
         results = {}
 
@@ -244,6 +236,7 @@ class CacheWritebackManager:
 
         Returns:
             成功设置的键数量
+
         """
         success_count = 0
 
@@ -258,6 +251,7 @@ class CacheWritebackManager:
 
         Returns:
             各缓存层级的可用状态
+
         """
         status = {}
 
@@ -268,11 +262,7 @@ class CacheWritebackManager:
                 try:
                     # 尝试执行一个简单的操作来检查缓存是否可用
                     test_key = "__cache_status_test__"
-                    if level == CacheLevel.MEMORY:
-                        cache_instance.get(test_key)
-                    elif level == CacheLevel.REDIS:
-                        cache_instance.get(test_key)
-                    elif level == CacheLevel.MONGO:
+                    if level == CacheLevel.MEMORY or level == CacheLevel.REDIS or level == CacheLevel.MONGO:
                         cache_instance.get(test_key)
 
                     status[level.value] = True

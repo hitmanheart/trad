@@ -9,8 +9,8 @@ import logging
 
 import streamlit as st
 
-from core.services.background_service_manager import get_service_manager
-from ui.page_factory import page_factory
+from zservices.services.background_service_manager import get_service_manager
+from zui.page_factory import page_factory
 
 logger = logging.getLogger(__name__)
 
@@ -19,7 +19,7 @@ def initialize_services():
     """初始化后台服务"""
     try:
         # 启动事件系统
-        from core.events import UnifiedQueueProcessor
+        from zservices.events import UnifiedQueueProcessor
 
         processor = UnifiedQueueProcessor.get_instance()
         if processor and not processor.is_running():
