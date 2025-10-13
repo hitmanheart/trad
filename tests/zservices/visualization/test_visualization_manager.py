@@ -7,7 +7,7 @@ from tests.base.base_test_case import BaseTestCase
 
 
 class TestVisualizationManager(BaseTestCase):
-    """可视化管理器测试�?""
+    """可视化管理器测试"""
 
     def setUp(self):
         """测试前置设置"""
@@ -33,7 +33,8 @@ class TestVisualizationManager(BaseTestCase):
         try:
             from zservices.visualization.visualization_manager import VisualizationManager
             
-            # 测试默认初始�?            manager = VisualizationManager()
+            # 测试默认初始化
+            manager = VisualizationManager()
             self.assertIsNotNone(manager)
             self.assertEqual(manager._manager_name, "visualization_manager")
             
@@ -45,13 +46,14 @@ class TestVisualizationManager(BaseTestCase):
             self.skipTest(f"无法导入VisualizationManager: {e}")
 
     def test_manager_service_management(self):
-        """测试管理器服务管理功�?""
+        """测试管理器服务管理功能"""
         try:
             from zservices.visualization.visualization_manager import VisualizationManager
             
             manager = VisualizationManager(config=self.mock_config)
             
-            # 测试服务初始�?            self.assertTrue(hasattr(manager, '_initialize'))
+            # 测试服务初始化方法存在
+            self.assertTrue(hasattr(manager, '_initialize'))
             
             # 测试配置获取
             if hasattr(manager, 'get_config'):
@@ -62,13 +64,14 @@ class TestVisualizationManager(BaseTestCase):
             self.skipTest(f"无法导入VisualizationManager: {e}")
 
     def test_manager_health_check(self):
-        """测试管理器健康检�?""
+        """测试管理器健康检查"""
         try:
             from zservices.visualization.visualization_manager import VisualizationManager
             
             manager = VisualizationManager(config=self.mock_config)
             
-            # 测试健康检查方法存�?            if hasattr(manager, 'health_check'):
+            # 测试健康检查方法存在
+            if hasattr(manager, 'health_check'):
                 health_status = manager.health_check()
                 self.assertIsInstance(health_status, dict)
                 self.assertIn('status', health_status)
@@ -77,7 +80,7 @@ class TestVisualizationManager(BaseTestCase):
             self.skipTest(f"无法导入VisualizationManager: {e}")
 
     def test_manager_error_handling(self):
-        """测试管理器错误处�?""
+        """测试管理器错误处理"""
         try:
             from zservices.visualization.visualization_manager import VisualizationManager
             

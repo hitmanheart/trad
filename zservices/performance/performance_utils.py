@@ -2,12 +2,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-# 设置matplotlib支持中文显示的字�?plt.rcParams["font.family"] = ["SimHei", "WenQuanYi Micro Hei", "Heiti TC"]
+# 设置matplotlib支持中文显示的字体
+plt.rcParams["font.family"] = ["SimHei", "WenQuanYi Micro Hei", "Heiti TC"]
 plt.rcParams["axes.unicode_minus"] = False
 
 
 def calculate_returns(data: pd.DataFrame, price_column: str = "close") -> pd.DataFrame:
-    """计算收益�?
+    """计算收益率
     Args:
         data (pd.DataFrame): 包含价格数据的DataFrame
         price_column (str): 价格列名
@@ -22,10 +23,10 @@ def calculate_returns(data: pd.DataFrame, price_column: str = "close") -> pd.Dat
 def calculate_cumulative_returns(
     data: pd.DataFrame, returns_column: str = "returns"
 ) -> pd.DataFrame:
-    """计算累计收益�?
+    """计算累计收益率
     Args:
         data (pd.DataFrame): 包含收益率数据的DataFrame
-        returns_column (str): 收益率列�?
+        returns_column (str): 收益率列名
     Returns:
         pd.DataFrame: 包含累计收益率的数据
     """
@@ -36,12 +37,13 @@ def calculate_cumulative_returns(
 def plot_equity_curve(
     data: pd.DataFrame,
     cumulative_returns_column: str = "cumulative_returns",
-    title: str = "净值曲�?,
+    title: str = "净值曲线",
 ) -> plt.Figure:
-    """绘制净值曲�?
+    """绘制净值曲线
     Args:
         data (pd.DataFrame): 包含累计收益率数据的DataFrame
-        cumulative_returns_column (str): 累计收益率列�?        title (str): 图表标题
+        cumulative_returns_column (str): 累计收益率列名
+        title (str): 图表标题
 
     Returns:
         matplotlib.figure.Figure: 图表对象
@@ -50,7 +52,7 @@ def plot_equity_curve(
     ax.plot(data.index, 1 + data[cumulative_returns_column])
     ax.set_title(title)
     ax.set_xlabel("日期")
-    ax.set_ylabel("净�?)
+    ax.set_ylabel("净值")
     ax.grid(True)
     return fig
 
@@ -58,17 +60,21 @@ def plot_equity_curve(
 def calculate_max_drawdown(
     data: pd.DataFrame, cumulative_returns_column: str = "cumulative_returns"
 ) -> float:
-    """计算最大回�?
+    """计算最大回撤
     Args:
         data (pd.DataFrame): 包含累计收益率数据的DataFrame
-        cumulative_returns_column (str): 累计收益率列�?
+        cumulative_returns_column (str): 累计收益率列名
     Returns:
-        float: 最大回�?    """
-    # 计算净�?    equity_curve = 1 + data[cumulative_returns_column]
-    # 计算累积最大�?    cumulative_max = equity_curve.cummax()
+        float: 最大回撤
+    """
+    # 计算净值
+    equity_curve = 1 + data[cumulative_returns_column]
+    # 计算累积最大值
+    cumulative_max = equity_curve.cummax()
     # 计算回撤
     drawdown = (equity_curve - cumulative_max) / cumulative_max
-    # 计算最大回�?    max_drawdown = drawdown.min()
+    # 计算最大回撤
+    max_drawdown = drawdown.min()
     return max_drawdown
 
 
@@ -79,12 +85,15 @@ def calculate_sharpe_ratio(
 
     Args:
         data (pd.DataFrame): 包含收益率数据的DataFrame
-        returns_column (str): 收益率列�?        risk_free_rate (float): 无风险利�?
+        returns_column (str): 收益率列名
+        risk_free_rate (float): 无风险利率
     Returns:
         float: 夏普比率
     """
-    # 计算年化收益�?    annualized_return = data[returns_column].mean() * 252
-    # 计算年化波动�?    annualized_volatility = data[returns_column].std() * np.sqrt(252)
+    # 计算年化收益率
+    annualized_return = data[returns_column].mean() * 252
+    # 计算年化波动率
+    annualized_volatility = data[returns_column].std() * np.sqrt(252)
     # 计算夏普比率
     sharpe_ratio = (annualized_return - risk_free_rate) / annualized_volatility
     return sharpe_ratio
@@ -93,14 +102,19 @@ def calculate_sharpe_ratio(
 def calculate_sortino_ratio(
     data: pd.DataFrame, returns_column: str = "returns", risk_free_rate: float = 0.03
 ) -> float:
-    """计算索提诺比�?
+    """计算索提诺比率
     Args:
         data (pd.DataFrame): 包含收益率数据的DataFrame
-        returns_column (str): 收益率列�?        risk_free_rate (float): 无风险利�?
+        returns_column (str): 收益率列名
+        risk_free_rate (float): 无风险利率
     Returns:
-        float: 索提诺比�?    """
-    # 计算年化收益�?    annualized_return = data[returns_column].mean() * 252
-    # 计算下行波动�?    downside_returns = data[data[returns_column] < 0][returns_column]
+        float: 索提诺比率
+    """
+    # 计算年化收益率
+    annualized_return = data[returns_column].mean() * 252
+    # 计算下行波动率
+    downside_returns = data[data[returns_column] < 0][returns_column]
     downside_volatility = downside_returns.std() * np.sqrt(252)
-    # 计算索提诺比�?    sortino_ratio = (annualized_return - risk_free_rate) / downside_volatility
+    # 计算索提诺比率
+    sortino_ratio = (annualized_return - risk_free_rate) / downside_volatility
     return sortino_ratio

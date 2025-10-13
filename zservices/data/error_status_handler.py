@@ -9,7 +9,6 @@ ERROR 状态处理服务
 4. 记录 ERROR 处理的操作日志
 5. 支持不同数据类型的 ERROR 处理策略
 """
-import logging
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime

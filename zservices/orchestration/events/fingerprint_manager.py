@@ -3,7 +3,7 @@
 文件指纹管理
 
 提供高效的文件指纹生成、缓存和去重功能
-支持基于(mtime, size, hash)的指纹策�?"""
+支持基于(mtime, size, hash)的指纹策略"""
 
 from __future__ import annotations
 
@@ -34,28 +34,30 @@ class FileFingerprint:
             self.created_at = time.time()
 
     def to_key(self, include_hash: bool = True) -> str:
-        """生成指纹"""
+        """生成指纹键"""
         if include_hash and self.hash_md5:
             return f"{self.path}:{self.mtime}:{self.size}:{self.hash_md5}"
         return f"{self.path}:{self.mtime}:{self.size}"
 
     def is_same_file(self, other: FileFingerprint) -> bool:
-        """判断是否为同一文件的不同版�?""
+        """判断是否为同一文件的不同版本"""
         return self.path == other.path
 
     def is_newer_than(self, other: FileFingerprint) -> bool:
-        """判断是否比另一个指纹更�?""
+        """判断是否比另一个指纹更新"""
         if self.path != other.path:
             return False
         return self.mtime > other.mtime or (self.mtime == other.mtime and self.size != other.size)
 
 
 class FingerprintManager:
-    """文件指纹管理"""
+    """文件指纹管理器"""
     """功能:
     1. 高效生成文件指纹
     2. 智能缓存策略
-    3. 去重检�?    4. 持久化存�?    """
+    3. 去重检查
+    4. 持久化存储
+    """
 
     def __init__(
         self,
@@ -70,12 +72,14 @@ class FingerprintManager:
         self.hash_size_limit = hash_size_limit
         self.cache_ttl = cache_ttl
         self.max_cache_size = max_cache_size
-        # 使用统一缓存管理�?        cache_manager = get_cache_strategy_manager().get_cache_manager("fingerprint")
+        # 使用统一缓存管理器
+        cache_manager = get_cache_strategy_manager().get_cache_manager("fingerprint")
         self._cache = CacheCompatibilityAdapter(cache_manager, {})
         # 已处理的指纹 指纹 -> 处理时间
         self._processed: dict[str, float] = {}
         self._lock = threading.RLock()
-        # 加载持久化缓�?        self._load_cache()
+        # 加载持久化缓存
+        self._load_cache()
 
     def get_fingerprint(
         self,
@@ -90,17 +94,19 @@ class FingerprintManager:
             force_refresh: 是否强制刷新缓存
 
         Returns:
-            FileFingerprint或None(文件不存�?
+            FileFingerprint或None(文件不存在)
         """
         with self._lock:
-            # 检查缓�?            if not force_refresh and file_path in self._cache:
+            # 检查缓存
+            if not force_refresh and file_path in self._cache:
                 cached = self._cache[file_path]
                 # 验证缓存是否仍然有效
                 if self._is_cache_valid(cached):
                     return cached
                 # 缓存失效, 删除
                 del self._cache[file_path]
-            # 生成新指�?            fingerprint = self._generate_fingerprint(file_path)
+            # 生成新指纹
+            fingerprint = self._generate_fingerprint(file_path)
             if fingerprint:
                 self._cache[file_path] = fingerprint
                 # 清理过期缓存
@@ -132,7 +138,8 @@ class FingerprintManager:
             key = fingerprint.to_key(include_hash=self.enable_hash)
             if key in self._processed:
                 return True, "已处理过相同指纹"
-            # 检查是否有同一文件的更新版本已被处�?            for processed_key in self._processed:
+            # 检查是否有同一文件的更新版本已被处理
+            for processed_key in self._processed:
                 if processed_key.startswith(f"{fingerprint.path}:"):
                     # 解析已处理的指纹信息
                     parts = processed_key.split(":")
@@ -166,11 +173,12 @@ class FingerprintManager:
         with self._lock:
             self._cache.clear()
             self._processed.clear()
-            # 删除持久化文�?            if os.path.exists(self.cache_file):
+            # 删除持久化文件
+            if os.path.exists(self.cache_file):
                 os.remove(self.cache_file)
 
     def save_cache(self):
-        """保存缓存到文�?""
+        """保存缓存到文件"""
         with self._lock:
             try:
                 os.makedirs(os.path.dirname(self.cache_file), exist_ok=True)
@@ -192,12 +200,13 @@ class FingerprintManager:
                 return None
             stat = path_obj.stat()
             fingerprint = FileFingerprint(path=file_path, mtime=stat.st_mtime, size=stat.st_size)
-            # 可�?计算文件哈希
+            # 可选计算文件哈希
             if self.enable_hash and stat.st_size <= self.hash_size_limit and stat.st_size > 0:
                 try:
                     fingerprint.hash_md5 = self._calculate_file_hash(file_path)
                 except Exception:
-                    pass  # 哈希计算失败不影响主流流�?            return fingerprint
+                    pass  # 哈希计算失败不影响主流程
+            return fingerprint
         except Exception:
             return None
 
@@ -205,21 +214,24 @@ class FingerprintManager:
         """计算文件SHA256哈希"""
         hash_sha256 = hashlib.sha256()
         with open(file_path, "rb") as f:
-            # 分块读取, 避免大文件内存溢�?            for chunk in iter(lambda: f.read(8192), b""):
+            # 分块读取, 避免大文件内存溢出
+            for chunk in iter(lambda: f.read(8192), b""):
                 hash_sha256.update(chunk)
         return hash_sha256.hexdigest()
 
     def _is_cache_valid(self, fingerprint: FileFingerprint) -> bool:
-        """检查缓存是否仍然有�?""
+        """检查缓存是否仍然有效"""
         try:
-            # 检查文件是否仍然存�?            path_obj = Path(fingerprint.path)
+            # 检查文件是否仍然存在
+            path_obj = Path(fingerprint.path)
             if not path_obj.exists():
                 return False
             # 检查文件是否被修改
             stat = path_obj.stat()
             if stat.st_mtime != fingerprint.mtime or stat.st_size != fingerprint.size:
                 return False
-            # 检查缓存是否过�?            if time.time() - fingerprint.created_at > self.cache_ttl:
+            # 检查缓存是否过期
+            if time.time() - fingerprint.created_at > self.cache_ttl:
                 return False
             return True
         except Exception:
@@ -229,7 +241,7 @@ class FingerprintManager:
         """清理过期缓存"""
         if len(self._cache) <= self.max_cache_size:
             return
-        # 按创建时 排序, 删除最旧的
+        # 按创建时间排序, 删除最旧的
         sorted_items = sorted(self._cache.items(), key=lambda x: x[1].created_at)
         # 保留最新的80%
         keep_count = int(self.max_cache_size * 0.8)
@@ -247,7 +259,7 @@ class FingerprintManager:
             del self._processed[key]
 
     def _load_cache(self):
-        """从文件加载缓�?""
+        """从文件加载缓存"""
         try:
             if not os.path.exists(self.cache_file):
                 return
@@ -258,15 +270,17 @@ class FingerprintManager:
                 fingerprint = FileFingerprint(**fp_data)
                 if self._is_cache_valid(fingerprint):
                     self._cache[path] = fingerprint
-            # 恢复已处理记�?            self._processed = cache_data.get("processed", {})
+            # 恢复已处理记录
+            self._processed = cache_data.get("processed", {})
             # 清理过期记录
             self._cleanup_processed()
         except Exception as e:
             print(f"加载指纹缓存失败: {e}")
 
     def _calculate_hit_rate(self) -> int:
-        """计算缓存命中�?简化版)"""
-        # 这里可以实现更复杂的命中率统�?        return 0
+        """计算缓存命中率(简化版)"""
+        # 这里可以实现更复杂的命中率统计
+        return 0
 
     def __del__(self):
         """析构函数, 保存缓存"""

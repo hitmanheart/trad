@@ -597,19 +597,19 @@ class RiskManager:
         portfolio_positions: dict[str, float],
     ) -> dict[str, Any]:
         """评估机构资金流风险
-        
+
         基于机构资金流数据分析投资组合的风险暴露
-        
+
         Args:
             institutional_flow_data: 机构资金流数据
             portfolio_positions: 投资组合持仓信息
-            
+
         Returns:
             Dict[str, Any]: 机构资金流风险评估结果
 
         """
         try:
-            logger.info("开始评估机构资金流风险")
+            self.logger.info("开始评估机构资金流风险")
 
             # 提取机构资金流关键指标
             net_institutional_flow = institutional_flow_data.get("net_flow", 0.0)
@@ -657,11 +657,11 @@ class RiskManager:
                     adjustments=risk_adjustments,
                 )
 
-            logger.info(f"机构资金流风险评估完成，风险等级: {risk_level}")
+            self.logger.info(f"机构资金流风险评估完成，风险等级: {risk_level}")
             return risk_assessment
 
         except Exception as e:
-            logger.error(f"机构资金流风险评估失败: {e}")
+            self.logger.error(f"机构资金流风险评估失败: {e}")
             return {
                 "error": str(e),
                 "assessment_timestamp": datetime.now().isoformat(),
@@ -688,7 +688,7 @@ class RiskManager:
             return min(total_exposure, 1.0)  # 限制在0-1之间
 
         except Exception as e:
-            logger.error(f"计算机构暴露度失败: {e}")
+            self.logger.error(f"计算机构暴露度失败: {e}")
             return 0.0
 
     def _assess_institutional_risk_level(

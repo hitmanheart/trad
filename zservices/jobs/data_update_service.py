@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from zinfra.base.audit import audit_logger, generate_trace_id
-
 # 导入SystemStatus 运行期直接导入 避免测试时触发
 # core.system_status 导入错误
 from zservices.system.system_status import SystemStatus
+
+from zinfra.base.audit import audit_logger, generate_trace_id
 
 
 class DataUpdateService:

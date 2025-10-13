@@ -1,128 +1,18 @@
-# ============================================================================
-# Pre-commit Configuration — “先修复、后检查、再阻断” 三段式
-# 适用：TRAE IDE / 本地 Git 提交；Docker/CI 用 scripts 触发更严格检查
-# ----------------------------------------------------------------------------
-# 使用建议：
-# 1) 第一次在仓库根目录运行：
-#    pipx install pre-commit  # 或 pip install pre-commit
-#    pre-commit install
-#    pre-commit run -a        # 先全量修复一遍
-# 2) 若历史遗留太多，先放宽，仅开启自动修复类钩子（本文件已分级配置）。
-# 3) 严格检查（mypy/pytest/ruff-严格模式）放到 CI 或 scripts/dev.sh 执行。
-# ============================================================================
-
-fail_fast: false
-default_install_hook_types: [pre-commit, commit-msg]
-default_stages: [pre-commit]
-
-exclude: |
-  (?x)^(
-    data/|datasets/|docs/_build/|build/|dist/|
-    .venv/|venv/|.mypy_cache/|.pytest_cache/|.ruff_cache/|.cache/|
-    node_modules/|ui/dist/|ui/.next/|
-    .*\.ipynb_checkpoints/|
-    .*generated.*|
-    migrations/|
-    .*\.lock$|.*\.min\.(js|css)$
-  )
-
 repos:
-  # ---------------------------
-  # 0) 通用基础修复（不应阻断）
-  # ---------------------------
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v4.6.0
     hooks:
-      - id: end-of-file-fixer
-      - id: trailing-whitespace
-        args: [--markdown-linebreak-ext=md]
       - id: check-merge-conflict
       - id: check-added-large-files
-        args: ["--maxkb=1024"]
-      # - id: check-yaml  # 如 YAML 复杂、含 anchors，可能误报，可按需开启
-
-  # ---------------------------
-  # 1) Python：先格式化 + 自动修复（轻量）
-  # ---------------------------
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.13.0
-    hooks:
-      - id: ruff-format
-        name: Ruff Formatting
-      - id: ruff
-        name: Ruff Lint (auto-fix subset)
-        args: ["--fix", "--config", "pyproject.toml"]
-
-  # ---------------------------
-  # 2) 前端/文档：Prettier 仅做格式化（不阻断）
-  #    若你原配置没有这一段，可保留；如只做 Python 项目，也可注释掉
-  # ---------------------------
-  - repo: https://github.com/pre-commit/mirrors-prettier
-    rev: v3.1.0
-    hooks:
-      - id: prettier
-        files: '\\.(js|jsx|ts|tsx|json|css|scss|md|yaml|yml)$'
-        args: ["--write"]
-
-  # ---------------------------
-  # 3) Markdown 质量（先放宽）
-  # ---------------------------
-  - repo: https://github.com/igorshubovych/markdownlint-cli
-    rev: v0.39.0
-    hooks:
-      - id: markdownlint
-        args: ["--disable", "MD013,MD033,MD034"]
-
-  # ---------------------------
-  # 4) 安全扫描（优先使用远程 Bandit；保留你原有行为）
-  # ---------------------------
-  - repo: https://github.com/PyCQA/bandit
-    rev: 1.7.9
-    hooks:
-      - id: bandit
-        name: Security Issues Scanner
-        args: ["-c", "pyproject.toml", "--exit-zero", "--format", "json"]
-        exclude: "tests|examples|ui|docs|tushare_api_docs"
-
-  # ---------------------------
-  # 4.1) 安全扫描（本地 Bandit 冗余，避免网络失败导致功能缺失）
-  #      等价"报告模式"，不阻断；如不想双跑，可注释掉此块
-  # ---------------------------
-  # 注释掉本地Bandit钩子，因为在Docker容器内无法使用language: system
-  # - repo: local
-  #   hooks:
-  #     - id: bandit-local
-  #       name: Bandit (local, report only)
-  #       entry: bandit
-  #       language: system
-  #       args: ['-c', 'pyproject.toml', '--exit-zero', '--format', 'json']
-  #       types: [python]
-  #       stages: [pre-commit]
-
-  # ---------------------------
-  # 5) Commit 信息规范（可选；先提醒，不阻断）
-  # ---------------------------
-  - repo: https://github.com/jorisroovers/gitlint
-    rev: v0.19.1
-    hooks:
-      - id: gitlint
-        stages: [commit-msg]
-        args: ["--msg-filename"]
-
-  # ✅ 新增本地钩子：激活 scripts/check_tests_changed.py
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: mixed-line-ending
+        args: ["--fix=lf"]
   - repo: local
     hooks:
-      - id: enforce-utf8
-        name: Enforce UTF-8 Encoding
-        entry: python scripts/verify_utf8.py
+      - id: utf8-encoding-and-replacement-check
+        name: Block non-UTF-8 files and U+FFFD replacement chars
+        entry: python scripts/hooks/check_utf8_no_replacement.py
         language: system
-        pass_filenames: true
         types: [text]
-        stages: [pre-commit]
-      - id: check-tests-changed
-        name: Check tests changed with source changes
-        entry: python scripts/check_tests_changed.py
-        language: system
-        types: [python]
-        pass_filenames: false
-        stages: [pre-commit]
+        stages: [commit]

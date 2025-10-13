@@ -154,7 +154,7 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
 
     def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
         """创建趋势型交易的强化学习环境
-        
+
         趋势型交易专注于捕捉中长期趋势，因此环境配置偏向：
         - 较长的回溯窗口以识别趋势
         - 适中的初始资金配置
@@ -348,10 +348,10 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
 
     def _extract_rl_params(self, config: TrainingConfig) -> dict[str, Any]:
         """从统一配置中提取强化学习参数
-        
+
         Args:
             config: 统一训练配置
-            
+
         Returns:
             Dict[str, Any]: 强化学习专用参数
 
@@ -432,10 +432,10 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
 
     def _extract_sl_params(self, config: TrainingConfig) -> dict[str, Any]:
         """从统一配置中提取监督学习参数
-        
+
         Args:
             config: 统一训练配置
-            
+
         Returns:
             Dict[str, Any]: 监督学习专用参数
 
@@ -519,7 +519,7 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
 
     def _perform_health_check(self) -> dict[str, Any]:
         """执行具体的健康检查逻辑
-        
+
         Returns:
             健康状态信息字典，必须包含 'status' 字段
 
@@ -570,7 +570,7 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
 
     def _perform_shutdown(self):
         """执行具体的关闭逻辑
-        
+
         子类必须实现此方法来实现特定的关闭处理
         """
         try:
@@ -607,10 +607,10 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
 
     def _convert_legacy_training_call(self, legacy_params: dict[str, Any]) -> TrainingConfig:
         """支持遗留训练调用的参数转换
-        
+
         Args:
             legacy_params: 遗留参数格式
-            
+
         Returns:
             TrainingConfig: 统一训练配置
 
@@ -741,7 +741,7 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
     def __init__(self, config: TrainingConfig, role_config: RoleSpecificConfig | None = None):
         # 初始化父类
         UnifiedTrainingEngine.__init__(self, config)
-        ServiceGovernanceBase.__init__(self, "OpportunisticTrainingEngine", _unified_config_manager)
+        ServiceGovernanceBase.__init__(self, "OpportunisticTrainingEngine")
 
         self.role_config = role_config or RoleSpecificConfig(role_type=RoleType.OPPORTUNISTIC)
 
@@ -812,7 +812,7 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
 
     def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
         """创建机会型交易的强化学习环境
-        
+
         机会型交易专注于高盈亏比机会，因此环境配置偏向：
         - 中等回溯窗口以快速响应机会
         - 灵活的资金配置
@@ -949,11 +949,11 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
 
     def _execute_rl_training(self, config: TrainingConfig, **kwargs) -> TrainingResult:
         """执行强化学习训练 - 机会主义真实实现
-        
+
         Args:
             config: 统一训练配置
             **kwargs: 额外参数，包括训练数据等
-            
+
         Returns:
             TrainingResult: 训练结果
 
@@ -1099,10 +1099,10 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
 
     def _extract_rl_params(self, config: TrainingConfig) -> dict[str, Any]:
         """从统一配置中提取强化学习参数
-        
+
         Args:
             config: 统一训练配置
-            
+
         Returns:
             Dict[str, Any]: 强化学习专用参数
 
@@ -1184,10 +1184,10 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
 
     def _extract_sl_params(self, config: TrainingConfig) -> dict[str, Any]:
         """从统一配置中提取监督学习参数
-        
+
         Args:
             config: 统一训练配置
-            
+
         Returns:
             Dict[str, Any]: 监督学习专用参数
 
@@ -1273,13 +1273,13 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
         self, config: TrainingConfig, train_loader, val_loader, **kwargs,
     ) -> TrainingResult:
         """执行监督学习训练 - 机会主义真实实现
-        
+
         Args:
             config: 统一训练配置
             train_loader: 训练数据加载器
             val_loader: 验证数据加载器
             **kwargs: 额外参数
-            
+
         Returns:
             TrainingResult: 训练结果
 
@@ -1563,7 +1563,7 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
 
     def _perform_health_check(self) -> dict[str, Any]:
         """执行具体的健康检查逻辑
-        
+
         Returns:
             健康状态信息字典，必须包含 'status' 字段
 
@@ -1614,7 +1614,7 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
 
     def _perform_shutdown(self):
         """执行具体的关闭逻辑
-        
+
         子类必须实现此方法来实现特定的关闭处理
         """
         try:
@@ -1713,7 +1713,7 @@ class StableTrainingEngine(UnifiedTrainingEngine):
 
     def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
         """创建稳健型交易的强化学习环境
-        
+
         稳健型交易专注于风险控制和稳定收益，因此环境配置偏向：
         - 适中的回溯窗口平衡响应性和稳定性
         - 保守的资金配置

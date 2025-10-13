@@ -127,11 +127,11 @@ class BaseEnvTrader(IExpertModel):
 
     def predict(self, features: dict[str, Any], **kwargs) -> ExpertPrediction:
         """实现专家预测接口
-        
+
         Args:
             features: 输入特征字典，包含市场数据
             **kwargs: 额外参数
-            
+
         Returns:
             ExpertPrediction: 标准化的专家预测结果
 
@@ -168,7 +168,7 @@ class BaseEnvTrader(IExpertModel):
 
     def get_model_info(self) -> ModelInfo:
         """获取模型信息
-        
+
         Returns:
             ModelInfo: 模型信息对象
 
@@ -189,10 +189,10 @@ class BaseEnvTrader(IExpertModel):
 
     def update_weights(self, performance_feedback: PerformanceFeedback) -> bool:
         """根据性能反馈更新模型权重
-        
+
         Args:
             performance_feedback: 性能反馈信息
-            
+
         Returns:
             bool: 更新是否成功
 
@@ -229,7 +229,7 @@ class BaseEnvTrader(IExpertModel):
 
     def get_confidence_threshold(self) -> float:
         """获取置信度阈值
-        
+
         Returns:
             float: 置信度阈值 (0-1)
 
@@ -250,7 +250,7 @@ class BaseEnvTrader(IExpertModel):
 
     def is_ready(self) -> bool:
         """检查模型是否准备就绪
-        
+
         Returns:
             bool: 模型是否可用
 
@@ -372,23 +372,17 @@ class BaseEnvTrader(IExpertModel):
             Union[BaseAlgorithm, None]: 训练好的强化学习模型，如果训练失败则返回None
         """
 
-    @abstractmethod
-    def predict(self, observation: Any, **kwargs) -> Any:
-        """使用训练好的模型进行预测。
-        子类必须实现此方法以定义预测流程。
-        """
-
     # ==================== 新增训练协调和评估方法 ====================
 
     def coordinate_training(self, training_config: TrainingConfig) -> TrainingResult:
         """协调训练流程 - 统一入口，使用标准化参数结构
-        
+
         这是新增的训练协调方法，提供统一的训练入口点。
         支持参数渐进统一，兼容现有训练流程。
-        
+
         Args:
             training_config: 统一的训练配置结构
-            
+
         Returns:
             TrainingResult: 标准化的训练结果
 
@@ -461,13 +455,13 @@ class BaseEnvTrader(IExpertModel):
 
     def evaluate_training_result(self, model, validation_data) -> EvaluationMetrics:
         """评估训练结果 - 统一评估
-        
+
         提供默认的评估实现，子类可以重写以提供更专业的评估逻辑。
-        
+
         Args:
             model: 训练后的模型
             validation_data: 验证数据
-            
+
         Returns:
             EvaluationMetrics: 标准化的评估指标
 
@@ -528,12 +522,12 @@ class BaseEnvTrader(IExpertModel):
 
     def select_best_model(self, models: list[Any]) -> tuple[Any, dict[str, Any]]:
         """模型选择 - 智能选择最优模型
-        
+
         从多个模型中选择最优模型，基于评估指标进行智能选择。
-        
+
         Args:
             models: 候选模型列表
-            
+
         Returns:
             Tuple[Any, Dict[str, Any]]: (最优模型, 选择详情)
 

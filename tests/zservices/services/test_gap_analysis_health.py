@@ -186,9 +186,9 @@ from unittest.mock import Mock
 import pytest
 import zservices.services.gap_analysis_service as gap_module
 from zservices.services.gap_analysis_service import GapAnalysisService
+from zservices.trading.calendar_service import CalendarSource
 
 from zinfra.exceptions import GapAnalysisException
-from zservices.trading.calendar_service import CalendarSource
 
 
 def _make_service_for_health_checks() -> GapAnalysisService:

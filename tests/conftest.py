@@ -46,9 +46,10 @@ except ImportError:
 
 # 瀵煎叆椤圭洰妯潡
 try:
+    from zservices.services.data_type_specific_handler import DataTypeSpecificHandler
+
     from trad_data.metadata.unified_data_meta_manager import UnifiedDataMetaManager
     from zservices.error_status_handler import ErrorStatusHandler
-    from zservices.services.data_type_specific_handler import DataTypeSpecificHandler
 except ImportError as e:
     # 鍦煇浜涙祴璇曠幆澧冧腑鍙兘鏃犳硶瀵煎叆锛屼娇鐢ock瀵硅薄
     print(f"Warning: Could not import project modules: {e}")

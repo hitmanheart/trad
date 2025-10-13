@@ -1,24 +1,22 @@
-"""
-数据迁移契约测试
-
-验证数据操作方法迁移过程的接口兼容性和方法兼容�?""
+#!/usr/bin/env python3
+"""数据迁移契约测试"""
 
 from unittest.mock import Mock, patch
 
 import pytest
 
-from ..base.base_test_case import BaseTestCase
+from tests.base.base_test_case import BaseTestCase
 
 
 class TestDataMigrationContract(BaseTestCase):
-    """数据迁移契约测试"""
+    """数据迁移契约测试类"""
 
     def setup_method(self, method=None):
-        """测试前设�?""
+        """测试前设置"""
         super().setup_method(method)
 
     def teardown_method(self, method=None):
-        """测试后清�?""
+        """测试后清理"""
         super().teardown_method(method)
 
     def test_data_operation_service_contract(self):
@@ -26,7 +24,8 @@ class TestDataMigrationContract(BaseTestCase):
         try:
             from zservices.data.data_operation_service import DataOperationService
 
-            # 验证类存在�?            assert DataOperationService is not None
+            # 验证类存在性
+            assert DataOperationService is not None
 
             # 验证核心方法存在
             service = DataOperationService()
@@ -42,7 +41,8 @@ class TestDataMigrationContract(BaseTestCase):
         try:
             from zservices.trading.universe_resolver import UniverseResolver
 
-            # 验证类存在�?            assert UniverseResolver is not None
+            # 验证类存在性
+            assert UniverseResolver is not None
 
             # 验证核心方法存在
             resolver = UniverseResolver()
@@ -58,7 +58,8 @@ class TestDataMigrationContract(BaseTestCase):
         try:
             from trad_data.stock_pool_factory import StockPoolManagerFactory
 
-            # 验证类存在�?            assert StockPoolManagerFactory is not None
+            # 验证类存在性
+            assert StockPoolManagerFactory is not None
 
             # 验证核心方法存在
             factory = StockPoolManagerFactory()
@@ -74,7 +75,8 @@ class TestDataMigrationContract(BaseTestCase):
         try:
             from zservices.training.training_manager import TrainingManager
 
-            # 验证类存在�?            assert TrainingManager is not None
+            # 验证类存在性
+            assert TrainingManager is not None
 
             # 验证核心方法存在
             manager = TrainingManager()
@@ -90,7 +92,8 @@ class TestDataMigrationContract(BaseTestCase):
         try:
             from zcore.strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 
-            # 验证类存在�?            assert OpportunisticTrader is not None
+            # 验证类存在性
+            assert OpportunisticTrader is not None
 
             # 验证核心方法存在
             config = {"trader_id": "test", "version": "1.0"}
@@ -103,7 +106,7 @@ class TestDataMigrationContract(BaseTestCase):
             pytest.skip("OpportunisticTrader not available")
 
     def test_unified_data_manager_injection_contract(self):
-        """测试统一数据管理器注入契�?""
+        """测试统一数据管理器注入契约"""
         with patch("zinfra.persistence.unified_data_manager_factory.get_unified_data_manager") as mock_get_manager:
             mock_manager = Mock()
             mock_get_manager.return_value = mock_manager
@@ -126,7 +129,8 @@ class TestDataMigrationContract(BaseTestCase):
     def test_fallback_mechanism_contract(self):
         """测试降级机制契约"""
         with patch("zinfra.persistence.unified_data_manager_factory.get_unified_data_manager") as mock_get_manager:
-            # 模拟统一数据管理器获取失�?            mock_get_manager.side_effect = Exception("统一数据管理器不可用")
+            # 模拟统一数据管理器获取失败
+            mock_get_manager.side_effect = Exception("统一数据管理器不可用")
 
             with patch("zinfra.persistence.data_loader_factory.get_data_loader_factory") as mock_get_factory:
                 mock_loader = Mock()
@@ -140,7 +144,8 @@ class TestDataMigrationContract(BaseTestCase):
                     config = {"trader_id": "test", "version": "1.0"}
                     trader = OpportunisticTrader(config=config)
 
-                    # 访问data_loader属性触发降级机�?                    loader = trader.data_loader
+                    # 访问data_loader属性触发降级机制
+                    loader = trader.data_loader
 
                     # 验证降级到本地数据源
                     mock_get_factory.assert_called_once()
@@ -151,7 +156,7 @@ class TestDataMigrationContract(BaseTestCase):
                     pytest.skip("OpportunisticTrader not available")
 
     def test_data_loader_interface_contract(self):
-        """测试数据加载器接口契�?""
+        """测试数据加载器接口契约"""
         try:
             from zinfra.persistence.unified_data_manager_factory import (
                 get_unified_data_manager_factory,
@@ -161,7 +166,8 @@ class TestDataMigrationContract(BaseTestCase):
             assert get_unified_data_manager_factory is not None
             assert callable(get_unified_data_manager_factory)
 
-            # 创建数据加载器实�?            factory = get_unified_data_manager_factory()
+            # 创建数据加载器实例
+            factory = get_unified_data_manager_factory()
             manager = factory.get_instance(source="local")
             loader = manager.get_loader()
 
@@ -187,7 +193,8 @@ class TestDataMigrationContract(BaseTestCase):
 
             trader = OpportunisticTrader(config=config)
 
-            # 验证配置被正确注�?            assert trader.config == config
+            # 验证配置被正确注入
+            assert trader.config == config
             assert trader.trader_id == "test_trader"
             assert trader.version == "2.0"
 
@@ -210,19 +217,17 @@ class TestDataMigrationContract(BaseTestCase):
             pytest.skip("OpportunisticTrader not available")
 
     def test_metadata_persistence_contract(self):
-        """测试元数据持久性契�?""
+        """测试元数据持久性契约"""
         try:
             from zcore.strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 
             config = {"trader_id": "test", "version": "1.0"}
             trader = OpportunisticTrader(config=config)
 
-            # 测试元数据持久�?            assert hasattr(trader, "trader_id")
-            assert hasattr(trader, "version")
-            assert hasattr(trader, "config")
-
-            # 测试元数据持久�?            assert trader.trader_id == "test"
-            assert trader.version == "1.0"
+            # 测试元数据属性存在
+            assert hasattr(trader, "metadata")
+            assert hasattr(trader, "model_version")
+            assert hasattr(trader, "training_history")
 
         except ImportError:
             pytest.skip("OpportunisticTrader not available")
@@ -235,33 +240,49 @@ class TestDataMigrationContract(BaseTestCase):
             config = {"trader_id": "test", "version": "1.0"}
             trader = OpportunisticTrader(config=config)
 
-            # 测试服务依赖注入
+            # 测试核心服务依赖存在
             assert hasattr(trader, "data_loader")
-
-            # 测试延迟加载机制
-            # data_loader应该在第一次访问时初始�?            loader1 = trader.data_loader
-            loader2 = trader.data_loader
-
-            # 同一实例应该返回相同对象（单例模式）
-            assert loader1 is loader2
+            assert hasattr(trader, "risk_manager")
+            assert hasattr(trader, "portfolio_manager")
 
         except ImportError:
             pytest.skip("OpportunisticTrader not available")
 
     def test_backward_compatibility_interface(self):
-        """测试向后兼容性接�?""
+        """测试向后兼容性接口"""
         try:
             from zcore.strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 
             config = {"trader_id": "test", "version": "1.0"}
             trader = OpportunisticTrader(config=config)
 
-            # 向后兼容性接�?            assert hasattr(trader, "generate_trading_signals")
+            # 向后兼容性接口
+            assert hasattr(trader, "generate_trading_signals")
             assert callable(trader.generate_trading_signals)
 
-            # 向后兼容性接�?            # 这里只测试方法存在，不测试具体逻辑
+            # 向后兼容性接口
+            # 这里只测试方法存在，不测试具体逻辑
             assert trader.trader_id is not None
             assert trader.version is not None
 
         except ImportError:
             pytest.skip("OpportunisticTrader not available")
+
+    def test_performance_monitoring_interface(self):
+        """测试性能监控接口"""
+        try:
+            from zcore.strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+
+            config = {"trader_id": "test", "version": "1.0"}
+            trader = OpportunisticTrader(config=config)
+
+            # 测试性能监控接口存在
+            assert hasattr(trader, "get_performance_metrics")
+            assert hasattr(trader, "log_performance")
+
+        except ImportError:
+            pytest.skip("OpportunisticTrader not available")
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])

@@ -33,6 +33,12 @@ exclude = [
   "*.backup",
   # 666目录 - 忽略检查
   "666",
+  # 以下新增：运行时缓存 & 自动产出
+  "runtime_data",
+  "data_cache",
+  "autogen/output",
+  "test_models",
+  "models/test",
 ]
 
 [tool.ruff.lint]

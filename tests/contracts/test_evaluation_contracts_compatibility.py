@@ -1,9 +1,5 @@
-"""
-EvaluationResult向后兼容性测�?
-验证统一PerformanceMetrics架构后，业务系统能无缝访问所需数据�?确保EvolutionMonitor、StrategySelector等系统的数据访问模式正常工作�?
-测试覆盖�?1. 统一PerformanceMetrics字段访问
-2. 业务系统数据访问模式验证
-3. 35字段完整性验�?4. 向后兼容性保�?"""
+#!/usr/bin/env python3
+"""评估契约兼容性测试"""
 
 from datetime import datetime
 
@@ -13,27 +9,39 @@ from contracts.evaluation_contracts import (
     EvaluationMode,
     EvaluationResult,
     EvaluatorType,
-    NoveltyMetrics,
-)
-from contracts.unified_evaluator_schema import PerformanceMetrics
-
-from ..fixtures.performance_metrics_factory import (
-    PerformanceMetricsFactory,
+    PerformanceMetrics,
 )
 
 
-class TestEvaluationResultCompatibility:
-    """EvaluationResult兼容性字段测�?""
+class TestEvaluationResultCompatibilityFields:
+    """EvaluationResult兼容性字段测试"""
 
     def setup_method(self):
         """测试数据准备 - 使用统一工厂"""
-        # 使用工厂创建现实的性能指标数据
-        self.performance_metrics = PerformanceMetricsFactory.create_realistic()
-        
-        # 验证工厂创建的数据完整�?        assert PerformanceMetricsFactory.validate_completeness(self.performance_metrics)
-
-        # 保留novelty_metrics用于测试兼容�?        self.novelty_metrics = NoveltyMetrics(
-            novelty_score=0.65, diversity_score=0.58, innovation_index=0.62
+        # 创建现实的性能指标数据
+        self.performance_metrics = PerformanceMetrics(
+            total_return=0.15,
+            annualized_return=0.12,
+            max_drawdown=-0.08,
+            volatility=0.18,
+            sharpe_ratio=1.2,
+            calmar_ratio=1.5,
+            win_rate=0.55,
+            profit_factor=1.4,
+            total_trades=100,
+            winning_trades=55,
+            losing_trades=45,
+            alpha=0.03,
+            beta=1.1,
+            volatility_adaptation=0.7,
+            trend_adaptation=0.6,
+            trade_efficiency=0.65,
+            position_efficiency=0.68,
+            consistency_score=0.6,
+            stability_score=0.7,
+            novelty_score=0.6,
+            diversity_score=0.7,
+            innovation_index=0.62,
         )
 
         self.evaluation_result = EvaluationResult(
@@ -45,10 +53,11 @@ class TestEvaluationResultCompatibility:
             evaluation_start_time=datetime.now(),
             evaluation_end_time=datetime.now(),
             evaluation_duration_seconds=120.5,
+            overall_fitness=0.72,
         )
 
     def test_flat_field_access_compatibility(self):
-        """测试扁平化字段访问兼容�?- 直接通过performance_metrics访问"""
+        """测试扁平化字段访问兼容性 - 直接通过performance_metrics访问"""
         result = self.evaluation_result
 
         # 验证通过performance_metrics直接访问字段
@@ -56,7 +65,8 @@ class TestEvaluationResultCompatibility:
         assert result.performance_metrics.sharpe_ratio == 1.2
         assert result.performance_metrics.max_drawdown == -0.08
         assert result.performance_metrics.win_rate == 0.55
-        assert result.overall_fitness == 0.72  # 使用工厂的真实�?
+        assert result.overall_fitness == 0.72
+
         # 验证数据类型
         assert isinstance(result.performance_metrics.total_return, float)
         assert isinstance(result.performance_metrics.sharpe_ratio, float)
@@ -81,12 +91,14 @@ class TestEvaluationResultCompatibility:
         }
 
         # 验证组装的trader_fitness结构
-        assert trader_fitness["fitness"] == 0.72  # 使用工厂的真实�?        assert trader_fitness["total_return"] == 0.15
+        assert trader_fitness["fitness"] == 0.72
+        assert trader_fitness["total_return"] == 0.15
         assert trader_fitness["sharpe_ratio"] == 1.2
         assert trader_fitness["max_drawdown"] == -0.08
         assert trader_fitness["win_rate"] == 0.55
         assert trader_fitness["calmar_ratio"] == 1.5
-        assert trader_fitness["profit_factor"] == 1.4  # 使用工厂的真实�?        assert trader_fitness["total_trades"] == 100
+        assert trader_fitness["profit_factor"] == 1.4
+        assert trader_fitness["total_trades"] == 100
 
         # 验证数据类型
         assert isinstance(trader_fitness, dict)
@@ -116,9 +128,14 @@ class TestEvaluationResultCompatibility:
         assert general_performance["annualized_return"] == 0.12
         assert general_performance["max_drawdown"] == -0.08
         assert general_performance["volatility"] == 0.18
-        assert general_performance["sharpe_ratio"] == 1.2  # 使用工厂的真实�?        assert general_performance["calmar_ratio"] == 1.5
-        assert general_performance["win_rate"] == 0.55  # 使用工厂的真实�?        assert general_performance["profit_factor"] == 1.4  # 使用工厂的真实�?        assert general_performance["total_trades"] == 100
-        assert general_performance["winning_trades"] == 55  # 使用工厂的真实�?        assert general_performance["losing_trades"] == 45  # 使用工厂的真实�?
+        assert general_performance["sharpe_ratio"] == 1.2
+        assert general_performance["calmar_ratio"] == 1.5
+        assert general_performance["win_rate"] == 0.55
+        assert general_performance["profit_factor"] == 1.4
+        assert general_performance["total_trades"] == 100
+        assert general_performance["winning_trades"] == 55
+        assert general_performance["losing_trades"] == 45
+
         # 验证数据类型
         assert isinstance(general_performance, dict)
         assert all(isinstance(v, (int, float)) for v in general_performance.values())
@@ -141,13 +158,20 @@ class TestEvaluationResultCompatibility:
 
         # 验证组装的contextual_performance结构
         assert contextual_performance["alpha"] == 0.03
-        assert contextual_performance["beta"] == 1.1  # 使用工厂的真实�?        assert contextual_performance["volatility_adaptation"] == 0.7  # 使用工厂的真实�?        assert contextual_performance["trend_adaptation"] == 0.6  # 使用工厂的真实�?        assert contextual_performance["trade_efficiency"] == 0.65  # 使用工厂的真实�?        assert contextual_performance["position_efficiency"] == 0.68  # 使用工厂的真实�?        assert contextual_performance["consistency_score"] == 0.6  # 使用工厂的真实�?        assert contextual_performance["stability_score"] == 0.7  # 使用工厂的真实�?
+        assert contextual_performance["beta"] == 1.1
+        assert contextual_performance["volatility_adaptation"] == 0.7
+        assert contextual_performance["trend_adaptation"] == 0.6
+        assert contextual_performance["trade_efficiency"] == 0.65
+        assert contextual_performance["position_efficiency"] == 0.68
+        assert contextual_performance["consistency_score"] == 0.6
+        assert contextual_performance["stability_score"] == 0.7
+
         # 验证数据类型
         assert isinstance(contextual_performance, dict)
         assert all(isinstance(v, float) for v in contextual_performance.values())
 
     def test_evolution_monitor_data_access_pattern(self):
-        """测试EvolutionMonitor的数据访问模�?- 直接访问performance_metrics"""
+        """测试EvolutionMonitor的数据访问模式 - 直接访问performance_metrics"""
         result = self.evaluation_result
 
         # EvolutionMonitor期望的数据访问模式（重构后）
@@ -160,11 +184,16 @@ class TestEvaluationResultCompatibility:
             "diversity_score": result.performance_metrics.diversity_score,
         }
 
-        # 验证数据完整�?        assert evolution_data["fitness"] == 0.72  # 使用工厂的真实�?        assert evolution_data["total_return"] == 0.15
-        assert evolution_data["sharpe_ratio"] == 1.2  # 使用工厂的真实�?        assert evolution_data["max_drawdown"] == -0.08
-        assert evolution_data["novelty_score"] == 0.6  # 使用工厂的真实�?        assert evolution_data["diversity_score"] == 0.7  # 使用工厂的真实�?
+        # 验证数据完整性
+        assert evolution_data["fitness"] == 0.72
+        assert evolution_data["total_return"] == 0.15
+        assert evolution_data["sharpe_ratio"] == 1.2
+        assert evolution_data["max_drawdown"] == -0.08
+        assert evolution_data["novelty_score"] == 0.6
+        assert evolution_data["diversity_score"] == 0.7
+
     def test_strategy_selector_data_access_pattern(self):
-        """测试StrategySelector的数据访问模�?- 直接访问performance_metrics"""
+        """测试StrategySelector的数据访问模式 - 直接访问performance_metrics"""
         result = self.evaluation_result
 
         # StrategySelector期望的数据访问模式（重构后）
@@ -179,27 +208,38 @@ class TestEvaluationResultCompatibility:
             "beta": result.performance_metrics.beta,
         }
 
-        # 验证选择标准数据完整�?        assert selection_criteria["fitness"] == 0.72  # 使用工厂的真实�?        assert selection_criteria["sharpe_ratio"] == 1.2  # 使用工厂的真实�?        assert selection_criteria["total_return"] == 0.15
+        # 验证选择标准数据完整性
+        assert selection_criteria["fitness"] == 0.72
+        assert selection_criteria["sharpe_ratio"] == 1.2
+        assert selection_criteria["total_return"] == 0.15
         assert selection_criteria["max_drawdown"] == -0.08
-        assert selection_criteria["win_rate"] == 0.55  # 使用工厂的真实�?        assert selection_criteria["total_trades"] == 100
+        assert selection_criteria["win_rate"] == 0.55
+        assert selection_criteria["total_trades"] == 100
         assert selection_criteria["alpha"] == 0.03
-        assert selection_criteria["beta"] == 1.1  # 使用工厂的真实�?
+        assert selection_criteria["beta"] == 1.1
+
     def test_backward_compatibility_with_original_structure(self):
-        """测试与原始结构的向后兼容�?- 验证新结构能提供相同数据"""
+        """测试与原始结构的向后兼容性 - 验证新结构能提供相同数据"""
         result = self.evaluation_result
 
-        # 验证新结构能提供原始结构的所有关键数�?        # 验证向后兼容�?- 原有结构仍可访问
+        # 验证新结构能提供原始结构的所有关键数据
+        # 验证向后兼容性 - 原有结构仍可访问
         assert result.performance_metrics.total_return == 0.15
-        assert result.performance_metrics.sharpe_ratio == 1.2  # 使用工厂的真实�?        assert result.performance_metrics.max_drawdown == -0.08
-        assert result.performance_metrics.win_rate == 0.55  # 使用工厂的真实�?        assert result.overall_fitness == 0.72  # 使用工厂的真实�?
+        assert result.performance_metrics.sharpe_ratio == 1.2
+        assert result.performance_metrics.max_drawdown == -0.08
+        assert result.performance_metrics.win_rate == 0.55
+        assert result.overall_fitness == 0.72
+
         # 验证新颖性指标现在通过performance_metrics访问
-        assert result.performance_metrics.novelty_score == 0.6  # 使用工厂的真实�?        assert result.performance_metrics.diversity_score == 0.7  # 使用工厂的真实�?
-        # 验证数据结构完整�?        assert hasattr(result, "performance_metrics")
+        assert result.performance_metrics.novelty_score == 0.6
+        assert result.performance_metrics.diversity_score == 0.7
+
+        # 验证数据结构完整性
+        assert hasattr(result, "performance_metrics")
         assert hasattr(result, "overall_fitness")
-        # 注意：novelty_metrics已被移除，现在通过performance_metrics访问
 
     def test_data_consistency_across_access_patterns(self):
-        """测试不同访问模式下的数据一致�?- 验证直接访问与组装结构的一致�?""
+        """测试不同访问模式下的数据一致性 - 验证直接访问与组装结构的一致性"""
         result = self.evaluation_result
 
         # 直接访问performance_metrics
@@ -214,15 +254,18 @@ class TestEvaluationResultCompatibility:
             "max_drawdown": result.performance_metrics.max_drawdown,
         }
 
-        # 验证数据一致�?        assert direct_sharpe == trader_fitness["sharpe_ratio"]
+        # 验证数据一致性
+        assert direct_sharpe == trader_fitness["sharpe_ratio"]
         assert direct_return == trader_fitness["total_return"]
         assert direct_drawdown == trader_fitness["max_drawdown"]
 
-        # 验证数值精�?        assert abs(direct_sharpe - 1.2) < 1e-10  # 使用工厂的真实�?        assert abs(direct_return - 0.15) < 1e-10
+        # 验证数值精度
+        assert abs(direct_sharpe - 1.2) < 1e-10
+        assert abs(direct_return - 0.15) < 1e-10
         assert abs(direct_drawdown - (-0.08)) < 1e-10
 
     def test_edge_cases_and_default_values(self):
-        """测试边界情况和默认值处�?- 验证新结构的健壮�?""
+        """测试边界情况和默认值处理 - 验证新结构的健壮性"""
         # 创建包含边界值的性能指标
         edge_performance_metrics = PerformanceMetrics(
             total_return=0.0,
@@ -256,9 +299,11 @@ class TestEvaluationResultCompatibility:
             performance_metrics=edge_performance_metrics,
             evaluation_start_time=datetime.now(),
             evaluation_end_time=datetime.now(),
+            overall_fitness=0.0,
         )
 
-        # 验证边界值处�?        assert edge_result.performance_metrics.total_return == 0.0
+        # 验证边界值处理
+        assert edge_result.performance_metrics.total_return == 0.0
         assert edge_result.performance_metrics.sharpe_ratio == 0.0
         assert edge_result.performance_metrics.total_trades == 0
         assert edge_result.overall_fitness == 0.0

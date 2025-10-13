@@ -7,8 +7,9 @@ import sys
 import traceback
 from pathlib import Path
 
-from zinfra.logging.log_config import get_logger
 from zservices.services.asset_universe_service import UniverseResolver
+
+from zinfra.logging.log_config import get_logger
 
 project_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(project_root))

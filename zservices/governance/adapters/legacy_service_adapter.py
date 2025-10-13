@@ -9,6 +9,8 @@ import threading
 from datetime import datetime
 from typing import Any
 
+from zservices.services.background_service_manager import BackgroundServiceManager, ServiceStatus
+
 from zinfra.base.audit import AuditLogger
 from zservices.governance.interfaces.i_service_orchestrator import IServiceOrchestrator
 from zservices.interfaces.i_service_adapter import (
@@ -16,7 +18,6 @@ from zservices.interfaces.i_service_adapter import (
     ServiceHealthStatus,
     ServiceLifecycleState,
 )
-from zservices.services.background_service_manager import BackgroundServiceManager, ServiceStatus
 
 
 class LegacyServiceAdapter(IServiceAdapter):
