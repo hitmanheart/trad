@@ -1,8 +1,9 @@
 """
-UnifiedTrainingEvaluator业务系统集成测试
+UnifiedTrainingEvaluator business system integration tests
 
-验证从UnifiedTrainingEvaluator输出的EvaluationResult能够正确被各业务系统使用�?确保数据流的完整性和兼容性�?
-测试覆盖�?1. UnifiedTrainingEvaluator -> EvolutionMonitor数据�?2. UnifiedTrainingEvaluator -> StrategySelector数据�?3. UnifiedTrainingEvaluator -> PerformanceAnalyzer数据�?4. 端到端数据一致性验�?"""
+Verify that EvaluationResult output from UnifiedTrainingEvaluator can be correctly used by various business systems, ensuring data flow integrity and compatibility.
+Test coverage: 1. UnifiedTrainingEvaluator -> EvolutionMonitor data flow 2. UnifiedTrainingEvaluator -> StrategySelector data flow 3. UnifiedTrainingEvaluator -> PerformanceAnalyzer data flow 4. End-to-end data consistency verification
+"""
 
 from datetime import datetime
 from unittest.mock import Mock, patch
@@ -20,10 +21,10 @@ from contracts.unified_evaluator_schema import (
 
 
 class TestUnifiedEvaluatorBusinessIntegration:
-    """UnifiedTrainingEvaluator业务系统集成测试"""
+    """UnifiedTrainingEvaluator business system integration tests"""
 
     def setup_method(self):
-        """测试数据准备"""
+        """Test data preparation"""
         self.mock_evaluation_result = EvaluationResult(
             evaluator_type=EvaluatorType.BACKTEST,
             evaluation_mode=EvaluationMode.TRAINING,
@@ -53,27 +54,31 @@ class TestUnifiedEvaluatorBusinessIntegration:
 
     @patch("strategies.ai_traders.unified_training_evaluator.UnifiedTrainingEvaluator")
     def test_unified_evaluator_to_evolution_monitor_integration(self, mock_evaluator):
-        """测试UnifiedTrainingEvaluator到EvolutionMonitor的集�?""
-        # 模拟UnifiedTrainingEvaluator返回结果
+        """Test UnifiedTrainingEvaluator to EvolutionMonitor integration"""
+        # Mock UnifiedTrainingEvaluator return result
         mock_evaluator_instance = Mock()
         mock_evaluator_instance.evaluate.return_value = self.mock_evaluation_result
         mock_evaluator.return_value = mock_evaluator_instance
 
-        # 模拟EvolutionMonitor的数据访问模�?        result = mock_evaluator_instance.evaluate({})
+        # Mock EvolutionMonitor data access pattern
+        result = mock_evaluator_instance.evaluate({})
 
-        # 验证EvolutionMonitor期望的数据格�?        evolution_data = {
+        # Verify EvolutionMonitor expected data format
+        evolution_data = {
             "fitness": result.overall_fitness,
             "performance_metrics": result.performance_metrics,
             "total_return": result.performance_metrics.total_return,
             "sharpe_ratio": result.performance_metrics.sharpe_ratio,
         }
 
-        # 验证数据完整�?        assert evolution_data["fitness"] == 0.88
+        # Verify data integrity
+        assert evolution_data["fitness"] == 0.88
         assert isinstance(evolution_data["performance_metrics"], PerformanceMetrics)
         assert evolution_data["total_return"] == 0.18
         assert evolution_data["sharpe_ratio"] == 1.35
 
-        # 验证关键指标可访�?        perf_metrics = result.performance_metrics
+        # Verify key metrics accessibility
+        perf_metrics = result.performance_metrics
         assert perf_metrics.sharpe_ratio == 1.35
         assert perf_metrics.total_return == 0.18
         assert perf_metrics.max_drawdown == -0.12
@@ -83,15 +88,17 @@ class TestUnifiedEvaluatorBusinessIntegration:
 
     @patch("strategies.ai_traders.unified_training_evaluator.UnifiedTrainingEvaluator")
     def test_unified_evaluator_to_strategy_selector_integration(self, mock_evaluator_class):
-        """测试UnifiedTrainingEvaluator到StrategySelector的集�?""
-        # 模拟UnifiedTrainingEvaluator返回结果
+        """Test UnifiedTrainingEvaluator to StrategySelector integration"""
+        # Mock UnifiedTrainingEvaluator return result
         mock_evaluator_instance = Mock()
         mock_evaluator_instance.evaluate.return_value = self.mock_evaluation_result
         mock_evaluator_class.return_value = mock_evaluator_instance
 
-        # 模拟StrategySelector的数据访问模�?        result = mock_evaluator_instance.evaluate({})
+        # Mock StrategySelector data access pattern
+        result = mock_evaluator_instance.evaluate({})
 
-        # 验证StrategySelector期望的数据格�?        selection_criteria = {
+        # Verify StrategySelector expected data format
+        selection_criteria = {
             "fitness": result.overall_fitness,
             "sharpe_ratio": result.performance_metrics.sharpe_ratio,
             "total_return": result.performance_metrics.total_return,
@@ -107,14 +114,14 @@ class TestUnifiedEvaluatorBusinessIntegration:
             },
         }
 
-        # 验证选择标准数据
+        # Verify selection criteria data
         assert selection_criteria["fitness"] == 0.88
         assert selection_criteria["sharpe_ratio"] == 1.35
         assert selection_criteria["total_return"] == 0.18
         assert selection_criteria["max_drawdown"] == -0.12
         assert selection_criteria["win_rate"] == 0.68
 
-        # 验证trader_fitness复合字段
+        # Verify trader_fitness composite field
         trader_fitness = selection_criteria["trader_fitness"]
         assert isinstance(trader_fitness, dict)
         assert trader_fitness["fitness"] == 0.88
@@ -126,15 +133,17 @@ class TestUnifiedEvaluatorBusinessIntegration:
 
     @patch("strategies.ai_traders.unified_training_evaluator.UnifiedTrainingEvaluator")
     def test_unified_evaluator_to_performance_analyzer_integration(self, mock_evaluator):
-        """测试UnifiedTrainingEvaluator到PerformanceAnalyzer的集�?""
-        # 模拟UnifiedTrainingEvaluator返回结果
+        """Test UnifiedTrainingEvaluator to PerformanceAnalyzer integration"""
+        # Mock UnifiedTrainingEvaluator return result
         mock_evaluator_instance = Mock()
         mock_evaluator_instance.evaluate.return_value = self.mock_evaluation_result
         mock_evaluator.return_value = mock_evaluator_instance
 
-        # 模拟PerformanceAnalyzer的数据访问模�?        result = mock_evaluator_instance.evaluate({})
+        # Mock PerformanceAnalyzer data access pattern
+        result = mock_evaluator_instance.evaluate({})
 
-        # 验证PerformanceAnalyzer期望的数据格�?        analysis_data = {
+        # Verify PerformanceAnalyzer expected data format
+        analysis_data = {
             "performance_metrics": result.performance_metrics,
             "overall_fitness": result.overall_fitness,
             "sharpe_ratio": result.performance_metrics.sharpe_ratio,
@@ -143,14 +152,16 @@ class TestUnifiedEvaluatorBusinessIntegration:
 
         }
 
-        # 验证分析数据完整�?        assert isinstance(analysis_data["performance_metrics"], PerformanceMetrics)
+        # Verify analysis data integrity
+        assert isinstance(analysis_data["performance_metrics"], PerformanceMetrics)
 
         assert analysis_data["overall_fitness"] == 0.88
         assert analysis_data["sharpe_ratio"] == 1.35
         assert analysis_data["total_return"] == 0.18
         assert analysis_data["max_drawdown"] == -0.12
 
-        # 验证嵌套指标可访�?        perf_metrics = analysis_data["performance_metrics"]
+        # Verify nested metrics accessibility
+        perf_metrics = analysis_data["performance_metrics"]
         assert perf_metrics.annualized_return == 0.15
         assert perf_metrics.volatility == 0.22
         assert perf_metrics.profit_factor == 1.95
@@ -158,46 +169,52 @@ class TestUnifiedEvaluatorBusinessIntegration:
         assert perf_metrics.stability_score == 0.82
 
     def test_data_consistency_across_business_systems(self):
-        """测试跨业务系统的数据一致�?""
+        """Test data consistency across business systems"""
         result = self.mock_evaluation_result
 
-        # 模拟三个业务系统同时访问同一个EvaluationResult
+        # Mock three business systems accessing the same EvaluationResult simultaneously
         evolution_fitness = result.overall_fitness
         selector_fitness = result.overall_fitness
         analyzer_fitness = result.overall_fitness
 
-        # 验证数据一致�?        assert evolution_fitness == selector_fitness == analyzer_fitness == 0.88
+        # Verify data consistency
+        assert evolution_fitness == selector_fitness == analyzer_fitness == 0.88
 
-        # 验证性能指标一致�?        evolution_perf = result.performance_metrics
+        # Verify performance metrics consistency
+        evolution_perf = result.performance_metrics
         analyzer_perf = result.performance_metrics
 
         assert evolution_perf.sharpe_ratio == analyzer_perf.sharpe_ratio
         assert evolution_perf.total_return == analyzer_perf.total_return
 
-        # 验证字段访问一致�?        assert result.performance_metrics.sharpe_ratio == 1.35
+        # Verify field access consistency
+        assert result.performance_metrics.sharpe_ratio == 1.35
         assert result.performance_metrics.total_return == 0.18
         assert result.overall_fitness == 0.88
 
     def test_business_system_error_handling(self):
-        """测试业务系统错误处理兼容�?""
-        # 创建失败的评估结�?        failed_result = EvaluationResult(
+        """Test business system error handling compatibility"""
+        # Create failed evaluation result
+        failed_result = EvaluationResult(
             evaluator_type=EvaluatorType.SSOT,
             evaluation_mode=EvaluationMode.VALIDATION,
             success=False,
             error_message="Evaluation failed due to insufficient data",
         )
 
-        # 验证业务系统能正确处理失败结�?        assert not failed_result.success
+        # Verify business systems can correctly handle failed results
+        assert not failed_result.success
         assert failed_result.error_message is not None
 
-        # 验证默认值访问不会出�?        assert failed_result.overall_fitness == 0.0
-        # 由于__post_init__会创建默认的PerformanceMetrics实例，所以不是None
+        # Verify default value access doesn't cause errors
+        assert failed_result.overall_fitness == 0.0
+        # Since __post_init__ creates default PerformanceMetrics instance, it's not None
         assert failed_result.performance_metrics is not None
         assert isinstance(failed_result.performance_metrics, PerformanceMetrics)
 
 
     def test_multiple_evaluator_types_compatibility(self):
-        """测试多种评估器类型的兼容�?""
+        """Test multiple evaluator types compatibility"""
         evaluator_types = [EvaluatorType.SSOT, EvaluatorType.BACKTEST, EvaluatorType.AUTOGEN]
 
         for evaluator_type in evaluator_types:
@@ -208,33 +225,36 @@ class TestUnifiedEvaluatorBusinessIntegration:
                 performance_metrics=self.mock_evaluation_result.performance_metrics,
             )
 
-            # 验证所有评估器类型都支持字段访�?            assert result.overall_fitness == 0.88
+            # Verify all evaluator types support field access
+            assert result.overall_fitness == 0.88
             assert result.performance_metrics.sharpe_ratio == 1.35
 
 
-            # 验证评估器类型信息保持不�?            assert result.evaluator_type == evaluator_type
+            # Verify evaluator type information remains unchanged
+            assert result.evaluator_type == evaluator_type
 
     def test_field_access_performance(self):
-        """测试字段访问性能（确保计算属性不会造成性能问题�?""
+        """Test field access performance (ensure computed properties don't cause performance issues)"""
         result = self.mock_evaluation_result
 
-        # 多次访问属性，验证性能稳定
+        # Access properties multiple times to verify stable performance
         for _ in range(100):
             _ = result.overall_fitness
             _ = result.performance_metrics.sharpe_ratio
 
 
-        # 验证属性返回一致结�?        fitness_values = [result.overall_fitness for _ in range(10)]
+        # Verify properties return consistent results
+        fitness_values = [result.overall_fitness for _ in range(10)]
         assert all(f == 0.88 for f in fitness_values)
 
         sharpe_values = [result.performance_metrics.sharpe_ratio for _ in range(10)]
         assert all(s == 1.35 for s in sharpe_values)
 
     def test_serialization_compatibility(self):
-        """测试序列化兼容�?""
+        """Test serialization compatibility"""
         result = self.mock_evaluation_result
 
-        # 验证字典转换包含必要字段
+        # Verify dictionary conversion contains necessary fields
         result_dict = result.__dict__
 
         assert "evaluator_type" in result_dict
@@ -242,12 +262,14 @@ class TestUnifiedEvaluatorBusinessIntegration:
 
 
 
-        # 验证性能指标结构完整�?        perf_metrics = result.performance_metrics
+        # Verify performance metrics structure integrity
+        perf_metrics = result.performance_metrics
         assert perf_metrics.sharpe_ratio == 1.35
         assert perf_metrics.total_return == 0.18
         assert perf_metrics.alpha == 0.045
 
-        # 验证字段访问一致�?        assert result.overall_fitness == result.performance_metrics.overall_fitness
+        # Verify field access consistency
+        assert result.overall_fitness == result.performance_metrics.overall_fitness
         assert result.performance_metrics.sharpe_ratio == 1.35
 
 

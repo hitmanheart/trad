@@ -1,1 +1,1 @@
-"""zservices.governance模块单元测试"""
+"""Unit tests for zservices.governance module"""

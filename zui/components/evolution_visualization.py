@@ -31,7 +31,7 @@ class EvolutionVisualization:
 
     def render_evolution_timeline(self, evolution_data: list[dict[str, Any]]) -> None:
         """渲染进化时间线
-        
+
         Args:
             evolution_data: 进化数据列表
 
@@ -94,7 +94,7 @@ class EvolutionVisualization:
 
     def render_parameter_evolution(self, param_history: dict[str, list[float]]) -> None:
         """渲染参数进化过程
-        
+
         Args:
             param_history: 参数历史数据
 
@@ -140,7 +140,7 @@ class EvolutionVisualization:
 
     def render_fitness_landscape(self, fitness_data: list[dict[str, Any]]) -> None:
         """渲染适应度景观
-        
+
         Args:
             fitness_data: 适应度数据
 
@@ -195,7 +195,7 @@ class EvolutionVisualization:
 
     def render_population_diversity(self, diversity_data: list[dict[str, Any]]) -> None:
         """渲染种群多样性
-        
+
         Args:
             diversity_data: 多样性数据
 
@@ -259,7 +259,7 @@ class EvolutionVisualization:
 
     def render_convergence_analysis(self, convergence_data: dict[str, Any]) -> None:
         """渲染收敛性分析
-        
+
         Args:
             convergence_data: 收敛性数据
 
@@ -336,7 +336,7 @@ class EvolutionVisualization:
 
     def render_strategy_comparison(self, strategies: list[dict[str, Any]]) -> None:
         """渲染策略对比
-        
+
         Args:
             strategies: 策略列表
 

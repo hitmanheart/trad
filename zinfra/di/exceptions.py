@@ -11,13 +11,11 @@ class DependencyResolutionError(Exception):
     """
 
 
-
 class CircularDependencyError(DependencyResolutionError):
     """循环依赖错误
 
     当检测到循环依赖时抛出此异常。
     """
-
 
 
 class ServiceNotFoundException(DependencyResolutionError):
@@ -26,10 +24,8 @@ class ServiceNotFoundException(DependencyResolutionError):
     """
 
 
-
 class DICircularDependencyError(CircularDependencyError):
     """DI循环依赖错误
 
     当依赖注入容器检测到循环依赖时抛出此异常。
     """
-

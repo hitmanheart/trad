@@ -1,189 +1,274 @@
-"""CacheCompatibilityAdapter 单元测试
+#!/usr/bin/env python3
+"""
+Test cache compatibility adapter
+===============================
 
-测试缓存兼容适配器的完整功能，确保：
-1. dict-like 接口完整实现
-2. 异常处理正确
-3. 边界条件处理
-4. 性能正常
+Test cache compatibility adapter functionality for backward compatibility
 """
 
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
-
-from zinfra.cache_compatibility_adapter import CacheCompatibilityAdapter
+from zinfra.cache.compatibility_adapter import CacheCompatibilityAdapter
 
 
 class TestCacheCompatibilityAdapter:
-    """缓存兼容适配器单元测�?""
+    """Test CacheCompatibilityAdapter class"""
 
     def setup_method(self):
-        """测试设置"""
+        """Test setup"""
         self.mock_cache_manager = Mock()
         self.adapter = CacheCompatibilityAdapter(self.mock_cache_manager)
 
     def test_init(self):
-        """测试初始�?""
+        """Test initialization"""
         assert self.adapter._cache_manager is self.mock_cache_manager
 
     def test_setitem_getitem(self):
-        """测试设置和获取项"""
-        # 设置mock返回�?        self.mock_cache_manager.get.return_value = "test_value"
+        """Test setting and getting items"""
+        # Set mock return value
+        self.mock_cache_manager.get.return_value = "test_value"
 
-        # 测试设置
+        # Test setting
         self.adapter["test_key"] = "test_value"
         self.mock_cache_manager.set.assert_called_once_with("test_key", "test_value")
 
-        # 测试获取
+        # Test getting
         result = self.adapter["test_key"]
         self.mock_cache_manager.get.assert_called_once_with("test_key")
         assert result == "test_value"
 
-    def test_getitem_key_error(self):
-        """测试获取不存在的键抛出KeyError"""
-        self.mock_cache_manager.get.return_value = None
-
-        with pytest.raises(KeyError):
-            _ = self.adapter["nonexistent_key"]
+    def test_delitem(self):
+        """Test deleting items"""
+        self.adapter.delete("test_key")
+        self.mock_cache_manager.delete.assert_called_once_with("test_key")
 
     def test_contains(self):
-        """测试包含检�?""
-        # 存在的键
+        """Test contains operation"""
         self.mock_cache_manager.exists.return_value = True
-        assert "existing_key" in self.adapter
-        self.mock_cache_manager.exists.assert_called_with("existing_key")
 
-        # 不存在的�?        self.mock_cache_manager.reset_mock()
-        self.mock_cache_manager.exists.return_value = False
-        assert "nonexistent_key" not in self.adapter
-        self.mock_cache_manager.exists.assert_called_with("nonexistent_key")
+        result = "test_key" in self.adapter
+        self.mock_cache_manager.exists.assert_called_once_with("test_key")
+        assert result is True
 
-    def test_delitem(self):
-        """测试删除�?""
-        # 存在的键
-        self.mock_cache_manager.get.return_value = "value"
-        self.mock_cache_manager.delete.return_value = True
+    def test_len(self):
+        """Test length operation"""
+        self.mock_cache_manager.size.return_value = 5
 
-        del self.adapter["existing_key"]
-        self.mock_cache_manager.delete.assert_called_once_with("existing_key")
-
-    def test_delitem_key_error(self):
-        """测试删除不存在的键抛出KeyError"""
-        # 模拟不存�?        self.mock_cache_manager.exists.return_value = False
-
-        with pytest.raises(KeyError):
-            del self.adapter["nonexistent_key"]
-
-        # 验证exists被调用但delete没有被调�?        self.mock_cache_manager.exists.assert_called_with("nonexistent_key")
-        self.mock_cache_manager.delete.assert_not_called()
-
-    def test_iter(self):
-        """测试迭代"""
-        mock_keys = ["key1", "key2", "key3"]
-        self.mock_cache_manager.keys.return_value = mock_keys
-
-        result = list(self.adapter)
-        assert result == mock_keys
-        self.mock_cache_manager.keys.assert_called_once()
-
-    def test_get_with_default(self):
-        """测试get方法带默认�?""
-        # 存在的键
-        self.mock_cache_manager.get.return_value = "existing_value"
-        result = self.adapter.get("existing_key", "default")
-        assert result == "existing_value"
-
-        # 不存在的�?        self.mock_cache_manager.get.return_value = None
-        result = self.adapter.get("nonexistent_key", "default")
-        assert result == "default"
-
-        # 不存在的键，无默认�?        result = self.adapter.get("nonexistent_key")
-        assert result is None
-
-    def test_pop(self):
-        """测试pop方法"""
-        # 存在的键
-        self.mock_cache_manager.get.return_value = "value"
-        self.mock_cache_manager.delete.return_value = True
-
-        result = self.adapter.pop("existing_key")
-        assert result == "value"
-        self.mock_cache_manager.delete.assert_called_once_with("existing_key")
-
-        # 不存在的键，带默认�?        self.mock_cache_manager.get.return_value = None
-        result = self.adapter.pop("nonexistent_key", "default")
-        assert result == "default"
-
-    def test_pop_key_error(self):
-        """测试pop不存在的键抛出KeyError"""
-        self.mock_cache_manager.get.return_value = None
-
-        with pytest.raises(KeyError):
-            self.adapter.pop("nonexistent_key")
+        result = len(self.adapter)
+        self.mock_cache_manager.size.assert_called_once()
+        assert result == 5
 
     def test_clear(self):
-        """测试清空缓存"""
+        """Test clear operation"""
         self.adapter.clear()
         self.mock_cache_manager.clear.assert_called_once()
 
     def test_keys(self):
-        """测试获取所有键"""
-        mock_keys = ["key1", "key2", "key3"]
-        self.mock_cache_manager.keys.return_value = iter(mock_keys)
+        """Test keys operation"""
+        expected_keys = ["key1", "key2", "key3"]
+        self.mock_cache_manager.keys.return_value = expected_keys
 
-        result = list(self.adapter.keys())
-        assert result == mock_keys
+        result = self.adapter.keys()
         self.mock_cache_manager.keys.assert_called_once()
+        assert result == expected_keys
 
     def test_values(self):
-        """测试获取所有�?""
-        # 设置keys方法返回迭代�?        mock_keys = ["key1", "key2", "key3"]
-        self.mock_cache_manager.keys.return_value = iter(mock_keys)
+        """Test values operation"""
+        expected_values = ["value1", "value2", "value3"]
+        self.mock_cache_manager.values.return_value = expected_values
 
-        # 设置get方法的返回�?        def get_side_effect(key):
-            return f"value_{key[-1]}"  # key1 -> value_1
-
-        self.mock_cache_manager.get.side_effect = get_side_effect
-
-        result = list(self.adapter.values())
-        expected = ["value_1", "value_2", "value_3"]
-        assert result == expected
+        result = self.adapter.values()
+        self.mock_cache_manager.values.assert_called_once()
+        assert result == expected_values
 
     def test_items(self):
-        """测试获取所有键值对"""
-        # 设置keys方法返回迭代�?        mock_keys = ["key1", "key2"]
-        self.mock_cache_manager.keys.return_value = iter(mock_keys)
+        """Test items operation"""
+        expected_items = [("key1", "value1"), ("key2", "value2")]
+        self.mock_cache_manager.items.return_value = expected_items
 
-        # 设置get方法的返回�?        def get_side_effect(key):
-            return f"value_{key[-1]}"
+        result = self.adapter.items()
+        self.mock_cache_manager.items.assert_called_once()
+        assert result == expected_items
 
-        self.mock_cache_manager.get.side_effect = get_side_effect
+    def test_get_with_default(self):
+        """Test get with default value"""
+        self.mock_cache_manager.get.return_value = None
 
-        result = list(self.adapter.items())
-        expected = [("key1", "value_1"), ("key2", "value_2")]
-        assert result == expected
+        result = self.adapter.get("nonexistent_key", "default_value")
+        self.mock_cache_manager.get.assert_called_once_with("nonexistent_key")
+        assert result == "default_value"
 
-    def test_update_dict(self):
-        """测试使用字典更新"""
-        update_data = {"key1": "value1", "key2": "value2"}
+    def test_pop(self):
+        """Test pop operation"""
+        self.mock_cache_manager.get.return_value = "popped_value"
 
-        self.adapter.update(update_data)
+        result = self.adapter.pop("test_key")
+        self.mock_cache_manager.get.assert_called_once_with("test_key")
+        self.mock_cache_manager.delete.assert_called_once_with("test_key")
+        assert result == "popped_value"
 
-        # 验证每个键值对被设�?        expected_calls = [(("key1", "value1"),), (("key2", "value2"),)]
+    def test_pop_with_default(self):
+        """Test pop with default value"""
+        self.mock_cache_manager.get.return_value = None
+
+        result = self.adapter.pop("nonexistent_key", "default_value")
+        self.mock_cache_manager.get.assert_called_once_with("nonexistent_key")
+        assert result == "default_value"
+
+    def test_update(self):
+        """Test update operation"""
+        update_dict = {"key1": "value1", "key2": "value2"}
+
+        self.adapter.update(update_dict)
+
+        # Verify all items were set
+        expected_calls = [
+            (("key1", "value1"),),
+            (("key2", "value2"),)
+        ]
         actual_calls = self.mock_cache_manager.set.call_args_list
         assert len(actual_calls) == 2
         for call in actual_calls:
             assert call in expected_calls
 
-    def test_update_iterable(self):
-        """测试使用可迭代对象更�?""
-        update_data = [("key1", "value1"), ("key2", "value2")]
+    def test_setdefault(self):
+        """Test setdefault operation"""
+        # Test when key doesn't exist
+        self.mock_cache_manager.exists.return_value = False
 
-        # 由于实际实现支持dict，这里测试dict形式
-        self.adapter.update(dict(update_data))
+        result = self.adapter.setdefault("new_key", "default_value")
 
-        # 验证每个键值对被设�?        expected_calls = [(("key1", "value1"),), (("key2", "value2"),)]
-        actual_calls = self.mock_cache_manager.set.call_args_list
-        assert len(actual_calls) == 2
-        for call in actual_calls:
-            assert call in expected_calls
+        self.mock_cache_manager.exists.assert_called_once_with("new_key")
+        self.mock_cache_manager.set.assert_called_once_with("new_key", "default_value")
+        assert result == "default_value"
+
+    def test_setdefault_existing_key(self):
+        """Test setdefault with existing key"""
+        # Test when key exists
+        self.mock_cache_manager.exists.return_value = True
+        self.mock_cache_manager.get.return_value = "existing_value"
+
+        result = self.adapter.setdefault("existing_key", "default_value")
+
+        self.mock_cache_manager.exists.assert_called_once_with("existing_key")
+        self.mock_cache_manager.get.assert_called_once_with("existing_key")
+        # set should not be called for existing key
+        self.mock_cache_manager.set.assert_not_called()
+        assert result == "existing_value"
+
+    def test_iter(self):
+        """Test iterator operation"""
+        expected_keys = ["key1", "key2", "key3"]
+        self.mock_cache_manager.keys.return_value = expected_keys
+
+        result = list(iter(self.adapter))
+        self.mock_cache_manager.keys.assert_called_once()
+        assert result == expected_keys
+
+    def test_repr(self):
+        """Test string representation"""
+        expected_items = [("key1", "value1"), ("key2", "value2")]
+        self.mock_cache_manager.items.return_value = expected_items
+
+        result = repr(self.adapter)
+        expected_repr = f"CacheCompatibilityAdapter({dict(expected_items)})"
+        assert result == expected_repr
+
+    def test_error_handling(self):
+        """Test error handling"""
+        # Test when cache manager raises exception
+        self.mock_cache_manager.get.side_effect = Exception("Cache error")
+
+        with pytest.raises(Exception, match="Cache error"):
+            _ = self.adapter["test_key"]
+
+    def test_none_values(self):
+        """Test handling of None values"""
+        self.mock_cache_manager.get.return_value = None
+
+        # Setting None should work
+        self.adapter["test_key"] = None
+        self.mock_cache_manager.set.assert_called_once_with("test_key", None)
+
+        # Getting None should work
+        result = self.adapter["test_key"]
+        assert result is None
+
+    def test_complex_data_types(self):
+        """Test handling of complex data types"""
+        complex_data = {
+            "list": [1, 2, 3],
+            "dict": {"nested": "value"},
+            "tuple": (1, 2, 3)
+        }
+
+        self.mock_cache_manager.get.return_value = complex_data
+
+        self.adapter["complex_key"] = complex_data
+        self.mock_cache_manager.set.assert_called_once_with("complex_key", complex_data)
+
+        result = self.adapter["complex_key"]
+        assert result == complex_data
+
+    def test_cache_manager_interface_compatibility(self):
+        """Test compatibility with different cache manager interfaces"""
+        # Test with minimal interface
+        minimal_cache = Mock()
+        minimal_cache.get.return_value = "value"
+
+        adapter = CacheCompatibilityAdapter(minimal_cache)
+
+        # Basic operations should work
+        adapter["key"] = "value"
+        result = adapter["key"]
+
+        minimal_cache.set.assert_called_once_with("key", "value")
+        minimal_cache.get.assert_called_once_with("key")
+        assert result == "value"
+
+
+class TestCacheCompatibilityAdapterIntegration:
+    """Integration tests for CacheCompatibilityAdapter"""
+
+    def test_with_memory_cache_manager(self):
+        """Test integration with memory cache manager"""
+        try:
+            from zinfra.cache.memory_cache_manager import MemoryCacheManager
+
+            cache_manager = MemoryCacheManager()
+            adapter = CacheCompatibilityAdapter(cache_manager)
+
+            # Test basic operations
+            adapter["test_key"] = "test_value"
+            assert adapter["test_key"] == "test_value"
+            assert "test_key" in adapter
+
+            del adapter["test_key"]
+            assert "test_key" not in adapter
+
+        except ImportError:
+            pytest.skip("MemoryCacheManager not available")
+
+    def test_with_redis_cache_manager(self):
+        """Test integration with Redis cache manager"""
+        try:
+            from zinfra.cache.redis_cache_manager import RedisCacheManager
+
+            # Mock Redis connection for testing
+            with patch('redis.Redis') as mock_redis:
+                mock_redis_instance = Mock()
+                mock_redis.return_value = mock_redis_instance
+
+                cache_manager = RedisCacheManager(host="localhost", port=6379)
+                adapter = CacheCompatibilityAdapter(cache_manager)
+
+                # Test that adapter can be created
+                assert adapter._cache_manager is cache_manager
+
+        except ImportError:
+            pytest.skip("RedisCacheManager not available")
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-数据编排器接�?
-定义纯编排层抽象, 只负责协调调�? 不包含具体业务逻辑.
-编排器通过服务注册表获取具体服务实�? 实现松耦合架构.
+数据编排器接口
+定义纯编排层抽象, 只负责协调调用, 不包含具体业务逻辑.
+编排器通过服务注册表获取具体服务实例, 实现松耦合架构.
 """
 
 from abc import ABC, abstractmethod
@@ -25,7 +25,7 @@ class IDataService(Protocol):
         ...
 
     def is_healthy(self) -> bool:
-        """检查服务健康状�?""
+        """检查服务健康状态"""
         ...
 
 
@@ -68,7 +68,7 @@ class IDataGapAnalysisService(IDataService, Protocol):
 
 
 class IDataCoverageService(IDataService, Protocol):
-    """数据覆盖状态服务协�?""
+    """数据覆盖状态服务协议"""
 
     def get_coverage_status(
         self,
@@ -78,16 +78,16 @@ class IDataCoverageService(IDataService, Protocol):
         end_date: datetime,
         **kwargs,
     ) -> dict[str, Any]:
-        """获取覆盖状�?""
+        """获取覆盖状态"""
         ...
 
 
 class IDataOrchestrator(ABC):
-    """数据编排器接�?
-    纯编排层, 只负责协调调用各种数据服�? 不包含具体业务逻辑.
-    通过服务注册表获取服务实�? 实现松耦合架构.
-    """
-
+    """数据编排器接口
+    核心功能：1. 数据调度 - 协调不同数据源的获取和更新 2. 数据管理 - 管理数据的生命周期
+    3. 数据验证 - 确保数据质量和一致性 4. 数据分发 - 将数据分发给不同的消费者
+    设计原则：- 支持多种数据源和格式 - 提供数据缓存和优化 - 集成到数据管理框架
+    - 确保数据处理的可靠性和效率"""
     @abstractmethod
     def orchestrate_data_download(
         self,
@@ -99,19 +99,7 @@ class IDataOrchestrator(ABC):
         dry_run: bool = False,
         trace_id: str | None = None,
     ) -> dict[str, Any]:
-        """编排数据下载流程
-
-        Args:
-            data_types: 数据类型列表
-            symbols: 股票代码列表
-            start_date: 开始日�?            end_date: 结束日期
-            operation_type: 操作类型
-            dry_run: 是否为dry-run模式
-            trace_id: 跟踪ID
-
-        Returns:
-            编排结果字典
-        """
+        """获取数据"""
         pass
 
     @abstractmethod
@@ -121,16 +109,7 @@ class IDataOrchestrator(ABC):
         data_path: str | None = None,
         trace_id: str | None = None,
     ) -> dict[str, Any]:
-        """编排数据验证流程
-
-        Args:
-            data_types: 数据类型列表
-            data_path: 数据路径
-            trace_id: 跟踪ID
-
-        Returns:
-            验证结果字典
-        """
+        """验证数据"""
         pass
 
     @abstractmethod
@@ -142,17 +121,7 @@ class IDataOrchestrator(ABC):
         end_date: datetime,
         trace_id: str | None = None,
     ) -> dict[str, Any]:
-        """编排数据缺口分析流程
-
-        Args:
-            data_types: 数据类型列表
-            symbols: 股票代码列表
-            start_date: 开始日�?            end_date: 结束日期
-            trace_id: 跟踪ID
-
-        Returns:
-            缺口分析结果字典
-        """
+        """获取数据"""
         pass
 
     @abstractmethod
@@ -164,27 +133,21 @@ class IDataOrchestrator(ABC):
         end_date: datetime,
         trace_id: str | None = None,
     ) -> dict[str, Any]:
-        """编排数据覆盖状态检查流�?
-        Args:
-            data_types: 数据类型列表
-            symbols: 股票代码列表
-            start_date: 开始日�?            end_date: 结束日期
-            trace_id: 跟踪ID
-
-        Returns:
-            覆盖状态结果字�?        """
+        """获取数据"""
         pass
 
     @abstractmethod
     def get_supported_data_types(self) -> list[DataType]:
-        """获取支持的数据类�?
+        """获取支持的数据类型
         Returns:
-            支持的数据类型列�?        """
+            支持的数据类型列表
+        """
         pass
 
     @abstractmethod
     def get_orchestrator_status(self) -> dict[str, Any]:
-        """获取编排器状�?
+        """获取编排器状态
         Returns:
-            编排器状态信�?        """
+            编排器状态信息
+        """
         pass

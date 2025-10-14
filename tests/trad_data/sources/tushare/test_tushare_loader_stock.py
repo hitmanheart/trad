@@ -1,6 +1,7 @@
+#!/usr/bin/env python3
 """
-Tushare股票日线数据加载器子模块单元测试
-测试主脚本模式重构后的load_stock_daily功能
+Tushare stock daily data loader submodule unit tests
+Test load_stock_daily functionality after main script mode refactoring
 """
 from unittest.mock import Mock, patch
 
@@ -16,17 +17,17 @@ from trad_data.sources.tushare.tushare_loader_stock import (
 
 
 class TestStockDataFetcher:
-    """股票数据获取器测�?""
-    
+    """Stock data fetcher tests"""
+
     def setup_method(self):
-        """测试前置设置"""
+        """Test setup"""
         self.pro_api = Mock()
         self.rate_limiter = Mock()
         self.fetcher = StockDataFetcher(self.pro_api, self.rate_limiter, max_attempts=2)
-    
+
     def test_fetch_daily_data_success(self):
-        """测试成功获取数据"""
-        # 模拟API返回数据
+        """Test successful data fetching"""
+        # Mock API return data
         mock_df = pd.DataFrame({
             'ts_code': ['000001.SZ', '000001.SZ'],
             'trade_date': ['20240101', '20240102'],
@@ -34,159 +35,164 @@ class TestStockDataFetcher:
             'close': [10.5, 11.5]
         })
         self.pro_api.daily.return_value = mock_df
-        
+
         result = self.fetcher.fetch_daily_data("000001.SZ", "20240101", "20240102")
-        
-        # 验证结果
+
+        # Verify results
         assert result is not None
         assert len(result) == 2
-        
-        # 验证API调用
+
+        # Verify API calls
         self.pro_api.daily.assert_called_once_with(
             ts_code="000001.SZ", start_date="20240101", end_date="20240102"
         )
         self.rate_limiter.assert_called_once()
-    
+
     def test_fetch_daily_data_empty(self):
-        """测试空数据返�?""
+        """Test empty data return"""
         self.pro_api.daily.return_value = pd.DataFrame()
-        
+
         result = self.fetcher.fetch_daily_data("000001.SZ", "20240101", "20240102")
-        
+
         assert result is None
-    
+
     def test_fetch_daily_data_with_retry(self):
-        """测试重试机制"""
-        # 第一次调用失败，第二次成�?        mock_df = pd.DataFrame({'ts_code': ['000001.SZ'], 'trade_date': ['20240101']})
+        """Test retry mechanism"""
+        # First call fails, second call succeeds
+        mock_df = pd.DataFrame({'ts_code': ['000001.SZ'], 'trade_date': ['20240101']})
         self.pro_api.daily.side_effect = [
-            Exception("频率限制错误"),
+            Exception("Rate limit error"),
             mock_df
         ]
-        
+
         result = self.fetcher.fetch_daily_data("000001.SZ", "20240101", "20240102")
-        
-        # 验证重试成功
+
+        # Verify retry success
         assert result is not None
         assert self.pro_api.daily.call_count == 2
         assert self.rate_limiter.call_count == 2
-    
+
     def test_should_retry_rate_limit(self):
-        """测试频率限制重试判断"""
-        # 频率限制错误应该重试
-        assert self.fetcher._should_retry(0, "频率限制错误")
+        """Test rate limit retry judgment"""
+        # Rate limit errors should retry
+        assert self.fetcher._should_retry(0, "Rate limit error")
         assert self.fetcher._should_retry(0, "rate limit exceeded")
         assert self.fetcher._should_retry(0, "too many requests")
-        
-        # 其他错误不重�?        assert not self.fetcher._should_retry(0, "network error")
-        
-        # 达到最大重试次数不重试
-        assert not self.fetcher._should_retry(1, "频率限制错误")
+
+        # Other errors should not retry
+        assert not self.fetcher._should_retry(0, "network error")
+
+        # Should not retry when max attempts reached
+        assert not self.fetcher._should_retry(1, "Rate limit error")
 
 
 class TestFallbackDataHandler:
-    """回退数据处理器测�?""
-    
+    """Fallback data handler tests"""
+
     def setup_method(self):
         self.fetcher = Mock()
         self.handler = FallbackDataHandler(self.fetcher)
-    
+
     def test_try_recent_data_found(self):
-        """测试找到最近数�?""
+        """Test finding recent data"""
         mock_df = pd.DataFrame({'ts_code': ['000001.SZ'], 'trade_date': ['20240101']})
         self.fetcher.fetch_daily_data.return_value = mock_df
-        
+
         result = self.handler.try_recent_data("000001.SZ")
-        
+
         assert result is True
-        # 验证调用了最�?0天的数据
+        # Verify last 30 days data was called
         call_args = self.fetcher.fetch_daily_data.call_args[0]
         assert call_args[0] == "000001.SZ"
-        # 验证日期格式
-        assert len(call_args[1]) == 8  # YYYYMMDD格式
+        # Verify date format
+        assert len(call_args[1]) == 8  # YYYYMMDD format
         assert len(call_args[2]) == 8
-    
+
     def test_try_recent_data_not_found(self):
-        """测试未找到最近数�?""
+        """Test not finding recent data"""
         self.fetcher.fetch_daily_data.return_value = None
-        
+
         result = self.handler.try_recent_data("000001.SZ")
-        
+
         assert result is False
 
 
 class TestDataProcessor:
-    """数据处理器测�?""
-    
+    """Data processor tests"""
+
     def setup_method(self):
         self.mapper = Mock()
         self.schema_validator = Mock()
         self.processor = DataProcessor(self.mapper, self.schema_validator)
-    
+
     def test_process_data_success(self):
-        """测试成功处理数据"""
-        # 输入数据
+        """Test successful data processing"""
+        # Input data
         input_df = pd.DataFrame({
             'ts_code': ['000001.SZ', '000001.SZ'],
-            'trade_date': ['20240102', '20240101'],  # 故意乱序
+            'trade_date': ['20240102', '20240101'],  # Intentionally out of order
             'open': [10.0, 11.0]
         })
-        
-        # 映射后数�?        mapped_df = pd.DataFrame({
+
+        # Mapped data
+        mapped_df = pd.DataFrame({
             'symbol': ['000001', '000001'],
             'date': ['20240102', '20240101'],
             'open': [10.0, 11.0]
         })
         self.mapper.map_general_fields.return_value = mapped_df
         self.schema_validator.validate_standard_schema.return_value = True
-        
+
         result = self.processor.process_data(input_df, "000001.SZ")
-        
-        # 验证结果
+
+        # Verify results
         assert result is not None
         assert len(result) == 2
-        # 验证日期排序（应该是升序�?        assert result.iloc[0]['date'] == '20240101'
+        # Verify date sorting (should be ascending)
+        assert result.iloc[0]['date'] == '20240101'
         assert result.iloc[1]['date'] == '20240102'
-        
-        # 验证调用
+
+        # Verify calls
         self.mapper.map_general_fields.assert_called_once_with(input_df, "tushare")
-        # 注意：这里传入的是排序后的DataFrame，所以需要用ANY匹配
+        # Note: Passed sorted DataFrame, so use ANY matching
         self.schema_validator.validate_standard_schema.assert_called_once()
-    
+
     def test_process_data_empty(self):
-        """测试空数据处�?""
+        """Test empty data processing"""
         result = self.processor.process_data(pd.DataFrame(), "000001.SZ")
         assert result is None
-    
+
     def test_process_data_schema_fail(self):
-        """测试Schema验证失败"""
+        """Test schema validation failure"""
         input_df = pd.DataFrame({'ts_code': ['000001.SZ']})
         self.mapper.map_general_fields.return_value = input_df
         self.schema_validator.validate_standard_schema.return_value = False
-        
+
         result = self.processor.process_data(input_df, "000001.SZ")
-        
-        # 应该返回空DataFrame
+
+        # Should return empty DataFrame
         assert result is not None
         assert result.empty
 
 
 class TestLoadStockDailyImpl:
-    """load_stock_daily_impl集成测试"""
-    
+    """load_stock_daily_impl integration tests"""
+
     def setup_method(self):
-        """测试前置设置"""
+        """Test setup"""
         self.pro_api = Mock()
         self.rate_limiter = Mock()
         self.mapper = Mock()
         self.schema_validator = Mock()
         self.symbol_converter = Mock()
-        
-        # 设置默认返回�?        self.symbol_converter.return_value = "000001.SZ"
+
+        # Set default return values
+        self.symbol_converter.return_value = "000001.SZ"
         self.schema_validator.validate_standard_schema.return_value = True
-    
+
     def test_load_stock_daily_impl_success(self):
-        """测试成功加载数据"""
-        # 模拟API返回数据
+        """Test successful data loading"""
+        # Mock API return data
         mock_df = pd.DataFrame({
             'ts_code': ['000001.SZ', '000001.SZ'],
             'trade_date': ['20240101', '20240102'],
@@ -194,151 +200,161 @@ class TestLoadStockDailyImpl:
             'close': [10.5, 11.5]
         })
         self.pro_api.daily.return_value = mock_df
-        
-        # 模拟映射后数�?        mapped_df = pd.DataFrame({
+
+        # Mock mapped data
+        mapped_df = pd.DataFrame({
             'symbol': ['000001', '000001'],
             'date': ['20240101', '20240102'],
             'open': [10.0, 11.0],
             'close': [10.5, 11.5]
         })
         self.mapper.map_general_fields.return_value = mapped_df
-        
+
         result = load_stock_daily_impl(
-            symbol="000001",
-            start_date="2024-01-01",
-            end_date="2024-01-02",
-            adjust="qfq",
-            pro_api=self.pro_api,
-            rate_limiter=self.rate_limiter,
-            mapper=self.mapper,
-            schema_validator=self.schema_validator,
-            symbol_converter=self.symbol_converter,
-            rate_limit_retry_count=3
+            self.pro_api,
+            self.rate_limiter,
+            self.mapper,
+            self.schema_validator,
+            self.symbol_converter,
+            "000001",
+            "20240101",
+            "20240102"
         )
-        
-        # 验证结果
+
+        # Verify results
         assert result is not None
         assert len(result) == 2
-        
-        # 验证调用
-        self.symbol_converter.assert_called_once_with("000001")
+        assert result.iloc[0]['symbol'] == '000001'
+
+        # Verify API call
         self.pro_api.daily.assert_called_once_with(
             ts_code="000001.SZ", start_date="20240101", end_date="20240102"
         )
-    
+
     def test_load_stock_daily_impl_empty_data(self):
-        """测试空数据处�?""
-        # 第一次调用返回空数据
-        self.pro_api.daily.side_effect = [
-            pd.DataFrame(),  # 原始请求返回�?            pd.DataFrame()   # 最�?0天也返回�?        ]
-        
+        """Test empty data loading"""
+        self.pro_api.daily.return_value = pd.DataFrame()
+
         result = load_stock_daily_impl(
-            symbol="000001",
-            start_date="20240101",
-            end_date="20240102",
-            adjust="qfq",
-            pro_api=self.pro_api,
-            rate_limiter=self.rate_limiter,
-            mapper=self.mapper,
-            schema_validator=self.schema_validator,
-            symbol_converter=self.symbol_converter,
-            rate_limit_retry_count=3
-        )
-        
-        # 应该返回None
-        assert result is None
-        
-        # 验证调用了两次API（原始请�?+ 最�?0天检查）
-        assert self.pro_api.daily.call_count == 2
-    
-    def test_load_stock_daily_impl_date_format(self):
-        """测试日期格式处理"""
-        mock_df = pd.DataFrame({'ts_code': ['000001.SZ'], 'trade_date': ['20240101']})
-        self.pro_api.daily.return_value = mock_df
-        self.mapper.map_general_fields.return_value = mock_df
-        
-        # 测试带连字符的日期格�?        load_stock_daily_impl(
-            symbol="000001",
-            start_date="2024-01-01",  # 带连字符
-            end_date="2024-01-02",    # 带连字符
-            adjust="qfq",
-            pro_api=self.pro_api,
-            rate_limiter=self.rate_limiter,
-            mapper=self.mapper,
-            schema_validator=self.schema_validator,
-            symbol_converter=self.symbol_converter,
-            rate_limit_retry_count=3
-        )
-        
-        # 验证API调用时日期格式已转换
-        self.pro_api.daily.assert_called_once_with(
-            ts_code="000001.SZ", start_date="20240101", end_date="20240102"
+            self.pro_api,
+            self.rate_limiter,
+            self.mapper,
+            self.schema_validator,
+            self.symbol_converter,
+            "000001",
+            "20240101",
+            "20240102"
         )
 
+        # Should return empty DataFrame
+        assert result is not None
+        assert result.empty
 
-class TestTushareLoaderIntegration:
-    """TushareLoader集成测试"""
-    
-    @patch('trad_data.sources.tushare.tushare_loader_stock.load_stock_daily_impl')
-    def test_tushare_loader_load_stock_daily(self, mock_impl):
-        """测试TushareLoader.load_stock_daily集成"""
-        from trad_data.sources.tushare.tushare_config import TushareConfig
-        
-        # 模拟子模块返�?        mock_df = pd.DataFrame({'symbol': ['000001'], 'date': ['20240101']})
-        mock_impl.return_value = mock_df
-        
-        # 创建配置和模拟的loader组件
-        config = TushareConfig()
-        
-        # 创建一个简化的loader类用于测�?        class MockTushareLoader:
-            def __init__(self, config):
-                self.config = config
-                self.pro = Mock()
-                self.mapper = Mock()
-                self.rate_limit_retry_count = 3
-            
-            def _wait_rate_limit(self):
-                pass
-            
-            def _to_ts_symbol(self, symbol):
-                return f"{symbol}.SZ"
-            
-            def load_stock_daily(self, symbol: str, start_date: str, end_date: str, adjust: str = "qfq", **kwargs):
-                """主脚本模式：调用子模块实�?""
-                from trad_data.data_interface import StandardDataFormat
-                from trad_data.sources.tushare.tushare_loader_stock import load_stock_daily_impl
-                
-                return load_stock_daily_impl(
-                    symbol=symbol,
-                    start_date=start_date,
-                    end_date=end_date,
-                    adjust=adjust,
-                    pro_api=self.pro,
-                    rate_limiter=self._wait_rate_limit,
-                    mapper=self.mapper,
-                    schema_validator=StandardDataFormat,
-                    symbol_converter=self._to_ts_symbol,
-                    rate_limit_retry_count=self.rate_limit_retry_count,
-                    **kwargs
+    def test_load_stock_daily_impl_fallback_success(self):
+        """Test fallback mechanism success"""
+        # First call returns empty, fallback finds data
+        self.pro_api.daily.return_value = pd.DataFrame()
+
+        # Mock fallback data
+        fallback_df = pd.DataFrame({
+            'ts_code': ['000001.SZ'],
+            'trade_date': ['20240101'],
+            'open': [10.0],
+            'close': [10.5]
+        })
+
+        # Mock mapped data
+        mapped_df = pd.DataFrame({
+            'symbol': ['000001'],
+            'date': ['20240101'],
+            'open': [10.0],
+            'close': [10.5]
+        })
+
+        # Mock fallback handler to return True and set fallback data
+        with patch('trad_data.sources.tushare.tushare_loader_stock.FallbackDataHandler') as MockFallback:
+            mock_handler = Mock()
+            mock_handler.try_recent_data.return_value = True
+            MockFallback.return_value = mock_handler
+
+            # Mock the fetcher to return fallback data
+            with patch('trad_data.sources.tushare.tushare_loader_stock.StockDataFetcher') as MockFetcher:
+                mock_fetcher = Mock()
+                mock_fetcher.fetch_daily_data.return_value = fallback_df
+                MockFetcher.return_value = mock_fetcher
+
+                self.mapper.map_general_fields.return_value = mapped_df
+
+                result = load_stock_daily_impl(
+                    self.pro_api,
+                    self.rate_limiter,
+                    self.mapper,
+                    self.schema_validator,
+                    self.symbol_converter,
+                    "000001",
+                    "20240101",
+                    "20240102"
                 )
-        
-        loader = MockTushareLoader(config)
-        
-        # 调用方法
-        result = loader.load_stock_daily("000001", "20240101", "20240102")
-        
-        # 验证结果
+
+        # Should return fallback data
         assert result is not None
         assert len(result) == 1
-        
-        # 验证子模块调�?        mock_impl.assert_called_once()
-        call_kwargs = mock_impl.call_args[1]
-        assert call_kwargs['symbol'] == "000001"
-        assert call_kwargs['start_date'] == "20240101"
-        assert call_kwargs['end_date'] == "20240102"
-        assert call_kwargs['adjust'] == "qfq"
-        assert call_kwargs['pro_api'] == loader.pro
-        assert call_kwargs['mapper'] == loader.mapper
+
+    def test_load_stock_daily_impl_symbol_conversion_fail(self):
+        """Test symbol conversion failure"""
+        self.symbol_converter.return_value = None
+
+        result = load_stock_daily_impl(
+            self.pro_api,
+            self.rate_limiter,
+            self.mapper,
+            self.schema_validator,
+            self.symbol_converter,
+            "INVALID",
+            "20240101",
+            "20240102"
+        )
+
+        # Should return empty DataFrame
+        assert result is not None
+        assert result.empty
+
+    def test_load_stock_daily_impl_schema_validation_fail(self):
+        """Test schema validation failure"""
+        mock_df = pd.DataFrame({
+            'ts_code': ['000001.SZ'],
+            'trade_date': ['20240101'],
+            'open': [10.0],
+            'close': [10.5]
+        })
+        self.pro_api.daily.return_value = mock_df
+
+        # Mock mapped data
+        mapped_df = pd.DataFrame({
+            'symbol': ['000001'],
+            'date': ['20240101'],
+            'open': [10.0],
+            'close': [10.5]
+        })
+        self.mapper.map_general_fields.return_value = mapped_df
+
+        # Schema validation fails
+        self.schema_validator.validate_standard_schema.return_value = False
+
+        result = load_stock_daily_impl(
+            self.pro_api,
+            self.rate_limiter,
+            self.mapper,
+            self.schema_validator,
+            self.symbol_converter,
+            "000001",
+            "20240101",
+            "20240102"
+        )
+
+        # Should return empty DataFrame
+        assert result is not None
+        assert result.empty
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ class BaseStrategy(ABC):
 
     def __init__(self, config: dict):
         """初始化策略.
-        
+
         Args:
             config (dict): 策略的配置, 包含 'params' 和 'symbols'.
 
@@ -23,12 +23,12 @@ class BaseStrategy(ABC):
         self, timestamp: datetime, market_snapshot: dict[str, Any], market_data: Any,
     ) -> dict[str, float]:
         """根据市场数据生成交易信号.
-        
+
         Args:
             timestamp (datetime): 当前时间戳
             market_snapshot (Dict[str, Any]): 当前时间点的市场数据快照.
             market_data (Any): 完整的历史市场数据对象.
-            
+
         Returns:
             Dict[str, float]: 目标仓位字典, e.g., {'AAPL': 0.5, 'GOOG': -0.2}
 

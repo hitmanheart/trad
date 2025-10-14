@@ -1,21 +1,73 @@
-"""事件类型枚举定义
+#!/usr/bin/env python3
+"""
+Event Types
 
-定义事件 动回测框架中使用的事件类型�?基于 backtest_engine.py 与各测试文件的使用创建�?"""
+Define event types used in event-driven backtesting framework.
+Created based on usage patterns in backtest_engine.py and various test files.
+"""
 
 from enum import Enum
 
 
 class EventType(Enum):
-    """事件类型枚举
+    """Event types for event-driven backtesting system"""
 
-    定义了事�?动回测系统中的所有事件类型�?    """
+    # Market events
+    MARKET_OPEN = "market_open"
+    MARKET_CLOSE = "market_close"
+    MARKET_DATA_UPDATE = "market_data_update"
 
-    MARKET = "MARKET"  # 市场数据事件
-    SIGNAL = "SIGNAL"  # 策略信号事件
-    ORDER = "ORDER"  # 订单事件
-    FILL = "FILL"  # 成交事件
+    # Trading events
+    ORDER_PLACED = "order_placed"
+    ORDER_FILLED = "order_filled"
+    ORDER_CANCELLED = "order_cancelled"
+    POSITION_UPDATE = "position_update"
 
-    # 数据变更事件类型
-    DATA_SAVE = "DATA_SAVE"  # 数据保存事件
-    BATCH_OPERATION = "BATCH_OPERATION"  # 批量操作事件
-    METADATA_UPDATE = "METADATA_UPDATE"  # 元数据更新事�?
+    # Strategy events
+    STRATEGY_SIGNAL = "strategy_signal"
+    STRATEGY_UPDATE = "strategy_update"
+    STRATEGY_ERROR = "strategy_error"
+
+    # Portfolio events
+    PORTFOLIO_UPDATE = "portfolio_update"
+    PORTFOLIO_REBALANCE = "portfolio_rebalance"
+
+    # Risk management events
+    RISK_LIMIT_BREACH = "risk_limit_breach"
+    RISK_ALERT = "risk_alert"
+
+    # Performance events
+    PERFORMANCE_UPDATE = "performance_update"
+    PERFORMANCE_REPORT = "performance_report"
+
+    # System events
+    SYSTEM_START = "system_start"
+    SYSTEM_STOP = "system_stop"
+    SYSTEM_ERROR = "system_error"
+
+    # Data events
+    DATA_LOADED = "data_loaded"
+    DATA_ERROR = "data_error"
+    DATA_GAP_DETECTED = "data_gap_detected"
+
+    # Backtesting events
+    BACKTEST_START = "backtest_start"
+    BACKTEST_COMPLETE = "backtest_complete"
+    BACKTEST_ERROR = "backtest_error"
+
+    # Evolution events
+    EVOLUTION_START = "evolution_start"
+    EVOLUTION_GENERATION_COMPLETE = "evolution_generation_complete"
+    EVOLUTION_COMPLETE = "evolution_complete"
+
+    # Monitoring events
+    MONITORING_ALERT = "monitoring_alert"
+    MONITORING_STATUS_UPDATE = "monitoring_status_update"
+
+
+class EventPriority(Enum):
+    """Event priority levels"""
+    LOW = 0
+    NORMAL = 1
+    HIGH = 2
+    CRITICAL = 3

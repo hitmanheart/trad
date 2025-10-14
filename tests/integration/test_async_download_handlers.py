@@ -3,7 +3,8 @@ from datetime import datetime, timedelta
 
 import pytest
 
-# æ¿¡å‚›ç‰ç¼‚å“„çš¯æ¸šæ¿Šç�?å î›�?pymongo å¤›ç´ç’ºå® ç�?î„æƒæµ å‰æ®‘å¨´å¬­ç˜�?pytest.importorskip("pymongo")
+# 跳过测试如果pymongo不可用
+pytest.importorskip("pymongo")
 from zservices.data.handlers.fund_data_handler import FundDataHandler
 from zservices.data.handlers.stock_data_handler import StockDataHandler
 from zservices.handlers.index_data_handler import IndexDataHandler

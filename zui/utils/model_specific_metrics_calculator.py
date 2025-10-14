@@ -29,7 +29,7 @@ class ModelSpecificMetricsCalculator:
         model_confidence: pd.DataFrame | None = None,
     ):
         """初始化模型特定指标计算器
-        
+
         Args:
             model_predictions: 模型预测结果 (包含预测值、实际值、时间戳等)
             actual_returns: 实际收益率数据
@@ -92,7 +92,7 @@ class ModelSpecificMetricsCalculator:
 
     def calculate_prediction_accuracy(self) -> dict[str, float]:
         """计算预测准确率指标
-        
+
         Returns:
             包含各种准确率指标的字典
 
@@ -160,7 +160,7 @@ class ModelSpecificMetricsCalculator:
 
     def calculate_feature_importance_ranking(self) -> dict[str, Any]:
         """计算特征重要性排序
-        
+
         Returns:
             特征重要性分析结果
 
@@ -230,10 +230,10 @@ class ModelSpecificMetricsCalculator:
         moe_coordinator: Any,
     ) -> dict[str, Any]:
         """计算MoE特征重要性排序
-        
+
         Args:
             moe_coordinator: MoE协调器实例
-            
+
         Returns:
             MoE特征重要性分析结果
 
@@ -300,10 +300,10 @@ class ModelSpecificMetricsCalculator:
 
     def _rank_features(self, importance_dict: dict[str, float]) -> list[dict[str, Any]]:
         """对特征重要性进行排序
-        
+
         Args:
             importance_dict: 特征重要性字典
-            
+
         Returns:
             排序后的特征列表
 
@@ -332,11 +332,11 @@ class ModelSpecificMetricsCalculator:
         expert_importance: dict[str, dict[str, float]],
     ) -> dict[str, float]:
         """合并门控网络和专家的特征重要性
-        
+
         Args:
             gating_importance: 门控网络特征重要性
             expert_importance: 各专家特征重要性
-            
+
         Returns:
             合并后的特征重要性
 
@@ -358,7 +358,7 @@ class ModelSpecificMetricsCalculator:
 
     def calculate_overfitting_detection(self) -> dict[str, Any]:
         """计算过拟合检测指标
-        
+
         Returns:
             过拟合检测结果
 
@@ -480,7 +480,7 @@ class ModelSpecificMetricsCalculator:
 
     def calculate_model_confidence_distribution(self) -> dict[str, Any]:
         """计算模型置信度分布
-        
+
         Returns:
             模型置信度分析结果
 
@@ -598,7 +598,7 @@ class ModelSpecificMetricsCalculator:
 
     def calculate_all_model_metrics(self) -> dict[str, Any]:
         """计算所有模型特定指标
-        
+
         Returns:
             包含所有模型指标的综合字典
 

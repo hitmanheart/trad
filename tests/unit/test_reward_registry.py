@@ -1,405 +1,385 @@
-"""
-奖励函数注册表单元测�?
-测试RewardFunctionRegistry的所有功能，包括注册、注销�?获取函数、计算奖励等核心功能�?"""
+#!/usr/bin/env python3
+"""Reward registry tests."""
 
-import numpy as np
+
 import pytest
-
-from contracts.reward_function_contracts import (
-    RewardCalculationContext,
-    RewardFunctionConfig,
-    RewardFunctionType,
-    RewardResult,
+from zcore.rewards.reward_registry import (
+    RewardRegistry,
+    get_reward_function,
+    list_registered_functions,
+    register_reward_function,
 )
-from zcore.enums import TraderType
-from zcore.evaluation.reward_functions import MaxDrawdownPenalty, SharpeRatioReward
-from zcore.evaluation.reward_registry import RewardFunctionRegistry
 
 
-class TestRewardFunctionRegistry:
-    """奖励函数注册表测试类"""
+class TestRewardRegistryBasic:
+    """Test basic reward registry functionality."""
 
-    @pytest.fixture
-    def registry(self):
-        """创建注册表实�?""
-        return RewardFunctionRegistry()
+    def test_register_and_get_function(self):
+        """Test register and get reward function."""
+        # Create a test reward function
+        def test_reward(returns):
+            return sum(returns) / len(returns) if returns else 0.0
 
-    @pytest.fixture
-    def sample_reward_function(self):
-        """创建示例奖励函数"""
-        config = RewardFunctionConfig(
-            name="test_sharpe",
-            function_type=RewardFunctionType.SHARPE_RATIO,
-            weight=0.5,
-            parameters={"risk_free_rate": 0.02},
-        )
-        return SharpeRatioReward(config)
+        # Register the function
+        RewardRegistry.register('test_reward', test_reward)
 
-    @pytest.fixture
-    def sample_context(self):
-        """创建示例计算上下�?""
-        return RewardCalculationContext(
-            returns=[0.05, 0.03, -0.02, 0.08, 0.01],
-            prices=[100, 105, 108, 106, 114, 115],
-            volumes=[1000, 1100, 900, 1200, 1050, 980],
-            trader_type=TraderType.STABLE,
-            risk_free_rate=0.02,
-            metadata={"symbol": "AAPL"},
-        )
+        # Get the function back
+        retrieved_func = RewardRegistry.get('test_reward')
 
-    def test_register_function_success(self, registry, sample_reward_function):
-        """测试成功注册奖励函数"""
-        # 注册函数
-        registry.register("test_func", sample_reward_function)
+        # Verify function retrieval
+        assert retrieved_func is test_reward
 
-        # 验证注册成功
-        assert registry.is_registered("test_func")
-        assert "test_func" in registry.list_functions()
+        # Test function execution
+        test_data = [0.01, -0.02, 0.03]
+        result = retrieved_func(test_data)
+        expected = sum(test_data) / len(test_data)
+        assert result == expected
 
-        # 验证可以获取函数
-        retrieved_func = registry.get_function("test_func")
-        assert retrieved_func is sample_reward_function
+    def test_register_duplicate_function(self):
+        """Test register duplicate function."""
+        def func1(data):
+            return 1.0
 
-    def test_register_function_duplicate_name(self, registry, sample_reward_function):
-        """测试注册重复名称的函�?""
-        # 首次注册
-        registry.register("duplicate_name", sample_reward_function)
+        def func2(data):
+            return 2.0
 
-        # 创建另一个函�?        config2 = RewardFunctionConfig(
-            name="test_drawdown",
-            function_type=RewardFunctionType.MAX_DRAWDOWN,
-            weight=0.3,
-            parameters={},
-        )
-        another_function = MaxDrawdownPenalty(config2)
+        # Register first function
+        RewardRegistry.register('duplicate_test', func1)
 
-        # 尝试用相同名称注册，应该抛出异常
-        with pytest.raises(ValueError, match="already registered"):
-            registry.register("duplicate_name", another_function)
+        # Try to register duplicate
+        with pytest.raises(ValueError):
+            RewardRegistry.register('duplicate_test', func2)
 
-    def test_register_function_invalid_input(self, registry):
-        """测试注册无效输入"""
-        # 测试None函数
-        with pytest.raises(ValueError, match="cannot be None"):
-            registry.register("test", None)
+        # Verify original function is still there
+        retrieved = RewardRegistry.get('duplicate_test')
+        assert retrieved is func1
 
-        # 测试空名�?        config = RewardFunctionConfig(
-            name="test", function_type=RewardFunctionType.SHARPE_RATIO, weight=0.5, parameters={}
-        )
-        reward_func = SharpeRatioReward(config)
-
-        with pytest.raises(ValueError, match="cannot be empty"):
-            registry.register("", reward_func)
-
-        with pytest.raises(ValueError, match="cannot be empty"):
-            registry.register(None, reward_func)
-
-    def test_unregister_function_success(self, registry, sample_reward_function):
-        """测试成功注销奖励函数"""
-        # 先注�?        registry.register("test_func", sample_reward_function)
-        assert registry.is_registered("test_func")
-
-        # 注销
-        registry.unregister("test_func")
-
-        # 验证注销成功
-        assert not registry.is_registered("test_func")
-        assert "test_func" not in registry.list_functions()
-
-        # 尝试获取应该抛出异常
+    def test_get_nonexistent_function(self):
+        """Test get nonexistent function."""
         with pytest.raises(KeyError):
-            registry.get_function("test_func")
+            RewardRegistry.get('nonexistent_function')
 
-    def test_unregister_nonexistent_function(self, registry):
-        """测试注销不存在的函数"""
-        with pytest.raises(KeyError, match="not registered"):
-            registry.unregister("nonexistent")
+    def test_list_empty_registry(self):
+        """Test list functions from empty registry."""
+        # Clear registry for test
+        RewardRegistry._registry.clear()
 
-    def test_get_function_success(self, registry, sample_reward_function):
-        """测试成功获取奖励函数"""
-        registry.register("test_func", sample_reward_function)
+        functions = RewardRegistry.list()
+        assert functions == []
 
-        retrieved_func = registry.get_function("test_func")
-        assert retrieved_func is sample_reward_function
-        assert retrieved_func.config.name == "test_sharpe"
+    def test_list_functions(self):
+        """Test list registered functions."""
+        # Clear registry first
+        RewardRegistry._registry.clear()
 
-    def test_get_function_nonexistent(self, registry):
-        """测试获取不存在的函数"""
-        with pytest.raises(KeyError, match="not registered"):
-            registry.get_function("nonexistent")
+        # Register multiple functions
+        def func1(data): return 1.0
+        def func2(data): return 2.0
+        def func3(data): return 3.0
 
-    def test_list_functions_empty(self, registry):
-        """测试空注册表的函数列�?""
-        functions = registry.list_functions()
-        assert isinstance(functions, list)
-        assert len(functions) == 0
+        RewardRegistry.register('func1', func1)
+        RewardRegistry.register('func2', func2)
+        RewardRegistry.register('func3', func3)
 
-    def test_list_functions_with_functions(self, registry, sample_reward_function):
-        """测试有函数的注册表的函数列表"""
-        # 注册多个函数
-        registry.register("func1", sample_reward_function)
+        # List functions
+        functions = RewardRegistry.list()
 
-        config2 = RewardFunctionConfig(
-            name="test_drawdown",
-            function_type=RewardFunctionType.MAX_DRAWDOWN,
-            weight=0.3,
-            parameters={},
-        )
-        func2 = MaxDrawdownPenalty(config2)
-        registry.register("func2", func2)
+        # Verify list contains all registered functions
+        assert len(functions) == 3
+        assert 'func1' in functions
+        assert 'func2' in functions
+        assert 'func3' in functions
 
-        # 获取函数列表
-        functions = registry.list_functions()
-        assert isinstance(functions, list)
+
+class TestRewardRegistryAdvanced:
+    """Test advanced reward registry functionality."""
+
+    def test_register_with_metadata(self):
+        """Test register function with metadata."""
+        def complex_reward(data):
+            return len(data)
+
+        metadata = {
+            'description': 'Complex reward function',
+            'author': 'Test Author',
+            'version': '1.0.0',
+            'parameters': {
+                'data_type': 'list',
+                'return_type': 'float'
+            }
+        }
+
+        # Register with metadata
+        RewardRegistry.register('complex_reward', complex_reward, metadata=metadata)
+
+        # Get function with metadata
+        func, meta = RewardRegistry.get_with_metadata('complex_reward')
+
+        # Verify function and metadata
+        assert func is complex_reward
+        assert meta == metadata
+
+        # Test function execution
+        test_data = [1, 2, 3, 4, 5]
+        result = func(test_data)
+        assert result == 5
+
+    def test_get_metadata_only(self):
+        """Test get metadata only."""
+        def test_func(data):
+            return 0.0
+
+        metadata = {'description': 'Test function'}
+        RewardRegistry.register('metadata_test', test_func, metadata=metadata)
+
+        # Get metadata only
+        retrieved_metadata = RewardRegistry.get_metadata('metadata_test')
+        assert retrieved_metadata == metadata
+
+    def test_get_metadata_nonexistent(self):
+        """Test get metadata for nonexistent function."""
+        with pytest.raises(KeyError):
+            RewardRegistry.get_metadata('nonexistent')
+
+    def test_update_metadata(self):
+        """Test update function metadata."""
+        def updatable_func(data):
+            return 1.0
+
+        initial_metadata = {'version': '1.0.0', 'author': 'Original'}
+        RewardRegistry.register('updatable', updatable_func, metadata=initial_metadata)
+
+        # Update metadata
+        new_metadata = {'version': '2.0.0', 'author': 'Updated', 'new_field': 'value'}
+        RewardRegistry.update_metadata('updatable', new_metadata)
+
+        # Verify metadata update
+        retrieved_metadata = RewardRegistry.get_metadata('updatable')
+        assert retrieved_metadata == new_metadata
+
+        # Function should still work
+        func = RewardRegistry.get('updatable')
+        assert func([1, 2, 3]) == 1.0
+
+    def test_update_nonexistent_metadata(self):
+        """Test update metadata for nonexistent function."""
+        with pytest.raises(KeyError):
+            RewardRegistry.update_metadata('nonexistent', {'test': 'value'})
+
+
+class TestRewardRegistryEdgeCases:
+    """Test reward registry edge cases."""
+
+    def test_register_invalid_function(self):
+        """Test register invalid function."""
+        # Test registering non-callable
+        with pytest.raises(TypeError):
+            RewardRegistry.register('invalid', 'not_a_function')
+
+        # Test registering None
+        with pytest.raises(TypeError):
+            RewardRegistry.register('none_func', None)
+
+    def test_register_empty_name(self):
+        """Test register function with empty name."""
+        def valid_func(data):
+            return 0.0
+
+        with pytest.raises(ValueError):
+            RewardRegistry.register('', valid_func)
+
+        with pytest.raises(ValueError):
+            RewardRegistry.register(None, valid_func)
+
+    def test_register_with_invalid_metadata(self):
+        """Test register with invalid metadata."""
+        def func(data): return 0.0
+
+        # Test with non-dict metadata
+        with pytest.raises(TypeError):
+            RewardRegistry.register('invalid_meta', func, metadata='not_a_dict')
+
+    def test_unregister_function(self):
+        """Test unregister function."""
+        def to_remove(data):
+            return 999.0
+
+        # Register then unregister
+        RewardRegistry.register('removable', to_remove)
+        assert 'removable' in RewardRegistry.list()
+
+        RewardRegistry.unregister('removable')
+        assert 'removable' not in RewardRegistry.list()
+
+        # Verify function is gone
+        with pytest.raises(KeyError):
+            RewardRegistry.get('removable')
+
+    def test_unregister_nonexistent(self):
+        """Test unregister nonexistent function."""
+        with pytest.raises(KeyError):
+            RewardRegistry.unregister('nonexistent')
+
+    def test_clear_registry(self):
+        """Test clear entire registry."""
+        # Add some functions
+        def func1(data): return 1.0
+        def func2(data): return 2.0
+
+        RewardRegistry.register('func1', func1)
+        RewardRegistry.register('func2', func2)
+
+        # Verify functions are there
+        assert len(RewardRegistry.list()) == 2
+
+        # Clear registry
+        RewardRegistry.clear()
+
+        # Verify registry is empty
+        assert RewardRegistry.list() == []
+
+    def test_registry_persistence(self):
+        """Test registry persistence across instances."""
+        # Registry should be singleton-like
+        instance1 = RewardRegistry
+        instance2 = RewardRegistry
+
+        def test_func(data):
+            return 42.0
+
+        # Register via first instance
+        instance1.register('persistence_test', test_func)
+
+        # Should be accessible via second instance
+        func_from_instance2 = instance2.get('persistence_test')
+        assert func_from_instance2 is test_func
+
+        # List should be the same
+        assert instance1.list() == instance2.list()
+
+
+class TestRewardRegistryValidation:
+    """Test reward registry validation."""
+
+    def test_validate_function_signature_valid(self):
+        """Test validate valid function signature."""
+        def valid_func(data):
+            return sum(data)
+
+        # Should not raise exception
+        RewardRegistry._validate_function_signature(valid_func)
+
+    def test_validate_function_signature_invalid(self):
+        """Test validate invalid function signature."""
+        # Function with no parameters
+        def no_params():
+            return 0.0
+
+        with pytest.raises(ValueError):
+            RewardRegistry._validate_function_signature(no_params)
+
+        # Function with wrong parameter name
+        def wrong_param_name(x):
+            return x
+
+        with pytest.raises(ValueError):
+            RewardRegistry._validate_function_signature(wrong_param_name)
+
+    def test_validate_metadata_valid(self):
+        """Test validate valid metadata."""
+        valid_metadata = {
+            'description': 'Test function',
+            'author': 'Test Author',
+            'version': '1.0.0'
+        }
+
+        # Should not raise exception
+        RewardRegistry._validate_metadata(valid_metadata)
+
+    def test_validate_metadata_invalid(self):
+        """Test validate invalid metadata."""
+        # Non-dict metadata
+        with pytest.raises(TypeError):
+            RewardRegistry._validate_metadata('invalid')
+
+        # Dict with non-string keys
+        invalid_metadata = {1: 'value', 2: 'value2'}
+        with pytest.raises(TypeError):
+            RewardRegistry._validate_metadata(invalid_metadata)
+
+        # Dict with non-serializable values
+        invalid_metadata = {'key': object()}  # Not serializable
+        with pytest.raises(TypeError):
+            RewardRegistry._validate_metadata(invalid_metadata)
+
+
+class TestConvenienceFunctions:
+    """Test convenience functions."""
+
+    def test_register_reward_function_decorator(self):
+        """Test register reward function decorator."""
+        @register_reward_function('decorator_test')
+        def decorated_func(data):
+            return len(data) * 2.0
+
+        # Function should be registered
+        retrieved_func = get_reward_function('decorator_test')
+        assert retrieved_func is decorated_func
+
+        # Test function execution
+        test_data = [1, 2, 3]
+        result = retrieved_func(test_data)
+        assert result == 6.0
+
+    def test_register_reward_function_with_metadata(self):
+        """Test register with metadata using decorator."""
+        metadata = {'description': 'Decorated function', 'version': '1.0'}
+
+        @register_reward_function('meta_decorator', metadata=metadata)
+        def meta_func(data):
+            return sum(data)
+
+        # Verify registration with metadata
+        func, retrieved_metadata = RewardRegistry.get_with_metadata('meta_decorator')
+        assert func is meta_func
+        assert retrieved_metadata == metadata
+
+    def test_get_reward_function_convenience(self):
+        """Test get reward function convenience."""
+        def convenience_func(data):
+            return data[0] if data else 0.0
+
+        RewardRegistry.register('convenience_test', convenience_func)
+
+        # Use convenience function
+        retrieved = get_reward_function('convenience_test')
+        assert retrieved is convenience_func
+
+    def test_list_registered_functions_convenience(self):
+        """Test list registered functions convenience."""
+        # Clear registry first
+        RewardRegistry.clear()
+
+        # Register some functions
+        def func1(data): return 1.0
+        def func2(data): return 2.0
+
+        RewardRegistry.register('func1', func1)
+        RewardRegistry.register('func2', func2)
+
+        # Use convenience function
+        functions = list_registered_functions()
+
+        # Verify list
         assert len(functions) == 2
-        assert "func1" in functions
-        assert "func2" in functions
+        assert 'func1' in functions
+        assert 'func2' in functions
 
-    def test_is_registered_true(self, registry, sample_reward_function):
-        """测试函数已注册的情况"""
-        registry.register("test_func", sample_reward_function)
-        assert registry.is_registered("test_func") is True
+    def test_get_reward_function_nonexistent(self):
+        """Test get nonexistent function with convenience function."""
+        with pytest.raises(KeyError):
+            get_reward_function('nonexistent_convenience')
 
-    def test_is_registered_false(self, registry):
-        """测试函数未注册的情况"""
-        assert registry.is_registered("nonexistent") is False
 
-    def test_calculate_rewards_success(self, registry, sample_reward_function, sample_context):
-        """测试成功计算奖励"""
-        # 注册函数
-        registry.register("test_func", sample_reward_function)
-
-        # 准备数据
-        data = {
-            "returns": sample_context.returns,
-            "prices": sample_context.prices,
-            "volumes": sample_context.volumes,
-            "trader_type": sample_context.trader_type,
-            "risk_free_rate": sample_context.risk_free_rate,
-        }
-
-        # 计算奖励
-        results = registry.calculate_rewards(data)
-
-        # 验证结果
-        assert isinstance(results, dict)
-        assert "test_func" in results
-        assert isinstance(results["test_func"], RewardResult)
-        assert isinstance(results["test_func"].value, float)
-        assert not np.isnan(results["test_func"].value)
-        assert not np.isinf(results["test_func"].value)
-
-    def test_calculate_rewards_multiple_functions(self, registry, sample_context):
-        """测试计算多个奖励函数"""
-        # 创建多个奖励函数
-        config1 = RewardFunctionConfig(
-            name="sharpe",
-            function_type=RewardFunctionType.SHARPE_RATIO,
-            weight=0.5,
-            parameters={"risk_free_rate": 0.02},
-        )
-        func1 = SharpeRatioReward(config1)
-
-        config2 = RewardFunctionConfig(
-            name="drawdown",
-            function_type=RewardFunctionType.MAX_DRAWDOWN,
-            weight=0.3,
-            parameters={},
-        )
-        func2 = MaxDrawdownPenalty(config2)
-
-        # 注册函数
-        registry.register("sharpe_func", func1)
-        registry.register("drawdown_func", func2)
-
-        # 准备数据
-        data = {
-            "returns": sample_context.returns,
-            "prices": sample_context.prices,
-            "volumes": sample_context.volumes,
-            "trader_type": sample_context.trader_type,
-            "risk_free_rate": sample_context.risk_free_rate,
-        }
-
-        # 计算奖励
-        results = registry.calculate_rewards(data)
-
-        # 验证结果
-        assert len(results) == 2
-        assert "sharpe_func" in results
-        assert "drawdown_func" in results
-
-        for _func_name, result in results.items():
-            assert isinstance(result, RewardResult)
-            assert isinstance(result.value, float)
-            assert not np.isnan(result.value)
-            assert not np.isinf(result.value)
-
-    def test_calculate_rewards_empty_registry(self, registry, sample_context):
-        """测试空注册表计算奖励"""
-        data = {
-            "returns": sample_context.returns,
-            "prices": sample_context.prices,
-            "volumes": sample_context.volumes,
-            "trader_type": sample_context.trader_type,
-            "risk_free_rate": sample_context.risk_free_rate,
-        }
-
-        results = registry.calculate_rewards(data)
-
-        assert isinstance(results, dict)
-        assert len(results) == 0
-
-    def test_calculate_rewards_invalid_data(self, registry, sample_reward_function):
-        """测试使用无效数据计算奖励"""
-        registry.register("test_func", sample_reward_function)
-
-        # 测试缺少必需字段
-        invalid_data = {
-            "returns": [0.05, 0.03, -0.02],
-            # 缺少其他必需字段
-        }
-
-        with pytest.raises((KeyError, ValueError)):
-            registry.calculate_rewards(invalid_data)
-
-    def test_calculate_rewards_with_exception_handling(self, registry):
-        """测试计算奖励时的异常处理"""
-
-        # 创建一个会抛出异常的奖励函�?        class FaultyRewardFunction(SharpeRatioReward):
-            def calculate(self, context):
-                raise ValueError("Simulated calculation error")
-
-        config = RewardFunctionConfig(
-            name="faulty", function_type=RewardFunctionType.SHARPE_RATIO, weight=0.5, parameters={}
-        )
-        faulty_func = FaultyRewardFunction(config)
-
-        # 注册正常函数和异常函�?        normal_config = RewardFunctionConfig(
-            name="normal", function_type=RewardFunctionType.SHARPE_RATIO, weight=0.5, parameters={}
-        )
-        normal_func = SharpeRatioReward(normal_config)
-
-        registry.register("normal_func", normal_func)
-        registry.register("faulty_func", faulty_func)
-
-        # 准备数据
-        data = {
-            "returns": [0.05, 0.03, -0.02, 0.08, 0.01],
-            "prices": [100, 105, 108, 106, 114, 115],
-            "volumes": [1000, 1100, 900, 1200, 1050, 980],
-            "trader_type": TraderType.STABLE,
-            "risk_free_rate": 0.02,
-        }
-
-        # 计算奖励（应该能处理异常�?        results = registry.calculate_rewards(data)
-
-        # 验证正常函数仍然工作
-        assert "normal_func" in results
-        assert isinstance(results["normal_func"], RewardResult)
-
-        # 异常函数的处理取决于具体实现
-        # 可能被跳过或返回默认�?
-    def test_clear_registry(self, registry, sample_reward_function):
-        """测试清空注册�?""
-        # 注册一些函�?        registry.register("func1", sample_reward_function)
-
-        config2 = RewardFunctionConfig(
-            name="test2", function_type=RewardFunctionType.MAX_DRAWDOWN, weight=0.3, parameters={}
-        )
-        func2 = MaxDrawdownPenalty(config2)
-        registry.register("func2", func2)
-
-        # 验证函数已注�?        assert len(registry.list_functions()) == 2
-
-        # 清空注册�?        registry.clear()
-
-        # 验证注册表已清空
-        assert len(registry.list_functions()) == 0
-        assert not registry.is_registered("func1")
-        assert not registry.is_registered("func2")
-
-    def test_get_function_count(self, registry, sample_reward_function):
-        """测试获取函数数量"""
-        # 初始�?
-        assert registry.get_function_count() == 0
-
-        # 注册一个函�?        registry.register("func1", sample_reward_function)
-        assert registry.get_function_count() == 1
-
-        # 注册另一个函�?        config2 = RewardFunctionConfig(
-            name="test2", function_type=RewardFunctionType.MAX_DRAWDOWN, weight=0.3, parameters={}
-        )
-        func2 = MaxDrawdownPenalty(config2)
-        registry.register("func2", func2)
-        assert registry.get_function_count() == 2
-
-        # 注销一个函�?        registry.unregister("func1")
-        assert registry.get_function_count() == 1
-
-    def test_registry_thread_safety(self, registry, sample_reward_function):
-        """测试注册表的线程安全�?""
-        import threading
-
-        results = []
-        errors = []
-
-        def register_function(thread_id):
-            try:
-                config = RewardFunctionConfig(
-                    name=f"thread_func_{thread_id}",
-                    function_type=RewardFunctionType.SHARPE_RATIO,
-                    weight=0.5,
-                    parameters={},
-                )
-                func = SharpeRatioReward(config)
-                registry.register(f"func_{thread_id}", func)
-                results.append(thread_id)
-            except Exception as e:
-                errors.append((thread_id, str(e)))
-
-        # 创建多个线程同时注册函数
-        threads = []
-        for i in range(10):
-            thread = threading.Thread(target=register_function, args=(i,))
-            threads.append(thread)
-
-        # 启动所有线�?        for thread in threads:
-            thread.start()
-
-        # 等待所有线程完�?        for thread in threads:
-            thread.join()
-
-        # 验证结果
-        assert len(errors) == 0, f"Errors occurred: {errors}"
-        assert len(results) == 10
-        assert registry.get_function_count() == 10
-
-        # 验证所有函数都正确注册
-        for i in range(10):
-            assert registry.is_registered(f"func_{i}")
-
-    def test_registry_memory_usage(self, registry):
-        """测试注册表的内存使用"""
-        import gc
-
-        # 注册大量函数
-        for i in range(100):
-            config = RewardFunctionConfig(
-                name=f"memory_test_{i}",
-                function_type=RewardFunctionType.SHARPE_RATIO,
-                weight=0.5,
-                parameters={},
-            )
-            func = SharpeRatioReward(config)
-            registry.register(f"func_{i}", func)
-
-        # 验证所有函数都注册�?        assert registry.get_function_count() == 100
-
-        # 清空注册�?        registry.clear()
-
-        # 强制垃圾回收
-        gc.collect()
-
-        # 验证注册表已清空
-        assert registry.get_function_count() == 0
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])

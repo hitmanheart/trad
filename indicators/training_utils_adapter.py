@@ -607,10 +607,10 @@ class ModelUtils:
     @staticmethod
     def validate_training_data(data: dict) -> tuple:
         """验证训练数据
-        
+
         Args:
             data: 包含特征和标签的字典
-            
+
         Returns:
             tuple: (is_valid, errors)
 
@@ -664,13 +664,13 @@ class ModelUtils:
     def format_training_result(success: bool, metrics: dict = None,
                              model_path: str = None, training_time: float = None) -> dict:
         """格式化训练结果
-        
+
         Args:
             success: 训练是否成功
             metrics: 训练指标
             model_path: 模型保存路径
             training_time: 训练时间
-            
+
         Returns:
             dict: 格式化的训练结果
 

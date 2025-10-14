@@ -327,7 +327,7 @@ class BusinessLogicError(BaseError):
 
 class StrategyError(BaseError):
     """策略错误
-    
+
     策略执行相关的错误.
     """
 
@@ -352,7 +352,7 @@ class StrategyError(BaseError):
 
 class StrategyExecutionError(StrategyError):
     """策略执行错误
-    
+
     策略执行过程中的错误.
     """
 
@@ -360,7 +360,7 @@ class StrategyExecutionError(StrategyError):
 
 class StrategyLoadError(StrategyError):
     """策略加载错误
-    
+
     策略加载过程中的错误.
     """
 
@@ -368,7 +368,7 @@ class StrategyLoadError(StrategyError):
 
 class StrategyRegistrationError(StrategyError):
     """策略注册错误
-    
+
     策略注册过程中的错误.
     """
 
@@ -376,7 +376,7 @@ class StrategyRegistrationError(StrategyError):
 
 class APIError(BaseError):
     """API错误
-    
+
     API调用相关的错误.
     """
 
@@ -398,7 +398,7 @@ class APIError(BaseError):
 
 class UIError(BaseError):
     """UI错误
-    
+
     用户界面相关的错误.
     """
 
@@ -436,7 +436,7 @@ class ExternalServiceError(ServiceError):
 
 class GapAnalysisException(DataError):
     """缺口分析异常
-    
+
     数据缺口分析相关的错误.
     """
 

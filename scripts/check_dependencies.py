@@ -1,91 +1,220 @@
 #!/usr/bin/env python3
-"""依赖检查脚本
-用于验证所有关键依赖是否正确安装，特别是在Docker 容器中的环境配置是否完整，以及检测缺失导致的问题。
+"""Dependency check script
+Verify all critical dependencies are correctly installed, especially environment
+configuration in Docker containers, and detect issues caused by missing
+dependencies.
+
+Enhanced for ZUI module refactoring dependency checks.
 """
 
 import importlib
 import os
 import sys
 
-# 将项目根目录添加到Python 路径中
-# 以便此脚本可以从任何位置运行，并能正确导入项目根目录
+# Add project root directory to Python path
+# So this script can be run from any location and correctly import project root modules
 project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
-print(f"项目根目录: {project_root}")
-print(f"Python 路径已包含: {project_root in sys.path}")
+print(f"Project root: {project_root}")
+print(f"Python path includes: {project_root in sys.path}")
 
 
 def check_dependencies(dep_list: list[str], check_type: str) -> dict[str, bool]:
-    """依赖检查函数
-    :param dep_list: 要检查的依赖列表
-    :param check_type: 检查类型，例如 "关键依赖" 或 "项目模块"
-    :return: 包含检查结果的字典
+    """Dependency check function
+    :param dep_list: List of dependencies to check
+    :param check_type: Check type, e.g. "Critical Dependencies" or "Project Modules"
+    :return: Dictionary containing check results
     """
-    print(f"\n=== 检查{check_type} ===")
+    print(f"\n=== Checking {check_type} ===")
     results = {}
     for dep in dep_list:
         try:
             importlib.import_module(dep)
-            print(f"✅ {dep} - 正常")
+            print(f"✅ {dep} - OK")
             results[dep] = True
         except ImportError as e:
-            print(f"❌ {dep} - 缺失或导入失败: {e}")
+            print(f"❌ {dep} - Missing or import failed: {e}")
             results[dep] = False
         except Exception as e:
-            print(f"⚠️  {dep} - 检查过程中出现异常: {e}")
+            print(f"⚠️  {dep} - Exception during check: {e}")
             results[dep] = False
     return results
 
 
-def check_dotenv_functionality() -> bool:
-    """额外检查dotenv 功能是否正常
+def check_zui_dependencies() -> dict[str, bool]:
+    """Check ZUI module specific dependencies"""
+    print("\n=== Checking ZUI Module Dependencies ===")
 
-    :return: 如果功能正常返回True，否则返回False
+    zui_modules = [
+        # ZUI核心模块
+        'zui',
+        'zui.utils',
+        'zui.base',
+        'zui.base.base_page',
+        'zui.base.ui_base',
+
+        # 新增组件模块
+        'zui.components',
+        'zui.components.metrics_grid',
+        'zui.config',
+        'zui.config.metrics_config',
+
+        # 页面模块
+        'zui.pages',
+        'zui.pages.system_overview_page',
+        'zui.pages.background_service_page',
+    ]
+
+    results = {}
+    failed_imports = []
+
+    for module in zui_modules:
+        try:
+            importlib.import_module(module)
+            print(f"✅ {module}")
+            results[module] = True
+        except ImportError as e:
+            print(f"❌ {module}: {e}")
+            results[module] = False
+            failed_imports.append((module, str(e)))
+        except Exception as e:
+            print(f"⚠️  {module}: Unexpected error: {e}")
+            results[module] = False
+            failed_imports.append((module, f"Unexpected error: {str(e)}"))
+
+    # 分析失败的导入并提供修复建议
+    if failed_imports:
+        print(f"\n🚨 Found {len(failed_imports)} import issues:")
+        print("=" * 60)
+
+        for module, error in failed_imports:
+            print(f"\nModule: {module}")
+            print(f"Error: {error}")
+
+            # 提供修复建议
+            suggestions = get_fix_suggestions(module, error)
+            if suggestions:
+                print("Fix suggestions:")
+                for suggestion in suggestions:
+                    print(f"  • {suggestion}")
+
+    return results
+
+
+def get_fix_suggestions(module: str, error: str) -> list[str]:
+    """Get fix suggestions based on error"""
+    suggestions = []
+
+    if "cannot import name" in error:
+        if "unified_refresh_manager" in error:
+            suggestions.extend([
+                "Check if zinfra.web_performance.smart_refresh_engine module exists",
+                "Consider adding try-except handling in zui/utils/__init__.py",
+                "Provide Mock implementation as fallback"
+            ])
+
+        if "unified_base_manager" in error:
+            suggestions.extend([
+                "Check correct import path for zinfra.base module",
+                "Verify UnifiedBaseManager class name is correct",
+                "Consider using alias import: from zinfra.base.unified_base_manager "
+                "import UnifiedManager as UnifiedBaseManager"
+            ])
+
+    elif "No module named" in error:
+        if "zservices" in error:
+            suggestions.extend([
+                "Check if zservices module is installed",
+                "Verify module path is correct",
+                "Consider adding conditional import handling"
+            ])
+
+        if "zinfra" in error:
+            suggestions.extend([
+                "Check if zinfra module is in Python path",
+                "Verify project dependencies are fully installed",
+                "Check PYTHONPATH environment variable"
+            ])
+
+    return suggestions
+
+
+def check_problematic_imports() -> dict[str, bool]:
+    """Check known problematic imports"""
+    print("\n=== Checking Known Problematic Imports ===")
+
+    problematic_imports = [
+        'zinfra.base.unified_base_manager',
+        'zinfra.web_performance.smart_refresh_engine.unified_refresh_manager',
+        'zservices.services.data_type_specific_handler',
+    ]
+
+    results = {}
+
+    for module in problematic_imports:
+        try:
+            importlib.import_module(module)
+            print(f"✅ {module}")
+            results[module] = True
+        except ImportError as e:
+            print(f"❌ {module}: {e}")
+            results[module] = False
+        except Exception as e:
+            print(f"⚠️  {module}: {e}")
+            results[module] = False
+
+    return results
+
+
+def check_dotenv_functionality() -> bool:
+    """Additional check for dotenv functionality
+
+    :return: True if functionality is normal, False otherwise
     """
-    print("\n=== 检查dotenv 功能 ===")
+    print("\n=== Checking dotenv functionality ===")
     try:
-        # 尝试导入 dotenv
+        # Try to import dotenv
         dotenv_module = importlib.import_module("dotenv")
         load_dotenv = dotenv_module.load_dotenv
 
-        # 测试模块导入
-        print("✅ dotenv 模块导入成功")
+        # Test module import
+        print("✅ dotenv module imported successfully")
 
-        # 创建一个临时的 .env 文件用于测试
+        # Create a temporary .env file for testing
         temp_env_file = os.path.join(project_root, ".env.test_check")
         with open(temp_env_file, "w") as f:
             f.write("TEST_DOTENV_VAR=success")
 
-        # 测试加载功能
+        # Test loading function
         load_dotenv(dotenv_path=temp_env_file)
-        print("✅ load_dotenv 执行成功")
+        print("✅ load_dotenv executed successfully")
 
-        # 测试环境变量读取
+        # Test environment variable reading
         test_var = os.getenv("TEST_DOTENV_VAR")
         if test_var == "success":
-            print("✅ 环境变量读取成功")
+            print("✅ Environment variable read successfully")
             status = True
         else:
-            print("❌ 环境变量读取失败")
+            print("❌ Environment variable read failed")
             status = False
 
-        # 清理临时文件
+        # Clean up temporary file
         os.remove(temp_env_file)
         return status
 
     except Exception as e:
-        print(f"❌ dotenv 功能异常: {e}")
+        print(f"❌ dotenv functionality exception: {e}")
         return False
 
 
 def main() -> int:
-    """主检查函数，执行各种检查并汇总结果
+    """Main check function, performs various checks and summarizes results
 
-    :return: 成功返回 0，失败返回1
+    :return: Returns 0 on success, 1 on failure
     """
-    print("--- 开始依赖检查 ---")
+    print("--- Starting dependency check ---")
 
     critical_deps = [
         "pandas",
@@ -106,40 +235,71 @@ def main() -> int:
     project_modules = [
         "config.unified_config_v2",
         "config.config_manager",
-        "data.data_loader",
+        "trad_data.loader.data_loader",
         "strategies.base_trader",
-        "utils.logger",
+        "zinfra.logging",
     ]
 
-    # 执行检查
-    dep_results = check_dependencies(critical_deps, "关键依赖模块")
-    module_results = check_dependencies(project_modules, "项目核心模块")
+    # Perform checks
+    dep_results = check_dependencies(critical_deps, "Critical Dependency Modules")
+    module_results = check_dependencies(project_modules, "Core Project Modules")
+
+    # ZUI specific checks
+    zui_results = check_zui_dependencies()
+    problematic_results = check_problematic_imports()
+
     dotenv_ok = check_dotenv_functionality()
 
-    # 汇总失败的项
+    # Summarize failed items
     failed_deps = [dep for dep, ok in dep_results.items() if not ok]
     failed_modules = [mod for mod, ok in module_results.items() if not ok]
+    failed_zui = [mod for mod, ok in zui_results.items() if not ok]
+    failed_problematic = [mod for mod, ok in problematic_results.items() if not ok]
 
-    # 打印汇总结果
-    print("\n--- 检查结果汇总 ---")
+    # Print summary results
+    print("\n--- Check Results Summary ---")
     has_errors = False
 
     if failed_deps:
-        print(f"❌ 缺失的关键依赖: {', '.join(failed_deps)}")
+        print(f"❌ Missing critical dependencies: {', '.join(failed_deps)}")
         has_errors = True
 
     if failed_modules:
-        print(f"❌ 导入失败的项目模块: {', '.join(failed_modules)}")
+        print(f"❌ Failed to import project modules: {', '.join(failed_modules)}")
         has_errors = True
+
+    if failed_zui:
+        print(f"❌ Failed ZUI modules: {', '.join(failed_zui)}")
+        has_errors = True
+
+    if failed_problematic:
+        print(f"❌ Known problematic imports: {', '.join(failed_problematic)}")
+        print("   These are expected issues that need to be addressed for ZUI refactoring")
 
     if not dotenv_ok:
-        print("❌ dotenv 功能异常")
+        print("❌ dotenv functionality exception")
         has_errors = True
 
+    # Statistics
+    total_checks = (
+        len(dep_results) + len(module_results) +
+        len(zui_results) + len(problematic_results)
+    )
+    successful_checks = (
+        sum(dep_results.values()) + sum(module_results.values()) +
+        sum(zui_results.values()) + sum(problematic_results.values())
+    )
+
+    print("\n📊 Overall Statistics:")
+    print(f"Total modules checked: {total_checks}")
+    print(f"Successful imports: {successful_checks}")
+    print(f"Failed imports: {total_checks - successful_checks}")
+    print(f"Success rate: {successful_checks/total_checks*100:.1f}%")
+
     if not has_errors:
-        print("✅ 所有检查通过!")
+        print("✅ All checks passed!")
         return 0
-    print("\n❌ 出现问题，请检查上述内容!")
+    print("\n❌ Issues found, please check the above!")
     return 1
 
 

@@ -4,6 +4,7 @@
 """
 
 from datetime import datetime
+from typing import Any
 from unittest.mock import Mock
 
 import pandas as pd
@@ -16,10 +17,10 @@ from strategies.strategy_registry import StrategyRegistry
 
 
 class TestBaseTrader:
-    """测试BaseTrader基础策略�?""
+    """测试BaseTrader基础策略类"""
 
     def test_base_trader_initialization(self):
-        """测试基础策略初始�?""
+        """测试基础策略初始化"""
         config = {"name": "test_strategy", "version": "1.0.0", "parameters": {"param1": 0.5}}
 
         # 创建Mock子类
@@ -27,19 +28,21 @@ class TestBaseTrader:
             def predict(self, data: pd.DataFrame) -> dict[str, float]:
                 return {"AAPL": 0.5}
 
-            def _core_decision_logic(self, data: pd.DataFrame, portfolio: dict) -> dict:
+            def _core_decision_logic(
+                self, data: Any, market_data: Any = None, portfolio: Any = None,
+            ) -> dict[str, Any]:
                 return {"action": "hold"}
 
-            def _pre_decision_hooks(self, data):
+            def _pre_decision_hooks(self, data: Any) -> None:
                 """测试用的前置钩子实现"""
                 pass
 
-            def _post_decision_hooks(self, data, decision):
+            def _post_decision_hooks(self, data: Any, decision: dict[str, Any]) -> None:
                 """测试用的后置钩子实现"""
                 pass
 
-            def _update_state(self, trade_decision):
-                """测试用的状态更新实�?""
+            def _update_state(self, trade_decision: dict[str, Any]) -> None:
+                """测试用的状态更新实现"""
                 pass
 
         trader = MockTrader(config)
@@ -76,7 +79,7 @@ class TestBaseTrader:
                 pass
 
             def _update_state(self, trade_decision):
-                """测试用的状态更新实�?""
+                """测试用的状态更新实现"""
                 pass
 
         trader = MockTrader(config)
@@ -94,11 +97,11 @@ class TestBaseTrader:
 
 
 class TestStrategyRegistry:
-    """测试策略注册表功�?""
+    """测试策略注册表功能"""
 
     @pytest.fixture
     def registry(self):
-        """创建策略注册表实�?""
+        """创建策略注册表实例"""
         return StrategyRegistry()
 
     def test_strategy_registration(self, registry):
@@ -107,7 +110,8 @@ class TestStrategyRegistry:
 
         from strategies.strategy_registry import StrategyMetadata, StrategyStatus, StrategyType
 
-        # 创建策略元数�?        metadata = StrategyMetadata(
+        # 创建策略元数据
+        metadata = StrategyMetadata(
             strategy_id="",  # 将由register_strategy生成
             name="Test Strategy",
             description="测试策略",
@@ -129,7 +133,7 @@ class TestStrategyRegistry:
         assert retrieved_strategy.name == "Test Strategy"
 
     def test_strategy_retrieval_by_environment(self, registry):
-        """测试按环境获取策�?""
+        """测试按环境获取策略"""
         from datetime import datetime
 
         from strategies.strategy_registry import StrategyMetadata, StrategyStatus, StrategyType
@@ -161,15 +165,16 @@ class TestStrategyRegistry:
             assert strategy is not None
 
     def test_strategy_status_management(self, registry):
-        """测试策略状态管�?""
+        """测试策略状态管理"""
         from datetime import datetime
 
         from strategies.strategy_registry import StrategyMetadata, StrategyStatus, StrategyType
 
-        # 创建策略元数�?        metadata = StrategyMetadata(
+        # 创建策略元数据
+        metadata = StrategyMetadata(
             strategy_id="",
             name="Status Test Strategy",
-            description="状态测试策�?,
+            description="状态测试策略",
             type=StrategyType.EXPERIMENTAL.value,
             status=StrategyStatus.PENDING.value,
             created_at=datetime.now().isoformat(),
@@ -180,20 +185,22 @@ class TestStrategyRegistry:
         # 注册策略
         strategy_id = registry.register_strategy(metadata)
 
-        # 更新状�?        success = registry.update_strategy_status(strategy_id, StrategyStatus.ACTIVE)
+        # 更新状态
+        success = registry.update_strategy_status(strategy_id, StrategyStatus.ACTIVE)
         assert success
 
-        # 验证状态更�?        updated_strategy = registry.get_strategy(strategy_id)
+        # 验证状态更新
+        updated_strategy = registry.get_strategy(strategy_id)
         assert updated_strategy is not None
         assert updated_strategy.status == StrategyStatus.ACTIVE.value
 
 
 class TestDoubleLayerArbitrator:
-    """测试双层仲裁器功�?""
+    """测试双层仲裁器功能"""
 
     @pytest.fixture
     def mock_traders(self):
-        """创建Mock交易�?""
+        """创建Mock交易器"""
         traders = []
         for i in range(3):
             trader = Mock()
@@ -204,14 +211,15 @@ class TestDoubleLayerArbitrator:
 
     @pytest.fixture
     def arbitrator(self, mock_traders):
-        """创建仲裁器实�?""
+        """创建仲裁器实例"""
         # 创建必需的Mock对象
         mock_strategy_selector = Mock()
         mock_risk_manager = Mock()
         mock_rebalance_policy = Mock()
         mock_planner = Mock()
 
-        # 配置planner的generate_plan方法返回�?        mock_planner.generate_plan.return_value = {
+        # 配置planner的generate_plan方法返回值
+        mock_planner.generate_plan.return_value = {
             "orders": [],
             "total_value": 0.0,
             "status": "success",
@@ -239,7 +247,8 @@ class TestDoubleLayerArbitrator:
 
         # 验证信号结构
         assert isinstance(signals, dict)
-        # 由于实际实现可能返回空字典（如果策略选择失败），我们只验证类�?
+        # 由于实际实现可能返回空字典（如果策略选择失败），我们只验证类型
+
     def test_risk_gate_mechanism(self, arbitrator):
         """测试风险门控机制"""
         # 创建测试信号
@@ -277,7 +286,8 @@ class TestStrategyPerformanceMetrics:
 
     def test_sharpe_ratio_calculation(self):
         """测试夏普比率计算"""
-        # 创建模拟收益率数�?        returns = pd.Series([0.01, 0.02, -0.01, 0.03, -0.005, 0.015])
+        # 创建模拟收益率数据
+        returns = pd.Series([0.01, 0.02, -0.01, 0.03, -0.005, 0.015])
 
         # 计算夏普比率
         sharpe_ratio = self._calculate_sharpe_ratio(returns)
@@ -286,13 +296,16 @@ class TestStrategyPerformanceMetrics:
         assert not pd.isna(sharpe_ratio)
 
     def test_max_drawdown_calculation(self):
-        """测试最大回撤计�?""
-        # 创建模拟净值曲�?        nav_curve = pd.Series([1.0, 1.1, 1.05, 1.2, 0.9, 1.15, 1.3])
+        """测试最大回撤计算"""
+        # 创建模拟净值曲线
+        nav_curve = pd.Series([1.0, 1.1, 1.05, 1.2, 0.9, 1.15, 1.3])
 
-        # 计算最大回�?        max_drawdown = self._calculate_max_drawdown(nav_curve)
+        # 计算最大回撤
+        max_drawdown = self._calculate_max_drawdown(nav_curve)
 
         assert isinstance(max_drawdown, float)
-        assert max_drawdown <= 0  # 回撤应为负值或�?        assert max_drawdown >= -1  # 回撤不应超过100%
+        assert max_drawdown <= 0  # 回撤应为负值或零
+        assert max_drawdown >= -1  # 回撤不应超过100%
 
     def test_win_rate_calculation(self):
         """测试胜率计算"""
@@ -307,10 +320,11 @@ class TestStrategyPerformanceMetrics:
 
     def _calculate_sharpe_ratio(self, returns: pd.Series, risk_free_rate: float = 0.02) -> float:
         """计算夏普比率"""
-        excess_returns = returns - risk_free_rate / 252  # 日化无风险利�?        return excess_returns.mean() / excess_returns.std() * (252**0.5)
+        excess_returns = returns - risk_free_rate / 252  # 日化无风险利率
+        return excess_returns.mean() / excess_returns.std() * (252**0.5)
 
     def _calculate_max_drawdown(self, nav_curve: pd.Series) -> float:
-        """计算最大回�?""
+        """计算最大回撤"""
         peak = nav_curve.expanding().max()
         drawdown = (nav_curve - peak) / peak
         return drawdown.min()
@@ -323,10 +337,10 @@ class TestStrategyPerformanceMetrics:
 
 
 class TestStrategyDataFlow:
-    """测试策略数据流处�?""
+    """测试策略数据流处理"""
 
     def test_data_preprocessing(self):
-        """测试数据预处�?""
+        """测试数据预处理"""
         # 创建原始市场数据
         raw_data = pd.DataFrame(
             {
@@ -340,9 +354,11 @@ class TestStrategyDataFlow:
             }
         )
 
-        # 执行数据预处�?        processed_data = self._preprocess_market_data(raw_data)
+        # 执行数据预处理
+        processed_data = self._preprocess_market_data(raw_data)
 
-        # 验证预处理结�?        assert "returns" in processed_data.columns
+        # 验证预处理结果
+        assert "returns" in processed_data.columns
         assert "volatility" in processed_data.columns
         assert len(processed_data) == len(raw_data)
         assert not processed_data["returns"].isna().all()
@@ -366,12 +382,14 @@ class TestStrategyDataFlow:
         assert len(features) == len(base_data)
 
     def _preprocess_market_data(self, data: pd.DataFrame) -> pd.DataFrame:
-        """数据预处�?""
+        """数据预处理"""
         processed = data.copy()
 
-        # 计算收益�?        processed["returns"] = processed["close"].pct_change()
+        # 计算收益率
+        processed["returns"] = processed["close"].pct_change()
 
-        # 计算波动率（5日滚动标准差�?        processed["volatility"] = processed["returns"].rolling(5).std()
+        # 计算波动率（5日滚动标准差）
+        processed["volatility"] = processed["returns"].rolling(5).std()
 
         return processed
 
@@ -379,8 +397,10 @@ class TestStrategyDataFlow:
         """特征工程"""
         features = data.copy()
 
-        # 价格动量�?日变化率�?        features["price_momentum"] = features["close"].pct_change(5)
+        # 价格动量（5日变化率）
+        features["price_momentum"] = features["close"].pct_change(5)
 
-        # 成交量比率（当前成交�?5日平均成交量�?        features["volume_ratio"] = features["volume"] / features["volume"].rolling(5).mean()
+        # 成交量比率（当前成交量/5日平均成交量）
+        features["volume_ratio"] = features["volume"] / features["volume"].rolling(5).mean()
 
         return features

@@ -21,13 +21,13 @@ logger = get_logger(__name__)
 
 class IntelligentModeSelector:
     """智能MoE模式选择器
-    
+
     基于市场环境评估和专家共识度分析，智能选择最优的MoE运行模式
     """
 
     def __init__(self, config: dict[str, Any] = None):
         """初始化智能模式选择器
-        
+
         Args:
             config: 配置参数
 
@@ -58,12 +58,12 @@ class IntelligentModeSelector:
                    expert_consensus: float,
                    expert_predictions: list[dict[str, Any]] = None) -> MoEMode:
         """智能选择MoE运行模式
-        
+
         Args:
             market_env: 市场环境指标字典
             expert_consensus: 专家共识度 (0-1)
             expert_predictions: 专家预测结果列表
-            
+
         Returns:
             选择的MoE运行模式
 
@@ -107,7 +107,7 @@ class IntelligentModeSelector:
                               market_regime: str,
                               expert_predictions: list[dict[str, Any]] = None) -> MoEMode:
         """应用模式选择规则
-        
+
         Args:
             volatility: 市场波动率
             trend_strength: 趋势强度
@@ -115,7 +115,7 @@ class IntelligentModeSelector:
             expert_consensus: 专家共识度
             market_regime: 市场状态
             expert_predictions: 专家预测结果
-            
+
         Returns:
             选择的模式
 
@@ -160,10 +160,10 @@ class IntelligentModeSelector:
 
     def _select_by_performance(self, expert_predictions: list[dict[str, Any]]) -> MoEMode | None:
         """基于历史性能选择模式
-        
+
         Args:
             expert_predictions: 专家预测结果
-            
+
         Returns:
             基于性能选择的模式，如果无法确定则返回None
 
@@ -202,10 +202,10 @@ class IntelligentModeSelector:
 
     def _should_switch_mode(self, new_mode: MoEMode) -> bool:
         """判断是否应该切换模式
-        
+
         Args:
             new_mode: 新选择的模式
-            
+
         Returns:
             是否应该切换
 
@@ -230,7 +230,7 @@ class IntelligentModeSelector:
 
     def _switch_mode(self, new_mode: MoEMode, market_env: dict[str, Any], expert_consensus: float):
         """执行模式切换
-        
+
         Args:
             new_mode: 新模式
             market_env: 市场环境
@@ -257,7 +257,7 @@ class IntelligentModeSelector:
                               market_env: dict[str, Any],
                               expert_consensus: float):
         """记录模式选择结果
-        
+
         Args:
             selected_mode: 选择的模式
             market_env: 市场环境
@@ -279,7 +279,7 @@ class IntelligentModeSelector:
 
     def update_mode_performance(self, mode: MoEMode, performance: float):
         """更新模式性能记录
-        
+
         Args:
             mode: 模式
             performance: 性能指标 (0-1, 越高越好)
@@ -305,7 +305,7 @@ class IntelligentModeSelector:
 
     def get_mode_statistics(self) -> dict[str, Any]:
         """获取模式选择统计信息
-        
+
         Returns:
             统计信息字典
 

@@ -64,7 +64,11 @@ class CacheWritebackManager:
                 continue
 
             try:
-                if level == CacheLevel.MEMORY or level == CacheLevel.REDIS or level == CacheLevel.MONGO:
+                if (
+                    level == CacheLevel.MEMORY
+                    or level == CacheLevel.REDIS
+                    or level == CacheLevel.MONGO
+                ):
                     data = cache_instance.get(key)
 
                 if data is not None:
@@ -140,7 +144,11 @@ class CacheWritebackManager:
                 continue
 
             try:
-                if level == CacheLevel.MEMORY or level == CacheLevel.REDIS or level == CacheLevel.MONGO:
+                if (
+                    level == CacheLevel.MEMORY
+                    or level == CacheLevel.REDIS
+                    or level == CacheLevel.MONGO
+                ):
                     cache_instance.delete(key)
 
                 success_count += 1
@@ -185,7 +193,11 @@ class CacheWritebackManager:
                 continue
 
             try:
-                if level == CacheLevel.MEMORY or level == CacheLevel.REDIS or level == CacheLevel.MONGO:
+                if (
+                    level == CacheLevel.MEMORY
+                    or level == CacheLevel.REDIS
+                    or level == CacheLevel.MONGO
+                ):
                     cache_instance.set(key, data)
 
                 logger.debug(
@@ -262,7 +274,11 @@ class CacheWritebackManager:
                 try:
                     # 尝试执行一个简单的操作来检查缓存是否可用
                     test_key = "__cache_status_test__"
-                    if level == CacheLevel.MEMORY or level == CacheLevel.REDIS or level == CacheLevel.MONGO:
+                    if (
+                        level == CacheLevel.MEMORY
+                        or level == CacheLevel.REDIS
+                        or level == CacheLevel.MONGO
+                    ):
                         cache_instance.get(test_key)
 
                     status[level.value] = True

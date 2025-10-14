@@ -4,17 +4,17 @@
 为数据服务层提供统一符号解析接口
 """
 import pandas as pd
+from zservices.trading.universe_resolver import AssetType, UniverseResolver
 
 from zinfra.base.audit import audit_logger
-from zservices.trading.universe_resolver import AssetType, UniverseResolver
 
 
 class SymbolResolver:
     """统一符号解析器"""
-    
+
     def __init__(self, config_manager):
         """初始化解析器
-        
+
         Args:
             config_manager: 配置管理器
         """
@@ -22,32 +22,32 @@ class SymbolResolver:
         # 延迟初始化解析器
         self._universe_resolver = None
         self._stock_pool_manager = None
-    
+
     def _get_universe_resolver(self) -> UniverseResolver:
         """获取资产解析器实例"""
         if self._universe_resolver is None:
             self._universe_resolver = UniverseResolver()
         return self._universe_resolver
-    
+
     def _get_config_manager(self):
         """获取配置管理器实例"""
         return self.config_manager
-    
+
     def _get_stock_pool_manager(self):
         """获取股票池管理器实例"""
         if self._stock_pool_manager is None:
             from trad_data.stock_pool_manager import StockPoolManager
             self._stock_pool_manager = StockPoolManager(self.config_manager)
         return self._stock_pool_manager
-    
+
     def resolve_symbols(
-        self, 
+        self,
         symbols: list[str] | None = None,
         data_type: str = "stock",
         use_full_market: bool = False
     ) -> list[str]:
         """解析符号列表
-        
+
         Args:
             symbols: 指定的符号列表，如果为None则根据data_type获取
             data_type: 数据类型 ("stock", "fund", "index")
@@ -67,7 +67,7 @@ class SymbolResolver:
                     }
                 )
                 return symbols
-            
+
             # 根据数据类型获取符号
             if data_type == "stock":
                 return self._resolve_stock_symbols(use_full_market)
@@ -89,10 +89,10 @@ class SymbolResolver:
                 }
             )
             raise e
-    
+
     def _resolve_stock_symbols(self, use_full_market: bool = False) -> list[str]:
         """解析股票符号
-        
+
         Args:
             use_full_market: 是否使用全市场数据
         Returns:
@@ -146,10 +146,10 @@ class SymbolResolver:
                 }
             )
             raise e
-    
+
     def _resolve_fund_symbols(self) -> list[str]:
         """解析资金符号(基于股票)
-        
+
         Returns:
             资金符号列表
         """
@@ -187,10 +187,10 @@ class SymbolResolver:
                 }
             )
             raise e
-    
+
     def _resolve_index_symbols(self) -> list[str]:
         """解析指数符号
-        
+
         Returns:
             指数符号列表
         """
@@ -218,10 +218,10 @@ class SymbolResolver:
                 }
             )
             raise e
-    
+
     def get_stock_pool_overview(self) -> pd.DataFrame:
         """获取股票池概览
-        
+
         Returns:
             股票池概览DataFrame
         """

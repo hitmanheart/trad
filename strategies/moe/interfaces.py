@@ -36,7 +36,7 @@ class ActionType(Enum):
 @dataclass
 class ExpertPrediction:
     """专家预测结果
-    
+
     标准化的专家预测输出格式，包含预测动作、置信度、收益预期等信息
     """
 
@@ -160,18 +160,18 @@ class PerformanceFeedback:
 
 class IExpertModel(ABC):
     """专家模型标准接口
-    
+
     所有专家模型必须实现此接口，确保统一的调用方式和行为
     """
 
     @abstractmethod
     def predict(self, features: dict[str, Any], **kwargs) -> ExpertPrediction:
         """执行预测
-        
+
         Args:
             features: 输入特征字典
             **kwargs: 额外参数
-            
+
         Returns:
             标准化的专家预测结果
 
@@ -180,7 +180,7 @@ class IExpertModel(ABC):
     @abstractmethod
     def get_model_info(self) -> ModelInfo:
         """获取模型信息
-        
+
         Returns:
             模型信息对象
 
@@ -189,10 +189,10 @@ class IExpertModel(ABC):
     @abstractmethod
     def update_weights(self, performance_feedback: PerformanceFeedback) -> bool:
         """根据性能反馈更新模型权重
-        
+
         Args:
             performance_feedback: 性能反馈信息
-            
+
         Returns:
             更新是否成功
 
@@ -201,7 +201,7 @@ class IExpertModel(ABC):
     @abstractmethod
     def get_confidence_threshold(self) -> float:
         """获取置信度阈值
-        
+
         Returns:
             置信度阈值 (0-1)
 
@@ -210,7 +210,7 @@ class IExpertModel(ABC):
     @abstractmethod
     def is_ready(self) -> bool:
         """检查模型是否准备就绪
-        
+
         Returns:
             模型是否可用
 
@@ -219,10 +219,10 @@ class IExpertModel(ABC):
     # 可选实现的方法
     def validate_features(self, features: dict[str, Any]) -> bool:
         """验证输入特征
-        
+
         Args:
             features: 输入特征
-            
+
         Returns:
             特征是否有效
 
@@ -231,7 +231,7 @@ class IExpertModel(ABC):
 
     def get_feature_importance(self) -> dict[str, float]:
         """获取特征重要性
-        
+
         Returns:
             特征重要性字典，key为特征名，value为重要性分数(0-1)
 
@@ -252,10 +252,10 @@ class IExpertModel(ABC):
 
     def explain_prediction(self, prediction: ExpertPrediction) -> str:
         """解释预测结果
-        
+
         Args:
             prediction: 预测结果
-            
+
         Returns:
             预测解释文本
 
@@ -264,7 +264,7 @@ class IExpertModel(ABC):
 
     def get_supported_actions(self) -> list[ActionType]:
         """获取支持的动作类型
-        
+
         Returns:
             支持的动作类型列表
 
@@ -273,11 +273,11 @@ class IExpertModel(ABC):
 
     def calibrate_confidence(self, raw_confidence: float, features: dict[str, Any]) -> float:
         """校准置信度
-        
+
         Args:
             raw_confidence: 原始置信度
             features: 输入特征
-            
+
         Returns:
             校准后的置信度
 
@@ -286,7 +286,7 @@ class IExpertModel(ABC):
 
     def get_prediction_latency(self) -> float:
         """获取预测延迟（毫秒）
-        
+
         Returns:
             预测延迟
 
@@ -295,7 +295,7 @@ class IExpertModel(ABC):
 
     def warm_up(self) -> bool:
         """模型预热
-        
+
         Returns:
             预热是否成功
 
@@ -305,18 +305,18 @@ class IExpertModel(ABC):
 
 class IExpertEnsemble(ABC):
     """专家集成接口
-    
+
     用于管理多个专家模型的集成
     """
 
     @abstractmethod
     def add_expert(self, expert: IExpertModel, weight: float = 1.0) -> bool:
         """添加专家模型
-        
+
         Args:
             expert: 专家模型实例
             weight: 专家权重
-            
+
         Returns:
             添加是否成功
 
@@ -325,10 +325,10 @@ class IExpertEnsemble(ABC):
     @abstractmethod
     def remove_expert(self, expert_id: str) -> bool:
         """移除专家模型
-        
+
         Args:
             expert_id: 专家ID
-            
+
         Returns:
             移除是否成功
 
@@ -337,10 +337,10 @@ class IExpertEnsemble(ABC):
     @abstractmethod
     def get_ensemble_prediction(self, features: dict[str, Any]) -> ExpertPrediction:
         """获取集成预测结果
-        
+
         Args:
             features: 输入特征
-            
+
         Returns:
             集成预测结果
 
@@ -349,10 +349,10 @@ class IExpertEnsemble(ABC):
     @abstractmethod
     def update_expert_weights(self, weight_updates: dict[str, float]) -> bool:
         """更新专家权重
-        
+
         Args:
             weight_updates: 权重更新字典 {expert_id: new_weight}
-            
+
         Returns:
             更新是否成功
 
@@ -361,7 +361,7 @@ class IExpertEnsemble(ABC):
     @abstractmethod
     def get_expert_weights(self) -> dict[str, float]:
         """获取专家权重
-        
+
         Returns:
             专家权重字典
 
@@ -376,14 +376,14 @@ def create_expert_prediction(action: ActionType | str,
                            risk_score: float,
                            **kwargs) -> ExpertPrediction:
     """创建专家预测结果的便捷函数
-    
+
     Args:
         action: 预测动作
         confidence: 置信度
         expected_return: 预期收益
         risk_score: 风险评分
         **kwargs: 其他参数
-        
+
     Returns:
         专家预测结果
 
@@ -399,10 +399,10 @@ def create_expert_prediction(action: ActionType | str,
 
 def validate_expert_interface(expert: Any) -> bool:
     """验证对象是否实现了专家接口
-    
+
     Args:
         expert: 待验证的对象
-        
+
     Returns:
         是否实现了接口
 
@@ -420,11 +420,11 @@ def validate_expert_interface(expert: Any) -> bool:
 def merge_predictions(predictions: list[ExpertPrediction],
                      weights: list[float] | None = None) -> ExpertPrediction:
     """合并多个专家预测结果
-    
+
     Args:
         predictions: 专家预测列表
         weights: 权重列表，如果为None则使用等权重
-        
+
     Returns:
         合并后的预测结果
 
@@ -480,7 +480,7 @@ def merge_predictions(predictions: list[ExpertPrediction],
 
 class MoEExplainabilityInterface:
     """MoE可解释性接口
-    
+
     提供MoE模型的可解释性功能，包括特征重要性分析、专家选择解释等
     """
 
@@ -491,7 +491,7 @@ class MoEExplainabilityInterface:
 
     def get_feature_importance(self) -> dict[str, float]:
         """获取特征重要性
-        
+
         Returns:
             特征重要性字典，键为特征名，值为重要性分数
 
@@ -500,10 +500,10 @@ class MoEExplainabilityInterface:
 
     def explain_expert_selection(self, features: dict[str, Any]) -> dict[str, Any]:
         """解释专家选择过程
-        
+
         Args:
             features: 输入特征
-            
+
         Returns:
             专家选择解释信息
 
@@ -517,7 +517,7 @@ class MoEExplainabilityInterface:
 
     def get_model_interpretability_report(self) -> dict[str, Any]:
         """获取模型可解释性报告
-        
+
         Returns:
             包含模型可解释性信息的报告
 

@@ -3,7 +3,7 @@
 定义了系统中使用的各种命令类:
 - 数据下载命令 (UnifiedDownloadCommand, FundGapDownloadCommand)
 
-通过命令模式封装业务操作，实现调用方与实现方的解耦�?
+通过命令模式封装业务操作，实现调用方与实现方的解耦。
 """
 
 from .data_download_commands import (

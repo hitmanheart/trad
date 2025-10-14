@@ -15,7 +15,7 @@ import pandas as pd
 # 移除对zcore的直接导入，改为延迟加载
 # from zcore.indicators.technical_indicators import get_technical_indicators
 # 移除对旧数据管理器的依赖
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 # 全局实例变量（单例模式）
 _unified_data_manager_instance = None
@@ -44,7 +44,7 @@ class UnifiedDataManager(UnifiedBaseManager):
         **kwargs,
     ):
         """初始化统一数据管理器
-        
+
         Args:
             base_path: 数据存储基础路径
             cache_dir: 缓存目录路径
@@ -92,12 +92,11 @@ class UnifiedDataManager(UnifiedBaseManager):
         }
 
     def _get_data_sources_config(self) -> dict[str, Any]:
-        """统一获取数据源配置
-        集中管理 data_sources 配置访问，使��?unified_config_v2
-        
+        """统一数据源配置访问
+        中央ized management of data_sources configuration access using unified_config_v2
+
         Returns:
             数据源配置字典
-
         """
         try:
             from config.unified_config_v2 import get_data_source_config
@@ -113,12 +112,11 @@ class UnifiedDataManager(UnifiedBaseManager):
             return {}
 
     def _create_tushare_loader(self):
-        """创建 Tushare 加载器实例
-        使用统一的配置访问方法创��?TushareLoader
-        
-        Returns:
-            TushareLoader 实例或None
+        """Create Tushare loader instance
+        Create TushareLoader using unified configuration access method
 
+        Returns:
+            TushareLoader instance or None
         """
         try:
             from trad_data.sources.tushare.tushare_config import TushareConfig
@@ -452,13 +450,13 @@ class UnifiedDataManager(UnifiedBaseManager):
         **kwargs,
     ) -> pd.DataFrame | None:
         """加载数据（兼容接口）
-        
+
         Args:
             symbol: 股票代码
             start_date: 开始日期
             end_date: 结束日期
             **kwargs: 其他参数
-            
+
         Returns:
             数据DataFrame
 
@@ -476,7 +474,7 @@ class UnifiedDataManager(UnifiedBaseManager):
             symbol: 股票代码
             data_type: 数据类型
             **kwargs: 其他参数
-            
+
         Returns:
             是否更新成功
 
@@ -995,7 +993,7 @@ class UnifiedDataManager(UnifiedBaseManager):
 
     def get_default_config(self) -> dict[str, Any]:
         """获取默认配置
-        
+
         Returns:
             默认配置字典
 

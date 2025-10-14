@@ -3,10 +3,10 @@ from __future__ import annotations
 from typing import Any
 
 import pandas as pd
+from trad_data.data_cleaner import DataCleaner
 
 from config import get_config
 from trad_data.data_cache import DataCache
-from trad_data.data_cleaner import DataCleaner
 from trad_data.data_validator_module import DataValidator
 from trad_data.feature_calculator import FeatureCalculator
 from zinfra.logging.log_config import get_logger

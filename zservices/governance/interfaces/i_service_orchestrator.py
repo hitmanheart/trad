@@ -65,7 +65,9 @@ class IServiceOrchestrator(ABC):
         pass
 
     @abstractmethod
-    def stop_service(self, service_name: str, force: bool = False, timeout: int | None = None) -> str:
+    def stop_service(
+        self, service_name: str, force: bool = False, timeout: int | None = None
+    ) -> str:
         """停止服务
 
         Args:

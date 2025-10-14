@@ -14,11 +14,11 @@ def get_technical_indicators(
     indicators: list[str] | None = None,
 ) -> pd.DataFrame:
     """获取技术指标数据
-    
+
     Args:
         data: 股票数据DataFrame，必须包含OHLCV字段
         indicators: 指标列表，如果为None则计算默认指标
-        
+
     Returns:
         包含技术指标的DataFrame
 

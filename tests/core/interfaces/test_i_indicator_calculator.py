@@ -1,6 +1,6 @@
-"""IIndicatorCalculator接口测试
+"""IIndicatorCalculator interface tests
 
-测试技术指标计算接口的定义和契约验�?
+Test technical indicator calculation interface definition and contract validation.
 """
 
 from abc import ABC
@@ -13,17 +13,18 @@ from zcore.interfaces.i_indicator_calculator import IIndicatorCalculator
 
 
 class TestIIndicatorCalculatorInterface:
-    """测试IIndicatorCalculator接口定义"""
+    """Test IIndicatorCalculator interface definition"""
 
     def test_interface_is_abstract(self):
-        """测试接口是抽象类"""
+        """Test interface is abstract class"""
         assert issubclass(IIndicatorCalculator, ABC)
 
-        # 验证不能直接实例�?        with pytest.raises(TypeError):
+        # Verify cannot instantiate directly
+        with pytest.raises(TypeError):
             IIndicatorCalculator()
 
     def test_interface_has_required_methods(self):
-        """测试接口包含必需的抽象方�?""
+        """Test interface contains required abstract methods"""
         required_methods = [
             "calculate_indicator",
             "calculate_indicators",
@@ -44,7 +45,7 @@ class TestIIndicatorCalculatorInterface:
 
 
 class MockIndicatorCalculator(IIndicatorCalculator):
-    """IIndicatorCalculator的模拟实现，用于测试"""
+    """Mock implementation of IIndicatorCalculator for testing"""
 
     def __init__(self):
         self._indicators = {
@@ -61,12 +62,12 @@ class MockIndicatorCalculator(IIndicatorCalculator):
         self._cache_stats = {"hits": 0, "misses": 0, "size": 0}
 
     def calculate_indicator(self, data, indicator_name, **params):
-        # 模拟计算单个指标
+        # Mock calculate single indicator
 
         if indicator_name not in self._indicators and indicator_name not in self._custom_indicators:
             raise ValueError(f"Unknown indicator: {indicator_name}")
 
-        # 简化的指标计算逻辑
+        # Simplified indicator calculation logic
         result = data.copy()
 
         if indicator_name == "SMA":
@@ -94,21 +95,23 @@ class MockIndicatorCalculator(IIndicatorCalculator):
             result["MACD_Signal"] = signal_line
             result["MACD_Histogram"] = macd_line - signal_line
         elif indicator_name in self._custom_indicators:
-            # 处理自定义指�?            custom_func = self._custom_indicators[indicator_name]["calculator_func"]
+            # Handle custom indicators
+            custom_func = self._custom_indicators[indicator_name]["calculator_func"]
             custom_result = custom_func(data, **params)
-            # 合并自定义指标结�?            for col in custom_result.columns:
+            # Merge custom indicator results
+            for col in custom_result.columns:
                 if col not in result.columns:
                     result[col] = custom_result[col]
 
         return result
 
     def calculate_indicators(self, data, indicators):
-        # 批量计算多个指标
+        # Batch calculate multiple indicators
         result = data.copy()
 
         for indicator_name, params in indicators.items():
             indicator_result = self.calculate_indicator(data, indicator_name, **params)
-            # 合并结果，只保留新增的指标列
+            # Merge results, keep only new indicator columns
             for col in indicator_result.columns:
                 if col not in result.columns:
                     result[col] = indicator_result[col]
@@ -142,7 +145,8 @@ class MockIndicatorCalculator(IIndicatorCalculator):
             info = self.get_indicator_info(indicator_name)
             default_params = info.get("default_params", {})
 
-            # 简单验证：检查参数类�?            for key, value in params.items():
+            # Simple validation: check parameter types
+            for key, value in params.items():
                 if key in default_params:
                     expected_type = type(default_params[key])
                     if not isinstance(value, expected_type):
@@ -157,7 +161,7 @@ class MockIndicatorCalculator(IIndicatorCalculator):
             self._cache.clear()
             self._cache_stats["size"] = 0
         else:
-            # 简化的缓存清理逻辑
+            # Simplified cache clearing logic
             keys_to_remove = []
             for key in self._cache.keys():
                 if (symbol is None or symbol in key) and (indicator is None or indicator in key):
@@ -174,19 +178,19 @@ class MockIndicatorCalculator(IIndicatorCalculator):
         return self._cache_stats.copy()
 
     def _calculate_sma(self, data, period=20, column="close"):
-        """计算简单移动平�?""
+        """Calculate Simple Moving Average"""
         result = data.copy()
         result[f"sma_{period}"] = data[column].rolling(window=period).mean()
         return result
 
     def _calculate_ema(self, data, period=20, column="close"):
-        """计算指数移动平均"""
+        """Calculate Exponential Moving Average"""
         result = data.copy()
         result[f"ema_{period}"] = data[column].ewm(span=period).mean()
         return result
 
     def _calculate_rsi(self, data, period=14, column="close"):
-        """计算RSI"""
+        """Calculate RSI"""
         result = data.copy()
         delta = data[column].diff()
         gain = (delta.where(delta > 0, 0)).rolling(window=period).mean()
@@ -196,7 +200,7 @@ class MockIndicatorCalculator(IIndicatorCalculator):
         return result
 
     def _calculate_macd(self, data, fast=12, slow=26, signal=9, column="close"):
-        """计算MACD"""
+        """Calculate MACD"""
         result = data.copy()
         ema_fast = data[column].ewm(span=fast).mean()
         ema_slow = data[column].ewm(span=slow).mean()
@@ -210,7 +214,7 @@ class MockIndicatorCalculator(IIndicatorCalculator):
         return result
 
     def _calculate_bollinger(self, data, period=20, std_dev=2, column="close"):
-        """计算布林�?""
+        """Calculate Bollinger Bands"""
         result = data.copy()
         sma = data[column].rolling(window=period).mean()
         std = data[column].rolling(window=period).std()
@@ -222,14 +226,14 @@ class MockIndicatorCalculator(IIndicatorCalculator):
 
 
 class TestIIndicatorCalculatorContract:
-    """测试IIndicatorCalculator接口契约"""
+    """Test IIndicatorCalculator interface contract"""
 
     @pytest.fixture
     def sample_data(self):
-        """提供样本数据"""
+        """Provide sample data"""
         dates = pd.date_range("2023-01-01", periods=100, freq="D")
-        np.random.seed(42)  # 确保可重现�?
-        # 生成模拟股价数据
+        np.random.seed(42)  # Ensure reproducible results
+        # Generate mock stock price data
         close_prices = 100 + np.cumsum(np.random.randn(100) * 0.5)
         high_prices = close_prices + np.random.rand(100) * 2
         low_prices = close_prices - np.random.rand(100) * 2
@@ -249,12 +253,12 @@ class TestIIndicatorCalculatorContract:
 
     @pytest.fixture
     def calculator(self):
-        """提供指标计算器实�?""
+        """Provide indicator calculator instance"""
         return MockIndicatorCalculator()
 
     def test_calculate_indicator_contract(self, calculator, sample_data):
-        """测试单一指标计算的契�?""
-        # 测试SMA计算
+        """Test single indicator calculation contract"""
+        # Test SMA calculation
         result = calculator.calculate_indicator(sample_data, "SMA", period=20)
 
         assert isinstance(result, pd.DataFrame)
@@ -262,30 +266,30 @@ class TestIIndicatorCalculatorContract:
         assert len(result) == len(sample_data)
         assert result.index.equals(sample_data.index)
 
-        # 测试不同参数
+        # Test different parameters
         result_10 = calculator.calculate_indicator(sample_data, "SMA", period=10)
         assert "SMA_10" in result_10.columns
 
-        # 测试EMA计算
+        # Test EMA calculation
         result = calculator.calculate_indicator(sample_data, "EMA", period=12)
         assert "EMA_12" in result.columns
 
-        # 测试RSI计算
+        # Test RSI calculation
         result = calculator.calculate_indicator(sample_data, "RSI", period=14)
         assert "RSI_14" in result.columns
 
-        # 测试MACD计算
+        # Test MACD calculation
         result = calculator.calculate_indicator(sample_data, "MACD", fast=12, slow=26, signal=9)
         assert "MACD" in result.columns
         assert "MACD_Signal" in result.columns
         assert "MACD_Histogram" in result.columns
 
-        # 测试不存在的指标
+        # Test non-existent indicator
         with pytest.raises(ValueError, match="Unknown indicator"):
             calculator.calculate_indicator(sample_data, "nonexistent")
 
     def test_calculate_indicators_batch(self, calculator, sample_data):
-        """测试批量指标计算"""
+        """Test batch indicator calculation"""
         indicators_config = {"SMA": {"period": 20}, "EMA": {"period": 12}, "RSI": {"period": 14}}
 
         result = calculator.calculate_indicators(sample_data, indicators_config)
@@ -296,11 +300,12 @@ class TestIIndicatorCalculatorContract:
         assert "RSI_14" in result.columns
         assert len(result) == len(sample_data)
 
-        # 验证原始数据列仍然存�?        for col in sample_data.columns:
+        # Verify original data columns still exist
+        for col in sample_data.columns:
             assert col in result.columns
 
     def test_get_available_indicators(self, calculator):
-        """测试获取可用指标列表"""
+        """Test get available indicators list"""
         indicators = calculator.get_available_indicators()
 
         assert isinstance(indicators, list)
@@ -311,86 +316,94 @@ class TestIIndicatorCalculatorContract:
         assert "MACD" in indicators
 
     def test_register_custom_indicator(self, calculator, sample_data):
-        """测试注册自定义指�?""
+        """Test register custom indicator"""
 
         def custom_indicator(data, multiplier=2, column="close"):
             result = data.copy()
             result["custom"] = data[column] * multiplier
             return result
 
-        # 注册自定义指�?        assert calculator.register_indicator("custom", custom_indicator) is True
+        # Register custom indicator
+        assert calculator.register_indicator("custom", custom_indicator) is True
 
-        # 验证指标已注�?        indicators = calculator.get_available_indicators()
+        # Verify indicator is registered
+        indicators = calculator.get_available_indicators()
         assert "custom" in indicators
 
-        # 测试使用自定义指�?        result = calculator.calculate_indicator(sample_data, "custom", multiplier=3)
+        # Test using custom indicator
+        result = calculator.calculate_indicator(sample_data, "custom", multiplier=3)
         assert "custom" in result.columns
         assert (result["custom"] == sample_data["close"] * 3).all()
 
     def test_cache_functionality(self, calculator, sample_data):
-        """测试缓存功能"""
-        # 第一次计�?        result1 = calculator.calculate_indicator(sample_data, "SMA", period=20)
+        """Test cache functionality"""
+        # First calculation
+        result1 = calculator.calculate_indicator(sample_data, "SMA", period=20)
 
-        # 第二次计算相同指标（应该使用缓存�?        result2 = calculator.calculate_indicator(sample_data, "SMA", period=20)
+        # Second calculation of same indicator (should use cache)
+        result2 = calculator.calculate_indicator(sample_data, "SMA", period=20)
 
-        # 结果应该相同
+        # Results should be identical
         pd.testing.assert_frame_equal(result1, result2)
 
-        # 清空缓存
+        # Clear cache
         assert calculator.clear_cache() is True
 
-        # 清空特定指标缓存
+        # Clear specific indicator cache
         calculator.calculate_indicator(sample_data, "SMA", period=20)
         calculator.calculate_indicator(sample_data, "EMA", period=12)
         assert calculator.clear_cache("SMA") is True
 
     def test_complex_indicators(self, calculator, sample_data):
-        """测试复杂指标计算"""
-        # 测试MACD
+        """Test complex indicator calculation"""
+        # Test MACD
         result = calculator.calculate_indicator(sample_data, "MACD")
         assert "MACD" in result.columns
         assert "MACD_Signal" in result.columns
         assert "MACD_Histogram" in result.columns
 
-        # 验证MACD数据的有效�?        valid_data = result.dropna()
+        # Verify MACD data validity
+        valid_data = result.dropna()
         assert len(valid_data) > 0
 
     def test_parameter_validation(self, calculator, sample_data):
-        """测试参数验证"""
-        # 测试有效参数
+        """Test parameter validation"""
+        # Test valid parameters
         assert calculator.validate_indicator_params("SMA", {"period": 20})
         assert calculator.validate_indicator_params("EMA", {"period": 12})
         assert calculator.validate_indicator_params("RSI", {"period": 14})
 
-        # 测试无效参数类型
+        # Test invalid parameter types
         assert not calculator.validate_indicator_params("SMA", {"period": "invalid"})
 
-        # 测试不存在的指标
+        # Test non-existent indicator
         assert not calculator.validate_indicator_params("NONEXISTENT", {"period": 20})
 
     def test_data_integrity(self, calculator, sample_data):
-        """测试数据完整�?""
+        """Test data integrity"""
         result = calculator.calculate_indicator(sample_data, "SMA", period=20)
 
-        # 验证索引保持一�?        assert result.index.equals(sample_data.index)
+        # Verify index remains consistent
+        assert result.index.equals(sample_data.index)
 
-        # 验证原始数据未被修改
+        # Verify original data is not modified
         for col in sample_data.columns:
             assert col in result.columns
             pd.testing.assert_series_equal(result[col], sample_data[col])
 
-        # 验证新增列的数据类型
+        # Verify new column data types
         assert pd.api.types.is_numeric_dtype(result["SMA_20"])
 
     def test_edge_cases(self, calculator):
-        """测试边界情况"""
-        # 测试空数�?        empty_data = pd.DataFrame()
+        """Test edge cases"""
+        # Test empty data
+        empty_data = pd.DataFrame()
         with pytest.raises((ValueError, KeyError)):
             calculator.calculate_indicator(empty_data, "SMA", period=20)
 
-        # 测试数据长度小于周期
+        # Test data length smaller than period
         short_data = pd.DataFrame({"close": [100, 101, 102]})
         result = calculator.calculate_indicator(short_data, "SMA", period=20)
-        # 应该返回结果，但指标值为NaN
+        # Should return result but indicator values are NaN
         assert "SMA_20" in result.columns
         assert result["SMA_20"].isna().all()

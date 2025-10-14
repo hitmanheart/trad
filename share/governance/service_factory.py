@@ -34,7 +34,7 @@ class ServiceHealthStatus(Enum):
 
 class ServiceGovernanceBase:
     """服务治理基类
-    
+
     所有服务都应该继承此基类，以获得统一的治理能力。
     """
 
@@ -190,7 +190,7 @@ class ServiceRegistry:
 
 class ServiceGovernanceFactory(IUnifiedServiceFactory):
     """服务治理工厂
-    
+
     提供统一的服务创建、注册和管理机制。
     """
 

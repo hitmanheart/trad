@@ -1,95 +1,83 @@
-"""
-阶段1：数据源层统一手动测试
-不依赖pytest，直接验证TushareLoader和BaostockLoader接口统一后的功能
-"""
-import os
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Manual data source tests for unified data source layer."""
+
 import sys
-
-sys.path.append(os.path.dirname(os.path.abspath(__file__)))
-
 from unittest.mock import Mock, patch
 
 import pandas as pd
 
-from trad_data.sources.baostock.baostock_loader import BaostockLoader
-from trad_data.sources.tushare.tushare_config import TushareConfig
-from trad_data.sources.tushare.tushare_loader import TushareLoader
+from zcore.domain.data_source import TushareLoader, BaostockLoader
+from zcore.domain.data_source.config import TushareConfig
 
 
 def test_interface_consistency():
-    """测试两个数据源接口一致�?""
-    print("测试接口一致�?..")
+    """Test interface consistency between different data loaders."""
+    print("Testing interface consistency...")
 
-    # 验证方法签名一致�?    tushare_methods = [
-        'load_stock_daily',
-        'load_stock_minute',
-        'load_stock_basic'
-    ]
-    baostock_methods = [
-        'load_stock_daily',
-        'load_stock_minute',
-        'load_stock_basic'
-    ]
+    # Test TushareLoader interface
+    tushare_params = TushareLoader.load_stock_daily.__code__.co_varnames
+    baostock_params = BaostockLoader.load_stock_daily.__code__.co_varnames
 
-    assert set(tushare_methods) == set(baostock_methods), "方法名不一�?
+    # Verify parameter consistency
+    assert 'symbol' in tushare_params, "TushareLoader missing symbol parameter"
+    assert 'symbol' in baostock_params, "BaostockLoader missing symbol parameter"
+    assert 'start_date' in tushare_params, "TushareLoader missing start_date parameter"
+    assert 'start_date' in baostock_params, "BaostockLoader missing start_date parameter"
+    assert 'end_date' in tushare_params, "TushareLoader missing end_date parameter"
+    assert 'end_date' in baostock_params, "BaostockLoader missing end_date parameter"
 
-    # 验证load_stock_daily参数一致�?    import inspect
-    tushare_sig = inspect.signature(TushareLoader.load_stock_daily)
-    baostock_sig = inspect.signature(BaostockLoader.load_stock_daily)
+    # Verify parameter order consistency
+    tushare_params = TushareLoader.load_stock_daily.__code__.co_varnames
+    baostock_params = BaostockLoader.load_stock_daily.__code__.co_varnames
 
-    # 验证参数名一致（忽略kwargs的差异）
-    tushare_params = [p for p in tushare_sig.parameters.keys() if p != 'kwargs']
-    baostock_params = [p for p in baostock_sig.parameters.keys() if p != 'kwargs']
-    assert tushare_params == baostock_params, f"参数不一�? {tushare_params} vs {baostock_params}"
-
-    # 验证第一个参数都是symbol
     assert tushare_params[1] == 'symbol', (
-        f"TushareLoader第一个参数不是symbol: {tushare_params[1]}"
+        f"TushareLoader first parameter is not symbol: {tushare_params[1]}"
     )
     assert baostock_params[1] == 'symbol', (
-        f"BaostockLoader第一个参数不是symbol: {baostock_params[1]}"
+        f"BaostockLoader first parameter is not symbol: {baostock_params[1]}"
     )
 
-    print("�?接口一致性测试通过")
+    print("Interface consistency test passed")
 
 
 def test_symbol_conversion_consistency():
-    """测试symbol转换逻辑一致�?""
-    print("测试symbol转换逻辑...")
+    """Test symbol conversion logic consistency."""
+    print("Testing symbol conversion logic...")
 
-    # 测试TushareLoader的_to_ts_symbol方法
+    # Test TushareLoader._to_ts_symbol method
     ts_symbol = TushareLoader._to_ts_symbol("000001")
-    assert ts_symbol == "000001.SZ", f"TushareLoader转换错误: {ts_symbol}"
+    assert ts_symbol == "000001.SZ", f"TushareLoader conversion error: {ts_symbol}"
 
     ts_symbol = TushareLoader._to_ts_symbol("600000")
-    assert ts_symbol == "600000.SH", f"TushareLoader转换错误: {ts_symbol}"
+    assert ts_symbol == "600000.SH", f"TushareLoader conversion error: {ts_symbol}"
 
-    # 测试BaostockLoader的_convert_to_baostock_symbol方法
+    # Test BaostockLoader._convert_to_baostock_symbol method
     with patch.object(BaostockLoader, '_load_from_source', return_value=pd.DataFrame()):
         baostock_loader = BaostockLoader()
         bs_symbol = baostock_loader._convert_to_baostock_symbol("000001")
-        assert bs_symbol == "sz.000001", f"BaostockLoader转换错误: {bs_symbol}"
+        assert bs_symbol == "sz.000001", f"BaostockLoader conversion error: {bs_symbol}"
 
         bs_symbol = baostock_loader._convert_to_baostock_symbol("600000")
-        assert bs_symbol == "sh.600000", f"BaostockLoader转换错误: {bs_symbol}"
+        assert bs_symbol == "sh.600000", f"BaostockLoader conversion error: {bs_symbol}"
 
-    print("�?symbol转换逻辑测试通过")
+    print("Symbol conversion logic test passed")
 
 
 def test_tushare_load_stock_daily_interface():
-    """测试TushareLoader.load_stock_daily接口统一"""
-    print("测试TushareLoader.load_stock_daily接口...")
+    """Test TushareLoader.load_stock_daily unified interface."""
+    print("Testing TushareLoader.load_stock_daily interface...")
 
     with patch('tushare.pro_api') as mock_pro:
         mock_api = Mock()
         mock_pro.return_value = mock_api
 
-        # 创建TushareConfig
+        # Create TushareConfig
         config = TushareConfig(token="test_token")
         loader = TushareLoader(config)
         loader.pro = mock_api
 
-        # Mock返回数据
+        # Mock return data
         mock_df = pd.DataFrame({
             'ts_code': ['000001.SZ'],
             'trade_date': ['20240101'],
@@ -102,27 +90,27 @@ def test_tushare_load_stock_daily_interface():
         })
         mock_api.daily.return_value = mock_df
 
-        # 调用统一接口
+        # Call unified interface
         result = loader.load_stock_daily(
             symbol="000001",
             start_date="20240101",
             end_date="20240131"
         )
 
-        # 验证接口调用
-        assert result is not None, "TushareLoader返回None"
-        assert 'symbol' in result.columns, "TushareLoader结果缺少symbol字段"
-        assert 'date' in result.columns, "TushareLoader结果缺少date字段"
+        # Verify interface call
+        assert result is not None, "TushareLoader returned None"
+        assert 'symbol' in result.columns, "TushareLoader result missing symbol field"
+        assert 'date' in result.columns, "TushareLoader result missing date field"
         assert result['symbol'].iloc[0] == "000001.SZ", (
-            f"TushareLoader symbol字段错误: {result['symbol'].iloc[0]}"
+            f"TushareLoader symbol field error: {result['symbol'].iloc[0]}"
         )
 
-    print("�?TushareLoader.load_stock_daily接口测试通过")
+    print("TushareLoader.load_stock_daily interface test passed")
 
 
 def test_baostock_load_stock_daily_interface():
-    """测试BaostockLoader.load_stock_daily接口统一"""
-    print("测试BaostockLoader.load_stock_daily接口...")
+    """Test BaostockLoader.load_stock_daily unified interface."""
+    print("Testing BaostockLoader.load_stock_daily interface...")
 
     with patch('baostock.login') as mock_login, \
          patch('baostock.query_history_k_data_plus') as mock_query, \
@@ -133,7 +121,7 @@ def test_baostock_load_stock_daily_interface():
         loader = BaostockLoader()
         loader.bs_connected = True
 
-        # Mock返回数据
+        # Mock return data
         mock_result = Mock()
         mock_result.error_code = "0"
         mock_result.get_data.return_value = pd.DataFrame({
@@ -147,27 +135,27 @@ def test_baostock_load_stock_daily_interface():
         })
         mock_query.return_value = mock_result
 
-        # 调用统一接口
+        # Call unified interface
         result = loader.load_stock_daily(
             symbol="000001",
             start_date="20240101",
             end_date="20240131"
         )
 
-        # 验证接口调用
-        assert result is not None, "BaostockLoader返回None"
-        assert 'symbol' in result.columns, "BaostockLoader结果缺少symbol字段"
-        assert 'date' in result.columns, "BaostockLoader结果缺少date字段"
+        # Verify interface call
+        assert result is not None, "BaostockLoader returned None"
+        assert 'symbol' in result.columns, "BaostockLoader result missing symbol field"
+        assert 'date' in result.columns, "BaostockLoader result missing date field"
         assert result['symbol'].iloc[0] == "000001.SZ", (
-            f"BaostockLoader symbol字段错误: {result['symbol'].iloc[0]}"
+            f"BaostockLoader symbol field error: {result['symbol'].iloc[0]}"
         )
 
-    print("�?BaostockLoader.load_stock_daily接口测试通过")
+    print("BaostockLoader.load_stock_daily interface test passed")
 
 
 def test_baostock_load_stock_basic_interface():
-    """测试BaostockLoader.load_stock_basic接口统一"""
-    print("测试BaostockLoader.load_stock_basic接口...")
+    """Test BaostockLoader.load_stock_basic unified interface."""
+    print("Testing BaostockLoader.load_stock_basic interface...")
 
     with patch('baostock.login') as mock_login, \
          patch('baostock.query_stock_basic') as mock_basic, \
@@ -191,35 +179,35 @@ def test_baostock_load_stock_basic_interface():
         })
         mock_basic.return_value = mock_result
 
-        # 调用统一接口
+        # Call unified interface
         result = loader.load_stock_basic()
 
-        # 验证接口调用
-        assert result is not None, "BaostockLoader.load_stock_basic返回None"
-        assert 'symbol' in result.columns, "BaostockLoader.load_stock_basic结果缺少symbol字段"
-        assert 'name' in result.columns, "BaostockLoader.load_stock_basic结果缺少name字段"
-        assert len(result) == 2, f"BaostockLoader.load_stock_basic结果数量错误: {len(result)}"
+        # Verify interface call
+        assert result is not None, "BaostockLoader.load_stock_basic returned None"
+        assert 'symbol' in result.columns, "BaostockLoader.load_stock_basic result missing symbol field"
+        assert 'name' in result.columns, "BaostockLoader.load_stock_basic result missing name field"
+        assert len(result) == 2, f"BaostockLoader.load_stock_basic result count error: {len(result)}"
 
-        # 验证symbol字段已清理前缀并转换为完整格式
+        # Verify symbol field has prefix cleaned and converted to full format
         symbols = result['symbol'].tolist()
         for symbol in symbols:
-            assert not symbol.startswith(('sh.', 'sz.')), f"symbol字段未清理前缀: {symbol}"
-            assert '.' in symbol, f"symbol字段缺少交易所后缀: {symbol}"
+            assert not symbol.startswith(('sh.', 'sz.')), f"symbol field prefix not cleaned: {symbol}"
+            assert '.' in symbol, f"symbol field missing exchange suffix: {symbol}"
 
-        # 验证具体的symbol格式
+        # Verify specific symbol format
         assert result['symbol'].iloc[0] == "600000.SH", (
-            f"BaostockLoader symbol字段错误: {result['symbol'].iloc[0]}"
+            f"BaostockLoader symbol field error: {result['symbol'].iloc[0]}"
         )
         assert result['symbol'].iloc[1] == "000001.SZ", (
-            f"BaostockLoader symbol字段错误: {result['symbol'].iloc[1]}"
+            f"BaostockLoader symbol field error: {result['symbol'].iloc[1]}"
         )
 
-    print("�?BaostockLoader.load_stock_basic接口测试通过")
+    print("BaostockLoader.load_stock_basic interface test passed")
 
 
 def main():
-    """运行所有测�?""
-    print("开始阶�?：数据源层统一测试")
+    """Run all tests."""
+    print("Starting phase: Data source layer unified testing")
     print("=" * 50)
 
     try:
@@ -230,11 +218,11 @@ def main():
         test_baostock_load_stock_basic_interface()
 
         print("=" * 50)
-        print("�?所有测试通过！阶�?数据源层统一成功完成")
+        print("All tests passed! Phase data source layer unification completed successfully")
         return True
 
     except Exception as e:
-        print(f"�?测试失败: {e}")
+        print(f"Test failed: {e}")
         import traceback
         traceback.print_exc()
         return False

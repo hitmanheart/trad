@@ -15,7 +15,7 @@ from typing import Any, Protocol
 import numpy as np
 
 from zinfra.base.audit import generate_trace_id
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 
 class RewardType(Enum):
@@ -180,7 +180,7 @@ class DrawdownPenaltyFunction(BaseRewardFunction):
 
 class RewardMechanism(UnifiedBaseManager):
     """奖励机制
-    
+
     提供统一的奖励计算和管理功能，包括：
     - 多种奖励函数组合
     - 奖励信号生成和跟踪
@@ -196,7 +196,7 @@ class RewardMechanism(UnifiedBaseManager):
         **kwargs,
     ):
         """初始化奖励机制
-        
+
         Args:
             config: 配置字典
             config_manager: 配置管理器
@@ -267,7 +267,7 @@ class RewardMechanism(UnifiedBaseManager):
         weight: float | None = None,
     ) -> None:
         """注册奖励函数
-        
+
         Args:
             name: 函数名称
             reward_function: 奖励函数实例
@@ -294,14 +294,14 @@ class RewardMechanism(UnifiedBaseManager):
         reward_types: list[str] | None = None,
     ) -> RewardSignal:
         """计算综合奖励
-        
+
         Args:
             state: 当前状态
             action: 执行的动作
             next_state: 下一状态
             context: 上下文信息
             reward_types: 指定使用的奖励类型
-            
+
         Returns:
             奖励信号
 
@@ -394,10 +394,10 @@ class RewardMechanism(UnifiedBaseManager):
 
     def get_reward_function(self, name: str) -> RewardFunction | None:
         """获取奖励函数
-        
+
         Args:
             name: 函数名称
-            
+
         Returns:
             奖励函数实例
 
@@ -406,11 +406,11 @@ class RewardMechanism(UnifiedBaseManager):
 
     def update_reward_weight(self, name: str, weight: float) -> bool:
         """更新奖励函数权重
-        
+
         Args:
             name: 函数名称
             weight: 新权重
-            
+
         Returns:
             是否更新成功
 
@@ -428,11 +428,11 @@ class RewardMechanism(UnifiedBaseManager):
         reward_type: RewardType | None = None,
     ) -> list[dict[str, Any]]:
         """获取奖励历史
-        
+
         Args:
             limit: 限制返回数量
             reward_type: 过滤奖励类型
-            
+
         Returns:
             奖励历史列表
 
@@ -451,7 +451,7 @@ class RewardMechanism(UnifiedBaseManager):
 
     def get_reward_statistics(self) -> dict[str, Any]:
         """获取奖励统计信息
-        
+
         Returns:
             统计信息字典
 
@@ -485,11 +485,11 @@ class RewardMechanism(UnifiedBaseManager):
         optimization_window: int = 100,
     ) -> dict[str, float]:
         """优化奖励函数权重
-        
+
         Args:
             target_metric: 目标优化指标
             optimization_window: 优化窗口大小
-            
+
         Returns:
             优化后的权重字典
 
@@ -536,10 +536,10 @@ class RewardMechanism(UnifiedBaseManager):
 
     def clear_history(self, keep_recent: int = 0) -> int:
         """清理奖励历史
-        
+
         Args:
             keep_recent: 保留最近的记录数量
-            
+
         Returns:
             清理的记录数量
 

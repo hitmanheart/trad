@@ -1,7 +1,8 @@
 """
 数据源symbol格式契约测试
 
-验证BaostockLoader和AkshareLoader输出的symbol字段格式统一�?确保所有数据源都输出完整的股票代码格式（如"000001.SZ"�?"""
+验证BaostockLoader和AkshareLoader输出的symbol字段格式统一性，确保所有数据源都输出完整的股票代码格式（如"000001.SZ"）。
+"""
 
 from unittest.mock import Mock, patch
 
@@ -82,20 +83,20 @@ class TestSymbolFormatContract:
                 '代码': ['000001', '600000'],
                 '名称': ['平安银行', '浦发银行'],
                 '最新价': [10.5, 11.2],
-                '涨跌�?: [1.5, 2.1],
-                '成交�?: [1000, 2000],
-                '成交�?: [10500, 22400]
+                '涨跌幅': [1.5, 2.1],
+                '成交量': [1000, 2000],
+                '成交额': [10500, 22400]
             })
 
             # Mock fetch_stock_data
             mock_hist.return_value = pd.DataFrame({
                 '日期': ['2024-01-01'],
-                '开�?: [10.0],
-                '最�?: [11.0],
-                '最�?: [9.0],
+                '开盘': [10.0],
+                '最高': [11.0],
+                '最低': [9.0],
                 '收盘': [10.5],
-                '成交�?: [1000],
-                '成交�?: [10500]
+                '成交量': [1000],
+                '成交额': [10500]
             })
 
             loader = AkshareLoader()
@@ -123,7 +124,7 @@ class TestSymbolFormatContract:
             assert len(symbol.split('.')[0]) == 6, f"symbol代码部分长度错误: {symbol}"
 
     def test_cross_loader_symbol_consistency(self):
-        """测试跨数据源symbol格式一致性契�?""
+        """测试跨数据源symbol格式一致性契约"""
         with patch('trad_data.sources.baostock.baostock_loader.bs') as mock_bs, \
              patch('akshare.stock_zh_a_spot_em') as mock_spot:
 
@@ -146,9 +147,9 @@ class TestSymbolFormatContract:
                 '代码': ['000001'],
                 '名称': ['平安银行'],
                 '最新价': [10.5],
-                '涨跌�?: [1.5],
-                '成交�?: [1000],
-                '成交�?: [10500]
+                '涨跌幅': [1.5],
+                '成交量': [1000],
+                '成交额': [10500]
             })
 
             baostock_loader = BaostockLoader()
@@ -159,11 +160,13 @@ class TestSymbolFormatContract:
             baostock_result = baostock_loader.load_stock_basic()
             akshare_result = akshare_loader.fetch_stock_list()
 
-            # 契约验证：两个数据源的symbol格式必须一�?            baostock_symbol = baostock_result['symbol'].iloc[0]
+            # 契约验证：两个数据源的symbol格式必须一致
+            baostock_symbol = baostock_result['symbol'].iloc[0]
             akshare_symbol = akshare_result['symbol'].iloc[0]
 
-            # 验证格式一致�?            assert baostock_symbol == akshare_symbol, (
-                f"数据源symbol格式不一�? {baostock_symbol} vs {akshare_symbol}"
+            # 验证格式一致
+            assert baostock_symbol == akshare_symbol, (
+                f"数据源symbol格式不一致 {baostock_symbol} vs {akshare_symbol}"
             )
 
             # 验证都符合统一格式规范
@@ -173,7 +176,7 @@ class TestSymbolFormatContract:
                 assert len(symbol.split('.')[0]) == 6, f"symbol代码部分长度错误: {symbol}"
 
     def test_symbol_format_regression(self):
-        """测试symbol格式回归契约 - 确保不会退回到6位数字格�?""
+        """测试symbol格式回归契约 - 确保不会退回到6位数字格式"""
         with patch('trad_data.sources.baostock.baostock_loader.bs') as mock_bs:
             mock_bs.login.return_value = Mock(error_code="0")
             mock_result = Mock()
@@ -195,8 +198,10 @@ class TestSymbolFormatContract:
             result = loader.load_stock_daily("000001.SZ", "20240101", "20240131")
             symbol = result['symbol'].iloc[0]
 
-            # 回归测试：确保不�?位数字格�?            assert not (len(symbol) == 6 and symbol.isdigit()), f"symbol退回到6位数字格�? {symbol}"
+            # 回归测试：确保不是6位数字格式
+            assert not (len(symbol) == 6 and symbol.isdigit()), f"symbol退回到6位数字格式 {symbol}"
 
-            # 确保是完整格�?            assert '.' in symbol and symbol.endswith(('.SH', '.SZ')), (
+            # 确保是完整格式
+            assert '.' in symbol and symbol.endswith(('.SH', '.SZ')), (
                 f"symbol不是完整格式: {symbol}"
             )

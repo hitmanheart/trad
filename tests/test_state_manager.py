@@ -1,6 +1,6 @@
-"""测试状态管理器
+"""Test state manager
 
-提供统一的测试状态管理和清理机制，确保测试间的完全隔离。"""
+Provide unified test state management and cleanup mechanism to ensure complete isolation between tests."""
 
 import logging
 import threading
@@ -9,14 +9,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Optional, Protocol
 
-import zinfra.persistence.unified_data_manager
-
 logger = logging.getLogger(__name__)
 
 
 @dataclass
 class TestContext:
-    """测试上下文"""
+    """Test context"""
 
     test_name: str
     test_id: str
@@ -28,24 +26,24 @@ class TestContext:
 
     @property
     def reset_components(self) -> list[str]:
-        """重置的组件列表（兼容性属性）"""
+        """Reset components list (compatibility property)"""
         return self.singletons_reset
 
 
 class SingletonResetter(Protocol):
-    """单例重置器协议"""
+    """Singleton resetter protocol"""
 
     def reset_instance(self) -> None: ...
 
 
 class TestStateManager:
-    """测试状态管理器
+    """Test state manager
 
-    负责管理测试环境的状态隔离，包括：
-    - 单例实例重置
-    - 缓存清理
-    - 容器状态隔离
-    - 全局变量重置
+    Responsible for managing test environment state isolation, including:
+    - Singleton instance reset
+    - Cache clearing
+    - Container state isolation
+    - Global variable reset
     """
 
     _instance: Optional["TestStateManager"] = None
@@ -59,7 +57,7 @@ class TestStateManager:
 
     @classmethod
     def get_instance(cls) -> "TestStateManager":
-        """获取单例实例"""
+        """Get singleton instance"""
         if cls._instance is None:
             with cls._lock:
                 if cls._instance is None:
@@ -67,34 +65,34 @@ class TestStateManager:
         return cls._instance
 
     def register_singleton_resetter(self, name: str, resetter: SingletonResetter) -> None:
-        """注册单例重置器"""
+        """Register singleton resetter"""
         self._singleton_resetters[name] = resetter
-        self.logger.debug(f"注册单例重置器: {name}")
+        self.logger.debug(f"Register singleton resetter: {name}")
 
     def register_cache_clearer(self, name: str, clearer: Any) -> None:
-        """注册缓存清理器"""
+        """Register cache clearer"""
         self._cache_clearers[name] = clearer
-        self.logger.debug(f"注册缓存清理器: {name}")
+        self.logger.debug(f"Register cache clearer: {name}")
 
     def reset_all_singletons(self) -> list[str]:
-        """重置所有已注册的单例"""
+        """Reset all registered singletons"""
         reset_list = []
 
         for name, resetter in self._singleton_resetters.items():
             try:
                 resetter.reset_instance()
                 reset_list.append(name)
-                self.logger.debug(f"重置单例: {name}")
+                self.logger.debug(f"Reset singleton: {name}")
             except Exception as e:
-                self.logger.warning(f"重置单例 {name} 失败: {e}")
+                self.logger.warning(f"Failed to reset singleton {name}: {e}")
 
-        # 重置已知的全局单例
+        # Reset known global singletons
         self._reset_known_singletons(reset_list)
 
         return reset_list
 
     def clear_all_caches(self) -> list[str]:
-        """清理所有已注册的缓存"""
+        """Clear all registered caches"""
         cleared_list = []
 
         for name, clearer in self._cache_clearers.items():
@@ -107,34 +105,34 @@ class TestStateManager:
                     clearer()
 
                 cleared_list.append(name)
-                self.logger.debug(f"清理缓存: {name}")
+                self.logger.debug(f"Clear cache: {name}")
             except Exception as e:
-                self.logger.warning(f"清理缓存 {name} 失败: {e}")
+                self.logger.warning(f"Failed to clear cache {name}: {e}")
 
         return cleared_list
 
     def _reset_known_singletons(self, reset_list: list[str]) -> None:
-        """重置已知的系统单例"""
+        """Reset known system singletons"""
         try:
-            # 重置AppConfig全局实例
+            # Reset AppConfig global instance
             from zinfra.app_config import reset_app
 
             reset_app()
             reset_list.append("AppConfig")
         except Exception as e:
-            self.logger.debug(f"重置AppConfig失败: {e}")
+            self.logger.debug(f"Failed to reset AppConfig: {e}")
 
         try:
-            # 重置Container
-            from zinfra.di import reset_container
+            # Reset Container
+            from zinfra.di.bootstrap import reset_container
 
             reset_container()
             reset_list.append("Container")
         except Exception as e:
-            self.logger.debug(f"重置Container失败: {e}")
+            self.logger.debug(f"Failed to reset Container: {e}")
 
         try:
-            # 重置UnifiedDataManagerFactory
+            # Reset UnifiedDataManagerFactory
             from zinfra.persistence.unified_data_manager_factory import (
                 get_unified_data_manager_factory,
             )
@@ -142,76 +140,73 @@ class TestStateManager:
             get_unified_data_manager_factory().clear_instances()
             reset_list.append("UnifiedDataManagerFactory")
         except Exception as e:
-            self.logger.debug(f"重置UnifiedDataManagerFactory失败: {e}")
+            self.logger.debug(f"Failed to reset UnifiedDataManagerFactory: {e}")
 
         try:
-            # 重置UnifiedDataManager全局实例
-            if hasattr(zinfra.persistence.unified_data_manager, "_unified_data_manager"):
-                # 重置统一数据管理器实例（已迁移到 zinfra）
-                zinfra.persistence.unified_data_manager._unified_data_manager = None
-                reset_list.append("UnifiedDataManager")
-        except Exception as e:
-            self.logger.debug(f"重置UnifiedDataManager失败: {e}")
-
-        try:
-            # 重置PathConfig
+            # Reset PathConfig
             from config.path_config import reset_path_config
 
             reset_path_config()
             reset_list.append("PathConfig")
         except Exception as e:
-            self.logger.debug(f"重置PathConfig失败: {e}")
+            self.logger.debug(f"Failed to reset PathConfig: {e}")
 
         try:
-            # 重置AppBootstrap
-            from zservices.bootstrap.app_bootstrap import reset_app as reset_bootstrap
-
-            reset_bootstrap()
-            reset_list.append("AppBootstrap")
+            # Reset AppBootstrap
+            # Using dynamic import to avoid basedpyright issues
+            try:
+                import importlib
+                app_bootstrap_module = importlib.import_module("zservices.bootstrap.app_bootstrap")
+                reset_app_func = app_bootstrap_module.reset_app
+                reset_app_func()
+                reset_list.append("AppBootstrap")
+            except (ImportError, AttributeError) as e:
+                # Fallback if the import or function access fails
+                self.logger.debug(f"Failed to dynamically import reset_app from zservices.bootstrap.app_bootstrap: {e}")
         except Exception as e:
-            self.logger.debug(f"重置AppBootstrap失败: {e}")
+            self.logger.debug(f"Failed to reset AppBootstrap: {e}")
 
         try:
-            # 重置ServiceLocator
-            from zinfra.service_locator import ServiceLocator
+            # Reset ServiceLocator
+            from zinfra.di.service_locator import reset_service_locator
 
-            ServiceLocator.clear()
+            reset_service_locator()
             reset_list.append("ServiceLocator")
         except Exception as e:
-            self.logger.debug(f"重置ServiceLocator失败: {e}")
+            self.logger.debug(f"Failed to reset ServiceLocator: {e}")
 
         try:
-            # 重置ModelPersistenceFactory缓存
+            # Reset ModelPersistenceFactory cache
             from zinfra.persistence.model_persistence_factory import ModelPersistenceFactory
 
             ModelPersistenceFactory.clear_cache()
             reset_list.append("ModelPersistenceFactory")
         except Exception as e:
-            self.logger.debug(f"重置ModelPersistenceFactory失败: {e}")
+            self.logger.debug(f"Failed to reset ModelPersistenceFactory: {e}")
 
         try:
-            # 重置缓存管理器
+            # Reset cache manager
             from zinfra.web_performance.unified_cache_engine import get_unified_cache_engine
 
             cache_manager = get_unified_cache_engine()
             cache_manager.clear()
             reset_list.append("UnifiedCacheEngine")
         except Exception as e:
-            self.logger.debug(f"重置UnifiedCacheEngine失败: {e}")
+            self.logger.debug(f"Failed to reset UnifiedCacheEngine: {e}")
 
     @contextmanager
     def isolate_test_environment(self, test_name: str):
-        """创建隔离的测试环境上下文"""
+        """Create isolated test environment context"""
         test_id = f"{test_name}_{int(time.time() * 1000)}"
         start_time = time.time()
 
-        self.logger.info(f"开始测试环境隔离: {test_name}")
+        self.logger.info(f"Start test environment isolation: {test_name}")
 
-        # 重置状态
+        # Reset state
         singletons_reset = self.reset_all_singletons()
         caches_cleared = self.clear_all_caches()
 
-        # 创建测试上下文
+        # Create test context
         context = TestContext(
             test_name=test_name,
             test_id=test_id,
@@ -225,38 +220,38 @@ class TestStateManager:
         try:
             yield context
         finally:
-            # 清理测试环境
+            # Clean up test environment
             self.cleanup_test_environment(context)
             if test_id in self._active_contexts:
                 del self._active_contexts[test_id]
 
     def cleanup_test_environment(self, context: TestContext) -> None:
-        """清理测试环境"""
+        """Clean up test environment"""
         duration = time.time() - context.start_time
 
-        # 再次清理状态（确保测试后的清洁）
+        # Clean up state again (ensure cleanliness after test)
         self.reset_all_singletons()
         self.clear_all_caches()
 
         self.logger.info(
-            f"测试环境清理完成: {context.test_name}, "
-            f"耗时: {duration:.2f}s, "
-            f"重置单例: {len(context.singletons_reset)}, "
-            f"清理缓存: {len(context.caches_cleared)}"
+            f"Test environment cleanup completed: {context.test_name}, "
+            f"Duration: {duration:.2f}s, "
+            f"Reset singletons: {len(context.singletons_reset)}, "
+            f"Clear caches: {len(context.caches_cleared)}"
         )
 
     def get_active_contexts(self) -> dict[str, TestContext]:
-        """获取活跃的测试上下文"""
+        """Get active test contexts"""
         return self._active_contexts.copy()
 
     @classmethod
     def reset_manager(cls) -> None:
-        """重置管理器实例（仅用于测试）"""
+        """Reset manager instance (for testing only)"""
         with cls._lock:
             cls._instance = None
 
 
-# 全局实例
+# Global instance
 def get_test_state_manager() -> TestStateManager:
-    """获取测试状态管理器实例"""
+    """Get test state manager instance"""
     return TestStateManager.get_instance()

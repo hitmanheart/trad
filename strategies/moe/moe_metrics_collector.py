@@ -57,7 +57,7 @@ class MoEMetrics:
 
 class MoEMetricsCollector:
     """MoE性能指标采集器
-    
+
     负责收集、存储和分析MoE系统的运行指标，
     支持实时监控和历史数据分析。
     """
@@ -80,10 +80,10 @@ class MoEMetricsCollector:
 
     def record_selection_start(self, trace_id: str) -> dict[str, Any]:
         """记录选股开始时间点
-        
+
         Args:
             trace_id: 请求追踪ID
-            
+
         Returns:
             包含开始时间的上下文信息
 
@@ -109,7 +109,7 @@ class MoEMetricsCollector:
         error_details: list[str] = None,
     ) -> None:
         """记录选股完成指标
-        
+
         Args:
             context: record_selection_start返回的上下文
             selected_stocks: 选中的股票列表
@@ -152,7 +152,7 @@ class MoEMetricsCollector:
         accuracy_score: float,
     ) -> None:
         """记录实际表现反馈
-        
+
         Args:
             trace_id: 请求追踪ID
             actual_performance: 实际表现
@@ -179,11 +179,11 @@ class MoEMetricsCollector:
         include_incomplete: bool = False,
     ) -> pd.DataFrame:
         """获取最近的指标数据
-        
+
         Args:
             hours: 获取最近多少小时的数据
             include_incomplete: 是否包含不完整的数据（缺少反馈的）
-            
+
         Returns:
             包含指标数据的DataFrame
 
@@ -213,10 +213,10 @@ class MoEMetricsCollector:
 
     def get_performance_summary(self, hours: int = 24) -> dict[str, Any]:
         """获取性能摘要统计
-        
+
         Args:
             hours: 统计最近多少小时的数据
-            
+
         Returns:
             性能摘要字典
 
@@ -255,11 +255,11 @@ class MoEMetricsCollector:
         current_hours: int = 24,
     ) -> dict[str, Any]:
         """与基线指标进行对比
-        
+
         Args:
             baseline_metrics: 基线指标数据
             current_hours: 当前数据的时间范围
-            
+
         Returns:
             对比结果字典
 
@@ -348,11 +348,11 @@ class MoEMetricsCollector:
         format: str = "json",
     ) -> str:
         """导出指标数据
-        
+
         Args:
             hours: 导出最近多少小时的数据
             format: 导出格式 ('json' 或 'csv')
-            
+
         Returns:
             导出的数据字符串
 

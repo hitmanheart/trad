@@ -13,7 +13,7 @@ from enum import Enum
 from typing import Any, Protocol
 
 from zinfra.base.audit import generate_trace_id
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 
 class TrainingStatus(Enum):
@@ -53,7 +53,7 @@ class TrainingTask(Protocol):
 
 class TrainingCoordinator(UnifiedBaseManager):
     """训练协调器
-    
+
     统一管理和协调训练流程，提供：
     - 训练任务调度
     - 资源管理
@@ -69,7 +69,7 @@ class TrainingCoordinator(UnifiedBaseManager):
         **kwargs,
     ):
         """初始化训练协调器
-        
+
         Args:
             config: 配置字典
             config_manager: 配置管理器
@@ -112,13 +112,13 @@ class TrainingCoordinator(UnifiedBaseManager):
         metadata: dict[str, Any] | None = None,
     ) -> str:
         """提交训练任务
-        
+
         Args:
             task: 训练任务实例
             task_id: 任务ID，如果不提供则自动生成
             priority: 任务优先级
             metadata: 任务元数据
-            
+
         Returns:
             任务ID
 
@@ -148,10 +148,10 @@ class TrainingCoordinator(UnifiedBaseManager):
 
     def get_task_status(self, task_id: str) -> TrainingStatus | None:
         """获取任务状态
-        
+
         Args:
             task_id: 任务ID
-            
+
         Returns:
             任务状态，如果任务不存在则返回None
 
@@ -160,10 +160,10 @@ class TrainingCoordinator(UnifiedBaseManager):
 
     def get_task_progress(self, task_id: str) -> float | None:
         """获取任务进度
-        
+
         Args:
             task_id: 任务ID
-            
+
         Returns:
             任务进度 (0.0-1.0)，如果任务不存在则返回None
 
@@ -180,10 +180,10 @@ class TrainingCoordinator(UnifiedBaseManager):
 
     def pause_task(self, task_id: str) -> bool:
         """暂停训练任务
-        
+
         Args:
             task_id: 任务ID
-            
+
         Returns:
             是否成功暂停
 
@@ -204,10 +204,10 @@ class TrainingCoordinator(UnifiedBaseManager):
 
     def resume_task(self, task_id: str) -> bool:
         """恢复训练任务
-        
+
         Args:
             task_id: 任务ID
-            
+
         Returns:
             是否成功恢复
 
@@ -228,10 +228,10 @@ class TrainingCoordinator(UnifiedBaseManager):
 
     def cancel_task(self, task_id: str) -> bool:
         """取消训练任务
-        
+
         Args:
             task_id: 任务ID
-            
+
         Returns:
             是否成功取消
 
@@ -252,10 +252,10 @@ class TrainingCoordinator(UnifiedBaseManager):
 
     def get_task_result(self, task_id: str) -> dict[str, Any] | None:
         """获取任务结果
-        
+
         Args:
             task_id: 任务ID
-            
+
         Returns:
             任务结果，如果任务未完成或不存在则返回None
 
@@ -267,7 +267,7 @@ class TrainingCoordinator(UnifiedBaseManager):
 
     def get_all_tasks_status(self) -> dict[str, dict[str, Any]]:
         """获取所有任务状态概览
-        
+
         Returns:
             任务状态字典
 
@@ -284,10 +284,10 @@ class TrainingCoordinator(UnifiedBaseManager):
 
     def cleanup_completed_tasks(self, keep_results: bool = True) -> int:
         """清理已完成的任务
-        
+
         Args:
             keep_results: 是否保留任务结果
-            
+
         Returns:
             清理的任务数量
 
@@ -315,7 +315,7 @@ class TrainingCoordinator(UnifiedBaseManager):
 
     def get_resource_usage(self) -> dict[str, Any]:
         """获取资源使用情况
-        
+
         Returns:
             资源使用统计
 

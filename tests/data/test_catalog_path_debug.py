@@ -13,24 +13,26 @@ from trad_data.metadata.metadata_config import DATA_TYPE_CONFIGS, get_data_type_
 
 
 def test_path_configuration():
-    "测试è·¯å¾éç½®é®é¢"
-    print("=== CatalogServiceè·¯å¾éç½®è°è¯ ===")
+    "测试路径配置问题"
+    print("=== CatalogService路径配置调试 ===")
 
-    # 1. æ£æ¥DATA_TYPE_CONFIGSä¸­stock_dailyçéç½?    print("\n1. æ£æ¥DATA_TYPE_CONFIGSéç½®:")
+    # 1. 检查DATA_TYPE_CONFIGS中stock_daily的配置
+    print("\n1. 检查DATA_TYPE_CONFIGS配置:")
     try:
         stock_daily_config = get_data_type_config("stock_daily")
         configured_path = stock_daily_config["data_directory"]
-        print(f"  éç½®çæ°æ®ç®å½? {configured_path}")
-        print(f"  éç½®è·¯å¾å­å¨: {Path(configured_path).exists()}")
+        print(f"  配置的数据目录: {configured_path}")
+        print(f"  配置路径存在: {Path(configured_path).exists()}")
 
         if Path(configured_path).exists():
             csv_files = list(Path(configured_path).rglob("*.csv"))
-            print(f"  éç½®è·¯å¾ä¸CSVæä»¶æ? {len(csv_files)}")
+            print(f"  配置路径下CSV文件数: {len(csv_files)}")
 
     except Exception as e:
-        print(f"  è·åstock_dailyéç½®å¤±è´¥: {e}")
+        print(f"  获取stock_daily配置失败: {e}")
 
-    # 2. æ£æ¥å®éæ°æ®å­å¨è·¯å¾?    print("\n2. æ£æ¥å®éæ°æ®å­å¨è·¯å¾?")
+    # 2. 检查实际数据存在路径
+    print("\n2. 检查实际数据存在路径:")
     actual_paths = [
         "/app/trad_data/unified/raw/stock/daily",
         "/app/data/trad_data/unified/raw/stock/daily",
@@ -39,50 +41,50 @@ def test_path_configuration():
 
     for path_str in actual_paths:
         path = Path(path_str)
-        print(f"  è·¯å¾: {path_str}")
-        print(f"    å­å¨: {path.exists()}")
+        print(f"  路径: {path_str}")
+        print(f"    存在: {path.exists()}")
         if path.exists():
             csv_files = list(path.rglob("*.csv"))
-            print(f"    CSVæä»¶æ? {len(csv_files)}")
+            print(f"    CSV文件数: {len(csv_files)}")
             if csv_files:
-                print(f"    ç¤ºä¾æä»¶: {csv_files[0]}")
+                print(f"    示例文件: {csv_files[0]}")
 
-    # 3. 测试CatalogServiceæ«æ
-    print("\n3. 测试CatalogServiceæ«æ:")
+    # 3. 测试CatalogService扫描
+    print("\n3. 测试CatalogService扫描:")
     try:
-        from zinfra.interfaces.data_catalog_service import IDataCatalogService
-
         from zinfra.di.bootstrap import get_initialized_container
+        from zinfra.interfaces.data_catalog_service import IDataCatalogService
 
         container = get_initialized_container()
         catalog_service = container.get(IDataCatalogService)
         entries = catalog_service.scan_data_directory("stock_daily")
-        print(f"  CatalogServiceæ«æå°çæç®æ? {len(entries)}")
+        print(f"  CatalogService扫描结果数: {len(entries)}")
 
         if entries:
-            print(f"  ç¤ºä¾æç®: {entries[0].symbol} - {entries[0].file_path}")
+            print(f"  示例条目: {entries[0].symbol} - {entries[0].file_path}")
 
     except Exception as e:
-        print(f"  CatalogServiceæ«æå¤±è´¥: {e}")
+        print(f"  CatalogService扫描失败: {e}")
 
-    # 4. ä®å¤å»ºè®®
-    print("\n4. è·¯å¾éç½®åæ:")
-    print("  é®é¢åæ: éç½®è·¯å¾ä¸å®éå­å¨è·¯å¾ä¸å¹é")
-    print("  éç½®è·¯å¾: /app/data/trad_data/unified/raw/stock/daily")
-    print("  å®éè·¯å¾: /app/trad_data/unified/raw/stock/daily")
-    print("  å·®å¼: éç½®ä¸­å¤äºä¸å±?'data' ç®å½")
+    # 4. 路径配置建议
+    print("\n4. 路径配置建议:")
+    print("  推荐配置: 确保路径与实际存在路径一致")
+    print("  配置路径: /app/data/trad_data/unified/raw/stock/daily")
+    print("  实际路径: /app/trad_data/unified/raw/stock/daily")
+    print("  差异: 配置中多了'data' 目录")
 
-    # 5. æ£æ¥æææ°æ®类åçè·¯å¾éç½�?    print("\n5. æ£æ¥æææ°æ®类åçè·¯å¾éç½�?")
+    # 5. 检查所有数据类型的路径配置
+    print("\n5. 检查所有数据类型的路径配置:")
     for data_type, config in DATA_TYPE_CONFIGS.items():
         configured_path = config.get("data_directory", "")
         path_exists = Path(configured_path).exists()
-        print(f"  {data_type}: {configured_path} (å­å¨: {path_exists})")
+        print(f"  {data_type}: {configured_path} (存在: {path_exists})")
 
         if not path_exists:
-            # å°è¯ä®æ­£è·¯å¾
+            # 尝试修正路径
             corrected_path = configured_path.replace("/app/data/trad_data/", "/app/trad_data/")
             corrected_exists = Path(corrected_path).exists()
-            print(f"    ä®æ­£è·¯å¾: {corrected_path} (å­å¨: {corrected_exists})")
+            print(f"    修正路径: {corrected_path} (存在: {corrected_exists})")
 
 
 if __name__ == "__main__":

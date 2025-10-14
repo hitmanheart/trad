@@ -34,7 +34,7 @@ class ServiceNotFoundError(Exception):
 
 class ServiceRegistry:
     """服务注册表
-    
+
     提供线程安全的服务注册和发现机制。
     支持单例模式、工厂模式和原型模式。
     """
@@ -55,7 +55,7 @@ class ServiceRegistry:
         singleton: bool = True,
     ) -> None:
         """注册服务实例
-        
+
         Args:
             service_name: 服务名称
             service_instance: 服务实例
@@ -84,7 +84,7 @@ class ServiceRegistry:
         singleton: bool = True,
     ) -> None:
         """注册服务工厂
-        
+
         Args:
             service_name: 服务名称
             factory: 服务工厂函数
@@ -105,13 +105,13 @@ class ServiceRegistry:
 
     def get_service(self, service_name: str) -> Any:
         """获取服务实例
-        
+
         Args:
             service_name: 服务名称
-            
+
         Returns:
             服务实例
-            
+
         Raises:
             ServiceNotFoundError: 服务未找到
             CircularDependencyError: 循环依赖
@@ -159,10 +159,10 @@ class ServiceRegistry:
 
     def has_service(self, service_name: str) -> bool:
         """检查服务是否已注册
-        
+
         Args:
             service_name: 服务名称
-            
+
         Returns:
             是否已注册
 
@@ -176,7 +176,7 @@ class ServiceRegistry:
 
     def unregister_service(self, service_name: str) -> None:
         """注销服务
-        
+
         Args:
             service_name: 服务名称
 
@@ -209,7 +209,7 @@ class ServiceRegistry:
 
     def get_registered_services(self) -> list[str]:
         """获取所有已注册的服务名称
-        
+
         Returns:
             服务名称列表
 
@@ -223,7 +223,7 @@ class ServiceRegistry:
 
     def health_check(self) -> dict[str, Any]:
         """服务注册表健康检查
-        
+
         Returns:
             健康检查结果
 
@@ -246,7 +246,7 @@ _registry_lock = threading.Lock()
 
 def get_global_registry() -> ServiceRegistry:
     """获取全局服务注册表实例
-    
+
     Returns:
         全局服务注册表
 

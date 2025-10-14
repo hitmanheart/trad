@@ -16,7 +16,7 @@ class BusinessRuleValidator:
 
     def register_custom_validator(self, name: str, validator: Callable) -> None:
         """注册自定义验证器
-        
+
         Args:
             name: 验证器名称
             validator: 验证器函数
@@ -28,11 +28,11 @@ class BusinessRuleValidator:
         self, data: dict[str, Any], rules: list[dict[str, Any]],
     ) -> list[str]:
         """验证业务规则
-        
+
         Args:
             data: 待验证数据
             rules: 业务规则列表
-            
+
         Returns:
             错误信息列表
 
@@ -55,11 +55,11 @@ class BusinessRuleValidator:
 
     def _validate_custom_rule(self, data: dict[str, Any], rule: dict[str, Any]) -> list[str]:
         """验证自定义规则
-        
+
         Args:
             data: 待验证数据
             rule: 自定义规则配置
-            
+
         Returns:
             错误信息列表
 
@@ -90,11 +90,11 @@ class BusinessRuleValidator:
 
     def _validate_conditional_rule(self, data: dict[str, Any], rule: dict[str, Any]) -> list[str]:
         """验证条件规则
-        
+
         Args:
             data: 待验证数据
             rule: 条件规则配置
-            
+
         Returns:
             错误信息列表
 
@@ -122,11 +122,11 @@ class BusinessRuleValidator:
 
     def _validate_range_rule(self, data: dict[str, Any], rule: dict[str, Any]) -> list[str]:
         """验证范围规则
-        
+
         Args:
             data: 待验证数据
             rule: 范围规则配置
-            
+
         Returns:
             错误信息列表
 
@@ -159,11 +159,11 @@ class BusinessRuleValidator:
 
     def _evaluate_condition(self, data: dict[str, Any], condition: dict[str, Any]) -> bool:
         """评估条件表达式
-        
+
         Args:
             data: 数据
             condition: 条件配置
-            
+
         Returns:
             条件是否满足
 

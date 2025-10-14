@@ -35,6 +35,7 @@ def cli(ctx, project_root: str, verbose: bool):
 
     # 设置日志级别
     import logging
+
     level = logging.DEBUG if verbose else logging.INFO
     logging.basicConfig(level=level, format="%(asctime)s - %(levelname)s - %(message)s")
 
@@ -269,7 +270,7 @@ def compatibility(ctx, check_performance, output):
         click.echo("📊 兼容性检查结果:")
         click.echo(f"  - 检查项: {report.total_checks}")
         click.echo(f"  - 通过: {report.passed_checks}")
-        click.echo(f"  - 成功率: {report.passed_checks/report.total_checks*100:.1f}%")
+        click.echo(f"  - 成功率: {report.passed_checks / report.total_checks * 100:.1f}%")
 
         error_count = len([i for i in report.issues if i.severity == "error"])
         warning_count = len([i for i in report.issues if i.severity == "warning"])
@@ -322,9 +323,13 @@ def rollback(ctx):
 
 @rollback.command()
 @click.argument("description")
-@click.option("--backup-type", "-t",
-              type=click.Choice(["full", "incremental", "differential", "snapshot"]),
-              default="full", help="备份类型")
+@click.option(
+    "--backup-type",
+    "-t",
+    type=click.Choice(["full", "incremental", "differential", "snapshot"]),
+    default="full",
+    help="备份类型",
+)
 @click.pass_context
 def create_point(ctx, description, backup_type):
     """创建回滚点"""
@@ -423,7 +428,7 @@ def list_points(ctx):
 
 @rollback.command()
 @click.pass_context
-def status(ctx):
+def rollback_status(ctx):
     """查看回滚状态"""
     project_root = ctx.obj["project_root"]
 

@@ -1,6 +1,6 @@
 """
-业务数据生成器
-为集成测试提供标准化的业务数据生成工具。
+Business data generator
+Provides standardized business data generation tools for integration tests.
 """
 
 import random
@@ -12,7 +12,7 @@ from typing import Any
 
 @dataclass
 class MarketData:
-    """市场数据结构"""
+    """Market data structure"""
 
     symbol: str
     timestamp: datetime
@@ -26,7 +26,7 @@ class MarketData:
 
 @dataclass
 class SignalData:
-    """信号数据结构"""
+    """Signal data structure"""
 
     symbol: str
     signal_type: str  # BUY, SELL, HOLD
@@ -38,7 +38,7 @@ class SignalData:
 
 @dataclass
 class PositionData:
-    """持仓数据结构"""
+    """Position data structure"""
 
     symbol: str
     quantity: int
@@ -49,13 +49,13 @@ class PositionData:
 
 
 class BusinessDataGenerator:
-    """业务数据生成器"""
+    """Business data generator"""
 
     def __init__(self, seed: int | None = None):
-        """初始化生成器
+        """Initialize generator
 
         Args:
-            seed: 随机种子，用于可重复的测试
+            seed: Random seed for reproducible tests
         """
         if seed is not None:
             random.seed(seed)
@@ -63,17 +63,17 @@ class BusinessDataGenerator:
         self.symbols = ["000001.SZ", "000002.SZ", "600000.SH", "600036.SH", "000858.SZ"]
 
     def generate_market_data(
-        self, symbol: str = None, days: int = 30, base_price: float = 100.0
+        self, symbol: str | None = None, days: int = 30, base_price: float = 100.0
     ) -> list[MarketData]:
-        """生成市场数据
+        """Generate market data
 
         Args:
-            symbol: 股票代码，默认随机选择
-            days: 生成天数
-            base_price: 基础价格
+            symbol: Stock symbol, randomly selected by default
+            days: Number of days to generate
+            base_price: Base price
 
         Returns:
-            市场数据列表
+            List of market data
         """
         if symbol is None:
             symbol = random.choice(self.symbols)
@@ -85,8 +85,8 @@ class BusinessDataGenerator:
         for i in range(days):
             date = start_date + timedelta(days=i)
 
-            # 生成价格波动
-            change_pct = random.uniform(-0.05, 0.05)  # ±5%波动
+            # Generate price fluctuations
+            change_pct = random.uniform(-0.05, 0.05)  # ±5% fluctuation
             open_price = current_price
 
             high_price = open_price * Decimal(str(1 + abs(change_pct) * random.uniform(0.5, 1.5)))
@@ -112,15 +112,15 @@ class BusinessDataGenerator:
 
         return data
 
-    def generate_signals(self, symbols: list[str] = None, count: int = 10) -> list[SignalData]:
-        """生成交易信号
+    def generate_signals(self, symbols: list[str] | None = None, count: int = 10) -> list[SignalData]:
+        """Generate trading signals
 
         Args:
-            symbols: 股票代码列表
-            count: 信号数量
+            symbols: List of stock symbols
+            count: Number of signals
 
         Returns:
-            信号数据列表
+            List of signal data
         """
         if symbols is None:
             symbols = self.symbols[:3]
@@ -146,15 +146,15 @@ class BusinessDataGenerator:
 
         return signals
 
-    def generate_positions(self, symbols: list[str] = None, count: int = 5) -> list[PositionData]:
-        """生成持仓数据
+    def generate_positions(self, symbols: list[str] | None = None, count: int = 5) -> list[PositionData]:
+        """Generate position data
 
         Args:
-            symbols: 股票代码列表
-            count: 持仓数量
+            symbols: List of stock symbols
+            count: Number of positions
 
         Returns:
-            持仓数据列表
+            List of position data
         """
         if symbols is None:
             symbols = self.symbols[:count]
@@ -180,7 +180,7 @@ class BusinessDataGenerator:
         return positions
 
     def generate_config_data(self) -> dict[str, Any]:
-        """生成配置数据"""
+        """Generate config data"""
         return {
             "trading": {
                 "max_position_size": 0.1,
@@ -197,7 +197,7 @@ class BusinessDataGenerator:
         }
 
     def generate_error_scenarios(self) -> list[dict[str, Any]]:
-        """生成错误场景数据"""
+        """Generate error scenario data"""
         return [
             {
                 "scenario": "network_timeout",
@@ -228,11 +228,11 @@ class BusinessDataGenerator:
 
 
 class TestDataFactory:
-    """测试数据工厂"""
+    """Test data factory"""
 
     @staticmethod
     def create_complete_workflow_data(seed: int = 42) -> dict[str, Any]:
-        """创建完整工作流测试数据"""
+        """Create complete workflow test data"""
         generator = BusinessDataGenerator(seed=seed)
 
         symbols = ["000001.SZ", "600000.SH", "000858.SZ"]
@@ -249,10 +249,10 @@ class TestDataFactory:
 
     @staticmethod
     def create_performance_test_data(scale: str = "medium") -> dict[str, Any]:
-        """创建性能测试数据
+        """Create performance test data
 
         Args:
-            scale: 数据规模 small/medium/large
+            scale: Data scale small/medium/large
         """
         scales = {
             "small": {"symbols": 10, "days": 30, "signals": 100},
@@ -268,5 +268,5 @@ class TestDataFactory:
             "symbols": symbols,
             "market_data_count": config["days"] * len(symbols),
             "signals_count": config["signals"],
-            "estimated_memory_mb": len(symbols) * config["days"] * 0.001,  # 估算内存使用
+            "estimated_memory_mb": len(symbols) * config["days"] * 0.001,  # Estimated memory usage
         }

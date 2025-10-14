@@ -223,7 +223,10 @@ class SmartSyntaxChecker:
         if alternatives.get("quick_check_hours"):
             cmd.extend(["--incremental", "--hours", str(alternatives["quick_check_hours"])])
 
-        result = subprocess.run(cmd, check=False, cwd=self.project_root, capture_output=True, text=True)
+        result = subprocess.run(
+            cmd, check=False, capture_output=True,
+            text=True, cwd=self.project_root
+        )
         if result.returncode == 0:
             return True
 
@@ -311,7 +314,10 @@ class SmartSyntaxChecker:
             else:
                 cmd = [sys.executable, "scripts/smart_syntax_check.py"]
 
-            result = subprocess.run(cmd, check=False, capture_output=True, text=True, cwd=self.project_root)
+            result = subprocess.run(
+                cmd, check=False, capture_output=True,
+                text=True, cwd=self.project_root
+            )
             if result.returncode == 0:
                 return True
 

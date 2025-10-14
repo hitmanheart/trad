@@ -55,12 +55,14 @@ class DataManagementPage(BasePage):
             st.title(self.title)
 
             # 创建标签页
-            tab1, tab2, tab3, tab4 = st.tabs([
-                "📥 数据下载",
-                "📊 数据概览",
-                "🔄 数据处理",
-                "⚙️ 数据配置",
-            ])
+            tab1, tab2, tab3, tab4 = st.tabs(
+                [
+                    "📥 数据下载",
+                    "📊 数据概览",
+                    "🔄 数据处理",
+                    "⚙️ 数据配置",
+                ]
+            )
 
             with tab1:
                 self._render_data_download()
@@ -98,12 +100,33 @@ class DataManagementPage(BasePage):
                     ["股票行情", "财务数据", "指数数据", "基金数据", "期货数据", "新闻数据"],
                 )
 
-                # 时间范围
-                col_start, col_end = st.columns(2)
-                with col_start:
-                    start_date = st.date_input("开始日期", datetime.now() - timedelta(days=30))
-                with col_end:
-                    end_date = st.date_input("结束日期", datetime.now())
+                # 时间范围配置
+                date_range_config = {
+                    "columns": 2,
+                    "inputs": [
+                        {
+                            "type": "date_input",
+                            "label": "开始日期",
+                            "key": "start_date",
+                            "default": datetime.now() - timedelta(days=30),
+                        },
+                        {
+                            "type": "date_input",
+                            "label": "结束日期",
+                            "key": "end_date",
+                            "default": datetime.now(),
+                        },
+                    ],
+                }
+
+                # 渲染时间范围
+                date_cols = st.columns(date_range_config["columns"])
+                date_values = {}
+                for i, config in enumerate(date_range_config["inputs"]):
+                    with date_cols[i]:
+                        date_values[config["key"]] = st.date_input(
+                            config["label"], config["default"]
+                        )
 
                 # 股票代码输入
                 symbols = st.text_area(
@@ -114,16 +137,28 @@ class DataManagementPage(BasePage):
 
                 # 下载按钮
                 if st.button("🚀 开始下载", type="primary"):
-                    self._start_download(data_source, data_type, start_date, end_date, symbols)
+                    self._start_download(
+                        data_source,
+                        data_type,
+                        date_values["start_date"],
+                        date_values["end_date"],
+                        symbols,
+                    )
 
             with col2:
                 # 下载状态
                 st.subheader("📊 下载状态")
 
-                # 当前任务
-                st.metric("当前任务", "3")
-                st.metric("已完成", "15")
-                st.metric("失败", "2")
+                # 下载状态指标配置
+                download_status_metrics = [
+                    {"label": "当前任务", "value": "3", "help": "正在进行的下载任务数"},
+                    {"label": "已完成", "value": "15", "help": "今日已完成的下载任务数"},
+                    {"label": "失败", "value": "2", "help": "下载失败的任务数"},
+                ]
+
+                # 使用数据驱动的指标渲染
+                for metric in download_status_metrics:
+                    st.metric(metric["label"], metric["value"], help=metric.get("help"))
 
                 # 进度条
                 st.progress(0.65)
@@ -149,25 +184,51 @@ class DataManagementPage(BasePage):
         try:
             st.subheader("📊 数据概览")
 
-            # 数据统计
-            col1, col2, col3, col4 = st.columns(4)
+            # 数据统计指标配置
+            data_overview_metrics = [
+                {
+                    "label": "总数据量",
+                    "value": "2.5TB",
+                    "delta": "↗️ 12%",
+                    "help": "系统中存储的总数据量",
+                },
+                {
+                    "label": "股票数量",
+                    "value": "4,856",
+                    "delta": "↗️ 23",
+                    "help": "数据库中的股票总数",
+                },
+                {
+                    "label": "数据更新率",
+                    "value": "98.5%",
+                    "delta": "↗️ 1.2%",
+                    "help": "数据的实时更新覆盖率",
+                },
+                {
+                    "label": "数据质量",
+                    "value": "99.2%",
+                    "delta": "↗️ 0.3%",
+                    "help": "数据质量评估得分",
+                },
+            ]
 
-            with col1:
-                st.metric("总数据量", "2.5TB", "↗️ 12%")
-
-            with col2:
-                st.metric("股票数量", "4,856", "↗️ 23")
-
-            with col3:
-                st.metric("数据更新率", "98.5%", "↗️ 1.2%")
-
-            with col4:
-                st.metric("数据质量", "99.2%", "↗️ 0.3%")
+            # 使用数据驱动的指标网格渲染
+            self._render_metrics_grid(
+                title=None,  # 已在上级容器中有标题
+                metrics_data=data_overview_metrics,
+                num_columns=4,
+            )
 
             # 数据分布图表
-            col_left, col_right = st.columns(2)
+            data_distribution_config = {
+                "columns": 2,
+                "left_content": "data_type_pie_chart",
+                "right_content": "data_update_trend_chart",
+            }
 
-            with col_left:
+            distribution_cols = st.columns(data_distribution_config["columns"])
+
+            with distribution_cols[0]:
                 # 数据类型分布
                 data_types = {
                     "股票行情": 45,
@@ -184,10 +245,10 @@ class DataManagementPage(BasePage):
                 )
                 st.plotly_chart(fig_pie, use_container_width=True)
 
-            with col_right:
+            with distribution_cols[1]:
                 # 数据更新趋势
                 dates = pd.date_range(
-                    start=datetime.now()-timedelta(days=7),
+                    start=datetime.now() - timedelta(days=7),
                     end=datetime.now(),
                     freq="D",
                 )
@@ -247,10 +308,16 @@ class DataManagementPage(BasePage):
         try:
             st.subheader("🔄 数据处理管理")
 
-            # 处理任务控制
-            col1, col2 = st.columns([3, 1])
+            # 处理任务控制配置
+            processing_control_config = {
+                "columns": [3, 1],
+                "left_content": "processing_controls",
+                "right_content": "processing_status",
+            }
 
-            with col1:
+            processing_cols = st.columns(processing_control_config["columns"])
+
+            with processing_cols[0]:
                 # 处理类型选择
                 process_type = st.selectbox(
                     "处理类型",
@@ -286,13 +353,20 @@ class DataManagementPage(BasePage):
                 if st.button("🚀 启动处理", type="primary"):
                     self._start_processing(process_type, process_scope)
 
-            with col2:
+            with processing_cols[1]:
                 # 处理状态
                 st.subheader("📊 处理状态")
 
-                st.metric("运行中", "2")
-                st.metric("队列中", "5")
-                st.metric("今日完成", "28")
+                # 处理状态指标配置
+                processing_status_metrics = [
+                    {"label": "运行中", "value": "2", "help": "当前正在运行的处理任务数"},
+                    {"label": "队列中", "value": "5", "help": "等待处理的任务数"},
+                    {"label": "今日完成", "value": "28", "help": "今日已完成的处理任务数"},
+                ]
+
+                # 使用数据驱动的指标渲染
+                for metric in processing_status_metrics:
+                    st.metric(metric["label"], metric["value"], help=metric.get("help"))
 
                 # 处理进度
                 st.subheader("📈 当前进度")
@@ -381,17 +455,67 @@ class DataManagementPage(BasePage):
 
             # 添加新数据源
             with st.expander("➕ 添加新数据源"):
+                # 数据源配置表单
+                datasource_config = [
+                    {
+                        "type": "text_input",
+                        "label": "数据源名称",
+                        "key": "datasource_name",
+                    },
+                    {
+                        "type": "selectbox",
+                        "label": "数据源类型",
+                        "key": "datasource_type",
+                        "options": ["商业数据源", "开源数据源", "内部数据源"],
+                    },
+                    {
+                        "type": "text_input",
+                        "label": "API地址",
+                        "key": "api_url",
+                    },
+                    {
+                        "type": "text_input",
+                        "label": "API密钥",
+                        "key": "api_key",
+                        "password": True,
+                    },
+                    {
+                        "type": "number_input",
+                        "label": "速率限制 (次/小时)",
+                        "key": "rate_limit",
+                        "min_value": 1,
+                        "value": 1000,
+                    },
+                    {
+                        "type": "number_input",
+                        "label": "超时时间 (秒)",
+                        "key": "timeout",
+                        "min_value": 1,
+                        "value": 30,
+                    },
+                ]
+
+                # 渲染数据源配置表单
                 col1, col2 = st.columns(2)
-
-                with col1:
-                    st.text_input("数据源名称")
-                    st.selectbox("数据源类型", ["商业数据源", "开源数据源", "内部数据源"])
-                    st.text_input("API地址")
-
-                with col2:
-                    st.text_input("API密钥", type="password")
-                    st.number_input("速率限制 (次/小时)", min_value=1, value=1000)
-                    st.number_input("超时时间 (秒)", min_value=1, value=30)
+                datasource_values = {}
+                for i, config in enumerate(datasource_config):
+                    col = col1 if i % 2 == 0 else col2
+                    with col:
+                        if config["type"] == "text_input":
+                            datasource_values[config["key"]] = st.text_input(
+                                config["label"],
+                                type="password" if config.get("password") else "default",
+                            )
+                        elif config["type"] == "selectbox":
+                            datasource_values[config["key"]] = st.selectbox(
+                                config["label"], config["options"]
+                            )
+                        elif config["type"] == "number_input":
+                            datasource_values[config["key"]] = st.number_input(
+                                config["label"],
+                                min_value=config.get("min_value", 0),
+                                value=config.get("value", 0),
+                            )
 
                 if st.button("💾 保存数据源"):
                     st.success("数据源配置已保存")
@@ -399,19 +523,74 @@ class DataManagementPage(BasePage):
             # 存储配置
             st.subheader("💾 存储配置")
 
-            col1, col2 = st.columns(2)
+            # 存储配置表单
+            storage_config = [
+                {
+                    "type": "text_input",
+                    "label": "数据库主机",
+                    "key": "db_host",
+                    "value": "localhost",
+                },
+                {
+                    "type": "number_input",
+                    "label": "端口",
+                    "key": "db_port",
+                    "value": 5432,
+                },
+                {
+                    "type": "text_input",
+                    "label": "数据库名",
+                    "key": "db_name",
+                    "value": "trading_data",
+                },
+                {
+                    "type": "selectbox",
+                    "label": "存储类型",
+                    "key": "storage_type",
+                    "options": ["PostgreSQL", "MongoDB", "ClickHouse", "文件存储"],
+                },
+                {
+                    "type": "checkbox",
+                    "label": "启用压缩",
+                    "key": "enable_compression",
+                    "value": True,
+                },
+                {
+                    "type": "checkbox",
+                    "label": "自动备份",
+                    "key": "auto_backup",
+                    "value": True,
+                },
+            ]
 
+            # 渲染存储配置表单
+            col1, col2 = st.columns(2)
+            storage_values = {}
+
+            # 分组渲染
             with col1:
                 st.write("**数据库配置**")
-                st.text_input("数据库主机", value="localhost")
-                st.number_input("端口", value=5432)
-                st.text_input("数据库名", value="trading_data")
+                for config in storage_config[:3]:  # 前3个配置项
+                    if config["type"] == "text_input":
+                        storage_values[config["key"]] = st.text_input(
+                            config["label"], value=config.get("value", "")
+                        )
+                    elif config["type"] == "number_input":
+                        storage_values[config["key"]] = st.number_input(
+                            config["label"], value=config.get("value", 0)
+                        )
 
             with col2:
                 st.write("**存储策略**")
-                st.selectbox("存储类型", ["PostgreSQL", "MongoDB", "ClickHouse", "文件存储"])
-                st.checkbox("启用压缩", value=True)
-                st.checkbox("自动备份", value=True)
+                for config in storage_config[3:]:  # 后3个配置项
+                    if config["type"] == "selectbox":
+                        storage_values[config["key"]] = st.selectbox(
+                            config["label"], config["options"]
+                        )
+                    elif config["type"] == "checkbox":
+                        storage_values[config["key"]] = st.checkbox(
+                            config["label"], value=config.get("value", False)
+                        )
 
             # 数据保留策略
             st.subheader("🗂️ 数据保留策略")
@@ -500,12 +679,16 @@ class DataManagementPage(BasePage):
             # 执行下载
             if stock_needs_download:
                 self.data_adapter.trigger_unified_download(
-                    use_full_market=True, data_type="stock", trace_id=trace_id,
+                    use_full_market=True,
+                    data_type="stock",
+                    trace_id=trace_id,
                 )
 
             if fund_needs_download:
                 self.data_adapter.trigger_unified_download(
-                    use_full_market=True, data_type="fund_data", trace_id=trace_id,
+                    use_full_market=True,
+                    data_type="fund_data",
+                    trace_id=trace_id,
                 )
 
             if index_needs_download:
@@ -541,6 +724,7 @@ class DataManagementPage(BasePage):
 
             # 刷新统一状态查询服务缓存
             from services.unified_status_service import unified_status_service
+
             unified_status_service.invalidate_cache()
 
             # 刷新其他缓存
@@ -555,6 +739,7 @@ class DataManagementPage(BasePage):
 
     def _get_mock_data_service(self):
         """获取模拟数据服务"""
+
         class MockDataService:
             def get_download_status(self):
                 return {"active": 3, "completed": 15, "failed": 2}
@@ -572,8 +757,7 @@ class DataManagementPage(BasePage):
 
 # 兼容旧入口的数据管理渲染函数
 def render_data_management() -> None:
-    """兼容旧入口的数据管理渲染函数
-    """
+    """兼容旧入口的数据管理渲染函数"""
     page = DataManagementPage()
     page.render()
 

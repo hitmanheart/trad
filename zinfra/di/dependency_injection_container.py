@@ -6,7 +6,6 @@
 
 import inspect
 import logging
-import sys
 import threading
 from collections.abc import Callable
 from enum import Enum
@@ -50,10 +49,8 @@ class DICircularDependencyError(Exception):
     """循环依赖异常"""
 
 
-
 class DependencyResolutionError(Exception):
     """依赖解析异常"""
-
 
 
 class IDependencyScope:
@@ -199,186 +196,113 @@ class Container:
                 f"检测到循环依赖: {chain} -> {getattr(interface, '__name__', str(interface))}",
             )
 
-        with self._lock:
+        self._resolution_stack.append(key)
+
+        try:
             if key not in self._registrations:
-                # 尝试按接口类型查找
-                for reg_key, registration in self._registrations.items():
-                    if registration.interface == interface and registration.name is None:
-                        key = reg_key
-                        break
-                else:
-                    raise DependencyResolutionError(
-                        f"未注册的组件: {getattr(interface, '__name__', str(interface))}",
-                    )
+                raise DependencyResolutionError(
+                    f"组件未注册: {getattr(interface, '__name__', str(interface))}",
+                )
 
             registration = self._registrations[key]
 
-            # 如果是实例注册，直接返回
+            # 如果已注册实例，直接返回
             if registration.is_instance:
                 return registration.instance
 
-            # 如果是单例且已创建，返回缓存实例
+            # 单例模式：如果已存在实例，直接返回
             if registration.scope == LifecycleScope.SINGLETON:
                 if key in self._singletons:
                     return self._singletons[key]
 
-            # 创建新实例
-            try:
-                self._resolution_stack.append(key)
-                instance = self._create_instance(registration)
+            # 创建实例
+            if registration.factory:
+                instance = registration.factory(self)
+            elif registration.implementation:
+                if callable(registration.implementation):
+                    # 如果是可调用对象（类或函数）
+                    if inspect.isclass(registration.implementation):
+                        # 如果是类，使用依赖注入创建实例
+                        instance = self._create_instance_with_injection(
+                            registration.implementation,
+                        )
+                    else:
+                        # 如果是函数，直接调用
+                        instance = registration.implementation()
+                else:
+                    raise DependencyResolutionError(
+                        f"无效的实现类型: {type(registration.implementation)}",
+                    )
+            else:
+                raise DependencyResolutionError(
+                    f"组件没有实现或工厂方法: {getattr(interface, '__name__', str(interface))}",
+                )
 
-                if registration.scope == LifecycleScope.SINGLETON:
-                    self._singletons[key] = instance
-                return instance
-            finally:
-                if key in self._resolution_stack:
-                    self._resolution_stack.remove(key)
+            # 单例模式：保存实例
+            if registration.scope == LifecycleScope.SINGLETON:
+                self._singletons[key] = instance
 
-    def is_registered(self, interface: type, name: str | None = None) -> bool:
-        """检查是否已注册"""
+            return instance
+
+        finally:
+            self._resolution_stack.pop()
+
+    def _create_instance_with_injection(self, cls: type) -> Any:
+        """使用依赖注入创建实例"""
+        try:
+            # 获取构造函数签名
+            signature = inspect.signature(cls.__init__)
+            parameters = signature.parameters
+
+            # 构建参数
+            args = {}
+            for param_name, param in parameters.items():
+                if param_name == "self":
+                    continue
+
+                # 尝试从容器解析依赖
+                if param.annotation != inspect.Parameter.empty:
+                    try:
+                        args[param_name] = self.resolve(param.annotation)
+                    except DependencyResolutionError:
+                        # 如果无法解析，使用默认值
+                        if param.default != inspect.Parameter.empty:
+                            args[param_name] = param.default
+                        else:
+                            raise
+
+            return cls(**args)
+
+        except Exception as e:
+            logger.error(f"创建实例失败: {cls.__name__}, 错误: {e}")
+            raise
+
+    def has(self, interface: type, name: str | None = None) -> bool:
+        """检查组件是否已注册"""
         key = self._get_key(interface, name)
         return key in self._registrations
 
-    def get_registrations(self, interface: type | None = None) -> list[dict[str, Any]]:
-        """获取注册信息"""
-        registrations = []
-        for _, reg in self._registrations.items():
-            if interface is None or reg.interface == interface:
-                registrations.append(
-                    {
-                        "interface": getattr(reg.interface, "__name__", str(reg.interface)),
-                        "implementation": (
-                            reg.implementation.__name__
-                            if reg.implementation and hasattr(reg.implementation, "__name__")
-                            else "Factory"
-                            if reg.factory
-                            else "Instance"
-                        ),
-                        "scope": reg.scope.value,
-                        "name": reg.name,
-                        "is_instance": reg.is_instance,
-                    },
-                )
-        return registrations
+    def unregister(self, interface: type, name: str | None = None) -> None:
+        """取消注册组件"""
+        with self._lock:
+            key = self._get_key(interface, name)
+            if key in self._registrations:
+                del self._registrations[key]
+                if key in self._singletons:
+                    del self._singletons[key]
+                logger.info(f"取消注册组件: {getattr(interface, '__name__', str(interface))}")
 
-    def create_scope(self) -> "DependencyScope":
+    def create_scope(self) -> "IDependencyScope":
         """创建依赖作用域"""
         return DependencyScope(self)
 
-    def validate_dependencies(self) -> list[str]:
-        """验证依赖关系"""
-        issues = []
-        for _key, registration in self._registrations.items():
-            if registration.is_instance or registration.factory:
-                continue
-
-            if not inspect.isclass(registration.implementation):
-                continue
-
-            try:
-                sig = inspect.signature(registration.implementation.__init__)
-                for param_name, param in sig.parameters.items():
-                    if param_name == "self":
-                        continue
-
-                    if param.annotation != inspect.Parameter.empty:
-                        annotation = param.annotation
-                        if isinstance(annotation, str):
-                            # 尝试解析字符串类型注解
-                            module = inspect.getmodule(registration.implementation)
-                            if module and hasattr(module, annotation):
-                                annotation = getattr(module, annotation)
-                            else:
-                                # 在所有模块中查找
-                                for _module_name, module_obj in sys.modules.items():
-                                    if module_obj and hasattr(module_obj, annotation):
-                                        annotation = getattr(module_obj, annotation)
-                                        break
-                                else:
-                                    issues.append(
-                                        f"无法解析依赖类型 {param.annotation} "
-                            f"for {registration.interface.__name__}",
-                                    )
-                                    continue
-
-                        if not self.is_registered(annotation):
-                            if param.default == inspect.Parameter.empty:
-                                issues.append(
-                                    f"组件 {registration.interface.__name__} 的依赖 "
-                                    f"{annotation.__name__} 未注册",
-                                )
-            except Exception as e:
-                issues.append(f"验证组件 {registration.interface.__name__} 时出错: {e!s}")
-
-        return issues
-
-    def clear(self) -> None:
-        """清空容器"""
+    def dispose(self) -> None:
+        """释放容器资源"""
         with self._lock:
             self._registrations.clear()
             self._singletons.clear()
             self._resolution_stack.clear()
-
-    def _create_instance(self, registration: ComponentRegistration) -> Any:
-        """创建实例"""
-        if registration.factory:
-            return registration.factory(self)
-
-        if not inspect.isclass(registration.implementation):
-            # 如果不是类，尝试直接调用
-            if callable(registration.implementation):
-                return registration.implementation()
-            raise DependencyResolutionError(
-                f"无法创建实例: {registration.implementation} 不是可调用对象",
-            )
-
-        # 获取构造函数签名
-        sig = inspect.signature(registration.implementation.__init__)
-        kwargs = {}
-
-        for param_name, param in sig.parameters.items():
-            if param_name == "self":
-                continue
-
-            if param.annotation != inspect.Parameter.empty:
-                annotation = param.annotation
-                if isinstance(annotation, str):
-                    # 尝试解析字符串类型注解
-                    module = inspect.getmodule(registration.implementation)
-                    if module and hasattr(module, annotation):
-                        annotation = getattr(module, annotation)
-                    else:
-                        # 在所有模块中查找
-                        for _module_name, module_obj in sys.modules.items():
-                            if module_obj and hasattr(module_obj, annotation):
-                                annotation = getattr(module_obj, annotation)
-                                break
-                        else:
-                            # 无法解析类型注解
-                            raise DependencyResolutionError(
-                                f"无法解析依赖类型 {param.annotation} "
-                        f"for {registration.interface.__name__}",
-                            )
-
-                try:
-                    dependency = self.resolve(annotation)
-                    kwargs[param_name] = dependency
-                except DICircularDependencyError:
-                    # 重新抛出循环依赖异常
-                    raise
-                except DependencyResolutionError as e:
-                    if param.default == inspect.Parameter.empty:
-                        param_name = (
-                            param.annotation
-                            if isinstance(param.annotation, str)
-                            else getattr(param.annotation, "__name__", str(param.annotation))
-                        )
-                        error_msg = (
-                            f"无法解析组件 {registration.interface.__name__} 的依赖 {param_name}"
-                        )
-                        raise DependencyResolutionError(error_msg) from e
-
-        return registration.implementation(**kwargs)
+            logger.info("容器资源已释放")
 
 
 class DependencyScope(IDependencyScope):
@@ -392,11 +316,26 @@ class DependencyScope(IDependencyScope):
     def resolve(self, interface: type[T], name: str | None = None) -> T:
         """解析依赖"""
         if self._disposed:
-            raise DependencyResolutionError("作用域已释放")
-        return self._container.resolve(interface, name)
+            raise RuntimeError("作用域已释放")
+
+        key = self._container._get_key(interface, name)
+
+        # 检查作用域内是否已有实例
+        if key in self._scoped_instances:
+            return self._scoped_instances[key]
+
+        # 从容器解析
+        instance = self._container.resolve(interface, name)
+
+        # 如果是作用域实例，保存到作用域
+        registration = self._container._registrations.get(key)
+        if registration and registration.scope == LifecycleScope.SCOPED:
+            self._scoped_instances[key] = instance
+
+        return instance
 
     def dispose(self) -> None:
-        """释放作用域"""
+        """释放作用域资源"""
         if not self._disposed:
             self._scoped_instances.clear()
             self._disposed = True

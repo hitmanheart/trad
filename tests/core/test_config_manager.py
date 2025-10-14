@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 
 class TestConfigManager(unittest.TestCase):
-    """测试配置管理�?""
+    """测试配置管理器"""
 
     def setUp(self):
         """测试前置设置"""
@@ -42,7 +42,8 @@ class TestConfigManager(unittest.TestCase):
         try:
             from zinfra.config_manager import ConfigManager
 
-            # 测试默认初始�?            manager = ConfigManager()
+            # 测试默认初始化
+            manager = ConfigManager()
             self.assertIsNotNone(manager)
 
             # 测试带配置文件初始化
@@ -50,7 +51,8 @@ class TestConfigManager(unittest.TestCase):
             self.assertIsNotNone(manager)
 
         except ImportError:
-            # 创建基本配置管理�?            class ConfigManager:
+            # 创建基本配置管理器
+            class ConfigManager:
                 def __init__(self, config_file=None):
                     self.config_file = config_file
                     self.config = {}
@@ -65,7 +67,7 @@ class TestConfigManager(unittest.TestCase):
             self.assertIsNotNone(manager)
 
     def test_load_config_from_file(self):
-        """测试从文件加载配�?""
+        """测试从文件加载配置"""
         try:
             from zinfra.config_manager import ConfigManager
 
@@ -76,7 +78,8 @@ class TestConfigManager(unittest.TestCase):
             self.assertEqual(config["database"]["host"], "localhost")
 
         except ImportError:
-            # 基本配置管理器实�?            class ConfigManager:
+            # 基本配置管理器实现
+            class ConfigManager:
                 def __init__(self, config_file=None):
                     self.config_file = config_file
                     self.config = {}
@@ -96,19 +99,21 @@ class TestConfigManager(unittest.TestCase):
             self.assertEqual(config["app"]["name"], "test_app")
 
     def test_get_config_value(self):
-        """测试获取配置�?""
+        """测试获取配置"""
         try:
             from zinfra.config_manager import ConfigManager
 
             manager = ConfigManager(config_file=self.config_file)
 
-            # 测试获取嵌套配置�?            app_name = manager.get("app.name")
+            # 测试获取嵌套配置
+            app_name = manager.get("app.name")
             self.assertEqual(app_name, "test_app")
 
             db_port = manager.get("database.port")
             self.assertEqual(db_port, 27017)
 
-            # 测试默认�?            missing_value = manager.get("missing.key", "default")
+            # 测试默认
+            missing_value = manager.get("missing.key", "default")
             self.assertEqual(missing_value, "default")
 
         except ImportError:
@@ -139,16 +144,18 @@ class TestConfigManager(unittest.TestCase):
             self.assertEqual(app_name, "test_app")
 
     def test_set_config_value(self):
-        """测试设置配置�?""
+        """测试设置配置"""
         try:
             from zinfra.config_manager import ConfigManager
 
             manager = ConfigManager(config_file=self.config_file)
 
-            # 测试设置新�?            manager.set("app.environment", "test")
+            # 测试设置新值
+            manager.set("app.environment", "test")
             self.assertEqual(manager.get("app.environment"), "test")
 
-            # 测试修改现有�?            manager.set("app.debug", False)
+            # 测试修改现有值
+            manager.set("app.debug", False)
             self.assertEqual(manager.get("app.debug"), False)
 
         except ImportError:
@@ -188,7 +195,7 @@ class TestConfigManager(unittest.TestCase):
             self.assertEqual(manager.get("app.environment"), "test")
 
     def test_save_config_to_file(self):
-        """测试保存配置到文�?""
+        """测试保存配置到文件"""
         try:
             from zinfra.config_manager import ConfigManager
 
@@ -304,7 +311,8 @@ class TestConfigManager(unittest.TestCase):
                         if section not in self.config:
                             raise AssertionError(f"Missing required section: {section}")
 
-                    # 验证数据库端�?                    db_port = self.get("database.port")
+                    # 验证数据库端口
+                    db_port = self.get("database.port")
                     if not isinstance(db_port, int) or db_port <= 0:
                         raise AssertionError(f"Invalid database port: {db_port}")
 
@@ -321,13 +329,15 @@ class TestConfigManager(unittest.TestCase):
 
             manager = ConfigManager(config_file=self.config_file)
 
-            # 测试合并新配�?            new_config = {"app": {"environment": "production"}, "logging": {"level": "INFO"}}
+            # 测试合并新配置
+            new_config = {"app": {"environment": "production"}, "logging": {"level": "INFO"}}
 
             manager.merge(new_config)
 
             # 验证合并结果
             self.assertEqual(manager.get("app.environment"), "production")
-            self.assertEqual(manager.get("app.name"), "test_app")  # 原有值保�?            self.assertEqual(manager.get("logging.level"), "INFO")
+            self.assertEqual(manager.get("app.name"), "test_app")  # 原有值保留
+            self.assertEqual(manager.get("logging.level"), "INFO")
 
         except ImportError:
             # 基本合并实现
@@ -424,7 +434,8 @@ class TestConfigManager(unittest.TestCase):
                         for env_key, config_key in env_mappings.items():
                             if env_key in os.environ:
                                 value = os.environ[env_key]
-                                # 简单类型转�?                                if value.lower() == "true":
+                                # 简单类型转换
+                                if value.lower() == "true":
                                     value = True
                                 elif value.lower() == "false":
                                     value = False
@@ -453,7 +464,8 @@ class TestConfigManager(unittest.TestCase):
                 nonlocal change_detected
                 change_detected = True
 
-            # 假设有文件监听功�?            if hasattr(manager, "watch_file"):
+            # 假设有文件监听功能
+            if hasattr(manager, "watch_file"):
                 manager.watch_file(on_config_change)
 
             # 修改配置文件
@@ -463,7 +475,8 @@ class TestConfigManager(unittest.TestCase):
             with open(self.config_file, "w") as f:
                 json.dump(modified_config, f)
 
-            # 验证变化检测（这里只是模拟�?            # 实际实现需要文件系统监�?
+            # 验证变化检测（这里只是模拟）
+            # 实际实现需要文件系统监控
         except ImportError:
             # 基本文件监听概念
             class ConfigManager:
@@ -482,7 +495,8 @@ class TestConfigManager(unittest.TestCase):
                     self.watchers.append(callback)
 
                 def reload_if_changed(self):
-                    # 简单的重载检�?                    if self.config_file and os.path.exists(self.config_file):
+                    # 简单的重载检查
+                    if self.config_file and os.path.exists(self.config_file):
                         old_config = self.config.copy()
                         self.load_config()
                         if old_config != self.config:
@@ -504,7 +518,7 @@ class TestConfigManager(unittest.TestCase):
 
 
 class TestConfigManagerIntegration(unittest.TestCase):
-    """测试配置管理器集成功�?""
+    """测试配置管理器集成功能"""
 
     def test_singleton_pattern(self):
         """测试单例模式"""

@@ -53,7 +53,7 @@ class GatingDecision:
 
 class GatingNetwork(nn.Module):
     """MoE门控网络
-    
+
     基于MOE-1.md规范实现，支持：
     1. 多种门控策略
     2. 特征注意力机制
@@ -77,7 +77,7 @@ class GatingNetwork(nn.Module):
         trace_id: str | None = None,
     ):
         """初始化门控网络
-        
+
         Args:
             input_dim: 输入特征维度
             num_experts: 专家数量
@@ -242,12 +242,12 @@ class GatingNetwork(nn.Module):
         trace_id: str | None = None,
     ) -> tuple[torch.Tensor, dict[str, Any]]:
         """前向传播
-        
+
         Args:
             features: 输入特征张量 [batch_size, input_dim]
             market_env: 市场环境信息
             trace_id: 审计追踪ID
-            
+
         Returns:
             weights: 专家权重 [batch_size, num_experts]
             decision_info: 决策信息字典
@@ -331,11 +331,11 @@ class GatingNetwork(nn.Module):
         temperature: float = 1.0,
     ) -> torch.Tensor:
         """根据门控策略计算专家权重
-        
+
         Args:
             logits: 门控网络输出logits
             temperature: 温度参数，控制分布尖锐度
-            
+
         Returns:
             专家权重分布
 
@@ -380,12 +380,12 @@ class GatingNetwork(nn.Module):
         trace_id: str | None = None,
     ) -> GatingDecision:
         """做出门控决策
-        
+
         Args:
             market_env: 市场环境数据
             stock_features: 股票特征数据
             trace_id: 审计追踪ID
-            
+
         Returns:
             门控决策结果
 
@@ -501,11 +501,11 @@ class GatingNetwork(nn.Module):
         stock_features: dict[str, Any],
     ) -> torch.Tensor:
         """准备门控网络的输入张量
-        
+
         Args:
             market_env: 市场环境数据
             stock_features: 股票特征数据
-            
+
         Returns:
             输入特征张量
 
@@ -774,10 +774,10 @@ class GatingNetwork(nn.Module):
 
 def create_gating_network(config: dict[str, Any] | None = None) -> GatingNetwork:
     """创建门控网络实例的工厂函数
-    
+
     Args:
         config: 可选的配置字典
-        
+
     Returns:
         门控网络实例
 
@@ -826,13 +826,13 @@ def make_gating_decision(
     trace_id: str | None = None,
 ) -> GatingDecision:
     """便捷的门控决策函数
-    
+
     Args:
         market_env: 市场环境数据
         stock_features: 股票特征数据
         gating_network: 可选的门控网络实例
         trace_id: 审计追踪ID
-        
+
     Returns:
         门控决策结果
 

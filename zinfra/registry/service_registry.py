@@ -1,292 +1,190 @@
-"""服务注册�?负责服务的注册、解析和管理。与 core.app_config 中的分离式服务注册职责�?""
+"""服务注册表
+负责服务的注册、解析和管理。与 core.app_config 中的分离式服务注册职责对齐"""
 
 import logging
-from collections.abc import Callable
-from typing import Any, TypeVar
+from typing import Any
 
-from zinfra.di import ServiceContainer
+from ..exceptions import ValidationError
 
 
-# 定义本地异常类，避免对zcore的直接依�?class CircularDependencyError(Exception):
+# 定义本地异常类，避免对zcore的直接依赖
+class CircularDependencyError(Exception):
     """循环依赖错误"""
     pass
 
-class ValidationError(Exception):
-    """验证错误"""
-    pass
 
-# 简化的服务契约�?class ServiceContract:
-    """服务契约"""
-    def __init__(self, name: str, interface_type: type = None):
+class ServiceContract:
+    """简化的服务契约"""
+
+    def __init__(self, name: str, dependencies: list[str] = None):
         self.name = name
-        self.interface_type = interface_type
-
-logger = logging.getLogger(__name__)
-
-T = TypeVar("T")
+        self.dependencies = dependencies or []
 
 
 class ServiceRegistry:
-    """服务注册�?    负责�?    - 服务注册与解�?    - 依赖关系管理
-    - 服务的生命周期管�?    """
+    """服务注册表
 
-    def __init__(self, container: ServiceContainer | None = None):
-        """初始化服务注册器
+    负责：
+    - 服务注册与解析
+    - 依赖关系管理
+    - 服务的生命周期管理
+    """
+
+    def __init__(self):
+        self.logger = logging.getLogger(__name__)
+        self._container = {}  # 简化的服务容器
+        self._contracts: dict[str, ServiceContract] = {}
+
+    def register(self, service_type: type, implementation: Any, name: str | None = None):
+        """注册服务"""
+        service_key = name or service_type.__name__
+
+        if service_key in self._container:
+            self.logger.warning(f"服务 {service_key} 已存在，将覆盖")
+
+        self._container[service_key] = implementation
+
+        # 默认注册为自身类型
+        if name is None:
+            self._container[service_type] = implementation
+
+        self.logger.debug(f"已注册服务: {service_key}")
+
+    def is_registered(self, service_type: type, name: str | None = None) -> bool:
+        """是否已注册"""
+        service_key = name or service_type.__name__
+        return service_key in self._container
+
+    def validate_dependencies(self) -> list[str]:
+        """验证依赖关系"""
+        errors = []
+
+        # 使用容器的依赖验证
+        container_errors = self._container.validate_dependencies()
+        errors.extend(container_errors)
+
+        # 检查循环依赖
+        try:
+            self._check_circular_dependencies()
+        except CircularDependencyError as e:
+            errors.append(f"循环依赖错误: {e}")
+
+        return errors
+
+    def initialize_services(self, service_types: list[type] | None = None):
+        """初始化服务
 
         Args:
-            container: DI容器实例
-        """
-        self._container = container or ServiceContainer()
-        self._service_contracts: dict[str, ServiceContract] = {}
-        self._initialization_order: list[str] = []
-        self._initialized_services: set = set()
-
-    def register_service(
-        self,
-        service_type: type[T],
-        implementation: type[T] | None = None,
-        factory: Callable | None = None,
-        instance: T | None = None,
-        name: str | None = None,
-        contract: ServiceContract | None = None,
-    ) -> None:
-        """注册服务
-
-        Args:
-            service_type: 服务类型
-            implementation: 实现类型
-            factory: 工厂函数
-            instance: 服务实例
-            name: 服务名称
-            contract: 服务契约
+            service_types: 需要初始化的服务类型列表，None表示初始化所有已注册的服务
 
         Raises:
-            ValidationError: 注册参数错误
+            ValidationError: 初始化失败
         """
-        service_key = self._get_service_key(service_type, name)
+        # 获取所有已注册的服务类型
+        if service_types is None:
+            service_types = list(self._container._registrations.keys())
 
-        # 验证注册参数
-        self._validate_registration(implementation, factory, instance)
+        for service_type in service_types:
+            try:
+                service = self.resolve(service_type)
+                if hasattr(service, 'initialize'):
+                    service.initialize()
+            except Exception as e:
+                raise ValidationError(f"服务初始化失败: {service_type.__name__}: {e}") from e
 
-        # 记录服务契约
-        if contract:
-            self._service_contracts[service_key] = contract
-
-        try:
-            if instance is not None:
-                self._container.register_instance(service_type, instance, name)
-            elif factory is not None:
-                self._container.register_factory(service_type, factory, name)
-            elif implementation is not None:
-                self._container.register(service_type, implementation, name)
-            else:
-                # 默认注册为自身类�?                self._container.register(service_type, service_type, name)
-
-            logger.debug(f"已注册服�? {service_key}")
-
-        except Exception as e:
-            raise ValidationError(f"服务注册失败 {service_key}: {e}") from e
-
-    def resolve_service(self, service_type: type[T], name: str | None = None) -> T:
-        """解析服务
+    def resolve(self, service_type: type, name: str | None = None) -> Any:
+        """获取服务
 
         Args:
             service_type: 服务类型
-            name: 服务名称
+            name: 服务名称（可选）
 
         Returns:
             服务实例
+        """
+        service_key = name or service_type.__name__
+
+        if service_key not in self._container:
+            raise KeyError(f"服务未注册: {service_key}")
+
+        return self._container[service_key]
+
+    def _check_circular_dependencies(self):
+        """检查循环依赖
 
         Raises:
-            ValidationError: 服务解析失败
+            CircularDependencyError: 发现循环依赖
         """
-        service_key = self._get_service_key(service_type, name)
+        # 简单的循环依赖检查算法
+        # 实际需要更复杂的依赖解析算法
+        visited = set()
 
-        try:
-            return self._container.resolve(service_type, name)
-        except Exception as e:
-            raise ValidationError(f"服务解析失败 {service_key}: {e}") from e
+        for service_key in self._container:
+            if service_key not in visited:
+                self._dfs_check(service_key, visited, set())
 
-    def is_registered(self, service_type: type, name: str | None = None) -> bool:
-        """检查服务是否已注册
+    def _dfs_check(self, service_key: str, visited: set, path: set):
+        """深度优先搜索检查循环依赖"""
+        if service_key in path:
+            raise CircularDependencyError(f"检测到循环依赖: {' -> '.join(path)} -> {service_key}")
 
-        Args:
-            service_type: 服务类型
-            name: 服务名称
+        if service_key in visited:
+            return
 
-        Returns:
-            是否已注�?        """
-        return self._container.is_registered(service_type, name)
+        path.add(service_key)
 
-    def get_service_contract(
-        self, service_type: type, name: str | None = None
-    ) -> ServiceContract | None:
-        """获取服务契约
+        # 检查依赖，这里简化处理
+        # 实际需要检查所有依赖的解析过程
 
-        Args:
-            service_type: 服务类型
-            name: 服务名称
+        path.remove(service_key)
+        visited.add(service_key)
 
-        Returns:
-            服务契约
-        """
-        service_key = self._get_service_key(service_type, name)
-        return self._service_contracts.get(service_key)
-
-    def validate_dependencies(self) -> list[str]:
-        """验证依赖关系
-
-        Returns:
-            验证错误列表
-        """
+    def validate_contracts(self) -> list[str]:
+        """验证服务契约"""
         errors = []
 
-        # 使用容器的依赖验�?        container_errors = self._container.validate_dependencies()
-        errors.extend(container_errors)
+        for service_key, contract in self._contracts.items():
+            # 验证契约的完整性
+            if not contract.name:
+                errors.append(f"服务契约名称缺失: {service_key}")
 
-        # 检查循环依�?        try:
-            self._check_circular_dependencies()
-        except CircularDependencyError as e:
-            errors.append(str(e))
-
-        # 验证服务契约
-        contract_errors = self._validate_service_contracts()
-        errors.extend(contract_errors)
+            # 验证依赖是否满足
+            for dep in contract.dependencies:
+                if not self._check_dependency_satisfied(dep):
+                    errors.append(f"服务契约依赖不满足: {service_key} -> {dep}")
 
         return errors
 
-    def initialize_services(self, service_types: list[type] | None = None) -> None:
-        """初始化服�?        Args:
-            service_types: 需要初始化的服务类型列表，None表示初始化所有已注册的服�?        Raises:
-            ValidationError: 初始化失�?        """
-        if service_types is None:
-            # 获取所有已注册的服务类�?            service_types = list(self._container._registrations.keys())
-
-        # 按依赖顺序初始化
-        for service_type in self._get_initialization_order(service_types):
-            if service_type not in self._initialized_services:
-                try:
-                    self.resolve_service(service_type)
-                    self._initialized_services.add(service_type)
-                    logger.debug(f"已初始化服务: {service_type.__name__}")
-                except Exception as e:
-                    raise ValidationError(f"服务初始化失�?{service_type.__name__}: {e}") from e
-
-    def clear(self) -> None:
-        """清空注册"""
-        self._container.clear()
-        self._service_contracts.clear()
-        self._initialization_order.clear()
-        self._initialized_services.clear()
-        logger.debug("服务注册器已清空")
-
-    @property
-    def container(self) -> ServiceContainer:
-        """获取DI容器"""
-        return self._container
-
-    def _get_service_key(self, service_type: type, name: str | None) -> str:
-        """获取服务�?        Args:
-            service_type: 服务类型
-            name: 服务名称
-
-        Returns:
-            服务�?        """
-        base_key = f"{service_type.__module__}.{service_type.__name__}"
-        return f"{base_key}#{name}" if name else base_key
-
-    def _validate_registration(
-        self, implementation: type | None, factory: Callable | None, instance: Any | None
-    ) -> None:
-        """验证注册参数
+    def _check_dependency_satisfied(self, dependency: str) -> bool:
+        """检查依赖是否满足
 
         Args:
-            implementation: 实现类型
-            factory: 工厂函数
-            instance: 服务实例
-
-        Raises:
-            ValidationError: 参数错误
-        """
-        param_count = sum(1 for param in [implementation, factory, instance] if param is not None)
-        if param_count > 1:
-            raise ValidationError("只能指定一个注册参数：implementation、factory或instance")
-
-    def _check_circular_dependencies(self) -> None:
-        """检查循环依�?        Raises:
-            CircularDependencyError: 存在循环依赖
-        """
-        # 简单的循环依赖检查算�?        # 实际需要更复杂的依赖解析算�?        visited = set()
-        rec_stack = set()
-
-        def has_cycle(service_type: type) -> bool:
-            if service_type in rec_stack:
-                return True
-            if service_type in visited:
-                return False
-
-            visited.add(service_type)
-            rec_stack.add(service_type)
-
-            # 检查依赖，这里简化处�?            # 实际需要检查所有依赖的解析过程
-
-            rec_stack.remove(service_type)
-            return False
-
-        for service_type in self._container._registrations.keys():
-            if has_cycle(service_type):
-                raise CircularDependencyError(f"检测到循环依赖: {service_type.__name__}")
-
-    def _validate_service_contracts(self) -> list[str]:
-        """验证服务契约
-
-        Returns:
-            验证错误列表
-        """
-        errors = []
-
-        for service_key, contract in self._service_contracts.items():
-            try:
-                # 验证契约的完整�?                if not contract.name:
-                    errors.append(f"服务契约缺少名称: {service_key}")
-
-                if not contract.version:
-                    errors.append(f"服务契约缺少版本: {service_key}")
-
-                # 验证依赖关系
-                for dep in contract.dependencies:
-                    if not self._is_dependency_satisfied(dep):
-                        errors.append(f"服务契约依赖不满�?{service_key} -> {dep}")
-
-            except Exception as e:
-                errors.append(f"服务契约验证失败 {service_key}: {e}")
-
-        return errors
-
-    def _is_dependency_satisfied(self, dependency: str) -> bool:
-        """检查依赖是否满�?        Args:
             dependency: 依赖名称
 
         Returns:
-            是否满足
+            bool: 依赖是否满足
         """
-        # 简单的依赖检�?        # 实际需要更复杂的依赖解析验�?        return True
+        # 简单的依赖检查
+        # 实际需要更复杂的依赖解析验证
+        return True
 
-    def _get_initialization_order(self, service_types: list[type]) -> list[type]:
-        """获取初始化顺�?        Args:
+    def get_initialization_order(self, service_types: list[type]) -> list[type]:
+        """获取初始化顺序
+
+        Args:
             service_types: 服务类型列表
 
         Returns:
-            按依赖顺序排列的服务类型列表
+            List[Type]: 初始化顺序
         """
-        # 简单的实现
-        # 实际需要根据服务间的依赖关系排�?        return service_types
+        # 实际需要根据服务间的依赖关系排序
+        return service_types
 
+    @classmethod
+    def create_service_registry(cls) -> 'ServiceRegistry':
+        """创建服务注册器实例
 
-def create_service_registry(container: ServiceContainer | None = None) -> ServiceRegistry:
-    """创建服务注册器实�?    Args:
-        container: DI容器实例
-
-    Returns:
-        服务注册器实�?    """
-    return ServiceRegistry(container)
+        Args:
+            服务注册器实例
+        """
+        return cls()

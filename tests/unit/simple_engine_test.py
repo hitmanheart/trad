@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """
-简化的统一训练引擎测试脚本
-专注于基本功能验证，避免复杂的集成测�?基于两层统一训练架构：UnifiedTrainingEvaluator �?底层评估�?"""
+Simplified unified training engine test script
+Focus on basic functionality verification, avoid complex integration tests
+Based on two-layer unified training architecture: UnifiedTrainingEvaluator and underlying evaluator
+"""
 
 import logging
 import sys
 from pathlib import Path
 
-# 添加项目根目录到路径
+# Add project root directory to path
 project_root = Path(__file__).parent
 sys.path.insert(0, str(project_root))
 
@@ -16,18 +18,17 @@ logger = logging.getLogger(__name__)
 
 
 def test_basic_imports():
-    """测试基本导入"""
+    """Test basic imports"""
     try:
-
-        logger.info("�?所有核心组件导入成�?)
+        logger.info("All core component imports successful")
         return True
     except Exception as e:
-        logger.error(f"�?导入失败: {e}")
+        logger.error(f"Import failed: {e}")
         return False
 
 
 def test_config_creation():
-    """测试配置创建"""
+    """Test configuration creation"""
     try:
         from strategies.ai_traders.unified_training_engine import (
             ModelType,
@@ -43,101 +44,102 @@ def test_config_creation():
         assert config.epochs == 10
         assert config.batch_size == 32
 
-        logger.info("�?训练配置创建成功")
+        logger.info("Training configuration creation successful")
         return True
     except Exception as e:
-        logger.error(f"�?配置创建失败: {e}")
+        logger.error(f"Configuration creation failed: {e}")
         return False
 
 
 def test_persistence_manager():
-    """测试持久化管理器"""
+    """Test persistence manager"""
     try:
         from strategies.ai_traders.model_persistence_manager import ModelPersistenceManager
 
         manager = ModelPersistenceManager()
 
-        # 验证基本方法存在
+        # Verify basic methods exist
         assert hasattr(manager, 'save_model')
         assert hasattr(manager, 'load_model')
         assert hasattr(manager, 'list_models')
 
-        logger.info("�?模型持久化管理器创建成功")
+        logger.info("Model persistence manager creation successful")
         return True
     except Exception as e:
-        logger.error(f"�?持久化管理器测试失败: {e}")
+        logger.error(f"Persistence manager test failed: {e}")
         return False
 
 
 def test_coordinator():
-    """测试训练协调�?""
+    """Test training coordinator"""
     try:
         from strategies.ai_traders.unified_training_coordinator import UnifiedTrainingCoordinator
 
         coordinator = UnifiedTrainingCoordinator()
 
-        # 验证基本方法存在（修正：实际接口为add_task，不是add_training_task�?        assert hasattr(coordinator, 'add_task')
+        # Verify basic methods exist (correction: actual interface is add_task, not add_training_task)
+        assert hasattr(coordinator, 'add_task')
         assert hasattr(coordinator, 'get_status')
 
-        logger.info("�?训练协调器创建成�?)
+        logger.info("Training coordinator creation successful")
         return True
     except Exception as e:
         import traceback
 
-        logger.error(f"�?训练协调器测试失�? {e}")
-        logger.error(f"详细错误: {traceback.format_exc()}")
+        logger.error(f"Training coordinator test failed: {e}")
+        logger.error(f"Detailed error: {traceback.format_exc()}")
         return False
 
 
 def test_evaluator():
-    """测试评估�?""
+    """Test evaluator"""
     try:
         from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 
         evaluator = UnifiedTrainingEvaluator()
 
-        # 验证基本方法存在
+        # Verify basic methods exist
         assert hasattr(evaluator, 'evaluate')
 
-        logger.info("�?统一评估器创建成�?- 基于两层架构")
+        logger.info("Unified evaluator creation successful - based on two-layer architecture")
         return True
     except Exception as e:
         import traceback
 
-        logger.error(f"�?评估器测试失�? {e}")
-        logger.error(f"详细错误: {traceback.format_exc()}")
+        logger.error(f"Evaluator test failed: {e}")
+        logger.error(f"Detailed error: {traceback.format_exc()}")
         return False
 
 
 def main():
-    """主测试函�?""
-    logger.info("开始统一训练引擎简化测�?..基于两层架构")
+    """Main test function"""
+    logger.info("Starting unified training engine simplified tests... Based on two-layer architecture")
 
     tests = [
-        ("基本导入", test_basic_imports),
-        ("配置创建", test_config_creation),
-        ("持久化管理器", test_persistence_manager),
-        ("训练协调�?, test_coordinator),
-        ("评估�?, test_evaluator),
+        ("Basic imports", test_basic_imports),
+        ("Configuration creation", test_config_creation),
+        ("Persistence manager", test_persistence_manager),
+        ("Training coordinator", test_coordinator),
+        ("Evaluator", test_evaluator),
     ]
 
     passed = 0
     total = len(tests)
 
     for test_name, test_func in tests:
-        logger.info(f"\n执行测试: {test_name}")
+        logger.info(f"\nExecuting test: {test_name}")
         if test_func():
             passed += 1
 
     logger.info(f"\n{'='*50}")
-    logger.info(f"测试完成: {passed}/{total} 通过")
-    logger.info(f"成功�? {passed/total*100:.1f}%")
+    logger.info(f"Tests completed: {passed}/{total} passed")
+    logger.info(f"Success rate: {passed/total*100:.1f}%")
 
     if passed == total:
-        logger.info("🎉 所有测试通过！统一训练引擎基本功能正常（两层架构）")
+        logger.info("🎉 All tests passed! Unified training engine basic functionality normal (two-layer architecture)")
         return 0
     else:
-        logger.error(f"�?{total-passed} 个测试失�?)
+        logger.error(f"{total-passed} tests failed")
         return 1
 
 

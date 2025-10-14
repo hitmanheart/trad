@@ -268,7 +268,8 @@ class UnifiedCacheManager(ICacheManager):
             if self.strategy.level in [CacheLevel.DISK_ONLY, CacheLevel.HYBRID]:
                 disk_data = self._load_from_disk(key)
                 if disk_data and not self._is_expired(disk_data):
-                    remaining = disk_data["ttl"] - (datetime.now() - disk_data["timestamp"]).total_seconds()
+                    time_diff = datetime.now() - disk_data["timestamp"]
+                    remaining = disk_data["ttl"] - time_diff.total_seconds()
                     return max(0, int(remaining))
 
             return None

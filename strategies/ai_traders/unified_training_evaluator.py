@@ -89,13 +89,13 @@ class UnifiedTrainingEvaluator:
         **kwargs,
     ) -> EvaluationResult:
         """统一评估接口
-        
+
         Args:
             request: 评估请求或配置字典
             model_or_engine: 模型或训练引擎
             test_data: 测试数据
             **kwargs: 其他参数
-            
+
         Returns:
             EvaluationResult: 评估结果
 
@@ -279,12 +279,12 @@ class UnifiedTrainingEvaluator:
         config: "TrainingConfig",
     ) -> dict[str, Any]:
         """增强版强化学习模型评估 - 替换占位符实现，使用统一配置
-        
+
         Args:
             model: RL模型实例
             env: 训练/测试环境
             config: 统一训练配置（TrainingConfig）
-            
+
         Returns:
             dict[str, Any]: 增强评估结果
 
@@ -352,12 +352,12 @@ class UnifiedTrainingEvaluator:
         config: "TrainingConfig",
     ) -> dict[str, Any]:
         """增强版监督学习模型评估 - 替换占位符实现，使用统一配置
-        
+
         Args:
             model: 监督学习模型实例
             test_data: 测试数据字典
             config: 统一训练配置（TrainingConfig）
-            
+
         Returns:
             dict[str, Any]: 增强评估结果
 
@@ -426,12 +426,12 @@ class UnifiedTrainingEvaluator:
         config: "TrainingConfig",
     ) -> "EvaluationMetrics":
         """多维度评估指标计算，支持参数化配置
-        
+
         Args:
             model: 模型实例（RL或监督学习）
             data: 评估数据（环境或测试数据）
             config: 统一训练配置（TrainingConfig）
-            
+
         Returns:
             EvaluationMetrics: 标准化评估指标
 
@@ -544,10 +544,10 @@ class UnifiedTrainingEvaluator:
 
     def convert_legacy_evaluation_params(self, legacy_params: dict[str, Any]) -> dict[str, Any]:
         """转换遗留评估参数到统一格式
-        
+
         Args:
             legacy_params: 遗留参数字典
-            
+
         Returns:
             dict[str, Any]: 转换后的统一格式参数
 
@@ -803,7 +803,7 @@ class UnifiedTrainingEvaluator:
 
     def get_supported_modes(self) -> list:
         """获取支持的评估模式
-        
+
         Returns:
             list: 支持的评估模式列表
 
@@ -818,7 +818,7 @@ class UnifiedTrainingEvaluator:
 
     def get_supported_mode_values(self) -> list:
         """获取支持的评估模式值（字符串形式）
-        
+
         Returns:
             list: 支持的评估模式值列表
 
@@ -828,10 +828,10 @@ class UnifiedTrainingEvaluator:
 
     def validate_config(self, config) -> None:
         """验证配置的有效性
-        
+
         Args:
             config: 评估配置对象
-            
+
         Raises:
             ValueError: 配置无效时抛出
 
@@ -854,10 +854,10 @@ class UnifiedTrainingEvaluator:
 
     def get_evaluation_summary(self, evaluation_results: dict[str, EvaluationResult]) -> Any:
         """获取评估结果摘要
-        
+
         Args:
             evaluation_results: 评估结果字典
-            
+
         Returns:
             评估摘要（通常是DataFrame）
 

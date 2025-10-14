@@ -162,7 +162,7 @@ class TrainingPipelineExecutor:
 
 class TrainingOrchestrator(ServiceGovernanceBase):
     """统一训练服务编排器
-    
+
     提供统一的训练服务入口，支持：
     - 训练引擎注册和管理
     - 单个和批量训练执行
@@ -193,7 +193,7 @@ class TrainingOrchestrator(ServiceGovernanceBase):
         config: dict[str, Any] | None = None,
     ) -> None:
         """注册训练引擎
-        
+
         Args:
             trader_type: 交易者类型标识
             engine: 统一训练引擎实例
@@ -221,11 +221,11 @@ class TrainingOrchestrator(ServiceGovernanceBase):
 
     def execute_training_pipeline(self, trader_type: str, **kwargs) -> TrainingResult:
         """执行训练流水线
-        
+
         Args:
             trader_type: 交易者类型
             **kwargs: 训练参数
-            
+
         Returns:
             TrainingResult: 训练结果
 
@@ -291,10 +291,10 @@ class TrainingOrchestrator(ServiceGovernanceBase):
 
     def batch_training(self, training_configs: list[TrainingConfig]) -> list[TrainingResult]:
         """批量训练执行
-        
+
         Args:
             training_configs: 训练配置列表
-            
+
         Returns:
             List[TrainingResult]: 训练结果列表
 

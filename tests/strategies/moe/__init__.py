@@ -1,7 +1,15 @@
+#!/usr/bin/env python3
 """
-MoE (Mixture of Experts) 测试模块
+MOE Strategy Tests
 
-测试MoE选股系统的各个组件：
-- 门控网络测试
-- 专家模型测试  
-- MoE协调器测�?- 特征构建器测�?"""
+Test module for MOE (Mixture of Experts) strategy implementations.
+"""
+
+# Import test modules
+from . import test_moe_expert, test_moe_gating, test_moe_strategy
+
+__all__ = [
+    'test_moe_strategy',
+    'test_moe_expert',
+    'test_moe_gating'
+]

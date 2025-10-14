@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """
-服务注册表门面实�?
-本模块实现了服务注册表门面接�? 为应用层提供统一的服务注册表访问入口.
-门面模式屏蔽了底层多个服务注册表的复杂�? 提供简化的统一接口.
+服务注册表门面实现
+本模块实现了服务注册表门面接口，为应用层提供统一的服务注册表访问入口。
+门面模式屏蔽了底层多个服务注册表的复杂性，提供简化的统一接口。
 
 设计特点:
 1. 统一接口: 为不同类型的服务提供统一的注册和访问方法
-2. 类型路由: 根据服务类型自动路由到对应的注册�?3. 跨服务操�? 支持跨服务类型的批量操作
-4. 向后兼容: 保持与现有代码的兼容�?5. 性能优化: 缓存常用查询结果
+2. 类型路由: 根据服务类型自动路由到对应的注册表
+3. 跨服务操作: 支持跨服务类型的批量操作
+4. 向后兼容: 保持与现有代码的兼容性
+5. 性能优化: 缓存常用查询结果
 
 Author: AI Assistant
 Date: 2024-12-19
@@ -31,9 +33,9 @@ logger = logging.getLogger(__name__)
 
 
 class ServiceRegistryFacade(IServiceRegistryFacade):
-    """服务注册表门面实�?
-    为应用层提供统一的服务注册表访问入口, 内部管理多个特定类型的服务注册表.
-    通过类型路由机制, 将不同类型的服务请求分发到对应的注册�?
+    """服务注册表门面实现
+    为应用层提供统一的服务注册表访问入口，内部管理多个特定类型的服务注册表。
+    通过类型路由机制，将不同类型的服务请求分发到对应的注册表。
     """
 
     def __init__(self):
@@ -52,7 +54,7 @@ class ServiceRegistryFacade(IServiceRegistryFacade):
         for service_type in ServiceType:
             registry_name = f"{service_type.value}_registry"
             self._registries[service_type] = UnifiedServiceRegistry(registry_name)
-            logger.debug(f"初始�?{service_type.value} 服务注册�?)
+            logger.debug(f"初始化 {service_type.value} 服务注册表")
 
     def register_data_service(self, service_id: str, service_instance: Any, **kwargs) -> bool:
         """注册数据服务
@@ -115,7 +117,7 @@ class ServiceRegistryFacade(IServiceRegistryFacade):
         )
 
     def register_adapter_service(self, service_id: str, service_instance: Any, **kwargs) -> bool:
-        """注册适配器服�?
+        """注册适配器服务
         Args:
             service_id: 服务ID
             service_instance: 服务实例
@@ -160,7 +162,8 @@ class ServiceRegistryFacade(IServiceRegistryFacade):
             bool: 注册是否成功
         """
         try:
-            # 创建服务元数�?            metadata = ServiceMetadata(
+            # 创建服务元数据
+            metadata = ServiceMetadata(
                 service_id=service_id,
                 service_type=service_type,
                 name=kwargs.get("name", service_id),
@@ -178,7 +181,8 @@ class ServiceRegistryFacade(IServiceRegistryFacade):
                 properties=kwargs.get("properties"),
             )
 
-            # 获取对应的注册表并注册服�?            registry = self._registries[service_type]
+            # 获取对应的注册表并注册服务
+            registry = self._registries[service_type]
             success = registry.register_service(registration)
 
             if success:
@@ -205,10 +209,11 @@ class ServiceRegistryFacade(IServiceRegistryFacade):
             service_id: 服务ID
 
         Returns:
-            Optional[Any]: 服务实例, 不存在时返回None
+            Optional[Any]: 服务实例，不存在时返回None
         """
         try:
-            # 先检查缓�?            if self._cache_enabled:
+            # 先检查缓存
+            if self._cache_enabled:
                 cache_key = f"{service_type.value}:{service_id}"
                 if cache_key in self._service_cache:
                     return self._service_cache[cache_key].service_instance
@@ -254,7 +259,7 @@ class ServiceRegistryFacade(IServiceRegistryFacade):
 
         Args:
             service_id: 服务ID
-            service_type: 可选的服务类型, 如果不指定则在所有类型中搜索
+            service_type: 可选的服务类型，如果不指定则在所有类型中搜索
 
         Returns:
             bool: 注销是否成功
@@ -282,7 +287,7 @@ class ServiceRegistryFacade(IServiceRegistryFacade):
         if success:
             logger.info(f"成功注销服务: {service_id}")
         else:
-            logger.warning(f"注销服务失败, 服务不存�? {service_id}")
+            logger.warning(f"注销服务失败，服务不存在: {service_id}")
 
         return success
 
@@ -302,7 +307,7 @@ class ServiceRegistryFacade(IServiceRegistryFacade):
         return result
 
     def health_check_all(self) -> dict[str, bool]:
-        """对所有服务进行健康检�?
+        """对所有服务进行健康检查
         Returns:
             Dict[str, bool]: 服务ID到健康状态的映射
         """
@@ -333,10 +338,10 @@ class ServiceRegistryFacade(IServiceRegistryFacade):
     def clear_cache(self) -> None:
         """清空服务缓存"""
         self._service_cache.clear()
-        logger.info("服务缓存已清�?)
+        logger.info("服务缓存已清空")
 
     def enable_cache(self, enabled: bool = True) -> None:
-        """启用或禁用服务缓�?
+        """启用或禁用服务缓存
         Args:
             enabled: 是否启用缓存
         """

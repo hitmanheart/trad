@@ -325,7 +325,7 @@ class BusinessLogicError(BaseError):
 
 class StrategyError(BaseError):
     """策略错误
-    
+
     策略执行相关的错误.
     """
 
@@ -347,7 +347,7 @@ class StrategyError(BaseError):
 
 class APIError(BaseError):
     """API错误
-    
+
     API调用相关的错误.
     """
 
@@ -369,7 +369,7 @@ class APIError(BaseError):
 
 class UIError(BaseError):
     """UI错误
-    
+
     用户界面相关的错误.
     """
 
@@ -391,7 +391,7 @@ class UIError(BaseError):
 
 class GapAnalysisException(DataError):
     """缺口分析异常
-    
+
     数据缺口分析相关的错误.
     """
 

@@ -54,7 +54,7 @@ class ServiceFactory:
                 self._adapter = get_service_factory_adapter()
             except (ImportError, ModuleNotFoundError, AttributeError) as e:
                 raise RuntimeError("服务工厂适配器不可用") from e
-        
+
         # 确保返回类型正确
         if self._adapter is not None:
             return self._adapter

@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """
-数据服务协调器接�?
-定义统一的数据服务协调抽�? 支持:
-- 多数据类型协调处�?- 数据下载协调
-- 数据验证协调
-- 数据缺口分析协调
-- 数据覆盖状态查�?- 数据服务注册管理
-"""
+数据服务协调器接口
+定义数据服务协调器的核心接口，负责协调不同数据服务之间的协作。
+核心功能：1. 服务协调 - 协调不同数据服务的执行顺序 2. 服务调度 - 调度数据服务的执行
+3. 服务监控 - 监控数据服务的执行状态 4. 服务优化 - 优化服务协调的性能
+设计原则：- 支持多种协调策略 - 提供可配置的协调规则 - 集成到数据管理框架
+- 确保协调过程的可靠性和效率"""
 
 from abc import ABC, abstractmethod
 from datetime import datetime
@@ -18,9 +17,10 @@ from .i_data_operation_service import OperationType
 
 
 class IDataServiceCoordinator(ABC):
-    """数据服务协调器接�?
-    统一的数据服务入�? 整合数据验证、缺口分析、完整性检查等功能.
-    支持多种数据类型的处�? 提供一致的接口.
+    """数据服务协调器接口
+
+    统一的数据服务入口，整合数据验证、缺口分析、完整性检查等功能。
+    支持多种数据类型的处理，提供一致的接口。
     """
 
     @abstractmethod
@@ -72,7 +72,8 @@ class IDataServiceCoordinator(ABC):
         Args:
             data_types: 数据类型列表
             symbols: 股票代码列表
-            start_date: 开始日�?            end_date: 结束日期
+            start_date: 开始日期
+            end_date: 结束日期
 
         Returns:
             数据缺口信息字典
@@ -87,21 +88,24 @@ class IDataServiceCoordinator(ABC):
         start_date: datetime,
         end_date: datetime,
     ) -> dict[str, Any]:
-        """获取覆盖状�?
+        """获取覆盖状态
         Args:
             data_types: 数据类型列表
             symbols: 股票代码列表
-            start_date: 开始日�?            end_date: 结束日期
+            start_date: 开始日期
+            end_date: 结束日期
 
         Returns:
-            覆盖状态信息字�?        """
+            覆盖状态信息字典
+        """
         pass
 
     @abstractmethod
     def get_supported_data_types_interface(self) -> list[DataType]:
-        """获取支持的数据类�?
+        """获取支持的数据类型
         Returns:
-            支持的数据类型列�?        """
+            支持的数据类型列表
+        """
         pass
 
     @abstractmethod

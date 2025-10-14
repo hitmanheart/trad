@@ -28,8 +28,8 @@ def load_config(config_path: str = "config/autogen_config.json") -> dict:
 
 
 def main():
-    """自动策略生成和评估的主流�?""
-    print("DEBUG: main函数开始执�?)
+    """自动策略生成和评估的主流程序"""
+    print("DEBUG: main函数开始执行")
     logging.info("开始自动生成和评估流程...")
     # 0. 初始化配置和核心组件
     from config.unified_config_v2 import _unified_config_manager
@@ -41,25 +41,29 @@ def main():
     stock_pool_manager = StockPoolManager(config_manager=config_manager)
     # 需要将data_loader注入到stock_pool_manager
     stock_pool_manager.set_data_loader(data_loader)
-    # 初始化市场数据提供器(虽然使用,但保留代码完整�?
+    # 初始化市场数据提供器(虽然使用,但保留代码完整性)
     MarketDataProvider(data_loader)
-    # 1. 获取股票池数�?    print("DEBUG: 开始获取基础数据")
-    logging.info("正在获取股票池数�?.")
+    # 1. 获取股票池数据
+    print("DEBUG: 开始获取基础数据")
+    logging.info("正在获取股票池数据.")
     try:
         stock_pool_df = stock_pool_manager.get_stock_pool()
         if stock_pool_df.empty:
-            logging.error("获取基础数据池为�?无法继续")
+            logging.error("获取基础数据池为空，无法继续")
             return
         stock_pool = stock_pool_df["symbol"].tolist()
         logging.info(f"成功获取 {len(stock_pool)} 只股票到股票池中")
     except Exception as e:
         logging.error(f"获取数据池时发生错误: {e}")
         return
-    # 2. 初始化组�?    # 使用默认搜索空间 因为JSON格式与StrategySearchSpace不兼�?    search_space = get_default_search_space()
+    # 2. 初始化组
+    # 使用默认搜索空间 因为JSON格式与StrategySearchSpace不兼容
+    search_space = get_default_search_space()
     logging.info(f"使用默认搜索空间 包含{len(search_space.entry_signals)} 入场信号")
     # 初始化各组件
     backtesting_engine = BacktestEngine()
-    # 定义适应度权重配�?    fitness_weights = {
+    # 定义适应度权重配置
+    fitness_weights = {
         "stable": {
             "total_return": 0.3,
             "sharpe_ratio": 0.4,
@@ -85,7 +89,8 @@ def main():
             "novelty_score": 0.5,
         },
     }
-    # 初始化组�?    print(f"DEBUG: run_autogen.py fitness_weights keys: {list(fitness_weights.keys())}")
+    # 初始化组
+    print(f"DEBUG: run_autogen.py fitness_weights keys: {list(fitness_weights.keys())}")
     generator = StrategyGenerator(search_space)
     evaluator = StrategyEvaluator(backtesting_engine, fitness_weights)
     from zservices.autogen.persistence import MongoPersistenceAdapter
@@ -93,7 +98,10 @@ def main():
     monitor = StrategyEvolutionMonitor()
     # 初始化AutogenService
     autogen_service = AutogenService(
-        generator=generator, evaluator=evaluator, persistence=persistence, monitor=monitor
+        generator=generator,
+        evaluator=evaluator,
+        persistence=persistence,
+        monitor=monitor
     )
     # 3. 运行区域进化
     logging.info("开始运行分区域进化...")
@@ -102,7 +110,8 @@ def main():
     autogen_service.run_evolution(
         generations=generations,
         population_size=population_size,
-        top_k=3,  # 保留3个最佳策�?        crossover_rate=0.7,
+        top_k=3,  # 保留3个最佳策略
+        crossover_rate=0.7,
         mutation_rate=0.1,
     )
     logging.info("流程结束")

@@ -1,7 +1,6 @@
-"""统一优化引擎
+"""Unified optimization engine
 
-整合所有优化功能，提供统一的优化接口�?
-"""
+Integrates all optimization functions, providing a unified optimization interface."""
 
 import functools
 import threading
@@ -55,7 +54,8 @@ class OptimizationSession:
     # 任务ID列表
     task_ids: list[str] = field(default_factory=list)
 
-    # 元数�?    metadata: dict[str, Any] = field(default_factory=dict)
+    # 元数据
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -78,7 +78,8 @@ class OptimizationReport:
     # 建议
     recommendations: list[str]
 
-    # 元数�?    metadata: dict[str, Any] = field(default_factory=dict)
+    # 元数据
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 class UnifiedOptimizationEngine(IOptimizer):
@@ -93,7 +94,8 @@ class UnifiedOptimizationEngine(IOptimizer):
         self._performance_analyzer = PerformanceAnalyzer()
         self._scheduler = OptimizationScheduler()
 
-        # 引擎状�?        self._is_initialized = False
+        # 引擎状态
+        self._is_initialized = False
         self._is_running = False
 
         # 会话管理
@@ -176,8 +178,9 @@ class UnifiedOptimizationEngine(IOptimizer):
             except Exception as e:
                 self.logger.error(f"引擎关闭失败: {e}", exc_info=True)
 
-    def optimize(self, optimization_type: OptimizationType,
-                config: dict[str, Any] | None = None) -> OptimizationResult:
+    def optimize(
+        self, optimization_type: OptimizationType, config: dict[str, Any] | None = None
+    ) -> OptimizationResult:
         """执行单次优化"""
         if not self._is_running:
             raise RuntimeError("优化引擎未运行")
@@ -226,10 +229,12 @@ class UnifiedOptimizationEngine(IOptimizer):
                 error_message=str(e),
             )
 
-    def start_optimization_session(self,
-                                 optimization_types: list[OptimizationType],
-                                 optimization_level: OptimizationLevel = OptimizationLevel.BALANCED,
-                                 config: dict[str, Any] | None = None) -> str:
+    def start_optimization_session(
+        self,
+        optimization_types: list[OptimizationType],
+        optimization_level: OptimizationLevel = OptimizationLevel.BALANCED,
+        config: dict[str, Any] | None = None,
+    ) -> str:
         """开始优化会话"""
         if not self._is_running:
             raise RuntimeError("优化引擎未运行")
@@ -347,7 +352,8 @@ class UnifiedOptimizationEngine(IOptimizer):
                 if bottleneck_analysis and bottleneck_analysis.recommendations:
                     recommendations.extend(bottleneck_analysis.recommendations)
 
-                # 优化优先级建�?                optimization_priorities = analysis_summary.get("optimization_priorities", {})
+                # 优化优先级建议
+                optimization_priorities = analysis_summary.get("optimization_priorities", {})
                 if optimization_priorities:
                     sorted_priorities = sorted(
                         optimization_priorities.items(),
@@ -356,13 +362,18 @@ class UnifiedOptimizationEngine(IOptimizer):
                     )
 
                     for opt_type, count in sorted_priorities[:3]:
-                        recommendations.append(f"优先优化 {opt_type} (发现 {count} 个相关问�?")
+                        recommendations.append(f"优先优化 {opt_type} (发现 {count} 个相关问题)")
 
-            # 去重并限制数�?            unique_recommendations = list(dict.fromkeys(recommendations))[:10]
+            # 去重并限制数量
+            unique_recommendations = list(dict.fromkeys(recommendations))[:10]
 
-            return unique_recommendations if unique_recommendations else [
-                "当前性能良好，无需特别优化",
-            ]
+            return (
+                unique_recommendations
+                if unique_recommendations
+                else [
+                    "当前性能良好，无需特别优化",
+                ]
+            )
 
         except Exception as e:
             self.logger.error(f"获取优化建议失败: {e}")
@@ -395,7 +406,9 @@ class UnifiedOptimizationEngine(IOptimizer):
             # 更新运行时间
             if self._is_running:
                 self._engine_stats["uptime"] = time.time() - getattr(
-                    self, "_start_time", time.time(),
+                    self,
+                    "_start_time",
+                    time.time(),
                 )
 
             # 获取调度器统计
@@ -525,7 +538,8 @@ class UnifiedOptimizationEngine(IOptimizer):
                 performance_after=performance_after,
                 improvement_percentage=session.total_improvement,
                 optimizations_performed=optimizations_performed,
-                issues_resolved=[],  # 需要从分析器获取                recommendations=self.get_optimization_recommendations(),
+                issues_resolved=[],  # 需要从分析器获取
+                recommendations=self.get_optimization_recommendations(),
                 metadata=session.metadata,
             )
 
@@ -539,8 +553,8 @@ class UnifiedOptimizationEngine(IOptimizer):
 
             if self._engine_stats["total_optimizations"] > 0:
                 self._engine_stats["average_improvement"] = (
-                    self._engine_stats["total_improvement"] /
-                    self._engine_stats["total_optimizations"]
+                    self._engine_stats["total_improvement"]
+                    / self._engine_stats["total_optimizations"]
                 )
 
             # 执行会话回调
@@ -558,8 +572,8 @@ class UnifiedOptimizationEngine(IOptimizer):
 
             if self._engine_stats["total_optimizations"] > 0:
                 self._engine_stats["average_improvement"] = (
-                    self._engine_stats["total_improvement"] /
-                    self._engine_stats["total_optimizations"]
+                    self._engine_stats["total_improvement"]
+                    / self._engine_stats["total_optimizations"]
                 )
 
     def _execute_optimization_callbacks(self, result: OptimizationResult) -> None:
@@ -578,10 +592,9 @@ class UnifiedOptimizationEngine(IOptimizer):
             except Exception as e:
                 self.logger.error(f"会话回调执行失败: {e}")
 
-    # ========== 性能装饰器方�?==========
-
+    # ========== 性能装饰器方法 ==========
     def measure_execution_time(self, func: Callable[..., R]) -> Callable[..., R]:
-        """测量函数执行时间装饰�?
+        """测量函数执行时间装饰器
         Args:
             func: 要测量的函数
 
@@ -589,6 +602,7 @@ class UnifiedOptimizationEngine(IOptimizer):
             装饰后的函数
 
         """
+
         @functools.wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> R:
             start_time = time.time()
@@ -611,16 +625,6 @@ class UnifiedOptimizationEngine(IOptimizer):
         return wrapper
 
     def lazy_load(self, func: Callable[..., T]) -> Callable[..., T]:
-        """延迟加载装饰器，仅在需要时执行函数
-
-        Args:
-            func: 要延迟加载的函数
-
-        Returns:
-            装饰后的函数
-
-        """
-    def lazy_load(self, func: Callable[..., T]) -> Callable[..., T]:
         """懒加载装饰器，缓存函数结果
 
         Args:
@@ -630,6 +634,7 @@ class UnifiedOptimizationEngine(IOptimizer):
             装饰后的函数
 
         """
+
         @functools.wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> T:
             # 生成缓存键
@@ -658,6 +663,7 @@ class UnifiedOptimizationEngine(IOptimizer):
             装饰器函数
 
         """
+
         def decorator(func: Callable[..., R]) -> Callable[..., R]:
             @functools.wraps(func)
             def wrapper(*args: Any, **kwargs: Any) -> R:
@@ -697,6 +703,7 @@ class UnifiedOptimizationEngine(IOptimizer):
             优化后的组件函数
 
         """
+
         @functools.wraps(component_func)
         def wrapper(*args: Any, **kwargs: Any) -> T:
             # 生成缓存键
@@ -748,6 +755,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         # 这里应该根据data_source加载实际数据
         # 暂时返回空DataFrame作为示例
         import pandas as pd
+
         return pd.DataFrame()
 
     def optimize_dataframe_display(self, df: Any, max_rows: int = 1000) -> Any:
@@ -762,13 +770,16 @@ class UnifiedOptimizationEngine(IOptimizer):
 
         """
         import pandas as pd
+
         if isinstance(df, pd.DataFrame) and len(df) > max_rows:
             # 如果数据量太大，只显示前N行
             return df.head(max_rows)
         return df
 
     def batch_process_data(
-        self, data: list[Any], batch_size: int = 100,
+        self,
+        data: list[Any],
+        batch_size: int = 100,
         progress_callback: Callable[[int], None] | None = None,
     ) -> list[Any]:
         """批量处理数据以提高性能
@@ -812,23 +823,26 @@ class UnifiedOptimizationEngine(IOptimizer):
                 results.append(result)
             except Exception as e:
                 self.logger.error(f"优化失败 {opt_type}: {e}")
-                results.append(OptimizationResult(
-                    optimization_type=opt_type,
-                    success=False,
-                    improvement_percentage=0.0,
-                    before_metrics={},
-                    after_metrics={},
-                    execution_time=0.0,
-                    message=str(e),
-                ))
+                results.append(
+                    OptimizationResult(
+                        optimization_type=opt_type,
+                        success=False,
+                        improvement_percentage=0.0,
+                        before_metrics={},
+                        after_metrics={},
+                        execution_time=0.0,
+                        message=str(e),
+                    )
+                )
         return results
 
     def get_optimization_suggestions(self) -> list[dict[str, Any]]:
         """获取优化建议"""
         return self.get_optimization_recommendations()
 
-    def register_optimization_strategy(self, optimization_type: OptimizationType,
-                                     strategy: Callable) -> None:
+    def register_optimization_strategy(
+        self, optimization_type: OptimizationType, strategy: Callable
+    ) -> None:
         """注册优化策略"""
         # 委托给策略管理器
 
@@ -861,11 +875,14 @@ class UnifiedOptimizationEngine(IOptimizer):
 
     def create_performance_decorator(self, optimization_type: OptimizationType) -> Callable:
         """创建性能装饰器"""
+
         def decorator(func: Callable) -> Callable:
             @functools.wraps(func)
             def wrapper(*args, **kwargs):
                 return self.measure_performance(func, *args, **kwargs)
+
             return wrapper
+
         return decorator
 
     def get_optimization_history(
@@ -885,14 +902,16 @@ class UnifiedOptimizationEngine(IOptimizer):
         # 实现优化回滚逻辑
         return False
 
-    def set_optimization_threshold(self, optimization_type: OptimizationType,
-                                  threshold: dict[str, Any]) -> None:
+    def set_optimization_threshold(
+        self, optimization_type: OptimizationType, threshold: dict[str, Any]
+    ) -> None:
         """设置优化阈值"""
         # 设置优化阈值
 
     def auto_optimize(self, enable: bool = True) -> None:
         """启用/禁用自动优化"""
         self._config["auto_optimization"] = enable
+
 
 # 全局实例
 _unified_optimization_engine = None

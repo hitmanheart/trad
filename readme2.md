@@ -92,7 +92,7 @@
 class MyPage(BasePage):
     def __init__(self, config_manager=None):
         super().__init__("my_page", "我的页面", config_manager)
-    
+
     def render_content(self) -> None:
         """实现抽象方法，定义页面内容"""
         pass
@@ -101,7 +101,7 @@ class MyPage(BasePage):
 class MyManagerPage(UnifiedBaseManager):
     def __init__(self, config_manager=None):
         super().__init__("my_manager_page", config_manager)
-    
+
     def render(self) -> None:
         """自定义渲染方法"""
         pass
@@ -333,12 +333,12 @@ class UnifiedDataManagerFactory(SingletonFactory[UnifiedDataManager]):
         super().__init__()
         self._creating = False
         self._creation_lock = threading.RLock()
-    
+
     def _create_instance(self, **kwargs) -> UnifiedDataManager:
         with self._creation_lock:
             if self._creating:
                 raise RuntimeError("检测到UnifiedDataManager递归创建，可能存在循环依赖")
-            
+
             self._creating = True
             try:
                 return UnifiedDataManager(**kwargs)
@@ -365,13 +365,13 @@ def _initialize(self, data_loader=None, **kwargs):
             self.logger.warning("检测到数据加载器初始化递归")
             self.data_loader = None
             return
-        
+
         self._initializing_loader = True
         try:
             # 使用DataLoaderFactory避免循环依赖
             factory = get_data_loader_factory()
             preferred_source = get_preferred_data_source("stock_basic")
-            
+
             self.data_loader = factory.get_loader(preferred_source)
             if self.data_loader is None:
                 # 备用数据源降级
@@ -450,7 +450,7 @@ class ComponentFactory(SingletonFactory[IUIComponent]):
 - **未来扩展**：所有新增UI组件都应通过此工厂管理
 - **适用模块**：zui层的所有组件类，包括但不限于：
   - DataOperationsComponent
-  - DataStatisticsComponent  
+  - DataStatisticsComponent
   - CatalogDataStatusDisplay
   - DataOverviewComponent
 
@@ -1119,12 +1119,12 @@ manager.register_legacy_service(
 
 #### share/di - 零依赖基础抽象层
 - **设计目标**: 提供零依赖的DI容器抽象接口和基础实现
-- **核心职责**: 
+- **核心职责**:
   - 定义DI容器的标准契约 (`IServiceContainer`)
   - 提供基础的服务注册表实现 (`ServiceRegistry`)
   - 解决循环依赖问题的基础设施
   - 提供轻量级的服务发现机制
-- **适用场景**: 
+- **适用场景**:
   - 需要避免循环依赖的基础模块
   - 跨层级的服务接口定义
   - 轻量级的服务注册和发现
@@ -1187,7 +1187,7 @@ manager.register_legacy_service(
  │  │ • 类型定义      │  │ • 轻量级发现    │  │ • 循环依赖解决  │  │
  │  └─────────────────┘  └─────────────────┘  └─────────────────┘  │
  └─────────────────────────────────────────────────────────────────┘
- 
+
  数据流向: Business Layer → Infrastructure Layer → Share Layer
  依赖方向: Business Layer ← Infrastructure Layer ← Share Layer
  ```
@@ -1303,11 +1303,11 @@ from typing import TypeVar, Type
 T = TypeVar('T')
 
 class MyContainer(IServiceContainer):
-    def register(self, service_type: Type[T], implementation: Type[T], 
+    def register(self, service_type: Type[T], implementation: Type[T],
                 lifetime: str = "transient") -> None:
         # 实现服务注册逻辑
         pass
-    
+
     def resolve(self, service_type: Type[T]) -> T:
         # 实现服务解析逻辑
         pass
@@ -2900,9 +2900,9 @@ def test_schedule_history_cleanup():
 
 ```python
 def calculate_trend_consistency(
-    self, 
-    data: pd.Series, 
-    window: int = 20, 
+    self,
+    data: pd.Series,
+    window: int = 20,
     min_periods: int = None,
     direction_weight: float = 0.6,
     regression_weight: float = 0.4,
@@ -2910,7 +2910,7 @@ def calculate_trend_consistency(
 ) -> pd.Series:
     """
     计算趋势一致性指标
-    
+
     参数说明:
     - data: 价格序列（通常为收盘价）
     - window: 计算窗口大小，默认20个周期
@@ -2918,7 +2918,7 @@ def calculate_trend_consistency(
     - direction_weight: 方向一致性权重，默认0.6
     - regression_weight: 回归拟合度权重，默认0.4
     - outlier_threshold: 异常值检测阈值，默认3倍标准差
-    
+
     返回值:
     - pd.Series: 趋势一致性评分，范围[0, 1]
       - 0.0-0.3: 低一致性，趋势不稳定

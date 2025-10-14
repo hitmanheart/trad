@@ -11,8 +11,7 @@ from zservices.market_env.market_env_factory import MarketEnvJudge
 
 
 class EnvironmentThresholdMapper:
-    """环境-阈值映射器(ETM)，根据市场环境动态调整风险阈值。
-    """
+    """环境-阈值映射器(ETM)，根据市场环境动态调整风险阈值。"""
 
     def __init__(
         self,
@@ -136,7 +135,9 @@ class EnvironmentThresholdMapper:
 
         var_scaler = np.clip(var_scaler, self.var_scaler_bounds[0], self.var_scaler_bounds[1])
         single_name_scaler = np.clip(
-            single_name_scaler, self.single_name_scaler_bounds[0], self.single_name_scaler_bounds[1],
+            single_name_scaler,
+            self.single_name_scaler_bounds[0],
+            self.single_name_scaler_bounds[1],
         )
 
         self.history_var_scalers.append(var_scaler)

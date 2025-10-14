@@ -176,11 +176,51 @@ class UnifiedTrainingEngine(ABC):
         else:
             logger.info(f"模式 {self.config.mode.value} 无需构建环境")
 
-    @abstractmethod
     def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
-        """构建强化学习环境的抽象方法。
-        子类需要实现此方法。
+        """构建强化学习环境（统一实现，使用角色默认参数）
+
+        子类通过重写 _get_rl_environment_defaults() 提供角色特定的默认参数
+
+        Args:
+            data: 市场数据
+            **kwargs: 额外参数（可覆盖默认值）
+
+        Returns:
+            创建的RL环境实例
         """
+        from contracts.rl_environment_contracts import RLEnvironmentConfig, RLEnvironmentType
+        from zcore.evaluation.rl_environment_factory import RLEnvironmentFactory
+
+        # 获取角色默认值
+        defaults = self._get_rl_environment_defaults()
+
+        # 创建RL环境配置（kwargs 覆盖默认值）
+        config = RLEnvironmentConfig(
+            env_type=RLEnvironmentType.TRADING,
+            market_data=data,
+            initial_capital=kwargs.get("initial_capital", defaults["initial_capital"]),
+            lookback_window=kwargs.get("lookback_window", defaults["lookback_window"]),
+            max_position=kwargs.get("max_position", defaults["max_position"]),
+            transaction_cost=kwargs.get("transaction_cost", defaults["transaction_cost"]),
+            features=kwargs.get("features", defaults["features"]),
+            reward_scaling=kwargs.get("reward_scaling", defaults["reward_scaling"]),
+            action_space_type=kwargs.get("action_space_type", defaults["action_space_type"]),
+            custom_params={
+                "trader_type": defaults.get("trader_type", "generic"),
+                **defaults.get("custom_params", {}),
+                **kwargs.get("custom_params", {}),
+            },
+        )
+
+        # 使用工厂创建环境
+        factory = RLEnvironmentFactory()
+        environment = factory.create_trading_env(config)
+
+        logger.info(
+            f"{self.__class__.__name__} RL环境创建成功，数据长度: {len(data)}, "
+            f"回溯窗口: {config.lookback_window}"
+        )
+        return environment
 
     # ==================== 训练执行接口 ====================
 
@@ -226,8 +266,7 @@ class UnifiedTrainingEngine(ABC):
             return TrainingResult(success=False, error_message=error_msg)
 
     def _train_rl(self, data: pd.DataFrame, **kwargs) -> TrainingResult:
-        """强化学习训练流程
-        """
+        """强化学习训练流程"""
         try:
             logger.info("执行强化学习训练")
 
@@ -249,8 +288,7 @@ class UnifiedTrainingEngine(ABC):
             return TrainingResult(success=False, error_message=error_msg)
 
     def _train_sl(self, data: tuple[DataLoader, DataLoader], **kwargs) -> TrainingResult:
-        """监督学习训练流程
-        """
+        """监督学习训练流程"""
         try:
             logger.info("执行监督学习训练")
 
@@ -269,8 +307,7 @@ class UnifiedTrainingEngine(ABC):
             return TrainingResult(success=False, error_message=error_msg)
 
     def _train_hybrid(self, data: Any, **kwargs) -> TrainingResult:
-        """混合训练流程：监督学习预训练 + 强化学习微调
-        """
+        """混合训练流程：监督学习预训练 + 强化学习微调"""
         try:
             logger.info("执行混合训练：监督学习预训练 + 强化学习微调")
 
@@ -302,7 +339,8 @@ class UnifiedTrainingEngine(ABC):
                 logger.warning("无法从监督学习数据中提取RL数据，仅使用监督学习结果")
                 return sl_result
             return TrainingResult(
-                success=False, error_message="混合训练模式需要监督学习格式的数据",
+                success=False,
+                error_message="混合训练模式需要监督学习格式的数据",
             )
 
         except Exception as e:
@@ -311,7 +349,9 @@ class UnifiedTrainingEngine(ABC):
             return TrainingResult(success=False, error_message=error_msg)
 
     def _extract_rl_data_from_sl(
-        self, sl_data: tuple[DataLoader, DataLoader], **kwargs,
+        self,
+        sl_data: tuple[DataLoader, DataLoader],
+        **kwargs,
     ) -> pd.DataFrame | None:
         """从监督学习数据中提取强化学习所需的DataFrame数据
         子类可以重写此方法以实现特定的数据转换逻辑
@@ -327,7 +367,10 @@ class UnifiedTrainingEngine(ABC):
 
     @abstractmethod
     def _execute_sl_training(
-        self, train_loader: DataLoader, val_loader: DataLoader, **kwargs,
+        self,
+        train_loader: DataLoader,
+        val_loader: DataLoader,
+        **kwargs,
     ) -> TrainingResult:
         """执行监督学习训练的抽象方法。
         子类必须实现此方法。
@@ -449,8 +492,7 @@ class UnifiedTrainingEngine(ABC):
         }
 
     def reset(self):
-        """重置训练引擎状态。
-        """
+        """重置训练引擎状态。"""
         self.model = None
         self.environment = None
         self.is_trained = False
@@ -465,3 +507,243 @@ class UnifiedTrainingEngine(ABC):
 
     def __repr__(self) -> str:
         return self.__str__()
+
+    # ==================== 治理功能接口 ====================
+
+    def _perform_health_check(self) -> dict[str, Any]:
+        """执行治理健康检查逻辑（统一实现）
+
+        Returns:
+            Dict[str, Any]: 健康检查结果
+        """
+        from datetime import datetime
+
+        service_name = getattr(self, "service_name", self.__class__.__name__)
+        health_info = {
+            "status": "healthy",
+            "check_time": datetime.now().isoformat(),
+            "service_name": service_name,
+            "details": {},
+        }
+
+        try:
+            # 检查模型持久化
+            if getattr(self, "model_persistence", None):
+                health_info["details"]["model_persistence"] = "available"
+            else:
+                health_info["details"]["model_persistence"] = "unavailable"
+                health_info["status"] = "degraded"
+
+            # 检查配置
+            if getattr(self, "config", None):
+                health_info["details"]["config"] = "loaded"
+            else:
+                health_info["details"]["config"] = "missing"
+                health_info["status"] = "degraded"
+
+            # 审计日志
+            audit_operation = getattr(self, "audit_operation", None)
+            if callable(audit_operation):
+                audit_operation(
+                    operation="health_check",
+                    result="completed",
+                    data={
+                        "status": health_info["status"],
+                        "details": health_info["details"],
+                    },
+                )
+
+            logger.info(f"健康检查完成: {service_name}, 状态: {health_info['status']}")
+            return health_info
+
+        except Exception as e:
+            logger.error(f"健康检查失败: {e}", exc_info=True)
+            health_info["status"] = "unhealthy"
+            health_info["details"]["error"] = str(e)
+            return health_info
+
+    def _perform_shutdown(self):
+        """执行治理的关闭逻辑（统一实现）"""
+        audit_operation = getattr(self, "audit_operation", None)
+        audit_exception = getattr(self, "audit_exception", None)
+        service_name = getattr(self, "service_name", self.__class__.__name__)
+
+        try:
+            if callable(audit_operation):
+                audit_operation(
+                    operation="shutdown_start",
+                    result="initiated",
+                    data={"service_name": service_name},
+                )
+
+            # 清理模型持久化资源
+            if hasattr(self, "model_persistence") and self.model_persistence:
+                pass  # 模型持久化资源清理（如需要）
+
+            # 清理配置
+            if hasattr(self, "config"):
+                self.config = None
+
+            if callable(audit_operation):
+                audit_operation(
+                    operation="shutdown_complete",
+                    result="success",
+                    data={"service_name": service_name},
+                )
+
+            logger.info(f"服务关闭完成: {service_name}")
+
+        except Exception as e:
+            logger.error(f"关闭服务时发生错误: {e}", exc_info=True)
+            if callable(audit_exception):
+                audit_exception(
+                    operation="shutdown",
+                    error=str(e),
+                    data={"service_name": service_name},
+                )
+
+    # ==================== 监督学习参数提取接口 ====================
+
+    def _extract_sl_params(self, config: TrainingConfig) -> dict[str, Any]:
+        """从统一配置中提取监督学习参数（统一实现）
+
+        Args:
+            config: 统一训练配置
+
+        Returns:
+            Dict[str, Any]: 监督学习专用参数
+        """
+        from zinfra.base.audit import audit_logger, generate_trace_id
+
+        trace_id = generate_trace_id()
+        service_name = getattr(self, "service_name", self.__class__.__name__)
+
+        # 审计日志：参数提取开始
+        audit_logger.log(
+            stage="parameter_extraction",
+            event="开始提取监督学习参数",
+            data={
+                "trace_id": trace_id,
+                "service_name": service_name,
+                "training_mode": "sl",
+                "optimizer": getattr(config, "optimizer", "adam"),
+                "epochs": config.epochs,
+            },
+            trace_id=trace_id,
+        )
+
+        # 基础参数
+        sl_params = {
+            "optimizer": getattr(config, "optimizer", "adam"),
+            "learning_rate": config.learning_rate,
+            "batch_size": getattr(config, "batch_size", 32),
+            "epochs": config.epochs,
+            "loss_function": getattr(config, "loss_function", "mse"),
+            "early_stopping": getattr(config, "early_stopping", True),
+            "patience": getattr(config, "patience", 10),
+            "min_delta": getattr(config, "min_delta", 0.001),
+            "validation_split": getattr(config, "validation_split", 0.2),
+        }
+
+        # 从 sl_params 字段中提取额外参数
+        if hasattr(config, "sl_params") and config.sl_params:
+            sl_params.update(config.sl_params)
+
+        # 优化器特定参数
+        if sl_params["optimizer"].lower() == "adam":
+            sl_params.setdefault("beta1", 0.9)
+            sl_params.setdefault("beta2", 0.999)
+            sl_params.setdefault("eps", 1e-8)
+            sl_params.setdefault("weight_decay", 0.0)
+        elif sl_params["optimizer"].lower() == "sgd":
+            sl_params.setdefault("momentum", 0.9)
+            sl_params.setdefault("weight_decay", 0.0)
+            sl_params.setdefault("nesterov", False)
+
+        # 损失函数特定参数
+        if sl_params["loss_function"].lower() == "crossentropy":
+            sl_params.setdefault("label_smoothing", 0.0)
+        elif sl_params["loss_function"].lower() == "bce":
+            sl_params.setdefault("pos_weight", None)
+
+        # 获取角色特定参数
+        role_specific = self._get_role_specific_sl_params(config)
+        sl_params.update(role_specific)
+
+        # 审计日志：参数提取完成
+        audit_logger.log(
+            stage="parameter_extraction",
+            event="监督学习参数提取完成",
+            data={
+                "trace_id": trace_id,
+                "service_name": service_name,
+                "training_mode": "sl",
+                "extracted_params_count": len(sl_params),
+                "optimizer": sl_params["optimizer"],
+                "loss_function": sl_params["loss_function"],
+                "epochs": sl_params["epochs"],
+            },
+            trace_id=trace_id,
+        )
+
+        logger.debug(f"提取的监督学习参数: {sl_params}")
+        return sl_params
+
+    def _get_role_specific_sl_params(self, config: TrainingConfig) -> dict[str, Any]:
+        """获取角色特定的监督学习参数（钩子方法，子类可重写）
+
+        Args:
+            config: 训练配置
+
+        Returns:
+            Dict[str, Any]: 角色特定参数
+        """
+        return {}
+
+    # ==================== 强化学习环境创建接口 ====================
+
+    def _get_rl_environment_defaults(self) -> dict[str, Any]:
+        """获取角色特定的RL环境默认参数（钩子方法，子类应重写）
+
+        Returns:
+            Dict[str, Any]: RL环境默认参数
+        """
+        return {
+            "initial_capital": 1000000,
+            "lookback_window": 60,
+            "max_position": 1.0,
+            "reward_scaling": 1.0,
+            "transaction_cost": 0.001,
+            "features": ["open", "high", "low", "close", "volume"],
+            "trader_type": "generic",
+            "action_space_type": "discrete",
+        }
+
+    # ==================== 数据准备统一实现 ====================
+
+    def _prepare_role_training_data(
+        self,
+        raw_data: pd.DataFrame,
+        feature_engineering_fn: Any,
+        role_label: str,
+    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+        """准备角色训练数据（统一实现）
+
+        Args:
+            raw_data: 原始数据
+            feature_engineering_fn: 特征工程函数
+            role_label: 角色标签
+
+        Returns:
+            Tuple[pd.DataFrame, pd.DataFrame]: (训练数据, 验证数据)
+        """
+        logger.info(f"开始准备{role_label}训练数据")
+
+        processed_data = feature_engineering_fn(raw_data)
+
+        train_size = int(len(processed_data) * (1 - self.config.validation_split))
+        train_data = processed_data[:train_size]
+        val_data = processed_data[train_size:]
+
+        logger.info(f"训练数据准备完成，训练集: {len(train_data)}, 验证集: {len(val_data)}")
+        return train_data, val_data

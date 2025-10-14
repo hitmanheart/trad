@@ -10,22 +10,25 @@
 - 错误处理
 - 性能决策（缓存）增强数据状态检查、Dry-run 模式
 """
+import logging
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-# 延迟导入ServiceOrchestrator避免循环依赖
-# from zservices.governance.service_orchestrator import ServiceOrchestrator
-# DataSourceManager已废弃，使用统一数据管理�?# from trad_data.loader.data_source_manager import DataSourceManager
-from zinfra.persistence.unified_data_manager import (
-    UnifiedDataManager,
-    get_unified_data_manager,
-)
 from trad_data.stock_pool_manager import StockPoolManager
 from zinfra.base.unified_base_manager import UnifiedBaseManager
 from zinfra.interfaces.i_data_operation_service import (
     IDataOperationService,
     OperationType,
     TaskStatus,
+)
+
+# 延迟导入ServiceOrchestrator避免循环依赖
+# from zservices.governance.service_orchestrator import ServiceOrchestrator
+# DataSourceManager已废弃，使用统一数据管理器
+# from trad_data.loader.data_source_manager import DataSourceManager
+from zinfra.persistence.unified_data_manager import (
+    UnifiedDataManager,
+    get_unified_data_manager,
 )
 from zservices.utils.data_status_checker import DataStatusChecker
 
@@ -34,8 +37,8 @@ if TYPE_CHECKING:
 
     from zservices.governance.service_orchestrator import ServiceOrchestrator
 else:
-    DataLoader = Any  # 运行时使�?Any类型
-    ServiceOrchestrator = Any  # 运行时使�?Any类型
+    DataLoader = Any  # 运行时使用Any类型
+    ServiceOrchestrator = Any  # 运行时使用Any类型
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +52,7 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
     """
 
     def __init__(self, config: dict[str, Any] | None = None, **kwargs):
-        """初始化数据操作服�?"""""
+        """初始化数据操作服务"""
         super().__init__(manager_name="DataOperationService", config=config or {})
 
         # 任务管理
@@ -724,7 +727,8 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
 
             # 连接MongoDB
             client = MongoClient("mongodb://mongo:27017")
-            db = client["trad_test"]  # 使用测试数据库            collection = db["audit_logs"]
+            db = client["trad_test"]  # 使用测试数据库
+            collection = db["audit_logs"]
 
             # 构建查询
             query = {}
@@ -867,7 +871,7 @@ class DataOperationService(UnifiedBaseManager, IDataOperationService):
 
 # 工厂函数
 def get_data_operation_service(config_manager=None):
-    """获取DataOperationService的单例实�?"""""
+    """获取DataOperationService的单例实例"""
     from zinfra.base.factory_base import SingletonFactory
 
     class DataOperationServiceFactory(SingletonFactory[DataOperationService]):
@@ -876,4 +880,3 @@ def get_data_operation_service(config_manager=None):
 
     factory = DataOperationServiceFactory.get_instance()
     return factory.get_instance()
-

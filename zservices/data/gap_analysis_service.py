@@ -23,14 +23,20 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from zcore.kernel.exceptions import ValidationError as KernelValidationError  # noqa: F401
-from zinfra.persistence.data_consistency_manager import get_data_consistency_manager
+from zservices.trading.calendar_service import CalendarSource, get_calendar_service
+
+# 导入统一的覆盖率分析器
+from zservices.trading.universe_resolver import AssetType, UniverseResolver
 
 from share.types.data_types import DataType as GapDataType
 from trad_data.metadata.manager_factory import MetaManagerFactory
-from zcore.kernel.exceptions import GapAnalysisException
+from zcore.kernel.exceptions import (
+    GapAnalysisException,
+    ValidationError as KernelValidationError,  # noqa: F401
+)
 from zinfra.base.audit import generate_trace_id
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
+from zinfra.persistence.data_consistency_manager import get_data_consistency_manager
 from zinfra.web_performance.unified_cache_engine.cache_strategy_manager import (
     get_cache_strategy_manager,
 )
@@ -39,10 +45,6 @@ from zservices.data.data_baseline_service import (
     DataType as BaselineDataType,
     get_data_baseline_service,
 )
-from zservices.trading.calendar_service import CalendarSource, get_calendar_service
-
-# 导入统一的覆盖率分析器
-from zservices.trading.universe_resolver import AssetType, UniverseResolver
 
 
 class GateDecision(Enum):
@@ -95,7 +97,7 @@ class GapAnalysisResult:
 
 class GapAnalysisService(UnifiedBaseManager):
     """数据缺口分析服务
-    
+
     与以下组件协作：
     1. DataGapPlanner: 缺口规划器
     2. UnifiedDataStatusService / UnifiedDataDownloader: 统一数据状态服务和下载器
@@ -107,14 +109,14 @@ class GapAnalysisService(UnifiedBaseManager):
         """初始化GapAnalysisService"""
         # 导入PathManager路径管理器
         from config.path_manager import get_path_manager
-        
+
         # PathManager路径管理器初始化
         try:
             path_manager = get_path_manager()
             self.data_root = path_manager.get_data_dir("raw")
         except Exception:
             self.data_root = Path(self.get_config_value("data_directory", "/app/data/trad_data/unified/raw"))
-        
+
         # 元数据管理器
         self.meta_factory = MetaManagerFactory()
         # StockPoolManager, DataBaselineService初始化
@@ -189,7 +191,7 @@ class GapAnalysisService(UnifiedBaseManager):
         end_date: str | None = None,
     ) -> GapAnalysisResult:
         """统一缺口分析接口
-        
+
         Args:
             symbols: 指定标的代码列表，None时根据use_full_market决定范围
             data_type: 数据类型
@@ -198,19 +200,19 @@ class GapAnalysisService(UnifiedBaseManager):
             trace_id: 追踪ID，用于审计日志贯穿
             start_date: 开始日期，YYYY-MM-DD格式
             end_date: 结束日期，YYYY-MM-DD格式
-            
+
         Returns:
             标准化的缺口分析结果
         """
         if trace_id is None:
             trace_id = generate_trace_id()
-            
+
         self.logger.info(
             f"开始缺口分析 data_type={data_type.value}, symbols_count={len(symbols) if symbols else 'auto'}, "
             f"use_full_market={use_full_market}, force_refresh={force_refresh}",
             extra={"trace_id": trace_id}
         )
-        
+
         try:
             # 缓存检查
             if not force_refresh:
@@ -221,7 +223,7 @@ class GapAnalysisService(UnifiedBaseManager):
                     self.logger.info("使用缓存结果", extra={"trace_id": trace_id})
                     cached_result.cache_hit = True
                     return cached_result
-                    
+
             # 解析目标标的
             target_symbols = self._resolve_target_symbols(symbols, data_type, use_full_market, trace_id)
             # 计算日期范围
@@ -234,7 +236,7 @@ class GapAnalysisService(UnifiedBaseManager):
             gate_decision, gate_message = self._make_gate_decision(gaps, estimated_time, estimated_volume)
             # 生成诊断信息
             diagnosis = self._generate_diagnosis(target_symbols, gaps, data_type, use_full_market)
-            
+
             # 构建结果
             result = GapAnalysisResult(
                 data_type=data_type.value,
@@ -249,18 +251,18 @@ class GapAnalysisService(UnifiedBaseManager):
                 trace_id=trace_id,
                 analysis_timestamp=datetime.now().isoformat(),
             )
-            
+
             # 缓存结果
             self._cache_result(result, symbols, data_type, use_full_market, start_date, end_date, trace_id)
-            
+
             self.logger.info(
                 f"缺口分析完成: total_symbols={result.total_symbols}, total_gaps={result.total_gaps}, "
                 f"gate_decision={result.gate_decision.value}",
                 extra={"trace_id": trace_id}
             )
-            
+
             return result
-            
+
         except Exception as e:
             self.logger.error(f"缺口分析失败: {e}", extra={"trace_id": trace_id})
             raise GapAnalysisException(f"缺口分析失败: {e}") from e

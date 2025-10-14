@@ -107,13 +107,13 @@ class DataTypeRegistry:
         """注册默认的数据处理器"""
         from zservices.data.handlers import NewsDataProcessor
 
-        from .handlers.fund_data_handler import FundDataHandler
-        from .handlers.index_data_handler import IndexDataHandler
-        from .handlers.stock_data_handler import StockDataHandler
         # 导入新增的AI角色数据增强处理器
         from .handlers.dragon_tiger_handler import DragonTigerListHandler
         from .handlers.enhanced_money_flow_handler import EnhancedMoneyFlowHandler
+        from .handlers.fund_data_handler import FundDataHandler
+        from .handlers.index_data_handler import IndexDataHandler
         from .handlers.institutional_flow_handler import InstitutionalFlowHandler
+        from .handlers.stock_data_handler import StockDataHandler
 
         # 注册原有处理器
         self._handlers[DataType.STOCK] = StockDataHandler()

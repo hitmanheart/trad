@@ -38,7 +38,7 @@ class FundEventIntegration:
 
     def __init__(self, training_coordinator: TrainingCoordinator):
         """初始化资金行为事件集成器。
-        
+
         Args:
             training_coordinator (TrainingCoordinator): 训练协调器实例，用于触发模型训练任务
 
@@ -60,7 +60,7 @@ class FundEventIntegration:
 
     async def _handle_fund_event(self, event: dict[str, Any]):
         """处理单个资金行为事件的核心逻辑
-        
+
         Args:
             event (Dict[str, Any]): 事件数据
 
@@ -81,7 +81,7 @@ class FundEventIntegration:
 
     async def _trigger_training_task(self, event: dict[str, Any], response_plan: dict[str, Any]):
         """根据响应计划触发相应的训练任务
-        
+
         Args:
             event (Dict[str, Any]): 原始事件数据
             response_plan (Dict[str, Any]): 响应计划
@@ -102,7 +102,7 @@ class FundEventIntegration:
 
     async def _log_event_audit(self, event: dict[str, Any], response_plan: dict[str, Any]):
         """记录事件处理的审计日志
-        
+
         Args:
             event (Dict[str, Any]): 原始事件数据
             response_plan (Dict[str, Any]): 响应计划
@@ -122,7 +122,7 @@ class FundEventIntegration:
 
     async def validate_integration(self) -> bool:
         """验证集成器及其依赖项是否配置正确
-        
+
         Returns:
             bool: 如果所有依赖项都有效，则返回True，否则返回False
 

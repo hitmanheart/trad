@@ -99,10 +99,10 @@ ERROR_SEVERITY_MAPPING = {
 
 def get_error_category(error: Exception) -> ErrorCategory:
     """获取异常的错误分类
-    
+
     Args:
         error: 异常实例
-        
+
     Returns:
         ErrorCategory: 错误分类
 
@@ -113,10 +113,10 @@ def get_error_category(error: Exception) -> ErrorCategory:
 
 def get_error_severity(error: Exception) -> ErrorSeverity:
     """获取异常的严重程度
-    
+
     Args:
         error: 异常实例
-        
+
     Returns:
         ErrorSeverity: 错误严重程度
 
@@ -127,7 +127,7 @@ def get_error_severity(error: Exception) -> ErrorSeverity:
 
 def get_error_category_mapping() -> dict:
     """获取错误分类映射字典
-    
+
     Returns:
         dict: 错误分类映射字典
 
@@ -137,7 +137,7 @@ def get_error_category_mapping() -> dict:
 
 def get_error_severity_mapping() -> dict:
     """获取错误严重程度映射字典
-    
+
     Returns:
         dict: 错误严重程度映射字典
 

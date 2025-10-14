@@ -16,13 +16,13 @@ logger = logging.getLogger(__name__)
 
 class DataFusionEngine:
     """多源数据融合引擎
-    
+
     负责融合技术面、基本面和新闻特征数据，提供统一的特征输出
     """
 
     def __init__(self, config: dict[str, Any]):
         """初始化数据融合引擎
-        
+
         Args:
             config: 配置字典，包含融合参数和质量监控配置
 
@@ -51,12 +51,12 @@ class DataFusionEngine:
                      fundamental_features: dict[str, Any],
                      news_features: dict[str, Any] = None) -> dict[str, Any]:
         """融合多源特征数据
-        
+
         Args:
             technical_features: 技术面特征数据
             fundamental_features: 基本面特征数据
             news_features: 新闻特征数据（可选）
-            
+
         Returns:
             融合后的特征数据字典
 
@@ -134,13 +134,13 @@ class DataFusionEngine:
                                news_features: dict[str, Any] | None,
                                available_sources: list[str]) -> dict[str, Any]:
         """执行实际的特征融合计算
-        
+
         Args:
             technical_features: 技术面特征
             fundamental_features: 基本面特征
             news_features: 新闻特征（可选）
             available_sources: 可用数据源列表
-            
+
         Returns:
             融合后的特征字典
 
@@ -209,11 +209,11 @@ class DataFusionEngine:
         self, features: dict[str, Any] | None, source_type: str,
     ) -> dict[str, float]:
         """从特征字典中提取数值特征
-        
+
         Args:
             features: 特征字典
             source_type: 数据源类型
-            
+
         Returns:
             数值特征字典
 
@@ -257,10 +257,10 @@ class DataFusionEngine:
 
     def _adjust_fusion_weights(self, available_sources: list[str]) -> dict[str, float]:
         """根据可用数据源动态调整融合权重
-        
+
         Args:
             available_sources: 可用数据源列表
-            
+
         Returns:
             调整后的权重字典
 
@@ -292,12 +292,12 @@ class DataFusionEngine:
                                fundamental_features: dict[str, Any],
                                news_features: dict[str, Any] | None) -> dict[str, Any]:
         """计算融合统计信息
-        
+
         Args:
             technical_features: 技术面特征
             fundamental_features: 基本面特征
             news_features: 新闻特征（可选）
-            
+
         Returns:
             融合统计信息字典
 
@@ -331,11 +331,11 @@ class DataFusionEngine:
                                 fused_features: dict[str, Any],
                                 available_sources: list[str]) -> dict[str, Any]:
         """应用降级策略
-        
+
         Args:
             fused_features: 当前融合特征
             available_sources: 可用数据源列表
-            
+
         Returns:
             降级后的特征字典
 
@@ -366,11 +366,11 @@ class DataFusionEngine:
                                   technical_features: dict[str, Any],
                                   fundamental_features: dict[str, Any]) -> dict[str, Any]:
         """创建紧急降级结果
-        
+
         Args:
             technical_features: 技术面特征
             fundamental_features: 基本面特征
-            
+
         Returns:
             紧急降级特征字典
 
@@ -395,7 +395,7 @@ class DataFusionEngine:
 
     def get_fusion_health_report(self) -> dict[str, Any]:
         """获取融合引擎健康状态报告
-        
+
         Returns:
             健康状态报告字典
 

@@ -25,14 +25,14 @@ from .base_adapter import BaseAdapter, PersistenceError
 
 class FileSystemAdapter(BaseAdapter):
     """文件系统持久化适配器
-    
+
     将监控数据和代际结果保存到本地文件系统。
     使用JSON格式存储，按日期和类型组织目录结构。
     """
 
     def __init__(self, base_path: str = "data/autogen_persistence"):
         """初始化文件系统适配器
-        
+
         Args:
             base_path: 数据存储根目录路径
 
@@ -55,10 +55,10 @@ class FileSystemAdapter(BaseAdapter):
 
     def save_monitoring_data(self, data: dict[str, Any]) -> str:
         """保存监控数据到文件系统
-        
+
         Args:
             data: 监控数据字典
-            
+
         Returns:
             str: 保存记录的文件路径标识符
 
@@ -90,10 +90,10 @@ class FileSystemAdapter(BaseAdapter):
 
     def save_generation_results(self, generation_data: dict[str, Any]) -> str:
         """保存代际进化结果到文件系统
-        
+
         Args:
             generation_data: 代际数据字典
-            
+
         Returns:
             str: 保存记录的文件路径标识符
 
@@ -130,12 +130,12 @@ class FileSystemAdapter(BaseAdapter):
         limit: int | None = None,
     ) -> list[dict[str, Any]]:
         """获取监控历史数据
-        
+
         Args:
             start_time: 开始时间 (ISO格式)
             end_time: 结束时间 (ISO格式)
             limit: 返回记录数量限制
-            
+
         Returns:
             List[Dict]: 监控数据列表
 
@@ -194,11 +194,11 @@ class FileSystemAdapter(BaseAdapter):
         generation_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """获取代际进化结果
-        
+
         Args:
             run_id: 运行标识符
             generation_id: 代际标识符
-            
+
         Returns:
             List[Dict]: 代际结果列表
 
@@ -247,7 +247,7 @@ class FileSystemAdapter(BaseAdapter):
 
     def _prepare_for_json(self, data: Any) -> Any:
         """准备数据用于JSON序列化
-        
+
         递归处理数据结构，确保所有数据都可以JSON序列化。
         """
         if isinstance(data, dict):
@@ -265,6 +265,6 @@ class FileSystemAdapter(BaseAdapter):
 
     def close(self) -> None:
         """关闭文件系统适配器
-        
+
         文件系统适配器无需特殊的关闭操作。
         """

@@ -51,7 +51,7 @@ class DateUtils:
             return None
 
     @classmethod
-    def format_date(cls, date_obj: datetime, format_str: str = "%Y-%m-%d") -> str:
+    def format_date(cls, date_obj: datetime | None, format_str: str = "%Y-%m-%d") -> str:
         """格式化日期对象
 
         Args:
@@ -131,7 +131,9 @@ class DateUtils:
         return None
 
     @classmethod
-    def is_consecutive_date(cls, date1: datetime, date2: datetime, max_gap_days: int = 1) -> bool:
+    def is_consecutive_date(
+        cls, date1: datetime | None, date2: datetime | None, max_gap_days: int = 1
+    ) -> bool:
         """检查两个日期是否连续
 
         Args:
@@ -151,7 +153,8 @@ class DateUtils:
 
     @classmethod
     def merge_date_ranges(
-        cls, ranges: list[tuple[datetime, datetime]],
+        cls,
+        ranges: list[tuple[datetime, datetime]],
     ) -> list[tuple[datetime, datetime]]:
         """合并重叠的日期范围
 

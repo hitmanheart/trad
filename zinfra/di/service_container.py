@@ -1,290 +1,246 @@
-"""服务容器实现"""
+"""Service container implementation for dependency injection."""
 
-import inspect
-import logging
+from __future__ import annotations
+
 from collections.abc import Callable
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any
 
-from zinfra.base.audit import AuditLogger
+if TYPE_CHECKING:
+    from zinfra.di.container import Container
 
-T = TypeVar("T")
+# 导入LifecycleScope枚举
+from zinfra.di.container import LifecycleScope
 
 
 class ServiceContainer:
-    """服务容器实现
-    
-    该类负责管理应用程序中的服务注册和解析。
-    支持单例、瞬态和工厂模式的服务注册。
-    """
+    """Service container for dependency injection with service lifecycle management."""
 
-    def __init__(self):
-        self._services: dict[str, Any] = {}  # 服务实例
-        self._factories: dict[str, Callable] = {}  # 工厂函数
-        self._registrations: dict[str, dict[str, Any]] = {}  # 注册信息
-        # 解析栈，用于循环依赖检查
-        self._resolution_stack: list[str] = []
-        self._singletons: dict[str, Any] = {}
-        self.logger = logging.getLogger(self.__class__.__name__)
-        self.audit_logger = AuditLogger()
-        self.logger.info("ServiceContainer初始化完成")
+    def __init__(self, container: Container):
+        """Initialize with base container."""
+        self.container = container
+        self._service_instances: dict[str, Any] = {}
+        self._service_factories: dict[str, Callable[[], Any]] = {}
+        self._service_scopes: dict[str, LifecycleScope] = {}
 
-    def register_singleton(
-        self, interface: type[T], implementation: type[T], name: str | None = None,
-    ) -> "ServiceContainer":
-        """注册单例服务
+    def register_service(
+        self,
+        service_name: str,
+        factory: Callable[[], Any],
+        scope: LifecycleScope = LifecycleScope.TRANSIENT,
+    ) -> None:
+        """Register a service with specified lifecycle scope."""
+        self._service_factories[service_name] = factory
+        self._service_scopes[service_name] = scope
 
-        Args:
-            interface: 服务接口类型
-            implementation: 服务实现类型
-            name: 服务名称，可选
-        Returns:
-            容器实例，支持链式调用
+        # 如果scope是SINGLETON，立即创建实例
+        if scope == LifecycleScope.SINGLETON:
+            self._service_instances[service_name] = factory()
 
-        """
-        service_name = name or (
-            interface.__name__ if hasattr(interface, "__name__") else str(interface)
-        )
+    def get_service(self, service_name: str) -> Any:
+        """Get service instance based on lifecycle scope."""
+        if service_name not in self._service_factories:
+            raise ValueError(f"Service '{service_name}' not registered")
 
-        # 记录注册信息
-        self._registrations[service_name] = {
-            "interface": interface,
-            "implementation": implementation,
-            "scope": "singleton",
+        scope = self._service_scopes[service_name]
+
+        if scope == LifecycleScope.SINGLETON:
+            # 单例模式：返回已创建的实例
+            if service_name not in self._service_instances:
+                self._service_instances[service_name] = self._service_factories[service_name]()
+            return self._service_instances[service_name]
+
+        elif scope == LifecycleScope.TRANSIENT:
+            # 瞬态模式：每次创建新实例
+            return self._service_factories[service_name]()
+
+        elif scope == LifecycleScope.SCOPED:
+            # 作用域模式：在当前作用域内保持单例
+            # 这里简化实现，使用全局单例
+            if service_name not in self._service_instances:
+                self._service_instances[service_name] = self._service_factories[service_name]()
+            return self._service_instances[service_name]
+
+        else:
+            raise ValueError(f"Unknown lifecycle scope: {scope}")
+
+    def has_service(self, service_name: str) -> bool:
+        """Check if service is registered."""
+        return service_name in self._service_factories
+
+    def get_service_scope(self, service_name: str) -> LifecycleScope:
+        """Get service lifecycle scope."""
+        if service_name not in self._service_scopes:
+            raise ValueError(f"Service '{service_name}' not registered")
+        return self._service_scopes[service_name]
+
+    def get_registered_services(self) -> list[str]:
+        """Get list of all registered service names."""
+        return list(self._service_factories.keys())
+
+    def clear_instances(self) -> None:
+        """Clear all service instances (useful for testing)."""
+        self._service_instances.clear()
+
+    def dispose_service(self, service_name: str) -> None:
+        """Dispose a specific service instance."""
+        if service_name in self._service_instances:
+            # 如果服务有dispose方法，调用它
+            instance = self._service_instances[service_name]
+            if hasattr(instance, 'dispose') and callable(instance.dispose):
+                instance.dispose()
+            del self._service_instances[service_name]
+
+    def dispose_all(self) -> None:
+        """Dispose all service instances."""
+        for service_name in list(self._service_instances.keys()):
+            self.dispose_service(service_name)
+
+    def register_singleton(self, service_name: str, factory: Callable[[], Any]) -> None:
+        """Register a singleton service."""
+        self.register_service(service_name, factory, LifecycleScope.SINGLETON)
+
+    def register_transient(self, service_name: str, factory: Callable[[], Any]) -> None:
+        """Register a transient service."""
+        self.register_service(service_name, factory, LifecycleScope.TRANSIENT)
+
+    def register_scoped(self, service_name: str, factory: Callable[[], Any]) -> None:
+        """Register a scoped service."""
+        self.register_service(service_name, factory, LifecycleScope.SCOPED)
+
+    def register_instance(self, service_name: str, instance: Any) -> None:
+        """Register a service instance directly."""
+        self._service_instances[service_name] = instance
+        self._service_factories[service_name] = lambda: instance
+        self._service_scopes[service_name] = LifecycleScope.SINGLETON
+
+    def get_service_info(self, service_name: str) -> dict[str, Any]:
+        """Get detailed information about a service."""
+        if service_name not in self._service_factories:
+            raise ValueError(f"Service '{service_name}' not registered")
+
+        info = {
             "name": service_name,
+            "scope": self._service_scopes[service_name].value,
+            "factory": self._service_factories[service_name],
+            "is_instantiated": service_name in self._service_instances,
         }
 
-        def factory():
-            if service_name not in self._singletons:
-                # 检查是否为工厂函数，callable但不是类
-                if callable(implementation) and not inspect.isclass(implementation):
-                    # 尝试传入容器参数调用工厂函数
-                    try:
-                        instance = implementation(self)
-                    except TypeError:
-                        # 如果工厂函数不接受容器参数，则直接调用
-                        instance = implementation()
-                else:
-                    # 使用依赖注入构建实例
-                    instance = self._create_instance_with_injection(implementation)
+        if service_name in self._service_instances:
+            info["instance"] = self._service_instances[service_name]
+            info["instance_type"] = type(self._service_instances[service_name]).__name__
 
-                self._singletons[service_name] = instance
-                self.logger.debug(f"创建服务实例: {service_name}")
-            return self._singletons[service_name]
+        return info
 
-        self._factories[service_name] = factory
-        self.logger.info(f"注册单例服务: {service_name} -> {implementation.__name__}")
-        return self
-
-    def register_transient(
-        self, interface: type[T], implementation: type[T], name: str | None = None,
-    ) -> "ServiceContainer":
-        """注册瞬态服务
-        
-        Args:
-            interface: 服务接口类型
-            implementation: 服务实现类型
-            name: 服务名称，可选
-        Returns:
-            容器实例，支持链式调用
-
-        """
-        service_name = name or (
-            interface.__name__ if hasattr(interface, "__name__") else str(interface)
-        )
-
-        # 记录注册信息
-        self._registrations[service_name] = {
-            "interface": interface,
-            "implementation": implementation,
-            "scope": "transient",
-            "name": service_name,
+    def validate_service_registration(self) -> dict[str, Any]:
+        """Validate all service registrations."""
+        validation_result = {
+            "total_services": len(self._service_factories),
+            "singleton_services": 0,
+            "transient_services": 0,
+            "scoped_services": 0,
+            "instantiated_services": len(self._service_instances),
+            "validation_errors": [],
         }
 
-        def factory():
-            # 检查是否为工厂函数，callable但不是类
-            if callable(implementation) and not inspect.isclass(implementation):
-                # 尝试传入容器参数调用工厂函数
-                try:
-                    instance = implementation(self)
-                except TypeError:
-                    # 如果工厂函数不接受容器参数，则直接调用
-                    instance = implementation()
-            else:
-                # 使用依赖注入构建实例
-                instance = self._create_instance_with_injection(implementation)
-            self.logger.debug(f"创建瞬态服务 {service_name}")
-            return instance
+        for service_name, scope in self._service_scopes.items():
+            if scope == LifecycleScope.SINGLETON:
+                validation_result["singleton_services"] += 1
+                # 验证单例服务是否已实例化
+                if service_name not in self._service_instances:
+                    validation_result["validation_errors"].append(
+                        f"Singleton service '{service_name}' not instantiated"
+                    )
+            elif scope == LifecycleScope.TRANSIENT:
+                validation_result["transient_services"] += 1
+            elif scope == LifecycleScope.SCOPED:
+                validation_result["scoped_services"] += 1
 
-        self._factories[service_name] = factory
-        impl_name = (
-            implementation.__name__ if hasattr(implementation, "__name__") else str(implementation)
-        )
-        self.logger.info(f"注册瞬态服务 {service_name} -> {impl_name}")
+        return validation_result
+
+    def create_child_container(self) -> ServiceContainer:
+        """Create a child container with shared registrations but separate instances."""
+        child = ServiceContainer(self.container)
+
+        # 复制工厂和范围配置
+        child._service_factories = self._service_factories.copy()
+        child._service_scopes = self._service_scopes.copy()
+
+        # 不复制实例，子容器有自己的实例管理
+        child._service_instances = {}
+
+        return child
+
+    def __enter__(self) -> ServiceContainer:
+        """Context manager entry."""
         return self
 
-    def register_instance(self, interface: type[T], instance: T, name: str | None = None) -> None:
-        """注册服务实例
-
-        Args:
-            interface: 服务接口类型
-            instance: 服务实例
-            name: 服务名称，可选
-
-        """
-        service_name = name or (
-            interface.__name__ if hasattr(interface, "__name__") else str(interface)
-        )
-        self._services[service_name] = instance
-        self.logger.info(f"注册服务实例: {service_name}")
-
-    def get(self, interface: type[T], name: str | None = None) -> T:
-        """获取服务实例
-
-        Args:
-            interface: 服务接口类型或字符串名称
-            name: 服务名称，可选
-        Returns:
-            服务实例
-
-        Raises:
-            ValueError: 当服务未注册时
-
-        """
-        # 处理字符串类型的service名称
-        if isinstance(interface, str):
-            service_name = name or interface
-        else:
-            service_name = name or interface.__name__
-
-        # 传递已注册的实例
-        if service_name in self._services:
-            return self._services[service_name]
-
-        # 使用工厂方法构建实例
-        if service_name in self._factories:
-            return self._factories[service_name]()
-
-        # 服务未找到，应抛出异常
-        self.logger.warning(f"服务未找到 {service_name}")
-        raise ValueError(f"Service not registered: {service_name}")
-
-    def has(self, interface, name: str | None = None) -> bool:
-        """检查是否存在服务
-        
-        Args:
-            interface: 服务接口类型或字符串名称
-            name: 服务名称，可选
-        Returns:
-            是否存在服务
-
-        """
-        if isinstance(interface, str):
-            service_name = interface
-        else:
-            service_name = name or interface.__name__
-        return service_name in self._services or service_name in self._factories
-
-    def register_factory(
-        self, interface: type[T], factory: Callable, name: str | None = None,
-    ) -> "ServiceContainer":
-        """注册工厂函数
-
-        Args:
-            interface: 服务接口类型或服务名称字符串
-            factory: 工厂函数
-            name: 服务名称，可选
-        Returns:
-            容器实例，支持链式调用
-
-        """
-        # 处理字符串类型的interface
-        if isinstance(interface, str):
-            service_name = name or interface
-        else:
-            service_name = name or interface.__name__
-
-        def wrapper():
-            try:
-                # 尝试传入容器参数调用
-                return factory(self)
-            except TypeError:
-                # 如果无参数，则直接调用
-                return factory()
-
-        self._factories[service_name] = wrapper
-
-        # 记录注册信息
-        self._registrations[service_name] = {
-            "interface": interface,
-            "implementation": factory,
-            "scope": "factory",
-            "name": service_name,
-        }
-
-        self.logger.info(f"注册工厂函数: {service_name}")
-        return self
-
-    def _create_instance_with_injection(self, cls):
-        """使用依赖注入创建实例
-
-        Args:
-            cls: 要实例化的类
-
-        Returns:
-            类的实例
-
-        """
-        # 获取类的构造函数签名
-        sig = inspect.signature(cls.__init__)
-        kwargs = {}
-
-        # 遍历构造函数参数
-        for param_name, param in sig.parameters.items():
-            # 跳过self参数
-            if param_name == "self":
-                continue
-
-            # 检查是否有类型注解
-            if param.annotation != inspect.Parameter.empty:
-                # 解析依赖
-                dependency = self.get(param.annotation)
-                kwargs[param_name] = dependency
-
-        # 创建实例
-        return cls(**kwargs)
-
-    def get_registrations(self) -> dict[str, dict[str, Any]]:
-        """获取所有注册信息
-        
-        Returns:
-            注册信息字典
-
-        """
-        return self._registrations.copy()
-
-    def clear(self) -> None:
-        """清除所有注册信息"""
-        self._services.clear()
-        self._factories.clear()
-        self._registrations.clear()
-        self._singletons.clear()
-        self._resolution_stack.clear()
-        self.logger.info("服务容器已清空")
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        self.clear()
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        """Context manager exit - dispose all services."""
+        self.dispose_all()
 
 
-# 全局容器实例
-_global_service_container = None
+# 全局服务容器实例
+_global_service_container: ServiceContainer | None = None
 
 
-def get_container() -> ServiceContainer:
-    """获取全局服务容器实例"""
+def get_service_container() -> ServiceContainer:
+    """Get the global service container instance."""
     global _global_service_container
     if _global_service_container is None:
-        _global_service_container = ServiceContainer()
+        from zinfra.di.container import Container
+        base_container = Container.get_instance()
+        _global_service_container = ServiceContainer(base_container)
     return _global_service_container
+
+
+def set_service_container(container: ServiceContainer) -> None:
+    """Set the global service container instance."""
+    global _global_service_container
+    _global_service_container = container
+
+
+def reset_service_container() -> None:
+    """Reset the global service container instance."""
+    global _global_service_container
+    _global_service_container = None
+
+
+def create_service_container(container: Container) -> ServiceContainer:
+    """Create a new service container with the given base container."""
+    return ServiceContainer(container)
+
+
+def register_core_services(service_container: ServiceContainer) -> None:
+    """Register core services to the service container."""
+    # 注册配置管理器
+    from config.unified_config_v2 import _unified_config_manager
+    service_container.register_instance("IConfigManager", _unified_config_manager)
+
+    # 注册缓存管理器（如果存在）
+    try:
+        from zinfra.cache.cache_manager import CacheManager
+        service_container.register_singleton("ICacheManager", CacheManager)
+    except ImportError:
+        pass
+
+    # 注册数据管理器（如果存在）
+    try:
+        from zinfra.persistence.data_manager import DataManager
+        service_container.register_singleton("IDataManager", DataManager)
+    except ImportError:
+        pass
+
+    # 注册其他核心服务...
+    # 这里可以根据需要添加更多核心服务的注册
+
+
+def bootstrap_service_container() -> ServiceContainer:
+    """Bootstrap the service container with all core services."""
+    from zinfra.di.container import Container
+    base_container = Container.get_instance()
+    service_container = ServiceContainer(base_container)
+
+    # 注册核心服务
+    register_core_services(service_container)
+
+    return service_container

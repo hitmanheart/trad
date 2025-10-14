@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""缓存事件管理�?""
+"""缓存事件管理器"""
 
 class CacheEventManager:
     """缓存事件管理器类"""
@@ -16,7 +16,7 @@ class CacheEventManager:
 _cache_event_manager = None
 
 def get_cache_event_manager() -> CacheEventManager:
-    """获取全局缓存事件管理器实�?""
+    """获取全局缓存事件管理器实例"""
     global _cache_event_manager
     if _cache_event_manager is None:
         _cache_event_manager = CacheEventManager()

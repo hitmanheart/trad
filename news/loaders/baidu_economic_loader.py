@@ -1,4 +1,5 @@
-"""百度经济热点加载器 - 基于真实可用数据源，使用AkShare的news_economic_baidu接口获取实观经济和政策新闻
+"""百度经济热点加载器 - 基于真实可用数据源，使用AkShare的news_economic_baidu接口
+获取实观经济和政策新闻
 """
 
 from datetime import datetime
@@ -24,8 +25,10 @@ class BaiduEconomicLoader:
         self.source_weight = 0.9  # 政策类新闻权重较高
 
     def fetch_news_data(
-        self, start_date: str | None = None,
-        end_date: str | None = None, limit: int = 50,
+        self,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        limit: int = 50,
     ) -> list[dict[str, Any]]:
         """获取百度经济热点数据
 
@@ -59,7 +62,7 @@ class BaiduEconomicLoader:
                 economic_df = economic_df[economic_df["公布时间"] <= end_date]
 
             # 数量限制
-            economic_df = economic_df.head(limit)
+            economic_df = economic_df.head(limit)  # type: ignore
 
             news_list = []
             for _, row in economic_df.iterrows():

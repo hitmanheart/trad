@@ -32,7 +32,7 @@ from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 
 class MarketEnvJudgeAdapter(IMarketEnvJudge):
     """市场环境判断器适配器
-    
+
     适配 MarketEnvJudgeService 以实现 IMarketEnvJudge 接口
     """
 
@@ -200,299 +200,70 @@ class MarketEnvJudgeAdapter(IMarketEnvJudge):
     def train(
         self,
         training_data: Any,
-        features: list[str] | None = None,
-        **kwargs,
-    ) -> bool:
-        """训练市场环境分类模型"""
-        # 确保数据是 DataFrame 类型
-        if not isinstance(training_data, pd.DataFrame):
-            raise ValueError("training_data must be a pandas DataFrame")
+        validation_data: Any | None = None,
+        epochs: int = 100,
+        batch_size: int = 32,
+    ) -> None:
+        """训练市场环境判断模型"""
+        # 调用服务的 train 方法
+        self._service.train(
+            training_data=training_data,
+            validation_data=validation_data,
+            epochs=epochs,
+            batch_size=batch_size,
+        )
 
-        try:
-            # 调用服务的 train 方法
-            self._service.train(training_data)
-            return True
-        except Exception:
-            return False
+    def save_model(self, filepath: str) -> None:
+        """保存模型到文件"""
+        self._service.save_model(filepath)
 
-    def save_model(self, model_path: str, version: str | None = None) -> bool:
-        """保存模型"""
-        try:
-            # 调用服务的 save_model 方法
-            self._service.save_model(model_path)
-            return True
-        except Exception:
-            return False
-
-    def load_model(self, model_path: str, version: str | None = None) -> bool:
-        """加载模型"""
-        try:
-            # 调用服务的 load_model 方法
-            self._service.load_model(model_path)
-            return True
-        except Exception:
-            return False
-
-    def get_model_info(self) -> dict[str, Any]:
-        """获取模型信息"""
-        # 调用服务的 get_model_info 方法
-        return self._service.get_model_info()
-
-    def is_model_trained(self) -> bool:
-        """检查模型是否已训练"""
-        # 调用服务的 is_model_trained 方法，如果不存在则使用属性
-        if hasattr(self._service, "is_model_trained"):
-            if callable(self._service.is_model_trained):
-                return self._service.is_model_trained()
-            return bool(self._service.is_model_trained)
-        if hasattr(self._service, "_is_model_loaded"):
-            return bool(self._service._is_model_loaded)
-        return False
+    def load_model(self, filepath: str) -> None:
+        """从文件加载模型"""
+        self._service.load_model(filepath)
 
 
-class MarketEnvFactory(IMarketEnvJudgeFactory):
-    """市场环境服务工厂
-    
-    负责创建和配置市场环境判断相关服务。集成到现有的依赖注入系统中。
+class MarketEnvJudgeFactory(IMarketEnvJudgeFactory):
+    """市场环境判断器工厂
+
+    负责创建和管理市场环境判断器实例
     """
 
-    def __init__(self, config_manager=None):
-        """初始化工厂
-        
-        Args:
-            config_manager: 配置管理器，可选
+    def __init__(self, container):
+        self.container = container
+        self.logger = logging.getLogger(self.__class__.__name__)
 
-        """
-        self.logger = logging.getLogger(__name__)
-        self.config_manager = config_manager
-        self._service_cache: dict[str, IMarketEnvJudge] = {}
-
-    def create_market_env_judge(
-        self,
-        config: dict[str, Any] | None = None,
-        news_loader: Any | None = None,
-        entity_extractor: Any | None = None,
-    ) -> IMarketEnvJudge:
-        """创建市场环境判断服务
-        
-        Args:
-            config: 服务配置，可选
-            news_loader: 新闻加载器，可选
-            entity_extractor: 实体提取器，可选
-            
-        Returns:
-            市场环境判断服务实例
-
-        """
-        cache_key = "default"
-
-        # 如果已存在实例，直接返回
-        if cache_key in self._service_cache:
-            self.logger.debug(f"返回缓存的市场环境判断服务: {cache_key}")
-            return self._service_cache[cache_key]
-
+    def create_judge(self) -> IMarketEnvJudge:
+        """创建市场环境判断器实例"""
         try:
-            # 合并配置
-            merged_config = self._merge_config(config)
+            # 从容器获取 MarketEnvJudgeService
+            service = self.container.get("MarketEnvJudgeService")
 
-            # 创建ServiceConfig实例
-            from zservices.market_env.market_env_judge_service import ServiceConfig
-            service_config = ServiceConfig(
-                model_version=merged_config.get("model_version", "v1.0"),
-                enable_cache=merged_config.get("enable_cache", True),
-                cache_ttl_minutes=merged_config.get("cache_ttl_minutes", 30),
-            )
-
-            # 创建服务实例
-            service = MarketEnvJudgeService(
-                config=service_config,
-            )
-
-            # 创建适配器
+            # 创建适配器实例
             adapter = MarketEnvJudgeAdapter(service)
 
-            # 缓存适配器实例
-            self._service_cache[cache_key] = adapter
-
-            self.logger.info(f"成功创建市场环境判断服务: {cache_key}")
+            self.logger.info("成功创建市场环境判断器适配器")
             return adapter
 
         except Exception as e:
-            self.logger.error(f"创建市场环境判断服务失败: {e}")
+            self.logger.error(f"创建市场环境判断器失败: {e}")
             raise
 
-    def get_cached_service(self, cache_key: str = "default") -> IMarketEnvJudge | None:
-        """获取缓存的服务实例
-        
-        Args:
-            cache_key: 缓存键
-            
-        Returns:
-            服务实例或None
+    def create_judge_with_config(self, config: dict) -> IMarketEnvJudge:
+        """根据配置创建市场环境判断器实例"""
+        try:
+            # 从容器获取 MarketEnvJudgeService
+            service = self.container.get("MarketEnvJudgeService")
 
-        """
-        return self._service_cache.get(cache_key)
+            # 应用配置（如果有配置相关的方法）
+            if hasattr(service, "configure"):
+                service.configure(config)
 
-    def clear_cache(self) -> None:
-        """清空服务缓存"""
-        self._service_cache.clear()
-        self.logger.info("市场环境服务缓存已清空")
+            # 创建适配器实例
+            adapter = MarketEnvJudgeAdapter(service)
 
-    def _merge_config(self, custom_config: dict[str, Any] | None) -> dict[str, Any]:
-        """合并配置
-        
-        Args:
-            custom_config: 自定义配置
-            
-        Returns:
-            合并后的配置
+            self.logger.info("成功创建带配置的市场环境判断器适配器")
+            return adapter
 
-        """
-        # 默认配置
-        default_config = {
-            "model_version": "v1.0",
-            "enable_cache": True,
-            "cache_ttl_minutes": 30,
-            "feature_config": {
-                "technical_indicators": {
-                    "rsi_period": 14,
-                    "macd_fast": 12,
-                    "macd_slow": 26,
-                    "macd_signal": 9,
-                    "bollinger_period": 20,
-                    "bollinger_std": 2.0,
-                },
-                "volatility": {
-                    "window_size": 20,
-                    "methods": ["parkinson", "garman_klass", "rogers_satchell"],
-                },
-                "volume": {
-                    "window_size": 20,
-                    "include_turnover": True,
-                    "normalize": True,
-                },
-                "concept_heat": {
-                    "top_n_concepts": 50,
-                    "weight_price": 0.6,
-                    "weight_volume": 0.4,
-                    "decay_factor": 0.95,
-                },
-            },
-            "model_config": {
-                "kmeans": {
-                    "n_clusters": 5,
-                    "random_state": 42,
-                    "max_iter": 300,
-                    "n_init": 10,
-                },
-                "transformer": {
-                    "d_model": 128,
-                    "nhead": 8,
-                    "num_layers": 4,
-                    "dim_feedforward": 512,
-                    "dropout": 0.1,
-                    "sequence_length": 60,
-                },
-                "training": {
-                    "batch_size": 32,
-                    "learning_rate": 0.001,
-                    "epochs": 100,
-                    "early_stopping_patience": 10,
-                    "validation_split": 0.2,
-                },
-            },
-            "fallback_config": {
-                "enable_fallback": True,
-                "rsi_oversold": 30,
-                "rsi_overbought": 70,
-                "volatility_threshold": 0.02,
-            },
-        }
-
-        # 如果有自定义配置，进行深度合并
-        if custom_config:
-            merged_config = self._deep_merge(default_config, custom_config)
-        else:
-            merged_config = default_config
-
-        # 从配置管理器获取配置（如果存在）
-        if self.config_manager:
-            try:
-                manager_config = self.config_manager.get_config("market_env", {})
-                merged_config = self._deep_merge(merged_config, manager_config)
-            except Exception as e:
-                self.logger.warning(f"从配置管理器获取配置失败: {e}")
-
-        return merged_config
-
-    def _deep_merge(self, base: dict, override: dict) -> dict:
-        """深度合并字典
-        
-        Args:
-            base: 基础字典
-            override: 覆盖字典
-            
-        Returns:
-            合并后的字典
-
-        """
-        result = base.copy()
-
-        for key, value in override.items():
-            if key in result and isinstance(result[key], dict) and isinstance(value, dict):
-                result[key] = self._deep_merge(result[key], value)
-            else:
-                result[key] = value
-
-        return result
-
-
-# 全局工厂实例
-_global_market_env_factory: MarketEnvFactory | None = None
-
-
-def get_market_env_factory(config_manager=None) -> MarketEnvFactory:
-    """获取全局市场环境工厂实例
-    
-    Args:
-        config_manager: 配置管理器，可选
-        
-    Returns:
-        市场环境工厂实例
-
-    """
-    global _global_market_env_factory
-
-    if _global_market_env_factory is None:
-        _global_market_env_factory = MarketEnvFactory(config_manager)
-
-    return _global_market_env_factory
-
-
-def reset_market_env_factory() -> None:
-    """重置全局市场环境工厂（主要用于测试）"""
-    global _global_market_env_factory
-
-    if _global_market_env_factory:
-        _global_market_env_factory.clear_cache()
-
-    _global_market_env_factory = None
-
-
-# 便捷函数
-def create_market_env_judge(
-    config: dict[str, Any] | None = None,
-    config_manager=None,
-) -> IMarketEnvJudge:
-    """便捷函数：创建市场环境判断服务
-    
-    Args:
-        config: 服务配置，可选
-        config_manager: 配置管理器，可选
-        
-    Returns:
-        市场环境判断服务实例
-
-    """
-    factory = get_market_env_factory(config_manager)
-    return factory.create_market_env_judge(config)
+        except Exception as e:
+            self.logger.error(f"创建带配置的市场环境判断器失败: {e}")
+            raise

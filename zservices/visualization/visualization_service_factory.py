@@ -2,189 +2,219 @@
 """可视化服务工厂类
 
 提供可视化服务的单例工厂实现，遵循项目统一架构设计，支持配置驱动的服务创建和依赖注入。
-核心功能:
-1. 单例模式的可视化服务创建
-2. 配置驱动的服务初始化
-3. 统一的工厂基础设施集成
-4. 服务生命周期管理
 """
 
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any
 
-from zinfra.base.factory_base import SingletonFactory
-from zinfra.logging import get_logger
+from zinfra.base.singleton_factory import SingletonFactory
 
 if TYPE_CHECKING:
-    from .visualization_service import VisualizationService
-
-T = TypeVar("T", bound="VisualizationService")
-logger = get_logger(__name__)
+    from zinfra.base.service_governance_base import ServiceConfigProtocol
 
 
-class VisualizationServiceFactory(SingletonFactory[T]):  # type: ignore
+class VisualizationServiceFactory(SingletonFactory):
     """可视化服务工厂类
-    
-    继承 SingletonFactory 基类，提供可视化服务的单例创建功能。
-    支持配置驱动的服务初始化和依赖注入。
+
+    继承自SingletonFactory，提供可视化服务的单例工厂实现，支持：
+    - 配置驱动的服务创建
+    - 依赖注入管理
+    - 服务生命周期管理
     """
 
     def __init__(self) -> None:
-        """初始化可视化服务工厂"""
-        super().__init__()
-        self.logger = logger
+        """初始化可视化服务工厂
 
-    def get_config(self, key: str, default: Any = None) -> Any:
-        """获取配置
-        
-        Args:
-            key: 配置键
-            default: 默认值
-            
-        Returns:
-            配置值
-
+        设置工厂名称和默认配置
         """
-        if not hasattr(self, "_config") or self._config is None:
-            return default
-        return self._config.get(key, default)
+        super().__init__()
+        self.factory_name = "visualization_service_factory"
 
-    def _create_instance(self, **kwargs: Any) -> T:
-        """创建可视化服务实例
-        
-        Args:
-            **kwargs: 额外的创建参数
-            
+    def get_config(self) -> dict[str, Any]:
+        """获取工厂配置
+
         Returns:
-            T: 可视化服务实例
-            
-        Raises:
-            ImportError: 当可视化服务类无法导入时
-            Exception: 当服务创建失败时
+            Dict[str, Any]: 工厂配置字典
+        """
+        return {
+            "service_class": "VisualizationService",
+            "default_config": {
+                "chart_types": {
+                    "line": {"enabled": True, "default_style": "modern"},
+                    "bar": {"enabled": True, "default_style": "modern"},
+                    "scatter": {"enabled": True, "default_style": "modern"},
+                    "pie": {"enabled": True, "default_style": "modern"},
+                },
+                "performance": {
+                    "enable_caching": True,
+                    "cache_ttl": 300,
+                    "max_concurrent_renders": 5,
+                },
+                "rendering": {
+                    "default_width": 800,
+                    "default_height": 600,
+                    "quality": "high",
+                },
+            },
+            "dependencies": {
+                "config_manager": None,
+                "logger": None,
+            },
+        }
 
+    def _create_instance(
+        self,
+        config: dict[str, Any] | None = None,
+        config_manager: "ServiceConfigProtocol" | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        """创建可视化服务实例
+
+        Args:
+            config: 配置字典
+            config_manager: 配置管理器实例
+            **kwargs: 其他初始化参数
+
+        Returns:
+            可视化服务实例
         """
         try:
-            # 延迟导入避免循环依赖
             from .visualization_service import VisualizationService
 
-            # 获取可视化配置
-            config = self.get_config("visualization", {})
+            # 合并配置
+            merged_config = self._merge_config(config)
 
             # 创建服务实例
             service = VisualizationService(
-                service_name="visualization_service",
-                config_manager=None,  # 使用默认配置管理器
+                config=merged_config,
+                config_manager=config_manager,
                 **kwargs,
             )
 
-            self.logger.info(
-                f"可视化服务创建成功: {service.service_name}",
-                extra={
-                    "factory_name": self.__class__.__name__,
-                    "service_type": "VisualizationService",
-                    "config_keys": list(config.keys()) if config else [],
-                },
-            )
+            # 初始化服务
+            service.initialize()
 
+            self._logger.info("可视化服务实例创建成功")
             return service
 
-        except ImportError as e:
-            self.logger.error(f"无法导入可视化服务类: {e}")
-            raise ImportError(f"可视化服务类导入失败: {e}") from e
         except Exception as e:
-            self.logger.error(f"可视化服务创建失败: {e}")
-            raise Exception(f"可视化服务创建失败: {e}") from e
+            self._logger.error(f"创建可视化服务实例失败: {e}")
+            raise
 
-    def get_service_config(self) -> dict[str, Any]:
-        """获取服务配置
-        
+    def _merge_config(self, user_config: dict[str, Any] | None = None) -> dict[str, Any]:
+        """合并配置
+
+        Args:
+            user_config: 用户提供的配置
+
         Returns:
-            dict: 可视化服务配置
-
+            合并后的配置字典
         """
-        config = self.get_config("visualization", {})
-        if isinstance(config, dict):
-            return config
-        return {}
+        factory_config = self.get_config()
+        default_config = factory_config.get("default_config", {})
 
-    def validate_service_config(self) -> bool:
-        """验证服务配置
-        
+        if user_config is None:
+            return default_config
+
+        # 深度合并配置
+        merged_config = default_config.copy()
+        self._deep_merge(merged_config, user_config)
+
+        return merged_config
+
+    def _deep_merge(self, base: dict[str, Any], update: dict[str, Any]) -> None:
+        """深度合并字典
+
+        Args:
+            base: 基础字典
+            update: 更新字典
+        """
+        for key, value in update.items():
+            if key in base and isinstance(base[key], dict) and isinstance(value, dict):
+                self._deep_merge(base[key], value)
+            else:
+                base[key] = value
+
+    def validate_config(self, config: dict[str, Any]) -> bool:
+        """验证配置
+
+        Args:
+            config: 配置字典
+
         Returns:
             bool: 配置是否有效
-
         """
         try:
-            config = self.get_service_config()
-
-            # 基本配置验证
-            required_sections = ["evolution_visualization", "system_visualization"]
-            for section in required_sections:
-                if section not in config:
-                    self.logger.warning(f"缺少必需的配置节: {section}")
+            # 验证必需的配置项
+            required_keys = ["chart_types", "performance", "rendering"]
+            for key in required_keys:
+                if key not in config:
+                    self._logger.warning(f"配置验证失败: 缺少必需的配置项 {key}")
                     return False
 
-            # 进化可视化配置验证
-            evolution_config = config.get("evolution_visualization", {})
-            if not isinstance(evolution_config.get("chart_config"), dict):
-                self.logger.warning("进化可视化图表配置无效")
+            # 验证图表类型配置
+            chart_types = config.get("chart_types", {})
+            if not isinstance(chart_types, dict):
+                self._logger.warning("配置验证失败: chart_types 必须是字典")
                 return False
 
-            # 系统可视化配置验证
-            system_config = config.get("system_visualization", {})
-            if not isinstance(system_config.get("theme"), dict):
-                self.logger.warning("系统可视化主题配置无效")
+            # 验证性能配置
+            performance = config.get("performance", {})
+            if not isinstance(performance, dict):
+                self._logger.warning("配置验证失败: performance 必须是字典")
                 return False
 
-            self.logger.info("可视化服务配置验证通过")
+            # 验证渲染配置
+            rendering = config.get("rendering", {})
+            if not isinstance(rendering, dict):
+                self._logger.warning("配置验证失败: rendering 必须是字典")
+                return False
+
             return True
 
         except Exception as e:
-            self.logger.error(f"配置验证失败: {e}")
+            self._logger.error(f"配置验证失败: {e}")
             return False
 
-    def reset_service(self) -> "VisualizationServiceFactory[T]":
-        """重置服务实例
-        
-        清除当前服务实例，下次获取时将重新创建。
-        
+    def get_service_info(self) -> dict[str, Any]:
+        """获取服务信息
+
         Returns:
-            VisualizationServiceFactory: 返回工厂实例以支持方法链式调用
-
+            服务信息字典
         """
-        self.reset_instance()
-        self.logger.info("可视化服务实例已重置")
-        return self
+        return {
+            "factory_name": self.factory_name,
+            "service_class": "VisualizationService",
+            "description": "可视化服务工厂，提供统一的可视化服务管理",
+            "supported_config_keys": ["chart_types", "performance", "rendering"],
+            "dependencies": ["config_manager", "logger"],
+        }
+
+    def cleanup(self) -> None:
+        """清理工厂资源
+
+        清理工厂管理的所有服务实例和资源
+        """
+        try:
+            # 清理所有服务实例
+            for instance_key in list(self._instances.keys()):
+                instance = self._instances[instance_key]
+                if hasattr(instance, "shutdown"):
+                    instance.shutdown()
+
+            # 清空实例字典
+            self._instances.clear()
+
+            self._logger.info("可视化服务工厂清理完成")
+
+        except Exception as e:
+            self._logger.error(f"可视化服务工厂清理失败: {e}")
 
 
-# 全局工厂实例获取函数
-def get_visualization_service_factory() -> VisualizationServiceFactory["VisualizationService"]:
+# 便捷函数
+def get_visualization_service_factory() -> VisualizationServiceFactory:
     """获取可视化服务工厂实例
-    
+
     Returns:
-        VisualizationServiceFactory: 工厂实例
-
+        可视化服务工厂实例
     """
-    factory: VisualizationServiceFactory[VisualizationService] = (
-        VisualizationServiceFactory.get_instance()
-    )
-    return factory
-
-
-# 便捷函数：直接获取可视化服务
-def get_visualization_service() -> "VisualizationService":
-    """获取可视化服务实例
-    
-    Returns:
-        VisualizationService: 可视化服务实例
-
-    """
-    factory = get_visualization_service_factory()
-    service: VisualizationService = factory.get_instance()
-    return service
-
-
-__all__ = [
-    "VisualizationServiceFactory",
-    "get_visualization_service",
-    "get_visualization_service_factory",
-]
+    return VisualizationServiceFactory.get_instance()

@@ -9,7 +9,7 @@ from datetime import datetime
 
 def generate_trace_id() -> str:
     """生成唯一的跟踪ID
-    
+
     Returns:
         str: 格式为 YYYYMMDD_HHMMSS_PID 的唯一跟踪ID
 

@@ -1,5 +1,5 @@
-"""zservices层服务注册模�?
-将原本在zinfra.di.service_bootstrap中的zservices适配器注册逻辑移到这里�?避免zinfra层对zservices层的依赖，解决循环依赖问题�?"""
+"""zservices层服务注册模块
+将原本在zinfra.di.service_bootstrap中的zservices适配器注册逻辑移到这里，避免zinfra层对zservices层的依赖，解决循环依赖问题。"""
 
 from __future__ import annotations
 
@@ -13,74 +13,84 @@ from zinfra.di.container import LifecycleScope
 
 class ZServicesRegistration:
     """zservices层服务注册器"""
-    
+
     def __init__(self, container: ServiceContainer):
         self.container = container
-    
+
     def register_zservices_adapters(self) -> None:
-        """注册zservices层的适配器实�?""
-        
-        # 目录服务 - 使用Share层接口和zservices适配器实�?        def create_catalog_service():
-            """创建目录服务实例的工厂函�?""
+        """注册zservices层的适配器实现"""
+
+        # 目录服务 - 使用Share层接口和zservices适配器实现
+        def create_catalog_service():
+            """创建目录服务实例的工厂函数"""
             try:
-                # 使用zservices适配器实现Share层接�?                from zservices.adapters import CatalogServiceImpl
+                # 使用zservices适配器实现Share层接口
+                from zservices.adapters import CatalogServiceImpl
+
                 return CatalogServiceImpl()
             except ImportError:
                 # 回退到直接使用zinfra实现
                 try:
                     from zinfra.persistence.catalog_service import CatalogService
+
                     return CatalogService()
                 except ImportError:
                     return None
-        
+
         self.container.register(
-            "ICatalogService", 
-            create_catalog_service, 
-            scope=LifecycleScope.SINGLETON, 
-            allow_override=True
+            "ICatalogService",
+            create_catalog_service,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
         )
-        
-        # 数据完整性服�?- 使用Share层接口和zservices适配器实�?        def create_data_integrity_service():
+
+        # 数据完整性服务 - 使用Share层接口和zservices适配器实现
+        def create_data_integrity_service():
             """创建数据完整性服务实例的工厂函数"""
             try:
                 from zservices.adapters import DataIntegrityServiceImpl
+
                 return DataIntegrityServiceImpl()
             except ImportError:
                 return None
-        
+
         self.container.register(
-            "IDataIntegrityService", 
-            create_data_integrity_service, 
-            scope=LifecycleScope.SINGLETON, 
-            allow_override=True
+            "IDataIntegrityService",
+            create_data_integrity_service,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
         )
-        
-        # 市场数据提供�?- 使用Share层接口和zservices适配器实�?        def create_market_data_provider():
+
+        # 市场数据提供者 - 使用Share层接口和zservices适配器实现
+        def create_market_data_provider():
             """创建市场数据提供者实例的工厂函数"""
             try:
                 from zservices.adapters import MarketDataProviderImpl
+
                 return MarketDataProviderImpl()
             except ImportError:
                 return None
-        
+
         self.container.register(
-            "IMarketDataProvider", 
-            create_market_data_provider, 
-            scope=LifecycleScope.SINGLETON, 
-            allow_override=True
+            "IMarketDataProvider",
+            create_market_data_provider,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
         )
-        
-        # 验证缓存管理�?- 使用Share层接口和zservices适配器实�?        def create_validation_cache_manager():
+
+        # 验证缓存管理器 - 使用Share层接口和zservices适配器实现
+        def create_validation_cache_manager():
             """创建验证缓存管理器实例的工厂函数"""
             try:
                 from zservices.adapters import ValidationCacheManagerImpl
+
                 return ValidationCacheManagerImpl()
             except ImportError:
                 return None
-        
+
         self.container.register(
-            "IValidationCacheManager", 
-            create_validation_cache_manager, 
-            scope=LifecycleScope.SINGLETON, 
-            allow_override=True
+            "IValidationCacheManager",
+            create_validation_cache_manager,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
         )

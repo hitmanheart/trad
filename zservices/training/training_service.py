@@ -101,7 +101,7 @@ class TrainingResponse:
 
 class TrainingService(ServiceGovernanceBase):
     """训练服务
-    
+
     提供训练相关的服务接口，包括：
     - 训练任务的创建、启动、停止、监控
     - 训练结果的查询和管理
@@ -116,7 +116,7 @@ class TrainingService(ServiceGovernanceBase):
         **kwargs,
     ):
         """初始化训练服务
-        
+
         Args:
             config_manager: 配置管理器
             logger: 日志记录器
@@ -195,10 +195,10 @@ class TrainingService(ServiceGovernanceBase):
         request: TrainingRequest,
     ) -> TrainingResponse:
         """启动训练任务
-        
+
         Args:
             request: 训练请求
-            
+
         Returns:
             训练响应
 
@@ -279,10 +279,10 @@ class TrainingService(ServiceGovernanceBase):
 
     def _validate_training_request(self, request: TrainingRequest) -> dict[str, Any]:
         """验证训练请求
-        
+
         Args:
             request: 训练请求
-            
+
         Returns:
             验证结果
 
@@ -314,10 +314,10 @@ class TrainingService(ServiceGovernanceBase):
 
     def stop_training(self, request_id: str) -> TrainingResponse:
         """停止训练任务
-        
+
         Args:
             request_id: 请求ID
-            
+
         Returns:
             训练响应
 
@@ -380,10 +380,10 @@ class TrainingService(ServiceGovernanceBase):
 
     def get_training_status(self, request_id: str) -> TrainingResponse:
         """获取训练状态
-        
+
         Args:
             request_id: 请求ID
-            
+
         Returns:
             训练响应
 
@@ -440,13 +440,13 @@ class TrainingService(ServiceGovernanceBase):
         evaluation_config: dict[str, Any] | None = None,
     ) -> TrainingResponse:
         """评估模型
-        
+
         Args:
             model_id: 模型ID
             test_data: 测试数据
             test_labels: 测试标签
             evaluation_config: 评估配置
-            
+
         Returns:
             训练响应
 
@@ -515,11 +515,11 @@ class TrainingService(ServiceGovernanceBase):
         strategy: str | None = None,
     ) -> TrainingResponse:
         """选择最佳模型
-        
+
         Args:
             criteria: 选择标准
             strategy: 选择策略
-            
+
         Returns:
             训练响应
 
@@ -565,7 +565,7 @@ class TrainingService(ServiceGovernanceBase):
 
     def get_service_status(self) -> dict[str, Any]:
         """获取服务状态
-        
+
         Returns:
             服务状态信息
 
@@ -585,10 +585,10 @@ class TrainingService(ServiceGovernanceBase):
 
     def cleanup_completed_requests(self, max_age_hours: int = 24) -> int:
         """清理完成的请求
-        
+
         Args:
             max_age_hours: 最大保留时间（小时）
-            
+
         Returns:
             清理的请求数量
 

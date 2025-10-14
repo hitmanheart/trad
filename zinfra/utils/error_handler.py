@@ -1,51 +1,404 @@
-"""
-统一错误处理装饰�?- 捕获并记录异常到审计系统（core.audit.audit_logger�?- 在Streamlit环境中友好提示错误信息，带trace_id
-- 非Streamlit环境下降级为标准日志输出
+"""错误处理模块
+
+提供统一的错误处理机制，支持异常捕获、日志记录和错误恢复。
 """
 
-from __future__ import annotations
-
-import functools
+import logging
+import traceback
 from collections.abc import Callable
-from typing import Any, TypeVar, cast
+from functools import wraps
+from typing import Any
 
-from zinfra.base.audit import audit_logger, generate_trace_id
+from ...zcore.kernel.exceptions import DataError, ServiceError
+from ..exceptions import CacheError, ConfigurationError, ValidationError
 
-F = TypeVar("F", bound=Callable[..., Any])
 
+class ErrorHandler:
+    """错误处理器
 
-def error_handler(func: F) -> F:
-    """通用错误处理装饰�?
-    1) 捕获所有异常，生成 trace_id
-    2) 写入审计日志（stage=ui_error），包含函数名、异常信息和堆栈
-    3) 若在Streamlit环境中则�?st.error 进行用户提示；否则打印到标准输出
+    负责：
+    - 异常捕获和处理
+    - 错误日志记录
+    - 错误恢复策略
+    - 错误统计和监控
     """
 
-    @functools.wraps(func)
-    def wrapper(*args, **kwargs):
-        trace_id = generate_trace_id()
+    def __init__(self, logger_name: str | None = None):
+        self.logger = logging.getLogger(logger_name or __name__)
+
+        # 错误统计
+        self._error_stats: dict[str, int] = {
+            "total_errors": 0,
+            "validation_errors": 0,
+            "configuration_errors": 0,
+            "data_errors": 0,
+            "cache_errors": 0,
+            "service_errors": 0,
+            "other_errors": 0,
+        }
+
+        # 错误恢复策略
+        self._recovery_strategies: dict[type[Exception], Callable] = {}
+
+        # 错误处理配置
+        self._config = {
+            "enable_logging": True,
+            "enable_recovery": True,
+            "log_stack_trace": True,
+            "max_retry_attempts": 3,
+        }
+
+    def handle_error(
+        self, error: Exception, context: dict[str, Any] | None = None, operation: str | None = None
+    ) -> bool:
+        """处理错误
+
+        Args:
+            error: 异常对象
+            context: 错误上下文信息
+            operation: 操作名称
+
+        Returns:
+            bool: 是否成功处理错误
+        """
         try:
-            return func(*args, **kwargs)
+            # 更新错误统计
+            self._update_error_stats(error)
+
+            # 记录错误日志
+            if self._config["enable_logging"]:
+                self._log_error(error, context, operation)
+
+            # 尝试错误恢复
+            if self._config["enable_recovery"]:
+                return self._attempt_recovery(error, context, operation)
+
+            return True
+
         except Exception as e:
-            # 记录到审计（使用统一的异常审计格式）
-            audit_logger.log_exception(
-                stage="ui_error",
-                exception=e,
-                operation=getattr(func, "__name__", str(func)),
-                module="ui",
-                trace_id=trace_id,
-            )
+            self.logger.error(f"错误处理失败: {e}")
+            return False
 
-            # Streamlit友好提示（如果可用）
-            try:
-                import streamlit as st  # 延迟导入，避免非UI环境依赖
+    def catch_errors(self, operation: str | None = None, context: dict[str, Any] | None = None):
+        """错误捕获装饰器
 
-                st.error(f"发生错误：{e} (trace_id: {trace_id})")
-            except Exception:
-                # 非Streamlit环境或提示失败，降级到打�?                print(
-                    f"[UI-ERROR] trace_id={trace_id} func="
-                    f"{getattr(func, '__name__', str(func))} error={e}"
-                )
-            return None
+        Args:
+            operation: 操作名称
+            context: 错误上下文信息
 
-    return cast(F, wrapper)
+        Returns:
+            Callable: 装饰器函数
+        """
+
+        def decorator(func: Callable):
+            @wraps(func)
+            def wrapper(*args, **kwargs):
+                try:
+                    return func(*args, **kwargs)
+                except Exception as e:
+                    # 处理错误
+                    self.handle_error(e, context, operation or func.__name__)
+                    raise  # 重新抛出异常
+
+            return wrapper
+
+        return decorator
+
+    def retry_on_error(
+        self,
+        max_attempts: int | None = None,
+        operation: str | None = None,
+        context: dict[str, Any] | None = None,
+    ):
+        """错误重试装饰器
+
+        Args:
+            max_attempts: 最大重试次数
+            operation: 操作名称
+            context: 错误上下文信息
+
+        Returns:
+            Callable: 装饰器函数
+        """
+
+        def decorator(func: Callable):
+            @wraps(func)
+            def wrapper(*args, **kwargs):
+                attempts = max_attempts or self._config["max_retry_attempts"]
+
+                for attempt in range(attempts):
+                    try:
+                        return func(*args, **kwargs)
+                    except Exception as e:
+                        # 如果是最后一次尝试，处理错误并抛出
+                        if attempt == attempts - 1:
+                            self.handle_error(e, context, operation or func.__name__)
+                            raise
+
+                        # 记录重试信息
+                        self.logger.warning(
+                            f"操作 {operation or func.__name__} 第 {attempt + 1} 次重试: {e}"
+                        )
+
+                # 理论上不会执行到这里
+                raise RuntimeError("重试逻辑异常")
+
+            return wrapper
+
+        return decorator
+
+    def register_recovery_strategy(self, error_type: type[Exception], recovery_func: Callable):
+        """注册错误恢复策略
+
+        Args:
+            error_type: 错误类型
+            recovery_func: 恢复函数
+        """
+        self._recovery_strategies[error_type] = recovery_func
+        self.logger.debug(f"注册错误恢复策略: {error_type.__name__}")
+
+    def configure(self, config: dict[str, Any]) -> bool:
+        """配置错误处理器
+
+        Args:
+            config: 配置字典
+
+        Returns:
+            bool: 是否配置成功
+        """
+        try:
+            # 验证配置
+            self._validate_config(config)
+
+            # 更新配置
+            self._config.update(config)
+
+            self.logger.info("错误处理器配置更新成功")
+            return True
+
+        except Exception as e:
+            self.logger.error(f"错误处理器配置失败: {e}")
+            return False
+
+    def get_error_stats(self) -> dict[str, int]:
+        """获取错误统计信息
+
+        Returns:
+            Dict[str, int]: 错误统计信息
+        """
+        return self._error_stats.copy()
+
+    def reset_error_stats(self):
+        """重置错误统计"""
+        for key in self._error_stats:
+            self._error_stats[key] = 0
+        self.logger.info("错误统计已重置")
+
+    def _update_error_stats(self, error: Exception):
+        """更新错误统计
+
+        Args:
+            error: 异常对象
+        """
+        self._error_stats["total_errors"] += 1
+
+        if isinstance(error, ValidationError):
+            self._error_stats["validation_errors"] += 1
+        elif isinstance(error, ConfigurationError):
+            self._error_stats["configuration_errors"] += 1
+        elif isinstance(error, DataError):
+            self._error_stats["data_errors"] += 1
+        elif isinstance(error, CacheError):
+            self._error_stats["cache_errors"] += 1
+        elif isinstance(error, ServiceError):
+            self._error_stats["service_errors"] += 1
+        else:
+            self._error_stats["other_errors"] += 1
+
+    def _log_error(
+        self, error: Exception, context: dict[str, Any] | None = None, operation: str | None = None
+    ):
+        """记录错误日志
+
+        Args:
+            error: 异常对象
+            context: 错误上下文信息
+            operation: 操作名称
+        """
+        # 构建日志消息
+        message_parts = []
+
+        if operation:
+            message_parts.append(f"操作: {operation}")
+
+        message_parts.append(f"错误: {error.__class__.__name__}: {str(error)}")
+
+        if context:
+            # 过滤敏感信息
+            safe_context = {}
+            for key, value in context.items():
+                if isinstance(value, str) and len(value) > 100:
+                    safe_context[key] = value[:100] + "..."
+                else:
+                    safe_context[key] = value
+            message_parts.append(f"上下文: {safe_context}")
+
+        # 记录错误日志
+        self.logger.error(" | ".join(message_parts))
+
+        # 记录堆栈跟踪
+        if self._config["log_stack_trace"]:
+            stack_trace = traceback.format_exc()
+            if stack_trace and stack_trace != "NoneType: None\n":
+                self.logger.debug(f"堆栈跟踪:\n{stack_trace}")
+
+    def _attempt_recovery(
+        self, error: Exception, context: dict[str, Any] | None = None, operation: str | None = None
+    ) -> bool:
+        """尝试错误恢复
+
+        Args:
+            error: 异常对象
+            context: 错误上下文信息
+            operation: 操作名称
+
+        Returns:
+            bool: 是否成功恢复
+        """
+        # 查找匹配的恢复策略
+        for error_type, recovery_func in self._recovery_strategies.items():
+            if isinstance(error, error_type):
+                try:
+                    self.logger.info(f"尝试恢复错误: {error_type.__name__}")
+
+                    # 执行恢复函数
+                    result = recovery_func(error, context, operation)
+
+                    if result:
+                        self.logger.info(f"错误恢复成功: {error_type.__name__}")
+                        return True
+                    else:
+                        self.logger.warning(f"错误恢复失败: {error_type.__name__}")
+                        return False
+
+                except Exception as recovery_error:
+                    self.logger.error(f"恢复策略执行失败: {recovery_error}")
+                    return False
+
+        # 没有找到匹配的恢复策略
+        self.logger.debug(f"未找到匹配的恢复策略: {error.__class__.__name__}")
+        return False
+
+    def _validate_config(self, config: dict[str, Any]):
+        """验证配置
+
+        Args:
+            config: 配置字典
+
+        Raises:
+            ValidationError: 配置无效
+        """
+        if not isinstance(config, dict):
+            raise ValidationError("配置必须是字典类型")
+
+        # 验证布尔配置
+        bool_fields = ["enable_logging", "enable_recovery", "log_stack_trace"]
+        for field in bool_fields:
+            if field in config:
+                if not isinstance(config[field], bool):
+                    raise ValidationError(f"{field}必须是布尔值")
+
+        # 验证重试次数
+        if "max_retry_attempts" in config:
+            if (
+                not isinstance(config["max_retry_attempts"], int)
+                or config["max_retry_attempts"] < 1
+            ):
+                raise ValidationError("最大重试次数必须是正整数")
+
+
+# 全局错误处理器实例
+_default_error_handler = ErrorHandler()
+
+
+def handle_error(
+    error: Exception, context: dict[str, Any] | None = None, operation: str | None = None
+) -> bool:
+    """全局错误处理函数
+
+    Args:
+        error: 异常对象
+        context: 错误上下文信息
+        operation: 操作名称
+
+    Returns:
+        bool: 是否成功处理错误
+    """
+    return _default_error_handler.handle_error(error, context, operation)
+
+
+def catch_errors(operation: str | None = None, context: dict[str, Any] | None = None):
+    """全局错误捕获装饰器
+
+    Args:
+        operation: 操作名称
+        context: 错误上下文信息
+
+    Returns:
+        Callable: 装饰器函数
+    """
+    return _default_error_handler.catch_errors(operation, context)
+
+
+def retry_on_error(
+    max_attempts: int | None = None,
+    operation: str | None = None,
+    context: dict[str, Any] | None = None,
+):
+    """全局错误重试装饰器
+
+    Args:
+        max_attempts: 最大重试次数
+        operation: 操作名称
+        context: 错误上下文信息
+
+    Returns:
+        Callable: 装饰器函数
+    """
+    return _default_error_handler.retry_on_error(max_attempts, operation, context)
+
+
+def register_recovery_strategy(error_type: type[Exception], recovery_func: Callable):
+    """全局注册错误恢复策略
+
+    Args:
+        error_type: 错误类型
+        recovery_func: 恢复函数
+    """
+    _default_error_handler.register_recovery_strategy(error_type, recovery_func)
+
+
+def configure_error_handler(config: dict[str, Any]) -> bool:
+    """全局配置错误处理器
+
+    Args:
+        config: 配置字典
+
+    Returns:
+        bool: 是否配置成功
+    """
+    return _default_error_handler.configure(config)
+
+
+def get_error_stats() -> dict[str, int]:
+    """获取全局错误统计信息
+
+    Returns:
+        Dict[str, int]: 错误统计信息
+    """
+    return _default_error_handler.get_error_stats()
+
+
+def reset_error_stats():
+    """重置全局错误统计"""
+    _default_error_handler.reset_error_stats()

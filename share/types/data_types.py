@@ -17,10 +17,10 @@ from enum import Enum
 
 class DataType(Enum):
     """数据类型枚举 - 系统统一权威定义
-    
+
     定义系统中所有支持的数据类型，用于数据下载、处理、存储等场景。
     所有模块必须从此处导入，禁止重复定义。
-    
+
     注意：此定义与原trad_data.data_type_definitions.DataType完全兼容
     """
 

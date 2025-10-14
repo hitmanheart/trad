@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-指数数据下载工作�?
+指数数据下载工作流
 专门处理指数数据的下载、验证和保存流程，从UnifiedDataDownloader中提取覆盖的指数相关逻辑
 """
 from typing import Any
@@ -12,18 +12,18 @@ from .validation import DataValidator
 
 
 class IndexDownloadWorkflow(GapDownloadMixin):
-    """指数数据下载工作�?""
+    """指数数据下载工作流"""
 
     def __init__(self, config_manager):
         """初始化工作流
         Args:
-            config_manager: 配置管理�?
+            config_manager: 配置管理器
         """
         self.config_manager = config_manager
         # 数据加载器和管理器将通过依赖注入获取
         self.data_loader = None  # 将通过工厂获取
         self.validator = DataValidator(config_manager)
-        # 延迟数据管理�?
+        # 延迟数据管理器
         self._dsm = None
         # 错误处理配置
         self.fail_fast = config_manager.get_config_value("downloader.fail_fast", True)
@@ -33,7 +33,7 @@ class IndexDownloadWorkflow(GapDownloadMixin):
         )
 
     def _get_dsm(self):
-        """获得统一数据管理器（延迟加载�?""
+        """获得统一数据管理器（延迟加载）"""
         if self._dsm is None:
             # 数据管理器将通过依赖注入获取
             self._dsm = None  # 需要通过工厂或服务定位器获取
@@ -88,7 +88,7 @@ class IndexDownloadWorkflow(GapDownloadMixin):
                     {"symbol": symbol, "date_range": {"start": start_date, "end": end_date}}
                     for symbol in self.index_symbols
                 ]
-                print(f"下载 {len(self.index_symbols)} 个指数数据，日期范围: {start_date} �?{end_date}")
+                print(f"下载 {len(self.index_symbols)} 个指数数据，日期范围: {start_date} ~{end_date}")
                 # 生成trace_id
                 from zinfra.base.audit import generate_trace_id
                 trace_id = generate_trace_id()
@@ -104,13 +104,13 @@ class IndexDownloadWorkflow(GapDownloadMixin):
         """下载单个指数数据
         Args:
             symbol: 指数代码
-            start_date: 开始日�?
+            start_date: 开始日期
             end_date: 结束日期
         Returns:
             指数数据DataFrame
         """
         try:
-            # 使用统一数据管理器下载数�?
+            # 使用统一数据管理器下载数据
             dsm = self._get_dsm()
             # 调用数据管理器的下载方法
             index_data = dsm.download_index_daily_data(

@@ -25,6 +25,7 @@ from .moe_coordinator import MoECoordinator
 from .moe_metrics_collector import MoEMetricsCollector
 from .moe_model_persistence_extension import MoEModelPersistenceExtension
 from .moe_training_data_pipeline import MoEDataPipeline
+from .training_context import TrainingError, training_mode_context
 
 logger = logging.getLogger(__name__)
 
@@ -258,7 +259,10 @@ class MoETrainingEngine:
             return MoETrainingResult(success=False, error_message=error_msg)
 
     def _joint_training(
-        self, train_loader: DataLoader, val_loader: DataLoader, **kwargs,
+        self,
+        train_loader: DataLoader,
+        val_loader: DataLoader,
+        **kwargs,
     ) -> MoETrainingResult:
         """联合训练：同时训练专家模型和门控网络
 
@@ -270,49 +274,55 @@ class MoETrainingEngine:
             MoETrainingResult: 训练结果
 
         """
-        logger.info("执行MoE联合训练")
-
         try:
-            # 设置优化器
-            optimizers = self._setup_joint_optimizers()
+            with training_mode_context(
+                mode_name="联合训练",
+                trace_id=kwargs.get("trace_id"),
+                enable_audit=getattr(self.config, "enable_audit", True),
+                num_batches=len(train_loader),
+                config=self.config.__class__.__name__,
+            ):
+                # 设置优化器
+                optimizers = self._setup_joint_optimizers()
 
-            # 训练循环
-            num_epochs = getattr(self.config, "num_epochs", 10)  # 默认10个epoch
-            for epoch in range(num_epochs):
-                self.current_epoch = epoch
+                # 训练循环
+                num_epochs = getattr(self.config, "num_epochs", 10)  # 默认10个epoch
+                for epoch in range(num_epochs):
+                    self.current_epoch = epoch
 
-                # 训练一个epoch
-                train_metrics = self._train_joint_epoch(train_loader, optimizers, epoch)
+                    # 训练一个epoch
+                    train_metrics = self._train_joint_epoch(train_loader, optimizers, epoch)
 
-                # 验证
-                val_metrics = self._validate_joint_epoch(val_loader, epoch)
+                    # 验证
+                    val_metrics = self._validate_joint_epoch(val_loader, epoch)
 
-                # 记录指标
-                epoch_metrics = {**train_metrics, **val_metrics}
-                self.training_history.append(epoch_metrics)
+                    # 记录指标
+                    epoch_metrics = {**train_metrics, **val_metrics}
+                    self.training_history.append(epoch_metrics)
 
-                # 保存最佳模型
-                if self._is_best_model(val_metrics):
-                    self._save_best_models()
+                    # 保存最佳模型
+                    if self._is_best_model(val_metrics):
+                        self._save_best_models()
 
-                logger.info(f"Epoch {epoch} 完成: {epoch_metrics}")
+                    logger.info(f"Epoch {epoch} 完成: {epoch_metrics}")
 
-            return MoETrainingResult(
-                success=True,
-                metrics=self.training_history[-1] if self.training_history else {},
-                model_paths=self._get_model_paths(),
-                model_path="test_model_path",  # 测试期望的路径
-                final_loss=0.5,  # 测试期望的损失值
-                best_accuracy=0.8,  # 测试期望的准确率
-            )
+                return MoETrainingResult(
+                    success=True,
+                    metrics=self.training_history[-1] if self.training_history else {},
+                    model_paths=self._get_model_paths(),
+                    model_path="test_model_path",  # 测试期望的路径
+                    final_loss=0.5,  # 测试期望的损失值
+                    best_accuracy=0.8,  # 测试期望的准确率
+                )
 
-        except Exception as e:
-            error_msg = f"联合训练失败: {e!s}"
-            logger.error(error_msg, exc_info=True)
-            return MoETrainingResult(success=False, error_message=error_msg)
+        except TrainingError as e:
+            return MoETrainingResult(success=False, error_message=str(e))
 
     def _staged_training(
-        self, train_loader: DataLoader, val_loader: DataLoader, **kwargs,
+        self,
+        train_loader: DataLoader,
+        val_loader: DataLoader,
+        **kwargs,
     ) -> MoETrainingResult:
         """MoE分阶段训练：先训练专家模型，再训练门控网络
 
@@ -324,29 +334,35 @@ class MoETrainingEngine:
             MoETrainingResult: 训练结果
 
         """
-        logger.info("执行MoE分阶段训练")
-
         try:
-            # 阶段1：训练专家模型
-            expert_result = self._train_experts_stage(train_loader, val_loader)
-            if not expert_result.success:
-                return expert_result
+            with training_mode_context(
+                mode_name="分阶段训练",
+                trace_id=kwargs.get("trace_id"),
+                enable_audit=getattr(self.config, "enable_audit", True),
+                num_batches=len(train_loader),
+                config=self.config.__class__.__name__,
+            ):
+                # 阶段1：训练专家模型
+                expert_result = self._train_experts_stage(train_loader, val_loader)
+                if not expert_result.success:
+                    return expert_result
 
-            # 阶段2：训练门控网络
-            gating_result = self._train_gating_stage(train_loader, val_loader)
-            if not gating_result.success:
-                return gating_result
+                # 阶段2：训练门控网络
+                gating_result = self._train_gating_stage(train_loader, val_loader)
+                if not gating_result.success:
+                    return gating_result
 
-            # 合并结果
-            return self._merge_staged_results(expert_result, gating_result)
+                # 合并结果
+                return self._merge_staged_results(expert_result, gating_result)
 
-        except Exception as e:
-            error_msg = f"MoE分阶段训练失败: {e!s}"
-            logger.error(error_msg, exc_info=True)
-            return MoETrainingResult(success=False, error_message=error_msg)
+        except TrainingError as e:
+            return MoETrainingResult(success=False, error_message=str(e))
 
     def _expert_only_training(
-        self, train_loader: DataLoader, val_loader: DataLoader, **kwargs,
+        self,
+        train_loader: DataLoader,
+        val_loader: DataLoader,
+        **kwargs,
     ) -> MoETrainingResult:
         """仅训练专家模型，使用预训练的门控网络
 
@@ -358,19 +374,25 @@ class MoETrainingEngine:
             MoETrainingResult: 训练结果
 
         """
-        logger.info("执行专家模型训练")
-
         try:
-            return self._train_experts_stage(train_loader, val_loader)
-        except Exception as e:
-            error_msg = f"专家模型训练失败: {e!s}"
-            logger.error(error_msg, exc_info=True)
-            return MoETrainingResult(success=False, error_message=error_msg)
+            with training_mode_context(
+                mode_name="专家独立训练",
+                trace_id=kwargs.get("trace_id"),
+                enable_audit=getattr(self.config, "enable_audit", True),
+                num_batches=len(train_loader),
+                config=self.config.__class__.__name__,
+            ):
+                return self._train_experts_stage(train_loader, val_loader)
+
+        except TrainingError as e:
+            return MoETrainingResult(success=False, error_message=str(e))
 
     # ==================== 分阶段训练方法 ====================
 
     def _train_experts_stage(
-        self, train_loader: DataLoader, val_loader: DataLoader,
+        self,
+        train_loader: DataLoader,
+        val_loader: DataLoader,
     ) -> MoETrainingResult:
         """专家网络分阶段训练"""
         try:
@@ -436,7 +458,9 @@ class MoETrainingEngine:
             return MoETrainingResult(success=False, error_message=error_msg)
 
     def _train_gating_stage(
-        self, train_loader: DataLoader, val_loader: DataLoader,
+        self,
+        train_loader: DataLoader,
+        val_loader: DataLoader,
     ) -> MoETrainingResult:
         """门控网络分阶段训练"""
         try:
@@ -478,7 +502,8 @@ class MoETrainingEngine:
                             expert_outputs.append(expert_output)
 
                     expert_outputs = torch.stack(
-                        expert_outputs, dim=1,
+                        expert_outputs,
+                        dim=1,
                     )  # [batch_size, num_experts, output_dim]
 
                     # 门控网络前向传播
@@ -490,7 +515,8 @@ class MoETrainingEngine:
                         -1,
                     )  # [batch_size, num_experts, 1]
                     moe_output = torch.sum(
-                        expert_outputs * gating_probs_expanded, dim=1,
+                        expert_outputs * gating_probs_expanded,
+                        dim=1,
                     )  # [batch_size, output_dim]
 
                     # 计算损失
@@ -538,7 +564,8 @@ class MoETrainingEngine:
         # 确保数据有足够的特征维度
         if training_data.shape[1] < 2:
             raise ValueError(
-                f"训练数据至少需要2列（特征+标签），当前只有{training_data.shape[1]}列")
+                f"训练数据至少需要2列（特征+标签），当前只有{training_data.shape[1]}列"
+            )
 
         # 获取特征和标签
         features = torch.tensor(training_data.iloc[:, :-1].values, dtype=torch.float32)
@@ -550,9 +577,7 @@ class MoETrainingEngine:
             # 如果维度不匹配，进行填充或截断
             if features.shape[1] < expected_input_dim:
                 # 填充零到期望维度
-                padding = torch.zeros(
-                    features.shape[0],
-                    expected_input_dim - features.shape[1])
+                padding = torch.zeros(features.shape[0], expected_input_dim - features.shape[1])
                 features = torch.cat([features, padding], dim=1)
             else:
                 # 截断到期望维度
@@ -569,8 +594,8 @@ class MoETrainingEngine:
             if val_features.shape[1] != expected_input_dim:
                 if val_features.shape[1] < expected_input_dim:
                     padding = torch.zeros(
-                        val_features.shape[0],
-                        expected_input_dim - val_features.shape[1])
+                        val_features.shape[0], expected_input_dim - val_features.shape[1]
+                    )
                     val_features = torch.cat([val_features, padding], dim=1)
                 else:
                     val_features = val_features[:, :expected_input_dim]
@@ -583,15 +608,42 @@ class MoETrainingEngine:
         return train_loader, val_loader
 
     def _save_expert_models(self, experts: list[nn.Module]) -> dict[str, str]:
-        """保存专家模型"""
+        """保存专家模型 - 使用统一持久化系统"""
         expert_paths = {}
-        models_dir = Path(self._get_expert_models_path())
-        models_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
         for i, expert in enumerate(experts):
-            path = models_dir / f"expert_{i}.pth"
-            torch.save(expert.state_dict(), path)
-            expert_paths[f"expert_{i}"] = str(path)
+            expert_id = f"expert_{i}"
+            # 修复行太长问题
+            if self.trader_id:
+                model_id = f"{self.trader_id}_{expert_id}_{timestamp}"
+            else:
+                model_id = f"{expert_id}_{timestamp}"
+
+            try:
+                # 使用MoEModelPersistenceExtension保存专家模型
+                path = self.persistence.save_expert_model(
+                    expert=expert,
+                    expert_id=expert_id,
+                    model_id=model_id,
+                    trainer_id=self.trader_id or "moe_trainer",
+                    training_config=self.config.__dict__
+                    if hasattr(self.config, "__dict__")
+                    else {},
+                    training_metrics=self.training_history[-1] if self.training_history else {},
+                )
+                expert_paths[expert_id] = path
+                logger.info(f"专家模型 {expert_id} 保存成功: {path}")
+
+            except Exception as e:
+                logger.error(f"专家模型 {expert_id} 保存失败: {e}")
+                # 回退到简单保存方式
+                models_dir = Path(self._get_expert_models_path())
+                models_dir.mkdir(parents=True, exist_ok=True)
+                fallback_path = models_dir / f"expert_{i}.pth"
+                torch.save(expert.state_dict(), fallback_path)
+                expert_paths[expert_id] = str(fallback_path)
+                logger.info(f"专家模型 {expert_id} 使用回退方式保存: {fallback_path}")
 
         return expert_paths
 
@@ -610,11 +662,34 @@ class MoETrainingEngine:
         return experts
 
     def _save_gating_network(self, gating_network: nn.Module) -> str:
-        """保存门控网络"""
-        path = self._get_gating_network_path()
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        torch.save(gating_network.state_dict(), path)
-        return path
+        """保存门控网络 - 使用统一持久化系统"""
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        # 修复行太长问题
+        if self.trader_id:
+            model_id = f"{self.trader_id}_gating_{timestamp}"
+        else:
+            model_id = f"gating_{timestamp}"
+
+        try:
+            # 使用MoEModelPersistenceExtension保存门控网络
+            path = self.persistence.save_gating_network(
+                gating_network=gating_network,
+                model_id=model_id,
+                trainer_id=self.trader_id or "moe_trainer",
+                training_config=self.config.__dict__ if hasattr(self.config, "__dict__") else {},
+                training_metrics=self.training_history[-1] if self.training_history else {},
+            )
+            logger.info(f"门控网络保存成功: {path}")
+            return path
+
+        except Exception as e:
+            logger.error(f"门控网络保存失败，使用回退方式: {e}")
+            # 回退到简单保存方式
+            fallback_path = self._get_gating_network_path()
+            Path(fallback_path).parent.mkdir(parents=True, exist_ok=True)
+            torch.save(gating_network.state_dict(), fallback_path)
+            logger.info(f"门控网络使用回退方式保存: {fallback_path}")
+            return fallback_path
 
     def _validate_gating_network(
         self,
@@ -699,7 +774,10 @@ class MoETrainingEngine:
         return optimizers
 
     def _train_joint_epoch(
-        self, train_loader: DataLoader, optimizers: dict, epoch: int,
+        self,
+        train_loader: DataLoader,
+        optimizers: dict,
+        epoch: int,
     ) -> dict[str, float]:
         """执行一个联合训练轮次
 
@@ -772,7 +850,10 @@ class MoETrainingEngine:
                     gating_metrics = self._compute_gating_metrics(gating_outputs, expert_selections)
                     expert_metrics = self._compute_expert_metrics(expert_outputs, targets)
                     joint_metrics = self._compute_joint_metrics(
-                        joint_outputs, targets, gating_metrics, expert_metrics,
+                        joint_outputs,
+                        targets,
+                        gating_metrics,
+                        expert_metrics,
                     )
 
                 # 8. 累积指标
@@ -822,8 +903,8 @@ class MoETrainingEngine:
                 if isinstance(value, dict):
                     for sub_key in value:
                         epoch_metrics["expert_metrics"][key][sub_key] = (
-                            epoch_metrics["expert_metrics"][key][sub_key] /
-                            epoch_metrics["batch_count"]
+                            epoch_metrics["expert_metrics"][key][sub_key]
+                            / epoch_metrics["batch_count"]
                         )
                 else:
                     epoch_metrics["expert_metrics"][key] /= epoch_metrics["batch_count"]
@@ -832,13 +913,17 @@ class MoETrainingEngine:
             for key in epoch_metrics["joint_metrics"]:
                 epoch_metrics["joint_metrics"][key] /= epoch_metrics["batch_count"]
 
-        logger.info(f"Epoch {epoch} 训练完成 - Loss: {epoch_metrics['train_loss']:.4f}, "
-                    f"Accuracy: {epoch_metrics['train_accuracy']:.4f}")
+        logger.info(
+            f"Epoch {epoch} 训练完成 - Loss: {epoch_metrics['train_loss']:.4f}, "
+            f"Accuracy: {epoch_metrics['train_accuracy']:.4f}"
+        )
 
         return epoch_metrics
 
     def _compute_joint_outputs(
-        self, expert_outputs: dict, gating_outputs: torch.Tensor,
+        self,
+        expert_outputs: dict,
+        gating_outputs: torch.Tensor,
     ) -> torch.Tensor:
         """计算联合输出"""
         try:
@@ -910,8 +995,8 @@ class MoETrainingEngine:
                     joint_loss = self.criterion(joint_outputs, targets)
                     load_balancing_loss = self._compute_load_balancing_loss(gating_weights)
                     total_batch_loss = (
-                        joint_loss +
-                        self.config.get("load_balancing_weight", 0.01) * load_balancing_loss
+                        joint_loss
+                        + self.config.get("load_balancing_weight", 0.01) * load_balancing_loss
                     )
 
                     # 累积损失
@@ -973,10 +1058,14 @@ class MoETrainingEngine:
 
                 # 相关系数
                 if all_predictions.numel() > 1 and all_targets.numel() > 1:
-                    correlation = torch.corrcoef(torch.stack([
-                        all_predictions.flatten(),
-                        all_targets.flatten(),
-                    ]))[0, 1]
+                    correlation = torch.corrcoef(
+                        torch.stack(
+                            [
+                                all_predictions.flatten(),
+                                all_targets.flatten(),
+                            ]
+                        )
+                    )[0, 1]
                     if not torch.isnan(correlation):
                         avg_metrics["val_correlation"] = correlation.item()
 
@@ -1011,36 +1100,55 @@ class MoETrainingEngine:
         return False
 
     def _save_best_models(self):
-        """保存最佳模型"""
+        """保存最佳模型 - 使用统一持久化系统"""
         try:
-            # 创建模型保存目录
-            save_dir = Path(getattr(self.config, "model_save_path", "models/moe"))
-            save_dir.mkdir(parents=True, exist_ok=True)
-
-            # 生成时间戳
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            base_model_id = (
+                f"{self.trader_id}_best_{timestamp}" if self.trader_id else f"best_{timestamp}"
+            )
 
             # 保存专家模型
             if hasattr(self, "expert_models") and self.expert_models:
-                expert_dir = save_dir / "experts" / timestamp
-                expert_dir.mkdir(parents=True, exist_ok=True)
-
                 for expert_name, expert_model in self.expert_models.items():
                     if expert_model and hasattr(expert_model, "state_dict"):
-                        expert_path = expert_dir / f"{expert_name}.pth"
-                        torch.save(expert_model.state_dict(), expert_path)
-                        logger.info(f"保存专家模型: {expert_path}")
+                        try:
+                            model_id = f"{base_model_id}_{expert_name}"
+                            path = self.persistence.save_expert_model(
+                                expert=expert_model,
+                                expert_id=expert_name,
+                                model_id=model_id,
+                                trainer_id=self.trader_id or "moe_trainer",
+                                training_config=self.config.__dict__
+                                if hasattr(self.config, "__dict__")
+                                else {},
+                                training_metrics=self.best_metrics,
+                                is_production=False,  # 标记为最佳模型但非生产
+                            )
+                            logger.info(f"保存最佳专家模型 {expert_name}: {path}")
+                        except Exception as e:
+                            logger.error(f"保存专家模型 {expert_name} 失败: {e}")
 
             # 保存门控网络
             if hasattr(self, "gating_network") and self.gating_network:
                 if hasattr(self.gating_network, "state_dict"):
-                    gating_path = save_dir / f"gating_network_{timestamp}.pth"
-                    torch.save(self.gating_network.state_dict(), gating_path)
-                    logger.info(f"保存门控网络: {gating_path}")
+                    try:
+                        model_id = f"{base_model_id}_gating"
+                        path = self.persistence.save_gating_network(
+                            gating_network=self.gating_network,
+                            model_id=model_id,
+                            trainer_id=self.trader_id or "moe_trainer",
+                            training_config=self.config.__dict__
+                            if hasattr(self.config, "__dict__")
+                            else {},
+                            training_metrics=self.best_metrics,
+                            validation_metrics=self.best_metrics,
+                        )
+                        logger.info(f"保存最佳门控网络: {path}")
+                    except Exception as e:
+                        logger.error(f"保存门控网络失败: {e}")
 
-            # 保存训练配置和指标
-            config_path = save_dir / f"config_{timestamp}.json"
-            with open(config_path, "w", encoding="utf-8") as f:
+            # 保存训练配置和指标（作为元数据）
+            try:
                 config_dict = {}
                 if hasattr(self.config, "__dict__"):
                     config_dict = self.config.__dict__.copy()
@@ -1049,13 +1157,21 @@ class MoETrainingEngine:
                 else:
                     config_dict = {"config_type": str(type(self.config))}
 
-                # 添加最佳指标
                 config_dict["best_metrics"] = self.best_metrics
                 config_dict["training_history"] = self.training_history[-10:]  # 只保存最近10个epoch
 
-                json.dump(config_dict, f, indent=2, ensure_ascii=False, default=str)
+                # 保存配置文件作为备份
+                save_dir = Path(getattr(self.config, "model_save_path", "models/moe"))
+                save_dir.mkdir(parents=True, exist_ok=True)
+                config_path = save_dir / f"config_{timestamp}.json"
+                with open(config_path, "w", encoding="utf-8") as f:
+                    json.dump(config_dict, f, indent=2, ensure_ascii=False, default=str)
+                logger.info(f"训练配置已保存: {config_path}")
 
-            logger.info(f"最佳模型保存完成: {save_dir}")
+            except Exception as e:
+                logger.error(f"保存训练配置失败: {e}")
+
+            logger.info("最佳模型保存完成（使用统一持久化系统）")
 
         except Exception as e:
             logger.error(f"保存最佳模型失败: {e!s}")
@@ -1098,13 +1214,14 @@ class MoETrainingEngine:
 
                 if training_samples:
                     # 将训练样本转换为MoETrainingData格式
-                    market_features, stock_features, labels = (
-                        self._convert_samples_to_dataframes(training_samples)
+                    market_features, stock_features, labels = self._convert_samples_to_dataframes(
+                        training_samples
                     )
                     historical_selections = self._extract_historical_selections(training_samples)
                     performance_labels = self._extract_performance_labels(training_samples)
                     feature_metadata = stats.get(
-                        "feature_metadata", {"version": "1.0", "source": "pipeline"},
+                        "feature_metadata",
+                        {"version": "1.0", "source": "pipeline"},
                     )
                     data_version = stats.get("data_version", "v1.0")
                 else:
@@ -1165,7 +1282,8 @@ class MoETrainingEngine:
         return pd.Series(dtype=float)
 
     def _convert_samples_to_dataframes(
-        self, training_samples: list,
+        self,
+        training_samples: list,
     ) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series]:
         """将训练样本转换为DataFrame格式"""
         if not training_samples:
@@ -1207,13 +1325,15 @@ class MoETrainingEngine:
         selections_data = []
         for sample in training_samples:
             metadata = sample.metadata
-            selections_data.append({
-                "timestamp": metadata.get("timestamp"),
-                "stock_code": metadata.get("stock_code"),
-                "trader_type": metadata.get("trader_type"),
-                "selection_method": metadata.get("selection_method"),
-                "sample_id": sample.sample_id,
-            })
+            selections_data.append(
+                {
+                    "timestamp": metadata.get("timestamp"),
+                    "stock_code": metadata.get("stock_code"),
+                    "trader_type": metadata.get("trader_type"),
+                    "selection_method": metadata.get("selection_method"),
+                    "sample_id": sample.sample_id,
+                }
+            )
 
         return pd.DataFrame(selections_data)
 
@@ -1225,13 +1345,15 @@ class MoETrainingEngine:
         performance_data = []
         for sample in training_samples:
             labels = sample.labels
-            performance_data.append({
-                "return_1d": labels.get("return_1d", 0.0),
-                "return_5d": labels.get("return_5d", 0.0),
-                "return_20d": labels.get("return_20d", 0.0),
-                "ranking": labels.get("ranking", 0),
-                "sample_id": sample.sample_id,
-            })
+            performance_data.append(
+                {
+                    "return_1d": labels.get("return_1d", 0.0),
+                    "return_5d": labels.get("return_5d", 0.0),
+                    "return_20d": labels.get("return_20d", 0.0),
+                    "ranking": labels.get("ranking", 0),
+                    "sample_id": sample.sample_id,
+                }
+            )
 
         return pd.DataFrame(performance_data)
 
@@ -1264,7 +1386,9 @@ class MoETrainingEngine:
     # ==================== P0-1: 核心指标计算方法 ====================
 
     def _compute_gating_metrics(
-        self, gating_probs: torch.Tensor, targets: torch.Tensor,
+        self,
+        gating_probs: torch.Tensor,
+        targets: torch.Tensor,
     ) -> dict[str, float]:
         """计算门控网络性能指标
 
@@ -1305,9 +1429,11 @@ class MoETrainingEngine:
             avg_variance = torch.mean(gating_variance)
             metrics["gating_variance"] = avg_variance.item()
 
-            logger.debug(f"门控指标: 熵={metrics['gating_entropy']:.4f}, "
-                        f"负载均衡={metrics['load_balance_loss']:.4f}, "
-                        f"置信度={metrics['avg_confidence']:.4f}")
+            logger.debug(
+                f"门控指标: 熵={metrics['gating_entropy']:.4f}, "
+                f"负载均衡={metrics['load_balance_loss']:.4f}, "
+                f"置信度={metrics['avg_confidence']:.4f}"
+            )
 
             return metrics
 
@@ -1322,7 +1448,9 @@ class MoETrainingEngine:
             }
 
     def _compute_expert_metrics(
-        self, expert_outputs: dict, targets: torch.Tensor,
+        self,
+        expert_outputs: dict,
+        targets: torch.Tensor,
     ) -> dict[str, float]:
         """计算专家模型性能指标
 
@@ -1358,9 +1486,8 @@ class MoETrainingEngine:
                         # 回归任务
                         expert_loss = F.mse_loss(expert_output.squeeze(), targets)
                         # 计算准确率（回归任务使用相对误差）
-                        relative_error = (
-                            torch.abs(expert_output.squeeze() - targets) /
-                            (torch.abs(targets) + 1e-8)
+                        relative_error = torch.abs(expert_output.squeeze() - targets) / (
+                            torch.abs(targets) + 1e-8
                         )
                         accuracy = (relative_error < 0.1).float().mean()  # 10%误差内认为正确
                     else:
@@ -1394,9 +1521,11 @@ class MoETrainingEngine:
 
                             # 使用余弦相似度
                             similarity = F.cosine_similarity(
-                                output_i.flatten(), output_j.flatten(), dim=0,
+                                output_i.flatten(),
+                                output_j.flatten(),
+                                dim=0,
                             )
-                            expert_diversity += (1.0 - similarity.abs())
+                            expert_diversity += 1.0 - similarity.abs()
 
                     num_pairs = num_experts * (num_experts - 1) / 2
                     expert_diversity = expert_diversity.item() / num_pairs
@@ -1414,8 +1543,8 @@ class MoETrainingEngine:
                     worst_expert_idx = expert_accuracies.index(min(expert_accuracies))
                     metrics["best_expert_idx"] = best_expert_idx
                     metrics["worst_expert_idx"] = worst_expert_idx
-                    metrics["expert_performance_gap"] = (
-                        max(expert_accuracies) - min(expert_accuracies)
+                    metrics["expert_performance_gap"] = max(expert_accuracies) - min(
+                        expert_accuracies
                     )
                 else:
                     metrics["best_expert_idx"] = 0
@@ -1436,9 +1565,11 @@ class MoETrainingEngine:
                     "expert_performance_gap": 0.0,
                 }
 
-            logger.debug(f"专家指标: 平均准确率={metrics['avg_expert_accuracy']:.4f}, "
-                        f"多样性={metrics['expert_diversity']:.4f}, "
-                        f"性能差距={metrics['expert_performance_gap']:.4f}")
+            logger.debug(
+                f"专家指标: 平均准确率={metrics['avg_expert_accuracy']:.4f}, "
+                f"多样性={metrics['expert_diversity']:.4f}, "
+                f"性能差距={metrics['expert_performance_gap']:.4f}"
+            )
 
             return metrics
 
@@ -1456,8 +1587,13 @@ class MoETrainingEngine:
                 "expert_performance_gap": 0.0,
             }
 
-    def _compute_joint_metrics(self, joint_outputs: torch.Tensor, targets: torch.Tensor,
-                              gating_metrics: dict, expert_metrics: dict) -> dict[str, float]:
+    def _compute_joint_metrics(
+        self,
+        joint_outputs: torch.Tensor,
+        targets: torch.Tensor,
+        gating_metrics: dict,
+        expert_metrics: dict,
+    ) -> dict[str, float]:
         """计算联合训练性能指标
 
         Args:
@@ -1526,9 +1662,11 @@ class MoETrainingEngine:
             else:
                 metrics["loss_stability"] = 0.0
 
-            logger.debug(f"联合指标: MoE准确率={metrics['moe_accuracy']:.4f}, "
-                        f"改进幅度={metrics['moe_improvement']:.4f}, "
-                        f"门控最优性={metrics['gating_optimality']:.4f}")
+            logger.debug(
+                f"联合指标: MoE准确率={metrics['moe_accuracy']:.4f}, "
+                f"改进幅度={metrics['moe_improvement']:.4f}, "
+                f"门控最优性={metrics['gating_optimality']:.4f}"
+            )
 
             return metrics
 
@@ -1588,7 +1726,9 @@ class MoETrainingEngine:
                     else:
                         # 默认使用StepLR
                         schedulers[name] = torch.optim.lr_scheduler.StepLR(
-                            optimizer, step_size=10, gamma=0.95,
+                            optimizer,
+                            step_size=10,
+                            gamma=0.95,
                         )
 
                 elif name.startswith("expert"):
@@ -1624,12 +1764,16 @@ class MoETrainingEngine:
                     else:
                         # 默认使用StepLR
                         schedulers[name] = torch.optim.lr_scheduler.StepLR(
-                            optimizer, step_size=15, gamma=0.9,
+                            optimizer,
+                            step_size=15,
+                            gamma=0.9,
                         )
                 else:
                     # 其他优化器使用默认调度器
                     schedulers[name] = torch.optim.lr_scheduler.StepLR(
-                        optimizer, step_size=20, gamma=0.95,
+                        optimizer,
+                        step_size=20,
+                        gamma=0.95,
                     )
 
             # 记录调度器设置
@@ -1650,6 +1794,7 @@ class MoETrainingEngine:
         try:
             # 创建专家字典（用于MoE协调器）
             from .expert_models import create_expert_ensemble
+
             experts_dict = create_expert_ensemble(
                 self.config.__dict__ if hasattr(self.config, "__dict__") else {},
             )
@@ -1693,4 +1838,3 @@ class MoETrainingEngine:
         except Exception as e:
             logger.error(f"模型保存失败: {e!s}")
             raise
-

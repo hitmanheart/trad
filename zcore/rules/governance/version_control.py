@@ -6,7 +6,7 @@ def get_git_commit_hash() -> str:
     """获取当前 Git Commit Hash.
 
     Returns:
-        str: 短的 commit hash, 如果获取失败则返�?'N/A'.
+        str: 短的 commit hash, 如果获取失败则返回 'N/A'.
 
     """
     try:
@@ -25,10 +25,10 @@ def get_git_commit_hash() -> str:
 
 
 def get_current_timestamp() -> str:
-    """获取当前时间�?
+    """获取当前时间戳。
 
     Returns:
-        str: 格式化的时间字符�?
+        str: 格式化的时间字符串。
 
     """
     return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")

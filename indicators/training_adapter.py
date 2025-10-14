@@ -184,10 +184,10 @@ class TechnicalIndicators:
         outlier_threshold: float = 3.0,
     ) -> pd.Series:
         """计算趋势一致性指标
-        
+
         趋势一致性衡量价格趋势在时间窗口内的稳定性和可靠性。
         与趋势强度不同，一致性关注趋势方向的稳定程度而非强度大小。
-        
+
         Args:
             data: 价格序列（通常是收盘价）
             window: 计算窗口大小，默认60期
@@ -197,13 +197,13 @@ class TechnicalIndicators:
                 - "hybrid": 综合两种方法（推荐）
             min_periods: 最小有效期数，默认为window的一半
             outlier_threshold: 异常值检测阈值（标准差倍数）
-            
+
         Returns:
             pd.Series: 趋势一致性评分，范围[0, 1]
                 - 0.0: 完全不一致（随机波动）
                 - 0.5: 中性（无明显趋势）
                 - 1.0: 完全一致（单调趋势）
-                
+
         Business Logic:
             - 用于AI交易引擎的特征工程
             - 帮助模型评估趋势的可靠性
@@ -275,7 +275,7 @@ class TechnicalIndicators:
         data: pd.Series, window: int, min_periods: int,
     ) -> pd.Series:
         """基于价格变化方向计算一致性
-        
+
         算法逻辑：
         1. 计算价格变化（diff）
         2. 确定主导趋势方向（上涨/下跌）
@@ -323,7 +323,7 @@ class TechnicalIndicators:
         data: pd.Series, window: int, min_periods: int,
     ) -> pd.Series:
         """基于线性回归拟合度计算一致性
-        
+
         算法逻辑：
         1. 对时间窗口内的价格进行线性回归
         2. 计算R²（决定系数）作为拟合度指标

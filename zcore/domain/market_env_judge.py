@@ -16,7 +16,7 @@ from zinfra.logging import get_logger
 
 class MarketEnvironment(Enum):
     """市场环境类型
-    
+
     基于技术分析和量化指标定义的市场环境分类，
     为不同交易员类型提供环境适应性分析基础。
     """
@@ -46,14 +46,14 @@ class MarketEnvironment(Enum):
 
 class MarketEnvJudge:
     """市场环境识别器
-    
+
     基于技术指标和统计特征识别市场环境，为交易员类型适应性分析提供基础。
     集成现有配置管理体系，确保与系统架构无缝融合。
     """
 
     def __init__(self, config_manager: UnifiedConfigManagerV2 = None):
         """初始化市场环境识别器
-        
+
         Args:
             config_manager: 配置管理器实例，如果为None则创建新实例
 
@@ -83,16 +83,16 @@ class MarketEnvJudge:
     def identify_market_environment(self, data: pd.DataFrame,
                                   window: int = 20) -> MarketEnvironment:
         """识别市场环境
-        
+
         基于价格数据和技术指标识别当前市场环境类型。
-        
+
         Args:
             data: 包含OHLCV数据的DataFrame，必须包含'close'列
             window: 分析窗口期，如果为None则使用配置中的默认值
-            
+
         Returns:
             MarketEnvironment: 识别出的市场环境类型
-            
+
         Raises:
             ValueError: 当数据格式不正确或缺少必要列时
 
@@ -126,12 +126,12 @@ class MarketEnvJudge:
         self, data: pd.DataFrame,
     ) -> dict[MarketEnvironment, pd.DataFrame]:
         """按环境分区数据
-        
+
         将历史数据按照不同的市场环境进行分区，为环境特定的模型训练提供数据基础。
-        
+
         Args:
             data: 历史价格数据DataFrame
-            
+
         Returns:
             Dict[MarketEnvironment, pd.DataFrame]: 按环境类型分区的数据字典
 
@@ -166,13 +166,13 @@ class MarketEnvJudge:
 
     def get_environment_features(self, data: pd.DataFrame, window: int = None) -> dict[str, float]:
         """提取环境特征
-        
+
         计算用于环境识别的技术指标和统计特征。
-        
+
         Args:
             data: 价格数据DataFrame
             window: 计算窗口期
-            
+
         Returns:
             Dict[str, float]: 环境特征字典
 
@@ -248,12 +248,12 @@ class MarketEnvJudge:
         self, partitions: dict[MarketEnvironment, pd.DataFrame],
     ) -> bool:
         """验证环境分区有效性
-        
+
         检查分区结果的合理性和完整性。
-        
+
         Args:
             partitions: 环境分区字典
-            
+
         Returns:
             bool: 分区是否有效
 
@@ -296,10 +296,10 @@ class MarketEnvJudge:
 
     def _classify_environment(self, features: dict[str, float]) -> MarketEnvironment:
         """基于特征分类环境类型
-        
+
         Args:
             features: 环境特征字典
-            
+
         Returns:
             MarketEnvironment: 分类结果
 
@@ -323,11 +323,11 @@ class MarketEnvJudge:
     def get_trader_environment_affinity(self, trader_type: TraderType,
                                       environment: MarketEnvironment) -> float:
         """获取交易员类型对特定环境的适应性评分
-        
+
         Args:
             trader_type: 交易员类型
             environment: 市场环境
-            
+
         Returns:
             float: 适应性评分 (0.0-1.0)
 
@@ -369,11 +369,11 @@ class MarketEnvJudge:
     def get_trader_environment_score(self, trader_type: TraderType,
                                    environment: MarketEnvironment) -> float:
         """获取交易员类型在特定环境下的适应性评分
-        
+
         Args:
             trader_type: 交易员类型
             environment: 市场环境
-            
+
         Returns:
             float: 适应性评分 (0.0-1.0)
 

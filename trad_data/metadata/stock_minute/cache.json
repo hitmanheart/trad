@@ -1,7 +1,7 @@
 {
   "metadata": {
     "data_type": "stock_minute",
-    "last_updated": "2025-09-13T09:18:41.465789",
+    "last_updated": "2025-10-14T14:06:39.671113",
     "file_count": 0,
     "total_size_mb": 0,
     "date_range": {
@@ -10,7 +10,14 @@
     },
     "files": [],
     "quality_issues": [],
-    "summary": {}
+    "summary": {},
+    "performance_stats": {
+      "incremental_enabled": true,
+      "parallel_enabled": true,
+      "files_scanned": 0,
+      "files_skipped": 0,
+      "scan_duration_seconds": 0
+    }
   },
-  "last_update_time": "2025-09-13T09:18:41.466620"
+  "last_update_time": "2025-10-14T14:06:39.671182"
 }

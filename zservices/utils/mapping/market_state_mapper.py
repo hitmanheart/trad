@@ -18,7 +18,7 @@ class MarketStateMapper:
 
     def __init__(self, config_manager: MappingConfigManager | None = None):
         """初始化市场状态映射器
-        
+
         Args:
             config_manager: 配置管理器实例，如果为None则创建新实例
 
@@ -29,14 +29,14 @@ class MarketStateMapper:
 
     def map_market_state(self, raw_state: str | int | dict[str, Any], market: str = "A股") -> str:
         """映射市场状态到标准格式
-        
+
         Args:
             raw_state: 原始市场状态(可能是字符串、数字或字典)
             market: 市场类型(A股/港股/美股)
-            
+
         Returns:
             标准化的市场状态字符串
-            
+
         Raises:
             MappingNotFoundError: 找不到对应的映射
             MappingError: 映射过程中的错误
@@ -82,10 +82,10 @@ class MarketStateMapper:
 
     def _extract_state_from_dict(self, state_dict: dict[str, Any]) -> str:
         """从字典中提取状态信息
-        
+
         Args:
             state_dict: 包含状态信息的字典
-            
+
         Returns:
             提取的状态字符串
 
@@ -111,11 +111,11 @@ class MarketStateMapper:
 
     def _fuzzy_match_state(self, state_key: str, mapping: dict[str, str]) -> str | None:
         """模糊匹配市场状态
-        
+
         Args:
             state_key: 待匹配的状态
             mapping: 映射字典
-            
+
         Returns:
             匹配到的状态，如果没有匹配则返回None
 
@@ -148,11 +148,11 @@ class MarketStateMapper:
 
     def map_trading_session(self, current_time: datetime | time | str, market: str = "A股") -> str:
         """根据时间映射交易时段
-        
+
         Args:
             current_time: 当前时间
             market: 市场类型
-            
+
         Returns:
             交易时段字符串
 
@@ -189,11 +189,11 @@ class MarketStateMapper:
 
     def is_trading_time(self, current_time: datetime | time | str, market: str = "A股") -> bool:
         """判断是否为交易时间
-        
+
         Args:
             current_time: 当前时间
             market: 市场类型
-            
+
         Returns:
             是否为交易时间
 
@@ -203,10 +203,10 @@ class MarketStateMapper:
 
     def get_market_info(self, market: str) -> dict[str, Any]:
         """获取市场信息
-        
+
         Args:
             market: 市场类型
-            
+
         Returns:
             市场信息字典
 
@@ -218,7 +218,7 @@ class MarketStateMapper:
 
     def get_supported_markets(self) -> list[str]:
         """获取支持的市场列表
-        
+
         Returns:
             支持的市场列表
 
@@ -227,11 +227,11 @@ class MarketStateMapper:
 
     def validate_market_state(self, state: str, market: str = "A股") -> bool:
         """验证市场状态是否有效
-        
+
         Args:
             state: 市场状态
             market: 市场类型
-            
+
         Returns:
             状态是否有效
 
@@ -244,10 +244,10 @@ class MarketStateMapper:
 
     def get_state_transitions(self, market: str = "A股") -> dict[str, list[str]]:
         """获取状态转换规则
-        
+
         Args:
             market: 市场类型
-            
+
         Returns:
             状态转换规则字典
 
@@ -259,12 +259,12 @@ class MarketStateMapper:
 
     def can_transition(self, from_state: str, to_state: str, market: str = "A股") -> bool:
         """检查状态转换是否允许
-        
+
         Args:
             from_state: 原状态
             to_state: 目标状态
             market: 市场类型
-            
+
         Returns:
             是否允许转换
 

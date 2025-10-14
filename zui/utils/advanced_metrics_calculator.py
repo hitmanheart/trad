@@ -2,7 +2,7 @@
 
 提供回测训练页面所需的各类高级指标计算功能，包括：
 - 风险调整收益指标
-- 交易质量指标  
+- 交易质量指标
 - 市场适应性指标
 - 稳定性指标
 - 模型特定指标
@@ -25,7 +25,7 @@ class AdvancedMetricsCalculator:
     def __init__(self, portfolio_history: pd.DataFrame, trades: list[dict[str, Any]],
                  benchmark_data: pd.DataFrame | None = None):
         """初始化高级指标计算器
-        
+
         Args:
             portfolio_history: 投资组合历史数据，包含date, total_value等字段
             trades: 交易记录列表，包含date, action, price, shares等字段
@@ -71,10 +71,10 @@ class AdvancedMetricsCalculator:
 
     def calculate_information_ratio(self, benchmark_return: float = 0.03) -> float:
         """计算信息比率 (Information Ratio)
-        
+
         Args:
             benchmark_return: 基准年化收益率，默认3%
-            
+
         Returns:
             信息比率值
 
@@ -111,7 +111,7 @@ class AdvancedMetricsCalculator:
 
     def calculate_average_holding_period(self) -> float:
         """计算平均持仓时间（天）
-        
+
         Returns:
             平均持仓时间（天）
 
@@ -164,7 +164,7 @@ class AdvancedMetricsCalculator:
 
     def calculate_trade_success_rate_by_holding_period(self) -> dict[str, float]:
         """计算按持仓时间分布的交易成功率
-        
+
         Returns:
             不同持仓时间段的成功率字典
 
@@ -259,7 +259,7 @@ class AdvancedMetricsCalculator:
 
     def calculate_return_stability_coefficient(self) -> dict[str, float]:
         """计算收益稳定性系数（月度和周度收益率的变异系数）
-        
+
         Returns:
             包含月度和周度稳定性系数的字典
 
@@ -297,7 +297,7 @@ class AdvancedMetricsCalculator:
 
     def calculate_drawdown_recovery_time(self) -> float:
         """计算回撤恢复时间（从最大回撤恢复到前高的平均时间）
-        
+
         Returns:
             平均恢复时间（天）
 
@@ -340,7 +340,7 @@ class AdvancedMetricsCalculator:
 
     def calculate_consecutive_loss_analysis(self) -> dict[str, Any]:
         """计算连续亏损期分析
-        
+
         Returns:
             包含最长连续亏损天数和金额的字典
 
@@ -385,7 +385,7 @@ class AdvancedMetricsCalculator:
 
     def calculate_return_distribution_stats(self) -> dict[str, float]:
         """计算收益分布的偏度和峰度
-        
+
         Returns:
             包含偏度和峰度的字典
 
@@ -415,7 +415,7 @@ class AdvancedMetricsCalculator:
 
     def calculate_market_correlation(self) -> float:
         """计算与市场指数的相关程度
-        
+
         Returns:
             相关系数
 
@@ -452,7 +452,7 @@ class AdvancedMetricsCalculator:
 
     def calculate_volatility_comparison(self) -> dict[str, float]:
         """计算策略波动率与市场波动率的对比
-        
+
         Returns:
             包含策略波动率、市场波动率和比值的字典
 
@@ -492,7 +492,7 @@ class AdvancedMetricsCalculator:
 
     def calculate_all_advanced_metrics(self) -> dict[str, Any]:
         """计算所有高级指标
-        
+
         Returns:
             包含所有指标的字典
 

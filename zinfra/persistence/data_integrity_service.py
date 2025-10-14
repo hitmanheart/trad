@@ -6,6 +6,7 @@
 - 元数据一致性检查
 - 数据质量评估
 """
+
 import os
 from datetime import datetime
 
@@ -49,6 +50,7 @@ class DataIntegrityService:
             try:
                 # 使用服务定位器获取GapAnalysisService，避免直接依赖
                 from zinfra.di.service_locator import get_container
+
                 container = get_container()
                 self.gap_analysis_service = container.resolve("IGapAnalysisService")
                 logger.debug("Successfully resolved IGapAnalysisService")
@@ -94,42 +96,51 @@ class DataIntegrityService:
 
                         # 检查数据是否为空
                         if df.empty:
-                            issues.append(IntegrityIssue(
-                                symbol=symbol,
-                                issue_type="empty_data",
-                                level="error",
-                                message="数据文件为空",
-                                details={"file_path": file_path},
-                            ))
+                            issues.append(
+                                IntegrityIssue(
+                                    symbol=symbol,
+                                    issue_type="empty_data",
+                                    level="error",
+                                    message="数据文件为空",
+                                    details={"file_path": file_path},
+                                )
+                            )
                             continue
 
                         # 检查必要的列是否存在
                         required_columns = ["date", "open", "high", "low", "close", "volume"]
                         missing_columns = [col for col in required_columns if col not in df.columns]
                         if missing_columns:
-                            issues.append(IntegrityIssue(
-                                symbol=symbol,
-                                issue_type="missing_columns",
-                                level="error",
-                                message=f"缺少必要列: {missing_columns}",
-                                details={"file_path": file_path, "missing_columns": missing_columns},
-                            ))
+                            issues.append(
+                                IntegrityIssue(
+                                    symbol=symbol,
+                                    issue_type="missing_columns",
+                                    level="error",
+                                    message=f"缺少必要列: {missing_columns}",
+                                    details={
+                                        "file_path": file_path,
+                                        "missing_columns": missing_columns,
+                                    },
+                                )
+                            )
 
                         # 检查数据类型
                         numeric_columns = ["open", "high", "low", "close", "volume"]
                         for col in numeric_columns:
                             if col in df.columns and not pd.api.types.is_numeric_dtype(df[col]):
-                                issues.append(IntegrityIssue(
-                                    symbol=symbol,
-                                    issue_type="invalid_data_type",
-                                    level="error",
-                                    message=f"列 {col} 数据类型错误",
-                                    details={
-                                        "file_path": file_path,
-                                        "column": col,
-                                        "actual_dtype": str(df[col].dtype),
-                                    },
-                                ))
+                                issues.append(
+                                    IntegrityIssue(
+                                        symbol=symbol,
+                                        issue_type="invalid_data_type",
+                                        level="error",
+                                        message=f"列 {col} 数据类型错误",
+                                        details={
+                                            "file_path": file_path,
+                                            "column": col,
+                                            "actual_dtype": str(df[col].dtype),
+                                        },
+                                    )
+                                )
                     else:
                         # 如果pandas不可用，跳过数据验证
                         logger.warning("pandas not available, skipping data validation")
@@ -139,13 +150,15 @@ class DataIntegrityService:
                         f"读取文件失败: {e}",
                         extra={"file_path": file_path, "symbol": symbol},
                     )
-                    issues.append(IntegrityIssue(
-                        symbol=symbol,
-                        issue_type="file_read_error",
-                        level="error",
-                        message=f"读取文件失败: {e!s}",
-                        details={"file_path": file_path},
-                    ))
+                    issues.append(
+                        IntegrityIssue(
+                            symbol=symbol,
+                            issue_type="file_read_error",
+                            level="error",
+                            message=f"读取文件失败: {e!s}",
+                            details={"file_path": file_path},
+                        )
+                    )
 
         return IntegrityReport(
             timestamp=datetime.now(),
@@ -157,10 +170,9 @@ class DataIntegrityService:
                 "total_issues": len(issues),
                 "error_count": len([i for i in issues if i.level == "error"]),
                 "total_files": len(symbols),  # 添加测试期望的属性
-                "invalid_files": len([
-                    i for i in issues
-                    if i.issue_type in ["file_read_error", "empty_data"]
-                ]),
+                "invalid_files": len(
+                    [i for i in issues if i.issue_type in ["file_read_error", "empty_data"]]
+                ),
                 "check_level": level,  # 添加测试期望的属性
             },
             recommendations=[],

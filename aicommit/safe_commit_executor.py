@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""安全提交执行器
-集成safe_commit.ps1的功能，提供Python接口执行安全提交
+"""Safe Commit Executor
+Integrate safe_commit.ps1 functionality, provide Python interface for safe commit execution
 """
 
 import json
@@ -12,17 +12,17 @@ from typing import Any
 
 
 class SafeCommitExecutor:
-    """安全提交执行器"""
+    """Safe Commit Executor"""
 
     def __init__(self, project_root: str | None = None):
-        """初始化执行器"""
+        """Initialize executor"""
         self.logger = logging.getLogger(__name__)
         self.project_root = Path(project_root) if project_root else Path.cwd()
         self.safe_commit_script = self.project_root / "safe_commit.ps1"
         self.check_encoding_script = self.project_root / "scripts" / "check_encoding_clean.py"
 
     def check_prerequisites(self) -> dict[str, Any]:
-        """检查执行前提条件"""
+        """Check execution prerequisites"""
         result = {
             "success": True,
             "errors": [],
@@ -32,42 +32,44 @@ class SafeCommitExecutor:
         }
 
         try:
-            # 检查Git配置
+            # Check Git configuration
             git_config = self._check_git_config()
             result["git_config"] = git_config
 
-            # 检查暂存区
+            # Check staging area
             staged_files = self._get_staged_files()
             result["staged_files"] = staged_files
 
             if not staged_files:
-                result["errors"].append("暂存区为空，没有文件需要提交")
+                result["errors"].append("Staging area is empty, no files to commit")
                 result["success"] = False
                 return result
 
-            # 检查编码
+            # Check encoding
             encoding_issues = self._check_file_encoding(staged_files)
             if encoding_issues:
                 result["errors"].extend(encoding_issues)
                 result["success"] = False
 
-            # 检查脚本文件存在性
+            # Check script file existence
             if not self.safe_commit_script.exists():
-                result["warnings"].append(f"safe_commit.ps1脚本不存在: {self.safe_commit_script}")
+                result["warnings"].append(
+                    f"safe_commit.ps1 script not found: {self.safe_commit_script}"
+                )
 
             if not self.check_encoding_script.exists():
                 result["warnings"].append(
-                    f"check_encoding_clean.py脚本不存在: {self.check_encoding_script}",
+                    f"check_encoding_clean.py script not found: {self.check_encoding_script}",
                 )
 
         except Exception as e:
-            result["errors"].append(f"检查前提条件失败: {e}")
+            result["errors"].append(f"Prerequisite check failed: {e}")
             result["success"] = False
 
         return result
 
     def _check_git_config(self) -> dict[str, str]:
-        """检查Git配置"""
+        """Check Git configuration"""
         config_keys = [
             "core.autocrlf",
             "core.safecrlf",
@@ -81,22 +83,24 @@ class SafeCommitExecutor:
             try:
                 result = subprocess.run(
                     ["git", "config", key],
-                    check=False, capture_output=True,
+                    check=False,
+                    capture_output=True,
                     text=True,
                     encoding="utf-8",
                 )
-                config[key] = result.stdout.strip() if result.returncode == 0 else "未设置"
+                config[key] = result.stdout.strip() if result.returncode == 0 else "Not set"
             except Exception as e:
-                config[key] = f"检查失败: {e}"
+                config[key] = f"Check failed: {e}"
 
         return config
 
     def _get_staged_files(self) -> list[str]:
-        """获取暂存区文件列表"""
+        """Get staged files list"""
         try:
             result = subprocess.run(
                 ["git", "diff", "--cached", "--name-only"],
-                check=False, capture_output=True,
+                check=False,
+                capture_output=True,
                 text=True,
                 encoding="utf-8",
             )
@@ -106,43 +110,46 @@ class SafeCommitExecutor:
             return []
 
         except Exception as e:
-            self.logger.error(f"获取暂存区文件失败: {e}")
+            self.logger.error(f"Failed to get staged files: {e}")
             return []
 
     def _check_file_encoding(self, files: list[str]) -> list[str]:
-        """检查文件编码"""
+        """Check file encoding"""
         issues = []
 
-        # 只检查Python文件
+        # Only check Python files
         python_files = [f for f in files if f.endswith(".py")]
 
         if not python_files:
             return issues
 
         if not self.check_encoding_script.exists():
-            issues.append("编码检查脚本不存在，跳过编码检查")
+            issues.append("Encoding check script not found, skipping encoding check")
             return issues
 
         for file_path in python_files:
             try:
                 result = subprocess.run(
                     [sys.executable, str(self.check_encoding_script), file_path],
-                    check=False, capture_output=True,
+                    check=False,
+                    capture_output=True,
                     text=True,
                     encoding="utf-8",
                     cwd=str(self.project_root),
                 )
 
                 if result.returncode != 0:
-                    issues.append(f"文件编码检查失败: {file_path} - {result.stderr.strip()}")
+                    issues.append(
+                        f"File encoding check failed: {file_path} - {result.stderr.strip()}"
+                    )
 
             except Exception as e:
-                issues.append(f"检查文件编码时出错: {file_path} - {e}")
+                issues.append(f"Error checking file encoding: {file_path} - {e}")
 
         return issues
 
     def setup_git_config(self) -> bool:
-        """设置安全的Git配置"""
+        """Set safe Git configuration"""
         try:
             configs = [
                 ("core.autocrlf", "false"),
@@ -155,23 +162,24 @@ class SafeCommitExecutor:
             for key, value in configs:
                 result = subprocess.run(
                     ["git", "config", key, value],
-                    check=False, capture_output=True,
+                    check=False,
+                    capture_output=True,
                     text=True,
                 )
 
                 if result.returncode != 0:
-                    self.logger.error(f"设置Git配置失败: {key}={value}")
+                    self.logger.error(f"Failed to set Git config: {key}={value}")
                     return False
 
-            self.logger.info("Git配置设置完成")
+            self.logger.info("Git configuration setup completed")
             return True
 
         except Exception as e:
-            self.logger.error(f"设置Git配置失败: {e}")
+            self.logger.error(f"Failed to set Git configuration: {e}")
             return False
 
     def execute_commit(self, message: str, force: bool = False) -> dict[str, Any]:
-        """执行安全提交"""
+        """Execute safe commit"""
         result = {
             "success": False,
             "message": "",
@@ -181,7 +189,7 @@ class SafeCommitExecutor:
         }
 
         try:
-            # 检查前提条件
+            # Check prerequisites
             if not force:
                 prereq_check = self.check_prerequisites()
                 if not prereq_check["success"]:
@@ -192,15 +200,16 @@ class SafeCommitExecutor:
                 if prereq_check["warnings"]:
                     result["warnings"] = prereq_check["warnings"]
 
-            # 设置Git配置
+            # Set Git configuration
             if not self.setup_git_config():
-                result["errors"].append("设置Git配置失败")
+                result["errors"].append("Failed to set Git configuration")
                 return result
 
-            # 执行提交
+            # Execute commit
             commit_result = subprocess.run(
                 ["git", "commit", "-m", message],
-                check=False, capture_output=True,
+                check=False,
+                capture_output=True,
                 text=True,
                 encoding="utf-8",
             )
@@ -212,7 +221,8 @@ class SafeCommitExecutor:
                 # 获取提交哈希
                 hash_result = subprocess.run(
                     ["git", "rev-parse", "HEAD"],
-                    check=False, capture_output=True,
+                    check=False,
+                    capture_output=True,
                     text=True,
                     encoding="utf-8",
                 )
@@ -246,9 +256,16 @@ class SafeCommitExecutor:
         try:
             # 执行PowerShell脚本
             ps_result = subprocess.run(
-                ["powershell", "-ExecutionPolicy", "Bypass", "-File",
-                 str(self.safe_commit_script), message],
-                check=False, capture_output=True,
+                [
+                    "powershell",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(self.safe_commit_script),
+                    message,
+                ],
+                check=False,
+                capture_output=True,
                 text=True,
                 encoding="utf-8",
                 cwd=str(self.project_root),
@@ -339,7 +356,8 @@ class SafeCommitExecutor:
             for config_key, config_value in git_configs.items():
                 cmd_result = subprocess.run(
                     ["git", "config", config_key, config_value],
-                    check=False, capture_output=True,
+                    check=False,
+                    capture_output=True,
                     text=True,
                     encoding="utf-8",
                     cwd=str(self.project_root),
@@ -409,10 +427,10 @@ class SafeCommitExecutor:
         # 检查常见的编码问题模式
         problematic_patterns = [
             "锟斤拷",  # 经典乱码
-            "鈥",      # 常见乱码字符
-            "�",       # Unicode替换字符
-            "烫烫烫",   # 内存未初始化标志
-            "屯屯屯",   # 另一种内存标志
+            "鈥",  # 常见乱码字符
+            "符",  # Unicode替换字符
+            "烫烫烫",  # 内存未初始化标志
+            "屯屯屯",  # 另一种内存标志
         ]
 
         return any(pattern in content for pattern in problematic_patterns)
@@ -431,7 +449,8 @@ class SafeCommitExecutor:
                 # 获取暂存区的文件内容
                 git_result = subprocess.run(
                     ["git", "show", f":{file_path}"],
-                    check=False, capture_output=True,
+                    check=False,
+                    capture_output=True,
                     text=True,
                     encoding="utf-8",
                     cwd=str(self.project_root),
@@ -466,7 +485,8 @@ class SafeCommitExecutor:
             # 执行git commit命令
             commit_result = subprocess.run(
                 ["git", "commit", "-m", safe_message],
-                check=False, capture_output=True,
+                check=False,
+                capture_output=True,
                 text=True,
                 encoding="utf-8",
                 cwd=str(self.project_root),
@@ -479,7 +499,8 @@ class SafeCommitExecutor:
                 try:
                     hash_result = subprocess.run(
                         ["git", "rev-parse", "HEAD"],
-                        check=False, capture_output=True,
+                        check=False,
+                        capture_output=True,
                         text=True,
                         encoding="utf-8",
                         cwd=str(self.project_root),
@@ -519,7 +540,8 @@ class SafeCommitExecutor:
                 # 获取暂存区内容
                 git_result = subprocess.run(
                     ["git", "show", f":{file_path}"],
-                    check=False, capture_output=True,
+                    check=False,
+                    capture_output=True,
                     text=True,
                     encoding="utf-8",
                 )
@@ -546,7 +568,7 @@ class SafeCommitExecutor:
         """检查内容是否包含中文乱码字符"""
         # 更严格的乱码检测模式
         garbled_patterns = [
-            "鈥",      # 典型的UTF-8乱码字符
+            "鈥",  # 典型的UTF-8乱码字符
             "烫烫烫",  # 微软编译器产生的乱码
             "屯屯屯",  # 微软编译器产生的乱码
             "锟斤拷",  # 经典UTF-8乱码
@@ -559,6 +581,7 @@ class SafeCommitExecutor:
 
         # 检查异常字符组合（使用正则表达式）
         import re
+
         # 检查连续的异常字符组合
         if re.search(r"[^\x00-\x7F\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]{3,}", content):
             return True

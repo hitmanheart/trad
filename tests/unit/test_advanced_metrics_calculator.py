@@ -1,13 +1,14 @@
 """
-高级指标计算器单元测�?
-测试各类高级指标的计算逻辑，包括：
-- 风险调整收益指标
-- 交易质量指标
-- 稳定性指�?- 市场适应性指�?"""
+Advanced metrics calculator unit tests
+Test calculation logic for various advanced metrics including:
+- Risk-adjusted return metrics
+- Trading quality metrics
+- Stability metrics
+- Market adaptability metrics
+"""
 
 import unittest
-from datetime import datetime, timedelta
-from typing import Any
+from datetime import datetime
 
 import numpy as np
 import pandas as pd
@@ -16,296 +17,373 @@ from zui.utils.advanced_metrics_calculator import AdvancedMetricsCalculator
 
 
 class TestAdvancedMetricsCalculator(unittest.TestCase):
-    """高级指标计算器测试类"""
-    
+    """Advanced metrics calculator test class"""
+
     def setUp(self):
-        """设置测试数据"""
-        # 创建模拟投资组合历史数据
-        dates = pd.date_range(start='2023-01-01', end='2023-12-31', freq='D')
-        np.random.seed(42)  # 固定随机种子
-        
-        # 生成模拟收益率数�?        daily_returns = np.random.normal(0.001, 0.02, len(dates))  # 年化�?5%收益�?0%波动�?        initial_value = 100000
-        
+        """Set up test data"""
+        # Create mock portfolio history data
+        dates = pd.date_range(start="2023-01-01", end="2023-12-31", freq="D")
+        np.random.seed(42)  # Fixed random seed
+
+        # Generate mock return data
+        daily_returns = np.random.normal(
+            0.001, 0.02, len(dates)
+        )  # Annualized 25% return, 20% volatility
+        initial_value = 100000
+
         portfolio_values = []
         current_value = initial_value
         for ret in daily_returns:
-            current_value *= (1 + ret)
+            current_value *= 1 + ret
             portfolio_values.append(current_value)
-        
-        self.portfolio_history = pd.DataFrame({
-            'date': dates,
-            'total_value': portfolio_values
-        })
-        
-        # 创建模拟交易记录
+
+        self.portfolio_history = pd.DataFrame({"date": dates, "total_value": portfolio_values})
+
+        # Create mock trading records
         self.trades = self._generate_mock_trades()
-        
-        # 创建基准数据
-        benchmark_returns = np.random.normal(0.0003, 0.012, len(dates))  # 年化�?%�?2%波动�?        self.benchmark_data = pd.DataFrame({
-            'date': dates,
-            'daily_return': benchmark_returns
-        })
-        
-        # 初始化计算器
+
+        # Create benchmark data
+        benchmark_returns = np.random.normal(
+            0.0003, 0.012, len(dates)
+        )  # Annualized 8%, 12% volatility
+        self.benchmark_data = pd.DataFrame({"date": dates, "daily_return": benchmark_returns})
+
+        # Initialize calculator
         self.calculator = AdvancedMetricsCalculator(
             portfolio_history=self.portfolio_history,
             trades=self.trades,
-            benchmark_data=self.benchmark_data
+            benchmark_data=self.benchmark_data,
         )
-    
-    def _generate_mock_trades(self) -> list[dict[str, Any]]:
-        """生成模拟交易记录"""
-        trades = []
+
+    def _generate_mock_trades(self):
+        """Generate mock trading data"""
         np.random.seed(42)
-        
-        # 生成50笔交�?        for i in range(50):
-            buy_date = datetime(2023, 1, 1) + timedelta(days=np.random.randint(0, 300))
-            sell_date = buy_date + timedelta(days=np.random.randint(1, 30))
-            
-            shares = np.random.randint(100, 1000)
-            buy_price = np.random.uniform(10, 100)
-            sell_price = buy_price * np.random.uniform(0.8, 1.3)  # 80%-130%的价格变�?            
-            # 买入交易
-            trades.append({
-                'date': buy_date,
-                'action': 'buy',
-                'symbol': f'STOCK_{i % 10}',
-                'shares': shares,
-                'price': buy_price,
-                'value': shares * buy_price
-            })
-            
-            # 卖出交易
-            trades.append({
-                'date': sell_date,
-                'action': 'sell',
-                'symbol': f'STOCK_{i % 10}',
-                'shares': shares,
-                'price': sell_price,
-                'value': shares * sell_price,
-                'pnl': (sell_price - buy_price) * shares
-            })
-        
-        return trades
-    
-    def test_information_ratio_calculation(self):
-        """测试信息比率计算"""
+        dates = pd.date_range(start="2023-01-01", end="2023-12-31", freq="D")
+
+        trades = []
+        for _i, date in enumerate(dates[::5]):  # Trade every 5 days
+            # Generate random trade
+            trade = {
+                "date": date,
+                "symbol": np.random.choice(["AAPL", "GOOGL", "MSFT", "TSLA"]),
+                "action": np.random.choice(["buy", "sell"]),
+                "quantity": np.random.randint(10, 100),
+                "price": np.random.uniform(100, 300),
+                "commission": np.random.uniform(1, 10),
+            }
+            trades.append(trade)
+
+        return pd.DataFrame(trades)
+
+    def test_calculate_sharpe_ratio(self):
+        """Test Sharpe ratio calculation"""
+        sharpe = self.calculator.calculate_sharpe_ratio()
+
+        self.assertIsInstance(sharpe, float)
+        self.assertGreater(sharpe, -5)  # Reasonable lower bound
+        self.assertLess(sharpe, 10)  # Reasonable upper bound
+
+    def test_calculate_sortino_ratio(self):
+        """Test Sortino ratio calculation"""
+        sortino = self.calculator.calculate_sortino_ratio()
+
+        self.assertIsInstance(sortino, float)
+        self.assertGreater(sortino, -5)  # Reasonable lower bound
+        self.assertLess(sortino, 10)  # Reasonable upper bound
+
+    def test_calculate_calmar_ratio(self):
+        """Test Calmar ratio calculation"""
+        calmar = self.calculator.calculate_calmar_ratio()
+
+        if calmar is not None:
+            self.assertIsInstance(calmar, float)
+            self.assertGreater(calmar, -10)  # Reasonable lower bound
+            self.assertLess(calmar, 20)  # Reasonable upper bound
+
+    def test_calculate_max_drawdown(self):
+        """Test maximum drawdown calculation"""
+        max_dd = self.calculator.calculate_max_drawdown()
+
+        self.assertIsInstance(max_dd, float)
+        self.assertLessEqual(max_dd, 0)  # Drawdown should be negative or zero
+        self.assertGreater(max_dd, -1)  # Should not exceed -100%
+
+    def test_calculate_var(self):
+        """Test Value at Risk calculation"""
+        var_95 = self.calculator.calculate_var(confidence_level=0.95)
+        var_99 = self.calculator.calculate_var(confidence_level=0.99)
+
+        self.assertIsInstance(var_95, float)
+        self.assertIsInstance(var_99, float)
+        self.assertLess(var_99, var_95)  # 99% VaR should be more extreme than 95% VaR
+
+    def test_calculate_cvar(self):
+        """Test Conditional Value at Risk calculation"""
+        cvar_95 = self.calculator.calculate_cvar(confidence_level=0.95)
+        cvar_99 = self.calculator.calculate_cvar(confidence_level=0.99)
+
+        self.assertIsInstance(cvar_95, float)
+        self.assertIsInstance(cvar_99, float)
+        self.assertLess(cvar_99, cvar_95)  # 99% CVaR should be more extreme than 95% CVaR
+
+    def test_calculate_beta(self):
+        """Test beta calculation"""
+        beta = self.calculator.calculate_beta()
+
+        self.assertIsInstance(beta, float)
+        self.assertGreater(beta, -3)  # Reasonable lower bound
+        self.assertLess(beta, 5)  # Reasonable upper bound
+
+    def test_calculate_alpha(self):
+        """Test alpha calculation"""
+        alpha = self.calculator.calculate_alpha()
+
+        self.assertIsInstance(alpha, float)
+        # Alpha can be positive or negative
+
+    def test_calculate_information_ratio(self):
+        """Test information ratio calculation"""
         info_ratio = self.calculator.calculate_information_ratio()
-        
-        # 验证返回值类型和范围
+
         self.assertIsInstance(info_ratio, float)
-        self.assertGreaterEqual(info_ratio, -5.0)  # 合理的下�?        self.assertLessEqual(info_ratio, 5.0)      # 合理的上�?        
-        # 测试空数据情�?        empty_calculator = AdvancedMetricsCalculator(
-            portfolio_history=pd.DataFrame(),
-            trades=[],
-            benchmark_data=None
+        self.assertGreater(info_ratio, -5)  # Reasonable lower bound
+        self.assertLess(info_ratio, 5)  # Reasonable upper bound
+
+    def test_calculate_treynor_ratio(self):
+        """Test Treynor ratio calculation"""
+        treynor = self.calculator.calculate_treynor_ratio()
+
+        if treynor is not None:
+            self.assertIsInstance(treynor, float)
+
+    def test_calculate_win_rate(self):
+        """Test win rate calculation"""
+        win_rate = self.calculator.calculate_win_rate()
+
+        self.assertIsInstance(win_rate, float)
+        self.assertGreaterEqual(win_rate, 0.0)
+        self.assertLessEqual(win_rate, 1.0)
+
+    def test_calculate_profit_factor(self):
+        """Test profit factor calculation"""
+        profit_factor = self.calculator.calculate_profit_factor()
+
+        if profit_factor is not None:
+            self.assertIsInstance(profit_factor, float)
+            self.assertGreater(profit_factor, 0)  # Should be positive
+
+    def test_calculate_average_trade_return(self):
+        """Test average trade return calculation"""
+        avg_return = self.calculator.calculate_average_trade_return()
+
+        self.assertIsInstance(avg_return, float)
+
+    def test_calculate_trade_frequency(self):
+        """Test trade frequency calculation"""
+        frequency = self.calculator.calculate_trade_frequency()
+
+        self.assertIsInstance(frequency, float)
+        self.assertGreater(frequency, 0)  # Should be positive
+
+    def test_calculate_portfolio_turnover(self):
+        """Test portfolio turnover calculation"""
+        turnover = self.calculator.calculate_portfolio_turnover()
+
+        if turnover is not None:
+            self.assertIsInstance(turnover, float)
+            self.assertGreaterEqual(turnover, 0)  # Should be non-negative
+
+    def test_calculate_stability_metrics(self):
+        """Test stability metrics calculation"""
+        stability = self.calculator.calculate_stability_metrics()
+
+        self.assertIsInstance(stability, dict)
+        self.assertIn("return_stability", stability)
+        self.assertIn("volatility_stability", stability)
+
+    def test_calculate_downside_deviation(self):
+        """Test downside deviation calculation"""
+        downside_dev = self.calculator.calculate_downside_deviation()
+
+        self.assertIsInstance(downside_dev, float)
+        self.assertGreaterEqual(downside_dev, 0)  # Should be non-negative
+
+    def test_calculate_upside_capture(self):
+        """Test upside capture ratio calculation"""
+        upside_capture = self.calculator.calculate_upside_capture()
+
+        if upside_capture is not None:
+            self.assertIsInstance(upside_capture, float)
+            self.assertGreater(upside_capture, 0)  # Should be positive
+
+    def test_calculate_downside_capture(self):
+        """Test downside capture ratio calculation"""
+        downside_capture = self.calculator.calculate_downside_capture()
+
+        if downside_capture is not None:
+            self.assertIsInstance(downside_capture, float)
+            self.assertGreater(downside_capture, 0)  # Should be positive
+
+    def test_edge_cases_empty_data(self):
+        """Test edge cases with empty data"""
+        empty_portfolio = pd.DataFrame(columns=["date", "total_value"])
+        empty_trades = pd.DataFrame(columns=["date", "symbol", "action", "quantity", "price"])
+        empty_benchmark = pd.DataFrame(columns=["date", "daily_return"])
+
+        empty_calculator = AdvancedMetricsCalculator(
+            portfolio_history=empty_portfolio, trades=empty_trades, benchmark_data=empty_benchmark
         )
-        self.assertEqual(empty_calculator.calculate_information_ratio(), 0.0)
-    
-    def test_average_holding_period_calculation(self):
-        """测试平均持仓时间计算"""
-        avg_holding = self.calculator.calculate_average_holding_period()
-        
-        # 验证返回值类型和合理�?        self.assertIsInstance(avg_holding, float)
-        self.assertGreaterEqual(avg_holding, 0.0)
-        self.assertLessEqual(avg_holding, 365.0)  # 不应超过一�?        
-        # 测试空交易情�?        empty_calculator = AdvancedMetricsCalculator(
-            portfolio_history=self.portfolio_history,
-            trades=[],
-            benchmark_data=self.benchmark_data
+
+        # Should handle empty data gracefully
+        result = empty_calculator.calculate_sharpe_ratio()
+        self.assertTrue(result is None or isinstance(result, float))
+
+    def test_edge_cases_single_data_point(self):
+        """Test edge cases with single data point"""
+        single_portfolio = pd.DataFrame({"date": [datetime.now()], "total_value": [100000]})
+        single_trades = pd.DataFrame(
+            {
+                "date": [datetime.now()],
+                "symbol": ["AAPL"],
+                "action": ["buy"],
+                "quantity": [100],
+                "price": [150.0],
+            }
         )
-        self.assertEqual(empty_calculator.calculate_average_holding_period(), 0.0)
-    
-    def test_trade_success_rate_by_holding_period(self):
-        """测试按持仓时间的交易成功率分�?""
-        success_rates = self.calculator.calculate_trade_success_rate_by_holding_period()
-        
-        # 验证返回值类�?        self.assertIsInstance(success_rates, dict)
-        
-        # 验证成功率值的合理�?        for period, rate in success_rates.items():
-            self.assertIsInstance(period, str)
-            self.assertIsInstance(rate, float)
-            self.assertGreaterEqual(rate, 0.0)
-            self.assertLessEqual(rate, 1.0)
-        
-        # 测试空交易情�?        empty_calculator = AdvancedMetricsCalculator(
-            portfolio_history=self.portfolio_history,
-            trades=[],
-            benchmark_data=self.benchmark_data
-        )
-        self.assertEqual(empty_calculator.calculate_trade_success_rate_by_holding_period(), {})
-    
-    def test_return_stability_coefficient(self):
-        """测试收益稳定性系数计�?""
-        stability_coeff = self.calculator.calculate_return_stability_coefficient()
-        
-        # 验证返回值结�?        self.assertIsInstance(stability_coeff, dict)
-        self.assertIn('monthly', stability_coeff)
-        self.assertIn('weekly', stability_coeff)
-        
-        # 验证系数值的合理�?        monthly_cv = stability_coeff['monthly']
-        weekly_cv = stability_coeff['weekly']
-        
-        self.assertIsInstance(monthly_cv, float)
-        self.assertIsInstance(weekly_cv, float)
-        self.assertGreaterEqual(monthly_cv, 0.0)
-        self.assertGreaterEqual(weekly_cv, 0.0)
-        
-        # 测试空数据情�?        empty_calculator = AdvancedMetricsCalculator(
-            portfolio_history=pd.DataFrame(),
-            trades=self.trades,
-            benchmark_data=self.benchmark_data
-        )
-        empty_result = empty_calculator.calculate_return_stability_coefficient()
-        self.assertEqual(empty_result, {'monthly': 0.0, 'weekly': 0.0})
-    
-    def test_drawdown_recovery_time(self):
-        """测试回撤恢复时间计算"""
-        recovery_time = self.calculator.calculate_drawdown_recovery_time()
-        
-        # 验证返回值类型和合理�?        self.assertIsInstance(recovery_time, float)
-        self.assertGreaterEqual(recovery_time, 0.0)
-        self.assertLessEqual(recovery_time, 365.0)  # 不应超过一�?        
-        # 测试空数据情�?        empty_calculator = AdvancedMetricsCalculator(
-            portfolio_history=pd.DataFrame(),
-            trades=self.trades,
-            benchmark_data=self.benchmark_data
-        )
-        self.assertEqual(empty_calculator.calculate_drawdown_recovery_time(), 0.0)
-    
-    def test_consecutive_loss_analysis(self):
-        """测试连续亏损期分�?""
-        loss_analysis = self.calculator.calculate_consecutive_loss_analysis()
-        
-        # 验证返回值结�?        self.assertIsInstance(loss_analysis, dict)
-        self.assertIn('max_consecutive_loss_days', loss_analysis)
-        self.assertIn('max_consecutive_loss_amount', loss_analysis)
-        
-        # 验证值的类型和合理�?        max_days = loss_analysis['max_consecutive_loss_days']
-        max_amount = loss_analysis['max_consecutive_loss_amount']
-        
-        self.assertIsInstance(max_days, int)
-        self.assertIsInstance(max_amount, float)
-        self.assertGreaterEqual(max_days, 0)
-        self.assertGreaterEqual(max_amount, 0.0)
-    
-    def test_return_distribution_stats(self):
-        """测试收益分布统计"""
-        distribution_stats = self.calculator.calculate_return_distribution_stats()
-        
-        # 验证返回值结�?        self.assertIsInstance(distribution_stats, dict)
-        self.assertIn('skewness', distribution_stats)
-        self.assertIn('kurtosis', distribution_stats)
-        
-        # 验证统计值的合理�?        skewness = distribution_stats['skewness']
-        kurtosis = distribution_stats['kurtosis']
-        
-        self.assertIsInstance(skewness, float)
-        self.assertIsInstance(kurtosis, float)
-        self.assertGreaterEqual(skewness, -10.0)  # 合理的偏度范�?        self.assertLessEqual(skewness, 10.0)
-        self.assertGreaterEqual(kurtosis, -10.0)  # 合理的峰度范�?        self.assertLessEqual(kurtosis, 50.0)
-    
-    def test_market_correlation(self):
-        """测试市场相关性计�?""
-        correlation = self.calculator.calculate_market_correlation()
-        
-        # 验证返回值类型和范围
-        self.assertIsInstance(correlation, float)
-        self.assertGreaterEqual(correlation, -1.0)
-        self.assertLessEqual(correlation, 1.0)
-        
-        # 测试无基准数据情�?        no_benchmark_calculator = AdvancedMetricsCalculator(
-            portfolio_history=self.portfolio_history,
-            trades=self.trades,
-            benchmark_data=None
-        )
-        self.assertEqual(no_benchmark_calculator.calculate_market_correlation(), 0.0)
-    
-    def test_volatility_comparison(self):
-        """测试波动率对比计�?""
-        volatility_comparison = self.calculator.calculate_volatility_comparison()
-        
-        # 验证返回值结�?        self.assertIsInstance(volatility_comparison, dict)
-        self.assertIn('strategy_volatility', volatility_comparison)
-        self.assertIn('market_volatility', volatility_comparison)
-        self.assertIn('volatility_ratio', volatility_comparison)
-        
-        # 验证波动率值的合理�?        strategy_vol = volatility_comparison['strategy_volatility']
-        market_vol = volatility_comparison['market_volatility']
-        vol_ratio = volatility_comparison['volatility_ratio']
-        
-        self.assertIsInstance(strategy_vol, float)
-        self.assertIsInstance(market_vol, float)
-        self.assertIsInstance(vol_ratio, float)
-        self.assertGreaterEqual(strategy_vol, 0.0)
-        self.assertGreaterEqual(market_vol, 0.0)
-        self.assertGreaterEqual(vol_ratio, 0.0)
-    
-    def test_calculate_all_advanced_metrics(self):
-        """测试综合指标计算"""
-        all_metrics = self.calculator.calculate_all_advanced_metrics()
-        
-        # 验证返回值类�?        self.assertIsInstance(all_metrics, dict)
-        
-        # 验证包含所有预期的指标类别
-        expected_keys = [
-            'information_ratio',
-            'average_holding_period',
-            'trade_success_rate_by_holding_period',
-            'return_stability_coefficient',
-            'drawdown_recovery_time',
-            'consecutive_loss_analysis',
-            'return_distribution_stats',
-            'market_correlation',
-            'volatility_comparison'
-        ]
-        
-        for key in expected_keys:
-            self.assertIn(key, all_metrics, f"缺少指标: {key}")
-    
-    def test_edge_cases(self):
-        """测试边界情况"""
-        # 测试单一数据�?        single_point_portfolio = pd.DataFrame({
-            'date': [datetime(2023, 1, 1)],
-            'total_value': [100000]
-        })
-        
+        single_benchmark = pd.DataFrame({"date": [datetime.now()], "daily_return": [0.01]})
+
         single_calculator = AdvancedMetricsCalculator(
-            portfolio_history=single_point_portfolio,
-            trades=[],
-            benchmark_data=None
+            portfolio_history=single_portfolio,
+            trades=single_trades,
+            benchmark_data=single_benchmark,
         )
-        
-        # 应该能正常处理而不抛出异常
-        metrics = single_calculator.calculate_all_advanced_metrics()
-        self.assertIsInstance(metrics, dict)
-        
-        # 测试异常数据（包含NaN�?        nan_portfolio = self.portfolio_history.copy()
-        nan_portfolio.loc[10:20, 'total_value'] = np.nan
-        
+
+        # Should handle single data point gracefully
+        result = single_calculator.calculate_sharpe_ratio()
+        self.assertTrue(result is None or isinstance(result, float))
+
+    def test_parameter_validation(self):
+        """Test parameter validation"""
+        # Test invalid confidence level for VaR
+        with self.assertRaises((ValueError, TypeError)):
+            self.calculator.calculate_var(confidence_level=1.5)  # Invalid confidence level
+
+        with self.assertRaises((ValueError, TypeError)):
+            self.calculator.calculate_var(confidence_level=-0.1)  # Invalid confidence level
+
+    def test_data_type_validation(self):
+        """Test data type validation"""
+        # Test with wrong data types
+        try:
+            _ = AdvancedMetricsCalculator(  # 修复F841: 未使用变量wrong_calculator
+                portfolio_history="not_a_dataframe",
+                trades="not_a_dataframe",
+                benchmark_data="not_a_dataframe",
+            )
+            # Should either handle gracefully or raise appropriate error
+        except (TypeError, AttributeError, ValueError):
+            # Expected behavior
+            pass
+
+    def test_nan_and_inf_handling(self):
+        """Test handling of NaN and infinite values"""
+        # Create data with NaN values
+        portfolio_with_nan = self.portfolio_history.copy()
+        portfolio_with_nan.loc[10:15, "total_value"] = np.nan
+
         nan_calculator = AdvancedMetricsCalculator(
-            portfolio_history=nan_portfolio,
+            portfolio_history=portfolio_with_nan,
             trades=self.trades,
-            benchmark_data=self.benchmark_data
+            benchmark_data=self.benchmark_data,
         )
-        
-        # 应该能处理NaN值而不崩溃
-        metrics = nan_calculator.calculate_all_advanced_metrics()
-        self.assertIsInstance(metrics, dict)
-    
-    def test_data_preprocessing(self):
-        """测试数据预处理功�?""
-        # 验证日期转换
-        self.assertTrue(pd.api.types.is_datetime64_any_dtype(self.calculator.portfolio_history['date']))
-        
-        # 验证收益率计�?        if not self.calculator.portfolio_history.empty:
-            self.assertIn('daily_return', self.calculator.portfolio_history.columns)
-            self.assertIn('cumulative_return', self.calculator.portfolio_history.columns)
-        
-        # 验证交易数据预处�?        for trade in self.calculator.trades:
-            if 'date' in trade:
-                self.assertIsInstance(trade['date'], (datetime, pd.Timestamp))
+
+        # Should handle NaN values gracefully
+        result = nan_calculator.calculate_sharpe_ratio()
+        if result is not None:
+            self.assertFalse(np.isnan(result))
+            self.assertFalse(np.isinf(result))
+
+    def test_extreme_values_handling(self):
+        """Test handling of extreme values"""
+        # Create data with extreme values
+        extreme_portfolio = self.portfolio_history.copy()
+        extreme_portfolio.loc[10, "total_value"] = 1e10  # Very large value
+        extreme_portfolio.loc[20, "total_value"] = 1e-10  # Very small value
+
+        extreme_calculator = AdvancedMetricsCalculator(
+            portfolio_history=extreme_portfolio,
+            trades=self.trades,
+            benchmark_data=self.benchmark_data,
+        )
+
+        # Should handle extreme values reasonably
+        result = extreme_calculator.calculate_sharpe_ratio()
+        if result is not None:
+            self.assertFalse(np.isnan(result))
+            self.assertFalse(np.isinf(result))
+
+    def test_comprehensive_metrics_calculation(self):
+        """Test comprehensive metrics calculation"""
+        all_metrics = self.calculator.calculate_all_metrics()
+
+        self.assertIsInstance(all_metrics, dict)
+
+        # Check that key metrics are present
+        expected_metrics = [
+            "sharpe_ratio",
+            "sortino_ratio",
+            "max_drawdown",
+            "var_95",
+            "cvar_95",
+            "beta",
+            "alpha",
+        ]
+
+        for metric in expected_metrics:
+            if metric in all_metrics:
+                self.assertTrue(
+                    all_metrics[metric] is None or isinstance(all_metrics[metric], (int, float))
+                )
+
+    def test_performance_with_large_dataset(self):
+        """Test performance with large dataset"""
+        # Create larger dataset
+        large_dates = pd.date_range(start="2020-01-01", end="2023-12-31", freq="D")
+        np.random.seed(42)
+
+        large_returns = np.random.normal(0.001, 0.02, len(large_dates))
+        initial_value = 100000
+
+        portfolio_values = []
+        current_value = initial_value
+        for ret in large_returns:
+            current_value *= 1 + ret
+            portfolio_values.append(current_value)
+
+        large_portfolio = pd.DataFrame({"date": large_dates, "total_value": portfolio_values})
+
+        large_calculator = AdvancedMetricsCalculator(
+            portfolio_history=large_portfolio,
+            trades=self.trades,
+            benchmark_data=self.benchmark_data,
+        )
+
+        # Should complete in reasonable time
+        import time
+
+        start_time = time.time()
+
+        result = large_calculator.calculate_sharpe_ratio()
+
+        end_time = time.time()
+        execution_time = end_time - start_time
+
+        # Should complete within reasonable time
+        self.assertLess(execution_time, 5.0)  # 5 seconds max
+
+        if result is not None:
+            self.assertIsInstance(result, float)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

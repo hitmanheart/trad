@@ -203,7 +203,9 @@ class UnifiedRefreshManager(IRefreshManager):
         }
         return mapping.get(trigger, 1)
 
-    def should_refresh(self, component_id: str, trigger: RefreshTrigger, current_state: Any = None) -> bool:
+    def should_refresh(
+        self, component_id: str, trigger: RefreshTrigger, current_state: Any = None
+    ) -> bool:
         """Decide whether a component should refresh now."""
         if self.is_paused:
             return False

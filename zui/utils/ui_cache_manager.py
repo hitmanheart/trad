@@ -16,13 +16,13 @@ logger = get_logger(__name__)
 
 class UICacheManager:
     """UI缓存管理器 - 统一架构适配器
-    
+
     基于统一Web性能管理架构提供UI缓存功能：
     - 服务状态缓存
-    - 系统指标缓存  
+    - 系统指标缓存
     - 警报数据缓存
     - 图表数据缓存
-    
+
     注意：此类现在是统一缓存架构的适配器
     """
 
@@ -86,13 +86,13 @@ class UICacheManager:
     def cached_data_loader(self, cache_key: str, data_loader: Callable[[], Any],
                           cache_type: str = "chart_data", ttl_override: int | None = None) -> Any:
         """通用缓存数据加载器
-        
+
         Args:
             cache_key: 缓存键
             data_loader: 数据加载函数
             cache_type: 缓存类型 (service_status, system_metrics, alert_data, chart_data)
             ttl_override: TTL覆盖值（秒）
-            
+
         Returns:
             缓存的数据或新加载的数据
 
@@ -132,7 +132,7 @@ class UICacheManager:
 
     def invalidate_cache(self, cache_type: str | None = None, cache_key: str | None = None):
         """失效缓存
-        
+
         Args:
             cache_type: 缓存类型，None表示所有类型
             cache_key: 缓存键，None表示该类型的所有键

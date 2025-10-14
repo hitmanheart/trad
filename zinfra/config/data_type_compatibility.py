@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 数据类型兼容性层
-在迁移期间提供新旧键名的兼容性支�?"""
+在迁移期间提供新旧键名的兼容性支持
+"""
 
 import time
 import warnings
@@ -21,9 +22,11 @@ logger = get_logger(__name__)
 class DataTypeCompatibilityManager:
     """数据类型兼容性管理器"""
 
-    # 键名映射�? 旧键�?-> 新键�?    KEY_MAPPING = {"fund": "fund_data"}
+    # 键名映射：旧键名->新键名
+    KEY_MAPPING = {"fund": "fund_data"}
 
-    # 反向映射: 新键�?-> 旧键�?    REVERSE_KEY_MAPPING = {v: k for k, v in KEY_MAPPING.items()}
+    # 反向映射：新键名->旧键名
+    REVERSE_KEY_MAPPING = {v: k for k, v in KEY_MAPPING.items()}
 
     def __init__(self, migration_mode: str = "compatible"):
         """
@@ -31,19 +34,20 @@ class DataTypeCompatibilityManager:
 
         Args:
             migration_mode: 迁移模式
-                - "compatible": 兼容模式, 同时支持新旧键名
-                - "strict_new": 严格新键名模�? 只支持新键名
-                - "strict_old": 严格旧键名模�? 只支持旧键名
+                - "compatible": 兼容模式，同时支持新旧键名
+                - "strict_new": 严格新键名模式，只支持新键名
+                - "strict_old": 严格旧键名模式，只支持旧键名
         """
         self.migration_mode = migration_mode
         self._deprecation_warnings_shown = set()
 
     def normalize_key(self, key: str) -> str:
-        """标准化键名到新格�?""
+        """标准化键名到新格式"""
         if key in self.KEY_MAPPING:
             new_key = self.KEY_MAPPING[key]
 
-            # 记录弃用警告到监控系�?            record_deprecation_warning(key, new_key)
+            # 记录弃用警告到监控系统
+            record_deprecation_warning(key, new_key)
 
             if self.migration_mode == "strict_old":
                 return key
@@ -57,7 +61,7 @@ class DataTypeCompatibilityManager:
         return key
 
     def normalize_dict_keys(self, data: dict[str, Any]) -> dict[str, Any]:
-        """标准化字典中的键�?""
+        """标准化字典中的键名"""
         if not isinstance(data, dict):
             return data
 
@@ -69,21 +73,23 @@ class DataTypeCompatibilityManager:
         return normalized
 
     def get_compatible_key(self, preferred_key: str) -> str:
-        """获取兼容的键�?""
+        """获取兼容的键名"""
         if self.migration_mode == "compatible":
-            # 在兼容模式下, 优先使用新键�?            return self.normalize_key(preferred_key)
+            # 在兼容模式下，优先使用新键名
+            return self.normalize_key(preferred_key)
         elif self.migration_mode == "strict_new":
             return self.normalize_key(preferred_key)
         else:  # strict_old
-            # 如果是新键名, 转换为旧键名
+            # 如果是新键名，转换为旧键名
             if preferred_key in self.REVERSE_KEY_MAPPING:
                 return self.REVERSE_KEY_MAPPING[preferred_key]
             return preferred_key
 
     def supports_key(self, key: str) -> bool:
-        """检查是否支持指定键�?""
+        """检查是否支持指定键名"""
         if self.migration_mode == "compatible":
-            return True  # 兼容模式支持所有键�?        elif self.migration_mode == "strict_new":
+            return True  # 兼容模式支持所有键名
+        elif self.migration_mode == "strict_new":
             return key not in self.KEY_MAPPING  # 不支持旧键名
         else:  # strict_old
             return key not in self.REVERSE_KEY_MAPPING  # 不支持新键名
@@ -93,7 +99,7 @@ class DataTypeCompatibilityManager:
         warning_key = f"{old_key}->{new_key}"
         if warning_key not in self._deprecation_warnings_shown:
             warnings.warn(
-                f"使用已弃用的键名 '{old_key}', 请改�?'{new_key}'. 旧键名将在下个版本中移除. ",
+                f"使用已弃用的键名 '{old_key}'，请改为'{new_key}'。旧键名将在下个版本中移除。",
                 DeprecationWarning,
                 stacklevel=3,
             )
@@ -131,7 +137,7 @@ def set_migration_mode(mode: str):
 
 
 def compatible_data_access(func):
-    """装饰�? 为数据访问函数提供兼容性支�?""
+    """装饰器：为数据访问函数提供兼容性支持"""
 
     @wraps(func)
     def wrapper(*args, **kwargs):
@@ -151,7 +157,8 @@ def compatible_data_access(func):
                 else:
                     new_args.append(arg)
 
-            # 处理关键字参数中的数据类型键�?            new_kwargs = {}
+            # 处理关键字参数中的数据类型键名
+            new_kwargs = {}
             for key, value in kwargs.items():
                 if key == "data_type" and isinstance(value, str):
                     new_kwargs[key] = manager.normalize_key(value)
@@ -183,40 +190,72 @@ def compatible_data_access(func):
 
 
 def normalize_data_type_config(config: dict[str, Any]) -> dict[str, Any]:
-    """标准化配置中的数据类型键�?""
+    """标准化配置中的数据类型键名"""
     manager = get_compatibility_manager()
     return manager.normalize_dict_keys(config)
 
 
 def get_legacy_key(new_key: str) -> str | None:
-    """获取新键名对应的旧键�?""
+    """获取新键名对应的旧键名"""
     manager = get_compatibility_manager()
     return manager.REVERSE_KEY_MAPPING.get(new_key)
 
 
 def get_normalized_key(key: str) -> str:
-    """获取标准化后的键�?""
+    """获取标准化后的键名"""
     manager = get_compatibility_manager()
     return manager.normalize_key(key)
 
 
-# 兼容性检查函�?def validate_data_type_usage(data_types: str | list) -> list:
-    """验证数据类型使用的兼容�?""
+def is_migration_complete() -> bool:
+    """检查迁移是否完成
+
+    Returns:
+        迁移是否完成
+    """
     manager = get_compatibility_manager()
+    return manager.migration_mode == "strict_new"
 
-    if isinstance(data_types, str):
-        data_types = [data_types]
 
-    validated_types = []
-    for dt in data_types:
-        if isinstance(dt, str):
-            if not manager.supports_key(dt):
-                record_compatibility_error("unsupported_key", f"不支持的数据类型: {dt}")
-                raise ValueError(
-                    f"不支持的数据类型键名: {dt} (当前迁移模式: {manager.migration_mode})"
-                )
-            validated_types.append(manager.normalize_key(dt))
-        else:
-            validated_types.append(dt)
+def get_migration_status() -> dict[str, Any]:
+    """获取迁移状态信息
 
-    return validated_types
+    Returns:
+        迁移状态字典
+    """
+    manager = get_compatibility_manager()
+    return {
+        "migration_mode": manager.migration_mode,
+        "key_mappings": manager.KEY_MAPPING,
+        "is_complete": is_migration_complete(),
+        "supported_keys": list(manager.KEY_MAPPING.values()) + list(manager.KEY_MAPPING.keys())
+    }
+
+
+def add_key_mapping(old_key: str, new_key: str):
+    """添加键名映射
+
+    Args:
+        old_key: 旧键名
+        new_key: 新键名
+    """
+    manager = get_compatibility_manager()
+    manager.KEY_MAPPING[old_key] = new_key
+    manager.REVERSE_KEY_MAPPING[new_key] = old_key
+
+
+def remove_key_mapping(old_key: str):
+    """移除键名映射
+
+    Args:
+        old_key: 要移除的旧键名
+    """
+    manager = get_compatibility_manager()
+    if old_key in manager.KEY_MAPPING:
+        new_key = manager.KEY_MAPPING[old_key]
+        del manager.KEY_MAPPING[old_key]
+        del manager.REVERSE_KEY_MAPPING[new_key]
+
+
+# 向后兼容别名
+DataTypeCompatibility = DataTypeCompatibilityManager

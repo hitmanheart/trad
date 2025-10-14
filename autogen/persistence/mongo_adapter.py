@@ -40,10 +40,10 @@ class MongoPersistenceAdapter(BaseAdapter):
 
     def save_monitoring_data(self, data: dict[str, Any]) -> str:
         """保存监控数据到MongoDB
-        
+
         Args:
             data: 监控数据字典
-            
+
         Returns:
             str: 保存记录的ObjectId字符串
 
@@ -85,12 +85,12 @@ class MongoPersistenceAdapter(BaseAdapter):
         limit: int | None = None,
     ) -> list[dict[str, Any]]:
         """获取监控历史数据
-        
+
         Args:
             start_time: 开始时间 (ISO格式字符串)
             end_time: 结束时间 (ISO格式字符串)
             limit: 返回记录数量限制
-            
+
         Returns:
             List[Dict]: 监控数据列表
 
@@ -122,11 +122,11 @@ class MongoPersistenceAdapter(BaseAdapter):
         generation_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """获取代际进化结果
-        
+
         Args:
             run_id: 运行标识符
             generation_id: 代际标识符
-            
+
         Returns:
             List[Dict]: 代际结果列表
 

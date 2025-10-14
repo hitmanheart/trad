@@ -1,5 +1,6 @@
-"""数据适配器配�?
-- 提供统一的数据获取接口，屏蔽底层数据源差�?- 对外暴露空状态安全的结果，便于UI接口使用
+"""数据适配器配置
+- 提供统一的数据获取接口，屏蔽底层数据源差异
+- 对外暴露空状态安全的结果，便于UI接口使用
 """
 from __future__ import annotations
 
@@ -80,7 +81,7 @@ def _format_int(value: int | None, with_sign: bool = False, suffix: str = "") ->
 
 def get_dashboard_metrics(provider: Callable[[], dict[str, Any]] | None = None) -> DashboardMetrics:
     """获取仪表板指标
-    
+
     - 支持通过 provider 注入数据，如未提供则尝试从默认文件读取，否则返回空
     - 返回 DashboardMetrics UI 通过 .to_display() 获取展示文本
     """
@@ -141,7 +142,7 @@ def get_stock_pool_overview(
     fetcher: Callable[[], pd.DataFrame] | None = None,
 ) -> pd.DataFrame:
     """获取股票池概览
-    
+
     - 支持fetcher() -> DataFrame 自定义数据源
     - 默认尝试读取 data/stock_pool.csv
     - 空状态时返回空列的DataFrame 便于UI接口污染/判断
@@ -169,7 +170,7 @@ def get_recent_trades(
     fetcher: Callable[[], pd.DataFrame] | None = None,
 ) -> pd.DataFrame:
     """获取近期交易记录
-    
+
     - 支持fetcher() -> DataFrame
     - 默认尝试读取 data/trades/recent_trades.csv
     - 空状态时返回空列的DataFrame

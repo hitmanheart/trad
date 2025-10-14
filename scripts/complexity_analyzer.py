@@ -1,10 +1,11 @@
-"""代码复杂度分析器
-分析代码复杂度和重复代码，包括：
-1. 圈复杂度分析
-2. 认知复杂度分析
-3. 重复代码检测
-4. 大函数类检测
+"""Code Complexity Analyzer
+Analyze code complexity and duplicate code, including:
+1. Cyclomatic complexity analysis
+2. Cognitive complexity analysis
+3. Duplicate code detection
+4. Large function/class detection
 """
+
 import ast
 import hashlib
 import json
@@ -17,7 +18,7 @@ from typing import Any
 
 
 class ComplexityAnalyzer:
-    """代码复杂度分析器"""
+    """Code Complexity Analyzer"""
 
     def __init__(self, project_root: str = "."):
         self.project_root = Path(project_root)
@@ -25,8 +26,8 @@ class ComplexityAnalyzer:
         self.report_dir.mkdir(parents=True, exist_ok=True)
 
     def analyze_project(self) -> dict[str, Any]:
-        """分析整个项目的复杂度"""
-        print("🚀 开始复杂度分析...")
+        """Analyze project complexity"""
+        print("🚀 Starting complexity analysis...")
 
         report = {
             "timestamp": datetime.now().isoformat(),
@@ -38,30 +39,31 @@ class ComplexityAnalyzer:
             "summary": {},
         }
 
-        # 生成摘要
+        # Generate summary
         report["summary"] = self._generate_summary(report)
 
-        # 保存报告
+        # Save report
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         report_file = self.report_dir / f"complexity_report_{timestamp}.json"
         with open(report_file, "w", encoding="utf-8") as f:
             json.dump(report, f, indent=2, ensure_ascii=False)
 
-        print(f"✅ 复杂度报告已生成: {report_file}")
+        print(f"✅ Complexity report generated: {report_file}")
         return report
 
     def _analyze_cyclomatic_complexity(self) -> dict[str, Any]:
-        """分析圈复杂度"""
-        print("📊 分析圈复杂度...")
+        """Analyze cyclomatic complexity"""
+        print("📊 Analyzing cyclomatic complexity...")
 
         try:
-            # 尝试使用radon
+            # Try to use radon
             result = subprocess.run(
                 ["python", "-m", "radon", "cc", ".", "--json", "--total-average"],
-                check=False, capture_output=True,
+                check=False,
+                capture_output=True,
                 text=True,
                 cwd=self.project_root,
-            )  # 折叠 58 行
+            )
             if result.returncode == 0:
                 data = json.loads(result.stdout)
                 return {
@@ -70,14 +72,14 @@ class ComplexityAnalyzer:
                     "data": data,
                     "high_complexity": self._find_high_complexity_functions(data),
                 }
-            # 退回到手动分析
+            # Fall back to manual analysis
             return self._manual_complexity_analysis()
         except Exception as e:
             return {"available": False, "error": str(e)}
 
     def _manual_complexity_analysis(self) -> dict[str, Any]:
-        """手动分析圈复杂度"""
-        print("🔧 使用手动方式分析圈复杂度...")
+        """Manual cyclomatic complexity analysis"""
+        print("🔧 Using manual method to analyze cyclomatic complexity...")
 
         complexity_data = {}
         high_complexity = []
@@ -96,18 +98,18 @@ class ComplexityAnalyzer:
                         complexity = self._calculate_cyclomatic_complexity(node)
                         func_info = {
                             "name": node.name,
-                            "lineno": node.lineno,
+                            "lineno": getattr(node, "lineno", 0),
                             "complexity": complexity,
                             "type": "function",
                         }
                         file_complexity.append(func_info)
 
-                        if complexity > 10:  # 高复杂度阈值
+                        if complexity > 10:  # High complexity threshold
                             high_complexity.append(
                                 {
                                     "file": str(file_path.relative_to(self.project_root)),
                                     "function": node.name,
-                                    "line": node.lineno,
+                                    "line": getattr(node, "lineno", 0),
                                     "complexity": complexity,
                                 },
                             )
@@ -116,7 +118,7 @@ class ComplexityAnalyzer:
                     complexity_data[str(file_path.relative_to(self.project_root))] = file_complexity
 
             except Exception as e:
-                print(f"分析文件 {file_path} 出错: {e}")
+                print(f"Error analyzing file {file_path}: {e}")
                 continue
 
         return {
@@ -127,11 +129,17 @@ class ComplexityAnalyzer:
         }
 
     def _calculate_cyclomatic_complexity(self, node: ast.AST) -> int:
-        """计算节点的圈复杂度"""
-        complexity = 1  # 基础复杂度
+        """Calculate cyclomatic complexity of a node"""
+        complexity = 1  # Base complexity
 
         for child in ast.walk(node):
-            if isinstance(child, (ast.If, ast.While, ast.For, ast.AsyncFor)) or isinstance(child, ast.ExceptHandler) or isinstance(child, (ast.With, ast.AsyncWith)):
+            # 拆分长条件判断以避免行超长
+            is_control_structure = (
+                isinstance(child, (ast.If, ast.While, ast.For, ast.AsyncFor))
+                or isinstance(child, ast.ExceptHandler)
+                or isinstance(child, (ast.With, ast.AsyncWith))
+            )
+            if is_control_structure:
                 complexity += 1
             elif isinstance(child, ast.BoolOp):
                 complexity += len(child.values) - 1
@@ -139,7 +147,7 @@ class ComplexityAnalyzer:
         return complexity
 
     def _find_high_complexity_functions(self, radon_data: dict) -> list[dict[str, Any]]:
-        """从radon数据中找出高复杂度函数"""
+        """Find high complexity functions from radon data"""
         high_complexity = []
 
         for file_path, functions in radon_data.items():
@@ -157,8 +165,8 @@ class ComplexityAnalyzer:
         return high_complexity
 
     def _analyze_cognitive_complexity(self) -> dict[str, Any]:
-        """分析认知复杂度（简化版）"""
-        print("🧠 分析认知复杂度...")
+        """Analyze cognitive complexity (simplified version)"""
+        print("🧠 Analyzing cognitive complexity...")
 
         cognitive_data = {}
         high_cognitive = []
@@ -177,17 +185,17 @@ class ComplexityAnalyzer:
                         cognitive_score = self._calculate_cognitive_complexity(node)
                         func_info = {
                             "name": node.name,
-                            "lineno": node.lineno,
+                            "lineno": getattr(node, "lineno", 0),
                             "cognitive_complexity": cognitive_score,
                         }
                         file_cognitive.append(func_info)
 
-                        if cognitive_score > 15:  # 高认知复杂度阈值
+                        if cognitive_score > 15:  # High cognitive complexity threshold
                             high_cognitive.append(
                                 {
                                     "file": str(file_path.relative_to(self.project_root)),
                                     "function": node.name,
-                                    "line": node.lineno,
+                                    "line": getattr(node, "lineno", 0),
                                     "cognitive_complexity": cognitive_score,
                                 },
                             )
@@ -201,26 +209,26 @@ class ComplexityAnalyzer:
         return {"available": True, "data": cognitive_data, "high_cognitive": high_cognitive}
 
     def _calculate_cognitive_complexity(self, node: ast.AST) -> int:
-        """计算认知复杂度（简化算法）"""
+        """Calculate cognitive complexity (simplified algorithm)"""
         complexity = 0
         nesting_level = 0
 
         for child in ast.walk(node):
-            # 控制结构增加复杂度
+            # Control structures increase complexity
             if isinstance(child, (ast.If, ast.While, ast.For)):
                 complexity += 1 + nesting_level
             elif isinstance(child, ast.Try) or isinstance(child, ast.ExceptHandler):
                 complexity += 1
-            # 嵌套增加额外复杂度
+            # Nesting adds extra complexity
             elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                if child != node:  # 不计算自身
+                if child != node:  # Don't count self
                     nesting_level += 1
 
         return complexity
 
     def _detect_duplicate_code(self) -> dict[str, Any]:
-        """检测重复代码（基于行哈希）"""
-        print("🔍 检测重复代码...")
+        """Detect duplicate code (based on line hash)"""
+        print("🔍 Detecting duplicate code...")
 
         line_hashes = defaultdict(list)
         python_files = list(self.project_root.rglob("*.py"))
@@ -236,30 +244,30 @@ class ComplexityAnalyzer:
                 total_lines += len(lines)
 
                 for line_no, line in enumerate(lines, 1):
-                    # 忽略空行和注释
+                    # Ignore empty lines and comments
                     clean_line = line.strip()
                     if not clean_line or clean_line.startswith("#"):
                         continue
 
-                    # 计算哈希
+                    # Calculate hash
                     line_hash = hashlib.md5(clean_line.encode()).hexdigest()
                     line_hashes[line_hash].append(
                         {
                             "file": str(file_path.relative_to(self.project_root)),
                             "line_no": line_no,
-                            "content": clean_line[:100],  # 限制长度
+                            "content": clean_line[:100],  # Limit length
                         },
                     )
 
             except Exception:
                 continue
 
-        # 找出重复的行
+        # Find duplicate lines
         duplicates = {
             hash_val: locations for hash_val, locations in line_hashes.items() if len(locations) > 1
         }
 
-        # 计算重复行数
+        # Calculate duplicate lines
         for locations in duplicates.values():
             duplicate_lines += len(locations)
 
@@ -269,12 +277,12 @@ class ComplexityAnalyzer:
             "duplicate_lines": duplicate_lines,
             "total_duplicates": len(duplicates),
             "duplicate_ratio": duplicate_lines / max(total_lines, 1),
-            "duplicates": dict(list(duplicates.items())[:20]),  # 只保留前20个
+            "duplicates": dict(list(duplicates.items())[:20]),  # Keep only first 20
         }
 
     def _detect_large_functions(self) -> dict[str, Any]:
-        """检测大函数"""
-        print("📏 检测大函数...")
+        """Detect large functions"""
+        print("📏 Detecting large functions...")
 
         large_functions = []
         python_files = list(self.project_root.rglob("*.py"))
@@ -288,15 +296,16 @@ class ComplexityAnalyzer:
 
                 for node in ast.walk(tree):
                     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        # 计算函数行数
-                        start_line = node.lineno
-                        end_line = max(
-                            (n.lineno for n in ast.walk(node) if hasattr(n, "lineno")),
-                            default=start_line,
-                        )
+                        # Calculate function lines
+                        start_line = getattr(node, "lineno", 0)
+                        # Use a safer approach to get end line
+                        end_line = start_line
+                        for n in ast.walk(node):
+                            if hasattr(n, "lineno") and getattr(n, "lineno", 0) > end_line:
+                                end_line = getattr(n, "lineno", 0)
                         function_lines = end_line - start_line + 1
 
-                        if function_lines > 50:  # 大函数阈值
+                        if function_lines > 50:  # Large function threshold
                             large_functions.append(
                                 {
                                     "file": str(file_path.relative_to(self.project_root)),
@@ -316,29 +325,29 @@ class ComplexityAnalyzer:
         }
 
     def _generate_summary(self, report: dict[str, Any]) -> dict[str, Any]:
-        """生成摘要信息"""
+        """Generate summary information"""
         summary = {
             "total_files_analyzed": len(list(self.project_root.rglob("*.py"))),
             "analysis_timestamp": report["timestamp"],
         }
 
-        # 圈复杂度摘要
+        # Cyclomatic complexity summary
         if report["cyclomatic_complexity"]["available"]:
             cc_data = report["cyclomatic_complexity"]
             summary["high_complexity_functions"] = len(cc_data.get("high_complexity", []))
 
-        # 认知复杂度摘要
+        # Cognitive complexity summary
         if report["cognitive_complexity"]["available"]:
             cog_data = report["cognitive_complexity"]
             summary["high_cognitive_functions"] = len(cog_data.get("high_cognitive", []))
 
-        # 重复代码摘要
+        # Duplicate code summary
         if report["duplicate_code"]["available"]:
             dup_data = report["duplicate_code"]
             summary["duplicate_ratio"] = round(dup_data["duplicate_ratio"] * 100, 2)
             summary["total_duplicates"] = dup_data["total_duplicates"]
 
-        # 大函数摘要
+        # Large functions summary
         if report["large_functions"]["available"]:
             lf_data = report["large_functions"]
             summary["large_functions"] = lf_data["total_large_functions"]
@@ -347,7 +356,7 @@ class ComplexityAnalyzer:
 
 
 def main():
-    """主函数"""
+    """Main function"""
     if len(sys.argv) > 1:
         project_root = sys.argv[1]
     else:
@@ -356,17 +365,17 @@ def main():
     analyzer = ComplexityAnalyzer(project_root)
     report = analyzer.analyze_project()
 
-    # 打印摘要
+    # Print summary
     summary = report["summary"]
-    print("\n" + "="*50)
-    print("📋 分析摘要")
-    print("="*50)
-    print(f"分析文件数: {summary.get('total_files_analyzed', 0)}")
-    print(f"高圈复杂度函数: {summary.get('high_complexity_functions', 0)}")
-    print(f"高认知复杂度函数: {summary.get('high_cognitive_functions', 0)}")
-    print(f"重复代码比例: {summary.get('duplicate_ratio', 0)}%")
-    print(f"大函数数量: {summary.get('large_functions', 0)}")
-    print("="*50)
+    print("\n" + "=" * 50)
+    print("📋 Analysis Summary")
+    print("=" * 50)
+    print(f"Files analyzed: {summary.get('total_files_analyzed', 0)}")
+    print(f"High cyclomatic complexity functions: {summary.get('high_complexity_functions', 0)}")
+    print(f"High cognitive complexity functions: {summary.get('high_cognitive_functions', 0)}")
+    print(f"Duplicate code ratio: {summary.get('duplicate_ratio', 0)}%")
+    print(f"Large functions: {summary.get('large_functions', 0)}")
+    print("=" * 50)
 
 
 if __name__ == "__main__":

@@ -12,14 +12,14 @@ import pandas as pd
 from config.unified_config_v2 import UnifiedConfigManagerV2
 from share.types.market_environment_types import MarketEnvironment
 from zcore.enums import TraderType
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 logger = logging.getLogger(__name__)
 
 
 class TribeManager(UnifiedBaseManager):
     """部落管理器
-    
+
     职责：
     1. 管理不同TraderType的部落
     2. 支持环境分区的部落创建和管理
@@ -54,9 +54,9 @@ class TribeManager(UnifiedBaseManager):
 
     def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
         """配置更新回调
-        
+
         当配置发生变化时，更新部落管理器的相关设置
-        
+
         Args:
             config_updates: 更新的配置项
 
@@ -71,7 +71,7 @@ class TribeManager(UnifiedBaseManager):
 
     def _perform_health_check(self) -> dict[str, Any]:
         """执行部落管理器特定的健康检查
-        
+
         Returns:
             健康检查结果字典
 
@@ -94,7 +94,7 @@ class TribeManager(UnifiedBaseManager):
 
     def _validate_config_impl(self) -> None:
         """配置验证的具体实现
-        
+
         验证部落管理器的配置参数是否有效
         """
         config = self.get_config()
@@ -133,11 +133,11 @@ class TribeManager(UnifiedBaseManager):
     def create_environment_specific_tribe(self, trader_type: TraderType,
                                         env_tag: MarketEnvironment) -> str:
         """创建环境特定部落
-        
+
         Args:
             trader_type: 交易员类型
             env_tag: 市场环境标签
-            
+
         Returns:
             str: 部落ID
 
@@ -199,10 +199,10 @@ class TribeManager(UnifiedBaseManager):
         self, trader_type: TraderType,
     ) -> dict[MarketEnvironment, dict[str, Any]]:
         """获取按环境分类的部落性能
-        
+
         Args:
             trader_type: 交易员类型
-            
+
         Returns:
             Dict[MarketEnvironment, Dict[str, Any]]: 环境 -> 性能数据的映射
 
@@ -288,13 +288,13 @@ class TribeManager(UnifiedBaseManager):
                                generation: int,
                                additional_metrics: dict[str, Any] | None = None) -> bool:
         """更新部落适应度性能数据
-        
+
         Args:
             tribe_id: 部落ID
             fitness_scores: 适应度分数列表
             generation: 当前代数
             additional_metrics: 额外的性能指标
-            
+
         Returns:
             bool: 更新是否成功
 
@@ -462,11 +462,11 @@ class TribeManager(UnifiedBaseManager):
         self, trader_type: TraderType, environment: MarketEnvironment,
     ) -> str:
         """为特定环境创建部落
-        
+
         Args:
             trader_type: 交易员类型
             environment: 市场环境
-            
+
         Returns:
             创建的部落ID
 
@@ -520,10 +520,10 @@ class TribeManager(UnifiedBaseManager):
         self, trader_type: TraderType,
     ) -> dict[MarketEnvironment, dict[str, Any]]:
         """获取特定交易员类型在所有环境下的性能
-        
+
         Args:
             trader_type: 交易员类型
-            
+
         Returns:
             环境性能数据字典，键为MarketEnvironment，值为性能数据
 
@@ -559,11 +559,11 @@ class TribeManager(UnifiedBaseManager):
 
     def register_tribe_strategy(self, tribe_id: str, strategy: Any) -> bool:
         """为部落注册策略
-        
+
         Args:
             tribe_id: 部落ID
             strategy: 策略对象
-            
+
         Returns:
             注册是否成功
 
@@ -591,12 +591,12 @@ class TribeManager(UnifiedBaseManager):
         self, tribe_id: str, returns: list[float], metrics: dict[str, Any] | None = None,
     ) -> bool:
         """更新部落性能数据
-        
+
         Args:
             tribe_id: 部落ID
             returns: 收益率列表
             metrics: 性能指标
-            
+
         Returns:
             更新是否成功
 
@@ -650,10 +650,10 @@ class TribeManager(UnifiedBaseManager):
 
     def get_tribe_info(self, tribe_id: str) -> dict[str, Any] | None:
         """获取部落详细信息
-        
+
         Args:
             tribe_id: 部落ID
-            
+
         Returns:
             部落信息字典，如果部落不存在则返回None
 
@@ -677,10 +677,10 @@ class TribeManager(UnifiedBaseManager):
 
     def list_tribes_by_type(self, trader_type: TraderType) -> list[str]:
         """按交易员类型列出部落ID
-        
+
         Args:
             trader_type: 交易员类型
-            
+
         Returns:
             部落ID列表
 
@@ -704,12 +704,12 @@ class TribeManager(UnifiedBaseManager):
         metric: str = "sharpe_ratio",
     ) -> dict[str, Any] | None:
         """获取表现最佳的部落
-        
+
         Args:
             trader_type: 可选的交易员类型过滤
             environment: 可选的环境过滤
             metric: 评估指标 (默认: sharpe_ratio)
-            
+
         Returns:
             最佳部落信息，包含tribe_id和performance_score
 
@@ -749,7 +749,7 @@ class TribeManager(UnifiedBaseManager):
 
     def _is_cache_valid(self) -> bool:
         """检查缓存是否有效
-        
+
         Returns:
             缓存是否有效
 

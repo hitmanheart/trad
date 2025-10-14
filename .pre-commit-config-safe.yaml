@@ -1,0 +1,19 @@
+repos:
+- hooks:
+  - id: check-merge-conflict
+    stages:
+    - commit
+  - id: check-added-large-files
+    stages:
+    - commit
+  repo: https://github.com/pre-commit/pre-commit-hooks
+  rev: v4.4.0
+- hooks:
+  - entry: python scripts/hooks/check_utf8_readonly.py
+    files: \.py$
+    id: utf8-encoding-check-only
+    language: system
+    name: UTF-8 Encoding Check (Read-only)
+    stages:
+    - commit
+  repo: local

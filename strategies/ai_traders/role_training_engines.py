@@ -40,6 +40,37 @@ from .unified_training_engine import (
 logger = logging.getLogger(__name__)
 
 
+def _create_placeholder_model(role_label: str, config: TrainingConfig):
+    """Return a minimal placeholder for model creation while keeping existing logging."""
+    logger.info("开始构建%s模型（最小实现）", role_label)
+
+    try:
+        if config.model_type == ModelType.STABLE_BASELINES:
+            logger.info("创建%s强化学习模型占位符", role_label)
+            return
+
+        if config.model_type == ModelType.PYTORCH:
+            logger.info("创建%sPyTorch模型占位符", role_label)
+            return
+
+        if config.model_type == ModelType.NEURAL_NETWORK:
+            logger.info("创建%s神经网络模型占位符", role_label)
+            return
+
+        logger.info("使用默认%s模型占位符", role_label)
+        return
+
+    except Exception as exc:
+        logger.error("%s模型构建失败: %s", role_label, exc)
+        raise ValueError(f"无法构建{role_label}模型: {exc}") from exc
+
+
+# 注意：以下辅助函数已移至基类 UnifiedTrainingEngine：
+# - _prepare_role_training_data -> UnifiedTrainingEngine._prepare_role_training_data
+# - _perform_service_health_check -> UnifiedTrainingEngine._perform_health_check
+# - _perform_service_shutdown -> UnifiedTrainingEngine._perform_shutdown
+
+
 class RoleType(Enum):
     """交易角色类型"""
 
@@ -103,95 +134,56 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
     def __init__(self, config: TrainingConfig, role_config: RoleSpecificConfig | None = None):
         super().__init__(config)
         self.role_config = role_config or RoleSpecificConfig()
+        self.service_name = self.__class__.__name__
         logger.info(f"初始化趋势型训练引擎，配置: {config}")
 
     def prepare_training_data(self, raw_data: pd.DataFrame, **kwargs) -> tuple[Any, Any]:
-        """准备趋势型训练数据
-        """
-        logger.info("开始准备趋势型训练数据")
-
-        # 应用趋势特征工程
-        processed_data = self._trend_feature_engineering(raw_data)
-
-        # 创建训练和验证数据集
-        train_size = int(len(processed_data) * (1 - self.config.validation_split))
-        train_data = processed_data[:train_size]
-        val_data = processed_data[train_size:]
-
-        logger.info(f"训练数据准备完成，训练集: {len(train_data)}, 验证集: {len(val_data)}")
-        return train_data, val_data
+        """准备趋势型训练数据（使用基类统一实现）"""
+        return self._prepare_role_training_data(
+            raw_data,
+            self._trend_feature_engineering,
+            "趋势型",
+        )
 
     def create_model(self, **kwargs):
         """构建趋势型模型实例 - 最小实现
         根据配置的模型类型来构建相应的模型
         """
-        logger.info("开始构建趋势型模型（最小实现）")
+        return _create_placeholder_model("趋势型", self.config)
 
-        try:
-            # 最小可运行实现：根据模型类型返回占位模型
-            if self.config.model_type == ModelType.STABLE_BASELINES:
-                # 返回强化学习模型占位符
-                logger.info("创建趋势型强化学习模型占位符")
-                return  # 实际实现中应返回PPO/A2C等RL模型
-
-            if self.config.model_type == ModelType.PYTORCH:
-                # 返回PyTorch模型占位符
-                logger.info("创建趋势型PyTorch模型占位符")
-                return  # 实际实现中应返回神经网络模型
-
-            if self.config.model_type == ModelType.NEURAL_NETWORK:
-                # 返回通用神经网络模型占位符
-                logger.info("创建趋势型神经网络模型占位符")
-                return  # 实际实现中应返回通用神经网络模型
-
-            # 默认返回强化学习模型
-            logger.info("使用默认趋势型强化学习模型")
-            return
-
-        except Exception as e:
-            logger.error(f"趋势型模型构建失败: {e}")
-            raise ValueError(f"无法构建趋势型模型: {e}") from e
-
-    def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
-        """创建趋势型交易的强化学习环境
+    def _get_rl_environment_defaults(self) -> dict[str, Any]:
+        """获取趋势型交易的RL环境默认参数
 
         趋势型交易专注于捕捉中长期趋势，因此环境配置偏向：
         - 较长的回溯窗口以识别趋势
         - 适中的初始资金配置
         - 启用技术指标分析
         """
-        from contracts.rl_environment_contracts import RLEnvironmentConfig, RLEnvironmentType
-        from zcore.evaluation.rl_environment_factory import RLEnvironmentFactory
-
-        # 创建趋势型交易的RL环境配置
-        config = RLEnvironmentConfig(
-            env_type=RLEnvironmentType.TRADING,
-            market_data=data,
-            initial_capital=kwargs.get("initial_capital", 1000000),  # 趋势交易需要较大资金
-            lookback_window=kwargs.get("lookback_window", 60),  # 较长回溯窗口捕捉趋势
-            max_position=kwargs.get("max_position", 1.0),
-            transaction_cost=kwargs.get("transaction_cost", 0.001),
-            features=kwargs.get("features", [
-                "open", "high", "low", "close", "volume",
-                "ma_20", "ma_60", "rsi", "macd", "bollinger_bands",  # 趋势指标
-            ]),
-            reward_scaling=kwargs.get("reward_scaling", 1.0),
-            action_space_type=kwargs.get("action_space_type", "discrete"),
-            custom_params={
-                "trader_type": "trend",
+        return {
+            "initial_capital": 1000000,  # 趋势交易需要较大资金
+            "lookback_window": 60,  # 较长回溯窗口捕捉趋势
+            "max_position": 1.0,
+            "transaction_cost": 0.001,
+            "reward_scaling": 1.0,
+            "action_space_type": "discrete",
+            "features": [
+                "open",
+                "high",
+                "low",
+                "close",
+                "volume",
+                "ma_20",
+                "ma_60",
+                "rsi",
+                "macd",
+                "bollinger_bands",  # 趋势指标
+            ],
+            "trader_type": "trend",
+            "custom_params": {
                 "focus_on_momentum": True,
                 "trend_following": True,
-                **kwargs.get("custom_params", {}),
             },
-        )
-
-        # 使用工厂创建环境
-        factory = RLEnvironmentFactory()
-        environment = factory.create_trading_env(config)
-
-        logger.info(f"趋势型RL环境创建成功，数据长度: {len(data)}, "
-                    f"回溯窗口: {config.lookback_window}")
-        return environment
+        }
 
     def _trend_feature_engineering(self, data: pd.DataFrame) -> pd.DataFrame:
         """趋势型特征工程
@@ -211,7 +203,8 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
 
             # 趋势强度
             data["trend_strength"] = TechnicalIndicators.calculate_trend_strength(
-                data["close"], period=20,
+                data["close"],
+                period=20,
             )
 
             # 动量指标
@@ -230,7 +223,8 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
 
             # 趋势一致性
             data["trend_consistency"] = TechnicalIndicators.calculate_trend_consistency(
-                data["close"], window=60,
+                data["close"],
+                window=60,
             )
 
         # 3. 成交量趋势 - 使用共享工具函数
@@ -244,7 +238,9 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
             # 价量配合度
             if "close" in data.columns:
                 data["price_volume_correlation"] = FeatureEngineering.create_rolling_correlation(
-                    data["close"].pct_change(), data["volume"].pct_change(), window=20,
+                    data["close"].pct_change(),
+                    data["volume"].pct_change(),
+                    window=20,
                 )
 
         # 4. 波动率指标 - 使用共享工具函数
@@ -252,12 +248,16 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
             # ATR (平均真实波幅)
             if "high" in data.columns and "low" in data.columns:
                 data["atr"] = TechnicalIndicators.calculate_atr(
-                    data["high"], data["low"], data["close"], period=14,
+                    data["high"],
+                    data["low"],
+                    data["close"],
+                    period=14,
                 )
 
             # 历史波动率
             data["volatility"] = RiskMetrics.calculate_historical_volatility(
-                data["close"], window=20,
+                data["close"],
+                window=20,
             )
 
         # 5. 数据预处理 - 使用共享工具函数
@@ -267,8 +267,7 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
         return data
 
     def _execute_rl_training(self, **kwargs) -> TrainingResult:
-        """执行强化学习训练 - 趋势型最小实现
-        """
+        """执行强化学习训练 - 趋势型最小实现"""
         logger.info("开始趋势型强化学习训练（最小实现）")
 
         try:
@@ -306,8 +305,7 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
             )
 
     def _execute_sl_training(self, train_loader, val_loader, **kwargs) -> TrainingResult:
-        """执行监督学习训练 - 趋势型最小实现
-        """
+        """执行监督学习训练 - 趋势型最小实现"""
         logger.info("开始趋势型监督学习训练（最小实现）")
 
         try:
@@ -405,12 +403,14 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
             rl_params.setdefault("train_freq", 1)
 
         # 机会主义策略特定参数
-        rl_params.update({
-            "opportunistic_focus": True,
-            "volatility_threshold": getattr(config, "volatility_threshold", 0.02),
-            "opportunity_window": getattr(config, "opportunity_window", 10),
-            "risk_adjustment": getattr(config, "risk_adjustment", 0.1),
-        })
+        rl_params.update(
+            {
+                "opportunistic_focus": True,
+                "volatility_threshold": getattr(config, "volatility_threshold", 0.02),
+                "opportunity_window": getattr(config, "opportunity_window", 10),
+                "risk_adjustment": getattr(config, "risk_adjustment", 0.1),
+            }
+        )
 
         # 审计日志：参数提取完成
         audit_logger.log(
@@ -430,253 +430,24 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
         logger.debug(f"提取的强化学习参数: {rl_params}")
         return rl_params
 
-    def _extract_sl_params(self, config: TrainingConfig) -> dict[str, Any]:
-        """从统一配置中提取监督学习参数
+    def _get_role_specific_sl_params(self, config: TrainingConfig) -> dict[str, Any]:
+        """获取趋势型特定的监督学习参数（钩子方法）
 
         Args:
-            config: 统一训练配置
+            config: 训练配置
 
         Returns:
-            Dict[str, Any]: 监督学习专用参数
-
+            Dict[str, Any]: 趋势型特定参数
         """
-        trace_id = generate_trace_id()
-
-        # 审计日志：参数提取开始
-        audit_logger.log(
-            stage="parameter_extraction",
-            event="开始提取机会主义监督学习参数",
-            data={
-                "trace_id": trace_id,
-                "service_name": self.service_name,
-                "training_mode": "sl",
-                "optimizer": getattr(config, "optimizer", "adam"),
-                "epochs": config.epochs,
-            },
-            trace_id=trace_id,
-        )
-
-        # 基础参数
-        sl_params = {
-            "optimizer": getattr(config, "optimizer", "adam"),
-            "learning_rate": config.learning_rate,
-            "batch_size": getattr(config, "batch_size", 32),
-            "epochs": config.epochs,
-            "loss_function": getattr(config, "loss_function", "mse"),
-            "early_stopping": getattr(config, "early_stopping", True),
-            "patience": getattr(config, "patience", 10),
-            "min_delta": getattr(config, "min_delta", 0.001),
-            "validation_split": getattr(config, "validation_split", 0.2),
-        }
-
-        # 从 sl_params 字段中提取额外参数
-        if hasattr(config, "sl_params") and config.sl_params:
-            sl_params.update(config.sl_params)
-
-        # 优化器特定参数
-        if sl_params["optimizer"].lower() == "adam":
-            sl_params.setdefault("beta1", 0.9)
-            sl_params.setdefault("beta2", 0.999)
-            sl_params.setdefault("eps", 1e-8)
-            sl_params.setdefault("weight_decay", 0.0)
-        elif sl_params["optimizer"].lower() == "sgd":
-            sl_params.setdefault("momentum", 0.9)
-            sl_params.setdefault("weight_decay", 0.0)
-            sl_params.setdefault("nesterov", False)
-
-        # 损失函数特定参数
-        if sl_params["loss_function"].lower() == "crossentropy":
-            sl_params.setdefault("label_smoothing", 0.0)
-        elif sl_params["loss_function"].lower() == "bce":
-            sl_params.setdefault("pos_weight", None)
-
-        # 机会主义策略特定参数
-        sl_params.update({
-            "opportunistic_focus": True,
+        return {
+            "trend_focus": True,
             "feature_selection": getattr(config, "feature_selection", True),
             "data_augmentation": getattr(config, "data_augmentation", False),
             "class_weights": getattr(config, "class_weights", None),
-        })
-
-        # 审计日志：参数提取完成
-        audit_logger.log(
-            stage="parameter_extraction",
-            event="机会主义监督学习参数提取完成",
-            data={
-                "trace_id": trace_id,
-                "service_name": self.service_name,
-                "training_mode": "sl",
-                "extracted_params_count": len(sl_params),
-                "optimizer": sl_params["optimizer"],
-                "loss_function": sl_params["loss_function"],
-                "epochs": sl_params["epochs"],
-            },
-            trace_id=trace_id,
-        )
-
-        logger.debug(f"提取的监督学习参数: {sl_params}")
-        return sl_params
-
-    def _perform_health_check(self) -> dict[str, Any]:
-        """执行具体的健康检查逻辑
-
-        Returns:
-            健康状态信息字典，必须包含 'status' 字段
-
-        """
-        health_info = {
-            "status": "healthy",
-            "check_time": datetime.now().isoformat(),
-            "service_name": self.service_name,
-            "details": {},
         }
-
-        try:
-            # 检查模型持久化管理器状态
-            if self.model_persistence:
-                health_info["details"]["model_persistence"] = "available"
-            else:
-                health_info["details"]["model_persistence"] = "unavailable"
-                health_info["status"] = "degraded"
-
-            # 检查配置状态
-            if hasattr(self, "config") and self.config:
-                health_info["details"]["config"] = "loaded"
-            else:
-                health_info["details"]["config"] = "missing"
-                health_info["status"] = "degraded"
-
-            # 记录健康检查审计
-            self.audit_operation(
-                operation="health_check",
-                result="completed",
-                data={
-                    "status": health_info["status"],
-                    "details": health_info["details"],
-                },
-            )
-
-        except Exception as e:
-            health_info["status"] = "unhealthy"
-            health_info["details"]["error"] = str(e)
-
-            self.audit_exception(
-                operation="health_check",
-                exception=e,
-                additional_data={"health_check_failed": True},
-            )
-
-        return health_info
-
-    def _perform_shutdown(self):
-        """执行具体的关闭逻辑
-
-        子类必须实现此方法来实现特定的关闭处理
-        """
-        try:
-            # 记录关闭开始
-            self.audit_operation(
-                operation="shutdown_start",
-                result="initiated",
-                data={"service_name": self.service_name},
-            )
-
-            # 清理模型持久化资源
-            if hasattr(self, "model_persistence") and self.model_persistence:
-                # 这里可以添加具体的清理逻辑
-                pass
-
-            # 清理配置资源
-            if hasattr(self, "config"):
-                self.config = None
-
-            # 记录关闭完成
-            self.audit_operation(
-                operation="shutdown_complete",
-                result="success",
-                data={"service_name": self.service_name},
-            )
-
-        except Exception as e:
-            self.audit_exception(
-                operation="shutdown",
-                exception=e,
-                additional_data={"shutdown_failed": True},
-            )
-            raise
-
-    def _convert_legacy_training_call(self, legacy_params: dict[str, Any]) -> TrainingConfig:
-        """支持遗留训练调用的参数转换
-
-        Args:
-            legacy_params: 遗留参数格式
-
-        Returns:
-            TrainingConfig: 统一训练配置
-
-        """
-        # 基础参数映射
-        config_dict = {
-            "algorithm": legacy_params.get("algorithm", "ppo"),
-            "epochs": legacy_params.get("epochs", legacy_params.get("num_epochs", 100)),
-            "batch_size": legacy_params.get("batch_size", 32),
-            "learning_rate": legacy_params.get("learning_rate", legacy_params.get("lr", 0.001)),
-        }
-
-        # 强化学习参数转换
-        rl_params = {}
-        if "total_timesteps" in legacy_params:
-            rl_params["total_timesteps"] = legacy_params["total_timesteps"]
-        if "n_steps" in legacy_params:
-            rl_params["n_steps"] = legacy_params["n_steps"]
-        if "gamma" in legacy_params:
-            rl_params["gamma"] = legacy_params["gamma"]
-        if "gae_lambda" in legacy_params:
-            rl_params["gae_lambda"] = legacy_params["gae_lambda"]
-
-        if rl_params:
-            config_dict["rl_params"] = rl_params
-
-        # 监督学习参数转换
-        sl_params = {}
-        if "optimizer" in legacy_params:
-            sl_params["optimizer"] = legacy_params["optimizer"]
-        if "loss_function" in legacy_params or "loss" in legacy_params:
-            sl_params["loss_function"] = legacy_params.get(
-                "loss_function", legacy_params.get("loss", "mse"),
-            )
-        if "early_stopping" in legacy_params:
-            sl_params["early_stopping"] = legacy_params["early_stopping"]
-        if "patience" in legacy_params:
-            sl_params["patience"] = legacy_params["patience"]
-
-        if sl_params:
-            config_dict["sl_params"] = sl_params
-
-        # 评估参数转换
-        if "evaluation_episodes" in legacy_params:
-            config_dict["evaluation_episodes"] = legacy_params["evaluation_episodes"]
-        if "validation_split" in legacy_params:
-            config_dict["validation_split"] = legacy_params["validation_split"]
-
-        # 保存遗留参数以备后用
-        config_dict["legacy_params"] = legacy_params
-
-        try:
-            return TrainingConfig(**config_dict)
-        except Exception as e:
-            logger.warning(f"遗留参数转换失败，使用默认配置: {e}")
-            # 返回最小可用配置
-            return TrainingConfig(
-                algorithm=config_dict.get("algorithm", "ppo"),
-                epochs=config_dict.get("epochs", 100),
-                learning_rate=config_dict.get("learning_rate", 0.001),
-                legacy_params=legacy_params,
-            )
 
     def evaluate(self, test_data, **kwargs) -> dict[str, float]:
-        """评估模型性能 - 趋势型最小实现
-        """
+        """评估模型性能 - 趋势型最小实现"""
         logger.info("开始趋势型模型评估（最小实现）")
 
         try:
@@ -700,8 +471,7 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
             return {"error": str(e), "accuracy": 0.0}
 
     def predict(self, input_data, **kwargs):
-        """使用训练好的模型进行预测 - 趋势型最小实现
-        """
+        """使用训练好的模型进行预测 - 趋势型最小实现"""
         logger.info("开始趋势型模型预测（最小实现）")
 
         try:
@@ -764,94 +534,54 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
         logger.info(f"初始化机会主义训练引擎，配置: {config}")
 
     def prepare_training_data(self, raw_data: pd.DataFrame, **kwargs) -> tuple[Any, Any]:
-        """准备机会主义训练数据
-        """
-        logger.info("开始准备机会主义训练数据")
-
-        # 应用机会主义特征工程
-        processed_data = self._opportunistic_feature_engineering(raw_data)
-
-        # 创建训练和验证数据集
-        train_size = int(len(processed_data) * (1 - self.config.validation_split))
-        train_data = processed_data[:train_size]
-        val_data = processed_data[train_size:]
-
-        logger.info(f"训练数据准备完成，训练集: {len(train_data)}, 验证集: {len(val_data)}")
-        return train_data, val_data
+        """准备机会主义训练数据（使用基类统一实现）"""
+        return self._prepare_role_training_data(
+            raw_data,
+            self._opportunistic_feature_engineering,
+            "机会主义",
+        )
 
     def create_model(self, **kwargs):
         """构建机会主义模型实例 - 最小实现
         根据配置的模型类型来构建相应的模型
         """
-        logger.info("开始构建机会主义模型（最小实现）")
+        return _create_placeholder_model("机会主义", self.config)
 
-        try:
-            # 最小可运行实现：根据模型类型返回占位模型
-            if self.config.model_type == ModelType.STABLE_BASELINES:
-                # 返回强化学习模型占位符
-                logger.info("创建机会主义强化学习模型占位符")
-                return  # 实际实现中应返回DQN/SAC等适合高频交易的RL模型
-
-            if self.config.model_type == ModelType.PYTORCH:
-                # 返回PyTorch模型占位符
-                logger.info("创建机会主义PyTorch模型占位符")
-                return  # 实际实现中应返回LSTM/Transformer等时序模型
-
-            if self.config.model_type == ModelType.NEURAL_NETWORK:
-                # 返回通用神经网络模型占位符
-                logger.info("创建机会主义神经网络模型占位符")
-                return  # 实际实现中应返回通用神经网络模型
-
-            # 默认返回强化学习模型
-            logger.info("使用默认机会主义强化学习模型")
-            return
-
-        except Exception as e:
-            logger.error(f"机会主义模型构建失败: {e}")
-            raise ValueError(f"无法构建机会主义模型: {e}") from e
-
-    def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
-        """创建机会型交易的强化学习环境
+    def _get_rl_environment_defaults(self) -> dict[str, Any]:
+        """获取机会型交易的RL环境默认参数
 
         机会型交易专注于高盈亏比机会，因此环境配置偏向：
         - 中等回溯窗口以快速响应机会
         - 灵活的资金配置
         - 启用基本面和估值偏差分析
         """
-        from contracts.rl_environment_contracts import RLEnvironmentConfig, RLEnvironmentType
-        from zcore.evaluation.rl_environment_factory import RLEnvironmentFactory
-
-        # 创建机会型交易的RL环境配置
-        config = RLEnvironmentConfig(
-            env_type=RLEnvironmentType.TRADING,
-            market_data=data,
-            initial_capital=kwargs.get("initial_capital", 500000),  # 机会型交易资金灵活
-            lookback_window=kwargs.get("lookback_window", 30),  # 中等回溯窗口
-            max_position=kwargs.get("max_position", 1.0),
-            transaction_cost=kwargs.get("transaction_cost", 0.001),
-            features=kwargs.get("features", [
-                "open", "high", "low", "close", "volume",
-                "rsi", "macd", "volatility", "momentum", "pe_ratio",  # 机会识别指标
-            ]),
-            reward_scaling=kwargs.get("reward_scaling", 1.2),  # 更高奖励缩放
-            action_space_type=kwargs.get("action_space_type", "discrete"),
-            custom_params={
-                "trader_type": "opportunistic",
+        return {
+            "initial_capital": 500000,  # 机会型交易资金灵活
+            "lookback_window": 30,  # 中等回溯窗口
+            "max_position": 1.0,
+            "transaction_cost": 0.001,
+            "reward_scaling": 1.2,  # 更高奖励缩放
+            "action_space_type": "discrete",
+            "features": [
+                "open",
+                "high",
+                "low",
+                "close",
+                "volume",
+                "rsi",
+                "macd",
+                "volatility",
+                "momentum",
+                "pe_ratio",  # 机会识别指标
+            ],
+            "trader_type": "opportunistic",
+            "custom_params": {
                 "high_reward_focus": True,
                 "enable_fundamental": True,
                 "enable_valuation_deviation": True,
                 "fundamental_weight": 0.2,
-                **kwargs.get("custom_params", {}),
             },
-        )
-
-        # 使用工厂创建环境
-        factory = RLEnvironmentFactory()
-        environment = factory.create_trading_env(config)
-
-        logger.info(f"机会型RL环境创建成功，数据长度: {len(data)}, "
-                    f"回溯窗口: {config.lookback_window}")
-        return environment
+        }
 
     def _opportunistic_feature_engineering(self, data: pd.DataFrame) -> pd.DataFrame:
         """机会主义特征工程
@@ -871,21 +601,26 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
         if "close" in data.columns:
             # 多时间框架波动率
             volatility_features = TechnicalIndicators.calculate_volatility(
-                data["close"], windows=[5, 10, 20], method="std",
+                data["close"],
+                windows=[5, 10, 20],
+                method="std",
             )
             for vol_col, vol_series in volatility_features.items():
                 data[vol_col] = vol_series
 
             # 实现波动率
             data["realized_volatility"] = TechnicalIndicators.calculate_realized_volatility(
-                data["close"], window=20,
+                data["close"],
+                window=20,
             )
 
         # 2. 均值回归指标 - 使用共享工具函数
         if "close" in data.columns:
             # 布林带
             upper_band, middle_band, lower_band = TechnicalIndicators.calculate_bollinger_bands(
-                data["close"], period=20, std_dev=2,
+                data["close"],
+                period=20,
+                std_dev=2,
             )
             data["bb_upper"] = upper_band
             data["bb_middle"] = middle_band
@@ -902,13 +637,19 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
         if "close" in data.columns:
             # 价格异常
             data["price_anomaly"] = FeatureEngineering.detect_anomalies(
-                data["close"], method="zscore", threshold=2.5, window=20,
+                data["close"],
+                method="zscore",
+                threshold=2.5,
+                window=20,
             )
 
             # 成交量异常
             if "volume" in data.columns:
                 data["volume_anomaly"] = FeatureEngineering.detect_anomalies(
-                    data["volume"], method="zscore", threshold=2.0, window=20,
+                    data["volume"],
+                    method="zscore",
+                    threshold=2.0,
+                    window=20,
                 )
 
         # 4. 短期动量和反转信号 - 使用共享工具函数
@@ -921,24 +662,33 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
             # 威廉指标
             if "high" in data.columns and "low" in data.columns:
                 data["williams_r"] = TechnicalIndicators.calculate_williams_r(
-                    data["high"], data["low"], data["close"], period=14,
+                    data["high"],
+                    data["low"],
+                    data["close"],
+                    period=14,
                 )
 
         # 5. 微观结构特征 - 使用共享工具函数
         if "high" in data.columns and "low" in data.columns and "close" in data.columns:
             # 真实波动幅度
             data["true_range"] = TechnicalIndicators.calculate_true_range(
-                data["high"], data["low"], data["close"],
+                data["high"],
+                data["low"],
+                data["close"],
             )
 
             # ATR
             data["atr"] = TechnicalIndicators.calculate_atr(
-                data["high"], data["low"], data["close"], period=14,
+                data["high"],
+                data["low"],
+                data["close"],
+                period=14,
             )
 
             # 价格效率
             data["price_efficiency"] = safe_divide(
-                abs(data["close"] - data["close"].shift(10)), data["true_range"].rolling(10).sum(),
+                abs(data["close"] - data["close"].shift(10)),
+                data["true_range"].rolling(10).sum(),
             )
 
         # 6. 数据预处理 - 使用共享工具函数
@@ -973,6 +723,7 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
             try:
                 from stable_baselines3 import PPO, SAC
                 from stable_baselines3.common.evaluation import evaluate_policy
+
                 HAS_SB3_SUPPORT = True
             except ImportError:
                 logger.warning("stable_baselines3 未安装，使用模拟训练")
@@ -1030,7 +781,10 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
             logger.info("评估训练好的模型")
             eval_episodes = rl_params.get("eval_episodes", 10)
             mean_reward, std_reward = evaluate_policy(
-                model, env, n_eval_episodes=eval_episodes, deterministic=True,
+                model,
+                env,
+                n_eval_episodes=eval_episodes,
+                deterministic=True,
             )
 
             # 7. 计算训练时间
@@ -1157,12 +911,14 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
             rl_params.setdefault("train_freq", 1)
 
         # 机会主义策略特定参数
-        rl_params.update({
-            "opportunistic_focus": True,
-            "volatility_threshold": getattr(config, "volatility_threshold", 0.02),
-            "opportunity_window": getattr(config, "opportunity_window", 10),
-            "risk_adjustment": getattr(config, "risk_adjustment", 0.1),
-        })
+        rl_params.update(
+            {
+                "opportunistic_focus": True,
+                "volatility_threshold": getattr(config, "volatility_threshold", 0.02),
+                "opportunity_window": getattr(config, "opportunity_window", 10),
+                "risk_adjustment": getattr(config, "risk_adjustment", 0.1),
+            }
+        )
 
         # 审计日志：参数提取完成
         audit_logger.log(
@@ -1182,95 +938,28 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
         logger.debug(f"提取的强化学习参数: {rl_params}")
         return rl_params
 
-    def _extract_sl_params(self, config: TrainingConfig) -> dict[str, Any]:
-        """从统一配置中提取监督学习参数
+    def _get_role_specific_sl_params(self, config: TrainingConfig) -> dict[str, Any]:
+        """获取机会主义特定的监督学习参数（钩子方法）
 
         Args:
-            config: 统一训练配置
+            config: 训练配置
 
         Returns:
-            Dict[str, Any]: 监督学习专用参数
-
+            Dict[str, Any]: 机会主义特定参数
         """
-        trace_id = generate_trace_id()
-
-        # 审计日志：参数提取开始
-        audit_logger.log(
-            stage="parameter_extraction",
-            event="开始提取机会主义监督学习参数",
-            data={
-                "trace_id": trace_id,
-                "service_name": self.service_name,
-                "training_mode": "sl",
-                "optimizer": getattr(config, "optimizer", "adam"),
-                "epochs": config.epochs,
-            },
-            trace_id=trace_id,
-        )
-
-        # 基础参数
-        sl_params = {
-            "optimizer": getattr(config, "optimizer", "adam"),
-            "learning_rate": config.learning_rate,
-            "batch_size": getattr(config, "batch_size", 32),
-            "epochs": config.epochs,
-            "loss_function": getattr(config, "loss_function", "mse"),
-            "early_stopping": getattr(config, "early_stopping", True),
-            "patience": getattr(config, "patience", 10),
-            "min_delta": getattr(config, "min_delta", 0.001),
-            "validation_split": getattr(config, "validation_split", 0.2),
-        }
-
-        # 从 sl_params 字段中提取额外参数
-        if hasattr(config, "sl_params") and config.sl_params:
-            sl_params.update(config.sl_params)
-
-        # 优化器特定参数
-        if sl_params["optimizer"].lower() == "adam":
-            sl_params.setdefault("beta1", 0.9)
-            sl_params.setdefault("beta2", 0.999)
-            sl_params.setdefault("eps", 1e-8)
-            sl_params.setdefault("weight_decay", 0.0)
-        elif sl_params["optimizer"].lower() == "sgd":
-            sl_params.setdefault("momentum", 0.9)
-            sl_params.setdefault("weight_decay", 0.0)
-            sl_params.setdefault("nesterov", False)
-
-        # 损失函数特定参数
-        if sl_params["loss_function"].lower() == "crossentropy":
-            sl_params.setdefault("label_smoothing", 0.0)
-        elif sl_params["loss_function"].lower() == "bce":
-            sl_params.setdefault("pos_weight", None)
-
-        # 机会主义策略特定参数
-        sl_params.update({
+        return {
             "opportunistic_focus": True,
             "feature_selection": getattr(config, "feature_selection", True),
             "data_augmentation": getattr(config, "data_augmentation", False),
             "class_weights": getattr(config, "class_weights", None),
-        })
-
-        # 审计日志：参数提取完成
-        audit_logger.log(
-            stage="parameter_extraction",
-            event="机会主义监督学习参数提取完成",
-            data={
-                "trace_id": trace_id,
-                "service_name": self.service_name,
-                "training_mode": "sl",
-                "extracted_params_count": len(sl_params),
-                "optimizer": sl_params["optimizer"],
-                "loss_function": sl_params["loss_function"],
-                "epochs": sl_params["epochs"],
-            },
-            trace_id=trace_id,
-        )
-
-        logger.debug(f"提取的监督学习参数: {sl_params}")
-        return sl_params
+        }
 
     def _execute_sl_training(
-        self, config: TrainingConfig, train_loader, val_loader, **kwargs,
+        self,
+        config: TrainingConfig,
+        train_loader,
+        val_loader,
+        **kwargs,
     ) -> TrainingResult:
         """执行监督学习训练 - 机会主义真实实现
 
@@ -1403,7 +1092,7 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
                 val_accuracies.append(val_accuracy)
 
                 logger.info(
-                    f"Epoch {epoch+1}/{epochs}: "
+                    f"Epoch {epoch + 1}/{epochs}: "
                     f"Train Loss: {avg_train_loss:.6f}, Val Loss: {avg_val_loss:.6f}, "
                     f"Train Acc: {train_accuracy:.4f}, Val Acc: {val_accuracy:.4f}",
                 )
@@ -1418,7 +1107,7 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
                         patience_counter += 1
 
                     if patience_counter >= patience:
-                        logger.info(f"早停触发，在第 {epoch+1} 轮停止训练")
+                        logger.info(f"早停触发，在第 {epoch + 1} 轮停止训练")
                         break
 
             # 8. 恢复最佳模型
@@ -1503,8 +1192,7 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
             )
 
     def evaluate(self, test_data, **kwargs) -> dict[str, float]:
-        """评估模型性能 - 机会主义最小实现
-        """
+        """评估模型性能 - 机会主义最小实现"""
         logger.info("开始机会主义模型评估（最小实现）")
 
         try:
@@ -1530,8 +1218,7 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
             return {"error": str(e), "accuracy": 0.0}
 
     def predict(self, input_data, **kwargs):
-        """使用训练好的模型进行预测 - 机会主义最小实现
-        """
+        """使用训练好的模型进行预测 - 机会主义最小实现"""
         logger.info("开始机会主义模型预测（最小实现）")
 
         try:
@@ -1561,99 +1248,11 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
             logger.error(f"机会主义模型预测失败: {e}")
             return {"error": str(e), "signal": "hold", "target_position": 0.0}
 
-    def _perform_health_check(self) -> dict[str, Any]:
-        """执行具体的健康检查逻辑
-
-        Returns:
-            健康状态信息字典，必须包含 'status' 字段
-
-        """
-        health_info = {
-            "status": "healthy",
-            "check_time": datetime.now().isoformat(),
-            "service_name": self.service_name,
-            "details": {},
-        }
-
-        try:
-            # 检查模型持久化管理器状态
-            if self.model_persistence:
-                health_info["details"]["model_persistence"] = "available"
-            else:
-                health_info["details"]["model_persistence"] = "unavailable"
-                health_info["status"] = "degraded"
-
-            # 检查配置状态
-            if hasattr(self, "config") and self.config:
-                health_info["details"]["config"] = "loaded"
-            else:
-                health_info["details"]["config"] = "missing"
-                health_info["status"] = "degraded"
-
-            # 记录健康检查审计
-            self.audit_operation(
-                operation="health_check",
-                result="completed",
-                data={
-                    "status": health_info["status"],
-                    "details": health_info["details"],
-                },
-            )
-
-        except Exception as e:
-            health_info["status"] = "unhealthy"
-            health_info["details"]["error"] = str(e)
-
-            self.audit_exception(
-                operation="health_check",
-                exception=e,
-                additional_data={"health_check_failed": True},
-            )
-
-        return health_info
-
-    def _perform_shutdown(self):
-        """执行具体的关闭逻辑
-
-        子类必须实现此方法来实现特定的关闭处理
-        """
-        try:
-            # 记录关闭开始
-            self.audit_operation(
-                operation="shutdown_start",
-                result="initiated",
-                data={"service_name": self.service_name},
-            )
-
-            # 清理模型持久化资源
-            if hasattr(self, "model_persistence") and self.model_persistence:
-                # 这里可以添加具体的清理逻辑
-                pass
-
-            # 清理配置资源
-            if hasattr(self, "config"):
-                self.config = None
-
-            # 记录关闭完成
-            self.audit_operation(
-                operation="shutdown_complete",
-                result="success",
-                data={"service_name": self.service_name},
-            )
-
-        except Exception as e:
-            self.audit_exception(
-                operation="shutdown",
-                exception=e,
-                additional_data={"shutdown_failed": True},
-            )
-            raise
-
 
 class StableTrainingEngine(UnifiedTrainingEngine):
     """稳健型角色训练引擎
 
-    专注于风险控制和稳定收益，适合保守型投资策略
+    专注于风险控制和稳定收益，适合长期持有策略
     """
 
     # 角色类型标识
@@ -1665,94 +1264,54 @@ class StableTrainingEngine(UnifiedTrainingEngine):
         logger.info(f"初始化稳健型训练引擎，配置: {config}")
 
     def prepare_training_data(self, raw_data: pd.DataFrame, **kwargs) -> tuple[Any, Any]:
-        """准备稳健型训练数据
-        """
-        logger.info("开始准备稳健型训练数据")
-
-        # 应用稳健型特征工程
-        processed_data = self._stable_feature_engineering(raw_data)
-
-        # 创建训练和验证数据集
-        train_size = int(len(processed_data) * (1 - self.config.validation_split))
-        train_data = processed_data[:train_size]
-        val_data = processed_data[train_size:]
-
-        logger.info(f"训练数据准备完成，训练集: {len(train_data)}, 验证集: {len(val_data)}")
-        return train_data, val_data
+        """准备稳健型训练数据（使用基类统一实现）"""
+        return self._prepare_role_training_data(
+            raw_data,
+            self._stable_feature_engineering,
+            "稳健型",
+        )
 
     def create_model(self, **kwargs):
         """构建稳健型模型实例 - 最小实现
         根据配置的模型类型来构建相应的模型
         """
-        logger.info("开始构建稳健型模型（最小实现）")
+        return _create_placeholder_model("稳健型", self.config)
 
-        try:
-            # 最小可运行实现：根据模型类型返回占位模型
-            if self.config.model_type == ModelType.STABLE_BASELINES:
-                # 返回强化学习模型占位符
-                logger.info("创建稳健型强化学习模型占位符")
-                return  # 实际实现中应返回PPO/TRPO等稳定的RL模型
-
-            if self.config.model_type == ModelType.PYTORCH:
-                # 返回PyTorch模型占位符
-                logger.info("创建稳健型PyTorch模型占位符")
-                return  # 实际实现中应返回集成模型或保守的神经网络
-
-            if self.config.model_type == ModelType.NEURAL_NETWORK:
-                # 返回通用神经网络模型占位符
-                logger.info("创建稳健型神经网络模型占位符")
-                return  # 实际实现中应返回通用神经网络模型
-
-            # 默认返回强化学习模型
-            logger.info("使用默认稳健型强化学习模型")
-            return
-
-        except Exception as e:
-            logger.error(f"稳健型模型构建失败: {e}")
-            raise ValueError(f"无法构建稳健型模型: {e}") from e
-
-    def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
-        """创建稳健型交易的强化学习环境
+    def _get_rl_environment_defaults(self) -> dict[str, Any]:
+        """获取稳健型交易的RL环境默认参数
 
         稳健型交易专注于风险控制和稳定收益，因此环境配置偏向：
         - 适中的回溯窗口平衡响应性和稳定性
         - 保守的资金配置
         - 启用风险管理和基本面分析
         """
-        from contracts.rl_environment_contracts import RLEnvironmentConfig, RLEnvironmentType
-        from zcore.evaluation.rl_environment_factory import RLEnvironmentFactory
-
-        # 创建稳健型交易的RL环境配置
-        config = RLEnvironmentConfig(
-            env_type=RLEnvironmentType.TRADING,
-            market_data=data,
-            initial_capital=kwargs.get("initial_capital", 800000),  # 稳健型交易保守资金
-            lookback_window=kwargs.get("lookback_window", 45),  # 平衡的回溯窗口
-            max_position=kwargs.get("max_position", 0.8),  # 保守的最大持仓
-            transaction_cost=kwargs.get("transaction_cost", 0.001),
-            features=kwargs.get("features", [
-                "open", "high", "low", "close", "volume",
-                "ma_10", "ma_20", "rsi", "volatility", "sharpe_ratio",  # 稳健性指标
-            ]),
-            reward_scaling=kwargs.get("reward_scaling", 0.8),  # 保守的奖励缩放
-            action_space_type=kwargs.get("action_space_type", "discrete"),
-            custom_params={
-                "trader_type": "stable",
+        return {
+            "initial_capital": 800000,  # 稳健型交易保守资金
+            "lookback_window": 45,  # 平衡的回溯窗口
+            "max_position": 0.8,  # 保守的最大持仓
+            "transaction_cost": 0.001,
+            "reward_scaling": 0.8,  # 保守的奖励缩放
+            "action_space_type": "discrete",
+            "features": [
+                "open",
+                "high",
+                "low",
+                "close",
+                "volume",
+                "ma_10",
+                "ma_20",
+                "rsi",
+                "volatility",
+                "sharpe_ratio",  # 稳健性指标
+            ],
+            "trader_type": "stable",
+            "custom_params": {
                 "risk_averse": True,
                 "enable_fundamental": True,
                 "fundamental_weight": 0.15,
                 "conservative_trading": True,
-                **kwargs.get("custom_params", {}),
             },
-        )
-
-        # 使用工厂创建环境
-        factory = RLEnvironmentFactory()
-        environment = factory.create_trading_env(config)
-
-        logger.info(f"稳健型RL环境创建成功，数据长度: {len(data)}, "
-                    f"回溯窗口: {config.lookback_window}")
-        return environment
+        }
 
     def _stable_feature_engineering(self, data: pd.DataFrame) -> pd.DataFrame:
         """稳健型特征工程
@@ -1772,26 +1331,31 @@ class StableTrainingEngine(UnifiedTrainingEngine):
         if "close" in data.columns:
             # 多时间框架波动率
             volatility_features = TechnicalIndicators.calculate_volatility(
-                data["close"], windows=[20, 60], method="std",
+                data["close"],
+                windows=[20, 60],
+                method="std",
             )
             for vol_col, vol_series in volatility_features.items():
                 data[vol_col] = vol_series
 
             # 下行风险
             data["downside_risk"] = RiskMetrics.calculate_downside_risk(
-                data["close"].pct_change(), window=60,
+                data["close"].pct_change(),
+                window=60,
             )
 
             # 最大回撤
             data["max_drawdown"] = RiskMetrics.calculate_rolling_max_drawdown(
-                data["close"], window=60,
+                data["close"],
+                window=60,
             )
 
         # 2. 稳定性指标 - 使用共享工具函数
         if "close" in data.columns:
             # 长期移动平均
             ma_features = TechnicalIndicators.calculate_moving_averages(
-                data["close"], windows=[50, 100, 200],
+                data["close"],
+                windows=[50, 100, 200],
             )
             for ma_col, ma_series in ma_features.items():
                 data[ma_col] = ma_series
@@ -1802,7 +1366,8 @@ class StableTrainingEngine(UnifiedTrainingEngine):
 
             # 趋势一致性
             data["trend_consistency"] = TechnicalIndicators.calculate_trend_consistency(
-                data["close"], window=60,
+                data["close"],
+                window=60,
             )
 
         # 3. 防御性信号 - 使用共享工具函数
@@ -1810,7 +1375,10 @@ class StableTrainingEngine(UnifiedTrainingEngine):
             # 支撑阻力强度
             if "high" in data.columns and "low" in data.columns:
                 support_resistance = TechnicalIndicators.calculate_support_resistance_strength(
-                    data["high"], data["low"], data["close"], window=20,
+                    data["high"],
+                    data["low"],
+                    data["close"],
+                    window=20,
                 )
                 data["support_strength"] = support_resistance["support_strength"]
                 data["resistance_strength"] = support_resistance["resistance_strength"]
@@ -1823,13 +1391,16 @@ class StableTrainingEngine(UnifiedTrainingEngine):
         if "volume" in data.columns and "close" in data.columns:
             # 成交量稳定性
             volume_stability = TechnicalIndicators.calculate_volume_stability(
-                data["volume"], window=30,
+                data["volume"],
+                window=30,
             )
             data["volume_stability"] = volume_stability
 
             # 价量配合度
             data["price_volume_correlation"] = FeatureEngineering.create_rolling_correlation(
-                data["close"].pct_change(), data["volume"].pct_change(), window=20,
+                data["close"].pct_change(),
+                data["volume"].pct_change(),
+                window=20,
             )
 
         # 5. 风险调整收益指标 - 使用共享工具函数
@@ -1843,7 +1414,9 @@ class StableTrainingEngine(UnifiedTrainingEngine):
             if "benchmark" in data.columns:
                 benchmark_returns = data["benchmark"].pct_change()
                 data["information_ratio"] = RiskMetrics.calculate_information_ratio(
-                    returns, benchmark_returns, window=60,
+                    returns,
+                    benchmark_returns,
+                    window=60,
                 )
 
         # 6. 数据预处理 - 使用共享工具函数
@@ -1853,8 +1426,7 @@ class StableTrainingEngine(UnifiedTrainingEngine):
         return data
 
     def _execute_rl_training(self, **kwargs) -> TrainingResult:
-        """执行强化学习训练 - 稳健型最小实现
-        """
+        """执行强化学习训练 - 稳健型最小实现"""
         logger.info("开始稳健型强化学习训练（最小实现）")
 
         try:
@@ -1896,8 +1468,7 @@ class StableTrainingEngine(UnifiedTrainingEngine):
             )
 
     def _execute_sl_training(self, train_loader, val_loader, **kwargs) -> TrainingResult:
-        """执行监督学习训练 - 稳健型最小实现
-        """
+        """执行监督学习训练 - 稳健型最小实现"""
         logger.info("开始稳健型监督学习训练（最小实现）")
 
         try:
@@ -1939,8 +1510,7 @@ class StableTrainingEngine(UnifiedTrainingEngine):
             )
 
     def evaluate(self, test_data, **kwargs) -> dict[str, float]:
-        """评估模型性能 - 稳健型最小实现
-        """
+        """评估模型性能 - 稳健型最小实现"""
         logger.info("开始稳健型模型评估（最小实现）")
 
         try:
@@ -1968,8 +1538,7 @@ class StableTrainingEngine(UnifiedTrainingEngine):
             return {"error": str(e), "accuracy": 0.0}
 
     def predict(self, input_data, **kwargs):
-        """使用训练好的模型进行预测 - 稳健型最小实现
-        """
+        """使用训练好的模型进行预测 - 稳健型最小实现"""
         logger.info("开始稳健型模型预测（最小实现）")
 
         try:
@@ -2003,7 +1572,9 @@ class StableTrainingEngine(UnifiedTrainingEngine):
 
 # 工厂函数
 def create_role_training_engine(
-    role_type: RoleType, config: TrainingConfig, role_config: RoleSpecificConfig | None = None,
+    role_type: RoleType,
+    config: TrainingConfig,
+    role_config: RoleSpecificConfig | None = None,
 ) -> UnifiedTrainingEngine:
     """创建角色特定训练引擎的工厂函数
 

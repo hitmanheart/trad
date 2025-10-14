@@ -6,7 +6,7 @@
 主要组件：
 - 门控网络 (Gating Network): 根据市场环境动态分配专家权重
 - 稳定型专家 (Stable Expert): 专注于稳健价值投资
-- 趋势型专家 (Trend Expert): 专注于趋势跟踪策略  
+- 趋势型专家 (Trend Expert): 专注于趋势跟踪策略
 - 机会型专家 (Opportunistic Expert): 专注于短期机会捕捉
 - MoE协调器 (MoE Coordinator): 协调各专家决策，输出最终选股结果
 - 特征构建器 (Feature Builder): 提供统一的特征工程接口

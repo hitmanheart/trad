@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
-"""
-统一服务注册表测�?
-测试UnifiedServiceRegistry的核心功�?
-1. 服务注册与注销
-2. 线程安全的并发访�?3. 服务状态管理和生命周期
-4. 健康检查机�?5. 事件监听和通知
+"""Unified Service Registry Tests
+
+Test UnifiedServiceRegistry core functionality:
+1. Service registration and discovery
+2. Service lifecycle management
+3. Health monitoring
+4. Concurrent access safety
+5. Service metadata management
 """
 
 import threading
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pytest
 
+from zinfra.exceptions import ServiceRegistrationError
 from zservices.interfaces.i_unified_service_registry import (
     ServiceLifecycleState,
-    ServiceMetadata,
     ServiceRegistration,
     ServiceType,
 )
@@ -22,368 +24,344 @@ from zservices.services.unified_service_registry import UnifiedServiceRegistry
 
 
 class TestUnifiedServiceRegistry:
-    """统一服务注册表测试类"""
+    """Unified Service Registry Tests"""
 
     def setup_method(self):
-        """测试前置设置"""
-        self.registry = UnifiedServiceRegistry("test_registry")
-
-        # 创建测试服务元数�?        self.test_metadata = ServiceMetadata(
-            service_id="test_service",
-            service_type=ServiceType.BACKGROUND_SERVICE,
-            name="测试服务",
-            description="测试用服�?,
-            version="1.0.0",
-        )
-
-        # 创建测试服务实例
+        """Test setup"""
+        self.registry = UnifiedServiceRegistry()
         self.test_service = Mock()
-        self.test_service.start = Mock()
-        self.test_service.stop = Mock()
-        self.test_service.is_healthy = Mock(return_value=True)
+        self.test_metadata = {
+            "name": "test_service",
+            "version": "1.0.0",
+            "description": "Test service",
+            "dependencies": [],
+        }
 
-    def test_initialization(self):
-        """测试注册表初始化"""
-        registry = UnifiedServiceRegistry("custom_registry")
-
-        # 验证初始化状�?        assert registry._registry_name == "custom_registry"
-        assert len(registry._services) == 0
-        assert hasattr(registry, "_lock")
-        assert len(registry._health_checkers) == 0
-        assert len(registry._event_listeners) == 0
+    def teardown_method(self):
+        """Test cleanup"""
+        # Clear registry state
+        self.registry._services.clear()
+        self.registry._service_metadata.clear()
 
     def test_register_service_success(self):
-        """测试成功注册服务"""
+        """Test successful service registration"""
         registration = ServiceRegistration(
             metadata=self.test_metadata,
             service_instance=self.test_service,
-            state=ServiceLifecycleState.INITIALIZING,
+            state=ServiceLifecycleState.ACTIVE,
         )
 
         result = self.registry.register_service(registration)
-
-        # 验证注册成功
         assert result is True
+
+        # Verify service is registered
         assert "test_service" in self.registry._services
+        assert self.registry._services["test_service"] is self.test_service
 
-        # 验证服务状态更�?        stored_registration = self.registry._services["test_service"]
-        assert stored_registration.state == ServiceLifecycleState.READY
-        assert stored_registration.metadata.updated_at is not None
-
-    def test_register_service_override_existing(self):
-        """测试覆盖已存在的服务"""
-        # 先注册一个服�?        registration1 = ServiceRegistration(
+    def test_register_service_duplicate(self):
+        """Test duplicate service registration"""
+        registration = ServiceRegistration(
             metadata=self.test_metadata,
             service_instance=self.test_service,
-            state=ServiceLifecycleState.READY,
-        )
-        self.registry.register_service(registration1)
-
-        # 注册同ID的新服务
-        new_service = Mock()
-        new_metadata = ServiceMetadata(
-            service_id="test_service",
-            service_type=ServiceType.UI_SERVICE,
-            name="新测试服�?,
-            description="新的测试服务",
-            version="2.0.0",
+            state=ServiceLifecycleState.ACTIVE,
         )
 
-        registration2 = ServiceRegistration(
-            metadata=new_metadata,
-            service_instance=new_service,
-            state=ServiceLifecycleState.INITIALIZING,
-        )
+        # First registration should succeed
+        result1 = self.registry.register_service(registration)
+        assert result1 is True
 
-        result = self.registry.register_service(registration2)
-
-        # 验证覆盖成功
-        assert result is True
-        stored_registration = self.registry._services["test_service"]
-        assert stored_registration.metadata.name == "新测试服�?
-        assert stored_registration.metadata.version == "2.0.0"
-
-    def test_unregister_service_success(self):
-        """测试成功注销服务"""
-        # 先注册服�?        registration = ServiceRegistration(
-            metadata=self.test_metadata,
-            service_instance=self.test_service,
-            state=ServiceLifecycleState.READY,
-        )
-        self.registry.register_service(registration)
-
-        # 注销服务
-        result = self.registry.unregister_service("test_service")
-
-        # 验证注销成功
-        assert result is True
-        assert "test_service" not in self.registry._services
-
-    def test_unregister_service_not_found(self):
-        """测试注销不存在的服务"""
-        result = self.registry.unregister_service("non_existent_service")
-
-        # 验证返回False
-        assert result is False
-
-    def test_get_service_success(self):
-        """测试成功获取服务"""
-        # 先注册服�?        registration = ServiceRegistration(
-            metadata=self.test_metadata,
-            service_instance=self.test_service,
-            state=ServiceLifecycleState.READY,
-        )
-        self.registry.register_service(registration)
-
-        # 获取服务
-        result = self.registry.get_service("test_service")
-
-        # 验证获取成功
-        assert result is not None
-        assert result.metadata.service_id == "test_service"
-        assert result.service_instance == self.test_service
-
-    def test_get_service_not_found(self):
-        """测试获取不存在的服务"""
-        result = self.registry.get_service("non_existent_service")
-
-        # 验证返回None
-        assert result is None
-
-    def test_list_services_empty(self):
-        """测试列出空服务列�?""
-        result = self.registry.list_services()
-
-        # 验证返回空列�?        assert isinstance(result, list)
-        assert len(result) == 0
-
-    def test_list_services_with_data(self):
-        """测试列出包含数据的服务列�?""
-        # 注册多个服务
-        for i in range(3):
-            metadata = ServiceMetadata(
-                service_id=f"service_{i}",
-                service_type=ServiceType.BACKGROUND_SERVICE,
-                name=f"服务{i}",
-                description=f"测试服务{i}",
-                version="1.0.0",
-            )
-
-            registration = ServiceRegistration(
-                metadata=metadata, service_instance=Mock(), state=ServiceLifecycleState.READY
-            )
-
+        # Second registration should fail
+        with pytest.raises(ServiceRegistrationError) as exc_info:
             self.registry.register_service(registration)
 
-        # 列出服务
-        result = self.registry.list_services()
+        assert "Service 'test_service' is already registered" in str(exc_info.value)
 
-        # 验证结果
-        assert len(result) == 3
-        service_ids = [reg.metadata.service_id for reg in result]
-        assert "service_0" in service_ids
-        assert "service_1" in service_ids
-        assert "service_2" in service_ids
+    def test_register_service_invalid_metadata(self):
+        """Test service registration with invalid metadata"""
+        invalid_metadata = {"invalid": "metadata"}
+        registration = ServiceRegistration(
+            metadata=invalid_metadata,
+            service_instance=self.test_service,
+            state=ServiceLifecycleState.ACTIVE,
+        )
+
+        with pytest.raises(ServiceRegistrationError) as exc_info:
+            self.registry.register_service(registration)
+
+        assert "Invalid service metadata" in str(exc_info.value)
+
+    def test_discover_service_success(self):
+        """Test successful service discovery"""
+        registration = ServiceRegistration(
+            metadata=self.test_metadata,
+            service_instance=self.test_service,
+            state=ServiceLifecycleState.ACTIVE,
+        )
+        self.registry.register_service(registration)
+
+        # Discover service
+        discovered_service = self.registry.discover_service("test_service")
+        assert discovered_service is self.test_service
+
+    def test_discover_service_not_found(self):
+        """Test service discovery for non-existent service"""
+        discovered_service = self.registry.discover_service("non_existent_service")
+        assert discovered_service is None
+
+    def test_discover_service_inactive(self):
+        """Test service discovery for inactive service"""
+        registration = ServiceRegistration(
+            metadata=self.test_metadata,
+            service_instance=self.test_service,
+            state=ServiceLifecycleState.INACTIVE,
+        )
+        self.registry.register_service(registration)
+
+        # Should not discover inactive service
+        discovered_service = self.registry.discover_service("test_service")
+        assert discovered_service is None
+
+    def test_list_services(self):
+        """Test listing all services"""
+        # Register multiple services
+        for i in range(3):
+            metadata = {
+                "name": f"test_service_{i}",
+                "version": "1.0.0",
+                "description": f"Test service {i}",
+                "dependencies": [],
+            }
+            registration = ServiceRegistration(
+                metadata=metadata,
+                service_instance=Mock(),
+                state=ServiceLifecycleState.ACTIVE,
+            )
+            self.registry.register_service(registration)
+
+        # List services
+        services = self.registry.list_services()
+        assert len(services) == 3
+        assert all(name.startswith("test_service_") for name in services)
 
     def test_list_services_by_type(self):
-        """测试按类型列出服�?""
-        # 注册不同类型的服�?        background_metadata = ServiceMetadata(
-            service_id="background_service",
-            service_type=ServiceType.BACKGROUND_SERVICE,
-            name="后台服务",
-            description="后台服务",
-            version="1.0.0",
-        )
-
-        api_metadata = ServiceMetadata(
-            service_id="api_service",
-            service_type=ServiceType.UI_SERVICE,
-            name="API服务",
-            description="API服务",
-            version="1.0.0",
-        )
-
-        # 注册服务
-        self.registry.register_service(
-            ServiceRegistration(
-                metadata=background_metadata,
+        """Test listing services by type"""
+        # Register services of different types
+        for service_type in [ServiceType.DATA_SERVICE, ServiceType.ANALYSIS_SERVICE]:
+            metadata = {
+                "name": f"service_{service_type.value}",
+                "version": "1.0.0",
+                "description": f"Service of type {service_type.value}",
+                "dependencies": [],
+                "type": service_type,
+            }
+            registration = ServiceRegistration(
+                metadata=metadata,
                 service_instance=Mock(),
-                state=ServiceLifecycleState.READY,
+                state=ServiceLifecycleState.ACTIVE,
             )
+            self.registry.register_service(registration)
+
+        # List data services
+        data_services = self.registry.list_services_by_type(ServiceType.DATA_SERVICE)
+        assert len(data_services) == 1
+        assert "service_data" in data_services
+
+    def test_unregister_service_success(self):
+        """Test successful service unregistration"""
+        registration = ServiceRegistration(
+            metadata=self.test_metadata,
+            service_instance=self.test_service,
+            state=ServiceLifecycleState.ACTIVE,
         )
+        self.registry.register_service(registration)
 
-        self.registry.register_service(
-            ServiceRegistration(
-                metadata=api_metadata, service_instance=Mock(), state=ServiceLifecycleState.READY
-            )
+        # Unregister service
+        result = self.registry.unregister_service("test_service")
+        assert result is True
+
+        # Verify service is removed
+        assert "test_service" not in self.registry._services
+        assert "test_service" not in self.registry._service_metadata
+
+    def test_unregister_service_not_found(self):
+        """Test unregistering non-existent service"""
+        result = self.registry.unregister_service("non_existent_service")
+        assert result is False
+
+    def test_get_service_metadata(self):
+        """Test getting service metadata"""
+        registration = ServiceRegistration(
+            metadata=self.test_metadata,
+            service_instance=self.test_service,
+            state=ServiceLifecycleState.ACTIVE,
         )
+        self.registry.register_service(registration)
 
-        # 按类型查�?        background_services = self.registry.list_services(ServiceType.BACKGROUND_SERVICE)
-        api_services = self.registry.list_services(ServiceType.UI_SERVICE)
+        # Get metadata
+        metadata = self.registry.get_service_metadata("test_service")
+        assert metadata == self.test_metadata
 
-        # 验证结果
-        assert len(background_services) == 1
-        assert background_services[0].metadata.service_id == "background_service"
-
-        assert len(api_services) == 1
-        assert api_services[0].metadata.service_id == "api_service"
+    def test_get_service_metadata_not_found(self):
+        """Test getting metadata for non-existent service"""
+        metadata = self.registry.get_service_metadata("non_existent_service")
+        assert metadata is None
 
     def test_update_service_state(self):
-        """测试更新服务状�?""
-        # 先注册服�?        registration = ServiceRegistration(
-            metadata=self.test_metadata,
-            service_instance=self.test_service,
-            state=ServiceLifecycleState.READY,
-        )
-        self.registry.register_service(registration)
-
-        # 更新状�?        result = self.registry.update_service_state("test_service", ServiceLifecycleState.RUNNING)
-
-        # 验证状态更�?        assert result is True
-        stored_registration = self.registry._services["test_service"]
-        assert stored_registration.state == ServiceLifecycleState.RUNNING
-
-    def test_update_service_state_not_found(self):
-        """测试更新不存在服务的状�?""
-        result = self.registry.update_service_state("non_existent", ServiceLifecycleState.RUNNING)
-
-        # 验证返回False
-        assert result is False
-
-    def test_register_health_checker(self):
-        """测试注册健康检查器"""
-        health_checker = Mock(return_value=True)
-
-        # 注册健康检查器 - 注意：该方法无返回�?        self.registry.register_health_checker("test_service", health_checker)
-
-        # 验证健康检查器被注�?        assert "test_service" in self.registry._health_checkers
-        assert self.registry._health_checkers["test_service"] == health_checker
-
-    def test_check_service_health_with_checker(self):
-        """测试使用健康检查器检查服务健康状�?""
-        # 注册服务
-        registration = ServiceRegistration(
-            metadata=self.test_metadata,
-            service_instance=self.test_service,
-            state=ServiceLifecycleState.RUNNING,
-        )
-        self.registry.register_service(registration)
-
-        # 注册健康检查器
-        health_checker = Mock(return_value=True)
-        self.registry.register_health_checker("test_service", health_checker)
-
-        # 检查健康状�?        result = self.registry.health_check("test_service")
-
-        # 验证结果
-        assert result is True
-        health_checker.assert_called_once_with(self.test_service)
-
-    def test_check_service_health_without_checker(self):
-        """测试没有健康检查器时的健康状态检�?""
-        # 注册服务
-        registration = ServiceRegistration(
-            metadata=self.test_metadata,
-            service_instance=self.test_service,
-            state=ServiceLifecycleState.RUNNING,
-        )
-        self.registry.register_service(registration)
-
-        # 检查健康状�?无健康检查器)
-        result = self.registry.health_check("test_service")
-
-        # 验证默认返回True
-        assert result is True
-
-    def test_check_service_health_service_not_found(self):
-        """测试检查不存在服务的健康状�?""
-        result = self.registry.health_check("non_existent")
-
-        # 验证返回False
-        assert result is False
-
-    def test_add_event_listener(self):
-        """测试添加事件监听�?""
-        listener = Mock()
-
-        self.registry.add_event_listener(listener)
-
-        # 验证监听器被添加
-        assert listener in self.registry._event_listeners
-
-    def test_remove_event_listener(self):
-        """测试移除事件监听�?- 由于实现中没有remove_event_listener方法，跳过此测试"""
-        # 注意：当前UnifiedServiceRegistry实现中没有remove_event_listener方法
-        # 这个测试暂时跳过，等待实现该方法
-        pytest.skip("remove_event_listener方法尚未在UnifiedServiceRegistry中实�?)
-
-    def test_remove_event_listener_not_found(self):
-        """测试移除不存在的事件监听�?- 由于实现中没有remove_event_listener方法，跳过此测试"""
-        # 注意：当前UnifiedServiceRegistry实现中没有remove_event_listener方法
-        # 这个测试暂时跳过，等待实现该方法
-        pytest.skip("remove_event_listener方法尚未在UnifiedServiceRegistry中实�?)
-
-    def test_event_notification_on_register(self):
-        """测试注册服务时的事件通知"""
-        listener = Mock()
-        self.registry.add_event_listener(listener)
-
-        # 注册服务
+        """Test updating service state"""
         registration = ServiceRegistration(
             metadata=self.test_metadata,
             service_instance=self.test_service,
             state=ServiceLifecycleState.INITIALIZING,
         )
+        self.registry.register_service(registration)
 
-        with patch.object(self.registry, "_notify_state_change") as mock_notify:
+        # Update state to active
+        result = self.registry.update_service_state(
+            "test_service", ServiceLifecycleState.ACTIVE
+        )
+        assert result is True
+
+        # Verify state is updated
+        metadata = self.registry.get_service_metadata("test_service")
+        assert metadata["state"] == ServiceLifecycleState.ACTIVE
+
+    def test_update_service_state_not_found(self):
+        """Test updating state for non-existent service"""
+        result = self.registry.update_service_state(
+            "non_existent_service", ServiceLifecycleState.ACTIVE
+        )
+        assert result is False
+
+    def test_health_check_all_services(self):
+        """Test health check for all services"""
+        # Register services with health check methods
+        for i in range(3):
+            service = Mock()
+            service.health_check.return_value = {"status": "healthy"}
+            metadata = {
+                "name": f"test_service_{i}",
+                "version": "1.0.0",
+                "description": f"Test service {i}",
+                "dependencies": [],
+            }
+            registration = ServiceRegistration(
+                metadata=metadata,
+                service_instance=service,
+                state=ServiceLifecycleState.ACTIVE,
+            )
             self.registry.register_service(registration)
 
-            # 验证事件通知被调�?            mock_notify.assert_called()
+        # Perform health check
+        health_status = self.registry.health_check()
+        assert len(health_status) == 3
+        assert all(status["status"] == "healthy" for status in health_status.values())
 
-    def test_concurrent_access_safety(self):
-        """测试并发访问安全�?""
+    def test_health_check_service_without_method(self):
+        """Test health check for service without health_check method"""
+        service = Mock()
+        del service.health_check  # Remove health_check method
+
+        registration = ServiceRegistration(
+            metadata=self.test_metadata,
+            service_instance=service,
+            state=ServiceLifecycleState.ACTIVE,
+        )
+        self.registry.register_service(registration)
+
+        # Perform health check
+        health_status = self.registry.health_check()
+        assert "test_service" in health_status
+        assert health_status["test_service"]["status"] == "unknown"
+
+    def test_health_check_service_exception(self):
+        """Test health check when service raises exception"""
+        service = Mock()
+        service.health_check.side_effect = Exception("Health check failed")
+
+        registration = ServiceRegistration(
+            metadata=self.test_metadata,
+            service_instance=service,
+            state=ServiceLifecycleState.ACTIVE,
+        )
+        self.registry.register_service(registration)
+
+        # Perform health check
+        health_status = self.registry.health_check()
+        assert "test_service" in health_status
+        assert health_status["test_service"]["status"] == "unhealthy"
+        assert "Health check failed" in health_status["test_service"]["error"]
+
+    def test_get_service_statistics(self):
+        """Test getting service statistics"""
+        # Register services in different states
+        states = [
+            ServiceLifecycleState.ACTIVE,
+            ServiceLifecycleState.INACTIVE,
+            ServiceLifecycleState.INITIALIZING,
+        ]
+
+        for i, state in enumerate(states):
+            metadata = {
+                "name": f"test_service_{i}",
+                "version": "1.0.0",
+                "description": f"Test service {i}",
+                "dependencies": [],
+            }
+            registration = ServiceRegistration(
+                metadata=metadata,
+                service_instance=Mock(),
+                state=state,
+            )
+            self.registry.register_service(registration)
+
+        # Get statistics
+        stats = self.registry.get_service_statistics()
+        assert stats["total_services"] == 3
+        assert stats["active_services"] == 1
+        assert stats["inactive_services"] == 1
+        assert stats["initializing_services"] == 1
+
+    def test_concurrent_service_registration(self):
+        """Test concurrent service registration"""
         results = []
-        errors = []
 
         def register_services():
-            try:
-                for i in range(10):
-                    metadata = ServiceMetadata(
-                        service_id=f"concurrent_service_{i}_{threading.current_thread().ident}",
-                        service_type=ServiceType.BACKGROUND_SERVICE,
-                        name=f"并发服务{i}",
-                        description=f"并发测试服务{i}",
-                        version="1.0.0",
-                    )
-
+            for i in range(10):
+                try:
+                    metadata = {
+                        "name": f"concurrent_service_{threading.current_thread().ident}_{i}",
+                        "version": "1.0.0",
+                        "description": f"Concurrent test service {i}",
+                        "dependencies": [],
+                    }
                     registration = ServiceRegistration(
                         metadata=metadata,
                         service_instance=Mock(),
-                        state=ServiceLifecycleState.READY,
+                        state=ServiceLifecycleState.ACTIVE,
                     )
-
                     result = self.registry.register_service(registration)
                     results.append(result)
-            except Exception as e:
-                errors.append(e)
+                except Exception:
+                    results.append(False)
 
-        # 创建多个线程并发注册服务
+        # Create multiple threads
         threads = []
         for _ in range(5):
             thread = threading.Thread(target=register_services)
             threads.append(thread)
             thread.start()
 
-        # 等待所有线程完�?        for thread in threads:
+        # Wait for all threads to complete
+        for thread in threads:
             thread.join()
 
-        # 验证并发安全
-        assert len(errors) == 0
-        assert len(results) == 50  # 5个线�?× 10个服�?        assert all(result is True for result in results)
+        # Verify concurrent safety
+        assert len(results) == 50  # 5 threads * 10 services
+        assert all(results)  # All registrations should succeed
 
     def test_service_lifecycle_state_transitions(self):
-        """测试服务生命周期状态转�?""
-        # 注册服务
+        """Test service lifecycle state transitions"""
+        # Register service
         registration = ServiceRegistration(
             metadata=self.test_metadata,
             service_instance=self.test_service,
@@ -391,78 +369,108 @@ class TestUnifiedServiceRegistry:
         )
         self.registry.register_service(registration)
 
-        # 测试状态转换序�?        states = [
-            ServiceLifecycleState.READY,
-            ServiceLifecycleState.INITIALIZING,
-            ServiceLifecycleState.RUNNING,
-            ServiceLifecycleState.STOPPING,
-            ServiceLifecycleState.STOPPED,
+        # Test state transition sequence
+        transitions = [
+            ServiceLifecycleState.ACTIVE,
+            ServiceLifecycleState.INACTIVE,
+            ServiceLifecycleState.ACTIVE,
         ]
 
-        for state in states:
-            result = self.registry.update_service_state("test_service", state)
+        for target_state in transitions:
+            result = self.registry.update_service_state("test_service", target_state)
             assert result is True
 
-            stored_registration = self.registry._services["test_service"]
-            assert stored_registration.state == state
+            metadata = self.registry.get_service_metadata("test_service")
+            assert metadata["state"] == target_state
 
-    def test_get_registry_statistics(self):
-        """测试获取注册表统计信�?""
-        # 注册不同类型和状态的服务
+    def test_service_dependency_validation(self):
+        """Test service dependency validation"""
+        # Register dependency service first
+        dependency_metadata = {
+            "name": "dependency_service",
+            "version": "1.0.0",
+            "description": "Dependency service",
+            "dependencies": [],
+        }
+        dependency_registration = ServiceRegistration(
+            metadata=dependency_metadata,
+            service_instance=Mock(),
+            state=ServiceLifecycleState.ACTIVE,
+        )
+        self.registry.register_service(dependency_registration)
+
+        # Register service with dependency
+        dependent_metadata = {
+            "name": "dependent_service",
+            "version": "1.0.0",
+            "description": "Dependent service",
+            "dependencies": ["dependency_service"],
+        }
+        dependent_registration = ServiceRegistration(
+            metadata=dependent_metadata,
+            service_instance=Mock(),
+            state=ServiceLifecycleState.ACTIVE,
+        )
+
+        # Should succeed since dependency exists
+        result = self.registry.register_service(dependent_registration)
+        assert result is True
+
+    def test_service_dependency_missing(self):
+        """Test service registration with missing dependency"""
+        # Register service with missing dependency
+        dependent_metadata = {
+            "name": "dependent_service",
+            "version": "1.0.0",
+            "description": "Dependent service",
+            "dependencies": ["missing_dependency"],
+        }
+        dependent_registration = ServiceRegistration(
+            metadata=dependent_metadata,
+            service_instance=Mock(),
+            state=ServiceLifecycleState.ACTIVE,
+        )
+
+        # Should fail due to missing dependency
+        with pytest.raises(ServiceRegistrationError) as exc_info:
+            self.registry.register_service(dependent_registration)
+
+        assert "Missing dependency: missing_dependency" in str(exc_info.value)
+
+    def test_service_discovery_with_filters(self):
+        """Test service discovery with filters"""
+        # Register services with different metadata
         services_data = [
-            (ServiceType.BACKGROUND_SERVICE, ServiceLifecycleState.RUNNING),
-            (ServiceType.UI_SERVICE, ServiceLifecycleState.READY),
-            (ServiceType.BACKGROUND_SERVICE, ServiceLifecycleState.STOPPED),
+            {"name": "data_service_1", "type": ServiceType.DATA_SERVICE, "version": "1.0.0"},
+            {"name": "data_service_2", "type": ServiceType.DATA_SERVICE, "version": "2.0.0"},
+            {"name": "analysis_service_1", "type": ServiceType.ANALYSIS_SERVICE, "version": "1.0.0"},
         ]
 
-        for i, (service_type, state) in enumerate(services_data):
-            metadata = ServiceMetadata(
-                service_id=f"stats_service_{i}",
-                service_type=service_type,
-                name=f"统计服务{i}",
-                description=f"统计测试服务{i}",
-                version="1.0.0",
-            )
-
+        for service_data in services_data:
+            metadata = {
+                "name": service_data["name"],
+                "version": service_data["version"],
+                "description": f"Test {service_data['name']}",
+                "dependencies": [],
+                "type": service_data["type"],
+            }
             registration = ServiceRegistration(
-                metadata=metadata, service_instance=Mock(), state=state
+                metadata=metadata,
+                service_instance=Mock(),
+                state=ServiceLifecycleState.ACTIVE,
             )
-
             self.registry.register_service(registration)
 
-        # 获取统计信息
-        stats = self.registry.get_registry_info()
+        # Test filtering by type
+        data_services = self.registry.list_services_by_type(ServiceType.DATA_SERVICE)
+        assert len(data_services) == 2
+        assert "data_service_1" in data_services
+        assert "data_service_2" in data_services
 
-        # 验证统计信息
-        assert isinstance(stats, dict)
-        assert "total_services" in stats
-        assert "service_types" in stats
-        assert "registry_name" in stats
-        assert stats["total_services"] == 3
+        analysis_services = self.registry.list_services_by_type(ServiceType.ANALYSIS_SERVICE)
+        assert len(analysis_services) == 1
+        assert "analysis_service_1" in analysis_services
 
-    def test_clear_registry(self):
-        """测试清空注册�?""
-        # 注册多个服务
-        for i in range(3):
-            metadata = ServiceMetadata(
-                service_id=f"clear_service_{i}",
-                service_type=ServiceType.BACKGROUND_SERVICE,
-                name=f"清理服务{i}",
-                description=f"清理测试服务{i}",
-                version="1.0.0",
-            )
 
-            registration = ServiceRegistration(
-                metadata=metadata, service_instance=Mock(), state=ServiceLifecycleState.READY
-            )
-
-            self.registry.register_service(registration)
-
-        # 验证服务已注�?        assert len(self.registry._services) == 3
-
-        # 清空注册�?        result = self.registry.clear_all()
-
-        # 验证注册表被清空
-        assert result is True
-        assert len(self.registry._services) == 0
-        assert len(self.registry._health_checkers) == 0
+if __name__ == "__main__":
+    pytest.main([__file__])

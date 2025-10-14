@@ -29,15 +29,15 @@ _GLOBAL_CALL_INTERVAL = 60 / 480  # 480 calls per minute
 
 
 class TushareLoader(BaseDataLoader):
-    """Tushare数据源加载器，用于获取股票、指数等金融数据
-    """
+    """Tushare数据源加载器，用于获取股票、指数等金融数据"""
 
     def __init__(self, cfg: TushareConfig):
         """初始化TushareLoader
         Args:
             cfg (TushareConfig): Tushare特定配置
         """
-        super().__init__(cfg)
+        # 调用父类初始化，传递name和config
+        super().__init__(name="TushareLoader", config={})
         self.token = cfg.token
         if not self.token:
             raise ValueError("Tushare token is not configured.")
@@ -57,8 +57,30 @@ class TushareLoader(BaseDataLoader):
             f"(base={self.base_retry_delay}s, max={self.max_retry_delay}s)",
         )
 
+    def _load_data(self, source: str, **kwargs) -> pd.DataFrame:
+        """加载数据的抽象方法实现（BaseDataLoader要求）
+
+        Args:
+            source: 数据源标识（如股票代码）
+            **kwargs: 其他参数
+
+        Returns:
+            加载的数据DataFrame
+        """
+        # 使用_load_from_source实现
+        return self._load_from_source(
+            symbol=source,
+            start_date=kwargs.get("start_date"),
+            end_date=kwargs.get("end_date"),
+            **kwargs,
+        )
+
     def _load_from_source(
-        self, symbol: str, start_date: str = None, end_date: str = None, **kwargs,
+        self,
+        symbol: str,
+        start_date: str = None,
+        end_date: str = None,
+        **kwargs,
     ) -> pd.DataFrame:
         """从Tushare数据源加载数据的抽象方法实现
 
@@ -157,7 +179,12 @@ class TushareLoader(BaseDataLoader):
         return symbol
 
     def load_stock_daily(
-        self, symbol: str, start_date: str, end_date: str, adjust: str = "qfq", **kwargs,
+        self,
+        symbol: str,
+        start_date: str,
+        end_date: str,
+        adjust: str = "qfq",
+        **kwargs,
     ) -> pd.DataFrame | None:
         """从Tushare获取A股日线行情数据
         Args:
@@ -198,7 +225,11 @@ class TushareLoader(BaseDataLoader):
         )
 
     def load_stock_data(
-        self, symbol: str, start_date: str, end_date: str, **kwargs,
+        self,
+        symbol: str,
+        start_date: str,
+        end_date: str,
+        **kwargs,
     ) -> pd.DataFrame | None:
         """获取股票数据（别名方法，用于保持接口兼容）
         Args:
@@ -214,10 +245,14 @@ class TushareLoader(BaseDataLoader):
         return self.load_stock_daily(symbol, start_date, end_date, **kwargs)
 
     def load_stock_minute(
-        self, symbol: str, start_date: str, end_date: str, freq: str = "1min", **kwargs,
+        self,
+        symbol: str,
+        start_date: str,
+        end_date: str,
+        freq: str = "1min",
+        **kwargs,
     ) -> pd.DataFrame | None:
-        """从Tushare获取A股分钟行情数据
-        """
+        """从Tushare获取A股分钟行情数据"""
         ts_code = self._to_ts_symbol(symbol)
         max_attempts = self.rate_limit_retry_count
 
@@ -269,7 +304,11 @@ class TushareLoader(BaseDataLoader):
         return None
 
     def load_index_daily(
-        self, symbol: str, start_date: str, end_date: str, **kwargs,
+        self,
+        symbol: str,
+        start_date: str,
+        end_date: str,
+        **kwargs,
     ) -> pd.DataFrame | None:
         """加载指数日线数据
         Args:
@@ -285,7 +324,12 @@ class TushareLoader(BaseDataLoader):
         return self._load_index_data_impl(symbol, start_date, end_date, **kwargs)
 
     def load_index_data(
-        self, symbol: str, start_date: str, end_date: str, frequency: str = "daily", **kwargs,
+        self,
+        symbol: str,
+        start_date: str,
+        end_date: str,
+        frequency: str = "daily",
+        **kwargs,
     ) -> pd.DataFrame | None:
         """加载指数数据（兼容接口）"""
         if frequency == "daily":
@@ -293,10 +337,13 @@ class TushareLoader(BaseDataLoader):
         raise ValueError(f"不支持的频率: {frequency}")
 
     def _load_index_data_impl(
-        self, symbol: str, start_date: str, end_date: str, **kwargs,
+        self,
+        symbol: str,
+        start_date: str,
+        end_date: str,
+        **kwargs,
     ) -> pd.DataFrame | None:
-        """从Tushare获取指数日线行情数据
-        """
+        """从Tushare获取指数日线行情数据"""
         ts_code = self._to_ts_symbol(symbol)
         max_attempts = self.rate_limit_retry_count
 
@@ -312,7 +359,9 @@ class TushareLoader(BaseDataLoader):
                 )
                 self._wait_rate_limit()
                 df = self.pro.index_daily(
-                    ts_code=ts_code, start_date=formatted_start_date, end_date=formatted_end_date,
+                    ts_code=ts_code,
+                    start_date=formatted_start_date,
+                    end_date=formatted_end_date,
                 )
 
                 if df.empty:
@@ -404,7 +453,11 @@ class TushareLoader(BaseDataLoader):
         return self.load_stock_basic(**kwargs)
 
     def get_fund_data(
-        self, start_date: str, end_date: str, data_types: list = None, **kwargs,
+        self,
+        start_date: str,
+        end_date: str,
+        data_types: list = None,
+        **kwargs,
     ) -> dict:
         """从Tushare获取资金数据，包括融资融券、大宗交易、北向资金等
         重构后使用处理器模式，降低复杂度并提高可维护性
@@ -449,7 +502,10 @@ class TushareLoader(BaseDataLoader):
         for data_type in data_types:
             try:
                 processor = FundDataProcessorFactory.create_processor(
-                    data_type, self.pro, rate_limiter, self.rate_limit_retry_count,
+                    data_type,
+                    self.pro,
+                    rate_limiter,
+                    self.rate_limit_retry_count,
                 )
                 result[data_type] = processor.process(start_date, end_date, **kwargs)
             except Exception as e:
@@ -506,7 +562,9 @@ class TushareLoader(BaseDataLoader):
                         for symbol in symbols:
                             ts_code = self._to_ts_symbol(symbol)
                             basic_df = self.pro.daily_basic(
-                                ts_code=ts_code, start_date=start_date, end_date=end_date,
+                                ts_code=ts_code,
+                                start_date=start_date,
+                                end_date=end_date,
                             )
                             if not basic_df.empty:
                                 all_basic_data.append(basic_df)
@@ -571,7 +629,9 @@ class TushareLoader(BaseDataLoader):
                         for symbol in symbols:
                             ts_code = self._to_ts_symbol(symbol)
                             float_df = self.pro.share_float(
-                                ts_code=ts_code, start_date=start_date, end_date=end_date,
+                                ts_code=ts_code,
+                                start_date=start_date,
+                                end_date=end_date,
                             )
                             if not float_df.empty:
                                 all_float_data.append(float_df)
@@ -649,7 +709,10 @@ class TushareLoader(BaseDataLoader):
 
             # 获取股本数据存储路径
             fundamental_path = UnifiedDataManager.get_data_path(
-                "unified", "raw", "stock", "fundamental",
+                "unified",
+                "raw",
+                "stock",
+                "fundamental",
             )
             os.makedirs(fundamental_path, exist_ok=True)
 
@@ -691,7 +754,11 @@ class TushareLoader(BaseDataLoader):
             # 不抛出异常，避免影响数据获取功能
 
     def get_daily_basic_data(
-        self, symbols: list[str], start_date: str, end_date: str, save_to_file: bool = True,
+        self,
+        symbols: list[str],
+        start_date: str,
+        end_date: str,
+        save_to_file: bool = True,
     ) -> pd.DataFrame | None:
         """便捷方法用于获取股票基本面数据(daily_basic)
 
@@ -719,7 +786,11 @@ class TushareLoader(BaseDataLoader):
         ).get("daily_basic")
 
     def get_share_float_data(
-        self, symbols: list[str], start_date: str, end_date: str, save_to_file: bool = True,
+        self,
+        symbols: list[str],
+        start_date: str,
+        end_date: str,
+        save_to_file: bool = True,
     ) -> pd.DataFrame | None:
         """便捷方法用于获取限售股解禁数据(share_float)
         注意此接口为T0000级别权限
@@ -791,7 +862,7 @@ class TushareLoader(BaseDataLoader):
 
             except Exception as e:
                 if attempt < max_attempts - 1:
-                    delay = min(self.base_retry_delay * (2 ** attempt), self.max_retry_delay)
+                    delay = min(self.base_retry_delay * (2**attempt), self.max_retry_delay)
                     logger.warning(
                         f"获取龙虎榜数据失败 "
                         f"(尝试 {attempt + 1}/{max_attempts}): {e}, {delay}秒后重试",
@@ -839,7 +910,8 @@ class TushareLoader(BaseDataLoader):
                 if df is not None and not df.empty:
                     # 数据格式标准化
                     df = self.mapper.standardize_dataframe(
-                        df, StandardDataFormat.ENHANCED_MONEY_FLOW,
+                        df,
+                        StandardDataFormat.ENHANCED_MONEY_FLOW,
                     )
                     logger.info(
                         f"成功获取增强资金流数据: {symbol} "
@@ -851,7 +923,7 @@ class TushareLoader(BaseDataLoader):
 
             except Exception as e:
                 if attempt < max_attempts - 1:
-                    delay = min(self.base_retry_delay * (2 ** attempt), self.max_retry_delay)
+                    delay = min(self.base_retry_delay * (2**attempt), self.max_retry_delay)
                     logger.warning(
                         f"获取增强资金流数据失败 "
                         f"(尝试 {attempt + 1}/{max_attempts}): {e}, {delay}秒后重试",

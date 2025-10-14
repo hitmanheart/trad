@@ -10,19 +10,25 @@ from zservices.autogen.generated_strategy import GeneratedStrategy
 from .search_space import StrategySearchSpace
 
 logger = logging.getLogger(__name__)
+
+
 class StrategyGenerator:
     """
-    负责根据预定义的组件,自动生成完整的交易策略配�?    """
+    负责根据预定义的组件,自动生成完整的交易策略配置
+    """
+
     def __init__(self, search_space: StrategySearchSpace):
         """
         初始化生成器
         :param search_space: 一个定义了策略生成搜索空间的StrategySearchSpace对象
         """
         self.search_space = self._convert_search_space(search_space)
+
     def _convert_search_space(self, search_space_obj: StrategySearchSpace) -> dict:
-        """将StrategySearchSpace对象转换为生成器期望的字典格�?""
+        """将StrategySearchSpace对象转换为生成器期望的字典格式"""
         indicators = {}
-        # 合并所有指标空�?        all_indicator_spaces = (
+        # 合并所有指标空间
+        all_indicator_spaces = (
             search_space_obj.entry_signals
             + search_space_obj.exit_signals
             + search_space_obj.stop_loss_rules
@@ -33,7 +39,8 @@ class StrategyGenerator:
                 "indicator_class": ind_space.indicator_class,
                 "params": {p.name: p.range for p in ind_space.parameters},
             }
-        # 预定义买卖条�?        buy_conditions = [
+        # 预定义买卖条件
+        buy_conditions = [
             ("RSI", "<", 30),
             ("MACD", ">", 0),
             ("CCI", "<", -100),
@@ -49,6 +56,7 @@ class StrategyGenerator:
             "sell_conditions": sell_conditions,
             "symbols": ["AAPL", "GOOG", "MSFT"],  # 默认标的
         }
+
     def _resolve_conditions(
         self, conditions_sample: list[tuple[str, str, Any]], indicator_map: dict[str, list[str]]
     ) -> list[tuple[str, str, Any]]:
@@ -56,7 +64,8 @@ class StrategyGenerator:
         resolved = []
         for cond in conditions_sample:
             indicator_name, operator, value_or_indicator = cond
-            # 解析主指�?            if indicator_name not in indicator_map:
+            # 解析主指标
+            if indicator_name not in indicator_map:
                 continue  # 跳过不存在的指标
             instance_id = secrets.choice(indicator_map[indicator_name])
             # 解析右侧值或指标
@@ -64,14 +73,18 @@ class StrategyGenerator:
                 value_instance_id = secrets.choice(indicator_map[value_or_indicator])
                 resolved.append((instance_id, operator, value_instance_id))
             else:
-                # 字面�?                resolved.append((instance_id, operator, value_or_indicator))
+                # 字面值
+                resolved.append((instance_id, operator, value_or_indicator))
         return resolved
+
     def generate(self, strategy_id: str) -> GeneratedStrategy:
         """
-        生成一个新的策略配置实�?        :param strategy_id: 新生成策略的唯一标识
+        生成一个新的策略配置实例
+        :param strategy_id: 新生成策略的唯一标识
         :return: 一个GeneratedStrategy数据类的实例
         """
-        max_attempts = 100  # 最大尝试次数限�?        for _ in range(max_attempts):
+        max_attempts = 100  # 最大尝试次数限制
+        for _ in range(max_attempts):
             # 1. 生成指标实例配置
             num_indicators = secrets.randbelow(min(len(self.search_space["indicators"]), 5)) + 1
             indicator_names_to_use = random.sample(
@@ -85,7 +98,7 @@ class StrategyGenerator:
                 indicator_params = {
                     "name": name,
                     "id": instance_id,
-                    "indicator_class": indicator_data.get("indicator_class")
+                    "indicator_class": indicator_data.get("indicator_class"),
                 }
                 # 生成参数
                 params_space = indicator_data.get("params", {})
@@ -121,17 +134,17 @@ class StrategyGenerator:
                     "params": {
                         "indicators": indicators_config,
                         "buy_logic": {"operator": "AND", "conditions": buy_conditions},
-                        "sell_logic": {"operator": "AND", "conditions": sell_conditions}
-                    }
+                        "sell_logic": {"operator": "AND", "conditions": sell_conditions},
+                    },
                 }
                 return GeneratedStrategy(
                     strategy_id=strategy_id,
                     content=strategy_content,
                     language="python",
                     parameters=strategy_content["params"],
-                    symbols=self.search_space.get("symbols", ["AAPL", "GOOG"])
+                    symbols=self.search_space.get("symbols", ["AAPL", "GOOG"]),
                 )
-        # 如果尝试了最大次数仍未成�?生成一个简单的策略
+        # 如果尝试了最大次数仍未成功
         logger.warning(
             f"Failed to generate valid strategy after {max_attempts} attempts, "
             "returning a simple one"
@@ -140,14 +153,17 @@ class StrategyGenerator:
             parameters={
                 "indicators": [],
                 "buy_logic": {"operator": "AND", "conditions": []},
-                "sell_logic": {"operator": "AND", "conditions": []}
+                "sell_logic": {"operator": "AND", "conditions": []},
             },
-            symbols=self.search_space.get("symbols", ["AAPL", "GOOG"])
+            symbols=self.search_space.get("symbols", ["AAPL", "GOOG"]),
         )
+
     def mutate(self, strategy: GeneratedStrategy, max_retries: int = 10) -> GeneratedStrategy:
         """
-        对给定的策略进行变异,生成一个新的策略配置实�?        :param strategy: 要变异的原始策略
-        :param max_retries: 放弃之前尝试变异的次�?        :return: 一个新的、经过变异的GeneratedStrategy实例,如果失败则返回原始策略的副本
+        对给定的策略进行变异,生成一个新的策略配置实例
+        :param strategy: 要变异的原始策略
+        :param max_retries: 放弃之前尝试变异的次数
+        :return: 一个新的、经过变异的GeneratedStrategy实例,如果失败则返回原始策略的副本
         """
         for _ in range(max_retries):
             mutated_strategy = copy.deepcopy(strategy)
@@ -169,7 +185,8 @@ class StrategyGenerator:
             success = operator_func(mutated_strategy)
             if success:
                 mutated_strategy.last_updated_timestamp = datetime.utcnow()
-                # 验证并修复条�?                available_ids = [ind["id"] for ind in params.get("indicators", [])]
+                # 验证并修复条件
+                available_ids = [ind["id"] for ind in params.get("indicators", [])]
                 if params.get("buy_logic", {}).get("conditions"):
                     params["buy_logic"]["conditions"] = self._validate_and_repair_conditions(
                         params["buy_logic"]["conditions"], available_ids
@@ -178,13 +195,15 @@ class StrategyGenerator:
                     params["sell_logic"]["conditions"] = self._validate_and_repair_conditions(
                         params["sell_logic"]["conditions"], available_ids
                     )
-                # 确保逻辑不为�?                if params.get("buy_logic", {}).get("conditions") and params.get("sell_logic", {}
+                # 确保逻辑不为空
+                if params.get("buy_logic", {}).get("conditions") and params.get(
+                    "sell_logic", {}
                 ).get("conditions"):
                     # 更新内容
                     strategy_content = {
                         "class": "autogen.generated_strategy.GeneratedStrategy",
                         "symbols": self.search_space.get("symbols", ["AAPL", "GOOG"]),
-                        "params": params
+                        "params": params,
                     }
                     mutated_strategy.content = strategy_content
                     mutated_strategy.last_updated_timestamp = datetime.utcnow()
@@ -193,7 +212,7 @@ class StrategyGenerator:
         strategy_content = {
             "class": "autogen.generated_strategy.GeneratedStrategy",
             "symbols": self.search_space.get("symbols", ["AAPL", "GOOG"]),
-            "params": copy.deepcopy(strategy.parameters)
+            "params": copy.deepcopy(strategy.parameters),
         }
         return GeneratedStrategy(
             strategy_id=strategy.strategy_id,
@@ -204,13 +223,15 @@ class StrategyGenerator:
             creation_timestamp=strategy.creation_timestamp,
             last_updated_timestamp=datetime.utcnow(),
         )
+
     def _mutate_indicator_parameter(self, strategy: GeneratedStrategy) -> bool:
         """变异指标参数"""
         params = strategy.parameters
         indicators = params.get("indicators", [])
         if not indicators:
             return False
-        # 随机选择一个指�?        indicator = random.choice(indicators)
+        # 随机选择一个指标
+        indicator = random.choice(indicators)
         indicator_name = indicator["name"]
         if indicator_name not in self.search_space["indicators"]:
             return False
@@ -219,14 +240,17 @@ class StrategyGenerator:
         mutable_params = [p for p in param_space if p in indicator]
         if not mutable_params:
             return False
-        # 随机选择一个参数进行变�?        param_name = random.choice(mutable_params)
+        # 随机选择一个参数进行变异
+        param_name = random.choice(mutable_params)
         new_value = secrets.choice(param_space[param_name])
         indicator[param_name] = new_value
         return True
+
     def _mutate_add_condition(self, strategy: GeneratedStrategy) -> bool:
         """添加条件"""
         params = strategy.parameters
-        # 随机选择添加买入或卖出条�?        if random.choice([True, False]):
+        # 随机选择添加买入或卖出条件
+        if random.choice([True, False]):
             target = "buy_logic"
             conditions_pool = self.search_space.get("buy_conditions", [])
         else:
@@ -250,27 +274,34 @@ class StrategyGenerator:
             params[target] = {"operator": "AND", "conditions": []}
         params[target]["conditions"].extend(resolved_condition)
         return True
+
     def _mutate_remove_condition(self, strategy: GeneratedStrategy) -> bool:
         """移除条件"""
         params = strategy.parameters
-        # 随机选择移除买入或卖出条�?        if random.choice([True, False]):
+        # 随机选择移除买入或卖出条件
+        if random.choice([True, False]):
             target = "buy_logic"
         else:
             target = "sell_logic"
         if target not in params or not params[target].get("conditions"):
             return False
         conditions = params[target]["conditions"]
-        if len(conditions) <= 1:  # 至少保留一个条�?            return False
-        # 随机移除一个条�?        conditions.remove(random.choice(conditions))
+        if len(conditions) <= 1:  # 至少保留一个条件
+            return False
+        # 随机移除一个条件
+        conditions.remove(random.choice(conditions))
         return True
+
     def _mutate_env_affinity(self, strategy: GeneratedStrategy) -> bool:
-        """变异环境亲和�?""
+        """变异环境亲和度"""
         environments = ["stable", "trend", "opportunistic", "explorer"]
-        # 随机调整一个环境的亲和�?        if strategy.env_affinity:
+        # 随机调整一个环境的亲和度
+        if strategy.env_affinity:
             env_to_mutate = random.choice(list(strategy.env_affinity.keys()))
             new_value = random.uniform(0, 1)
             strategy.env_affinity[env_to_mutate] = new_value
-            # 重新归一�?            total = sum(strategy.env_affinity.values())
+            # 重新归一化
+            total = sum(strategy.env_affinity.values())
             strategy.env_affinity = {k: v / total for k, v in strategy.env_affinity.items()}
         else:
             # 初始化亲和度
@@ -278,6 +309,7 @@ class StrategyGenerator:
             total = sum(affinity_scores.values())
             strategy.env_affinity = {env: score / total for env, score in affinity_scores.items()}
         return True
+
     def _mutate_add_indicator(self, strategy: GeneratedStrategy) -> bool:
         """添加指标"""
         params = strategy.parameters
@@ -290,7 +322,7 @@ class StrategyGenerator:
         new_indicator = {
             "name": new_indicator_name,
             "id": instance_id,
-            "indicator_class": indicator_data.get("indicator_class")
+            "indicator_class": indicator_data.get("indicator_class"),
         }
         # 生成参数
         params_space = indicator_data.get("params", {})
@@ -299,12 +331,15 @@ class StrategyGenerator:
                 new_indicator[param_name] = secrets.choice(values)
         params.setdefault("indicators", []).append(new_indicator)
         return True
+
     def _mutate_remove_indicator(self, strategy: GeneratedStrategy) -> bool:
         """移除指标"""
         params = strategy.parameters
         indicators = params.get("indicators", [])
-        if len(indicators) <= 1:  # 至少保留一个指�?            return False
-        # 随机移除一个指�?        removed_indicator = random.choice(indicators)
+        if len(indicators) <= 1:  # 至少保留一个指标
+            return False
+        # 随机移除一个指标
+        removed_indicator = random.choice(indicators)
         indicators.remove(removed_indicator)
         # 移除相关条件
         removed_id = removed_indicator["id"]
@@ -314,10 +349,11 @@ class StrategyGenerator:
                     cond for cond in params[logic_type]["conditions"] if removed_id not in str(cond)
                 ]
         return True
+
     def _validate_and_repair_conditions(
         self, conditions: list[tuple[str, str, Any]], available_ids: list[str]
     ) -> list[tuple[str, str, Any]]:
-        """验证并修复条件中的指标引�?""
+        """验证并修复条件中的指标引用"""
         if not conditions:
             return []
         repaired_conditions = []
@@ -328,18 +364,20 @@ class StrategyGenerator:
             # 验证指标ID是否存在
             if indicator_id not in available_ids:
                 continue
-            # 如果是指标引�?验证被引指标是否存在
+            # 如果是指标引用,验证被引指标是否存在
             if isinstance(value, str) and value not in available_ids:
                 continue
             repaired_conditions.append(cond)
-        # 确保至少有一个条�?        if not repaired_conditions and available_ids:
+        # 确保至少有一个条件
+        if not repaired_conditions and available_ids:
             # 添加一个简单的条件
             indicator_id = random.choice(available_ids)
             repaired_conditions.append((indicator_id, ">", 0))
         return repaired_conditions
+
     def _select_mutation_operator(self, individual: GeneratedStrategy) -> str:
         """选择变异算子
-        
+
         Args:
             individual: 个体策略
         Returns:
@@ -347,6 +385,7 @@ class StrategyGenerator:
         """
         operators = ["mutate_parameter", "add_condition", "remove_condition"]
         return random.choice(operators)
+
     def _execute_mutation(self, individual: GeneratedStrategy, operator: str) -> GeneratedStrategy:
         """执行变异操作
         Args:
@@ -356,7 +395,8 @@ class StrategyGenerator:
             变异后的个体
         """
         try:
-            # 这里应该根据operator调用相应的变异函�?            # 暂时返回个体作为占位实现
+            # 这里应该根据operator调用相应的变异函数
+            # 暂时返回个体作为占位实现
             logger.info(f"成功对个体{individual.strategy_id}执行变异操作")
             return individual
         except Exception as e:

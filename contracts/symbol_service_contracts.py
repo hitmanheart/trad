@@ -53,13 +53,13 @@ class IUnifiedSymbolService(ABC):
     @abstractmethod
     def get_stock_symbols(self, config: SymbolServiceConfig | None = None) -> SymbolResult:
         """获取股票符号列表
-        
+
         Args:
             config: 服务配置，为None时使用默认配置
-            
+
         Returns:
             SymbolResult: 包含股票符号列表的结果对象
-            
+
         Raises:
             ValueError: 配置参数无效
             RuntimeError: 获取符号失败
@@ -69,13 +69,13 @@ class IUnifiedSymbolService(ABC):
     @abstractmethod
     def get_index_symbols(self, config: SymbolServiceConfig | None = None) -> SymbolResult:
         """获取指数符号列表
-        
+
         Args:
             config: 服务配置，为None时使用默认配置
-            
+
         Returns:
             SymbolResult: 包含指数符号列表的结果对象
-            
+
         Raises:
             ValueError: 配置参数无效
             RuntimeError: 获取符号失败
@@ -85,13 +85,13 @@ class IUnifiedSymbolService(ABC):
     @abstractmethod
     def get_all_symbols(self, config: SymbolServiceConfig | None = None) -> SymbolResult:
         """获取所有符号列表（股票+指数）
-        
+
         Args:
             config: 服务配置，为None时使用默认配置
-            
+
         Returns:
             SymbolResult: 包含所有符号列表的结果对象
-            
+
         Raises:
             ValueError: 配置参数无效
             RuntimeError: 获取符号失败
@@ -101,10 +101,10 @@ class IUnifiedSymbolService(ABC):
     @abstractmethod
     def validate_symbol_format(self, symbol: str) -> bool:
         """验证符号格式是否符合标准
-        
+
         Args:
             symbol: 待验证的符号
-            
+
         Returns:
             bool: 格式是否正确（符合XXXXXX.XX标准）
 
@@ -113,7 +113,7 @@ class IUnifiedSymbolService(ABC):
     @abstractmethod
     def get_service_status(self) -> dict[str, Any]:
         """获取服务状态信息
-        
+
         Returns:
             dict: 包含服务状态的字典
 

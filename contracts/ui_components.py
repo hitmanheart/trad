@@ -61,7 +61,7 @@ class SubPageComponent(ABC):
     @abstractmethod
     def render(self, context: RenderContext) -> None:
         """渲染组件内容
-        
+
         Args:
             context: 渲染上下文，包含页面信息和用户数据
 
@@ -70,7 +70,7 @@ class SubPageComponent(ABC):
     @abstractmethod
     def validate_dependencies(self) -> bool:
         """验证组件依赖是否满足
-        
+
         Returns:
             bool: 依赖验证结果
 
@@ -78,7 +78,7 @@ class SubPageComponent(ABC):
 
     def inject_service(self, service_name: str, service_instance: Any) -> None:
         """注入服务依赖
-        
+
         Args:
             service_name: 服务名称
             service_instance: 服务实例
@@ -88,13 +88,13 @@ class SubPageComponent(ABC):
 
     def get_service(self, service_name: str) -> Any:
         """获取注入的服务
-        
+
         Args:
             service_name: 服务名称
-            
+
         Returns:
             Any: 服务实例
-            
+
         Raises:
             KeyError: 服务未注册时抛出
 
@@ -105,7 +105,7 @@ class SubPageComponent(ABC):
 
     def activate(self) -> bool:
         """激活组件
-        
+
         Returns:
             bool: 激活是否成功
 
@@ -136,11 +136,11 @@ class ExtendedPageFactory:
         component: SubPageComponent,
     ) -> bool:
         """注册子组件到指定页面
-        
+
         Args:
             parent_page: 父页面名称
             component: 子组件实例
-            
+
         Returns:
             bool: 注册是否成功
 
@@ -148,10 +148,10 @@ class ExtendedPageFactory:
 
     def get_sub_components(self, page_name: str) -> list[SubPageComponent]:
         """获取指定页面的所有子组件
-        
+
         Args:
             page_name: 页面名称
-            
+
         Returns:
             List[SubPageComponent]: 子组件列表
 
@@ -163,7 +163,7 @@ class ExtendedPageFactory:
         context: RenderContext,
     ) -> None:
         """渲染页面及其子组件
-        
+
         Args:
             page_name: 页面名称
             context: 渲染上下文

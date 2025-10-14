@@ -71,7 +71,7 @@ class ModelEvaluation:
 
 
 class ModelRegistry:
-    """模型注册�?- 管理模型版本和元数据"""
+    """模型注册器 - 管理模型版本和元数据"""
 
     def __init__(self, registry_path: str = "models/registry"):
         self.registry_path = Path(registry_path)
@@ -112,7 +112,8 @@ class ModelRegistry:
         if tags:
             versions = [v for v in versions if any(tag in v.tags for tag in tags)]
 
-        # 按创建时间排�?        versions.sort(key=lambda x: x.created_at, reverse=True)
+        # 按创建时间排序
+        versions.sort(key=lambda x: x.created_at, reverse=True)
 
         return versions[:limit]
 
@@ -122,7 +123,7 @@ class ModelRegistry:
         metric: str = "accuracy",
         evaluation_type: str = "validation",
     ) -> ModelVersion | None:
-        """获取最佳模型版�?""
+        """获取最佳模型版本"""
 
         best_version = None
         best_score = -float('inf')
@@ -131,7 +132,8 @@ class ModelRegistry:
             if version.model_type != model_type:
                 continue
 
-            # 查找对应的评估结�?            version_evaluations = [
+            # 查找对应的评估结果
+            version_evaluations = [
                 e for e in self.evaluations.values()
                 if e.version_id == version.version_id and e.evaluation_type == evaluation_type
             ]
@@ -218,7 +220,7 @@ class ModelRegistry:
         logger.info(f"添加评估结果: {evaluation.evaluation_id}")
 
     def get_evaluations(self, version_id: str) -> list[ModelEvaluation]:
-        """获取模型的评估结�?""
+        """获取模型的评估结果"""
         return [
             e for e in self.evaluations.values()
             if e.version_id == version_id
@@ -337,12 +339,13 @@ class ModelRegistry:
 
     def get_current_version(self, model_type: str) -> ModelVersion | None:
         """获取当前模型版本"""
-        # 简化实现：返回最新版�?        versions = self.list_versions(model_type=model_type, limit=1)
+        # 简化实现：返回最新版本
+        versions = self.list_versions(model_type=model_type, limit=1)
         return versions[0] if versions else None
 
 
 class ModelManager:
-    """模型管理�?- 统一的模型管理接�?""
+    """模型管理器 - 统一的模型管理接口"""
 
     def __init__(self, registry_path: str = "models/registry"):
         self.registry = ModelRegistry(registry_path)
@@ -357,7 +360,7 @@ class ModelManager:
         description: str = "",
         tags: list[str] | None = None,
     ) -> str:
-        """训练新模�?""
+        """训练新模型"""
 
         # 生成任务ID
         job_id = self._generate_job_id()
@@ -373,7 +376,8 @@ class ModelManager:
         self.registry.create_training_job(job)
 
         try:
-            # 更新任务状�?            self.registry.update_training_job(job_id, {
+            # 更新任务状态
+            self.registry.update_training_job(job_id, {
                 'status': 'running',
                 'started_at': datetime.now(),
             })
@@ -418,7 +422,8 @@ class ModelManager:
             if validation_data is not None:
                 self._evaluate_model(version_id, validation_data, "validation")
 
-            # 更新任务状�?            self.registry.update_training_job(job_id, {
+            # 更新任务状态
+            self.registry.update_training_job(job_id, {
                 'status': 'completed',
                 'completed_at': datetime.now(),
                 'progress': 1.0,
@@ -432,7 +437,8 @@ class ModelManager:
         except Exception as e:
             logger.error(f"模型训练失败: {e}")
 
-            # 更新任务状�?            self.registry.update_training_job(job_id, {
+            # 更新任务状态
+            self.registry.update_training_job(job_id, {
                 'status': 'failed',
                 'completed_at': datetime.now(),
                 'error_message': str(e),
@@ -445,12 +451,12 @@ class ModelManager:
 
         version = self.registry.get_version(version_id)
         if not version:
-            logger.error(f"未找到模型版�? {version_id}")
+            logger.error(f"未找到模型版本: {version_id}")
             return None
 
         model_path = self.models_dir / f"{version_id}.pkl"
         if not model_path.exists():
-            logger.error(f"模型文件不存�? {model_path}")
+            logger.error(f"模型文件不存在: {model_path}")
             return None
 
         try:
@@ -459,7 +465,8 @@ class ModelManager:
             if isinstance(config_data, dict):
                 config = ModelConfig(**config_data)
             else:
-                # 如果config_data不是字典，使用默认配�?                config = ModelConfig()
+                # 如果config_data不是字典，使用默认配置
+                config = ModelConfig()
             model = KMeansTransformerModel(config)
 
             # 加载模型
@@ -514,13 +521,14 @@ class ModelManager:
         return results
 
     def get_model_lineage(self, version_id: str) -> dict[str, Any]:
-        """获取模型血缘关�?""
+        """获取模型血缘关系"""
 
         version = self.registry.get_version(version_id)
         if not version:
             return {}
 
-        # 查找相关的训练任�?        training_job = None
+        # 查找相关的训练任务
+        training_job = None
         for job in self.registry.training_jobs.values():
             if job.output_version_id == version_id:
                 training_job = job
@@ -536,10 +544,10 @@ class ModelManager:
             'model_path': str(self.models_dir / f"{version_id}.pkl"),
         }
 
-    def cleanup_old_models(self, keep_count: int = 10) -> int:
-        """清理旧模�?""
+    def cleanup_old_models(self, keep_count: int = 5) -> int:
+        """清理旧模型"""
 
-        versions = self.registry.list_versions(limit=1000)  # 获取所有版�?
+        versions = self.registry.list_versions(limit=1000)  # 获取所有版本
         if len(versions) <= keep_count:
             return 0
 
@@ -552,7 +560,7 @@ class ModelManager:
             if self.registry.delete_version(version.version_id):
                 deleted_count += 1
 
-        logger.info(f"清理�?{deleted_count} 个旧模型版本")
+        logger.info(f"清理了 {deleted_count} 个旧模型版本")
         return deleted_count
 
     def export_model(self, version_id: str, export_path: str) -> bool:
@@ -573,7 +581,8 @@ class ModelManager:
             # 复制模型文件
             shutil.copy2(model_path, export_dir / f"{version_id}.pkl")
 
-            # 导出元数�?            metadata = {
+            # 导出元数据
+            metadata = {
                 'version': asdict(version),
                 'lineage': self.get_model_lineage(version_id),
             }
@@ -594,7 +603,8 @@ class ModelManager:
         try:
             import_dir = Path(import_path)
 
-            # 查找元数据文�?            metadata_files = list(import_dir.glob("*_metadata.json"))
+            # 查找元数据文件
+            metadata_files = list(import_dir.glob("*_metadata.json"))
             if not metadata_files:
                 logger.error("未找到元数据文件")
                 return None
@@ -602,7 +612,8 @@ class ModelManager:
             metadata_file = metadata_files[0]
             version_id = metadata_file.stem.replace("_metadata", "")
 
-            # 加载元数�?            with open(metadata_file, encoding='utf-8') as f:
+            # 加载元数据
+            with open(metadata_file, encoding='utf-8') as f:
                 metadata = json.load(f)
 
             version_data = metadata['version']
@@ -614,7 +625,7 @@ class ModelManager:
             target_model_path = self.models_dir / f"{version_id}.pkl"
 
             if not source_model_path.exists():
-                logger.error(f"模型文件不存�? {source_model_path}")
+                logger.error(f"模型文件不存在: {source_model_path}")
                 return None
 
             shutil.copy2(source_model_path, target_model_path)
@@ -649,7 +660,7 @@ class ModelManager:
         return hashlib.md5(config_str.encode()).hexdigest()
 
     def _hash_dataframe(self, df: pd.DataFrame) -> str:
-        """计算数据框哈�?""
+        """计算数据框哈希"""
         # 使用数据的形状和部分内容计算哈希
         shape_str = f"{df.shape[0]}x{df.shape[1]}"
         sample_str = str(df.head().values.tobytes()) if not df.empty else ""
@@ -698,7 +709,9 @@ class ModelManager:
                 dataset_hash=self._hash_dataframe(test_data),
                 metrics=metrics,
                 evaluation_time=datetime.now(),
-                environment_breakdown={},  # 简化实�?                feature_importance={},     # 简化实�?            )
+                environment_breakdown={},  # 简化实现
+                feature_importance={},     # 简化实现
+            )
 
             # 保存评估结果
             self.registry.add_evaluation(evaluation)
@@ -732,7 +745,9 @@ class ModelManager:
             # true_labels = test_data['true_label'].values
 
             # 计算准确率（需要标签映射）
-            # 这里简化处�?            metrics['accuracy'] = 0.8  # 占位�?            metrics['precision'] = 0.75
+            # 这里简化处理
+            metrics['accuracy'] = 0.8  # 占位值
+            metrics['precision'] = 0.75
             metrics['recall'] = 0.82
             metrics['f1_score'] = 0.78
 

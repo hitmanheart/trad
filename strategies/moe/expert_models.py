@@ -44,7 +44,7 @@ class ExpertPerformance:
 
 class BaseExpert(ABC):
     """专家模型基类
-    
+
     定义了所有专家模型的通用接口和行为
     """
 
@@ -55,7 +55,7 @@ class BaseExpert(ABC):
         enable_audit: bool = True,
     ):
         """初始化专家模型
-        
+
         Args:
             expert_name: 专家名称
             config: 专家配置
@@ -75,7 +75,6 @@ class BaseExpert(ABC):
 
         logger.info(f"专家模型 {expert_name} 初始化完成")
 
-    @abstractmethod
     def predict(
         self,
         market_data: pd.DataFrame,
@@ -83,14 +82,74 @@ class BaseExpert(ABC):
         stock_features: dict[str, Any],
         trace_id: str | None = None,
     ) -> ExpertPrediction:
-        """进行预测
-        
+        """预测流程模板方法 - 统一的预测流程
+
+        这是一个模板方法，定义了预测的标准流程：
+        1. 生成trace_id
+        2. 检查市场适合度
+        3. 执行专家特定的预测逻辑（子类实现）
+        4. 记录审计日志
+        5. 错误处理
+
+        子类通过实现_execute_prediction来提供专家特定的预测逻辑。
+
         Args:
             market_data: 市场数据
             market_env: 市场环境
             stock_features: 股票特征
             trace_id: 审计追踪ID
-            
+
+        Returns:
+            专家预测结果
+
+        """
+        if trace_id is None:
+            trace_id = str(uuid.uuid4())
+
+        try:
+            # 1. 市场适合度检查
+            market_suitability = self.is_suitable_for_market(market_env)
+
+            # 2. 执行专家特定的预测逻辑（抽象方法，子类必须实现）
+            prediction = self._execute_prediction(
+                market_data,
+                market_env,
+                stock_features,
+                trace_id,
+                market_suitability,
+            )
+
+            # 3. 统一的审计逻辑
+            if self.enable_audit:
+                self.prediction_history.append(prediction)
+                self._log_prediction(prediction, market_env, stock_features)
+
+            return prediction
+
+        except Exception as e:
+            logger.error(f"{self.expert_name}专家预测失败: {e}", exc_info=True)
+            return self._create_error_prediction(trace_id, str(e))
+
+    @abstractmethod
+    def _execute_prediction(
+        self,
+        market_data: pd.DataFrame,
+        market_env: dict[str, Any],
+        stock_features: dict[str, Any],
+        trace_id: str,
+        market_suitability: float,
+    ) -> ExpertPrediction:
+        """执行预测的核心逻辑 - 子类必须实现
+
+        这是抽象方法，每个专家子类必须实现自己特定的预测逻辑。
+
+        Args:
+            market_data: 市场数据
+            market_env: 市场环境
+            stock_features: 股票特征
+            trace_id: 审计追踪ID
+            market_suitability: 市场适合度评分
+
         Returns:
             专家预测结果
 
@@ -102,14 +161,60 @@ class BaseExpert(ABC):
         market_env: dict[str, Any],
     ) -> float:
         """判断专家是否适合当前市场环境
-        
+
         Args:
             market_env: 市场环境
-            
+
         Returns:
             适合度评分 (0.0-1.0)
 
         """
+
+    def _log_prediction(
+        self,
+        prediction: ExpertPrediction,
+        market_env: dict[str, Any],
+        stock_features: dict[str, Any],
+    ):
+        """统一的日志记录 - 基类实现
+
+        Args:
+            prediction: 预测结果
+            market_env: 市场环境
+            stock_features: 股票特征
+
+        """
+        logger.info(
+            f"{self.expert_name}专家预测 [expert_id={prediction.expert_id}]: "
+            f"动作={prediction.action}, 置信度={prediction.confidence:.3f}, "
+            f"预期收益={prediction.expected_return:.3f}, 风险={prediction.risk_score:.3f}",
+        )
+
+    def _create_error_prediction(self, trace_id: str, error_msg: str) -> ExpertPrediction:
+        """统一的错误预测创建 - 基类实现
+
+        Args:
+            trace_id: 审计追踪ID
+            error_msg: 错误消息
+
+        Returns:
+            错误预测结果
+
+        """
+        return ExpertPrediction(
+            action=ActionType.HOLD,
+            confidence=0.1,
+            expected_return=0.0,
+            risk_score=1.0,
+            reasoning=f"预测错误: {error_msg}",
+            expert_id=self.expert_name,
+            expert_type=getattr(self, "expert_type", ExpertType.CUSTOM),
+            prediction_timestamp=datetime.now(),
+            model_version=self.model_version,
+            trace_id=trace_id,
+            selected_stocks=[],
+            feature_importance={},
+        )
 
     @abstractmethod
     def update_performance(self, actual_return: float, prediction: ExpertPrediction):
@@ -135,13 +240,16 @@ class BaseExpert(ABC):
 
 class StableExpert(BaseExpert):
     """稳健型专家
-    
+
     基于StableTrader，专注于低风险、稳定收益的投资策略
     适合震荡市和熊市环境
     """
 
     def __init__(self, config: dict[str, Any]):
         super().__init__("stable", config)
+
+        # 设置专家类型
+        self.expert_type = ExpertType.STABLE
 
         # 初始化底层StableTrader
         self.trader_config = self._build_trader_config(config)
@@ -172,60 +280,54 @@ class StableExpert(BaseExpert):
         try:
             # 延迟导入避免循环依赖
             from strategies.ai_traders.trader_stable import StableTrader
+
             self.stable_trader = StableTrader(self.trader_config)
             logger.info("StableTrader初始化成功")
         except Exception as e:
             logger.error(f"StableTrader初始化失败: {e}")
             self.stable_trader = None
 
-    def predict(
+    def _execute_prediction(
         self,
         market_data: pd.DataFrame,
         market_env: dict[str, Any],
         stock_features: dict[str, Any],
-        trace_id: str | None = None,
+        trace_id: str,
+        market_suitability: float,
     ) -> ExpertPrediction:
-        """稳健型专家预测
-        
+        """稳健型专家预测的核心逻辑
+
         重点关注风险控制和稳定收益
         """
-        if trace_id is None:
-            trace_id = str(uuid.uuid4())
+        # 如果市场不适合，返回保守决策
+        if market_suitability < 0.3:
+            return self._create_conservative_prediction(trace_id, market_suitability)
 
-        try:
-            # 市场适合度检查
-            market_suitability = self.is_suitable_for_market(market_env)
+        # 使用底层交易员进行预测（如果可用）
+        if self.stable_trader and hasattr(self.stable_trader, "predict"):
+            # 准备观察数据
+            obs = self._prepare_observation(market_data, stock_features)
+            action = self.stable_trader.predict(obs)
 
-            # 如果市场不适合，返回保守决策
-            if market_suitability < 0.3:
-                return self._create_conservative_prediction(trace_id, market_suitability)
+            # 转换为专家预测格式
+            prediction = self._convert_trader_action(
+                action,
+                market_env,
+                stock_features,
+                trace_id,
+                market_suitability,
+            )
+        else:
+            # 使用规则基础的预测逻辑
+            prediction = self._rule_based_prediction(
+                market_data,
+                market_env,
+                stock_features,
+                trace_id,
+                market_suitability,
+            )
 
-            # 使用底层交易员进行预测（如果可用）
-            if self.stable_trader and hasattr(self.stable_trader, "predict"):
-                # 准备观察数据
-                obs = self._prepare_observation(market_data, stock_features)
-                action = self.stable_trader.predict(obs)
-
-                # 转换为专家预测格式
-                prediction = self._convert_trader_action(
-                    action, market_env, stock_features, trace_id, market_suitability,
-                )
-            else:
-                # 使用规则基础的预测逻辑
-                prediction = self._rule_based_prediction(
-                    market_data, market_env, stock_features, trace_id, market_suitability,
-                )
-
-            # 记录预测历史
-            if self.enable_audit:
-                self.prediction_history.append(prediction)
-                self._log_prediction(prediction, market_env, stock_features)
-
-            return prediction
-
-        except Exception as e:
-            logger.error(f"稳健型专家预测失败: {e}")
-            return self._create_error_prediction(trace_id, str(e))
+        return prediction
 
     def _prepare_observation(
         self,
@@ -239,20 +341,24 @@ class StableExpert(BaseExpert):
         # 技术指标
         if not market_data.empty:
             latest = market_data.iloc[-1]
-            features.extend([
-                latest.get("close", 0),
-                latest.get("volume", 0),
-                latest.get("rsi14", 50),
-                latest.get("macd", 0),
-                latest.get("ma20", 0),
-            ])
+            features.extend(
+                [
+                    latest.get("close", 0),
+                    latest.get("volume", 0),
+                    latest.get("rsi14", 50),
+                    latest.get("macd", 0),
+                    latest.get("ma20", 0),
+                ]
+            )
 
         # 股票特征
-        features.extend([
-            stock_features.get("pe_ratio", 15),
-            stock_features.get("pb_ratio", 2),
-            stock_features.get("volatility", 0.2),
-        ])
+        features.extend(
+            [
+                stock_features.get("pe_ratio", 15),
+                stock_features.get("pb_ratio", 2),
+                stock_features.get("volatility", 0.2),
+            ]
+        )
 
         # 填充到固定长度
         while len(features) < 20:
@@ -324,16 +430,19 @@ class StableExpert(BaseExpert):
         reasoning = "基于规则的保守决策"
 
         # 买入条件：低估值 + 低风险
-        if (pe_ratio < 20 and pb_ratio < 3 and
-            rsi < 40 and volatility < 0.25 and
-            market_suitability > 0.5):
+        if (
+            pe_ratio < 20
+            and pb_ratio < 3
+            and rsi < 40
+            and volatility < 0.25
+            and market_suitability > 0.5
+        ):
             action = ActionType.BUY
             confidence = min(0.8, market_suitability + 0.2)
             reasoning = "低估值低风险买入机会"
 
         # 卖出条件：高估值或高风险
-        elif (pe_ratio > 30 or pb_ratio > 5 or
-              rsi > 70 or volatility > 0.4):
+        elif pe_ratio > 30 or pb_ratio > 5 or rsi > 70 or volatility > 0.4:
             action = ActionType.SELL
             confidence = min(0.7, 0.9 - volatility)
             reasoning = "高估值或高风险卖出信号"
@@ -399,13 +508,15 @@ class StableExpert(BaseExpert):
         volatility = stock_features.get("volatility", 0.2)
         market_regime = market_env.get("regime", "unknown")
 
-        return (f"稳健型专家决策: {action_name} | "
-                f"PE={pe_ratio:.1f}, 波动率={volatility:.2f}, "
-                f"市场状态={market_regime}")
+        return (
+            f"稳健型专家决策: {action_name} | "
+            f"PE={pe_ratio:.1f}, 波动率={volatility:.2f}, "
+            f"市场状态={market_regime}"
+        )
 
     def is_suitable_for_market(self, market_env: dict[str, Any]) -> float:
         """判断稳健型专家是否适合当前市场
-        
+
         稳健型专家适合：
         - 震荡市场
         - 低波动率环境
@@ -420,11 +531,13 @@ class StableExpert(BaseExpert):
         trend_score = max(0, 1 - abs(trend_strength))  # 弱趋势更适合
         sentiment_score = max(0, 0.5 - market_sentiment * 0.5)  # 中性偏悲观更适合
 
-        suitability = (volatility_score * 0.4 + trend_score * 0.3 + sentiment_score * 0.3)
+        suitability = volatility_score * 0.4 + trend_score * 0.3 + sentiment_score * 0.3
         return min(1.0, max(0.0, suitability))
 
     def _create_conservative_prediction(
-        self, trace_id: str, market_suitability: float,
+        self,
+        trace_id: str,
+        market_suitability: float,
     ) -> ExpertPrediction:
         """创建保守预测"""
         return ExpertPrediction(
@@ -441,46 +554,19 @@ class StableExpert(BaseExpert):
             selected_stocks=[],
         )
 
-    def _create_error_prediction(self, trace_id: str, error_msg: str) -> ExpertPrediction:
-        """创建错误预测"""
-        return ExpertPrediction(
-            action=ActionType.HOLD,
-            confidence=0.1,
-            expected_return=0.0,
-            risk_score=1.0,
-            reasoning=f"预测错误: {error_msg}",
-            expert_id=self.expert_name,
-            expert_type=ExpertType.STABLE,
-            prediction_timestamp=datetime.now(),
-            model_version=self.model_version,
-            trace_id=trace_id,
-            selected_stocks=[],
-            feature_importance={},
-        )
-
-    def _log_prediction(
-        self,
-        prediction: ExpertPrediction,
-        market_env: dict[str, Any],
-        stock_features: dict[str, Any],
-    ):
-        """记录预测日志"""
-        logger.info(
-            f"稳健型专家预测 [expert_id={prediction.expert_id}]: "
-            f"动作={prediction.action}, 置信度={prediction.confidence:.3f}, "
-            f"预期收益={prediction.expected_return:.3f}, 风险={prediction.risk_score:.3f}",
-        )
-
 
 class TrendExpert(BaseExpert):
     """趋势型专家模型
-    
+
     基于TrendTrader，专注于趋势识别和动量捕捉
     适用于牛市和明确趋势市场
     """
 
     def __init__(self, config: dict[str, Any]):
         super().__init__("trend", config)
+
+        # 设置专家类型
+        self.expert_type = ExpertType.TREND
 
         # 趋势型专家的特定参数
         self.trend_sensitivity = config.get("trend_sensitivity", 0.7)
@@ -518,59 +604,56 @@ class TrendExpert(BaseExpert):
 
         logger.info(f"趋势型专家初始化完成，趋势敏感度: {self.trend_sensitivity}")
 
-    def predict(
+    def _execute_prediction(
         self,
         market_data: pd.DataFrame,
         market_env: dict[str, Any],
         stock_features: dict[str, Any],
-        trace_id: str | None = None,
+        trace_id: str,
+        market_suitability: float,
     ) -> ExpertPrediction:
-        """趋势型专家预测
-        
+        """趋势型专家预测的核心逻辑
+
         重点关注趋势识别和动量捕捉
         """
-        if trace_id is None:
-            trace_id = str(uuid.uuid4())
+        # 趋势分析
+        trend_analysis = self._analyze_trend(market_data, stock_features)
 
-        try:
-            # 市场适合度检查
-            market_suitability = self.is_suitable_for_market(market_env)
+        # 使用底层TrendTrader进行预测（如果可用）
+        if self.trend_trader and hasattr(self.trend_trader, "predict"):
+            try:
+                # 准备观察数据
+                obs = self._prepare_observation(market_data, stock_features)
+                action, _ = self.trend_trader.predict(obs, deterministic=True)
 
-            # 趋势分析
-            trend_analysis = self._analyze_trend(market_data, stock_features)
-
-            # 使用底层TrendTrader进行预测（如果可用）
-            if self.trend_trader and hasattr(self.trend_trader, "predict"):
-                try:
-                    # 准备观察数据
-                    obs = self._prepare_observation(market_data, stock_features)
-                    action, _ = self.trend_trader.predict(obs, deterministic=True)
-
-                    # 转换为专家预测格式
-                    prediction = self._convert_trader_action(
-                        action, market_env, stock_features, trace_id, market_suitability,
-                    )
-                except Exception as e:
-                    logger.warning(f"TrendTrader预测失败，使用规则预测: {e}")
-                    prediction = self._rule_based_trend_prediction(
-                        trend_analysis, market_env, stock_features, trace_id, market_suitability,
-                    )
-            else:
-                # 使用规则基础的趋势预测
-                prediction = self._rule_based_trend_prediction(
-                    trend_analysis, market_env, stock_features, trace_id, market_suitability,
+                # 转换为专家预测格式
+                prediction = self._convert_trader_action(
+                    action,
+                    market_env,
+                    stock_features,
+                    trace_id,
+                    market_suitability,
                 )
+            except Exception as e:
+                logger.warning(f"TrendTrader预测失败，使用规则预测: {e}")
+                prediction = self._rule_based_trend_prediction(
+                    trend_analysis,
+                    market_env,
+                    stock_features,
+                    trace_id,
+                    market_suitability,
+                )
+        else:
+            # 使用规则基础的趋势预测
+            prediction = self._rule_based_trend_prediction(
+                trend_analysis,
+                market_env,
+                stock_features,
+                trace_id,
+                market_suitability,
+            )
 
-            # 记录预测历史
-            if self.enable_audit:
-                self.prediction_history.append(prediction)
-                self._log_prediction(prediction, market_env, stock_features)
-
-            return prediction
-
-        except Exception as e:
-            logger.error(f"趋势型专家预测失败: {e}")
-            return self._create_error_prediction(trace_id, str(e))
+        return prediction
 
     def _analyze_trend(
         self,
@@ -578,11 +661,11 @@ class TrendExpert(BaseExpert):
         stock_features: dict[str, Any],
     ) -> dict[str, Any]:
         """分析市场趋势
-        
+
         Args:
             market_data: 市场数据
             stock_features: 股票特征
-            
+
         Returns:
             Dict[str, Any]: 趋势分析结果
 
@@ -593,9 +676,7 @@ class TrendExpert(BaseExpert):
 
             # 计算价格动量
             close_prices = (
-                market_data["close"]
-                if "close" in market_data.columns
-                else market_data.iloc[:, -1]
+                market_data["close"] if "close" in market_data.columns else market_data.iloc[:, -1]
             )
 
             # 短期和长期移动平均
@@ -626,7 +707,8 @@ class TrendExpert(BaseExpert):
             # 动量计算
             price_change = (
                 (current_price - close_prices.iloc[-5]) / close_prices.iloc[-5]
-                if len(close_prices) >= 5 else 0.0
+                if len(close_prices) >= 5
+                else 0.0
             )
             momentum = np.tanh(price_change * 10)  # 标准化到[-1, 1]
 
@@ -651,8 +733,7 @@ class TrendExpert(BaseExpert):
         trace_id: str,
         market_suitability: float,
     ) -> ExpertPrediction:
-        """基于规则的趋势预测
-        """
+        """基于规则的趋势预测"""
         try:
             trend_direction = trend_analysis.get("trend_direction", "neutral")
             trend_strength = trend_analysis.get("trend_strength", 0.0)
@@ -683,10 +764,14 @@ class TrendExpert(BaseExpert):
 
             # 计算预期收益和风险评分
             expected_return = self._calculate_trend_expected_return(
-                action, trend_strength, momentum,
+                action,
+                trend_strength,
+                momentum,
             )
             risk_score = self._calculate_trend_risk_score(
-                stock_features, market_env, volatility,
+                stock_features,
+                market_env,
+                volatility,
             )
 
             return ExpertPrediction(
@@ -712,8 +797,12 @@ class TrendExpert(BaseExpert):
         except Exception as e:
             logger.error(f"规则趋势预测失败: {e}")
             return self._create_error_prediction(trace_id, str(e))
+
     def _calculate_trend_expected_return(
-        self, action: ActionType, trend_strength: float, momentum: float,
+        self,
+        action: ActionType,
+        trend_strength: float,
+        momentum: float,
     ) -> float:
         """计算趋势型专家的预期收益"""
         if action == ActionType.HOLD:
@@ -725,7 +814,10 @@ class TrendExpert(BaseExpert):
         return min(0.08, trend_strength * 0.05 + abs(momentum) * 0.03)
 
     def _calculate_trend_risk_score(
-        self, stock_features: dict[str, Any], market_env: dict[str, Any], volatility: float,
+        self,
+        stock_features: dict[str, Any],
+        market_env: dict[str, Any],
+        volatility: float,
     ) -> float:
         """计算趋势型专家的风险评分"""
         base_risk = volatility * 0.6
@@ -733,7 +825,9 @@ class TrendExpert(BaseExpert):
         return min(1.0, base_risk + market_risk)
 
     def _analyze_trend(
-        self, market_data: pd.DataFrame, stock_features: dict[str, Any],
+        self,
+        market_data: pd.DataFrame,
+        stock_features: dict[str, Any],
     ) -> dict[str, Any]:
         """分析趋势"""
         if market_data.empty:
@@ -748,7 +842,8 @@ class TrendExpert(BaseExpert):
 
             # 趋势方向
             trend_direction = (
-                1 if price_change > self.momentum_threshold
+                1
+                if price_change > self.momentum_threshold
                 else (-1 if price_change < -self.momentum_threshold else 0)
             )
 
@@ -789,15 +884,18 @@ class TrendExpert(BaseExpert):
         reasoning = "趋势不明确，保持观望"
 
         # 强上升趋势 -> 买入
-        if (trend_direction > 0 and trend_strength > 0.3 and
-            momentum > 0.02 and market_suitability > 0.4):
+        if (
+            trend_direction > 0
+            and trend_strength > 0.3
+            and momentum > 0.02
+            and market_suitability > 0.4
+        ):
             action = 1
             confidence = min(0.9, trend_strength + market_suitability * 0.5)
             reasoning = f"强上升趋势，动量={momentum:.3f}"
 
         # 强下降趋势 -> 卖出
-        elif (trend_direction < 0 and trend_strength > 0.3 and
-              momentum < -0.02):
+        elif trend_direction < 0 and trend_strength > 0.3 and momentum < -0.02:
             action = 2
             confidence = min(0.8, trend_strength + 0.2)
             reasoning = f"强下降趋势，动量={momentum:.3f}"
@@ -825,7 +923,10 @@ class TrendExpert(BaseExpert):
         )
 
     def _calculate_trend_return(
-        self, action: int, trend_analysis: dict[str, Any], stock_features: dict[str, Any],
+        self,
+        action: int,
+        trend_analysis: dict[str, Any],
+        stock_features: dict[str, Any],
     ) -> float:
         """计算趋势预期收益"""
         if action == 0:  # Hold
@@ -839,7 +940,9 @@ class TrendExpert(BaseExpert):
         return 0.01  # 避险收益
 
     def _calculate_trend_risk(
-        self, trend_analysis: dict[str, Any], market_env: dict[str, Any],
+        self,
+        trend_analysis: dict[str, Any],
+        market_env: dict[str, Any],
     ) -> float:
         """计算趋势风险"""
         trend_strength = trend_analysis["trend_strength"]
@@ -853,7 +956,7 @@ class TrendExpert(BaseExpert):
 
     def is_suitable_for_market(self, market_env: dict[str, Any]) -> float:
         """判断趋势型专家是否适合当前市场
-        
+
         趋势型专家适合：
         - 明确趋势的市场
         - 中等波动率环境
@@ -868,47 +971,22 @@ class TrendExpert(BaseExpert):
         volatility_score = max(0, 1 - abs(volatility - 0.3) * 2)  # 中等波动率最适合
         sentiment_score = min(1.0, abs(market_sentiment) + 0.3)  # 极端情绪更适合
 
-        suitability = (trend_score * 0.5 + volatility_score * 0.3 + sentiment_score * 0.2)
+        suitability = trend_score * 0.5 + volatility_score * 0.3 + sentiment_score * 0.2
         return min(1.0, max(0.0, suitability))
-
-    def _create_error_prediction(self, trace_id: str, error_msg: str) -> ExpertPrediction:
-        """创建错误预测"""
-        return ExpertPrediction(
-            action=ActionType.HOLD,
-            confidence=0.1,
-            expected_return=0.0,
-            risk_score=1.0,
-            reasoning=f"预测错误: {error_msg}",
-            expert_id=self.expert_name,
-            expert_type=ExpertType.OPPORTUNISTIC,
-            prediction_timestamp=datetime.now(),
-            model_version=self.model_version,
-            feature_importance={},
-        )
-
-    def _log_prediction(
-        self,
-        prediction: ExpertPrediction,
-        market_env: dict[str, Any],
-        stock_features: dict[str, Any],
-    ):
-        """记录预测日志"""
-        logger.info(
-            f"趋势型专家预测 [expert_id={prediction.expert_id}]: "
-            f"动作={prediction.action}, 置信度={prediction.confidence:.3f}, "
-            f"预期收益={prediction.expected_return:.3f}, 风险={prediction.risk_score:.3f}",
-        )
 
 
 class OpportunisticExpert(BaseExpert):
     """机会型专家
-    
+
     基于OpportunisticTrader，专注于高盈亏比的短期机会
     适合事件驱动和高波动率环境
     """
 
     def __init__(self, config: dict[str, Any]):
         super().__init__("opportunistic", config)
+
+        # 设置专家类型
+        self.expert_type = ExpertType.OPPORTUNISTIC
 
         # 初始化底层OpportunisticTrader
         self.trader_config = self._build_trader_config(config)
@@ -937,6 +1015,7 @@ class OpportunisticExpert(BaseExpert):
         """初始化底层交易员"""
         try:
             from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+
             self.opportunistic_trader = OpportunisticTrader(self.trader_config)
             logger.info("OpportunisticTrader初始化成功")
         except ImportError as e:
@@ -946,44 +1025,35 @@ class OpportunisticExpert(BaseExpert):
             logger.error(f"OpportunisticTrader初始化失败: {e}")
             self.opportunistic_trader = None
 
-    def predict(
+    def _execute_prediction(
         self,
         market_data: pd.DataFrame,
         market_env: dict[str, Any],
         stock_features: dict[str, Any],
-        trace_id: str | None = None,
+        trace_id: str,
+        market_suitability: float,
     ) -> ExpertPrediction:
-        """机会型专家预测
-        
+        """机会型专家预测的核心逻辑
+
         重点关注高盈亏比机会和事件驱动
         """
-        if trace_id is None:
-            trace_id = str(uuid.uuid4())
+        # 机会识别
+        opportunity_analysis = self._identify_opportunities(
+            market_data,
+            market_env,
+            stock_features,
+        )
 
-        try:
-            # 市场适合度检查
-            market_suitability = self.is_suitable_for_market(market_env)
+        # 生成预测
+        prediction = self._generate_opportunity_prediction(
+            opportunity_analysis,
+            market_env,
+            stock_features,
+            trace_id,
+            market_suitability,
+        )
 
-            # 机会识别
-            opportunity_analysis = self._identify_opportunities(
-                market_data, market_env, stock_features,
-            )
-
-            # 生成预测
-            prediction = self._generate_opportunity_prediction(
-                opportunity_analysis, market_env, stock_features, trace_id, market_suitability,
-            )
-
-            # 记录预测历史
-            if self.enable_audit:
-                self.prediction_history.append(prediction)
-                self._log_prediction(prediction, market_env, stock_features)
-
-            return prediction
-
-        except Exception as e:
-            logger.error(f"机会型专家预测失败: {e}")
-            return self._create_error_prediction(trace_id, str(e))
+        return prediction
 
     def _identify_opportunities(
         self,
@@ -1010,10 +1080,10 @@ class OpportunisticExpert(BaseExpert):
 
         # 综合机会评分
         total_opportunity = (
-            volatility_opportunity * 0.3 +
-            sentiment_opportunity * 0.3 +
-            rsi_opportunity * 0.2 +
-            volume_opportunity * 0.2
+            volatility_opportunity * 0.3
+            + sentiment_opportunity * 0.3
+            + rsi_opportunity * 0.2
+            + volume_opportunity * 0.2
         )
 
         return {
@@ -1026,7 +1096,9 @@ class OpportunisticExpert(BaseExpert):
         }
 
     def _calculate_risk_reward_ratio(
-        self, stock_features: dict[str, Any], market_env: dict[str, Any],
+        self,
+        stock_features: dict[str, Any],
+        market_env: dict[str, Any],
     ) -> float:
         """计算风险收益比"""
         volatility = stock_features.get("volatility", 0.2)
@@ -1056,10 +1128,11 @@ class OpportunisticExpert(BaseExpert):
         reasoning = "未发现明确机会"
 
         # 高机会 + 好的风险收益比 -> 买入
-        if (total_opportunity > self.opportunity_threshold and
-            risk_reward_ratio > 2.0 and
-            market_suitability > 0.3):
-
+        if (
+            total_opportunity > self.opportunity_threshold
+            and risk_reward_ratio > 2.0
+            and market_suitability > 0.3
+        ):
             rsi = stock_features.get("rsi14", 50)
             if rsi < 40:  # 超卖机会
                 action = ActionType.BUY
@@ -1084,7 +1157,9 @@ class OpportunisticExpert(BaseExpert):
 
         # 计算预期收益
         expected_return = self._calculate_opportunity_return(
-            action, opportunity_analysis, stock_features,
+            action,
+            opportunity_analysis,
+            stock_features,
         )
 
         # 风险评分
@@ -1121,7 +1196,9 @@ class OpportunisticExpert(BaseExpert):
         return min(0.10, opportunity_analysis["total_opportunity"] * 0.08)
 
     def _calculate_opportunity_risk(
-        self, opportunity_analysis: dict[str, Any], market_env: dict[str, Any],
+        self,
+        opportunity_analysis: dict[str, Any],
+        market_env: dict[str, Any],
     ) -> float:
         """计算机会风险"""
         volatility_opportunity = opportunity_analysis["volatility_opportunity"]
@@ -1136,7 +1213,7 @@ class OpportunisticExpert(BaseExpert):
 
     def is_suitable_for_market(self, market_env: dict[str, Any]) -> float:
         """判断机会型专家是否适合当前市场
-        
+
         机会型专家适合：
         - 高波动率环境
         - 极端情绪市场
@@ -1151,36 +1228,8 @@ class OpportunisticExpert(BaseExpert):
         sentiment_score = market_sentiment  # 极端情绪更适合
         volume_score = min(1.0, max(0, volume_surge - 1.0))  # 成交量放大更适合
 
-        suitability = (volatility_score * 0.4 + sentiment_score * 0.4 + volume_score * 0.2)
+        suitability = volatility_score * 0.4 + sentiment_score * 0.4 + volume_score * 0.2
         return min(1.0, max(0.0, suitability))
-
-    def _create_error_prediction(self, trace_id: str, error_msg: str) -> ExpertPrediction:
-        """创建错误预测"""
-        return ExpertPrediction(
-            action=ActionType.HOLD,
-            confidence=0.1,
-            expected_return=0.0,
-            risk_score=1.0,
-            reasoning=f"预测错误: {error_msg}",
-            expert_id=self.expert_name,
-            expert_type=ExpertType.TREND,
-            prediction_timestamp=datetime.now(),
-            model_version=self.model_version,
-            feature_importance={},
-        )
-
-    def _log_prediction(
-        self,
-        prediction: ExpertPrediction,
-        market_env: dict[str, Any],
-        stock_features: dict[str, Any],
-    ):
-        """记录预测日志"""
-        logger.info(
-            f"机会型专家预测 [expert_id={prediction.expert_id}]: "
-            f"动作={prediction.action}, 置信度={prediction.confidence:.3f}, "
-            f"预期收益={prediction.expected_return:.3f}, 风险={prediction.risk_score:.3f}",
-        )
 
 
 class ExpertModelFactory:
@@ -1189,42 +1238,47 @@ class ExpertModelFactory:
     @staticmethod
     def create_expert(expert_type: ExpertType, config: dict[str, Any]) -> IExpertModel:
         """创建专家模型实例
-        
+
         Args:
             expert_type: 专家类型枚举
             config: 专家配置
-            
+
         Returns:
             专家模型实例
 
         """
         if expert_type == ExpertType.STABLE:
             from strategies.ai_traders.trader_stable import StableTrader
+
             return StableTrader(config)
         if expert_type == ExpertType.OPPORTUNISTIC:
             from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+
             return OpportunisticTrader(config)
         if expert_type == ExpertType.TREND:
             from strategies.ai_traders.trader_trend import TrendTrader
+
             return TrendTrader(config)
         if expert_type == ExpertType.EXPLORER:
             # 暂时使用TrendTrader作为Explorer的实现
             from strategies.ai_traders.trader_trend import TrendTrader
+
             return TrendTrader(config)
         if expert_type == ExpertType.CUSTOM:
             # 自定义专家类型，使用StableTrader作为默认实现
             from strategies.ai_traders.trader_stable import StableTrader
+
             return StableTrader(config)
         raise ValueError(f"不支持的专家类型: {expert_type.value}")
 
     @staticmethod
     def create_expert_legacy(expert_type: str, config: dict[str, Any]) -> BaseExpert:
         """创建专家模型（兼容旧版本）
-        
+
         Args:
             expert_type: 专家类型 ("stable", "trend", "opportunistic")
             config: 专家配置
-            
+
         Returns:
             专家模型实例
 
@@ -1244,10 +1298,10 @@ class ExpertModelFactory:
     @staticmethod
     def create_all_experts(config: dict[str, Any] | None = None) -> dict[str, IExpertModel]:
         """创建所有专家模型
-        
+
         Args:
             config: 可选的配置字典
-            
+
         Returns:
             专家模型字典
 
@@ -1295,10 +1349,10 @@ class ExpertModelFactory:
     @staticmethod
     def create_all_experts_legacy(config: dict[str, Any] | None = None) -> dict[str, BaseExpert]:
         """创建所有专家模型（兼容旧版本）
-        
+
         Args:
             config: 可选的配置字典
-            
+
         Returns:
             专家模型字典
 
@@ -1342,10 +1396,10 @@ class ExpertModelFactory:
 # 便捷函数
 def create_expert_ensemble(config: dict[str, Any] | None = None) -> dict[str, IExpertModel]:
     """创建专家集合的便捷函数
-    
+
     Args:
         config: 可选的配置字典
-        
+
     Returns:
         专家模型字典
 
@@ -1355,10 +1409,10 @@ def create_expert_ensemble(config: dict[str, Any] | None = None) -> dict[str, IE
 
 def create_expert_ensemble_legacy(config: dict[str, Any] | None = None) -> dict[str, BaseExpert]:
     """创建专家集合的便捷函数（兼容旧版本）
-    
+
     Args:
         config: 可选的配置字典
-        
+
     Returns:
         专家模型字典
 
@@ -1374,14 +1428,14 @@ def get_expert_predictions(
     trace_id: str | None = None,
 ) -> dict[str, ExpertPrediction]:
     """获取所有专家的预测结果
-    
+
     Args:
         experts: 专家模型字典
         market_data: 市场数据
         market_env: 市场环境
         stock_features: 股票特征
         trace_id: 审计追踪ID
-        
+
     Returns:
         专家预测结果字典
 

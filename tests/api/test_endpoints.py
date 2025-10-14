@@ -1,7 +1,5 @@
-"""API端点测试
-
-测试FastAPI端点的功能和响应
-"""
+#!/usr/bin/env python3
+"""API endpoints tests."""
 
 from unittest.mock import Mock, patch
 
@@ -11,17 +9,17 @@ from zapi.main import app
 
 
 class TestAPIEndpoints:
-    """测试API端点功能"""
+    """Test API endpoints functionality."""
 
     def setup_method(self):
-        """测试前置设置"""
+        """Set up test environment."""
         self.client = TestClient(app)
         self.mock_db = Mock()
 
     @patch("api.endpoints.get_db_adapter")
     def test_get_all_runs_success(self, mock_get_db):
-        """测试获取所有运行记录- 成功情况"""
-        # 准备测试数据
+        """Test get all runs - success case."""
+        # Prepare test data
         mock_runs = [
             {
                 "run_id": "run_001",
@@ -34,16 +32,16 @@ class TestAPIEndpoints:
 
         mock_get_db.return_value.get_all_runs.return_value = mock_runs
 
-        # 执行请求
+        # Execute request
         response = self.client.get("/api/v1/runs")
 
-        # 验证结果
+        # Verify result
         assert response.status_code == 200
         assert response.json() == mock_runs
 
     @patch("api.endpoints.get_db_adapter")
     def test_get_all_runs_not_found(self, mock_get_db):
-        """测试获取所有运行记录- 未找到数据"""
+        """Test get all runs - not found case."""
         mock_get_db.return_value.get_all_runs.return_value = []
 
         response = self.client.get("/api/v1/runs")
@@ -53,7 +51,7 @@ class TestAPIEndpoints:
 
     @patch("api.endpoints.get_db_adapter")
     def test_get_generations_for_run_success(self, mock_get_db):
-        """测试获取指定运行的代数- 成功情况"""
+        """Test get generations for run - success case."""
         run_id = "run_001"
         mock_generations = [
             {"generation_id": "gen_001", "run_id": run_id, "generation_number": 1, "strategies": []},
@@ -68,7 +66,7 @@ class TestAPIEndpoints:
 
     @patch("api.endpoints.get_db_adapter")
     def test_get_generations_for_run_not_found(self, mock_get_db):
-        """测试获取指定运行的代数- 未找到数据"""
+        """Test get generations for run - not found case."""
         run_id = "nonexistent_run"
         mock_get_db.return_value.get_generations_by_run_id.return_value = []
 
@@ -79,7 +77,7 @@ class TestAPIEndpoints:
 
     @patch("api.endpoints.get_db_adapter")
     def test_get_best_strategy_for_generation_success(self, mock_get_db):
-        """测试获取代数最佳策略- 成功情况"""
+        """Test get best strategy for generation - success case."""
         generation_id = "gen_001"
         mock_strategy = {
             "strategy_id": "strategy_001",
@@ -97,7 +95,7 @@ class TestAPIEndpoints:
 
     @patch("api.endpoints.get_db_adapter")
     def test_get_best_strategy_for_generation_not_found(self, mock_get_db):
-        """测试获取代数最佳策略- 未找到数据"""
+        """Test get best strategy for generation - not found case."""
         generation_id = "nonexistent_gen"
         mock_get_db.return_value.get_best_strategy_by_generation_id.return_value = None
 
@@ -106,7 +104,7 @@ class TestAPIEndpoints:
         assert response.status_code == 404
 
     def test_root_endpoint(self):
-        """测试根端点"""
+        """Test root endpoint."""
         response = self.client.get("/")
 
         assert response.status_code == 200
@@ -114,37 +112,37 @@ class TestAPIEndpoints:
 
     @patch("api.endpoints.get_db_adapter")
     def test_db_adapter_singleton(self, mock_get_db):
-        """测试数据库适配器单例模式"""
-        # 多次调用应该返回同一个实例
+        """Test database adapter singleton pattern."""
+        # Multiple calls should return the same instance
         from zapi.endpoints import get_db_adapter
 
         adapter1 = get_db_adapter()
         adapter2 = get_db_adapter()
 
-        # 验证单例行为（通过mock验证调用次数）
+        # Verify singleton behavior (via mock call count verification)
         assert adapter1 is adapter2
 
 
 class TestAPIErrorHandling:
-    """测试API错误处理"""
+    """Test API error handling."""
 
     def setup_method(self):
-        """测试前置设置"""
+        """Set up test environment."""
         self.client = TestClient(app)
 
     @patch("api.endpoints.get_db_adapter")
     def test_database_connection_error(self, mock_get_db):
-        """测试数据库连接错误处理"""
+        """Test database connection error handling."""
         mock_get_db.side_effect = Exception("Database connection failed")
 
         response = self.client.get("/api/v1/runs")
 
-        # 应该返回500内部服务器错误
+        # Should return 500 internal server error
         assert response.status_code == 500
 
     @patch("api.endpoints.get_db_adapter")
     def test_invalid_run_id_format(self, mock_get_db):
-        """测试无效运行ID格式"""
+        """Test invalid run ID format."""
         invalid_run_id = "invalid@id#format"
         mock_get_db.return_value.get_generations_by_run_id.return_value = []
 
@@ -154,19 +152,19 @@ class TestAPIErrorHandling:
 
 
 class TestAPIIntegration:
-    """测试API集成功能"""
+    """Test API integration functionality."""
 
     def setup_method(self):
-        """测试前置设置"""
+        """Set up test environment."""
         self.client = TestClient(app)
 
     def test_api_documentation_available(self):
-        """测试API文档可访问性"""
+        """Test API documentation availability."""
         response = self.client.get("/docs")
         assert response.status_code == 200
 
     def test_openapi_schema_available(self):
-        """测试OpenAPI schema可访问性"""
+        """Test OpenAPI schema availability."""
         response = self.client.get("/openapi.json")
         assert response.status_code == 200
 
@@ -174,3 +172,8 @@ class TestAPIIntegration:
         assert "openapi" in schema
         assert "info" in schema
         assert schema["info"]["title"] == "Trading System API"
+
+
+if __name__ == "__main__":
+    import unittest
+    unittest.main()

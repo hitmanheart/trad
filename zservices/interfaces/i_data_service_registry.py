@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-数据服务注册表接�?
-定义服务注册、发现、生命周期管理机�?
-支持服务的动态注册、注销、查找和健康检�?
+数据服务注册表接口
+定义服务注册、发现、生命周期管理机制
+支持服务的动态注册、注销、查找和健康检查
 """
 
 from abc import ABC, abstractmethod
@@ -16,11 +16,14 @@ from .i_data_orchestrator import IDataService
 
 
 class ServiceLifecycleState(Enum):
-    """服务生命周期状�?""
+    """服务生命周期状态"""
 
-    REGISTERED = "registered"  # 已注�?    INITIALIZING = "initializing"  # 初始化中
+    REGISTERED = "registered"  # 已注册
+    INITIALIZING = "initializing"  # 初始化中
     ACTIVE = "active"  # 活跃
-    INACTIVE = "inactive"  # 非活�?    ERROR = "error"  # 错误状�?    UNREGISTERED = "unregistered"  # 已注销
+    INACTIVE = "inactive"  # 非活跃
+    ERROR = "error"  # 错误状态
+    UNREGISTERED = "unregistered"  # 已注销
 
 
 class ServiceRegistrationInfo:
@@ -42,7 +45,8 @@ class ServiceRegistrationInfo:
         self.service_factory = service_factory
         self.config = config or {}
         self.dependencies = dependencies or []
-        self.priority = priority  # 优先�? 数字越大优先级越�?        self.state = ServiceLifecycleState.REGISTERED
+        self.priority = priority  # 优先级, 数字越大优先级越高
+        self.state = ServiceLifecycleState.REGISTERED
         self.instance: IDataService | None = None
         self.error_message: str | None = None
         self.registration_time: float | None = None
@@ -50,9 +54,14 @@ class ServiceRegistrationInfo:
 
 
 class IDataServiceRegistry(ABC):
-    """数据服务注册表接�?
-    提供服务的注册、发现、生命周期管理功�?
-    支持依赖注入、健康检查、服务优先级等高级特�?
+    """数据服务注册表接口
+    定义数据服务注册表的标准接口，用于统一管理数据服务的注册、发现和调用
+
+    主要功能：
+    - 服务注册与注销
+    - 服务发现与查询
+    - 服务健康检查
+    - 服务版本管理
     """
 
     @abstractmethod
@@ -71,10 +80,11 @@ class IDataServiceRegistry(ABC):
         Args:
             service_id: 服务唯一标识
             service_type: 服务类型（如download、validation、gap_analysis等）
-            data_types: 支持的数据类型列�?            service_factory: 服务工厂（类或工厂函数）
+            data_types: 支持的数据类型列表
+            service_factory: 服务工厂（类或工厂函数）
             config: 服务配置
             dependencies: 依赖的其他服务ID列表
-            priority: 服务优先�?
+            priority: 服务优先级
         Returns:
             是否注册成功
         """
@@ -103,7 +113,8 @@ class IDataServiceRegistry(ABC):
 
         Args:
             service_type: 服务类型
-            data_type: 数据类型（可�? 用于筛选支持特定数据类型的服务�?            service_id: 特定服务ID（可�? 用于获取特定服务�?
+            data_type: 数据类型（可选, 用于筛选支持特定数据类型的服务）
+            service_id: 特定服务ID（可选, 用于获取特定服务）
         Returns:
             服务实例, 如果未找到返回None
         """
@@ -157,7 +168,7 @@ class IDataServiceRegistry(ABC):
 
     @abstractmethod
     def check_service_health(self, service_id: str) -> bool:
-        """检查服务健康状�?
+        """检查服务健康状态
         Args:
             service_id: 服务ID
 
@@ -168,7 +179,7 @@ class IDataServiceRegistry(ABC):
 
     @abstractmethod
     def check_all_services_health(self) -> dict[str, bool]:
-        """检查所有服务健康状�?
+        """检查所有服务健康状态
         Returns:
             服务ID到健康状态的映射
         """
@@ -176,14 +187,15 @@ class IDataServiceRegistry(ABC):
 
     @abstractmethod
     def get_supported_data_types(self) -> list[DataType]:
-        """获取所有已注册服务支持的数据类�?
+        """获取所有已注册服务支持的数据类型
         Returns:
-            支持的数据类型列�?        """
+            支持的数据类型列表
+        """
         pass
 
     @abstractmethod
     def get_service_types(self) -> list[str]:
-        """获取所有已注册的服务类�?
+        """获取所有已注册的服务类型
         Returns:
             服务类型列表
         """
@@ -191,16 +203,17 @@ class IDataServiceRegistry(ABC):
 
     @abstractmethod
     def initialize_services(self) -> dict[str, bool]:
-        """初始化所有已注册的服�?
+        """初始化所有已注册的服务
         按依赖关系顺序初始化服务实例.
 
         Returns:
-            服务ID到初始化结果的映�?        """
+            服务ID到初始化结果的映射
+        """
         pass
 
     @abstractmethod
     def shutdown_services(self) -> dict[str, bool]:
-        """关闭所有服�?
+        """关闭所有服务
         按依赖关系逆序关闭服务实例.
 
         Returns:
@@ -210,7 +223,8 @@ class IDataServiceRegistry(ABC):
 
     @abstractmethod
     def get_registry_status(self) -> dict[str, Any]:
-        """获取注册表状�?
+        """获取注册表状态
         Returns:
-            注册表状态信�?        """
+            注册表状态信息
+        """
         pass

@@ -326,10 +326,10 @@ class TushareDataInitializer:
 
     def initialize_data_type(self, data_type: DataType) -> bool:
         """初始化指定的数据类型
-        
+
         Args:
             data_type: 要初始化的数据类型
-            
+
         Returns:
             初始化是否成功
 
@@ -353,10 +353,10 @@ class TushareDataInitializer:
 
     def get_registry_definition(self, data_type: DataType) -> DataRegistryEntry | None:
         """获取指定数据类型的注册定义
-        
+
         Args:
             data_type: 数据类型
-            
+
         Returns:
             注册定义，如果不存在则返回None
 

@@ -1,4 +1,4 @@
-"""测试方法"""
+"""Test methods"""
 
 from unittest.mock import MagicMock, patch
 

@@ -11,11 +11,11 @@ class FieldValidator:
 
     def validate_field_comparison(self, data: dict[str, Any], rule: dict[str, Any]) -> list[str]:
         """验证字段比较规则
-        
+
         Args:
             data: 待验证数据
             rule: 比较规则配置
-            
+
         Returns:
             错误信息列表
 
@@ -55,11 +55,11 @@ class FieldValidator:
 
     def validate_sum_validation(self, data: dict[str, Any], rule: dict[str, Any]) -> list[str]:
         """验证求和规则
-        
+
         Args:
             data: 待验证数据
             rule: 求和规则配置
-            
+
         Returns:
             错误信息列表
 

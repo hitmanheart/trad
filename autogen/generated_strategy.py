@@ -8,7 +8,7 @@ from strategies.base_trader import BaseTrader
 @dataclass
 class GeneratedStrategy(BaseTrader):
     """动态生成的交易策略类。
-    
+
     这个类继承自BaseTrader，并实现了动态策略生成的功能。
     """
 
@@ -23,7 +23,7 @@ class GeneratedStrategy(BaseTrader):
 
     def __init__(self, config=None, **kwargs):
         """初始化GeneratedStrategy
-        
+
         Args:
             config: 配置对象或字典
             **kwargs: 其他参数
@@ -205,10 +205,10 @@ class GeneratedStrategy(BaseTrader):
 
     def _apply_decision_logic(self, indicator_values):
         """应用决策逻辑，基于指标值生成决策
-        
+
         Args:
             indicator_values: 指标值字典
-            
+
         Returns:
             dict: 决策字典，包含action等字段
 
@@ -254,13 +254,13 @@ class GeneratedStrategy(BaseTrader):
 
     def generate_signals(self, timestamp=None, market_snapshot=None, market_data=None, **kwargs):
         """生成交易信号，兼容BaseStrategy接口
-        
+
         Args:
             timestamp: 时间戳
             market_snapshot: 市场快照
             market_data: 市场数据
             **kwargs: 其他参数
-            
+
         Returns:
             dict: 交易信号字典，键为股票代码，值为仓位
 

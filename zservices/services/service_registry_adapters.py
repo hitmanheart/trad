@@ -1,28 +1,28 @@
 #!/usr/bin/env python3
-"""服务注册表适配器实现
-本模块提供了各种服务注册表的适配器实现，用于将现有的服务注册表适配到统一的服务注册表接口。确保向后兼容性和平滑迁移。
-
-适配器类列表：
-1. DataServiceRegistryAdapter: 适配现有的数据服务注册表
-2. UIServiceRegistryAdapter: 适配现有的UI服务注册表
-3. StrategyRegistryAdapter: 适配现有的策略注册表
-4. LegacyServiceRegistryAdapter: 适配遗留服务注册表
-Author: AI Assistant
-Date: 2024-12-19
+"""
+服务注册表适配器
+提供现有服务注册表到统一接口的适配器实现
+支持数据服务、UI服务等多种服务类型的统一管理
 """
 
 import logging
 from datetime import datetime
 from typing import Any
 
-from zinfra.exceptions import ServiceRegistrationError
-
-from ..interfaces.i_unified_service_registry import (
+from zservices.interfaces.i_unified_service_registry import (
     IUnifiedServiceRegistry,
     ServiceLifecycleState,
     ServiceRegistration,
     ServiceType,
 )
+
+
+# 创建一个简单的ServiceRegistrationError异常类
+class ServiceRegistrationError(Exception):
+    """服务注册错误异常"""
+
+    pass
+
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +60,8 @@ class DataServiceRegistryAdapter(IUnifiedServiceRegistry[Any]):
             if self._legacy_registry is not None:
                 if hasattr(self._legacy_registry, "register_service"):
                     self._legacy_registry.register_service(
-                        service_id, registration.service_instance,
+                        service_id,
+                        registration.service_instance,
                     )
                 elif hasattr(self._legacy_registry, "register"):
                     self._legacy_registry.register(service_id, registration.service_instance)
@@ -102,7 +103,8 @@ class DataServiceRegistryAdapter(IUnifiedServiceRegistry[Any]):
         return self._service_mappings.get(service_id)
 
     def list_services(
-        self, service_type: ServiceType | None = None,
+        self,
+        service_type: ServiceType | None = None,
     ) -> list[ServiceRegistration[Any]]:
         """列出所有服务"""
         services = list(self._service_mappings.values())
@@ -187,7 +189,8 @@ class UIServiceRegistryAdapter(IUnifiedServiceRegistry[Any]):
             if self._legacy_ui_registry is not None:
                 if hasattr(self._legacy_ui_registry, "register_service"):
                     self._legacy_ui_registry.register_service(
-                        service_id, registration.service_instance,
+                        service_id,
+                        registration.service_instance,
                     )
                 elif hasattr(self._legacy_ui_registry, "register"):
                     self._legacy_ui_registry.register(service_id, registration.service_instance)
@@ -226,7 +229,8 @@ class UIServiceRegistryAdapter(IUnifiedServiceRegistry[Any]):
         return self._service_mappings.get(service_id)
 
     def list_services(
-        self, service_type: ServiceType | None = None,
+        self,
+        service_type: ServiceType | None = None,
     ) -> list[ServiceRegistration[Any]]:
         """列出所有UI服务"""
         services = list(self._service_mappings.values())
@@ -272,7 +276,8 @@ class UIServiceRegistryAdapter(IUnifiedServiceRegistry[Any]):
         """清空所有UI服务注册信息"""
         try:
             if self._legacy_ui_registry is not None and hasattr(
-                self._legacy_ui_registry, "clear_all",
+                self._legacy_ui_registry,
+                "clear_all",
             ):
                 self._legacy_ui_registry.clear_all()
 
@@ -313,11 +318,13 @@ class StrategyRegistryAdapter(IUnifiedServiceRegistry[Any]):
             if self._legacy_strategy_registry is not None:
                 if hasattr(self._legacy_strategy_registry, "register_strategy"):
                     self._legacy_strategy_registry.register_strategy(
-                        service_id, registration.service_instance,
+                        service_id,
+                        registration.service_instance,
                     )
                 elif hasattr(self._legacy_strategy_registry, "register"):
                     self._legacy_strategy_registry.register(
-                        service_id, registration.service_instance,
+                        service_id,
+                        registration.service_instance,
                     )
 
             self._service_mappings[service_id] = registration
@@ -354,7 +361,8 @@ class StrategyRegistryAdapter(IUnifiedServiceRegistry[Any]):
         return self._service_mappings.get(service_id)
 
     def list_services(
-        self, service_type: ServiceType | None = None,
+        self,
+        service_type: ServiceType | None = None,
     ) -> list[ServiceRegistration[Any]]:
         """列出所有策略服务"""
         services = list(self._service_mappings.values())
@@ -400,7 +408,8 @@ class StrategyRegistryAdapter(IUnifiedServiceRegistry[Any]):
         """清空所有策略服务注册信息"""
         try:
             if self._legacy_strategy_registry is not None and hasattr(
-                self._legacy_strategy_registry, "clear_all",
+                self._legacy_strategy_registry,
+                "clear_all",
             ):
                 self._legacy_strategy_registry.clear_all()
 
@@ -423,7 +432,9 @@ class LegacyServiceRegistryAdapter(IUnifiedServiceRegistry[Any]):
     """
 
     def __init__(
-        self, legacy_registry=None, service_type: ServiceType = ServiceType.ADAPTER_SERVICE,
+        self,
+        legacy_registry=None,
+        service_type: ServiceType = ServiceType.ADAPTER_SERVICE,
     ):
         """初始化适配器
         Args:
@@ -507,7 +518,8 @@ class LegacyServiceRegistryAdapter(IUnifiedServiceRegistry[Any]):
         return self._service_mappings.get(service_id)
 
     def list_services(
-        self, service_type: ServiceType | None = None,
+        self,
+        service_type: ServiceType | None = None,
     ) -> list[ServiceRegistration[Any]]:
         """列出所有遗留服务"""
         services = list(self._service_mappings.values())

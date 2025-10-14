@@ -19,6 +19,7 @@ from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 # MoE组件导入
 try:
     from .moe.moe_coordinator import MoECoordinator, MoEDecision
+
     MOE_AVAILABLE = True
 except ImportError:
     MOE_AVAILABLE = False
@@ -26,6 +27,7 @@ except ImportError:
 # 审计追踪
 try:
     from zinfra.base.audit import AuditLogger
+
     AUDIT_AVAILABLE = True
 except ImportError:
     AUDIT_AVAILABLE = False
@@ -62,7 +64,8 @@ class StockSelector:
         self.use_moe = self.config.get("use_moe", False) and MOE_AVAILABLE
         self.moe_coordinator = None
         self.moe_rollout_percentage = self.config.get(
-            "moe_rollout_percentage", 0.0,
+            "moe_rollout_percentage",
+            0.0,
         )  # 灰度发布百分比
 
         # 初始化MoE协调器
@@ -102,12 +105,14 @@ class StockSelector:
                 return
 
             moe_config = self.config.get("moe_config", {})
-            moe_config.update({
-                "expert_types": ["stable", "trend", "opportunistic"],
-                "gating_strategy": self.config.get("gating_strategy", "attention"),
-                "enable_audit": True,
-                "model_version": "1.0",
-            })
+            moe_config.update(
+                {
+                    "expert_types": ["stable", "trend", "opportunistic"],
+                    "gating_strategy": self.config.get("gating_strategy", "attention"),
+                    "enable_audit": True,
+                    "model_version": "1.0",
+                }
+            )
 
             self.moe_coordinator = MoECoordinator(moe_config)
             logger.info("MoE协调器初始化成功")
@@ -163,12 +168,20 @@ class StockSelector:
 
             # 记录选股历史
             self._record_selection_history(
-                trader_type, selections, should_use_moe, trace_id, start_time,
+                trader_type,
+                selections,
+                should_use_moe,
+                trace_id,
+                start_time,
             )
 
             # 审计选股过程
             self._audit_selection(
-                trader_type, selections, market_data, should_use_moe, trace_id,
+                trader_type,
+                selections,
+                market_data,
+                should_use_moe,
+                trace_id,
             )
 
             return selections
@@ -194,7 +207,10 @@ class StockSelector:
         return hash_value < self.moe_rollout_percentage
 
     def _select_stocks_with_moe(
-        self, market_data: pd.DataFrame, trader_type: str, trace_id: str,
+        self,
+        market_data: pd.DataFrame,
+        trader_type: str,
+        trace_id: str,
     ) -> list[str]:
         """使用MoE架构选择股票
 
@@ -253,7 +269,10 @@ class StockSelector:
             return []
 
     def _select_stocks_traditional(
-        self, market_data: pd.DataFrame, trader_type: str, trace_id: str,
+        self,
+        market_data: pd.DataFrame,
+        trader_type: str,
+        trace_id: str,
     ) -> list[str]:
         """使用传统架构选择股票
 
@@ -307,9 +326,11 @@ class StockSelector:
             if stock_code in market_data.index:
                 stock_info = market_data.loc[stock_code]
                 # 简单筛选逻辑
-                if (stock_info.get("volume", 0) > 0 and
-                    not stock_code.startswith("ST") and
-                    stock_info.get("close", 0) > 0):
+                if (
+                    stock_info.get("volume", 0) > 0
+                    and not stock_code.startswith("ST")
+                    and stock_info.get("close", 0) > 0
+                ):
                     candidate_stocks.append(stock_code)
 
         logger.debug(f"候选股票池: {len(candidate_stocks)}只 [trace_id={trace_id}]")
@@ -332,9 +353,9 @@ class StockSelector:
 
         # 根据交易员类型设置不同的置信度阈值
         confidence_thresholds = {
-            "stable": 0.6,      # 稳定型要求较高置信度
-            "trend": 0.5,       # 趋势型中等置信度
-            "opportunistic": 0.4, # 机会型较低置信度
+            "stable": 0.6,  # 稳定型要求较高置信度
+            "trend": 0.5,  # 趋势型中等置信度
+            "opportunistic": 0.4,  # 机会型较低置信度
         }
 
         threshold = confidence_thresholds.get(trader_type, 0.5)
@@ -350,8 +371,14 @@ class StockSelector:
         )
         self.performance_stats["last_selection_count"] = selection_count
 
-    def _record_selection_history(self, trader_type: str, selections: list[str],
-                                 used_moe: bool, trace_id: str, start_time: datetime):
+    def _record_selection_history(
+        self,
+        trader_type: str,
+        selections: list[str],
+        used_moe: bool,
+        trace_id: str,
+        start_time: datetime,
+    ):
         """记录选股历史"""
         history_record = {
             "timestamp": start_time.isoformat(),
@@ -369,8 +396,14 @@ class StockSelector:
         if len(self.selection_history) > 1000:
             self.selection_history = self.selection_history[-500:]
 
-    def _audit_selection(self, trader_type: str, selections: list[str],
-                        market_data: pd.DataFrame, used_moe: bool, trace_id: str):
+    def _audit_selection(
+        self,
+        trader_type: str,
+        selections: list[str],
+        market_data: pd.DataFrame,
+        used_moe: bool,
+        trace_id: str,
+    ):
         """审计选股过程"""
         if not self.audit_logger:
             return
@@ -392,95 +425,437 @@ class StockSelector:
             logger.error(f"审计日志记录失败 [trace_id={trace_id}]: {e}")
 
     def _select_stable_stocks(self, market_env: dict[str, Any], trace_id: str = None) -> list[str]:
-        """选择稳健型股票"""
+        """选择稳健型股票（增强版：使用综合财务分析）"""
         try:
             selected_stocks = []
+            stock_scores = []  # 用于排序
+
             for symbol in self.stock_pool:
                 try:
-                    # 获取基本面数据
-                    fundamental_data = self.fundamental_analyzer.get_fundamental_data(symbol)
-                    if fundamental_data is None or fundamental_data.empty:
+                    # 使用综合财务筛选（稳健型要求：综合评分≥70，评级≥B）
+                    analysis = self._fundamental_filter(
+                        symbol, min_score=70.0, min_rating="B", trace_id=trace_id
+                    )
+
+                    if analysis is None:
                         continue
 
-                    # 获取最新数据
-                    latest_data = fundamental_data.iloc[-1]
+                    # 稳健型偏好：财务健康、盈利质量、费用控制
+                    scores = analysis.get("scores", {})
+                    ratings = analysis.get("ratings", {})
+                    risk_assessment = analysis.get("risk_assessment", {})
 
-                    # 基本面筛选条件
-                    market_cap = latest_data.get("total_market_value", 0)
-                    pe_ratio = latest_data.get("pe_ratio", 100)
-                    roe = latest_data.get("avg_roe", 0)
-                    dividend_yield = latest_data.get("dividend_yield", 0)
+                    # 检查财务健康
+                    health_score = scores.get("health", 0)
+                    health_rating = ratings.get("health", "D")
 
-                    # 筛选条件
-                    if (market_cap >= self.min_market_cap and
-                        pe_ratio <= self.max_pe_ratio and
-                        roe >= self.min_roe and
-                        dividend_yield >= self.min_dividend_yield):
-                        selected_stocks.append(symbol)
+                    # 检查盈利质量
+                    profitability_rating = ratings.get("profitability", "D")
+
+                    # 检查风险等级
+                    risk_level = risk_assessment.get("risk_level", "high")
+
+                    # 稳健型严格要求
+                    # 1. 财务健康评分>80 或 健康评级≥A
+                    # 2. 盈利质量评级≥A
+                    # 3. 风险等级=low
+                    is_stable = (
+                        (health_score > 80 or health_rating in ["A+", "A"])
+                        and (profitability_rating in ["A+", "A"])
+                        and (risk_level == "low")
+                    )
+
+                    if not is_stable:
+                        logger.debug(
+                            f"[{symbol}] 不符合稳健型标准 - "
+                            f"健康:{health_score:.1f}/{health_rating}, "
+                            f"盈利:{profitability_rating}, 风险:{risk_level} [trace_id={trace_id}]"
+                        )
+                        continue
+
+                    # 稳健型评分加成
+                    bonus_score = 0
+
+                    # 财务健康A+奖励
+                    if health_rating == "A+":
+                        bonus_score += 5
+
+                    # 盈利质量A+奖励
+                    if profitability_rating == "A+":
+                        bonus_score += 5
+
+                    # 股息率奖励
+                    advanced_val = analysis.get("advanced_valuation", {})
+                    dividend_rating = advanced_val.get("dividend_rating", "low")
+                    if dividend_rating == "high":  # >3%
+                        bonus_score += 5
+                    elif dividend_rating == "medium":  # 1-3%
+                        bonus_score += 2
+
+                    # 综合评分 + 稳健奖励
+                    final_score = analysis["comprehensive_score"] + bonus_score
+
+                    stock_scores.append(
+                        {
+                            "symbol": symbol,
+                            "score": final_score,
+                            "comprehensive_score": analysis["comprehensive_score"],
+                            "rating": analysis["rating"],
+                            "health_score": health_score,
+                            "health_rating": health_rating,
+                            "profitability_rating": profitability_rating,
+                            "risk_level": risk_level,
+                            "dividend_rating": dividend_rating,
+                        }
+                    )
 
                 except Exception as e:
                     logger.debug(f"处理股票 {symbol} 时发生错误 [trace_id={trace_id}]: {e}")
                     continue
 
+            # 按最终评分排序
+            stock_scores.sort(key=lambda x: x["score"], reverse=True)
+            selected_stocks = [item["symbol"] for item in stock_scores[:20]]
+
             logger.info(
-                f"稳健型股票选择完成，共选出 {len(selected_stocks)} 只股票 [trace_id={trace_id}]",
+                f"稳健型股票选择完成，共选出 {len(selected_stocks)} 只股票 "
+                f"（候选{len(stock_scores)}只） [trace_id={trace_id}]",
             )
-            return selected_stocks[:20]  # 限制最多20只
+
+            if stock_scores:
+                top_stock = stock_scores[0]
+                logger.info(
+                    f"Top稳健股: {top_stock['symbol']} - 评分{top_stock['score']:.1f} "
+                    f"(综合{top_stock['comprehensive_score']:.1f} + 稳健奖励), "
+                    f"评级{top_stock['rating']}, 健康{top_stock['health_rating']}, "
+                    f"盈利{top_stock['profitability_rating']}, 风险{top_stock['risk_level']} "
+                    f"[trace_id={trace_id}]"
+                )
+
+            return selected_stocks
 
         except Exception as e:
             logger.error(f"选择稳健型股票时发生错误 [trace_id={trace_id}]: {e}")
             return []
 
     def _select_trend_stocks(self, market_env: dict[str, Any], trace_id: str = None) -> list[str]:
-        """选择趋势型股票"""
+        """选择趋势型股票（增强版：使用综合财务分析+技术指标）"""
         try:
             selected_stocks = []
+            stock_scores = []  # 用于排序
+
             for symbol in self.stock_pool:
                 try:
-                    # 获取技术指标
-                    indicators = self.tech_calculator.calculate_indicators(symbol)
+                    # 使用综合财务筛选（趋势型要求：综合评分≥65，成长评分>70）
+                    analysis = self._fundamental_filter(
+                        symbol, min_score=65.0, min_rating="C", trace_id=trace_id
+                    )
 
-                    # 趋势型选股逻辑：关注技术指标和趋势
-                    if (indicators.get("rsi", 50) > 30 and indicators.get("rsi", 50) < 70 and
-                        indicators.get("macd_signal", 0) > 0 and
-                        indicators.get("ma_trend", "neutral") == "up"):
-                        selected_stocks.append(symbol)
+                    if analysis is None:
+                        continue
+
+                    # 趋势型偏好：成长性、技术趋势
+                    scores = analysis.get("scores", {})
+                    growth_score = scores.get("growth", 0)
+
+                    # 成长性要求：成长评分>70
+                    if growth_score <= 70:
+                        logger.debug(
+                            f"[{symbol}] 成长性不足 - 成长评分:{growth_score:.1f} (要求>70) "
+                            f"[trace_id={trace_id}]"
+                        )
+                        continue
+
+                    # 获取技术指标
+                    try:
+                        indicators = self.tech_calculator.calculate_indicators(symbol)
+
+                        # 趋势型技术筛选：上升趋势+动量指标
+                        rsi = indicators.get("rsi", 50)
+                        macd_signal = indicators.get("macd_signal", 0)
+                        ma_trend = indicators.get("ma_trend", "neutral")
+
+                        # 技术条件：RSI在30-70区间，MACD金叉，均线上升
+                        tech_confirmed = 30 < rsi < 70 and macd_signal > 0 and ma_trend == "up"
+
+                        if not tech_confirmed:
+                            logger.debug(
+                                f"[{symbol}] 技术趋势不确认 - "
+                                f"RSI:{rsi:.1f}, MACD:{macd_signal:.2f}, "
+                                f"MA趋势:{ma_trend} [trace_id={trace_id}]"
+                            )
+                            continue
+
+                    except Exception as tech_error:
+                        logger.debug(
+                            f"[{symbol}] 技术指标计算失败: {tech_error} [trace_id={trace_id}]"
+                        )
+                        continue
+
+                    # 趋势型评分加成
+                    bonus_score = 0
+
+                    # 成长评分>80奖励
+                    if growth_score > 80:
+                        bonus_score += 5
+
+                    # 高级估值合理性检查
+                    advanced_val = analysis.get("advanced_valuation", {})
+                    peg = advanced_val.get("peg")
+                    peg_rating = advanced_val.get("peg_rating", "N/A")
+
+                    # PEG<2.0奖励（成长股估值合理）
+                    if peg is not None and peg < 2.0:
+                        bonus_score += 5
+
+                    # 强劲动量奖励
+                    if rsi > 60:  # 强势区间
+                        bonus_score += 3
+
+                    # 综合评分 + 趋势奖励
+                    final_score = analysis["comprehensive_score"] + bonus_score
+
+                    stock_scores.append(
+                        {
+                            "symbol": symbol,
+                            "score": final_score,
+                            "comprehensive_score": analysis["comprehensive_score"],
+                            "rating": analysis["rating"],
+                            "growth_score": growth_score,
+                            "peg": peg,
+                            "peg_rating": peg_rating,
+                            "rsi": rsi,
+                            "ma_trend": ma_trend,
+                        }
+                    )
 
                 except Exception as e:
-                    logger.error(f"计算股票 {symbol} 技术指标时出错 [trace_id={trace_id}]: {e}")
+                    logger.error(f"计算股票 {symbol} 时出错 [trace_id={trace_id}]: {e}")
                     continue
 
-            logger.info(f"趋势型选股完成，选中 {len(selected_stocks)} 只股票 [trace_id={trace_id}]")
-            return selected_stocks[:20]
+            # 按最终评分排序
+            stock_scores.sort(key=lambda x: x["score"], reverse=True)
+            selected_stocks = [item["symbol"] for item in stock_scores[:20]]
+
+            logger.info(
+                f"趋势型选股完成，选中 {len(selected_stocks)} 只股票 "
+                f"（候选{len(stock_scores)}只） [trace_id={trace_id}]"
+            )
+
+            if stock_scores:
+                top_stock = stock_scores[0]
+                logger.info(
+                    f"Top趋势股: {top_stock['symbol']} - 评分{top_stock['score']:.1f} "
+                    f"(综合{top_stock['comprehensive_score']:.1f} + 趋势奖励), "
+                    f"评级{top_stock['rating']}, 成长{top_stock['growth_score']:.1f}, "
+                    f"PEG:{top_stock['peg_rating']}, RSI:{top_stock['rsi']:.1f} "
+                    f"[trace_id={trace_id}]"
+                )
+
+            return selected_stocks
 
         except Exception as e:
             logger.error(f"选择趋势型股票时发生错误 [trace_id={trace_id}]: {e}")
             return []
 
+    def _get_market_adaptive_thresholds(self, market_env: dict[str, Any]) -> dict[str, Any]:
+        """根据市场环境动态调整筛选阈值
+
+        Args:
+            market_env: 市场环境字典，包含environment字段
+
+        Returns:
+            阈值配置字典
+        """
+        environment = market_env.get("environment", "oscillating")
+
+        # 牛市策略（进攻型）：成长优先
+        if environment == "bullish":
+            return {
+                "strategy_type": "aggressive",
+                "min_comprehensive_score": 65.0,  # 综合评分要求降低
+                "min_rating": "C",  # 评级要求降低
+                "min_growth_score": 80.0,  # 成长评分要求高
+                "min_profitability_score": 60.0,  # 盈利要求适中
+                "min_health_score": 60.0,  # 健康要求适中
+                "max_peg": 1.5,  # PEG<1.5
+                "min_revenue_growth": 0.20,  # 营收增长>20%
+                "risk_tolerance": "medium",  # 中等风险容忍度
+                "focus": "growth",  # 聚焦成长
+                "bonus_weights": {
+                    "growth": 10,  # 成长股大幅加分
+                    "peg_undervalued": 8,
+                    "high_momentum": 5,
+                },
+            }
+
+        # 熊市策略（防御型）：质量优先
+        elif environment == "bearish":
+            return {
+                "strategy_type": "defensive",
+                "min_comprehensive_score": 75.0,  # 综合评分要求高
+                "min_rating": "B",  # 评级要求高
+                "min_growth_score": 50.0,  # 成长要求降低
+                "min_profitability_score": 80.0,  # 盈利要求高
+                "min_health_score": 80.0,  # 健康要求高
+                "max_debt_ratio": 0.50,  # 负债率<50%
+                "min_dividend_yield": 0.03,  # 股息率>3%
+                "min_roe": 0.12,  # ROE>12%
+                "min_cash_ratio": 0.30,  # 现金比率>30%
+                "risk_tolerance": "low",  # 低风险容忍度
+                "focus": "quality",  # 聚焦质量
+                "bonus_weights": {
+                    "health_a_plus": 10,  # 健康A+大幅加分
+                    "profitability_a_plus": 10,
+                    "high_dividend": 8,
+                    "low_debt": 5,
+                },
+            }
+
+        # 震荡市策略（平衡型）：平衡选股
+        else:  # oscillating
+            return {
+                "strategy_type": "balanced",
+                "min_comprehensive_score": 70.0,  # 综合评分适中
+                "min_rating": "C",  # 评级适中
+                "min_growth_score": 65.0,  # 成长要求适中
+                "min_profitability_score": 70.0,  # 盈利要求适中
+                "min_health_score": 70.0,  # 健康要求适中
+                "min_roe": 0.10,  # ROE>10%
+                "max_peg": 1.5,  # PEG<1.5
+                "risk_tolerance": "medium",  # 中等风险容忍度
+                "focus": "balanced",  # 平衡策略
+                "bonus_weights": {
+                    "balanced_scores": 5,  # 各项均衡加分
+                    "peg_fair": 3,
+                    "moderate_growth": 3,
+                },
+            }
+
+    def _fundamental_filter(
+        self,
+        symbol: str,
+        min_score: float = 60.0,
+        min_rating: str = "C",
+        trace_id: str = None,
+    ) -> dict[str, Any] | None:
+        """综合财务筛选（使用FundamentalAnalyzer的comprehensive_analysis）
+
+        Args:
+            symbol: 股票代码
+            min_score: 最低综合评分（0-100）
+            min_rating: 最低评级（A+/A/B/C/D）
+            trace_id: 追踪ID
+
+        Returns:
+            如果通过筛选，返回综合分析结果；否则返回None
+        """
+        try:
+            # 调用FundamentalAnalyzer的comprehensive_analysis
+            analysis = self.fundamental_analyzer.comprehensive_analysis(symbol)
+
+            if "error" in analysis:
+                logger.debug(f"[{symbol}] 财务分析失败: {analysis['error']} [trace_id={trace_id}]")
+                return None
+
+            # 获取综合评分和评级
+            comprehensive_score = analysis.get("comprehensive_score", 0)
+            rating = analysis.get("rating", "D")
+
+            # 评级映射
+            rating_map = {"A+": 5, "A": 4, "B": 3, "C": 2, "D": 1}
+            min_rating_value = rating_map.get(min_rating, 2)
+            current_rating_value = rating_map.get(rating, 1)
+
+            # 评分和评级筛选
+            if comprehensive_score >= min_score and current_rating_value >= min_rating_value:
+                logger.debug(
+                    f"[{symbol}] 通过财务筛选 - 评分:{comprehensive_score:.1f}, 评级:{rating} "
+                    f"[trace_id={trace_id}]"
+                )
+                return analysis
+            else:
+                logger.debug(
+                    f"[{symbol}] 未通过财务筛选 - "
+                    f"评分:{comprehensive_score:.1f}(要求≥{min_score}), "
+                    f"评级:{rating}(要求≥{min_rating}) [trace_id={trace_id}]"
+                )
+                return None
+
+        except Exception as e:
+            logger.error(f"[{symbol}] 财务筛选异常: {e} [trace_id={trace_id}]")
+            return None
+
     def _select_opportunistic_stocks(
-        self, market_env: dict[str, Any], trace_id: str = None,
+        self,
+        market_env: dict[str, Any],
+        trace_id: str = None,
     ) -> list[str]:
-        """选择机会型股票"""
+        """选择机会型股票（增强版：使用综合财务分析）"""
         try:
             selected_stocks = []
+            stock_scores = []  # 用于排序
+
             for symbol in self.stock_pool:
                 try:
-                    # 获取基本面数据
-                    fundamentals = self.fundamental_analyzer.analyze(symbol)
+                    # 使用综合财务筛选（机会型要求：综合评分≥60）
+                    analysis = self._fundamental_filter(
+                        symbol, min_score=60.0, min_rating="C", trace_id=trace_id
+                    )
 
-                    # 机会型选股逻辑：寻找被低估的机会
-                    if (fundamentals.get("pe_ratio", float("inf")) < 30 and
-                        fundamentals.get("pb_ratio", float("inf")) < 3 and
-                        fundamentals.get("roe", 0) > 0.08 and
-                        fundamentals.get("growth_rate", 0) > 0.1):
-                        selected_stocks.append(symbol)
+                    if analysis is None:
+                        continue
+
+                    # 机会型偏好：低估股票
+                    advanced_val = analysis.get("advanced_valuation", {})
+                    peg = advanced_val.get("peg")
+                    peg_rating = advanced_val.get("peg_rating", "N/A")
+                    ev_rating = advanced_val.get("ev_ebitda_rating", "N/A")
+
+                    # 优先选择：PEG<1.0（低估）或 EV/EBITDA<8（合理）
+                    bonus_score = 0
+                    if peg_rating == "undervalued":
+                        bonus_score += 10
+                    if ev_rating == "undervalued":
+                        bonus_score += 10
+
+                    # 综合评分 + 低估奖励
+                    final_score = analysis["comprehensive_score"] + bonus_score
+
+                    stock_scores.append(
+                        {
+                            "symbol": symbol,
+                            "score": final_score,
+                            "comprehensive_score": analysis["comprehensive_score"],
+                            "rating": analysis["rating"],
+                            "peg": peg,
+                            "peg_rating": peg_rating,
+                        }
+                    )
 
                 except Exception as e:
                     logger.error(f"分析股票 {symbol} 基本面时出错 [trace_id={trace_id}]: {e}")
                     continue
 
-            logger.info(f"机会型选股完成，选中 {len(selected_stocks)} 只股票 [trace_id={trace_id}]")
-            return selected_stocks[:20]
+            # 按最终评分排序
+            stock_scores.sort(key=lambda x: x["score"], reverse=True)
+            selected_stocks = [item["symbol"] for item in stock_scores[:20]]
+
+            logger.info(
+                f"机会型选股完成，选中 {len(selected_stocks)} 只股票 "
+                f"（候选{len(stock_scores)}只） [trace_id={trace_id}]"
+            )
+
+            if stock_scores:
+                top_stock = stock_scores[0]
+                logger.info(
+                    f"Top机会股: {top_stock['symbol']} - 评分{top_stock['score']:.1f} "
+                    f"(综合{top_stock['comprehensive_score']:.1f} + 低估奖励), "
+                    f"评级{top_stock['rating']}, PEG:{top_stock['peg_rating']} "
+                    f"[trace_id={trace_id}]"
+                )
+
+            return selected_stocks
 
         except Exception as e:
             logger.error(f"选择机会型股票时发生错误 [trace_id={trace_id}]: {e}")
@@ -492,8 +867,7 @@ class StockSelector:
             "performance_stats": self.performance_stats.copy(),
             "recent_selections": self.selection_history[-10:] if self.selection_history else [],
             "moe_coordinator_stats": (
-                self.moe_coordinator.get_performance_report()
-                if self.moe_coordinator else None
+                self.moe_coordinator.get_performance_report() if self.moe_coordinator else None
             ),
         }
 

@@ -2,9 +2,9 @@ from typing import Any
 
 import pandas as pd
 import streamlit as st
-from zui.base.page import ZBasePage
 
 from zinfra.logging import get_logger
+from zui.base import ZBasePage
 
 logger = get_logger(__name__)
 
@@ -57,82 +57,132 @@ class NewsPolicyTrainingPage(ZBasePage):
         """渲染训练管理标签页"""
         st.subheader("🏋️ 训练管理")
 
-        # 模型选择
-        col1, col2 = st.columns(2)
+        # 模型选择配置数据
+        model_selection_config = [
+            {
+                "type": "selectbox",
+                "label": "选择模型",
+                "options": list(self.training_models.keys()),
+                "format_func": lambda x: self.training_models[x]["name"],
+                "help": "选择要训练的模型",
+                "key": "model_id",
+            }
+        ]
 
+        # 渲染模型选择
+        col1, col2 = st.columns(2)
         with col1:
-            model_id = st.selectbox(
-                "选择模型",
-                list(self.training_models.keys()),
-                format_func=lambda x: self.training_models[x]["name"],
-                help="选择要训练的模型",
-            )
+            for config in model_selection_config:
+                if config["type"] == "selectbox":
+                    model_id = st.selectbox(
+                        config["label"],
+                        config["options"],
+                        format_func=config["format_func"],
+                        help=config["help"],
+                    )
 
         with col2:
             model_info = self.training_models[model_id]
             st.info(f"模型类型: {model_info['type']} | 状态: {model_info['status']}")
 
-        # 训练参数配置
+        # 训练参数配置数据
         st.subheader("⚙️ 训练参数")
 
-        col1, col2, col3 = st.columns(3)
+        training_params_config = [
+            {
+                "type": "selectbox",
+                "label": "数据集",
+                "options": ["最新新闻数据", "历史政策数据", "混合数据集"],
+                "key": "dataset",
+            },
+            {
+                "type": "number_input",
+                "label": "训练轮数",
+                "min_value": 1,
+                "max_value": 100,
+                "value": 10,
+                "help": "设置模型训练的轮数",
+                "key": "training_epochs",
+            },
+            {
+                "type": "number_input",
+                "label": "学习率",
+                "min_value": 0.0001,
+                "max_value": 0.1,
+                "value": 0.001,
+                "step": 0.0001,
+                "format": "%.4f",
+                "help": "设置模型的学习率",
+                "key": "learning_rate",
+            },
+            {
+                "type": "number_input",
+                "label": "批次大小",
+                "min_value": 8,
+                "max_value": 128,
+                "value": 32,
+                "help": "设置训练的批次大小",
+                "key": "batch_size",
+            },
+            {
+                "type": "slider",
+                "label": "验证集比例",
+                "min_value": 0.1,
+                "max_value": 0.5,
+                "value": 0.2,
+                "step": 0.05,
+                "help": "设置验证集占总数据的比例",
+                "key": "validation_split",
+            },
+            {
+                "type": "number_input",
+                "label": "早停耐心值",
+                "min_value": 3,
+                "max_value": 20,
+                "value": 5,
+                "help": "连续多少轮无改善后停止训练",
+                "key": "early_stopping_patience",
+            },
+        ]
 
-        with col1:
-            # 数据集选择
-            dataset = st.selectbox(
-                "数据集",
-                options=["最新新闻数据", "历史政策数据", "混合数据集"],
-            )
+        # 渲染训练参数（3列布局）
+        cols = st.columns(3)
+        param_values = {}
 
-            # 限制输入范围以避免过长的训练时间
-            training_epochs = st.number_input(
-                "训练轮数",
-                min_value=1,
-                max_value=100,
-                value=10,
-                help="设置模型训练的轮数",
-            )
+        for i, config in enumerate(training_params_config):
+            with cols[i % 3]:
+                if config["type"] == "selectbox":
+                    param_values[config["key"]] = st.selectbox(config["label"], config["options"])
+                elif config["type"] == "number_input":
+                    kwargs = {
+                        "label": config["label"],
+                        "min_value": config["min_value"],
+                        "max_value": config["max_value"],
+                        "value": config["value"],
+                        "help": config["help"],
+                    }
+                    if "step" in config:
+                        kwargs["step"] = config["step"]
+                    if "format" in config:
+                        kwargs["format"] = config["format"]
+                    param_values[config["key"]] = st.number_input(**kwargs)
+                elif config["type"] == "slider":
+                    param_values[config["key"]] = st.slider(
+                        config["label"],
+                        min_value=config["min_value"],
+                        max_value=config["max_value"],
+                        value=config["value"],
+                        step=config["step"],
+                        help=config["help"],
+                    )
 
-        with col2:
-            # 学习率
-            learning_rate = st.number_input(
-                "学习率",
-                min_value=0.0001,
-                max_value=0.1,
-                value=0.001,
-                step=0.0001,
-                format="%.4f",
-                help="设置模型的学习率",
-            )
-
-            # 限制输入范围以避免过大的批次
-            batch_size = st.number_input(
-                "批次大小",
-                min_value=8,
-                max_value=128,
-                value=32,
-                help="设置训练的批次大小",
-            )
-
-        with col3:
-            # 限制输入范围以避免过高的验证比例
-            validation_split = st.slider(
-                "验证集比例",
-                min_value=0.1,
-                max_value=0.5,
-                value=0.2,
-                step=0.05,
-                help="设置验证集占总数据的比例",
-            )
-
-            # 早停耐心值
-            early_stopping_patience = st.number_input(
-                "早停耐心值",
-                min_value=3,
-                max_value=20,
-                value=5,
-                help="连续多少轮无改善后停止训练",
-            )
+        # 提取参数值
+        dataset = param_values.get("dataset")
+        training_epochs = param_values.get("training_epochs")
+        learning_rate = param_values.get("learning_rate")
+        batch_size = param_values.get("batch_size")
+        validation_split = param_values.get("validation_split")
+        early_stopping_patience = param_values.get("early_stopping_patience")
 
         # 开始训练按钮
         if st.button("🚀 开始训练", type="primary"):
@@ -160,25 +210,42 @@ class NewsPolicyTrainingPage(ZBasePage):
             st.info("当前无训练任务")
             return
 
-        # 训练进度
-        col1, col2, col3, col4 = st.columns(4)
+        # 训练进度指标配置
+        current_epoch = self.current_training_task.get("current_epoch", 0)
+        total_epochs = self.current_training_task.get("total_epochs", 1)
+        training_progress = f"{current_epoch}/{total_epochs}"
 
-        with col1:
-            current_epoch = self.current_training_task.get("current_epoch", 0)
-            total_epochs = self.current_training_task.get("total_epochs", 1)
-            progress = current_epoch / total_epochs
-            st.metric("训练进度", f"{current_epoch}/{total_epochs}")
-            st.progress(progress)
+        training_metrics_data = [
+            {"label": "训练进度", "value": training_progress, "help": "当前训练轮次/总轮次"},
+            {
+                "label": "损失值",
+                "value": f"{self.current_training_task.get('loss', 0.0):.4f}",
+                "help": "当前训练损失值",
+            },
+            {
+                "label": "准确率",
+                "value": f"{self.current_training_task.get('accuracy', 0.0):.2%}",
+                "help": "当前模型准确率",
+            },
+            {
+                "label": "已用时间",
+                "value": self.current_training_task.get("elapsed_time", "00:00:00"),
+                "help": "训练已用时间",
+            },
+        ]
 
-        with col2:
-            st.metric("损失值", f"{self.current_training_task.get('loss', 0.0):.4f}")
+        # 渲染训练进度指标
+        cols = st.columns(4)
+        for i, metric in enumerate(training_metrics_data):
+            with cols[i]:
+                st.metric(metric["label"], metric["value"], help=metric.get("help"))
 
-        with col3:
-            st.metric("准确率", f"{self.current_training_task.get('accuracy', 0.0):.2%}")
-
-        with col4:
-            elapsed_time = self.current_training_task.get("elapsed_time", "00:00:00")
-            st.metric("已用时间", elapsed_time)
+                # 为训练进度添加进度条
+                if metric["label"] == "训练进度":
+                    current_epoch = self.current_training_task.get("current_epoch", 0)
+                    total_epochs = self.current_training_task.get("total_epochs", 1)
+                    progress = current_epoch / total_epochs
+                    st.progress(progress)
 
         # 训练日志
         st.subheader("📝 训练日志")
@@ -242,27 +309,27 @@ class NewsPolicyTrainingPage(ZBasePage):
         # 训练统计
         st.subheader("📊 训练统计")
 
-        col1, col2, col3 = st.columns(3)
+        # 计算训练统计指标
+        total_trainings = len(df)
+        successful_trainings = len(df[df["状态"] == "✅ 完成"])
+        success_rate = successful_trainings / total_trainings if total_trainings > 0 else 0
 
-        with col1:
-            total_trainings = len(history_data)
-            st.metric("总训练次数", total_trainings)
+        # 计算平均准确率（仅针对成功的训练）
+        successful_data = df[df["状态"] == "✅ 完成"]
+        avg_accuracy = successful_data["准确率"].mean() if len(successful_data) > 0 else 0
 
-        with col2:
-            success_rate = (
-                len(df[df["状态"].str.contains("完成")]) / total_trainings
-                if total_trainings > 0
-                else 0
-            )
-            st.metric("成功率", f"{success_rate:.1%}")
+        # 训练统计指标配置
+        training_stats_data = [
+            {"label": "总训练次数", "value": total_trainings, "help": "历史总训练任务数量"},
+            {"label": "成功率", "value": f"{success_rate:.1%}", "help": "训练成功的比例"},
+            {"label": "平均准确率", "value": f"{avg_accuracy:.2%}", "help": "成功训练的平均准确率"},
+        ]
 
-        with col3:
-            avg_accuracy = (
-                df[df["准确率"] > 0]["准确率"].mean()
-                if len(df[df["准确率"] > 0]) > 0
-                else 0
-            )
-            st.metric("平均准确率", f"{avg_accuracy:.2%}")
+        # 渲染训练统计指标
+        cols = st.columns(3)
+        for i, metric in enumerate(training_stats_data):
+            with cols[i]:
+                st.metric(metric["label"], metric["value"], help=metric.get("help"))
 
         # 训练趋势图
         if len(df) > 0:
@@ -278,67 +345,127 @@ class NewsPolicyTrainingPage(ZBasePage):
         # 训练环境配置
         st.subheader("🖥️ 训练环境")
 
-        col1, col2 = st.columns(2)
+        # 训练环境配置数据
+        training_env_config = [
+            {"type": "checkbox", "label": "启用GPU加速", "value": True, "key": "gpu_enabled"},
+            {
+                "type": "number_input",
+                "label": "最大工作进程数",
+                "min_value": 1,
+                "max_value": 16,
+                "value": 4,
+                "help": "设置并行训练的最大工作进程数",
+                "key": "max_workers",
+            },
+            {
+                "type": "selectbox",
+                "label": "内存限制",
+                "options": ["4GB", "8GB", "16GB", "32GB"],
+                "index": 1,
+                "help": "设置训练过程的内存使用限制",
+                "key": "memory_limit",
+            },
+            {
+                "type": "number_input",
+                "label": "检查点保存间隔",
+                "min_value": 1,
+                "max_value": 100,
+                "value": 10,
+                "help": "每多少轮保存一次模型检查点",
+                "key": "checkpoint_interval",
+            },
+        ]
 
-        with col1:
-            _ = st.checkbox("启用GPU加速", value=True)
+        # 渲染训练环境配置（2列布局）
+        cols = st.columns(2)
+        env_values = {}
 
-            # 限制输入范围以避免过多的工作进程
-            _ = st.number_input(
-                "最大工作进程数",
-                min_value=1,
-                max_value=16,
-                value=4,
-                help="设置并行训练的最大工作进程数",
-            )
-
-        with col2:
-            _ = st.selectbox(
-                "内存限制",
-                ["4GB", "8GB", "16GB", "32GB"],
-                index=1,
-                help="设置训练过程的内存使用限制",
-            )
-
-            _ = st.number_input(
-                "检查点保存间隔",
-                min_value=1,
-                max_value=100,
-                value=10,
-                help="每多少轮保存一次模型检查点",
-            )
+        for i, config in enumerate(training_env_config):
+            with cols[i % 2]:
+                if config["type"] == "checkbox":
+                    env_values[config["key"]] = st.checkbox(config["label"], value=config["value"])
+                elif config["type"] == "number_input":
+                    env_values[config["key"]] = st.number_input(
+                        config["label"],
+                        min_value=config["min_value"],
+                        max_value=config["max_value"],
+                        value=config["value"],
+                        help=config["help"],
+                    )
+                elif config["type"] == "selectbox":
+                    env_values[config["key"]] = st.selectbox(
+                        config["label"],
+                        config["options"],
+                        index=config["index"],
+                        help=config["help"],
+                    )
 
         # 数据预处理配置
         st.subheader("🔧 数据预处理")
 
-        col1, col2 = st.columns(2)
+        # 数据预处理配置数据
+        preprocessing_config = [
+            {
+                "type": "multiselect",
+                "label": "文本预处理选项",
+                "options": ["去除停用词", "词干提取", "小写转换", "去除标点"],
+                "default": ["小写转换", "去除标点"],
+                "key": "text_preprocessing",
+            },
+            {
+                "type": "number_input",
+                "label": "最大序列长度",
+                "min_value": 50,
+                "max_value": 1000,
+                "value": 256,
+                "help": "设置文本序列的最大长度",
+                "key": "max_sequence_length",
+            },
+            {
+                "type": "checkbox",
+                "label": "启用数据增强",
+                "value": False,
+                "key": "data_augmentation",
+            },
+            {
+                "type": "selectbox",
+                "label": "优化器",
+                "options": ["Adam", "SGD", "RMSprop", "AdamW"],
+                "index": 0,
+                "help": "选择训练使用的优化器",
+                "key": "optimizer",
+            },
+        ]
 
-        with col1:
-            _ = st.multiselect(
-                "文本预处理选项",
-                ["去除停用词", "词干提取", "小写转换", "去除标点"],
-                default=["小写转换", "去除标点"],
-            )
+        # 渲染数据预处理配置（2列布局）
+        cols = st.columns(2)
+        preprocessing_values = {}
 
-            # 限制输入范围以避免过长的序列
-            _ = st.number_input(
-                "最大序列长度",
-                min_value=50,
-                max_value=1000,
-                value=256,
-                help="设置文本序列的最大长度",
-            )
-
-        with col2:
-            _ = st.checkbox("启用数据增强", value=False)
-
-            # 优化器选择
-            _ = st.selectbox(
-                "优化器",
-                ["Adam", "SGD", "RMSprop", "AdamW"],
-                index=0,
-                help="选择训练使用的优化器",
-            )
+        for i, config in enumerate(preprocessing_config):
+            with cols[i % 2]:
+                if config["type"] == "multiselect":
+                    preprocessing_values[config["key"]] = st.multiselect(
+                        config["label"], config["options"], default=config["default"]
+                    )
+                elif config["type"] == "number_input":
+                    preprocessing_values[config["key"]] = st.number_input(
+                        config["label"],
+                        min_value=config["min_value"],
+                        max_value=config["max_value"],
+                        value=config["value"],
+                        help=config["help"],
+                    )
+                elif config["type"] == "checkbox":
+                    preprocessing_values[config["key"]] = st.checkbox(
+                        config["label"], value=config["value"]
+                    )
+                elif config["type"] == "selectbox":
+                    preprocessing_values[config["key"]] = st.selectbox(
+                        config["label"],
+                        config["options"],
+                        index=config["index"],
+                        help=config["help"],
+                    )
 
         # 模型配置
         st.subheader("🤖 模型配置")
@@ -361,62 +488,124 @@ class NewsPolicyTrainingPage(ZBasePage):
         model_info = self.training_models[model_id]
 
         if model_info["type"] == "NLP":
-            # NLP模型配置
-            col1, col2 = st.columns(2)
+            # NLP模型配置数据
+            nlp_config = [
+                {
+                    "type": "number_input",
+                    "label": "嵌入维度",
+                    "min_value": 50,
+                    "max_value": 512,
+                    "value": 128,
+                    "key": "embedding_dim",
+                },
+                {
+                    "type": "number_input",
+                    "label": "隐藏层大小",
+                    "min_value": 64,
+                    "max_value": 1024,
+                    "value": 256,
+                    "key": "hidden_size",
+                },
+                {
+                    "type": "number_input",
+                    "label": "层数",
+                    "min_value": 1,
+                    "max_value": 10,
+                    "value": 2,
+                    "key": "num_layers",
+                },
+                {
+                    "type": "slider",
+                    "label": "Dropout率",
+                    "min_value": 0.0,
+                    "max_value": 0.5,
+                    "value": 0.1,
+                    "key": "dropout_rate",
+                },
+            ]
 
-            with col1:
-                embedding_dim = st.number_input("嵌入维度", min_value=50, max_value=512, value=128)
-                hidden_size = st.number_input("隐藏层大小", min_value=64, max_value=1024, value=256)
+            # 渲染NLP模型配置（2列布局）
+            cols = st.columns(2)
+            config_values = {}
 
-            with col2:
-                num_layers = st.number_input("层数", min_value=1, max_value=10, value=2)
-                dropout_rate = st.slider("Dropout率", min_value=0.0, max_value=0.5, value=0.1)
+            for i, config in enumerate(nlp_config):
+                with cols[i % 2]:
+                    if config["type"] == "number_input":
+                        config_values[config["key"]] = st.number_input(
+                            config["label"],
+                            min_value=config["min_value"],
+                            max_value=config["max_value"],
+                            value=config["value"],
+                        )
+                    elif config["type"] == "slider":
+                        config_values[config["key"]] = st.slider(
+                            config["label"],
+                            min_value=config["min_value"],
+                            max_value=config["max_value"],
+                            value=config["value"],
+                        )
 
-            return {
-                "embedding_dim": embedding_dim,
-                "hidden_size": hidden_size,
-                "num_layers": num_layers,
-                "dropout_rate": dropout_rate,
-            }
+            return config_values
 
         if model_info["type"] == "ML":
-            # 机器学习模型配置
-            col1, col2 = st.columns(2)
+            # 机器学习模型配置数据
+            ml_config = [
+                {
+                    "type": "number_input",
+                    "label": "估计器数量",
+                    "min_value": 10,
+                    "max_value": 1000,
+                    "value": 100,
+                    "key": "n_estimators",
+                },
+                {
+                    "type": "number_input",
+                    "label": "最大深度",
+                    "min_value": 3,
+                    "max_value": 20,
+                    "value": 10,
+                    "key": "max_depth",
+                },
+                {
+                    "type": "number_input",
+                    "label": "学习率",
+                    "min_value": 0.01,
+                    "max_value": 1.0,
+                    "value": 0.1,
+                    "key": "learning_rate",
+                },
+                {
+                    "type": "slider",
+                    "label": "子采样率",
+                    "min_value": 0.5,
+                    "max_value": 1.0,
+                    "value": 0.8,
+                    "key": "subsample",
+                },
+            ]
 
-            with col1:
-                n_estimators = st.number_input(
-                    "估计器数量",
-                    min_value=10,
-                    max_value=1000,
-                    value=100,
-                )
-                max_depth = st.number_input(
-                    "最大深度",
-                    min_value=3,
-                    max_value=20,
-                    value=10,
-                )
+            # 渲染ML模型配置（2列布局）
+            cols = st.columns(2)
+            config_values = {}
 
-            with col2:
-                learning_rate = st.number_input(
-                    "学习率",
-                    min_value=0.01,
-                    max_value=1.0,
-                    value=0.1,
-                )
-                subsample = st.slider(
-                    "子采样率",
-                    min_value=0.5,
-                    max_value=1.0,
-                    value=0.8,
-                )
+            for i, config in enumerate(ml_config):
+                with cols[i % 2]:
+                    if config["type"] == "number_input":
+                        config_values[config["key"]] = st.number_input(
+                            config["label"],
+                            min_value=config["min_value"],
+                            max_value=config["max_value"],
+                            value=config["value"],
+                        )
+                    elif config["type"] == "slider":
+                        config_values[config["key"]] = st.slider(
+                            config["label"],
+                            min_value=config["min_value"],
+                            max_value=config["max_value"],
+                            value=config["value"],
+                        )
 
-            return {
-                "n_estimators": n_estimators,
-                "max_depth": max_depth,
-                "learning_rate": learning_rate,
-                "subsample": subsample,
-            }
+            return config_values
 
         return {}
 
@@ -438,7 +627,6 @@ class NewsPolicyTrainingPage(ZBasePage):
 
 
 def render_news_policy_training() -> None:
-    """兼容旧入口的新闻政策训练渲染函数
-    """
+    """兼容旧入口的新闻政策训练渲染函数"""
     page = NewsPolicyTrainingPage()
     page.render()

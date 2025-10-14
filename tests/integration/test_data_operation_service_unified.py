@@ -12,7 +12,8 @@ def test_unified_download_dry_run_returns_expected_keys():
     result = service.trigger_unified_download(dry_run=True)
 
     assert isinstance(result, dict)
-    # 统一入口返回关键字段（dry-run 返回分析结果�?    for key in ("success", "trace_id", "stock_analysis", "fund_analysis", "index_analysis"):
+    # 统一入口返回关键字段（dry-run 返回分析结果）
+    for key in ("success", "trace_id", "stock_analysis", "fund_analysis", "index_analysis"):
         assert key in result
 
     assert result.get("dry_run") is True
@@ -40,10 +41,11 @@ def test_unified_download_execute_gap_only_fields_present():
     assert result.get("dry_run") is False
     assert result.get("action") == "gap_based_download"
 
-    # 三类数据的返回结果应包含统一字段（由 UnifiedDataDownloader 统一注入�?    stock = result.get("stock_result")
+    # 三类数据的返回结果应包含统一字段（由 UnifiedDataDownloader 统一注入）
+    stock_result = result.get("stock_result")  # 修复F821: 未定义的名称stock
     fund = result.get("fund_result")
     index = result.get("index_result")
-    for item, dtype in ((stock, "stock"), (fund, "fund"), (index, "index")):
+    for item, dtype in ((stock_result, "stock"), (fund, "fund"), (index, "index")):
         assert isinstance(item, dict)
         assert item.get("dry_run") is False
         assert item.get("use_full_market") is True

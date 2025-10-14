@@ -7,7 +7,7 @@ Write-Host "=== Git 安全提交检查 ===" -ForegroundColor Green
 Write-Host "
 1. 检查Git编码配置..." -ForegroundColor Yellow
 git config core.autocrlf
-git config core.safecrlf  
+git config core.safecrlf
 git config core.quotepath
 git config i18n.commitencoding
 git config i18n.logoutputencoding
@@ -49,7 +49,7 @@ $staged_files = git diff --cached --name-only
 if ($staged_files) {
     Write-Host "暂存区文件:" -ForegroundColor Cyan
     $staged_files | ForEach-Object { Write-Host "  $_" }
-    
+
     # 检查是否有中文内容的文件
     foreach ($file in $staged_files) {
         if ($file -match '\.py$') {

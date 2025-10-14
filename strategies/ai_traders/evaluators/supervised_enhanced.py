@@ -38,13 +38,13 @@ def evaluate_supervised_enhanced(
     enhanced_config: dict[str, Any] | None = None,
 ) -> EvaluationResult:
     """监督学习模型增强评估
-    
+
     Args:
         model_or_engine: 监督学习模型或训练引擎
         test_data: 测试数据，包含X, y, prices, dates等
         config: 评估配置
         enhanced_config: 增强配置参数
-        
+
     Returns:
         EvaluationResult: 增强评估结果
 

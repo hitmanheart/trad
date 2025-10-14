@@ -1,7 +1,7 @@
 """数据编排服务接口定义
 
-定义统一的数据编排抽象接�? 负责协调各种数据服务的执行流�?
-通过接口抽象实现编排层的纯化, 消除对具体实现的依赖.
+定义统一的数据编排抽象接口，负责协调各种数据服务的执行流程。
+通过接口抽象实现编排层的纯化，消除对具体实现的依赖。
 """
 
 from abc import ABC, abstractmethod
@@ -17,13 +17,19 @@ class OrchestrationMode(Enum):
     SEQUENTIAL = "sequential"  # 顺序执行
     PARALLEL = "parallel"  # 并行执行
     CONDITIONAL = "conditional"  # 条件执行
-    PIPELINE = "pipeline"  # 流水线执�?
+    PIPELINE = "pipeline"  # 流水线执行
+
 
 class ExecutionStatus(Enum):
-    """执行状态枚�?""
+    """执行状态枚举"""
 
-    PENDING = "pending"  # 待执�?    RUNNING = "running"  # 执行�?    COMPLETED = "completed"  # 已完�?    FAILED = "failed"  # 失败
-    CANCELLED = "cancelled"  # 已取�?    SKIPPED = "skipped"  # 已跳�?
+    PENDING = "pending"  # 待执行
+    RUNNING = "running"  # 执行中
+    COMPLETED = "completed"  # 已完成
+    FAILED = "failed"  # 失败
+    CANCELLED = "cancelled"  # 已取消
+    SKIPPED = "skipped"  # 已跳过
+
 
 @dataclass
 class OrchestrationStep:
@@ -61,11 +67,11 @@ class OrchestrationResult:
 
 class IDataOrchestrationService(ABC):
     """数据编排服务接口
-
-    定义统一的数据编排抽�? 支持:
-    - 多服务协调执�?    - 依赖关系管理
-    - 条件执行和错误处�?    - 并行和串行执行模�?    - 执行进度跟踪
-    - 回滚和恢复机�?    """
+    定义数据编排服务的核心接口，负责数据的统一编排和调度。
+    核心功能：1. 数据编排 - 协调不同数据服务的执行顺序 2. 数据调度 - 调度数据任务的执行
+    3. 数据监控 - 监控数据任务的执行状态 4. 数据优化 - 优化数据编排的性能
+    设计原则：- 支持多种编排策略 - 提供可配置的编排规则 - 集成到数据管理框架
+    - 确保编排过程的可靠性和效率"""
 
     @abstractmethod
     def create_orchestration(
@@ -96,7 +102,7 @@ class IDataOrchestrationService(ABC):
 
         Args:
             orchestration_id: 编排任务ID
-            dry_run: 是否为预演模�?
+            dry_run: 是否为预演模式
         Returns:
             编排执行结果
         """
@@ -104,12 +110,13 @@ class IDataOrchestrationService(ABC):
 
     @abstractmethod
     def get_orchestration_status(self, orchestration_id: str) -> dict[str, Any]:
-        """获取编排任务状�?
+        """获取编排任务状态
         Args:
             orchestration_id: 编排任务ID
 
         Returns:
-            编排任务状态信�?        """
+            编排任务状态信息
+        """
         pass
 
     @abstractmethod
@@ -161,15 +168,16 @@ class IDataOrchestrationService(ABC):
             steps: 编排步骤列表
 
         Returns:
-            验证结果字典, 包含is_valid和error_messages
+            验证结果字典，包含is_valid和error_messages
         """
         pass
 
     @abstractmethod
     def get_service_health(self) -> dict[str, Any]:
-        """获取已注册服务的健康状�?
+        """获取已注册服务的健康状态
         Returns:
-            服务健康状态字�?        """
+            服务健康状态字典
+        """
         pass
 
     @abstractmethod
@@ -181,11 +189,12 @@ class IDataOrchestrationService(ABC):
         use_cache: bool = False,
         trace_id: str | None = None,
     ) -> str:
-        """创建数据下载编排任务（预定义模板�?
+        """创建数据下载编排任务（预定义模板）
         Args:
             stock_symbols: 股票代码列表
             index_symbols: 指数代码列表
-            enable_integrity_check: 是否启用完整性检�?            use_cache: 是否使用缓存
+            enable_integrity_check: 是否启用完整性检查
+            use_cache: 是否使用缓存
             trace_id: 追踪ID
 
         Returns:
@@ -197,10 +206,26 @@ class IDataOrchestrationService(ABC):
     def create_gap_analysis_orchestration(
         self, data_types: list[str], use_full_market: bool = True, trace_id: str | None = None
     ) -> str:
-        """创建缺口分析编排任务（预定义模板�?
+        """创建缺口分析编排任务（预定义模板）
         Args:
             data_types: 数据类型列表
-            use_full_market: 是否使用全市场数�?            trace_id: 追踪ID
+            use_full_market: 是否使用全市场数据
+            trace_id: 追踪ID
+
+        Returns:
+            编排任务ID
+        """
+        pass
+
+    @abstractmethod
+    def create_data_validation_orchestration(
+        self, data_types: list[str], validation_rules: dict[str, Any], trace_id: str | None = None
+    ) -> str:
+        """创建数据验证编排任务（预定义模板）
+        Args:
+            data_types: 数据类型列表
+            validation_rules: 验证规则字典
+            trace_id: 追踪ID
 
         Returns:
             编排任务ID
@@ -209,13 +234,25 @@ class IDataOrchestrationService(ABC):
 
     @abstractmethod
     def get_orchestration_history(
-        self, limit: int = 100, status_filter: ExecutionStatus | None = None
+        self, limit: int = 100, offset: int = 0
     ) -> list[dict[str, Any]]:
-        """获取编排执行历史
-
+        """获取编排任务历史
         Args:
-            limit: 返回记录数限�?            status_filter: 状态过滤条�?
+            limit: 返回记录数限制
+            offset: 偏移量
+
         Returns:
-            编排执行历史记录列表
+            编排任务历史列表
+        """
+        pass
+
+    @abstractmethod
+    def cleanup_completed_orchestrations(self, days_old: int = 30) -> int:
+        """清理已完成的编排任务
+        Args:
+            days_old: 保留天数
+
+        Returns:
+            清理的任务数量
         """
         pass

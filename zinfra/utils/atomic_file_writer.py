@@ -1,25 +1,29 @@
 #!/usr/bin/env python3
 """
 原子文件写入工具
-提供统一的原子写入防护机�? 临时文件→原子重命名
+提供统一的原子写入防护机制: 临时文件→原子重命名
 """
 
+import logging
 import os
 import shutil
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
+
+from ..exceptions import ValidationError
 
 
 class AtomicFileWriter:
-    """原子文件写入�?
-    使用临时文件写入, 然后原子性重命名到目标文�?
+    """原子文件写入器
+    使用临时文件写入, 然后原子性重命名到目标文件
     确保写入过程中不会产生损坏的文件.
     """
 
     def __init__(
         self,
-        target_path: str | Path,
+        target_path: str | Path = None,
         temp_dir: str | Path | None = None,
         backup: bool = False,
     ):
@@ -28,16 +32,23 @@ class AtomicFileWriter:
 
         Args:
             target_path: 目标文件路径
-            temp_dir: 临时文件目录, 默认使用目标文件同目�?            backup: 是否创建备份文件 (默认禁用以减少文件混�?
+            temp_dir: 临时文件目录, 默认使用目标文件同目录
+            backup: 是否创建备份文件 (默认禁用以减少文件混乱)
         """
-        self.target_path = Path(target_path)
-        self.temp_dir = Path(temp_dir) if temp_dir else self.target_path.parent
-        
+        self.logger = logging.getLogger(__name__)
+        self.target_path = Path(target_path) if target_path else None
+        # Set temp_dir based on target_path if not provided
+        if temp_dir:
+            self.temp_dir = Path(temp_dir)
+        elif self.target_path:
+            self.temp_dir = self.target_path.parent
+        else:
+            self.temp_dir = None
+
         # 检查环境变量，优先禁用备份
-        import os
         disable_backup = os.getenv("DISABLE_AUTO_BACKUP", "false").lower() == "true"
         self.backup = backup and not disable_backup
-        
+
         self.temp_file = None
         self.backup_file = None
 
@@ -49,10 +60,13 @@ class AtomicFileWriter:
         Args:
             mode: 文件打开模式
             encoding: 文件编码
-            **kwargs: 其他传递给open的参�?
+            **kwargs: 其他传递给open的参数
         Yields:
             文件对象
         """
+        if not self.target_path:
+            raise ValueError("target_path must be set for open() method")
+
         # 确保目标目录存在
         self.target_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -64,13 +78,14 @@ class AtomicFileWriter:
         self.temp_file = Path(temp_path)
 
         try:
-            # 关闭文件描述�? 使用Python的open
+            # 关闭文件描述符, 使用Python的open
             os.close(temp_fd)
 
             with open(self.temp_file, mode, encoding=encoding, **kwargs) as f:
                 yield f
 
-            # 写入成功, 执行原子重命�?            self._atomic_commit()
+            # 写入成功, 执行原子重命名
+            self._atomic_commit()
 
         except Exception:
             # 写入失败, 清理临时文件
@@ -78,7 +93,7 @@ class AtomicFileWriter:
             raise
 
     def _atomic_commit(self):
-        """原子性提交文�?""
+        """原子性提交文件"""
         try:
             # 创建备份（如果需要）
             if self.backup and self.target_path.exists():
@@ -119,7 +134,7 @@ class AtomicFileWriter:
     @staticmethod
     def write_text(file_path: str | Path, content: str, encoding="utf-8", backup: bool = False):
         """
-        原子性写入文本文�?
+        原子性写入文本内容
         Args:
             file_path: 文件路径
             content: 文件内容
@@ -146,14 +161,14 @@ class AtomicFileWriter:
 
     @staticmethod
     def write_csv(df, file_path: str | Path, backup: bool = False, **kwargs):
-        """
-        原子性写入CSV文件
+        """原子性写入CSV文件
 
         Args:
             df: pandas DataFrame
             file_path: 文件路径
             backup: 是否创建备份
-            **kwargs: 传递给to_csv的参�?        """
+            **kwargs: 传递给to_csv的参数
+        """
         writer = AtomicFileWriter(file_path, backup=backup)
         # 修复未使用的变量f, 使用下划线表示未使用
         with writer.open("w", encoding="utf-8") as _:
@@ -161,4 +176,229 @@ class AtomicFileWriter:
             csv_kwargs = {"index": False, "encoding": "utf-8"}
             csv_kwargs.update(kwargs)
 
-            # 写入到临时文�?            df.to_csv(writer.temp_file, **csv_kwargs)
+            # 写入到临时文件
+            df.to_csv(writer.temp_file, **csv_kwargs)
+
+    def write_atomic(
+        self,
+        file_path: str,
+        content: str,
+        encoding: str = 'utf-8',
+        backup: bool = True
+    ) -> bool:
+        """原子性写入文件
+
+        Args:
+            file_path: 文件路径
+            content: 文件内容
+            encoding: 文件编码
+            backup: 是否备份原文件
+
+        Returns:
+            bool: 写入是否成功
+
+        Raises:
+            ValidationError: 写入失败
+        """
+        # 验证输入参数
+        self._validate_write_params(file_path, content, encoding)
+
+        try:
+            # 创建临时文件
+            temp_file_path = self._create_temp_file(file_path)
+
+            # 写入临时文件
+            self._write_to_file(temp_file_path, content, encoding)
+
+            # 备份原文件（如果需要）
+            if backup and os.path.exists(file_path):
+                self._backup_original(file_path)
+
+            # 原子性替换
+            self._atomic_replace(temp_file_path, file_path)
+
+            self.logger.debug(f"原子写入成功: {file_path}")
+            return True
+
+        except Exception as e:
+            # 清理临时文件
+            self._cleanup_temp_file(temp_file_path)
+            raise ValidationError(f"原子写入失败: {file_path}: {e}") from e
+
+    def write_json_atomic(
+        self,
+        file_path: str,
+        data: dict[str, Any],
+        indent: int = 2,
+        backup: bool = True
+    ) -> bool:
+        """原子性写入JSON文件
+
+        Args:
+            file_path: 文件路径
+            data: JSON数据
+            indent: 缩进空格数
+            backup: 是否备份原文件
+
+        Returns:
+            bool: 写入是否成功
+        """
+        import json
+
+        try:
+            # 转换为JSON字符串
+            json_content = json.dumps(data, indent=indent, ensure_ascii=False)
+
+            # 原子性写入
+            return self.write_atomic(file_path, json_content, 'utf-8', backup)
+
+        except Exception as e:
+            raise ValidationError(f"JSON原子写入失败: {file_path}: {e}") from e
+
+    def _validate_write_params(self, file_path: str, content: str, encoding: str):
+        """验证写入参数
+
+        Args:
+            file_path: 文件路径
+            content: 文件内容
+            encoding: 文件编码
+
+        Raises:
+            ValidationError: 参数验证失败
+        """
+        if not file_path or not isinstance(file_path, str):
+            raise ValidationError("文件路径无效")
+
+        if content is None:
+            raise ValidationError("文件内容不能为空")
+
+        if not encoding or not isinstance(encoding, str):
+            raise ValidationError("文件编码无效")
+
+    def _create_temp_file(self, file_path: str) -> str:
+        """创建临时文件
+
+        Args:
+            file_path: 原文件路径
+
+        Returns:
+            str: 临时文件路径
+        """
+        # 获取文件目录
+        file_dir = os.path.dirname(file_path)
+
+        # 确保目录存在
+        if file_dir and not os.path.exists(file_dir):
+            os.makedirs(file_dir, exist_ok=True)
+
+        # 创建临时文件
+        temp_fd, temp_path = tempfile.mkstemp(
+            suffix='.tmp',
+            prefix='atomic_',
+            dir=file_dir if file_dir else None
+        )
+        os.close(temp_fd)
+
+        return temp_path
+
+    def _write_to_file(self, file_path: str, content: str, encoding: str):
+        """写入文件
+
+        Args:
+            file_path: 文件路径
+            content: 文件内容
+            encoding: 文件编码
+        """
+        with open(file_path, 'w', encoding=encoding) as f:
+            f.write(content)
+
+    def _backup_original(self, file_path: str):
+        """备份原文件
+
+        Args:
+            file_path: 原文件路径
+        """
+        if os.path.exists(file_path):
+            backup_path = f"{file_path}.backup"
+            shutil.copy2(file_path, backup_path)
+            self.logger.debug(f"已备份原文件: {backup_path}")
+
+    def _atomic_replace(self, temp_path: str, target_path: str):
+        """原子性替换文件
+
+        Args:
+            temp_path: 临时文件路径
+            target_path: 目标文件路径
+        """
+        # 在Windows上使用替换操作
+        if os.name == 'nt':  # Windows
+            # 先删除目标文件（如果存在）
+            if os.path.exists(target_path):
+                os.remove(target_path)
+            # 重命名临时文件
+            os.rename(temp_path, target_path)
+        else:  # Unix-like
+            # 使用原子性替换
+            os.replace(temp_path, target_path)
+
+    def _cleanup_temp_file(self, temp_path: str):
+        """清理临时文件
+
+        Args:
+            temp_path: 临时文件路径
+        """
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+                self.logger.debug(f"已清理临时文件: {temp_path}")
+            except Exception as e:
+                self.logger.warning(f"清理临时文件失败: {temp_path}: {e}")
+
+    def get_file_info(self, file_path: str) -> dict[str, Any]:
+        """获取文件信息
+
+        Args:
+            file_path: 文件路径
+
+        Returns:
+            Dict[str, Any]: 文件信息
+        """
+        if not os.path.exists(file_path):
+            return {"exists": False}
+
+        stat_info = os.stat(file_path)
+        return {
+            "exists": True,
+            "size": stat_info.st_size,
+            "modified_time": stat_info.st_mtime,
+            "created_time": stat_info.st_ctime
+        }
+
+    def validate_file_integrity(self, file_path: str, expected_content: str = None) -> bool:
+        """验证文件完整性
+
+        Args:
+            file_path: 文件路径
+            expected_content: 期望内容（可选）
+
+        Returns:
+            bool: 文件是否完整
+        """
+        if not os.path.exists(file_path):
+            return False
+
+        # 检查文件大小
+        file_size = os.path.getsize(file_path)
+        if file_size == 0:
+            return False
+
+        # 检查内容（如果提供了期望内容）
+        if expected_content is not None:
+            try:
+                with open(file_path, encoding='utf-8') as f:
+                    actual_content = f.read()
+                return actual_content == expected_content
+            except Exception:
+                return False
+
+        return True

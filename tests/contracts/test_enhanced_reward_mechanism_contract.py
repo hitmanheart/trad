@@ -208,10 +208,12 @@ class TestEnhancedRewardMechanismContract:
             thread = threading.Thread(target=calculate_reward_thread)
             threads.append(thread)
 
-        # 启动所有线�?        for thread in threads:
+        # 启动所有线程
+        for thread in threads:
             thread.start()
 
-        # 等待所有线程完�?        for thread in threads:
+        # 等待所有线程完成
+        for thread in threads:
             thread.join()
 
         # 验证没有错误发生

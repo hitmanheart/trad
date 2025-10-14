@@ -21,7 +21,7 @@ from typing import Any
 
 class IDataAccessFacade(ABC):
     """数据访问门面接口
-    
+
     提供统一的数据访问抽象接口，支持：
     - 股票数据访问
     - 财务数据访问
@@ -40,14 +40,14 @@ class IDataAccessFacade(ABC):
         **kwargs,
     ) -> Any | None:
         """获取股票数据
-        
+
         Args:
             symbol: 股票代码
             start_date: 开始日期
             end_date: 结束日期
             frequency: 数据频率 (daily, 1min, 5min)
             **kwargs: 其他参数
-            
+
         Returns:
             股票数据，失败返回None
 
@@ -61,12 +61,12 @@ class IDataAccessFacade(ABC):
         **kwargs,
     ) -> Any | None:
         """获取财务数据
-        
+
         Args:
             symbol: 股票代码
             report_type: 报告类型 (annual, quarterly)
             **kwargs: 其他参数
-            
+
         Returns:
             财务数据，失败返回None
 
@@ -81,13 +81,13 @@ class IDataAccessFacade(ABC):
         **kwargs,
     ) -> Any | None:
         """获取技术指标数据
-        
+
         Args:
             symbol: 股票代码
             indicator_type: 指标类型 (sma, ema, rsi, etc.)
             period: 计算周期
             **kwargs: 其他参数
-            
+
         Returns:
             技术指标数据，失败返回None
 
@@ -103,14 +103,14 @@ class IDataAccessFacade(ABC):
         **kwargs,
     ) -> dict[str, Any]:
         """批量获取数据
-        
+
         Args:
             symbols: 股票代码列表
             data_types: 数据类型列表
             start_date: 开始日期
             end_date: 结束日期
             **kwargs: 其他参数
-            
+
         Returns:
             批量数据结果字典
 
@@ -119,11 +119,11 @@ class IDataAccessFacade(ABC):
     @abstractmethod
     def validate_data(self, data: Any, data_type: str) -> bool:
         """验证数据有效性
-        
+
         Args:
             data: 待验证数据
             data_type: 数据类型
-            
+
         Returns:
             是否有效
 
@@ -132,10 +132,10 @@ class IDataAccessFacade(ABC):
     @abstractmethod
     def clear_cache(self, cache_key: str | None = None) -> bool:
         """清理缓存
-        
+
         Args:
             cache_key: 缓存键，None表示清理所有缓存
-            
+
         Returns:
             是否清理成功
 
@@ -144,7 +144,7 @@ class IDataAccessFacade(ABC):
     @abstractmethod
     def get_cache_stats(self) -> dict[str, Any]:
         """获取缓存统计信息
-        
+
         Returns:
             缓存统计信息字典
 

@@ -208,7 +208,7 @@ manager = RollbackManager("/path/to/project", config)
 
 # 创建回滚点
 point_id = manager.create_rollback_point(
-    "迁移前备份", 
+    "迁移前备份",
     BackupType.FULL
 )
 

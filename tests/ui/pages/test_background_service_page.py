@@ -1,6 +1,6 @@
 """Focused tests for BackgroundServicePage helpers."""
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
@@ -98,3 +98,63 @@ def test_generate_performance_chart_data_shapes():
         assert frame.shape[0] == 24
         assert frame.index.tolist() == list(range(24))
         assert ((frame.values >= 0) & (frame.values <= 100)).all()
+
+
+class TestBackgroundServicePageMetricsRefactoring:
+    """Test cases for refactored metrics rendering in BackgroundServicePage"""
+
+    def setup_method(self):
+        """Setup test environment"""
+        self.page = BackgroundServicePage()
+
+    @patch('zui.pages.background_service_page.BackgroundServicePage._render_metrics_grid')
+    def test_render_service_overview_metrics(self, mock_render_grid):
+        """Test service overview metrics rendering uses data-driven approach"""
+        # Mock service data
+        mock_services = [
+            {'name': 'service1', 'status': 'running'},
+            {'name': 'service2', 'status': 'running'},
+            {'name': 'service3', 'status': 'stopped'},
+            {'name': 'service4', 'status': 'error'},
+        ]
+
+        with patch.object(self.page, '_get_services', return_value=mock_services):
+            # Call the method that should use _render_metrics_grid
+            self.page._render_service_overview()
+
+            # Verify _render_metrics_grid was called
+            mock_render_grid.assert_called()
+
+            # Verify the call arguments structure
+            call_args = mock_render_grid.call_args
+            assert call_args is not None
+
+            # Check that metrics_data is properly structured
+            metrics_data = call_args.kwargs.get('metrics_data', [])
+            assert len(metrics_data) == 4  # Should have 4 service overview metrics
+
+    @patch('zui.pages.background_service_page.BackgroundServicePage._render_metrics_grid')
+    def test_service_metrics_data_structure(self, mock_render_grid):
+        """Test that service metrics data follows expected structure"""
+        mock_services = [
+            {'name': 'service1', 'status': 'running'},
+            {'name': 'service2', 'status': 'stopped'},
+        ]
+
+        with patch.object(self.page, '_get_services', return_value=mock_services):
+            self.page._render_service_overview()
+
+            call_args = mock_render_grid.call_args
+            metrics_data = call_args.kwargs.get('metrics_data', [])
+
+            # Verify specific service metrics
+            metric_labels = [metric['label'] for metric in metrics_data]
+            expected_labels = ['运行中服务', '停止服务', '异常服务', '总服务数']
+            for expected_label in expected_labels:
+                assert expected_label in metric_labels
+
+    def test_background_service_page_inheritance(self):
+        """Test that BackgroundServicePage properly inherits from base class"""
+        # Verify the page has access to _render_metrics_grid method
+        assert hasattr(self.page, '_render_metrics_grid')
+        assert callable(self.page._render_metrics_grid)

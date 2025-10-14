@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-测试 core.app_config 模块
-========================
+Test core.app_config module
+==========================
 
-测试应用程序配置和依赖注入设置的核心功能
+Test core functionality of application configuration and dependency injection setup
 """
 
 import logging
@@ -15,20 +15,21 @@ from zinfra.di import Container
 
 
 class TestAppConfig(unittest.TestCase):
-    """测试 AppConfig �?""
+    """Test AppConfig class"""
 
     def setUp(self):
-        """测试前置设置"""
+        """Test setup"""
         self.container = Container()
         self.app_config = AppConfig(self.container)
 
     def tearDown(self):
-        """测试后置清理"""
-        # 重置单例状�?        if hasattr(AppConfig, "_instance"):
+        """Test cleanup"""
+        # Reset singleton state
+        if hasattr(AppConfig, "_instance"):
             AppConfig._instance = None
 
     def test_init_with_container(self):
-        """测试使用自定义容器初始化"""
+        """Test initialization with custom container"""
         custom_container = Container()
         config = AppConfig(custom_container)
 
@@ -36,82 +37,87 @@ class TestAppConfig(unittest.TestCase):
         self.assertFalse(config.is_initialized())
 
     def test_init_without_container(self):
-        """测试不提供容器时的默认初始化"""
+        """Test default initialization without providing container"""
         config = AppConfig()
 
         self.assertIsInstance(config.get_container(), Container)
         self.assertFalse(config.is_initialized())
 
     def test_get_container(self):
-        """测试获取依赖注入容器"""
+        """Test getting dependency injection container"""
         container = self.app_config.get_container()
 
         self.assertIsInstance(container, Container)
         self.assertIs(container, self.container)
 
     def test_is_initialized_default(self):
-        """测试初始化状态默认�?""
+        """Test initialization state default value"""
         self.assertFalse(self.app_config.is_initialized())
 
     @patch("zinfra.app_config.ConfigManager")
     def test_register_core_services(self, mock_config_manager):
-        """测试注册核心服务"""
-        # 模拟配置管理�?        mock_config_manager.return_value = Mock()
+        """Test registering core services"""
+        # Mock configuration manager
+        mock_config_manager.return_value = Mock()
 
-        # 测试配置字典
+        # Test configuration dictionary
         config = {
             "cache": {"type": "memory"},
             "data": {"batch_size": 100},
             "services": {"timeout": 30},
         }
 
-        # 调用私有方法进行测试
+        # Call private method for testing
         try:
             self.app_config._register_core_services(config)
-            # 验证容器中注册了服务
+            # Verify services are registered in container
             self.assertTrue(len(self.container._services) > 0)
         except Exception as e:
-            # 某些依赖可能不存在，这是正常�?            self.assertIsInstance(e, (ImportError, AttributeError))
+            # Some dependencies may not exist, this is normal
+            self.assertIsInstance(e, (ImportError, AttributeError))
 
     @patch("zinfra.app_config.MemoryCacheManager")
     @patch("zinfra.app_config.RedisCacheManager")
     def test_register_cache_services(self, mock_redis_cache, mock_memory_cache):
-        """测试注册缓存服务"""
+        """Test registering cache services"""
         config = {"cache": {"type": "memory", "redis": {"host": "localhost", "port": 6379}}}
 
-        # 模拟缓存管理�?        mock_memory_cache.return_value = Mock()
+        # Mock cache managers
+        mock_memory_cache.return_value = Mock()
         mock_redis_cache.return_value = Mock()
 
         try:
             self.app_config._register_cache_services(config)
-            # 验证缓存服务已注�?            self.assertTrue(True)  # 如果没有异常就通过
+            # Verify cache services are registered
+            self.assertTrue(True)  # Pass if no exception
         except Exception as e:
-            # 依赖不存在时跳过
+            # Skip when dependencies don't exist
             self.assertIsInstance(e, (ImportError, AttributeError))
 
     @patch("zinfra.app_config.DataLoaderImpl")
     @patch("zinfra.app_config.EnhancedDataManagerImpl")
     def test_register_data_services(self, mock_data_manager, mock_data_loader):
-        """测试注册数据服务"""
+        """Test registering data services"""
         config = {"data": {"batch_size": 100, "cache_enabled": True}}
 
-        # 模拟数据服务
+        # Mock data services
         mock_data_loader.return_value = Mock()
         mock_data_manager.return_value = Mock()
 
         try:
             self.app_config._register_data_services(config)
-            self.assertTrue(True)  # 如果没有异常就通过
+            self.assertTrue(True)  # Pass if no exception
         except Exception as e:
             self.assertIsInstance(e, (ImportError, AttributeError))
 
     @patch("zinfra.app_config.TechnicalIndicatorCalculator")
     @patch("zinfra.app_config.CachedIndicatorCalculator")
     def test_register_indicator_services(self, mock_cached_calc, mock_tech_calc):
-        """测试注册技术指标服�?""
+        """Test registering technical indicator services"""
         config = {"indicators": {"cache_enabled": True, "calculation_timeout": 30}}
 
-        # 模拟指标计算�?        mock_tech_calc.return_value = Mock()
+        # Mock indicator calculators
+        mock_tech_calc.return_value = Mock()
         mock_cached_calc.return_value = Mock()
 
         try:
@@ -121,21 +127,21 @@ class TestAppConfig(unittest.TestCase):
             self.assertIsInstance(e, (ImportError, AttributeError))
 
     def test_validate_dependencies_success(self):
-        """测试依赖验证成功"""
-        # 模拟容器验证成功
+        """Test dependency validation success"""
+        # Mock container validation success
         self.container.validate_dependencies = Mock(return_value=[])
 
         try:
             self.app_config._validate_dependencies()
-            # 没有异常表示验证通过
+            # No exception means validation passed
             self.assertTrue(True)
         except Exception:
-            # 如果方法不存在，跳过测试
+            # Skip test if method doesn't exist
             pass
 
     def test_validate_dependencies_failure(self):
-        """测试依赖验证失败"""
-        # 模拟容器验证失败
+        """Test dependency validation failure"""
+        # Mock container validation failure
         self.container.validate_dependencies = Mock(
             return_value=["Missing service A", "Missing service B"]
         )
@@ -144,74 +150,77 @@ class TestAppConfig(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.app_config._validate_dependencies()
         except AttributeError:
-            # 如果方法不存在，跳过测试
+            # Skip test if method doesn't exist
             pass
 
     @patch("zinfra.app_config.logger")
     def test_logging_configuration(self, mock_logger):
-        """测试日志配置"""
+        """Test logging configuration"""
         # config = AppConfig()
 
-        # 验证日志记录器存�?        self.assertIsNotNone(mock_logger)
+        # Verify logger exists
+        self.assertIsNotNone(mock_logger)
 
     def test_multiple_instances(self):
-        """测试多个实例的独立�?""
+        """Test independence of multiple instances"""
         config1 = AppConfig()
         config2 = AppConfig()
 
-        # 每个实例应该有自己的容器
+        # Each instance should have its own container
         self.assertIsNot(config1.get_container(), config2.get_container())
 
     @patch("zinfra.di.service_locator.ServiceLocator")
     def test_service_locator_integration(self, mock_service_locator):
-        """测试服务定位器集�?""
+        """Test service locator integration"""
         mock_locator_instance = Mock()
         mock_service_locator.get_instance.return_value = mock_locator_instance
 
         config = {"services": {"timeout": 30}}
 
         try:
-            # 检查AppConfig是否有_register_business_services方法
+            # Check if AppConfig has _register_business_services method
             if hasattr(self.app_config, "_register_business_services"):
                 self.app_config._register_business_services(config)
-                # 验证服务定位器被调用
+                # Verify service locator was called
                 mock_service_locator.get_instance.assert_called()
                 mock_locator_instance.set_config.assert_called_with(self.app_config)
             else:
-                # 如果方法不存在，跳过测试
+                # Skip test if method doesn't exist
                 self.skipTest("_register_business_services method not found in AppConfig")
         except Exception as e:
-            # 依赖不存在时跳过
+            # Skip when dependencies don't exist
             self.assertIsInstance(e, (ImportError, AttributeError))
 
     def test_container_registration_methods(self):
-        """测试容器注册方法"""
-        # 测试基本的容器功�?        container = self.app_config.get_container()
+        """Test container registration methods"""
+        # Test basic container functionality
+        container = self.app_config.get_container()
 
-        # 注册一个简单的服务
+        # Register a simple service
         class TestService:
             pass
 
         try:
             container.register(TestService, TestService)
-            # 验证注册成功
+            # Verify registration success
             self.assertTrue(True)
         except AttributeError:
-            # 如果容器没有register方法，跳�?            pass
+            # Skip if container doesn't have register method
+            pass
 
 
 class TestAppConfigIntegration(unittest.TestCase):
-    """测试 AppConfig 集成功能"""
+    """Test AppConfig integration functionality"""
 
     def setUp(self):
-        """测试前置设置"""
+        """Test setup"""
         self.app_config = AppConfig()
 
     @patch("zinfra.app_config.ConfigManager")
     @patch("zinfra.app_config.MemoryCacheManager")
     def test_full_initialization_flow(self, mock_cache, mock_config):
-        """测试完整初始化流�?""
-        # 模拟依赖
+        """Test full initialization flow"""
+        # Mock dependencies
         mock_config.return_value = Mock()
         mock_cache.return_value = Mock()
 
@@ -223,29 +232,34 @@ class TestAppConfigIntegration(unittest.TestCase):
         }
 
         try:
-            # 尝试完整初始�?            self.app_config.initialize(config)
+            # Try full initialization
+            self.app_config.initialize(config)
             self.assertTrue(self.app_config.is_initialized())
         except AttributeError:
-            # 如果没有initialize方法，测试基本功�?            self.assertIsInstance(self.app_config.get_container(), Container)
+            # If no initialize method, test basic functionality
+            self.assertIsInstance(self.app_config.get_container(), Container)
         except Exception as e:
-            # 其他异常可能是依赖问�?            self.assertIsInstance(e, (ImportError, ModuleNotFoundError))
+            # Other exceptions might be dependency issues
+            self.assertIsInstance(e, (ImportError, ModuleNotFoundError))
 
     def test_error_handling_during_initialization(self):
-        """测试初始化过程中的错误处�?""
-        # 提供无效配置
+        """Test error handling during initialization"""
+        # Provide invalid configuration
         invalid_config = None
 
         try:
             self.app_config.initialize(invalid_config)
         except AttributeError:
-            # 方法不存�?            pass
+            # Method doesn't exist
+            pass
         except Exception as e:
-            # 应该有适当的错误处�?            self.assertIsInstance(e, (TypeError, ValueError, RuntimeError))
+            # Should have appropriate error handling
+            self.assertIsInstance(e, (TypeError, ValueError, RuntimeError))
 
 
 if __name__ == "__main__":
-    # 配置测试日志
+    # Configure test logging
     logging.basicConfig(level=logging.DEBUG)
 
-    # 运行测试
+    # Run tests
     unittest.main(verbosity=2)

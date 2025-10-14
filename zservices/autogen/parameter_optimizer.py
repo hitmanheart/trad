@@ -1,8 +1,8 @@
 """
-参数优化�?基于666目录设计，集成现有进化框�?
-核心功能�?1. 基于遗传算法的参数优�?2. 与现有AIEvolutionaryFramework深度集成
-3. 灵活的奖励函数注册机�?4. 集成现有配置管理体系
-5. 支持多种优化策略和早停机�?
+参数优化器：基于666目录设计，集成现有进化框架
+核心功能：1. 基于遗传算法的参数优化 2. 与现有AIEvolutionaryFramework深度集成
+3. 灵活的奖励函数注册机制 4. 集成现有配置管理体系
+5. 支持多种优化策略和早停机制
 Author: AI Assistant
 Date: 2025-01-15
 """
@@ -51,7 +51,7 @@ class RewardMechanism:
     """
 
     def __init__(self, config: dict[str, Any] = None):
-        """初始化奖励机�?
+        """初始化奖励机制
         Args:
             config: 奖励机制配置
         """
@@ -65,19 +65,22 @@ class RewardMechanism:
 
     def _register_default_reward_functions(self):
         """注册默认奖励函数"""
-        # 基础适应度奖�?        self.register_reward_function(
+        # 基础适应度奖励
+        self.register_reward_function(
             "fitness_reward",
             lambda individual, context: context.get("fitness_score", 0.0),
             weight=1.0
         )
 
-        # 多样性奖�?        self.register_reward_function(
+        # 多样性奖励
+        self.register_reward_function(
             "diversity_reward",
             self._calculate_diversity_reward,
             weight=0.1
         )
 
-        # 稳定性奖�?        self.register_reward_function(
+        # 稳定性奖励
+        self.register_reward_function(
             "stability_reward",
             self._calculate_stability_reward,
             weight=0.2
@@ -88,7 +91,7 @@ class RewardMechanism:
 
         Args:
             name: 奖励函数名称
-            func: 奖励函数，接�?individual, context)参数
+            func: 奖励函数，接收(individual, context)参数
             weight: 权重
         """
         self.reward_functions[name] = func
@@ -101,7 +104,7 @@ class RewardMechanism:
 
         Args:
             individual: 个体配置
-            context: 评估上下�?
+            context: 评估上下文
         Returns:
             复合奖励分数
         """
@@ -119,7 +122,8 @@ class RewardMechanism:
                     self.logger.warning(f"奖励函数 {name} 计算失败: {e}")
                     continue
 
-            # 归一化奖�?            if total_weight > 0:
+            # 归一化奖励
+            if total_weight > 0:
                 return total_reward / total_weight
             else:
                 return 0.0
@@ -129,36 +133,40 @@ class RewardMechanism:
             return 0.0
 
     def adjust_weights_dynamically(self, market_condition: str):
-        """动态调整权�?
+        """动态调整权重
         Args:
             market_condition: 市场条件 ("bull", "bear", "sideways", "high_vol", "low_vol")
         """
         try:
             # 根据市场条件调整权重
             if market_condition == "high_vol":
-                # 高波动市场，增加稳定性权�?                self.weights["stability_reward"] = 0.4
+                # 高波动市场，增加稳定性权重
+                self.weights["stability_reward"] = 0.4
                 self.weights["diversity_reward"] = 0.05
             elif market_condition == "low_vol":
-                # 低波动市场，增加多样性权�?                self.weights["diversity_reward"] = 0.3
+                # 低波动市场，增加多样性权重
+                self.weights["diversity_reward"] = 0.3
                 self.weights["stability_reward"] = 0.1
             elif market_condition in ["bull", "bear"]:
-                # 趋势市场，平衡权�?                self.weights["stability_reward"] = 0.2
+                # 趋势市场，平衡权重
+                self.weights["stability_reward"] = 0.2
                 self.weights["diversity_reward"] = 0.1
 
             self.logger.info(f"根据市场条件 {market_condition} 调整权重: {self.weights}")
 
         except Exception as e:
-            self.logger.error(f"动态权重调整失�? {e}")
+            self.logger.error(f"动态权重调整失败: {e}")
 
     def _calculate_diversity_reward(self, individual: dict[str, Any],
                                   context: dict[str, Any]) -> float:
-        """计算多样性奖�?""
+        """计算多样性奖励"""
         try:
             population = context.get("population", [])
             if len(population) <= 1:
                 return 0.0
 
-            # 计算个体与种群的差异�?            diversity_score = 0.0
+            # 计算个体与种群的差异性
+            diversity_score = 0.0
             for other in population:
                 if other != individual:
                     diversity_score += self._calculate_individual_distance(individual, other)
@@ -166,32 +174,35 @@ class RewardMechanism:
             return diversity_score / (len(population) - 1) if len(population) > 1 else 0.0
 
         except Exception as e:
-            self.logger.warning(f"多样性奖励计算失�? {e}")
+            self.logger.warning(f"多样性奖励计算失败: {e}")
             return 0.0
 
     def _calculate_stability_reward(self, individual: dict[str, Any],
                                   context: dict[str, Any]) -> float:
-        """计算稳定性奖�?""
+        """计算稳定性奖励"""
         try:
-            # 基于历史表现的稳定性评�?            history = context.get("performance_history", [])
+            # 基于历史表现的稳定性评价
+            history = context.get("performance_history", [])
             if len(history) < 2:
                 return 0.0
 
-            # 计算表现的标准差（越小越稳定�?            scores = [h.get("fitness", 0.0) for h in history]
+            # 计算表现的标准差（越小越稳定）
+            scores = [h.get("fitness", 0.0) for h in history]
             if len(scores) < 2:
                 return 0.0
 
             std_dev = np.std(scores)
-            # 将标准差转换为奖励（标准差越小，奖励越高�?            stability_reward = max(0.0, 1.0 - std_dev)
+            # 将标准差转换为奖励（标准差越小，奖励越高）
+            stability_reward = max(0.0, 1.0 - std_dev)
             return stability_reward
 
         except Exception as e:
-            self.logger.warning(f"稳定性奖励计算失�? {e}")
+            self.logger.warning(f"稳定性奖励计算失败: {e}")
             return 0.0
 
     def _calculate_individual_distance(self, ind1: dict[str, Any],
                                      ind2: dict[str, Any]) -> float:
-        """计算两个个体之间的距�?""
+        """计算两个个体之间的距离"""
         try:
             distance = 0.0
             common_keys = set(ind1.keys()) & set(ind2.keys())
@@ -211,9 +222,10 @@ class RewardMechanism:
 
 
 class ParameterOptimizer:
-    """参数优化�?
+    """参数优化器
     基于遗传算法的参数优化器，与现有AIEvolutionaryFramework深度集成
-    提供灵活的优化策略和完善的监控机�?    """
+    提供灵活的优化策略和完善的监控机制
+    """
 
     def __init__(self, ai_framework: AIEvolutionaryFramework = None,
                  config: OptimizationConfig = None):
@@ -231,7 +243,8 @@ class ParameterOptimizer:
         # 集成配置管理体系
         self.config_manager = UnifiedConfigManagerV2()
 
-        # 优化状�?        self._current_generation = 0
+        # 优化状态
+        self._current_generation = 0
         self._best_individual = None
         self._best_fitness = float('-inf')
         self._fitness_history = []
@@ -251,7 +264,7 @@ class ParameterOptimizer:
 
     def initialize_population(self, param_space: dict[str, Any],
                             population_size: int) -> list[dict[str, Any]]:
-        """初始化种�?
+        """初始化种群
         Args:
             param_space: 参数空间定义
             population_size: 种群大小
@@ -269,12 +282,13 @@ class ParameterOptimizer:
                     if isinstance(param_config, (list, tuple)):
                         if (len(param_config) == 2 and
                             all(isinstance(x, (int, float)) for x in param_config)):
-                            # 数值范�?(min, max)
+                            # 数值范围(min, max)
                             min_val, max_val = param_config
-                            # 处理无效范围的情�?                            if min_val > max_val:
+                            # 处理无效范围的情况
+                            if min_val > max_val:
                                 self.logger.warning(
-                                    f"参数 {param_name} 的范围无�?({min_val}, {max_val})�?
-                                    f"跳过此参�?
+                                    f"参数 {param_name} 的范围无效({min_val}, {max_val})，"
+                                    f"跳过此参数"
                                 )
                                 continue
 
@@ -289,7 +303,8 @@ class ParameterOptimizer:
                         # 嵌套参数配置
                         individual[param_name] = self._initialize_nested_params(param_config)
                     else:
-                        # 固定�?                        individual[param_name] = param_config
+                        # 固定值
+                        individual[param_name] = param_config
 
                 # 添加个体ID
                 individual["id"] = f"gen0_ind{i}"
@@ -299,19 +314,21 @@ class ParameterOptimizer:
             return population
 
         except Exception as e:
-            self.logger.error(f"种群初始化失�? {e}")
+            self.logger.error(f"种群初始化失败: {e}")
             return []
 
     def _initialize_nested_params(self, param_config: dict[str, Any]) -> dict[str, Any]:
-        """初始化嵌套参�?""
+        """初始化嵌套参数"""
         nested_params = {}
         for key, value in param_config.items():
             if isinstance(value, (list, tuple)) and len(value) == 2:
                 min_val, max_val = value
-                # 检查是否为数值范�?                if all(isinstance(x, (int, float)) for x in [min_val, max_val]):
-                    # 处理无效范围的情�?                    if min_val > max_val:
+                # 检查是否为数值范围
+                if all(isinstance(x, (int, float)) for x in [min_val, max_val]):
+                    # 处理无效范围的情况
+                    if min_val > max_val:
                         self.logger.warning(
-                            f"嵌套参数 {key} 的范围无�?({min_val}, {max_val})，跳过此参数"
+                            f"嵌套参数 {key} 的范围无效({min_val}, {max_val})，跳过此参数"
                         )
                         continue
 
@@ -337,9 +354,10 @@ class ParameterOptimizer:
 
         Args:
             population: 种群
-            context: 评估上下�?
+            context: 评估上下文
         Returns:
-            适应度分数列�?        """
+            适应度分数列表
+        """
         try:
             fitness_scores = []
 
@@ -376,7 +394,7 @@ class ParameterOptimizer:
 
                     self.logger.debug(
                         f"个体 {individual.get('id', i)} 评估完成: "
-                        f"基础适应�?{base_fitness:.4f}, 复合奖励={composite_reward:.4f}"
+                        f"基础适应度={base_fitness:.4f}, 复合奖励={composite_reward:.4f}"
                     )
 
                 except Exception as e:
@@ -385,8 +403,8 @@ class ParameterOptimizer:
                     self._stats["failed_evaluations"] += 1
 
             self.logger.info(
-                f"种群评估完成，平均适应�? {np.mean(fitness_scores):.4f}, "
-                f"最佳适应�? {max(fitness_scores):.4f}"
+                f"种群评估完成，平均适应度: {np.mean(fitness_scores):.4f}, "
+                f"最佳适应度: {max(fitness_scores):.4f}"
             )
 
             return fitness_scores
@@ -401,7 +419,7 @@ class ParameterOptimizer:
 
         Args:
             population: 种群
-            fitness_scores: 适应度分�?
+            fitness_scores: 适应度分数
         Returns:
             选择后的种群
         """
@@ -409,7 +427,8 @@ class ParameterOptimizer:
             # 精英保留
             elite_size = max(1, int(len(population) * self.config.elite_ratio))
 
-            # 按适应度排�?            sorted_indices = sorted(range(len(fitness_scores)),
+            # 按适应度排序
+            sorted_indices = sorted(range(len(fitness_scores)),
                                   key=lambda i: fitness_scores[i], reverse=True)
 
             selected = []
@@ -461,13 +480,15 @@ class ParameterOptimizer:
             child1 = copy.deepcopy(parent1)
             child2 = copy.deepcopy(parent2)
 
-            # 获取可交叉的�?            common_keys = set(parent1.keys()) & set(parent2.keys())
+            # 获取可交叉的键
+            common_keys = set(parent1.keys()) & set(parent2.keys())
             crossover_keys = [k for k in common_keys if k != "id"]
 
             if not crossover_keys:
                 return child1, child2
 
-            # 随机选择交叉�?            crossover_point = random.randint(1, len(crossover_keys))
+            # 随机选择交叉点
+            crossover_point = random.randint(1, len(crossover_keys))
             keys_to_swap = random.sample(crossover_keys, crossover_point)
 
             # 执行交叉
@@ -490,7 +511,7 @@ class ParameterOptimizer:
 
         Args:
             individual: 个体
-            mutation_rate: 变异�?
+            mutation_rate: 变异率
         Returns:
             变异后的个体
         """
@@ -527,7 +548,8 @@ class ParameterOptimizer:
                     return max(0.0, param_value + noise)
 
             elif isinstance(param_value, list):
-                # 列表参数：随机修改一个元�?                if param_value:
+                # 列表参数：随机修改一个元素
+                if param_value:
                     idx = random.randint(0, len(param_value) - 1)
                     param_value[idx] = self._mutate_parameter(
                         f"{param_name}[{idx}]", param_value[idx]
@@ -535,7 +557,8 @@ class ParameterOptimizer:
                 return param_value
 
             elif isinstance(param_value, dict):
-                # 字典参数：随机修改一个�?                if param_value:
+                # 字典参数：随机修改一个键
+                if param_value:
                     key = random.choice(list(param_value.keys()))
                     param_value[key] = self._mutate_parameter(
                         f"{param_name}.{key}", param_value[key]
@@ -556,17 +579,18 @@ class ParameterOptimizer:
 
         Args:
             param_space: 参数空间
-            context: 优化上下�?
+            context: 优化上下文
         Returns:
             优化结果
         """
         try:
             self._stats["start_time"] = datetime.now()
-            self.logger.info("开始参数优�?)
+            self.logger.info("开始参数优化")
 
-            # 初始化种�?            population = self.initialize_population(param_space, self.config.population_size)
+            # 初始化种群
+            population = self.initialize_population(param_space, self.config.population_size)
             if not population:
-                raise ValueError("种群初始化失�?)
+                raise ValueError("种群初始化失败")
 
             # 进化循环
             for generation in range(self.config.generations):
@@ -575,7 +599,8 @@ class ParameterOptimizer:
                 # 评估种群
                 fitness_scores = self.evaluate_population(population, context)
 
-                # 更新最佳个�?                best_idx = np.argmax(fitness_scores)
+                # 更新最佳个体
+                best_idx = np.argmax(fitness_scores)
                 current_best_fitness = fitness_scores[best_idx]
 
                 if current_best_fitness > self._best_fitness:
@@ -593,18 +618,22 @@ class ParameterOptimizer:
                     "diversity": self._calculate_population_diversity(population)
                 })
 
-                # 检查早停条�?                if self._should_early_stop():
-                    self.logger.info(f"�?{generation} 代触发早停条�?)
+                # 检查早停条件
+                if self._should_early_stop():
+                    self.logger.info(f"在第{generation}代触发早停条件")
                     break
 
-                # 自适应变异�?                mutation_rate = self._get_adaptive_mutation_rate(generation)
+                # 自适应变异率
+                mutation_rate = self._get_adaptive_mutation_rate(generation)
 
-                # 生成下一�?                new_population = []
+                # 生成下一代
+                new_population = []
 
                 # 选择
                 selected = self.selection(population, fitness_scores)
 
-                # 交叉和变�?                while len(new_population) < self.config.population_size:
+                # 交叉和变异
+                while len(new_population) < self.config.population_size:
                     if random.random() < self.config.crossover_rate and len(selected) >= 2:
                         # 交叉
                         parent1, parent2 = random.sample(selected, 2)
@@ -621,11 +650,12 @@ class ParameterOptimizer:
                         child = self.mutation(parent, mutation_rate)
                         new_population.append(child)
 
-                # 截断到指定大�?                population = new_population[:self.config.population_size]
+                # 截断到指定大小
+                population = new_population[:self.config.population_size]
 
                 self.logger.info(
-                    f"�?{generation} 代完�? 最佳适应�?{current_best_fitness:.4f}, "
-                    f"平均适应�?{np.mean(fitness_scores):.4f}, 变异�?{mutation_rate:.4f}"
+                    f"第{generation}代完成: 最佳适应度={current_best_fitness:.4f}, "
+                    f"平均适应度={np.mean(fitness_scores):.4f}, 变异率={mutation_rate:.4f}"
                 )
 
             self._stats["end_time"] = datetime.now()
@@ -653,9 +683,9 @@ class ParameterOptimizer:
             }
 
             self.logger.info(
-                f"参数优化完成: 最佳适应�?{self._best_fitness:.4f}, "
-                f"总代�?{self._current_generation + 1}, "
-                f"总评估次�?{self._stats['total_evaluations']}"
+                f"参数优化完成: 最佳适应度={self._best_fitness:.4f}, "
+                f"总代数={self._current_generation + 1}, "
+                f"总评估次数={self._stats['total_evaluations']}"
             )
 
             return result
@@ -670,11 +700,13 @@ class ParameterOptimizer:
             }
 
     def _should_early_stop(self) -> bool:
-        """检查是否应该早�?""
-        # 收敛检�?        if self._convergence_counter >= self.config.early_stopping_patience:
+        """检查是否应该早停"""
+        # 收敛检查
+        if self._convergence_counter >= self.config.early_stopping_patience:
             return True
 
-        # 多样性检�?        if len(self._fitness_history) >= 10:
+        # 多样性检查
+        if len(self._fitness_history) >= 10:
             recent_diversity = [h["diversity"] for h in self._fitness_history[-10:]]
             if np.mean(recent_diversity) < self.config.diversity_threshold:
                 self.logger.info("种群多样性过低，触发早停")
@@ -683,20 +715,21 @@ class ParameterOptimizer:
         return False
 
     def _get_adaptive_mutation_rate(self, generation: int) -> float:
-        """获取自适应变异�?""
+        """获取自适应变异率"""
         if not self.config.adaptive_mutation:
             return self.config.mutation_rate
 
-        # 基于代数的衰�?        decay_factor = 1.0 - (generation / self.config.generations)
+        # 基于代数的衰减
+        decay_factor = 1.0 - (generation / self.config.generations)
         adaptive_rate = self.config.mutation_rate * (0.5 + 0.5 * decay_factor)
 
         # 基于收敛状态的调整
         if self._convergence_counter > 5:
-            adaptive_rate *= 1.5  # 增加变异率以跳出局部最�?
+            adaptive_rate *= 1.5  # 增加变异率以跳出局部最优
         return max(0.01, min(0.5, adaptive_rate))
 
     def _calculate_population_diversity(self, population: list[dict[str, Any]]) -> float:
-        """计算种群多样�?""
+        """计算种群多样性"""
         try:
             if len(population) <= 1:
                 return 0.0
@@ -715,5 +748,5 @@ class ParameterOptimizer:
             return total_distance / comparisons if comparisons > 0 else 0.0
 
         except Exception as e:
-            self.logger.warning(f"多样性计算失�? {e}")
+            self.logger.warning(f"多样性计算失败: {e}")
             return 0.0

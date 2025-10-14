@@ -1,9 +1,11 @@
 """
 迁移监控模块
-提供系统迁移过程的监控和告警功能,包括数据迁移、配置迁移、服务迁移等。监控迁移进度、性能指标和异常情�?及时发出告警通知�?
+提供系统迁移过程的监控和告警功能,包括数据迁移、配置迁移、服务迁移等。监控迁移进度、性能指标和异常情况,及时发出告警通知。
 核心组件:
-- MigrationMonitor: 迁移监控�?- AlertRule: 告警规则
-- MigrationStatus: 迁移状�?"""
+- MigrationMonitor: 迁移监控器
+- AlertRule: 告警规则
+- MigrationStatus: 迁移状态
+"""
 
 import logging
 import threading
@@ -48,7 +50,7 @@ class AlertRule:
     last_triggered: datetime | None = None
 
     def can_trigger(self) -> bool:
-        """检查是否可以触发告�?""
+        """检查是否可以触发告警"""
         if not self.enabled:
             return False
         if self.last_triggered is None:
@@ -85,7 +87,7 @@ class MigrationMetrics:
                 self.estimated_remaining_time = remaining_items / self.processing_rate
 
     def to_dict(self) -> dict[str, Any]:
-        """转换为字典格�?""
+        """转换为字典格式"""
         return {
             "total_items": self.total_items,
             "processed_items": self.processed_items,
@@ -101,7 +103,7 @@ class MigrationMetrics:
 
 @dataclass
 class MigrationStatus:
-    """迁移状�?""
+    """迁移状态"""
     migration_id: str
     stage: MigrationStage
     status: str
@@ -112,7 +114,7 @@ class MigrationStatus:
     details: dict[str, Any] = field(default_factory=dict)
 
     def is_active(self) -> bool:
-        """检查迁移是否正在进�?""
+        """检查迁移是否正在进行"""
         return self.stage not in [MigrationStage.COMPLETED, MigrationStage.FAILED]
 
     def get_duration(self) -> timedelta | None:
@@ -123,7 +125,7 @@ class MigrationStatus:
         return end_time - self.start_time
 
     def to_dict(self) -> dict[str, Any]:
-        """转换为字典格�?""
+        """转换为字典格式"""
         duration = self.get_duration()
         return {
             "migration_id": self.migration_id,
@@ -139,7 +141,7 @@ class MigrationStatus:
 
 
 class MigrationMonitor:
-    """迁移监控�?""
+    """迁移监控器"""
     def __init__(self, alert_callback: Callable | None = None):
         """初始化迁移监控器"""
         """
@@ -162,21 +164,21 @@ class MigrationMonitor:
                 condition="success_rate < threshold",
                 level=AlertLevel.WARNING,
                 threshold=0.95,
-                description="迁移成功率低�?5%",
+                description="迁移成功率低于95%",
             ),
             "high_failure_rate": AlertRule("高失败率告警",
                 condition="failed_items / processed_items > threshold",
                 level=AlertLevel.ERROR,
                 threshold=0.05,
-                description="迁移失败率高�?%",
+                description="迁移失败率高于5%",
             ),
-            "slow_processing": AlertRule("处理速度慢告�?,
+            "slow_processing": AlertRule("处理速度慢告警",
                 condition="processing_rate < threshold",
                 level=AlertLevel.WARNING,
                 threshold=10.0,
                 description="处理速度低于每秒10",
             ),
-            "high_memory_usage": AlertRule("高内存使用告�?,
+            "high_memory_usage": AlertRule("高内存使用告警",
                 condition="memory_usage_mb > threshold",
                 level=AlertLevel.WARNING,
                 threshold=1000.0,
@@ -191,7 +193,7 @@ class MigrationMonitor:
         }
 
     def start_monitoring(self, migration_id: str, total_items: int = 0) -> None:
-        """开始监控迁�?""
+        """开始监控迁移"""
         """
         Args:
             migration_id: 迁移任务ID
@@ -211,7 +213,7 @@ class MigrationMonitor:
             self._stop_monitoring.clear()
             self._monitoring_thread = threading.Thread(target=self._monitoring_loop, daemon=True)
             self._monitoring_thread.start()
-        logger.info(f"开始监控迁移任�?{migration_id}")
+        logger.info(f"开始监控迁移任务 {migration_id}")
 
     def update_progress(
         self, migration_id: str, processed_items: int, failed_items: int = 0, **kwargs
@@ -221,11 +223,12 @@ class MigrationMonitor:
         Args:
             migration_id: 迁移任务ID
             processed_items: 已处理项目数
-            failed_items: 失败项目�?            **kwargs: 其他指标
+            failed_items: 失败项目数
+            **kwargs: 其他指标
         """
         with self._lock:
             if migration_id not in self._migrations:
-                logger.warning(f"未找到迁移任�?{migration_id}")
+                logger.warning(f"未找到迁移任务 {migration_id}")
                 return
             status = self._migrations[migration_id]
             status.metrics.processed_items = processed_items
@@ -247,11 +250,12 @@ class MigrationMonitor:
         Args:
             migration_id: 迁移任务ID
             stage: 迁移阶段
-            status: 状态描�?            **details: 详细信息
+            status: 状态描述
+            **details: 详细信息
         """
         with self._lock:
             if migration_id not in self._migrations:
-                logger.warning(f"未找到迁移任�?{migration_id}")
+                logger.warning(f"未找到迁移任务 {migration_id}")
                 return
             migration_status = self._migrations[migration_id]
             migration_status.stage = stage
@@ -272,7 +276,7 @@ class MigrationMonitor:
         """
         with self._lock:
             if migration_id not in self._migrations:
-                logger.warning(f"未找到迁移任�?{migration_id}")
+                logger.warning(f"未找到迁移任务 {migration_id}")
                 return
             migration_status = self._migrations[migration_id]
             migration_status.error_message = error_message
@@ -299,7 +303,7 @@ class MigrationMonitor:
         """
         with self._lock:
             if migration_id not in self._migrations:
-                logger.warning(f"未找到迁移任�?{migration_id}")
+                logger.warning(f"未找到迁移任务 {migration_id}")
                 return
             migration_status = self._migrations[migration_id]
             migration_status.stage = MigrationStage.COMPLETED
@@ -308,29 +312,31 @@ class MigrationMonitor:
         logger.info(f"迁移任务 {migration_id} 完成")
 
     def get_migration_status(self, migration_id: str) -> MigrationStatus | None:
-        """获取迁移状�?""
+        """获取迁移状态"""
         """
         Args:
             migration_id: 迁移任务ID
         Returns:
-            迁移状�?如果不存在则返回None
+            迁移状态，如果不存在则返回None
         """
         with self._lock:
             return self._migrations.get(migration_id)
 
     def get_all_migrations(self) -> dict[str, MigrationStatus]:
-        """获取所有迁移状�?""
+        """获取所有迁移状态"""
         """
         Returns:
-            迁移状态字�?        """
+            迁移状态字典
+        """
         with self._lock:
             return self._migrations.copy()
 
     def get_active_migrations(self) -> dict[str, MigrationStatus]:
-        """获取活动的迁移任�?""
+        """获取活动的迁移任务"""
         """
         Returns:
-            活动迁移状态字�?        """
+            活动迁移状态字典
+        """
         with self._lock:
             return {
                 migration_id: status
@@ -343,17 +349,19 @@ class MigrationMonitor:
         while not self._stop_monitoring.is_set():
             try:
                 self._check_alerts()
-                time.sleep(10)  # 10秒检查一�?            except Exception as e:
+                time.sleep(10)  # 10秒检查一次
+            except Exception as e:
                 logger.error(f"监控循环出现异常: {e}")
 
     def _check_alerts(self) -> None:
-        """检查告警条�?""
+        """检查告警条件"""
         with self._lock:
             for migration_id, status in self._migrations.items():
                 if not status.is_active():
                     continue
                 metrics = status.metrics
-                # 检查各个告警规�?                for rule_name, rule in self._alert_rules.items():
+                # 检查各个告警规则
+                for rule_name, rule in self._alert_rules.items():
                     if not rule.can_trigger():
                         continue
                     should_alert = False
@@ -374,7 +382,7 @@ class MigrationMonitor:
                         self._send_alert(migration_id, rule, metrics)
 
     def _send_alert(self, migration_id: str, rule: AlertRule, metrics: MigrationMetrics) -> None:
-        """发送告�?""
+        """发送告警"""
         """
         Args:
             migration_id: 迁移任务ID
@@ -420,7 +428,7 @@ class MigrationMonitor:
         self._stop_monitoring.set()
         if self._monitoring_thread and self._monitoring_thread.is_alive():
             self._monitoring_thread.join()
-        logger.info("迁移监控已停�?)
+        logger.info("迁移监控已停止")
 
     def get_monitoring_summary(self) -> dict[str, Any]:
         """获取监控摘要"""
@@ -454,7 +462,7 @@ class MigrationMonitor:
 
 # ==================== 工厂函数 ====================
 def create_migration_monitor(alert_callback: Callable | None = None) -> MigrationMonitor:
-    """创建迁移监控器实�?""
+    """创建迁移监控器实例"""
     """
     Args:
         alert_callback: 告警回调函数

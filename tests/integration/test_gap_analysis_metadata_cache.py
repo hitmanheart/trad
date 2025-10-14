@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 
-from share.types.data_types import DataType as GapDataType
 from zservices.services.gap_analysis_service import GapAnalysisService
+
+from share.types.data_types import DataType as GapDataType
 
 
 def test_metadata_cache_hit_after_refresh():
     service = GapAnalysisService()
     symbols = ["000001"]
 
-    # 第一次强制刷新，确保计算并写入缓�?    r1 = service._check_metadata_integrity(
+    # 第一次强制刷新，确保计算并写入缓存
+    r1 = service._check_metadata_integrity(
         symbols=symbols,
         data_type=GapDataType.STOCK_DAILY,
         trace_id="test-cache",

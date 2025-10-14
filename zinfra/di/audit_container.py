@@ -199,94 +199,135 @@ class AuditServiceContainer:
         factory: Callable,
         name: str | None = None,
     ) -> "AuditServiceContainer":
-        """注册工厂函数
+        """注册工厂服务
 
         Args:
-            interface: 服务接口类型或服务名称字符串
+            interface: 服务接口类型
             factory: 工厂函数
             name: 服务名称，可选
         Returns:
             容器实例，支持链式调用
 
         """
-        # 处理字符串类型的interface
-        if isinstance(interface, str):
-            service_name = name or interface
-        else:
-            service_name = name or interface.__name__
-
-        def wrapper():
-            try:
-                # 尝试传入容器参数调用
-                return factory(self)
-            except TypeError:
-                # 如果无参数，则直接调用
-                return factory()
-
-        self._factories[service_name] = wrapper
+        service_name = name or (
+            interface.__name__ if hasattr(interface, "__name__") else str(interface)
+        )
 
         # 记录注册信息
         self._registrations[service_name] = {
             "interface": interface,
-            "implementation": factory,
-            "scope": "factory",
+            "factory": factory,
+            "lifecycle": "factory",
             "name": service_name,
         }
 
-        self.logger.info(f"注册工厂函数: {service_name}")
+        # 审计日志
+        self.audit_logger.info(
+            stage="service_registration",
+            event="factory_registered",
+            data={
+                "service_name": service_name,
+                "interface": (
+                    interface.__name__ if hasattr(interface, "__name__") else str(interface)
+                ),
+                "lifecycle": "factory",
+            },
+        )
+
+        self._factories[service_name] = factory
+        self.logger.debug(f"注册工厂服务: {service_name}")
         return self
 
-    def _create_instance(self, cls):
-        """创建实例的内部方法"""
-        return self._create_instance_with_injection(cls)
+    def _create_instance(self, implementation: type[T]) -> T:
+        """创建实例
 
-    def _create_instance_with_injection(self, cls):
+        Args:
+            implementation: 实现类
+        Returns:
+            实例
+
+        """
+        try:
+            instance = implementation()
+            self.logger.debug(f"创建实例: {implementation.__name__}")
+            return instance
+        except Exception as e:
+            self.logger.error(f"创建实例失败: {implementation.__name__}, 错误: {e}")
+            raise
+
+    def _create_instance_with_injection(self, implementation: type[T]) -> T:
         """使用依赖注入创建实例
 
         Args:
-            cls: 要实例化的类
-
+            implementation: 实现类
         Returns:
-            类的实例
+            实例
 
         """
-        # 获取类的构造函数签名
-        sig = inspect.signature(cls.__init__)
-        kwargs = {}
+        try:
+            # 获取构造函数参数
+            signature = inspect.signature(implementation.__init__)
+            parameters = signature.parameters
 
-        # 遍历构造函数参数
-        for param_name, param in sig.parameters.items():
-            # 跳过self参数
-            if param_name == "self":
-                continue
+            # 构建参数
+            args = {}
+            for param_name, param in parameters.items():
+                if param_name == "self":
+                    continue
 
-            # 检查是否有类型注解
-            if param.annotation != inspect.Parameter.empty:
-                # 解析依赖
-                dependency = self.get(param.annotation)
-                kwargs[param_name] = dependency
+                # 尝试从容器解析依赖
+                if hasattr(param.annotation, "__name__"):
+                    try:
+                        args[param_name] = self.get(param.annotation)
+                    except ValueError:
+                        # 如果无法解析，使用默认值
+                        if param.default != inspect.Parameter.empty:
+                            args[param_name] = param.default
+                        else:
+                            raise
 
-        # 创建实例
-        return cls(**kwargs)
+            instance = implementation(**args)
+            self.logger.debug(f"使用依赖注入创建实例: {implementation.__name__}")
+            return instance
+        except Exception as e:
+            self.logger.error(f"使用依赖注入创建实例失败: {implementation.__name__}, 错误: {e}")
+            raise
 
-    def get_registrations(self) -> dict[str, dict[str, Any]]:
-        """获取所有注册信息
-        Returns:
-            注册信息字典
+    def dispose(self) -> None:
+        """释放容器资源
+
+        清理所有单例实例和注册信息。
         """
-        return self._registrations.copy()
-
-    def clear(self) -> None:
-        """清空所有注册信息"""
         self._services.clear()
         self._factories.clear()
         self._registrations.clear()
         self._singletons.clear()
         self._resolution_stack.clear()
-        self.logger.info("服务容器已清空")
+        self.logger.info("AuditServiceContainer资源已释放")
 
-    def __enter__(self):
-        return self
+    def get_registrations(self) -> dict[str, dict[str, Any]]:
+        """获取所有注册信息
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        self.clear()
+        Returns:
+            注册信息字典
+
+        """
+        return self._registrations.copy()
+
+    def get_services(self) -> dict[str, Any]:
+        """获取所有服务实例
+
+        Returns:
+            服务实例字典
+
+        """
+        return self._services.copy()
+
+    def get_factories(self) -> dict[str, Callable]:
+        """获取所有工厂函数
+
+        Returns:
+            工厂函数字典
+
+        """
+        return self._factories.copy()

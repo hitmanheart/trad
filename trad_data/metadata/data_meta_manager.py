@@ -6,19 +6,24 @@
 - 数据质量评估
 - 缓存管理
 - 增量更新检测
+- Fingerprint快速变更检测
+- 批量并行扫描
+- 缓存预热
 
 支持的数据类型：股票、资金、新闻、政策
 """
 
 import json
 from abc import abstractmethod
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from config.path_manager import PathManager
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zservices.events import MetadataUpdateEvent, UnifiedQueueProcessor
+from zservices.events.fingerprint_manager import FingerprintManager
 
 
 class DataMetaManager(UnifiedBaseManager):
@@ -36,7 +41,37 @@ class DataMetaManager(UnifiedBaseManager):
             "auto_update": True,
             "quality_check_enabled": True,
             "max_file_age_days": 30,  # 文件最大年龄
+            "enable_fingerprint": True,  # 启用fingerprint快速变更检测
+            "enable_parallel_scan": True,  # 启用并行扫描
+            "max_workers": 4,  # 并行扫描最大线程数
+            "enable_incremental_update": True,  # 启用增量更新
         }
+
+    def _initialize_impl(self) -> None:
+        """具体初始化实现（桥接BaseManager的初始化流程）
+
+        子类应重写_initialize方法来提供具体的初始化逻辑。
+        """
+        # 调用子类的_initialize方法（子类会传入data_type等参数）
+        self._initialize()
+
+    def get_config_value(self, key: str, default: Any = None) -> Any:
+        """获取配置值
+
+        Args:
+            key: 配置键
+            default: 默认值
+
+        Returns:
+            配置值或默认值
+
+        """
+        return self._config.get(key, default)
+
+    @property
+    def logger(self):
+        """获取logger实例（兼容性属性）"""
+        return self._logger
 
     def _initialize(self, data_type: str, **kwargs) -> None:
         """初始化元数据管理器
@@ -71,7 +106,25 @@ class DataMetaManager(UnifiedBaseManager):
         self._metadata_cache: dict[str, Any] | None = None
         self._last_update_time: datetime | None = None
 
-        self.logger.info(f"{data_type}数据元信息管理器初始化完成")
+        # Fingerprint管理器（集成现有基础设施）
+        self.enable_fingerprint = self.get_config_value("enable_fingerprint", True)
+        self._fingerprint_manager: FingerprintManager | None = None
+        if self.enable_fingerprint:
+            fingerprint_cache_file = f"data_cache/metadata_fingerprints_{data_type}.json"
+            self._fingerprint_manager = FingerprintManager(
+                cache_file=fingerprint_cache_file,
+                enable_hash=False,  # 仅使用mtime+size，避免哈希开销
+                cache_ttl=self.cache_ttl_hours * 3600,
+            )
+
+        # 并行扫描配置
+        self.enable_parallel_scan = self.get_config_value("enable_parallel_scan", True)
+        self.max_workers = self.get_config_value("max_workers", 4)
+
+        # 增量更新配置
+        self.enable_incremental_update = self.get_config_value("enable_incremental_update", True)
+
+        self._logger.info(f"{data_type}数据元信息管理器初始化完成")
 
     @abstractmethod
     def get_data_directory(self) -> Path:
@@ -149,7 +202,7 @@ class DataMetaManager(UnifiedBaseManager):
         return cache_age.total_seconds() < self.cache_ttl_hours * 3600
 
     def _calculate_metadata(self) -> dict[str, Any]:
-        """计算元数据信息
+        """计算元数据信息（增强版：支持增量更新和并行处理）
 
         Returns:
             元数据字典
@@ -170,55 +223,63 @@ class DataMetaManager(UnifiedBaseManager):
             "files": [],
             "quality_issues": [],
             "summary": {},
+            "performance_stats": {
+                "incremental_enabled": self.enable_incremental_update,
+                "parallel_enabled": self.enable_parallel_scan,
+                "files_scanned": 0,
+                "files_skipped": 0,
+                "scan_duration_seconds": 0,
+            },
         }
 
         if not data_files:
             self.logger.warning(f"未找到{self.data_type}数据文件")
             return metadata
 
-        # 处理每个文件
+        start_time = datetime.now()
+
+        # 增量更新：过滤未变化的文件
+        files_to_process = (
+            self._filter_changed_files(data_files)
+            if (self.enable_incremental_update and self.enable_fingerprint)
+            else data_files
+        )
+
+        metadata["performance_stats"]["files_scanned"] = len(files_to_process)
+        metadata["performance_stats"]["files_skipped"] = len(data_files) - len(files_to_process)
+
+        if files_to_process:
+            self.logger.info(f"增量更新：需处理 {len(files_to_process)}/{len(data_files)} 个文件")
+
+        # 并行批量处理文件
+        if self.enable_parallel_scan and len(files_to_process) > 10:
+            file_infos = self._process_files_parallel(files_to_process)
+        else:
+            file_infos = self._process_files_serial(files_to_process)
+
+        # 合并结果
         total_size = 0
         min_date = None
         max_date = None
 
-        for file_path in data_files:
-            try:
-                # 获取文件大小
-                file_size = file_path.stat().st_size
-                total_size += file_size
+        for file_info in file_infos:
+            if "error" in file_info:
+                metadata["quality_issues"].append(file_info["error"])
+                continue
 
-                # 提取日期范围
-                date_range = self.extract_date_from_file(file_path)
-                if date_range:
-                    start_date, end_date = date_range
+            metadata["files"].append(file_info)
+            total_size += file_info.get("size_bytes", 0)
 
-                    # 更新全局日期范围
-                    if min_date is None or start_date < min_date:
-                        min_date = start_date
-                    if max_date is None or end_date > max_date:
-                        max_date = end_date
+            # 更新日期范围
+            if file_info.get("date_range", {}).get("start"):
+                start_date = datetime.fromisoformat(file_info["date_range"]["start"])
+                if min_date is None or start_date < min_date:
+                    min_date = start_date
 
-                # 记录文件信息
-                file_info = {
-                    "path": str(file_path.relative_to(self.get_data_directory())),
-                    "size_mb": round(file_size / (1024 * 1024), 2),
-                    "modified_time": datetime.fromtimestamp(file_path.stat().st_mtime).isoformat(),
-                    "date_range": {
-                        "start": start_date.isoformat() if date_range and start_date else None,
-                        "end": end_date.isoformat() if date_range and end_date else None,
-                    },
-                }
-                metadata["files"].append(file_info)
-
-            except Exception as e:
-                self.logger.warning(f"处理文件{file_path}时出错: {e}")
-                metadata["quality_issues"].append(
-                    {
-                        "file": str(file_path),
-                        "issue": f"处理失败: {e}",
-                        "timestamp": datetime.now().isoformat(),
-                    },
-                )
+            if file_info.get("date_range", {}).get("end"):
+                end_date = datetime.fromisoformat(file_info["date_range"]["end"])
+                if max_date is None or end_date > max_date:
+                    max_date = end_date
 
         # 更新总体统计
         metadata["total_size_mb"] = round(total_size / (1024 * 1024), 2)
@@ -231,13 +292,156 @@ class DataMetaManager(UnifiedBaseManager):
         # 生成摘要
         metadata["summary"] = self._generate_summary(metadata)
 
+        # 记录性能统计
+        scan_duration = (datetime.now() - start_time).total_seconds()
+        metadata["performance_stats"]["scan_duration_seconds"] = round(scan_duration, 2)
+
         self.logger.info(
-            # 拆分为两段，避免超过100列
             f"{self.data_type}数据元信息计算完成: {metadata['file_count']}个文件, "
-            f"{metadata['total_size_mb']}MB",
+            f"{metadata['total_size_mb']}MB, 耗时{scan_duration:.2f}秒 "
+            f"(处理{len(files_to_process)}个，跳过{len(data_files) - len(files_to_process)}个)"
         )
 
         return metadata
+
+    def _filter_changed_files(self, all_files: list[Path]) -> list[Path]:
+        """使用Fingerprint过滤未变化的文件（增量更新核心）
+
+        Args:
+            all_files: 所有数据文件列表
+
+        Returns:
+            需要处理的文件列表（新增或已变化的文件）
+
+        """
+        if not self._fingerprint_manager:
+            return all_files
+
+        changed_files = []
+        for file_path in all_files:
+            try:
+                # 获取当前文件指纹
+                current_fp = self._fingerprint_manager.get_fingerprint(str(file_path))
+                if not current_fp:
+                    # 无法获取指纹，保守处理
+                    changed_files.append(file_path)
+                    continue
+
+                # 检查是否已处理过且未变化
+                if self._fingerprint_manager.is_processed(current_fp):
+                    # 文件未变化，跳过
+                    continue
+
+                # 文件有变化或新文件
+                changed_files.append(file_path)
+                # 标记为已处理
+                self._fingerprint_manager.mark_processed(current_fp)
+
+            except Exception as e:
+                self.logger.warning(f"检查文件指纹失败{file_path}: {e}")
+                # 出错时保守处理
+                changed_files.append(file_path)
+
+        return changed_files
+
+    def _process_files_parallel(self, files: list[Path]) -> list[dict[str, Any]]:
+        """并行批量处理文件
+
+        Args:
+            files: 要处理的文件列表
+
+        Returns:
+            文件信息列表
+
+        """
+        file_infos = []
+
+        with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
+            # 提交所有任务
+            future_to_file = {
+                executor.submit(self._process_single_file, file_path): file_path
+                for file_path in files
+            }
+
+            # 收集结果
+            for future in as_completed(future_to_file):
+                try:
+                    file_info = future.result()
+                    file_infos.append(file_info)
+                except Exception as e:
+                    file_path = future_to_file[future]
+                    self.logger.warning(f"并行处理文件失败{file_path}: {e}")
+                    file_infos.append(
+                        {
+                            "error": {
+                                "file": str(file_path),
+                                "issue": f"并行处理失败: {e}",
+                                "timestamp": datetime.now().isoformat(),
+                            },
+                        }
+                    )
+
+        return file_infos
+
+    def _process_files_serial(self, files: list[Path]) -> list[dict[str, Any]]:
+        """串行处理文件（向后兼容）
+
+        Args:
+            files: 要处理的文件列表
+
+        Returns:
+            文件信息列表
+
+        """
+        file_infos = []
+
+        for file_path in files:
+            try:
+                file_info = self._process_single_file(file_path)
+                file_infos.append(file_info)
+            except Exception as e:
+                self.logger.warning(f"处理文件{file_path}时出错: {e}")
+                file_infos.append(
+                    {
+                        "error": {
+                            "file": str(file_path),
+                            "issue": f"处理失败: {e}",
+                            "timestamp": datetime.now().isoformat(),
+                        },
+                    }
+                )
+
+        return file_infos
+
+    def _process_single_file(self, file_path: Path) -> dict[str, Any]:
+        """处理单个文件（提取元数据）
+
+        Args:
+            file_path: 文件路径
+
+        Returns:
+            文件信息字典
+
+        """
+        # 获取文件大小
+        file_size = file_path.stat().st_size
+
+        # 提取日期范围
+        date_range = self.extract_date_from_file(file_path)
+
+        # 构建文件信息
+        file_info = {
+            "path": str(file_path.relative_to(self.get_data_directory())),
+            "size_mb": round(file_size / (1024 * 1024), 2),
+            "size_bytes": file_size,  # 保留原始字节数用于统计
+            "modified_time": datetime.fromtimestamp(file_path.stat().st_mtime).isoformat(),
+            "date_range": {
+                "start": date_range[0].isoformat() if date_range else None,
+                "end": date_range[1].isoformat() if date_range else None,
+            },
+        }
+
+        return file_info
 
     def _generate_summary(self, metadata: dict[str, Any]) -> dict[str, Any]:
         """生成数据摘要
@@ -279,7 +483,7 @@ class DataMetaManager(UnifiedBaseManager):
         # 保存到文件（使用原子写入防护）
         if self.enable_cache:
             try:
-                from zcore.utils.atomic_file_writer import AtomicFileWriter
+                from zinfra.utils.atomic_file_writer import AtomicFileWriter
 
                 cache_data = {
                     "metadata": metadata,
@@ -493,6 +697,60 @@ class DataMetaManager(UnifiedBaseManager):
             statistics["is_up_to_date"] = False
 
         return statistics
+
+    def preheat_cache(self, async_mode: bool = False) -> bool:
+        """缓存预热：系统启动时预加载元数据
+
+        Args:
+            async_mode: 是否异步执行（后台线程）
+
+        Returns:
+            是否成功启动预热
+
+        """
+        if async_mode:
+            # 后台异步预热
+            import threading
+
+            def _preheat_background():
+                try:
+                    self.logger.info(f"开始后台预热{self.data_type}元数据缓存")
+                    self.get_metadata(force_refresh=False)
+                    self.logger.info(f"{self.data_type}元数据缓存预热完成")
+                except Exception as e:
+                    self.logger.warning(f"{self.data_type}元数据缓存预热失败: {e}")
+
+            thread = threading.Thread(target=_preheat_background, daemon=True)
+            thread.start()
+            return True
+        else:
+            # 同步预热
+            try:
+                self.logger.info(f"开始预热{self.data_type}元数据缓存")
+                self.get_metadata(force_refresh=False)
+                self.logger.info(f"{self.data_type}元数据缓存预热完成")
+                return True
+            except Exception as e:
+                self.logger.warning(f"{self.data_type}元数据缓存预热失败: {e}")
+                return False
+
+    def get_performance_stats(self) -> dict[str, Any]:
+        """获取性能统计信息
+
+        Returns:
+            性能统计字典
+
+        """
+        metadata = self.get_metadata()
+        perf_stats = metadata.get("performance_stats", {})
+
+        # 添加fingerprint统计
+        if self._fingerprint_manager:
+            fp_stats = self._fingerprint_manager.get_stats()
+            perf_stats["fingerprint_cache_size"] = fp_stats.get("cache_size", 0)
+            perf_stats["fingerprint_processed_count"] = fp_stats.get("processed_count", 0)
+
+        return perf_stats
 
     def _trigger_metadata_update_event(self) -> None:
         """触发元数据更新事件

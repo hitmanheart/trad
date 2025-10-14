@@ -83,7 +83,7 @@ class TrainingSample:
 
 class HistoricalSelectionCollector:
     """历史选股结果收集器
-    
+
     从StockSelector的选股历史中收集数据，
     并补充性能标签用于训练
     """
@@ -106,12 +106,12 @@ class HistoricalSelectionCollector:
         end_date: datetime | None = None,
     ) -> list[SelectionRecord]:
         """从StockSelector收集历史选股记录
-        
+
         Args:
             stock_selector: 股票选择器实例
             start_date: 开始日期
             end_date: 结束日期
-            
+
         Returns:
             历史选股记录列表
 
@@ -162,11 +162,11 @@ class HistoricalSelectionCollector:
         market_data: pd.DataFrame | None = None,
     ) -> list[SelectionRecord]:
         """为选股记录补充性能数据
-        
+
         Args:
             records: 选股记录列表
             market_data: 市场数据（可选）
-            
+
         Returns:
             补充了性能数据的记录列表
 
@@ -243,7 +243,7 @@ class HistoricalSelectionCollector:
 
 class TrainingSampleGenerator:
     """训练样本生成器
-    
+
     基于历史选股记录和特征数据生成训练样本
     支持多种标签类型和特征组合
     """
@@ -266,12 +266,12 @@ class TrainingSampleGenerator:
         trace_id: str | None = None,
     ) -> list[TrainingSample]:
         """生成训练样本
-        
+
         Args:
             selection_records: 选股记录列表
             market_data: 市场数据
             trace_id: 追踪ID
-            
+
         Returns:
             训练样本列表
 
@@ -454,7 +454,7 @@ class TrainingSampleGenerator:
 
 class MoEDataPipeline:
     """MoE数据管道主类
-    
+
     整合历史选股结果收集器和训练样本生成器，
     提供统一的MoE训练数据准备接口
     """
@@ -484,14 +484,14 @@ class MoEDataPipeline:
         trace_id: str | None = None,
     ) -> tuple[list[TrainingSample], dict[str, Any]]:
         """准备MoE训练数据
-        
+
         Args:
             stock_selector: 股票选择器实例
             market_data: 市场数据
             start_date: 开始日期
             end_date: 结束日期
             trace_id: 追踪ID
-            
+
         Returns:
             (训练样本列表, 统计信息)
 

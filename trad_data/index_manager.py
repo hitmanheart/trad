@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 
 class IndexManager(UnifiedBaseManager):
@@ -379,7 +379,7 @@ class IndexManager(UnifiedBaseManager):
 
     def _get_default_config(self) -> dict[str, Any]:
         """获取索引管理器的默认配置
-        
+
         Returns:
             dict: 默认配置
 

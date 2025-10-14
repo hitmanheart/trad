@@ -1,0 +1,134 @@
+# 实体关系配置文件的验证Schema
+# 用于验证entity_relation_config.yaml的格式和内容正确性
+
+schema_version: "1.0"
+description: "实体关系提取器配置文件验证规范"
+
+# 配置文件结构定义
+structure:
+  entities:
+    type: "object"
+    required: true
+    description: "实体词典配置"
+    properties:
+      company:
+        type: "array"
+        items: "string"
+        min_items: 1
+        description: "公司实体列表"
+      industry:
+        type: "array"
+        items: "string"
+        min_items: 1
+        description: "行业实体列表"
+      policy:
+        type: "array"
+        items: "string"
+        min_items: 1
+        description: "政策实体列表"
+      event:
+        type: "array"
+        items: "string"
+        min_items: 1
+        description: "事件实体列表"
+      person:
+        type: "array"
+        items: "string"
+        min_items: 1
+        description: "人物实体列表"
+      location:
+        type: "array"
+        items: "string"
+        min_items: 1
+        description: "地点实体列表"
+
+  relations:
+    type: "object"
+    required: true
+    description: "关系模式配置"
+    properties:
+      belongs_to:
+        type: "array"
+        items: "string"
+        min_items: 1
+        description: "归属关系模式列表"
+      affects:
+        type: "array"
+        items: "string"
+        min_items: 1
+        description: "影响关系模式列表"
+      triggers:
+        type: "array"
+        items: "string"
+        min_items: 1
+        description: "触发关系模式列表"
+      correlates_with:
+        type: "array"
+        items: "string"
+        min_items: 1
+        description: "相关关系模式列表"
+
+  metadata:
+    type: "object"
+    required: false
+    description: "配置元信息"
+    properties:
+      version:
+        type: "string"
+        pattern: "^\\d+\\.\\d+\\.\\d+$"
+        description: "配置版本号"
+      description:
+        type: "string"
+        description: "配置描述"
+      author:
+        type: "string"
+        description: "配置作者"
+      created_at:
+        type: "string"
+        pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+        description: "创建日期"
+      updated_at:
+        type: "string"
+        pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+        description: "更新日期"
+
+# 验证规则
+validation_rules:
+  # 实体名称规则
+  entity_name_rules:
+    - "实体名称不能为空字符串"
+    - "实体名称长度不能超过100个字符"
+    - "实体名称不能包含特殊字符：<>[]{}()|\\^$*+?."
+    - "实体名称不能重复"
+
+  # 关系模式规则
+  relation_pattern_rules:
+    - "关系模式必须是有效的正则表达式"
+    - "关系模式必须包含至少两个捕获组"
+    - "关系模式不能为空字符串"
+    - "关系模式长度不能超过500个字符"
+
+  # 配置完整性规则
+  completeness_rules:
+    - "entities配置不能为空"
+    - "relations配置不能为空"
+    - "每个实体类型至少包含一个实体"
+    - "每个关系类型至少包含一个模式"
+
+# 错误消息模板
+error_messages:
+  missing_required_field: "缺少必需字段: {field_name}"
+  invalid_type: "字段 {field_name} 类型错误，期望 {expected_type}，实际 {actual_type}"
+  empty_array: "数组字段 {field_name} 不能为空"
+  invalid_regex: "关系模式 '{pattern}' 不是有效的正则表达式: {error}"
+  duplicate_entity: "实体 '{entity}' 在类型 '{entity_type}' 中重复"
+  invalid_entity_name: "实体名称 '{entity}' 包含无效字符"
+  entity_name_too_long: "实体名称 '{entity}' 长度超过限制（{max_length}字符）"
+  pattern_too_long: "关系模式长度超过限制（{max_length}字符）"
+  insufficient_capture_groups: "关系模式 '{pattern}' 捕获组数量不足（需要至少2个）"
+
+# 警告消息模板
+warning_messages:
+  empty_entity_type: "实体类型 '{entity_type}' 为空列表"
+  suspicious_pattern: "关系模式 '{pattern}' 可能过于宽泛"
+  missing_metadata: "建议添加配置元信息以便版本管理"

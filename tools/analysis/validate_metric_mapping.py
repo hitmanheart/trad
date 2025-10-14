@@ -16,7 +16,7 @@ from contracts.unified_evaluator_schema import METRIC_TYPE_FIELD_MAP, Performanc
 
 def validate_metric_mapping() -> dict[str, list[str]]:
     """验证MetricType映射表与PerformanceMetrics字段定义的一致性
-    
+
     Returns:
         包含验证结果的字典，键为问题类型，值为问题列表
 
@@ -86,7 +86,7 @@ def validate_metric_mapping() -> dict[str, list[str]]:
 
 def print_validation_results(issues: dict[str, list[str]]) -> bool:
     """打印验证结果
-    
+
     Returns:
         True if no issues found, False otherwise
 

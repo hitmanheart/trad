@@ -1,4 +1,4 @@
-"""数据更新通知�?""
+"""数据更新通知器"""
 
 import logging
 from typing import Any
@@ -9,10 +9,10 @@ from zservices.orchestration.events.event_types import EventType
 
 
 class DataUpdateNotifier:
-    """数据更新通知�?""
+    """数据更新通知器"""
 
     def __init__(self, source: str = "unknown") -> None:
-        """初始化数据更新通知�?
+        """初始化数据更新通知器
         Args:
             source: 事件来源标识
         """
@@ -27,10 +27,11 @@ class DataUpdateNotifier:
         trace_id: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> None:
-        """通知数据已更�?
+        """通知数据已更新
         Args:
             data_type: 数据类型 (stock, index, etc.)
-            symbols: 更新的股票列�?            trace_id: 跟踪ID,用于审计
+            symbols: 更新的股票列表
+            trace_id: 跟踪ID,用于审计
             metadata:  外部数据
         """
         event_data = {
@@ -54,7 +55,7 @@ class DataUpdateNotifier:
 
 # 全局实例工厂函数
 def get_data_update_notifier(source: str = "unified_data_downloader") -> DataUpdateNotifier:
-    """获取数据更新通知器实�?
+    """获取数据更新通知器实例
     Args:
         source: 事件来源标识
 

@@ -32,13 +32,13 @@ class ModelComparator:
         evaluator_func: Callable[[Any, Any, EvaluationConfig], EvaluationResult],
     ) -> dict[str, EvaluationResult]:
         """比较多个模型的性能
-        
+
         Args:
             models: 模型列表，可以是(name, model)元组列表或模型列表
             test_data: 测试数据
             config: 评估配置
             evaluator_func: 评估函数
-            
+
         Returns:
             Dict[str, EvaluationResult]: 模型名称到评估结果的映射
 
@@ -65,13 +65,17 @@ class ModelComparator:
                 self.logger.info(f"模型 {model_name} 评估完成，成功: {result.success}")
 
             except Exception as e:
-                self.logger.error(
-                    f"评估模型 {model_name if 'model_name' in locals() else f'model_{i}'} 失败: {e}",
-                )
+                try:
+                    model_name_str = model_name
+                except NameError:
+                    model_name_str = f"model_{i}"
+                self.logger.error(f"评估模型 {model_name_str} 失败: {e}")
                 # 创建失败结果
-                results[
-                    model_name if "model_name" in locals() else f"model_{i}"
-                ] = EvaluationResult(
+                try:
+                    model_key = model_name
+                except NameError:
+                    model_key = f"model_{i}"
+                results[model_key] = EvaluationResult(
                     evaluator_type=config.evaluator_type,
                     evaluation_mode=config.evaluation_mode,
                     success=False,
@@ -91,10 +95,10 @@ class ModelComparator:
         evaluation_results: dict[str, EvaluationResult],
     ) -> pd.DataFrame:
         """生成评估结果摘要
-        
+
         Args:
             evaluation_results: 评估结果字典
-            
+
         Returns:
             pd.DataFrame: 包含关键指标的摘要表格
 
@@ -106,34 +110,38 @@ class ModelComparator:
         for model_name, result in evaluation_results.items():
             if result.success and result.performance_metrics:
                 metrics = result.performance_metrics
-                summary_data.append({
-                    "model_name": model_name,
-                    "total_return": metrics.total_return or 0.0,
-                    "sharpe_ratio": metrics.sharpe_ratio or 0.0,
-                    "max_drawdown": metrics.max_drawdown or 0.0,
-                    "annualized_return": metrics.annualized_return or 0.0,
-                    "volatility": metrics.volatility or 0.0,
-                    "sortino_ratio": metrics.sortino_ratio or 0.0,
-                    "calmar_ratio": metrics.calmar_ratio or 0.0,
-                    "win_rate": metrics.win_rate or 0.0,
-                    "profit_factor": metrics.profit_factor or 0.0,
-                    "success": result.success,
-                })
+                summary_data.append(
+                    {
+                        "model_name": model_name,
+                        "total_return": metrics.total_return or 0.0,
+                        "sharpe_ratio": metrics.sharpe_ratio or 0.0,
+                        "max_drawdown": metrics.max_drawdown or 0.0,
+                        "annualized_return": metrics.annualized_return or 0.0,
+                        "volatility": metrics.volatility or 0.0,
+                        "sortino_ratio": metrics.sortino_ratio or 0.0,
+                        "calmar_ratio": metrics.calmar_ratio or 0.0,
+                        "win_rate": metrics.win_rate or 0.0,
+                        "profit_factor": metrics.profit_factor or 0.0,
+                        "success": result.success,
+                    }
+                )
             else:
                 # 为失败的评估添加默认值
-                summary_data.append({
-                    "model_name": model_name,
-                    "total_return": 0.0,
-                    "sharpe_ratio": 0.0,
-                    "max_drawdown": 0.0,
-                    "annualized_return": 0.0,
-                    "volatility": 0.0,
-                    "sortino_ratio": 0.0,
-                    "calmar_ratio": 0.0,
-                    "win_rate": 0.0,
-                    "profit_factor": 0.0,
-                    "success": False,
-                })
+                summary_data.append(
+                    {
+                        "model_name": model_name,
+                        "total_return": 0.0,
+                        "sharpe_ratio": 0.0,
+                        "max_drawdown": 0.0,
+                        "annualized_return": 0.0,
+                        "volatility": 0.0,
+                        "sortino_ratio": 0.0,
+                        "calmar_ratio": 0.0,
+                        "win_rate": 0.0,
+                        "profit_factor": 0.0,
+                        "success": False,
+                    }
+                )
 
         summary_df = pd.DataFrame(summary_data)
         self.logger.info(f"评估摘要生成完成，包含{len(summary_df)}行数据")
@@ -141,10 +149,10 @@ class ModelComparator:
 
     def rank_models(self, evaluation_results: dict[str, EvaluationResult]) -> pd.DataFrame:
         """对模型进行排名
-        
+
         Args:
             evaluation_results: 评估结果字典
-            
+
         Returns:
             pd.DataFrame: 按综合得分排序的模型排名
 
@@ -166,24 +174,28 @@ class ModelComparator:
 
                 composite_score = sharpe_score + return_score + drawdown_score + win_rate_score
 
-                ranking_data.append({
-                    "model_name": model_name,
-                    "composite_score": composite_score,
-                    "sharpe_ratio": metrics.sharpe_ratio or 0.0,
-                    "total_return": metrics.total_return or 0.0,
-                    "max_drawdown": metrics.max_drawdown or 0.0,
-                    "win_rate": metrics.win_rate or 0.0,
-                })
+                ranking_data.append(
+                    {
+                        "model_name": model_name,
+                        "composite_score": composite_score,
+                        "sharpe_ratio": metrics.sharpe_ratio or 0.0,
+                        "total_return": metrics.total_return or 0.0,
+                        "max_drawdown": metrics.max_drawdown or 0.0,
+                        "win_rate": metrics.win_rate or 0.0,
+                    }
+                )
             else:
                 # 为失败的评估添加最低分
-                ranking_data.append({
-                    "model_name": model_name,
-                    "composite_score": -999.0,  # 最低分
-                    "sharpe_ratio": 0.0,
-                    "total_return": 0.0,
-                    "max_drawdown": 0.0,
-                    "win_rate": 0.0,
-                })
+                ranking_data.append(
+                    {
+                        "model_name": model_name,
+                        "composite_score": -999.0,  # 最低分
+                        "sharpe_ratio": 0.0,
+                        "total_return": 0.0,
+                        "max_drawdown": 0.0,
+                        "win_rate": 0.0,
+                    }
+                )
 
         # 按综合得分降序排序
         ranking_df = pd.DataFrame(ranking_data)
@@ -203,10 +215,10 @@ class ModelComparator:
         evaluation_results: dict[str, EvaluationResult],
     ) -> pd.DataFrame:
         """获取详细的模型比较结果
-        
+
         Args:
             evaluation_results: 评估结果字典
-            
+
         Returns:
             pd.DataFrame: 包含所有指标的详细比较表格
 
@@ -218,50 +230,50 @@ class ModelComparator:
         for model_name, result in evaluation_results.items():
             if result.success and result.performance_metrics:
                 metrics = result.performance_metrics
-                detailed_data.append({
-                    "model_name": model_name,
-                    "success": result.success,
-                    "evaluator_type": result.evaluator_type.value,
-                    "evaluation_mode": result.evaluation_mode.value,
-                    "total_return": metrics.total_return or 0.0,
-                    "annualized_return": metrics.annualized_return or 0.0,
-                    "sharpe_ratio": metrics.sharpe_ratio or 0.0,
-                    "sortino_ratio": metrics.sortino_ratio or 0.0,
-                    "calmar_ratio": metrics.calmar_ratio or 0.0,
-                    "max_drawdown": metrics.max_drawdown or 0.0,
-                    "volatility": metrics.volatility or 0.0,
-                    "win_rate": metrics.win_rate or 0.0,
-                    "profit_factor": metrics.profit_factor or 0.0,
-                    "evaluation_duration": result.evaluation_duration_seconds or 0.0,
-                    "error_message": result.error_message or "",
-                })
+                detailed_data.append(
+                    {
+                        "model_name": model_name,
+                        "success": result.success,
+                        "evaluator_type": result.evaluator_type.value,
+                        "evaluation_mode": result.evaluation_mode.value,
+                        "total_return": metrics.total_return or 0.0,
+                        "annualized_return": metrics.annualized_return or 0.0,
+                        "sharpe_ratio": metrics.sharpe_ratio or 0.0,
+                        "sortino_ratio": metrics.sortino_ratio or 0.0,
+                        "calmar_ratio": metrics.calmar_ratio or 0.0,
+                        "max_drawdown": metrics.max_drawdown or 0.0,
+                        "volatility": metrics.volatility or 0.0,
+                        "win_rate": metrics.win_rate or 0.0,
+                        "profit_factor": metrics.profit_factor or 0.0,
+                        "evaluation_duration": result.evaluation_duration_seconds or 0.0,
+                        "error_message": result.error_message or "",
+                    }
+                )
             else:
                 # 为失败的评估添加详细信息
-                detailed_data.append({
-                    "model_name": model_name,
-                    "success": result.success,
-                    "evaluator_type": (
-                        result.evaluator_type.value
-                        if result.evaluator_type
-                        else "unknown"
-                    ),
-                    "evaluation_mode": (
-                        result.evaluation_mode.value
-                        if result.evaluation_mode
-                        else "unknown"
-                    ),
-                    "total_return": 0.0,
-                    "annualized_return": 0.0,
-                    "sharpe_ratio": 0.0,
-                    "sortino_ratio": 0.0,
-                    "calmar_ratio": 0.0,
-                    "max_drawdown": 0.0,
-                    "volatility": 0.0,
-                    "win_rate": 0.0,
-                    "profit_factor": 0.0,
-                    "evaluation_duration": result.evaluation_duration_seconds or 0.0,
-                    "error_message": result.error_message or "Unknown error",
-                })
+                detailed_data.append(
+                    {
+                        "model_name": model_name,
+                        "success": result.success,
+                        "evaluator_type": (
+                            result.evaluator_type.value if result.evaluator_type else "unknown"
+                        ),
+                        "evaluation_mode": (
+                            result.evaluation_mode.value if result.evaluation_mode else "unknown"
+                        ),
+                        "total_return": 0.0,
+                        "annualized_return": 0.0,
+                        "sharpe_ratio": 0.0,
+                        "sortino_ratio": 0.0,
+                        "calmar_ratio": 0.0,
+                        "max_drawdown": 0.0,
+                        "volatility": 0.0,
+                        "win_rate": 0.0,
+                        "profit_factor": 0.0,
+                        "evaluation_duration": result.evaluation_duration_seconds or 0.0,
+                        "error_message": result.error_message or "Unknown error",
+                    }
+                )
 
         detailed_df = pd.DataFrame(detailed_data)
         self.logger.info(f"详细比较生成完成，包含{len(detailed_df)}行数据")
@@ -269,20 +281,22 @@ class ModelComparator:
 
     def _evaluate_single_model(self, model: Any, test_data: Any) -> EvaluationResult:
         """评估单个模型（内部方法，用于测试mock）
-        
+
         Args:
             model: 模型对象
             test_data: 测试数据
-            
+
         Returns:
             EvaluationResult: 评估结果
 
         """
         # 这个方法主要用于测试中的mock，实际评估逻辑由外部evaluator_func提供
         self.logger.debug("_evaluate_single_model被调用（通常用于测试mock）")
+        from contracts.evaluation_contracts import EvaluationMode, EvaluatorType
+
         return EvaluationResult(
-            evaluator_type=None,
-            evaluation_mode=None,
+            evaluator_type=EvaluatorType.SSOT,
+            evaluation_mode=EvaluationMode.BACKTEST,
             success=True,
             performance_metrics=PerformanceMetrics(),
         )

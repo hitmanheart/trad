@@ -79,7 +79,7 @@ class EvaluationResult:
 
 class TrainingEvaluator(UnifiedBaseManager):
     """训练评估器
-    
+
     提供统一的模型评估功能，包括：
     - 性能指标计算
     - 模型比较分析
@@ -95,7 +95,7 @@ class TrainingEvaluator(UnifiedBaseManager):
         **kwargs,
     ):
         """初始化训练评估器
-        
+
         Args:
             config: 配置字典
             config_manager: 配置管理器
@@ -139,7 +139,7 @@ class TrainingEvaluator(UnifiedBaseManager):
         metadata: dict[str, Any] | None = None,
     ) -> EvaluationResult:
         """评估单个模型
-        
+
         Args:
             model: 待评估的模型
             test_data: 测试数据
@@ -147,7 +147,7 @@ class TrainingEvaluator(UnifiedBaseManager):
             model_id: 模型ID
             metrics: 评估指标列表
             metadata: 额外元数据
-            
+
         Returns:
             评估结果
 
@@ -213,12 +213,12 @@ class TrainingEvaluator(UnifiedBaseManager):
 
     def _calculate_metric(self, metric_name: str, y_true: Any, y_pred: Any) -> float:
         """计算单个评估指标
-        
+
         Args:
             metric_name: 指标名称
             y_true: 真实标签
             y_pred: 预测结果
-            
+
         Returns:
             指标值
 
@@ -322,10 +322,10 @@ class TrainingEvaluator(UnifiedBaseManager):
 
     def _calculate_overall_score(self, metrics: dict[str, float]) -> float:
         """计算综合评分
-        
+
         Args:
             metrics: 指标字典
-            
+
         Returns:
             综合评分 (0-1)
 
@@ -366,10 +366,10 @@ class TrainingEvaluator(UnifiedBaseManager):
 
     def compare_models(self, model_ids: list[str]) -> dict[str, Any]:
         """比较多个模型
-        
+
         Args:
             model_ids: 模型ID列表
-            
+
         Returns:
             比较结果
 
@@ -431,10 +431,10 @@ class TrainingEvaluator(UnifiedBaseManager):
 
     def get_evaluation_history(self, model_id: str | None = None) -> list[dict[str, Any]]:
         """获取评估历史
-        
+
         Args:
             model_id: 模型ID，如果不提供则返回所有历史
-            
+
         Returns:
             评估历史列表
 
@@ -446,7 +446,7 @@ class TrainingEvaluator(UnifiedBaseManager):
 
     def get_model_rankings(self) -> dict[str, float]:
         """获取模型排名
-        
+
         Returns:
             模型排名字典 {model_id: score}
 
@@ -455,10 +455,10 @@ class TrainingEvaluator(UnifiedBaseManager):
 
     def clear_history(self, model_id: str | None = None) -> int:
         """清理评估历史
-        
+
         Args:
             model_id: 模型ID，如果不提供则清理所有历史
-            
+
         Returns:
             清理的记录数量
 
@@ -479,7 +479,7 @@ class TrainingEvaluator(UnifiedBaseManager):
 
     def _get_default_config(self) -> dict[str, Any]:
         """获取默认配置
-        
+
         Returns:
             默认配置字典
 
@@ -519,7 +519,7 @@ class TrainingEvaluator(UnifiedBaseManager):
 
     def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
         """配置更新回调
-        
+
         Args:
             config_updates: 更新的配置项
 
@@ -543,7 +543,7 @@ class TrainingEvaluator(UnifiedBaseManager):
 
     def _perform_health_check(self) -> dict[str, Any]:
         """执行子类特定的健康检查
-        
+
         Returns:
             健康检查结果字典
 

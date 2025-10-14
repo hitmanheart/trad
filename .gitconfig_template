@@ -4,26 +4,26 @@
 [core]
     # 禁用自动换行转换（Windows下的关键设置）
     autocrlf = false
-    
+
     # 禁用安全换行检查
     safecrlf = false
-    
+
     # 禁用路径引用转义（支持中文路径）
     quotepath = false
-    
+
     # Windows下禁用文件权限检查
     filemode = false
-    
+
     # Windows下忽略大小写
     ignorecase = true
-    
+
     # 设置默认编辑器（可选）
     editor = code --wait
 
 [i18n]
     # 提交信息编码
     commitencoding = utf-8
-    
+
     # 日志输出编码
     logoutputencoding = utf-8
 
@@ -61,7 +61,7 @@
     ci = commit
     df = diff
     lg = log --oneline --graph --decorate --all
-    
+
     # 安全提交别名
     safe-add = !git add $1 && python check_encoding.py $1
     safe-commit = !git diff --cached --name-only | xargs -I {} python check_encoding.py {} && git commit

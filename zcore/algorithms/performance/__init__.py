@@ -1,9 +1,10 @@
-"""zcore.algorithms.performance -  �?嗘瀽绠楁硶妯潡
+"""zcore.algorithms.performance - 性能分析算法模块
 
- 呭惈 �?�?嗘瀽绠楁硶 勫疄 帮細
--  �?嗘�?
--  剁泭 �?
-- 椋庨�?囨爣璁＄�?-  炴挙 嗘�?
+包含多种性能分析算法的实现：
+- 优化算法
+- 多目标优化
+- 风险指标计算
+- 绩效评估
 Author: Fix-9 Migration
 Date: 2025-01-02
 """

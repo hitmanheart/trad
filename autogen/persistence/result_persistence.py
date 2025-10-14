@@ -17,7 +17,7 @@ class ResultPersistence(BaseAdapter):
     def __init__(self, db_name="autogen_results", collection_name="generations",
                  connection_string=None, database_name=None):
         """初始化持久化服务。
-        
+
         Args:
             db_name: 数据库名称（向后兼容）
             collection_name: 集合名称
@@ -43,10 +43,10 @@ class ResultPersistence(BaseAdapter):
 
     def save_generation_results(self, generation_data: dict[str, Any]) -> str:
         """使用适配器保存一代的结果。
-        
+
         Args:
             generation_data: 代际数据字典
-            
+
         Returns:
             str: 保存记录的标识符
 
@@ -59,10 +59,10 @@ class ResultPersistence(BaseAdapter):
 
     def save_monitoring_data(self, data: dict[str, Any]) -> str:
         """保存监控数据
-        
+
         Args:
             data: 监控数据字典
-            
+
         Returns:
             str: 保存记录的标识符
 

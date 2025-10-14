@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 class GPTAssistant:
-    """GPT-5助手�? 用于集成OpenAI API提供AI辅助开发和炒股分析功能"""
+    """GPT-5助手，用于集成OpenAI API提供AI辅助开发和炒股分析功能"""
 
     def __init__(self, config_path: str = "config/ai_assistant_config.json"):
         self.api_key = os.getenv("OPENAI_API_KEY")

@@ -414,10 +414,10 @@ class StrategyGenerator:
 
     def _select_mutation_operator(self, individual: GeneratedStrategy) -> str:
         """选择变异操作符
-        
+
         Args:
             individual: 个体策略
-            
+
         Returns:
             变异操作符名称
 
@@ -428,11 +428,11 @@ class StrategyGenerator:
 
     def _execute_mutation(self, individual: GeneratedStrategy, operator: str) -> GeneratedStrategy:
         """执行变异操作
-        
+
         Args:
             individual: 个体策略
             operator: 变异操作符
-            
+
         Returns:
             变异后的个体
 

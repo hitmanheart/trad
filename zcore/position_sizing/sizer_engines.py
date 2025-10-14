@@ -15,8 +15,15 @@ try:
 except ImportError:
     # 降级处理：创建占位符类
     class OrderEvent:
-        def __init__(self, strategy_tag=None, symbol=None, order_type=None,
-                     quantity=None, direction=None, **kwargs):
+        def __init__(
+            self,
+            strategy_tag=None,
+            symbol=None,
+            order_type=None,
+            quantity=None,
+            direction=None,
+            **kwargs,
+        ):
             self.strategy_tag = strategy_tag
             self.symbol = symbol
             self.order_type = order_type
@@ -40,7 +47,10 @@ class AbstractPositionSizer:
     """
 
     def size_order(
-        self, portfolio: Portfolio, order_like, market_data: MarketData | None,
+        self,
+        portfolio: Portfolio,
+        order_like,
+        market_data: MarketData | None,
     ) -> OrderEvent | None:
         raise NotImplementedError
 
@@ -84,8 +94,7 @@ class AbstractPositionSizer:
 
 
 class FixedPositionSizer(AbstractPositionSizer):
-    """固定数量下单.
-    """
+    """固定数量下单."""
 
     def __init__(self, fixed_quantity: int = 1):
         if fixed_quantity < 0:
@@ -93,7 +102,10 @@ class FixedPositionSizer(AbstractPositionSizer):
         self.fixed_quantity = int(fixed_quantity)
 
     def size_order(
-        self, portfolio: Portfolio, order_like, market_data: MarketData | None,
+        self,
+        portfolio: Portfolio,
+        order_like,
+        market_data: MarketData | None,
     ) -> OrderEvent | None:
         order = self._coerce_to_order(order_like)
         if self.fixed_quantity <= 0:
@@ -101,7 +113,10 @@ class FixedPositionSizer(AbstractPositionSizer):
         return self._clone_with(order, quantity=self.fixed_quantity)
 
     def calculate_target_positions(
-        self, portfolio: Portfolio, market_data: MarketData, active_symbols: list[str] | None = None,
+        self,
+        portfolio: Portfolio,
+        market_data: MarketData,
+        active_symbols: list[str] | None = None,
     ) -> dict[str, float]:
         # This sizer operates on individual orders, not portfolio-level targets.
         # Returning an empty dictionary as a neutral default.
@@ -124,7 +139,10 @@ class RiskParityPositionSizer(AbstractPositionSizer):
         self.round_lot = max(1, int(round_lot))
 
     def calculate_target_positions(
-        self, portfolio: Portfolio, market_data: MarketData, active_symbols: list[str] | None = None,
+        self,
+        portfolio: Portfolio,
+        market_data: MarketData,
+        active_symbols: list[str] | None = None,
     ) -> dict[str, float]:
         if market_data is None or market_data.data.empty:
             return {}
@@ -144,7 +162,7 @@ class RiskParityPositionSizer(AbstractPositionSizer):
 
         target_positions = {}
         portfolio_value = float(
-            getattr(portfolio, "decision_value", getattr(portfolio, "total_value", 0.0)),
+            getattr(portfolio, "decision_value", getattr(portfolio, "total_value", 0.0))
         )
 
         for symbol in symbols_to_process:
@@ -189,7 +207,9 @@ class RiskParityPositionSizer(AbstractPositionSizer):
             return np.nan
 
     def _assets_and_date(
-        self, market_data: MarketData, date: pd.Timestamp | None,
+        self,
+        market_data: MarketData,
+        date: pd.Timestamp | None,
     ) -> tuple[list[str], pd.Timestamp]:
         if date is None:
             if market_data.data.empty:
@@ -198,10 +218,11 @@ class RiskParityPositionSizer(AbstractPositionSizer):
         return list(market_data.assets), pd.Timestamp(date)
 
     def _risk_parity_weights(
-        self, market_data: MarketData, date: pd.Timestamp | None = None,
+        self,
+        market_data: MarketData,
+        date: pd.Timestamp | None = None,
     ) -> np.ndarray:
-        """简化权重计算: w_i ∝ 1/vol_i; 若所有 vol 为 nan 或 0, 则均匀分配.
-        """
+        """简化权重计算: w_i ∝ 1/vol_i; 若所有 vol 为 nan 或 0, 则均匀分配."""
         assets, dt = self._assets_and_date(market_data, date)
         vols: list[float] = []
         for sym in assets:
@@ -229,7 +250,10 @@ class RiskParityPositionSizer(AbstractPositionSizer):
 
     # ---------- 对外接口 ----------
     def size_order(
-        self, portfolio: Portfolio, order_like, market_data: MarketData | None,
+        self,
+        portfolio: Portfolio,
+        order_like,
+        market_data: MarketData | None,
     ) -> OrderEvent | None:
         order = self._coerce_to_order(order_like)
         if market_data is None:

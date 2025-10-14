@@ -15,14 +15,34 @@ from .mapping_config_manager import MappingConfigManager
 logger = logging.getLogger(__name__)
 
 
+# 类型转换规则 - 统一定义标准字段的数据类型
+TYPE_CONVERSION_RULES = {
+    "date": "datetime64",  # 交易日期转datetime64
+    "report_date": "datetime64",  # 报告日期转datetime64
+    "list_date": "datetime64",  # 上市日期转datetime64
+    "volume": "float64",  # 成交量转float64
+    "amount": "float64",  # 成交额转float64
+    "open": "float64",  # 开盘价转float64
+    "high": "float64",  # 最高价转float64
+    "low": "float64",  # 最低价转float64
+    "close": "float64",  # 收盘价转float64
+    "pre_close": "float64",  # 昨收价转float64
+}
+
+
 class DataFieldMapper:
-    """数据字段映射器"""
+    """数据字段映射器
+
+    负责：
+    1. 字段名称映射（如trade_date → date）
+    2. 数据类型转换（如字符串日期 → datetime64）
+    """
 
     def __init__(self, config_manager: MappingConfigManager | None = None):
         """初始化数据字段映射器
-        
+
         创建数据字段映射器实例，用于将不同数据源的字段名称统一为标准格式。
-        
+
         Args:
             config_manager: 配置管理器实例，如果为None则创建新实例
 
@@ -31,7 +51,10 @@ class DataFieldMapper:
         logger.info("数据字段映射器初始化完成")
 
     def map_fields(
-        self, df: pd.DataFrame, source: str, mapping_type: str = "default",
+        self,
+        df: pd.DataFrame,
+        source: str,
+        mapping_type: str = "default",
     ) -> pd.DataFrame:
         """映射数据字段
         Args:
@@ -62,6 +85,9 @@ class DataFieldMapper:
             else:
                 # 默认模式：映射配置中的字段，保留其他字段
                 mapped_df = self._default_mapping(mapped_df, mapping_config)
+
+            # 应用类型转换
+            mapped_df = self._apply_type_conversions(mapped_df)
 
             logger.debug(f"字段映射完成，数据源: {source}，映射类型: {mapping_type}")
             return mapped_df
@@ -101,6 +127,49 @@ class DataFieldMapper:
             return result_df
         logger.warning("严格映射模式下没有找到匹配的字段")
         return pd.DataFrame()
+
+    def _apply_type_conversions(self, df: pd.DataFrame) -> pd.DataFrame:
+        """应用类型转换规则
+
+        根据TYPE_CONVERSION_RULES将字段转换为标准类型
+
+        Args:
+            df: 已完成字段名映射的DataFrame
+
+        Returns:
+            类型转换后的DataFrame
+        """
+        if df.empty:
+            return df
+
+        result_df = df.copy()
+        converted_fields = []
+
+        for col, target_type in TYPE_CONVERSION_RULES.items():
+            if col not in result_df.columns:
+                continue
+
+            try:
+                if target_type == "datetime64":
+                    # 转换日期类型
+                    result_df[col] = pd.to_datetime(result_df[col], errors="coerce")
+                    converted_fields.append(f"{col}→datetime64")
+                elif target_type.startswith("float"):
+                    # 转换数值类型
+                    result_df[col] = pd.to_numeric(result_df[col], errors="coerce")
+                    converted_fields.append(f"{col}→{target_type}")
+                elif target_type.startswith("int"):
+                    # 转换整数类型
+                    result_df[col] = pd.to_numeric(result_df[col], errors="coerce").astype("Int64")
+                    converted_fields.append(f"{col}→{target_type}")
+            except Exception as e:
+                logger.warning(f"字段'{col}'类型转换失败: {e}")
+                continue
+
+        if converted_fields:
+            logger.debug(f"类型转换完成: {', '.join(converted_fields)}")
+
+        return result_df
 
     # ==================== 数据源特定映射方法 ====================
     def map_akshare_fields(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -150,7 +219,9 @@ class DataFieldMapper:
 
     # ==================== 批量映射方法 ====================
     def batch_map_fields(
-        self, data_list: list[tuple[pd.DataFrame, str]], mapping_type: str = "default",
+        self,
+        data_list: list[tuple[pd.DataFrame, str]],
+        mapping_type: str = "default",
     ) -> list[pd.DataFrame]:
         """批量映射字段
         Args:
@@ -168,7 +239,10 @@ class DataFieldMapper:
         return results
 
     def batch_map_dict(
-        self, data_dict: dict[str, pd.DataFrame], source: str, mapping_type: str = "default",
+        self,
+        data_dict: dict[str, pd.DataFrame],
+        source: str,
+        mapping_type: str = "default",
     ) -> dict[str, pd.DataFrame]:
         """批量映射字典格式的数据
         Args:

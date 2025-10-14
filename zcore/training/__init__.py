@@ -2,7 +2,7 @@
 
 提供统一的训练基础设施，包括：
 - TrainingCoordinator: 训练协调器
-- TrainingEvaluator: 训练评估器  
+- TrainingEvaluator: 训练评估器
 - RewardMechanism: 奖励机制
 - ModelSelector: 模型选择器
 """

@@ -156,7 +156,7 @@ name = "Layered architecture"
 type = "layers"
 layers = [
     "zui",
-    "zservices", 
+    "zservices",
     "zcore",
     "zinfra",
     "share"

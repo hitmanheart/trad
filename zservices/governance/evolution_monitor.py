@@ -1,3 +1,18 @@
+from collections import defaultdict
+from enum import Enum
+
+import pandas as pd
+
+
+# 假设 TraderType 是一个枚举类型，这里定义一个基本版本
+# 在实际代码中，这应该从相应的模块导入
+class TraderType(Enum):
+    STABLE = "stable"
+    TREND = "trend"
+    OPPORTUNISTIC = "opportunistic"
+    EXPLORER = "explorer"
+
+
 class EvolutionMonitor:
     """策略进化监察器
 
@@ -49,8 +64,7 @@ class EvolutionMonitor:
             print(f"  已归档部落 [{trader_type.name}] 的冠军策略: {record['strategy_name']}")
 
     def update_tribe_kpis(self):
-        """基于完整的历史档案, 重新计算并更新所有部落的长期KPI.
-        """
+        """基于完整的历史档案, 重新计算并更新所有部落的长期KPI."""
         print("\n--- 策略进化监察器: 正在更新部落长期KPI ---")
         all_records = []
         for tribe_records in self.performance_archive.values():
@@ -80,7 +94,7 @@ class EvolutionMonitor:
 
         print("  部落KPI更新完毕.")
 
-    def recommend_champion(self) -> dict:
+    def recommend_champion(self) -> dict | None:
         """根据长期KPI, 推荐一个总冠军部落及其最佳策略
 
         决策逻辑: 优先选择平均适应度最高的部落.

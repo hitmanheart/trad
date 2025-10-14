@@ -315,7 +315,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
 
     def _get_default_config(self) -> dict[str, Any]:
         """
-        获取错误状态处理器的默认配置        
+        获取错误状态处理器的默认配置
         Returns:
             dict: 默认配置
         """

@@ -187,10 +187,10 @@ class OpportunisticTrader(BaseEnvTrader):
 
     def _build_training_config_from_legacy(self, config: dict[str, Any]):
         """从传统配置构建新的TrainingConfig
-        
+
         Args:
             config: 传统配置字典
-            
+
         Returns:
             TrainingConfig: 新的统一训练配置
 
@@ -296,7 +296,7 @@ class OpportunisticTrader(BaseEnvTrader):
 
     def _legacy_train(self, data: pd.DataFrame, force_retrain: bool = False):
         """传统训练方式（保持向后兼容）
-        
+
         Args:
             data (pd.DataFrame): 用于训练的行情数据。
             force_retrain (bool): 是否强制重新训练，即使已有训练好的模型。

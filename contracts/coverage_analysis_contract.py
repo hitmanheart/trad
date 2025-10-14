@@ -223,7 +223,7 @@ class AccurateDataTypeCoverage:
 
 class AccurateCoverageAnalysisInterface:
     """准确覆盖率分析接口规范
-    
+
     替代CatalogService中不准确的覆盖率计算方法，
     提供基于交易日历和数据基线的准确业务分析。
     """
@@ -239,7 +239,7 @@ class AccurateCoverageAnalysisInterface:
         include_quality_metrics: bool = True,
     ) -> AccurateSymbolCoverage:
         """获取指定标的的准确数据覆盖状态
-        
+
         Args:
             symbol: 标的代码
             data_type: 数据类型
@@ -248,10 +248,10 @@ class AccurateCoverageAnalysisInterface:
             accuracy_level: 准确性级别
             include_gaps: 是否包含缺口分析
             include_quality_metrics: 是否包含质量指标
-            
+
         Returns:
             准确的标的覆盖率信息
-            
+
         Raises:
             ValueError: 参数无效
             GapAnalysisException: 分析过程出错
@@ -271,7 +271,7 @@ class AccurateCoverageAnalysisInterface:
         max_symbols: int = 100,
     ) -> AccurateDataTypeCoverage:
         """获取数据类型的准确整体覆盖状态
-        
+
         Args:
             data_type: 数据类型
             symbols: 指定标的列表，None表示所有标的
@@ -281,10 +281,10 @@ class AccurateCoverageAnalysisInterface:
             include_gaps: 是否包含缺口分析
             include_quality_metrics: 是否包含质量指标
             max_symbols: 最大处理标的数量（防止超时）
-            
+
         Returns:
             准确的数据类型覆盖率信息
-            
+
         Raises:
             ValueError: 参数无效
             GapAnalysisException: 分析过程出错
@@ -298,11 +298,11 @@ class AccurateCoverageAnalysisInterface:
         accuracy_level: CoverageAccuracy = CoverageAccuracy.ACCURATE,
     ) -> dict[str, Any]:
         """批量分析覆盖率
-        
+
         Args:
             requests: 分析请求列表，每个请求包含symbol、data_type等参数
             accuracy_level: 准确性级别
-            
+
         Returns:
             批量分析结果
 

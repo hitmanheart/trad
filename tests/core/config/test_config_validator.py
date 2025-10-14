@@ -13,14 +13,14 @@ import unittest
 
 
 class TestConfigValidator(unittest.TestCase):
-    """测试配置验证�?""
+    """Test configuration validator"""
 
     def setUp(self):
-        """测试前置设置"""
+        """Set up before tests"""
         self.temp_dir = tempfile.mkdtemp()
         self.config_file = os.path.join(self.temp_dir, "test_config.json")
 
-        # 创建测试配置文件
+        # Create test configuration file
         self.test_config = {
             "cache": {"type": "memory", "size": 1000},
             "data": {"batch_size": 100, "timeout": 30},
@@ -31,22 +31,22 @@ class TestConfigValidator(unittest.TestCase):
             json.dump(self.test_config, f)
 
     def tearDown(self):
-        """测试后置清理"""
-        # 清理临时文件
+        """Clean up after tests"""
+        # Clean up temporary files
         if os.path.exists(self.config_file):
             os.remove(self.config_file)
         os.rmdir(self.temp_dir)
 
     def test_validate_config_structure_valid(self):
-        """测试有效配置结构验证"""
+        """Test valid configuration structure validation"""
         try:
             from zinfra.config.config_validator import validate_config_structure
 
-            # 成功场景：无异常即通过
+            # Success scenario: no exception means pass
             validate_config_structure(self.test_config)
 
         except ImportError:
-            # 如果模块不存在，创建基本验证逻辑
+            # If module doesn't exist, create basic validation logic
             def validate_config_structure(config):
                 if not isinstance(config, dict):
                     raise AssertionError("Config must be a dictionary")
@@ -54,16 +54,20 @@ class TestConfigValidator(unittest.TestCase):
                 missing_keys = [key for key in required_keys if key not in config]
                 if missing_keys:
                     raise AssertionError(f"Missing required keys: {missing_keys}")
-                assert True  # 验证通过
+                assert True  # Validation passed
 
-            # 成功场景：无异常即通过
+            # Success scenario: no exception means pass
             validate_config_structure(self.test_config)
 
     def test_validate_config_structure_invalid(self):
-        """测试无效配置结构验证"""
+        """Test invalid configuration structure validation"""
         invalid_configs = [
-            None,  # None�?            "string",  # 字符�?            [],  # 列表
-            {},  # 空字�?            {"cache": {}},  # 缺少必需�?        ]
+            None,  # None value
+            "string",  # String
+            [],  # List
+            {},  # Empty dictionary
+            {"cache": {}},  # Missing required keys
+        ]
 
         try:
             from zinfra.config.config_validator import validate_config_structure
@@ -74,7 +78,7 @@ class TestConfigValidator(unittest.TestCase):
                     self.assertFalse(result)
 
         except ImportError:
-            # 基本验证逻辑
+            # Basic validation logic
             def validate_config_structure(config):
                 if not isinstance(config, dict):
                     raise AssertionError("Config must be a dictionary")
@@ -82,16 +86,16 @@ class TestConfigValidator(unittest.TestCase):
                 missing_keys = [key for key in required_keys if key not in config]
                 if missing_keys:
                     raise AssertionError(f"Missing required keys: {missing_keys}")
-                assert True  # 验证通过
+                assert True  # Validation passed
 
             for invalid_config in invalid_configs:
                 with self.subTest(config=invalid_config):
-                    # 失败场景：期望抛出AssertionError
+                    # Failure scenario: expect AssertionError
                     with self.assertRaises(AssertionError):
                         validate_config_structure(invalid_config)
 
     def test_validate_cache_config(self):
-        """测试缓存配置验证"""
+        """Test cache configuration validation"""
         valid_cache_configs = [
             {"type": "memory", "size": 1000},
             {"type": "redis", "host": "localhost", "port": 6379},
@@ -99,29 +103,30 @@ class TestConfigValidator(unittest.TestCase):
         ]
 
         invalid_cache_configs = [
-            {},  # 空配�?            {"size": 1000},  # 缺少type
-            {"type": "invalid"},  # 无效type
-            {"type": "memory", "size": -1},  # 无效size
+            {},  # Empty configuration
+            {"size": 1000},  # Missing type
+            {"type": "invalid"},  # Invalid type
+            {"type": "memory", "size": -1},  # Invalid size
         ]
 
         try:
             from zinfra.config.config_validator import validate_cache_config
 
-            # 测试有效配置
+            # Test valid configurations
             for config in valid_cache_configs:
                 with self.subTest(config=config):
-                    # 成功场景：无异常即通过
+                    # Success scenario: no exception means pass
                     validate_cache_config(config)
 
-            # 测试无效配置
+            # Test invalid configurations
             for config in invalid_cache_configs:
                 with self.subTest(config=config):
-                    # 失败场景：期望抛出AssertionError
+                    # Failure scenario: expect AssertionError
                     with self.assertRaises(AssertionError):
                         validate_cache_config(config)
 
         except ImportError:
-            # 基本验证逻辑
+            # Basic validation logic
             def validate_cache_config(config):
                 if not isinstance(config, dict):
                     raise AssertionError("Cache config must be a dictionary")
@@ -130,16 +135,16 @@ class TestConfigValidator(unittest.TestCase):
                 valid_types = ["memory", "redis", "file"]
                 if config["type"] not in valid_types:
                     raise AssertionError(f"Invalid cache type: {config['type']}")
-                assert True  # 验证通过
+                assert True  # Validation passed
 
-            # 测试有效配置
+            # Test valid configurations
             for config in valid_cache_configs:
                 with self.subTest(config=config):
-                    # 成功场景：无异常即通过
+                    # Success scenario: no exception means pass
                     validate_cache_config(config)
 
     def test_validate_data_config(self):
-        """测试数据配置验证"""
+        """Test data configuration validation"""
         valid_data_configs = [
             {"batch_size": 100, "timeout": 30},
             {"batch_size": 50, "timeout": 60, "cache_enabled": True},
@@ -147,29 +152,30 @@ class TestConfigValidator(unittest.TestCase):
         ]
 
         invalid_data_configs = [
-            {},  # 空配�?            {"timeout": 30},  # 缺少batch_size
-            {"batch_size": 0},  # 无效batch_size
-            {"batch_size": 100, "timeout": -1},  # 无效timeout
+            {},  # Empty configuration
+            {"timeout": 30},  # Missing batch_size
+            {"batch_size": 0},  # Invalid batch_size
+            {"batch_size": 100, "timeout": -1},  # Invalid timeout
         ]
 
         try:
             from zinfra.config.config_validator import validate_data_config
 
-            # 测试有效配置
+            # Test valid configurations
             for config in valid_data_configs:
                 with self.subTest(config=config):
-                    # 成功场景：无异常即通过
+                    # Success scenario: no exception means pass
                     validate_data_config(config)
 
-            # 测试无效配置
+            # Test invalid configurations
             for config in invalid_data_configs:
                 with self.subTest(config=config):
-                    # 失败场景：期望抛出AssertionError
+                    # Failure scenario: expect AssertionError
                     with self.assertRaises(AssertionError):
                         validate_data_config(config)
 
         except ImportError:
-            # 基本验证逻辑
+            # Basic validation logic
             def validate_data_config(config):
                 if not isinstance(config, dict):
                     raise AssertionError("Data config must be a dictionary")
@@ -177,16 +183,16 @@ class TestConfigValidator(unittest.TestCase):
                     raise AssertionError("Data config must have 'batch_size' field")
                 if config["batch_size"] <= 0:
                     raise AssertionError(f"Invalid batch_size: {config['batch_size']}")
-                assert True  # 验证通过
+                assert True  # Validation passed
 
-            # 测试有效配置
+            # Test valid configurations
             for config in valid_data_configs:
                 with self.subTest(config=config):
-                    # 成功场景：无异常即通过
+                    # Success scenario: no exception means pass
                     validate_data_config(config)
 
     def test_validate_services_config(self):
-        """测试服务配置验证"""
+        """Test services configuration validation"""
         valid_service_configs = [
             {"enabled": True, "port": 8080},
             {"enabled": False, "port": 9000, "timeout": 30},
@@ -194,68 +200,70 @@ class TestConfigValidator(unittest.TestCase):
         ]
 
         invalid_service_configs = [
-            {},  # 空配�?            {"port": 8080},  # 缺少enabled
-            {"enabled": True},  # 缺少port
-            {"enabled": True, "port": -1},  # 无效port
-            {"enabled": True, "port": 70000},  # 端口超出范围
+            {},  # Empty configuration
+            {"port": 8080},  # Missing enabled
+            {"enabled": True},  # Missing port
+            {"enabled": True, "port": -1},  # Invalid port
+            {"enabled": True, "port": 70000},  # Port out of range
         ]
 
         try:
             from zinfra.config.config_validator import validate_services_config
 
-            # 测试有效配置
+            # Test valid configurations
             for config in valid_service_configs:
                 with self.subTest(config=config):
-                    # 成功场景：无异常即通过
+                    # Success scenario: no exception means pass
                     validate_services_config(config)
 
-            # 测试无效配置
+            # Test invalid configurations
             for config in invalid_service_configs:
                 with self.subTest(config=config):
-                    # 失败场景：期望抛出AssertionError
+                    # Failure scenario: expect AssertionError
                     with self.assertRaises(AssertionError):
                         validate_services_config(config)
 
         except ImportError:
-            # 基本验证逻辑
+            # Basic validation logic
             def validate_services_config(config):
                 if not isinstance(config, dict):
                     raise AssertionError("Services config must be a dictionary")
-                if "enabled" not in config or "port" not in config:
-                    raise AssertionError("Services config must have 'enabled' and 'port' fields")
-                port = config["port"]
-                if not isinstance(port, int) or not (1 <= port <= 65535):
-                    raise AssertionError(f"Invalid port: {port}")
-                assert True  # 验证通过
+                if "enabled" not in config:
+                    raise AssertionError("Services config must have 'enabled' field")
+                if "port" not in config:
+                    raise AssertionError("Services config must have 'port' field")
+                if config["port"] < 1 or config["port"] > 65535:
+                    raise AssertionError(f"Invalid port: {config['port']}")
+                assert True  # Validation passed
 
-            # 测试有效配置
+            # Test valid configurations
             for config in valid_service_configs:
                 with self.subTest(config=config):
-                    # 成功场景：无异常即通过
+                    # Success scenario: no exception means pass
                     validate_services_config(config)
 
     def test_load_and_validate_config_file(self):
-        """测试从文件加载和验证配置"""
+        """Test loading and validating configuration from file"""
         try:
             from zinfra.config.config_validator import load_and_validate_config
 
-            # 测试有效配置文件
+            # Test valid configuration file
             result = load_and_validate_config(self.config_file)
             self.assertIsInstance(result, dict)
             self.assertEqual(result, self.test_config)
 
-            # 测试不存在的文件
+            # Test non-existent file
             with self.assertRaises(FileNotFoundError):
                 load_and_validate_config("nonexistent.json")
 
         except ImportError:
-            # 基本加载逻辑
+            # Basic loading logic
             def load_and_validate_config(file_path):
                 with open(file_path) as f:
                     config = json.load(f)
-                # 基本验证
+                # Basic validation
                 if not isinstance(config, dict):
-                    raise ValueError("配置必须是字典格�?)
+                    raise ValueError("Configuration must be in dictionary format")
                 return config
 
             result = load_and_validate_config(self.config_file)
@@ -263,7 +271,7 @@ class TestConfigValidator(unittest.TestCase):
             self.assertEqual(result, self.test_config)
 
     def test_validate_config_with_schema(self):
-        """测试使用模式验证配置"""
+        """Test validating configuration with schema"""
         schema = {
             "type": "object",
             "properties": {
@@ -277,18 +285,18 @@ class TestConfigValidator(unittest.TestCase):
         try:
             from zinfra.config.config_validator import validate_config_with_schema
 
-            # 测试有效配置
-            # 成功场景：无异常即通过
+            # Test valid configuration
+            # Success scenario: no exception means pass
             validate_config_with_schema(self.test_config, schema)
 
-            # 测试无效配置
-            invalid_config = {"cache": {}}  # 缺少必需字段
-            # 失败场景：期望抛出AssertionError
+            # Test invalid configuration
+            invalid_config = {"cache": {}}  # Missing required fields
+            # Failure scenario: expect AssertionError
             with self.assertRaises(AssertionError):
                 validate_config_with_schema(invalid_config, schema)
 
         except ImportError:
-            # 基本模式验证
+            # Basic schema validation
             def validate_config_with_schema(config, schema):
                 if not isinstance(config, dict):
                     raise AssertionError("Config must be a dictionary")
@@ -296,17 +304,17 @@ class TestConfigValidator(unittest.TestCase):
                 missing_keys = [key for key in required if key not in config]
                 if missing_keys:
                     raise AssertionError(f"Missing required keys: {missing_keys}")
-                assert True  # 验证通过
+                assert True  # Validation passed
 
-            # 成功场景：无异常即通过
+            # Success scenario: no exception means pass
             validate_config_with_schema(self.test_config, schema)
 
     def test_get_validation_errors(self):
-        """测试获取验证错误详情"""
+        """Test getting validation error details"""
         invalid_config = {
-            "cache": {"size": -1},  # 无效size
-            "data": {},  # 缺少必需字段
-            # 缺少services
+            "cache": {"size": -1},  # Invalid size
+            "data": {},  # Missing required fields
+            # Missing services
         }
 
         try:
@@ -317,17 +325,17 @@ class TestConfigValidator(unittest.TestCase):
             self.assertTrue(len(errors) > 0)
 
         except ImportError:
-            # 基本错误收集
+            # Basic error collection
             def get_validation_errors(config):
                 errors = []
                 if not isinstance(config, dict):
-                    errors.append("配置必须是字典类�?)
+                    errors.append("Configuration must be a dictionary type")
                     return errors
 
                 required_sections = ["cache", "data", "services"]
                 for section in required_sections:
                     if section not in config:
-                        errors.append(f"缺少必需的配置节: {section}")
+                        errors.append(f"Missing required configuration section: {section}")
 
                 return errors
 
@@ -336,17 +344,17 @@ class TestConfigValidator(unittest.TestCase):
             self.assertTrue(len(errors) > 0)
 
     def test_config_validator_class(self):
-        """测试配置验证器类"""
+        """Test configuration validator class"""
         try:
             from zinfra.config.config_validator import ConfigValidator
 
             validator = ConfigValidator()
 
-            # 测试验证方法
-            # 成功场景：无异常即通过
+            # Test validation method
+            # Success scenario: no exception means pass
             validator.validate(self.test_config)
 
-            # 测试错误收集
+            # Test error collection
             invalid_config = {}
             result = validator.validate(invalid_config)
             self.assertFalse(result)
@@ -355,7 +363,7 @@ class TestConfigValidator(unittest.TestCase):
             self.assertIsInstance(errors, list)
 
         except ImportError:
-            # 创建基本验证器类
+            # Create basic validator class
             class ConfigValidator:
                 def __init__(self):
                     self.errors = []
@@ -363,32 +371,32 @@ class TestConfigValidator(unittest.TestCase):
                 def validate(self, config):
                     self.errors = []
                     if not isinstance(config, dict):
-                        self.errors.append("配置必须是字典类�?)
-                        raise AssertionError("配置必须是字典类�?)
+                        self.errors.append("Configuration must be a dictionary type")
+                        raise AssertionError("Configuration must be a dictionary type")
 
                     required_sections = ["cache", "data", "services"]
                     for section in required_sections:
                         if section not in config:
-                            self.errors.append(f"缺少必需的配置节: {section}")
+                            self.errors.append(f"Missing required configuration section: {section}")
 
                     if self.errors:
-                        raise AssertionError(f"验证失败: {self.errors}")
-                    assert True  # 验证通过
+                        raise AssertionError(f"Validation failed: {self.errors}")
+                    assert True  # Validation passed
 
                 def get_errors(self):
                     return self.errors
 
             validator = ConfigValidator()
-            # 成功场景：无异常即通过
+            # Success scenario: no exception means pass
             validator.validate(self.test_config)
 
 
 class TestConfigValidatorIntegration(unittest.TestCase):
-    """测试配置验证器集成功�?""
+    """Test configuration validator integration"""
 
     def test_full_validation_workflow(self):
-        """测试完整验证工作�?""
-        # 模拟完整验证流程
+        """Test full validation workflow"""
+        # Simulate complete validation process
         validation_steps = [
             ("structure", True),
             ("cache", True),
@@ -398,25 +406,28 @@ class TestConfigValidatorIntegration(unittest.TestCase):
 
         for step, expected in validation_steps:
             with self.subTest(step=step):
-                # 这里可以调用具体的验证函�?                # 由于模块可能不存在，我们模拟验证结果
-                result = True  # 假设验证通过
+                # Here we can call specific validation functions
+                # Since the module may not exist, we simulate validation results
+                result = True  # Assume validation passed
                 self.assertEqual(result, expected)
 
     def test_validation_error_reporting(self):
-        """测试验证错误报告"""
+        """Test validation error reporting"""
         # invalid_config = {
         #     "cache": {"type": "invalid_type"},
         #     "data": {"batch_size": -1},
         #     "services": {"enabled": True, "port": 70000},
         # }
 
-        # 模拟错误收集
-        # expected_errors = ["无效的缓存类�?, "批次大小必须大于0", "端口号超出有效范�?]
+        # Simulate error collection
+        # expected_errors = ["Invalid cache type", "Batch size must be greater than 0", "Port number out of valid range"]
 
-        # 这里应该调用实际的验证函�?        # 由于模块可能不存在，我们模拟错误列表
-        errors = []  # 实际应该从验证器获取
+        # Here we should call actual validation functions
+        # Since the module may not exist, we simulate error list
+        errors = []  # Should actually be obtained from validator
 
-        # 验证错误报告的结�?        self.assertIsInstance(errors, list)
+        # Verify error reporting results
+        self.assertIsInstance(errors, list)
 
 
 if __name__ == "__main__":

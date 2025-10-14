@@ -109,7 +109,7 @@ def train_all_traders() -> bool:
     """
     try:
         # Load training data for all traders
-        from data.data_loader import DataLoader
+        from trad_data.loader.data_loader import DataLoader
 
         data_loader = DataLoader()
 

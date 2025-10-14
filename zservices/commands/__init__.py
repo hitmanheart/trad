@@ -1,9 +1,15 @@
-"""命令定义�?
-本包定义了系统中使用的各种命令类:
-- 数据下载命令 (UnifiedDownloadCommand, FundGapDownloadCommand)
-
-通过命令模式封装业务操作, 实现请求与处理的解�?
+#!/usr/bin/env python3
 """
+Command definitions
+
+Provide command pattern encapsulation for business operations,
+achieving decoupling between requests and processing.
+"""
+
+from .base_command import BaseCommand
+from .command_registry import CommandRegistry
+
+__all__ = ["BaseCommand", "CommandRegistry"]
 
 from .data_download_commands import (
     COMMAND_FUND_GAP_DOWNLOAD,

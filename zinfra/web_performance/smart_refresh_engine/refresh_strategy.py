@@ -78,7 +78,9 @@ class RefreshStrategy(ABC):
             "strategy_type": self.strategy_type.value,
             "decision_count": self.decision_count,
             "refresh_count": self.refresh_count,
-            "last_decision_time": self.last_decision_time.isoformat() if self.last_decision_time else None,
+            "last_decision_time": self.last_decision_time.isoformat()
+            if self.last_decision_time
+            else None,
             "config": self.config,
         }
 
@@ -222,14 +224,18 @@ class StateBasedRefreshStrategy(RefreshStrategy):
                 # Limit history length
                 max_history = int(self.config.get("max_history", 10))
                 if len(self.state_history[context.component_id]) > max_history:
-                    self.state_history[context.component_id] = self.state_history[context.component_id][
-                        -max_history:
-                    ]
-
-                decision = RefreshDecision(should_refresh=True, reason="state changed", priority=4, metadata={
-                    "old_state": last_state,
-                    "new_state": context.current_state,
-                })
+                    self.state_history[context.component_id] = self.state_history[
+                        context.component_id
+                    ][-max_history:]
+                decision = RefreshDecision(
+                    should_refresh=True,
+                    reason="state changed",
+                    priority=4,
+                    metadata={
+                        "old_state": last_state,
+                        "new_state": context.current_state,
+                    },
+                )
             else:
                 decision = RefreshDecision(should_refresh=False, reason="state unchanged")
 
@@ -298,13 +304,17 @@ class HybridRefreshStrategy(RefreshStrategy):
         state_decision = self.state_strategy.should_refresh(context)
         if state_decision.should_refresh:
             self.refresh_count += 1
-            return RefreshDecision(should_refresh=True, reason="hybrid: state", metadata=state_decision.metadata)
+            return RefreshDecision(
+                should_refresh=True, reason="hybrid: state", metadata=state_decision.metadata
+            )
 
         # Then check time-based interval
         time_decision = self.time_strategy.should_refresh(context)
         if time_decision.should_refresh:
             self.refresh_count += 1
-            return RefreshDecision(should_refresh=True, reason="hybrid: time", metadata=time_decision.metadata)
+            return RefreshDecision(
+                should_refresh=True, reason="hybrid: time", metadata=time_decision.metadata
+            )
 
         # No refresh
         return RefreshDecision(should_refresh=False, reason="hybrid: no refresh")

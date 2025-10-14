@@ -15,13 +15,13 @@ logger = get_logger(__name__)
 
 class TraderManager:
     """交易员管理器
-    
+
     负责管理和协调不同类型的AI交易员，提供统一的接口来创建、配置和访问交易员实例。
     """
 
     def __init__(self, config: dict[str, Any]):
         """初始化交易员管理器
-        
+
         Args:
             config: 配置字典，包含交易员的配置信息
 
@@ -100,10 +100,10 @@ class TraderManager:
         self, trader_name: str,
     ) -> StableTrader | TrendTrader | OpportunisticTrader | None:
         """获取指定名称的交易员
-        
+
         Args:
             trader_name: 交易员名称
-            
+
         Returns:
             交易员实例，如果不存在则返回None
 
@@ -118,7 +118,7 @@ class TraderManager:
 
     def add_trader(self, name: str, trader: StableTrader | TrendTrader | OpportunisticTrader):
         """添加新的交易员
-        
+
         Args:
             name: 交易员名称
             trader: 交易员实例
@@ -129,10 +129,10 @@ class TraderManager:
 
     def remove_trader(self, name: str) -> bool:
         """移除交易员
-        
+
         Args:
             name: 交易员名称
-            
+
         Returns:
             是否成功移除
 
@@ -146,7 +146,7 @@ class TraderManager:
 
     def list_traders(self) -> list[str]:
         """列出所有交易员名称
-        
+
         Returns:
             交易员名称列表
 
@@ -155,7 +155,7 @@ class TraderManager:
 
     def get_trader_count(self) -> int:
         """获取交易员数量
-        
+
         Returns:
             交易员数量
 
@@ -164,7 +164,7 @@ class TraderManager:
 
     def get_all_traders(self) -> dict[str, StableTrader | TrendTrader | OpportunisticTrader]:
         """获取所有交易员
-        
+
         Returns:
             交易员字典
 

@@ -8,7 +8,7 @@ from typing import Any
 
 @dataclass
 class ParameterSpace:
-    """定义一个参数的搜索空间 包含参数名、类型和取值范�?""
+    """定义一个参数的搜索空间 包含参数名、类型和取值范围"""
     name: str
     param_type: str  # 'int', 'float', 'str', 'bool'
     range: list[Any]
@@ -24,7 +24,7 @@ class IndicatorSpace:
 
 @dataclass
 class StrategySearchSpace:
-    """定义整个策略的搜索空�?""
+    """定义整个策略的搜索空间"""
     entry_signals: list[IndicatorSpace] = field(default_factory=list)
     exit_signals: list[IndicatorSpace] = field(default_factory=list)
     stop_loss_rules: list[IndicatorSpace] = field(default_factory=list)
@@ -33,7 +33,8 @@ class StrategySearchSpace:
 
 def get_default_search_space() -> StrategySearchSpace:
     """
-    返回一个默认的策略搜索空间 用于演示和测�?    这个函数定义了可以用于生成策略的指标及其参数范围
+    返回一个默认的策略搜索空间 用于演示和测试
+    这个函数定义了可以用于生成策略的指标及其参数范围
     """
     # --- Entry/Exit Signal Indicators ---
     # 1. SMA Crossover
@@ -55,7 +56,7 @@ def get_default_search_space() -> StrategySearchSpace:
             ParameterSpace(name="overbought_threshold", param_type="int", range=[70, 80]),
         ],
     )
-    
+
     # 3. MACD
     macd_indicator = IndicatorSpace(
         name="MACD",
@@ -66,7 +67,7 @@ def get_default_search_space() -> StrategySearchSpace:
             ParameterSpace(name="signal_period", param_type="int", range=[9, 14]),
         ],
     )
-    
+
     # 4. Bollinger Bands
     bollinger_bands = IndicatorSpace(
         name="BollingerBands",
@@ -86,7 +87,7 @@ def get_default_search_space() -> StrategySearchSpace:
             ParameterSpace(name="m2", param_type="int", range=[2, 5]),
         ],
     )
-    
+
     # 6. ROC (Rate of Change)
     roc_indicator = IndicatorSpace(
         name="ROC",
@@ -95,7 +96,7 @@ def get_default_search_space() -> StrategySearchSpace:
             ParameterSpace(name="period", param_type="int", range=[10, 20]),
         ],
     )
-    
+
     # 7. CCI (Commodity Channel Index)
     cci_indicator = IndicatorSpace(
         name="CCI",
@@ -112,7 +113,7 @@ def get_default_search_space() -> StrategySearchSpace:
             ParameterSpace(name="sma_period", param_type="int", range=[15, 20, 30]),
         ],
     )
-    
+
     # 9. Williams %R
     williams_r_indicator = IndicatorSpace(
         name="WilliamsR",
@@ -121,7 +122,7 @@ def get_default_search_space() -> StrategySearchSpace:
             ParameterSpace(name="period", param_type="int", range=[14, 21, 28]),
         ],
     )
-    
+
     # --- Stop Loss Rule Indicators ---
     # 1. Trailing Stop Loss
     trailing_stop_loss = IndicatorSpace(
@@ -131,7 +132,7 @@ def get_default_search_space() -> StrategySearchSpace:
             ParameterSpace(name="percentage", param_type="float", range=[0.01, 0.05, 0.1]),
         ],
     )
-    
+
     # 2. ATR based Stop Loss
     atr_stop_loss = IndicatorSpace(
         name="ATRStopLoss",

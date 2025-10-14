@@ -15,7 +15,7 @@ T = TypeVar("T", bound=IUIComponent)
 
 class ComponentFactory(SingletonFactory[IUIComponent]):
     """UI组件工厂
-    
+
     负责创建和管理UI组件实例，确保组件的正确初始化和依赖注入。
     """
 
@@ -31,7 +31,7 @@ class ComponentFactory(SingletonFactory[IUIComponent]):
         metadata: ComponentMetadata | None = None,
     ) -> None:
         """注册组件类型
-        
+
         Args:
             component_name: 组件名称
             component_class: 组件类
@@ -49,15 +49,15 @@ class ComponentFactory(SingletonFactory[IUIComponent]):
         **kwargs,
     ) -> IUIComponent:
         """创建组件实例
-        
+
         Args:
             component_name: 组件名称
             metadata: 组件元数据（可选）
             **kwargs: 额外参数
-            
+
         Returns:
             组件实例
-            
+
         Raises:
             ValueError: 组件未注册
 
@@ -81,7 +81,7 @@ class ComponentFactory(SingletonFactory[IUIComponent]):
 
     def _create_instance(self, **kwargs) -> IUIComponent:
         """工厂基类要求的实例创建方法
-        
+
         这里不直接创建实例，而是要求使用 create_component 方法
         """
         raise NotImplementedError(

@@ -1,7 +1,7 @@
 """
-应用启动�?(Application Bootstrap)
+应用启动器(Application Bootstrap)
 
-提供应用初始化和启动功能�?"""
+提供应用初始化和启动功能。"""
 
 from .app_bootstrap import (
     AppBootstrap,

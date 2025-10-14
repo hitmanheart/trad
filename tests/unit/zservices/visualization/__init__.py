@@ -1,6 +1,6 @@
 """
-可视化服务测试模�?
-包含可视化服务、工厂和管理器的单元测试�?"""
+可视化服务测试模块。
+包含可视化服务、工厂和管理器的单元测试。"""
 
 # 导入测试类以便于测试发现
 from .test_visualization_manager import (
@@ -23,19 +23,18 @@ from .test_visualization_service_factory import (
 )
 
 __all__ = [
-    # 可视化服务测�?    "TestVisualizationService",
+    # 可视化服务测试
+    "TestVisualizationService",
     "TestVisualizationServiceIntegration",
-    
-    # 可视化服务工厂测�?    "TestVisualizationServiceFactory",
-    "TestVisualizationServiceFactoryConvenience", 
+    # 可视化服务工厂测试
+    "TestVisualizationServiceFactory",
+    "TestVisualizationServiceFactoryConvenience",
     "TestVisualizationServiceFactoryIntegration",
-    
     # 可视化管理器测试
     "TestVisualizationManager",
     "TestVisualizationManagerIntegration",
-    
     # 可视化管理器工厂测试
     "TestVisualizationManagerFactory",
     "TestVisualizationManagerFactoryConvenience",
-    "TestVisualizationManagerFactoryIntegration"
+    "TestVisualizationManagerFactoryIntegration",
 ]

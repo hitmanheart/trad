@@ -14,7 +14,7 @@ from .validation import DataValidator
 
 __all__ = [
     "DataGapAnalyzer",
-    "StockDownloadWorkflow", 
+    "StockDownloadWorkflow",
     "FundDownloadWorkflow",
     "IndexDownloadWorkflow",
     "SymbolResolver",

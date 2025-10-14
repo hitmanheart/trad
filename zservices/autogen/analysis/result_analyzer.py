@@ -30,18 +30,18 @@ class ResultAnalyzer:
                 self.zoned_data = json.load(f)
                 print(f"加载分区进化结果: {self.zoned_results_path}")
         else:
-            print("⚠️ 分区进化结果文件未找�?)
+            print("⚠️ 分区进化结果文件未找到")
         if self.trad_results_path:
             with open(self.trad_results_path, encoding="utf-8") as f:
                 self.trad_data = json.load(f)
                 print(f"加载传统进化结果: {self.trad_results_path}")
         else:
-            print("⚠️ 传统进化结果文件未找�?)
+            print("⚠️ 传统进化结果文件未找到")
 
     def analyze(self) -> str:
         """Analyze the loaded data and generate a markdown report."""
         if not self.zoned_data and not self.trad_data:
-            return "没有数据可分�?
+            return "没有数据可分析"
         report = "# 进化策略分析报告\n\n"
         if self.zoned_data:
             report += self.analyze_zoned_results()
@@ -84,7 +84,8 @@ class ResultAnalyzer:
         )
         report += env_perf.to_markdown()
         report += "\n\n"
-        # 最佳策�?        report += "### 最佳环境策略\n"
+        # 最佳策略
+        report += "### 最佳环境策略\n"
         if not successful_evolutions.empty:
             best_strategy = successful_evolutions.loc[
                 successful_evolutions["performance_metrics.sharpe_ratio"].idxmax()
@@ -93,7 +94,7 @@ class ResultAnalyzer:
             report += f"策略ID: **{best_strategy['strategy_id']}**。\n"
             report += f"- **夏普比率**: {best_strategy['performance_metrics.sharpe_ratio']:.3f}\n"
             report += f"- **总回报率**: {best_strategy['performance_metrics.total_return']:.2%}\n"
-            report += f"- **最大回�?*: {best_strategy['performance_metrics.max_drawdown']:.2%}\n\n"
+            report += f"- **最大回撤**: {best_strategy['performance_metrics.max_drawdown']:.2%}\n\n"
         return report
 
     def analyze_trad_results(self) -> str:
@@ -112,7 +113,8 @@ class ResultAnalyzer:
         if not all_strategies:
             return report + "没有找到任何策略。\n"
         df = pd.DataFrame(all_strategies)
-        # 按交易员类型展示最佳策�?        for trader_type in self.trad_data:
+        # 按交易员类型展示最佳策略
+        for trader_type in self.trad_data:
             trader_df = df[df["trader_type"] == trader_type].sort_values(
                 "sharpe_ratio", ascending=False
             )
@@ -121,10 +123,11 @@ class ResultAnalyzer:
                 report += f"- **最佳策略ID**: {best_strategy['strategy_id']}\n"
                 report += f"- **夏普比率**: {best_strategy['sharpe_ratio']:.3f}\n"
                 report += f"- **总回报率**: {best_strategy['total_return']:.2%}\n"
-                report += f"- **最大回�?*: {best_strategy['max_drawdown']:.2%}\n\n"
+                report += f"- **最大回撤**: {best_strategy['max_drawdown']:.2%}\n\n"
             else:
                 report += "该类型没有生成任何策略。\n\n"
-        # 综合最佳策�?        report += "### 综合最佳策略\n"
+        # 综合最佳策略
+        report += "### 综合最佳策略\n"
         if not df.empty:
             overall_best = df.loc[df["sharpe_ratio"].idxmax()]
             report += (
@@ -145,6 +148,6 @@ if __name__ == "__main__":
     report_path = output_dir / "analysis_report.md"
     with open(report_path, "w", encoding="utf-8") as f:
         f.write(report_content)
-    print(f"\n分析报告已生�? {report_path}")
+    print(f"\n分析报告已生成: {report_path}")
     print("\n--- 分析内容预览 ---")
     print(report_content)

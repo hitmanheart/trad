@@ -20,12 +20,12 @@ class StockDataFetcher:
 
     def fetch_daily_data(self, ts_code: str, start_date: str, end_date: str) -> pd.DataFrame | None:
         """获取日线数据，包含重试逻辑
-        
+
         Args:
             ts_code: Tushare格式股票代码
             start_date: 开始日期 YYYYMMDD
             end_date: 结束日期 YYYYMMDD
-            
+
         Returns:
             DataFrame或None
 
@@ -89,7 +89,7 @@ class FallbackDataHandler:
 
     def try_recent_data(self, ts_code: str) -> bool:
         """尝试获取最近30天数据，检查股票是否存在
-        
+
         Returns:
             bool: True表示股票存在但指定日期范围无数据，False表示股票不存在
 
@@ -118,11 +118,11 @@ class DataProcessor:
 
     def process_data(self, df: pd.DataFrame, ts_code: str) -> pd.DataFrame | None:
         """处理原始数据：映射字段、排序、验证
-        
+
         Args:
             df: 原始DataFrame
             ts_code: 股票代码
-            
+
         Returns:
             处理后的DataFrame或None
 
@@ -159,13 +159,13 @@ def load_stock_daily_impl(
     **kwargs,
 ) -> pd.DataFrame | None:
     """股票日线数据加载实现
-    
+
     这是主脚本模式的核心函数，只被tushare_loader.py调用
-    
+
     Args:
         symbol: 6位数字格式股票代码
         start_date: 开始日期 YYYYMMDD 或 YYYY-MM-DD
-        end_date: 结束日期 YYYYMMDD 或 YYYY-MM-DD  
+        end_date: 结束日期 YYYYMMDD 或 YYYY-MM-DD
         adjust: 复权类型
         pro_api: Tushare API对象
         rate_limiter: 频率限制函数
@@ -174,7 +174,7 @@ def load_stock_daily_impl(
         symbol_converter: 代码转换函数
         rate_limit_retry_count: 重试次数
         **kwargs: 其他参数
-        
+
     Returns:
         DataFrame或None
 

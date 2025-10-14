@@ -1,0 +1,52 @@
+{
+  "_description": "训练数据准备性能优化配置（稳健版）",
+  "_version": "1.0.0",
+  "_last_updated": "2025-10-14",
+
+  "data_loading": {
+    "parallel_enabled": true,
+    "max_workers": 2,
+    "batch_size": 20,
+    "timeout_seconds": 60,
+    "fallback_to_sequential": true,
+    "show_progress": true,
+    "_comment": "2线程并行加载，每批20只股票，失败时自动降级到顺序执行"
+  },
+
+  "feature_engineering": {
+    "parallel_enabled": true,
+    "max_workers": 2,
+    "backend": "loky",
+    "chunk_size": 10,
+    "timeout_seconds": 120,
+    "fallback_to_sequential": true,
+    "verbose_level": 10,
+    "_comment": "2进程并行计算特征，使用loky后端（更稳定），失败时自动降级"
+  },
+
+  "feature_cache": {
+    "enabled": true,
+    "max_size_mb": 2048,
+    "max_items": 500,
+    "ttl_seconds": 86400,
+    "eviction_policy": "lru",
+    "auto_cleanup": true,
+    "_comment": "轻量级缓存，最大2GB，500个项目，1天TTL，LRU淘汰策略"
+  },
+
+  "resource_limits": {
+    "max_cpu_percent": 70,
+    "max_memory_percent": 60,
+    "check_interval_seconds": 10,
+    "auto_throttle": true,
+    "_comment": "资源保护：CPU<70%，内存<60%，超限自动降级"
+  },
+
+  "monitoring": {
+    "enable_performance_logging": true,
+    "log_interval_seconds": 30,
+    "collect_metrics": true,
+    "metrics_retention_days": 7,
+    "_comment": "性能监控：记录加载速度、缓存命中率等指标"
+  }
+}

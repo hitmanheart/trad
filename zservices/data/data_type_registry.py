@@ -1,400 +1,353 @@
 #!/usr/bin/env python3
 """
-数据类型注册�?用于管理和获取不同类型的数据处理�?"""
+Data Type Registry
+
+This module provides a registry system for managing different data types,
+including registration, dependency management, and handler retrieval.
+"""
+
 import logging
-from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Any
+from enum import Enum
+from typing import Any, Optional
 
-from share.types.data_types import DataType
-
-
-class DataHandler(ABC):
-    """数据处理抽象基类"""
-
-    @abstractmethod
-    async def download_data(
-        self, symbols: list[str], start_date: datetime, end_date: datetime, **kwargs
-    ) -> dict[str, Any]:
-        """下载数据
-
-        Args:
-            symbols: 股票代码列表
-            start_date: 开始日�?            end_date: 结束日期
-            **kwargs: 其他参数
-
-        Returns:
-            Dict[str, Any]: 下载结果
-        """
-        pass
-
-    @abstractmethod
-    def validate_data(self, data_path: str = "") -> dict[str, Any]:
-        """验证数据
-
-        Args:
-            data_path: 数据路径 (可�?
-
-        Returns:
-            Dict[str, Any]: 验证结果
-        """
-        pass
-
-    @abstractmethod
-    def get_data_gaps(
-        self, symbols: list[str], start_date: datetime, end_date: datetime
-    ) -> dict[str, list[tuple]]:
-        """获取数据缺口
-
-        Args:
-            symbols: 股票代码列表
-            start_date: 开始日�?            end_date: 结束日期
-
-        Returns:
-            Dict[str, List[tuple]]: 每只股票的缺口信�?        """
-        pass
-
-    @abstractmethod
-    def get_coverage_status(
-        self, symbols: list[str], start_date: datetime, end_date: datetime, **kwargs
-    ) -> dict[str, dict[str, Any]]:
-        """获取数据覆盖率信�?
-        Args:
-            symbols: 股票代码列表
-            start_date: 开始日�?            end_date: 结束日期
-            **kwargs: 其他参数
-
-        Returns:
-            Dict[str, Dict[str, Any]]: 每只股票的覆盖状�?        """
-        pass
-
-    @abstractmethod
-    def get_data_summary(self) -> dict[str, Any]:
-        """获取数据概要信息
-
-        Returns:
-            Dict[str, Any]: 数据概要
-        """
-        pass
-
-
-class DataTypeConfig:
-    """数据类型配置"""
-
-    def __init__(
-        self,
-        data_type: DataType,
-        handler_class: type[DataHandler],
-        display_name: str,
-        description: str = "",
-        default_config: dict[str, Any] | None = None,
-    ):
-        self.data_type = data_type
-        self.handler_class = handler_class
-        self.display_name = display_name
-        self.description = description
-        self.default_config = default_config or {}
-        self._handler_instance: DataHandler | None = None
-
-    def get_handler(self) -> DataHandler:
-        """获取处理器实例（单例模式�?""
-        if self._handler_instance is None:
-            self._handler_instance = self.handler_class()
-        return self._handler_instance
-
-    def to_dict(self) -> dict[str, Any]:
-        """转换为字�?""
-        return {
-            "data_type": self.data_type.value,
-            "display_name": self.display_name,
-            "description": self.description,
-            "default_config": self.default_config,
-        }
+from zservices.data.types import DataHandler, DataType, DataTypeConfig
 
 
 class DataTypeRegistry:
-    """数据类型注册�?""
+    """Registry for managing data types and their handlers.
+
+    This class provides functionality for registering data types,
+    managing dependencies, and retrieving appropriate handlers.
+    """
 
     def __init__(self):
-        self.logger = logging.getLogger(__name__)
-        # 注册的数据类型映�?        self._registry: dict[DataType, DataTypeConfig] = {}
-        # 数据类型依赖关系
+        """Initialize the data type registry."""
+        self._registry: dict[DataType, DataTypeConfig] = {}
         self._dependencies: dict[DataType, list[DataType]] = {}
-        # 数据类型优先级（用于下载项的顺序�?        self._priorities: dict[DataType, int] = {
-            DataType.STOCK: 1,  # 股票数据优先级最�?            DataType.FUND_DATA: 2,  # 基金数据次之
-            DataType.NEWS: 3,  # 新闻数据最�?        }
-        self.logger.info("数据类型注册表初始化完成")
+        self._priorities: dict[DataType, int] = {}
+        self.logger = logging.getLogger(__name__)
 
     def register(self, config: DataTypeConfig) -> bool:
-        """注册数据类型
+        """Register a data type configuration.
 
         Args:
-            config: 数据类型配置
+            config: Data type configuration
 
         Returns:
-            bool: 注册是否成功
+            True if registration was successful
         """
         try:
-            data_type = config.data_type
-            # 检查是否已注册
-            if data_type in self._registry:
-                self.logger.warning(f"数据类型{data_type.value} 已存在，将被覆盖")
-            # 验证处理�?            if not issubclass(config.handler_class, DataHandler):
-                raise ValueError(f"处理器必须继承DataHandler: {config.handler_class}")
-            # 注册配置
-            self._registry[data_type] = config
-            self.logger.info(f"数据类型注册成功: {data_type.value} -> {config.display_name}")
+            if config.data_type in self._registry:
+                self.logger.warning(f"Data type already registered: {config.data_type.value}")
+                return False
+
+            self._registry[config.data_type] = config
+            self.logger.info(f"Data type registered: {config.data_type.value}")
             return True
         except Exception as e:
-            self.logger.error(f"数据类型注册失败: {e}")
+            self.logger.error(f"Error registering data type: {e}")
             return False
 
     def unregister(self, data_type: DataType) -> bool:
-        """注销数据类型
+        """Unregister a data type.
 
         Args:
-            data_type: 数据类型
+            data_type: Data type to unregister
 
         Returns:
-            bool: 注销是否成功
+            True if unregistration was successful
         """
         try:
-            if data_type in self._registry:
-                del self._registry[data_type]
-                self.logger.info(f"数据类型注销成功: {data_type.value}")
-                return True
-            else:
-                self.logger.warning(f"数据类型不存�? {data_type.value}")
+            if data_type not in self._registry:
+                self.logger.warning(f"Data type not registered: {data_type.value}")
                 return False
+
+            # Remove from registry and related mappings
+            self._registry.pop(data_type, None)
+            self._dependencies.pop(data_type, None)
+            self._priorities.pop(data_type, None)
+
+            # Remove from other dependencies
+            for dt in list(self._dependencies.keys()):
+                if data_type in self._dependencies[dt]:
+                    self._dependencies[dt].remove(data_type)
+
+            self.logger.info(f"Data type unregistered: {data_type.value}")
+            return True
         except Exception as e:
-            self.logger.error(f"数据类型注销失败: {e}")
+            self.logger.error(f"Error unregistering data type: {e}")
             return False
 
-    def get_handler(self, data_type: DataType) -> DataHandler | None:
-        """获取数据处理�?
-        Args:
-            data_type: 数据类型
+    def set_priority(self, data_type: DataType, priority: int):
+        """Set priority for a data type.
 
-        Returns:
-            Optional[DataHandler]: 数据处理器，不存在时返回None
+        Args:
+            data_type: Data type
+            priority: Priority value (lower = higher priority)
         """
-        try:
-            config = self._registry.get(data_type)
-            if config:
-                return config.get_handler()
-            else:
-                self.logger.warning(f"数据类型不存�? {data_type.value}")
-                return None
-        except Exception as e:
-            self.logger.error(f"获取数据处理器失�? {e}")
-            return None
+        if data_type in self._registry:
+            self._priorities[data_type] = priority
+            self.logger.info(f"Priority set for {data_type.value}: {priority}")
+        else:
+            self.logger.warning(f"Cannot set priority for unregistered data type: {data_type.value}")
 
-    def get_config(self, data_type: DataType) -> DataTypeConfig | None:
-        """获取数据类型配置
+    def get_handler(self, data_type: DataType) -> Optional[DataHandler]:
+        """Get handler for a data type.
 
         Args:
-            data_type: 数据类型
+            data_type: Data type
 
         Returns:
-            Optional[DataTypeConfig]: 数据类型配置，不存在时返回None
+            DataHandler if found, None otherwise
+        """
+        config = self._registry.get(data_type)
+        if config:
+            try:
+                return config.get_handler()
+            except Exception as e:
+                self.logger.error(f"Error creating handler for {data_type.value}: {e}")
+        return None
+
+    def get_config(self, data_type: DataType) -> Optional[DataTypeConfig]:
+        """Get configuration for a data type.
+
+        Args:
+            data_type: Data type
+
+        Returns:
+            DataTypeConfig if found, None otherwise
         """
         return self._registry.get(data_type)
 
     def get_registered_types(self) -> list[DataType]:
-        """获取已注册的数据类型列表
+        """Get list of registered data types.
 
         Returns:
-            List[DataType]: 数据类型列表
+            List of registered data types
         """
         return list(self._registry.keys())
 
     def get_types_by_priority(self) -> list[DataType]:
-        """按优先级获取数据类型列表
+        """Get data types sorted by priority.
 
         Returns:
-            List[DataType]: 按优先级排序的数据类型列�?        """
+            Data types sorted by priority
+        """
         registered_types = self.get_registered_types()
         return sorted(registered_types, key=lambda dt: self._priorities.get(dt, 999))
 
     def is_registered(self, data_type: DataType) -> bool:
-        """检查数据类型是否已注册
+        """Check if data type is registered.
 
         Args:
-            data_type: 数据类型
+            data_type: Data type
 
         Returns:
-            bool: 是否已注�?        """
+            Whether registered
+        """
         return data_type in self._registry
 
     def set_dependency(self, data_type: DataType, dependencies: list[DataType]):
-        """设置数据类型依赖关系
+        """Set dependency relationships for a data type.
 
         Args:
-            data_type: 数据类型
-            dependencies: 依赖的数据类型列�?        """
+            data_type: Data type
+            dependencies: List of dependent data types
+        """
         self._dependencies[data_type] = dependencies
         self.logger.info(
-            f"设置数据类型依赖: {data_type.value} -> {[dt.value for dt in dependencies]}"
+            f"Dependency set: {data_type.value} -> {[dt.value for dt in dependencies]}"
         )
 
     def get_dependencies(self, data_type: DataType) -> list[DataType]:
-        """获取数据类型依赖关系
+        """Get dependencies for a data type.
 
         Args:
-            data_type: 数据类型
+            data_type: Data type
 
         Returns:
-            List[DataType]: 依赖的数据类型列�?        """
+            List of dependent data types
+        """
         return self._dependencies.get(data_type, [])
 
     def get_download_order(self, data_types: list[DataType]) -> list[DataType]:
-        """根据依赖关系和优先级获取下载项的顺序
+        """Get download order based on dependencies and priorities.
 
         Args:
-            data_types: 需要下载的数据类型列表
+            data_types: List of data types to download
 
         Returns:
-            List[DataType]: 按下载顺序排序的数据类型列表
+            Data types sorted by download order
         """
         try:
-            # 拓扑排序实现依赖关系
+            # Topological sort for dependencies
             ordered = []
             visited = set()
             temp_visited = set()
+
             def visit(data_type: DataType):
                 if data_type in temp_visited:
-                    raise ValueError(f"检测到循环依赖: {data_type.value}")
+                    raise ValueError(f"Circular dependency detected: {data_type.value}")
                 if data_type not in visited:
                     temp_visited.add(data_type)
-                    # 递归访问依赖
+                    # Recursively visit dependencies
                     for dep in self.get_dependencies(data_type):
-                        if dep in data_types:  # 只需要下载的依赖
+                        if dep in data_types:  # Only include dependencies that need downloading
                             visit(dep)
                     temp_visited.remove(data_type)
                     visited.add(data_type)
                     ordered.append(data_type)
-            # 按优先级顺序进行拓扑排序
+
+            # Perform topological sort by priority
             sorted_types = sorted(data_types, key=lambda dt: self._priorities.get(dt, 999))
             for data_type in sorted_types:
                 if data_type not in visited:
                     visit(data_type)
-            self.logger.info(f"下载顺序确定: {[dt.value for dt in ordered]}")
+
+            self.logger.info(f"Download order determined: {[dt.value for dt in ordered]}")
             return ordered
         except Exception as e:
-            self.logger.error(f"确定下载顺序失败: {e}")
-            # 发生错误时返回按优先级排序的结果
+            self.logger.error(f"Error determining download order: {e}")
+            # Return priority-sorted result on error
             return sorted(data_types, key=lambda dt: self._priorities.get(dt, 999))
 
     def get_registry_info(self) -> dict[str, Any]:
-        """获取注册表信�?
+        """Get registry information.
+
         Returns:
-            Dict[str, Any]: 注册表信�?        """
+            Dictionary with registry information
+        """
         try:
             info = {
-                "total_registered": len(self._registry),"registered_types": {},
-                "dependencies": {},"priorities": {},
+                "total_registered": len(self._registry),
+                "registered_types": {},
+                "dependencies": {},
+                "priorities": {},
             }
-            # 注册的数据类型信�?            for data_type, config in self._registry.items():
+            # Registered data type information
+            for data_type, config in self._registry.items():
                 info["registered_types"][data_type.value] = config.to_dict()
-            # 依赖关系信息
+            # Dependency information
             for data_type, deps in self._dependencies.items():
                 info["dependencies"][data_type.value] = [dt.value for dt in deps]
-            # 优先级信�?            for data_type, priority in self._priorities.items():
+            # Priority information
+            for data_type, priority in self._priorities.items():
                 if data_type in self._registry:
                     info["priorities"][data_type.value] = priority
             return info
         except Exception as e:
-            self.logger.error(f"获取注册表信息失�? {e}")
+            self.logger.error(f"Error getting registry information: {e}")
             return {
-                "total_registered": 0,"registered_types": {},
-                "dependencies": {},"priorities": {},
+                "total_registered": 0,
+                "registered_types": {},
+                "dependencies": {},
+                "priorities": {},
                 "error": str(e),
             }
 
     def validate_registry(self) -> dict[str, Any]:
-        """验证注册表的配置
+        """Validate registry configuration.
 
         Returns:
-            Dict[str, Any]: 验证结果
+            Validation results
         """
         try:
             issues = []
             warnings = []
-            # 检查每一个注册的数据类型
+            # Check each registered data type
             for data_type, config in self._registry.items():
                 try:
-                    # 尝试创建处理�?                    handler = config.get_handler()
-                    # 检查处理器是否实现了必需的方�?                    required_methods = [
-                        "download_data","validate_data",
-                        "get_data_gaps","get_coverage_status",
+                    # Try to create handler
+                    handler = config.get_handler()
+                    # Check if handler implements required methods
+                    required_methods = [
+                        "download_data",
+                        "validate_data",
+                        "get_data_gaps",
+                        "get_coverage_status",
                         "get_data_summary",
                     ]
                     for method_name in required_methods:
                         if not hasattr(handler, method_name):
                             issues.append(
-                                f"处理器{config.handler_class.__name__} 缺少方法: {method_name}"
+                                f"Handler {config.handler_class.__name__} missing method: {method_name}"
                             )
                         elif not callable(getattr(handler, method_name)):
                             issues.append(
-                                f"处理器{config.handler_class.__name__} 方法\"{method_name} 不可调用"
+                                f"Handler {config.handler_class.__name__} method '{method_name}' not callable"
                             )
                 except Exception as e:
-                    issues.append(f"数据类型{data_type.value} 的处理器创建失败: {str(e)}")
-            # 检查依赖关�?            for data_type, deps in self._dependencies.items():
+                    issues.append(f"Handler creation failed for {data_type.value}: {str(e)}")
+            # Check dependencies
+            for data_type, deps in self._dependencies.items():
                 if data_type not in self._registry:
-                    warnings.append(f"依赖关系中的数据类型{data_type.value} 不存�?)
+                    warnings.append(f"Data type in dependencies not found: {data_type.value}")
                 for dep in deps:
                     if dep not in self._registry:
-                        issues.append(f"依赖的数据类型{dep.value} 不存�?)
-            # 检查循环依�?            try:
+                        issues.append(f"Dependent data type not found: {dep.value}")
+            # Check for circular dependencies
+            try:
                 all_types = list(self._registry.keys())
                 self.get_download_order(all_types)
             except ValueError as e:
-                if "循环依赖" in str(e):
-                    issues.append(f"存在循环依赖: {str(e)}")
+                if "Circular dependency" in str(e):
+                    issues.append(f"Circular dependency: {str(e)}")
             is_valid = len(issues) == 0
             return {
-                "is_valid": is_valid, "total_registered": len(self._registry),
-                "issues_count": len(issues), "warnings_count": len(warnings),
-                "issues": issues, "warnings": warnings,
+                "is_valid": is_valid,
+                "total_registered": len(self._registry),
+                "issues_count": len(issues),
+                "warnings_count": len(warnings),
+                "issues": issues,
+                "warnings": warnings,
                 "validated_at": datetime.now().isoformat(),
             }
         except Exception as e:
-            self.logger.error(f"验证注册表配置失�? {e}")
+            self.logger.error(f"Error validating registry configuration: {e}")
             return {
-                "is_valid": False, "total_registered": len(self._registry),
-                "issues_count": 1, "warnings_count": 0,
-                "issues": [f"验证时的失败: {str(e)}"], "warnings": [],
+                "is_valid": False,
+                "total_registered": len(self._registry),
+                "issues_count": 1,
+                "warnings_count": 0,
+                "issues": [f"Validation failed: {str(e)}"],
+                "warnings": [],
                 "validated_at": datetime.now().isoformat(),
             }
 
 
-# 全局注册表实�?_global_registry = DataTypeRegistry()
+# Global registry instance
+_global_registry = DataTypeRegistry()
 
 
 def get_global_registry() -> DataTypeRegistry:
-    """获取全局数据类型注册�?
+    """Get global data type registry.
+
     Returns:
-        DataTypeRegistry: 全局注册表实�?    """
+        Global registry instance
+    """
     return _global_registry
 
+
 def register_data_type(config: DataTypeConfig) -> bool:
-    """注册数据类型到全局注册�?
+    """Register data type to global registry.
+
     Args:
-        config: 数据类型配置
+        config: Data type configuration
 
     Returns:
-        bool: 注册是否成功
+        True if registration successful
     """
     return _global_registry.register(config)
 
-def get_data_handler(data_type: DataType) -> DataHandler | None:
-    """从全局注册表获取数据处理器
+
+def get_data_handler(data_type: DataType) -> Optional[DataHandler]:
+    """Get data handler from global registry.
 
     Args:
-        data_type: 数据类型
+        data_type: Data type
 
     Returns:
-        Optional[DataHandler]: 数据处理�?    """
+        DataHandler if found, None otherwise
+    """
     return _global_registry.get_handler(data_type)
-

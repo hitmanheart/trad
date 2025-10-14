@@ -23,14 +23,14 @@ from zservices.market_env.market_env_factory import MarketEnvJudge
 
 class EnvironmentDataPartitioner:
     """环境数据分区器
-    
+
     基于市场环境识别结果，为不同交易员类型创建环境特定的数据分区。
     集成现有数据管理基础设施，确保数据访问的统一性和可追溯性。
     """
 
     def __init__(self, market_judge: MarketEnvJudge = None):
         """初始化环境数据分区器
-        
+
         Args:
             market_judge: 市场环境识别器实例，如果为None则创建新实例
 
@@ -50,16 +50,17 @@ class EnvironmentDataPartitioner:
         self.config_manager = UnifiedConfigManagerV2()
         # 使用向后兼容的配置获取方式
         from config.unified_config_v2 import get_config
+
         self.partition_config = get_config("environment_partitioner", {})
 
         # 默认配置
         self._default_config = {
-            "partition_base_path": "data/environment_partitions",
+            "partition_base_path": "trad_data/environment_partitions",
             "metadata_file": "partition_metadata.json",
-            "min_partition_size": 10,        # 最小分区样本数
-            "max_partition_age_days": 30,    # 分区数据最大保存天数
-            "enable_caching": True,          # 启用缓存
-            "cache_ttl_hours": 24,          # 缓存生存时间（小时）
+            "min_partition_size": 10,  # 最小分区样本数
+            "max_partition_age_days": 30,  # 分区数据最大保存天数
+            "enable_caching": True,  # 启用缓存
+            "cache_ttl_hours": 24,  # 缓存生存时间（小时）
         }
 
         # 合并配置
@@ -76,19 +77,21 @@ class EnvironmentDataPartitioner:
         self.logger.info(f"环境数据分区器初始化完成，配置: {self.config}")
 
     def create_environment_partitions(
-        self, data: pd.DataFrame, trader_type: TraderType,
+        self,
+        data: pd.DataFrame,
+        trader_type: TraderType,
     ) -> dict[MarketEnvironment, pd.DataFrame]:
         """创建环境分区
 
         基于市场环境识别结果，将数据按环境类型进行分区。
-        
+
         Args:
             data: 原始价格数据DataFrame
             trader_type: 交易员类型，用于个性化分区策略
-            
+
         Returns:
             Dict[MarketEnvironment, pd.DataFrame]: 环境分区字典
-            
+
         Raises:
             ValueError: 当输入数据无效时
 
@@ -116,7 +119,8 @@ class EnvironmentDataPartitioner:
 
             # 为交易员类型优化分区
             optimized_partitions = self._optimize_partitions_for_trader(
-                filtered_partitions, trader_type,
+                filtered_partitions,
+                trader_type,
             )
 
             # 记录分区统计信息
@@ -129,16 +133,17 @@ class EnvironmentDataPartitioner:
             # 返回原始数据作为单一分区
             return {MarketEnvironment.SIDEWAYS_MARKET: data}
 
-    def persist_environment_partitions(self, partitions: dict[MarketEnvironment, pd.DataFrame],
-                                     trader_type: TraderType) -> dict[str, str]:
+    def persist_environment_partitions(
+        self, partitions: dict[MarketEnvironment, pd.DataFrame], trader_type: TraderType
+    ) -> dict[str, str]:
         """持久化环境分区
-        
+
         将环境分区数据保存到存储系统，并记录元数据。
-        
+
         Args:
             partitions: 环境分区字典
             trader_type: 交易员类型
-            
+
         Returns:
             Dict[str, str]: 分区文件路径字典，键为环境类型，值为文件路径
 
@@ -208,16 +213,17 @@ class EnvironmentDataPartitioner:
             self.logger.error(f"持久化环境分区失败: {e}")
             return {}
 
-    def load_environment_partitions(self, trader_type: TraderType,
-                                  timestamp: str = None) -> dict[MarketEnvironment, pd.DataFrame]:
+    def load_environment_partitions(
+        self, trader_type: TraderType, timestamp: str = None
+    ) -> dict[MarketEnvironment, pd.DataFrame]:
         """加载环境分区
-        
+
         从存储系统加载指定交易员类型的环境分区数据。
-        
+
         Args:
             trader_type: 交易员类型
             timestamp: 指定时间戳，如果为None则加载最新的分区
-            
+
         Returns:
             Dict[MarketEnvironment, pd.DataFrame]: 加载的环境分区字典
 
@@ -301,12 +307,13 @@ class EnvironmentDataPartitioner:
             self.logger.error(f"加载环境分区失败: {e}")
             return {}
 
-    def update_environment_tags(self, trader_type: TraderType,
-                              env_tags: dict[MarketEnvironment, str]) -> None:
+    def update_environment_tags(
+        self, trader_type: TraderType, env_tags: dict[MarketEnvironment, str]
+    ) -> None:
         """更新环境标签
-        
+
         为环境分区添加或更新标签信息，用于后续的分析和检索。
-        
+
         Args:
             trader_type: 交易员类型
             env_tags: 环境标签字典，键为环境类型，值为标签字符串
@@ -350,10 +357,10 @@ class EnvironmentDataPartitioner:
 
     def get_partition_statistics(self, trader_type: TraderType) -> dict[str, Any]:
         """获取分区统计信息
-        
+
         Args:
             trader_type: 交易员类型
-            
+
         Returns:
             Dict[str, Any]: 分区统计信息
 
@@ -388,10 +395,10 @@ class EnvironmentDataPartitioner:
 
     def cleanup_old_partitions(self, trader_type: TraderType = None) -> int:
         """清理过期的分区数据
-        
+
         Args:
             trader_type: 指定交易员类型，如果为None则清理所有类型
-            
+
         Returns:
             int: 清理的文件数量
 
@@ -432,7 +439,8 @@ class EnvironmentDataPartitioner:
         return cleaned_count
 
     def _create_fallback_partitions(
-        self, data: pd.DataFrame,
+        self,
+        data: pd.DataFrame,
     ) -> dict[MarketEnvironment, pd.DataFrame]:
         """创建备用分区策略
 
@@ -453,7 +461,8 @@ class EnvironmentDataPartitioner:
         return partitions
 
     def _filter_small_partitions(
-        self, partitions: dict[MarketEnvironment, pd.DataFrame],
+        self,
+        partitions: dict[MarketEnvironment, pd.DataFrame],
     ) -> dict[MarketEnvironment, pd.DataFrame]:
         """过滤小分区"""
         min_size = self.config["min_partition_size"]
@@ -463,14 +472,17 @@ class EnvironmentDataPartitioner:
             if len(df) >= min_size:
                 filtered[env_type] = df
             else:
-                self.logger.warning(f"分区{env_type.value}样本数({len(df)})小于最小要求({min_size})，已过滤")
+                self.logger.warning(
+                    f"分区{env_type.value}样本数({len(df)})小于最小要求({min_size})，已过滤"
+                )
 
         return filtered
 
-    def _optimize_partitions_for_trader(self,
-                                      partitions: dict[MarketEnvironment, pd.DataFrame],
-                                      trader_type: TraderType,
-                                      ) -> dict[MarketEnvironment, pd.DataFrame]:
+    def _optimize_partitions_for_trader(
+        self,
+        partitions: dict[MarketEnvironment, pd.DataFrame],
+        trader_type: TraderType,
+    ) -> dict[MarketEnvironment, pd.DataFrame]:
         """为特定交易员类型优化分区"""
         # 基于交易员类型的环境适应性调整分区权重
         optimized = {}
@@ -488,8 +500,9 @@ class EnvironmentDataPartitioner:
 
         return optimized
 
-    def _log_partition_statistics(self, partitions: dict[MarketEnvironment, pd.DataFrame],
-                                trader_type: TraderType) -> None:
+    def _log_partition_statistics(
+        self, partitions: dict[MarketEnvironment, pd.DataFrame], trader_type: TraderType
+    ) -> None:
         """记录分区统计信息"""
         total_samples = sum(len(df) for df in partitions.values())
 
@@ -516,13 +529,14 @@ class EnvironmentDataPartitioner:
         self.logger.info("分区缓存已清空")
 
     def get_cached_partitions(
-        self, trader_type: TraderType,
+        self,
+        trader_type: TraderType,
     ) -> dict[MarketEnvironment, pd.DataFrame] | None:
         """获取缓存的分区数据
-        
+
         Args:
             trader_type: 交易员类型
-            
+
         Returns:
             缓存的分区数据，如果不存在或已过期则返回None
 
@@ -547,11 +561,11 @@ class EnvironmentDataPartitioner:
 
     def cleanup_expired_partitions(self, trader_type: TraderType, days_to_keep: int = None) -> int:
         """清理过期分区数据
-        
+
         Args:
             trader_type: 交易员类型
             days_to_keep: 保留天数，如果为None则使用配置中的默认值
-            
+
         Returns:
             清理的文件数量
 

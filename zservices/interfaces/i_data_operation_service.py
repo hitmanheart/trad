@@ -31,13 +31,11 @@ class TaskStatus(Enum):
 class IDataOperationService(ABC):
     """数据操作服务接口
 
-    定义统一的数据操作抽象。支持:
-    - 数据状态检查
-    - 批量数据获取和更新
-    - 任务管理和进度跟踪
-    - 智能决策（全量/增量）
-    - 异步任务执行
-    """
+    定义数据操作服务的核心接口，负责数据的各种操作和管理。
+    核心功能：1. 数据操作 - 提供数据的增删改查操作 2. 数据管理 - 管理数据的生命周期
+    3. 数据验证 - 确保数据质量和一致性 4. 数据优化 - 优化数据存储和访问性能
+    设计原则：- 支持多种数据操作类型 - 提供数据操作的可配置性 - 集成到数据管理框架
+    - 确保数据操作的可靠性和效率"""
 
     @abstractmethod
     def check_data_status(self) -> dict[str, Any]:
@@ -162,13 +160,13 @@ class IDataOperationService(ABC):
     def validate_operation_parameters(
         self, operation_type: OperationType, parameters: dict[str, Any]
     ) -> dict[str, Any]:
-        """验证操作参数
+        """验证数据操作参数
 
         Args:
             operation_type: 操作类型
             parameters: 参数字典
 
         Returns:
-            验证结果字典, 包含is_valid和error_messages
+            验证结果字典，包含is_valid和error_messages
         """
         pass

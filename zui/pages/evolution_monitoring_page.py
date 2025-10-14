@@ -135,20 +135,40 @@ class EvolutionMonitoringPage(ZBasePage):
             return
 
         try:
-            # 使用现有EvolutionMonitor获取数据
-            col1, col2, col3, col4 = st.columns(4)
+            # 使用现有EvolutionMonitor获取数据 - 数据驱动的指标网格
+            overview_metrics_data = [
+                {
+                    "label": "当前代数",
+                    "value": "127",
+                    "delta": "↑ 3",
+                    "help": "当前进化算法运行的代数",
+                },
+                {
+                    "label": "最佳适应度",
+                    "value": "0.847",
+                    "delta": "↑ 0.023",
+                    "help": "当前代数中最优个体的适应度值",
+                },
+                {
+                    "label": "活跃部落",
+                    "value": "4",
+                    "delta": "→ 0",
+                    "help": "当前活跃的交易员部落数量",
+                },
+                {
+                    "label": "收敛状态",
+                    "value": "良好",
+                    "delta": "",
+                    "help": "进化算法的收敛状态评估",
+                },
+            ]
 
-            with col1:
-                st.metric("当前代数", "127", "↑ 3")
-
-            with col2:
-                st.metric("最佳适应度", "0.847", "↑ 0.023")
-
-            with col3:
-                st.metric("活跃部落", "4", "→ 0")
-
-            with col4:
-                st.metric("收敛状态", "良好", "")
+            # 使用数据驱动的指标网格渲染
+            self._render_metrics_grid(
+                title=None,  # 不需要标题，因为已有子标题
+                metrics_data=overview_metrics_data,
+                num_columns=4,
+            )
 
             # 进化趋势概览图
             if hasattr(self.evolution_monitor, "performance_archive"):
@@ -307,19 +327,40 @@ class EvolutionMonitoringPage(ZBasePage):
 
     def _render_mock_overview(self) -> None:
         """渲染模拟概览数据"""
-        col1, col2, col3, col4 = st.columns(4)
+        # 定义模拟概览指标数据
+        mock_overview_data = [
+            {
+                "label": "当前代数",
+                "value": "127",
+                "delta": "↑ 3",
+                "help": "模拟的当前进化代数",
+            },
+            {
+                "label": "最佳适应度",
+                "value": "0.847",
+                "delta": "↑ 0.023",
+                "help": "模拟的最佳个体适应度值",
+            },
+            {
+                "label": "活跃部落",
+                "value": "4",
+                "delta": "→ 0",
+                "help": "模拟的活跃部落数量",
+            },
+            {
+                "label": "收敛状态",
+                "value": "良好",
+                "delta": "",
+                "help": "模拟的收敛状态评估",
+            },
+        ]
 
-        with col1:
-            st.metric("当前代数", "127", "↑ 3")
-
-        with col2:
-            st.metric("最佳适应度", "0.847", "↑ 0.023")
-
-        with col3:
-            st.metric("活跃部落", "4", "→ 0")
-
-        with col4:
-            st.metric("收敛状态", "良好", "")
+        # 使用数据驱动的指标网格渲染
+        self._render_metrics_grid(
+            title=None,  # 不需要标题，因为已有上下文
+            metrics_data=mock_overview_data,
+            num_columns=4,
+        )
 
     def _render_evolution_overview_chart(self) -> None:
         """渲染进化概览图表"""

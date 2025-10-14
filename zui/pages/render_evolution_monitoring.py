@@ -12,9 +12,9 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
-from zui.base.page import ZBasePage
 
 from zinfra.logging import get_logger
+from zui.base import ZBasePage
 
 logger = get_logger(__name__)
 

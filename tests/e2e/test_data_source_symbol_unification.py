@@ -1,8 +1,9 @@
 """
-数据源symbol格式统一性端到端测试
+E2E tests for data source symbol format unification
 
-验证BaostockLoader和AkshareLoader在实际运行环境中的symbol格式统一性，
-确保所有数据源都输出完整的股票代码格式（如"000001.SZ"）�?"""
+Verify symbol format unification of BaostockLoader and AkshareLoader in actual runtime environment,
+ensuring all data sources output complete stock code formats (e.g., "000001.SZ")
+"""
 
 from unittest.mock import Mock, patch
 
@@ -13,15 +14,15 @@ from trad_data.sources.baostock.baostock_loader import BaostockLoader
 
 
 class TestDataSourceSymbolUnificationE2E:
-    """数据源symbol格式统一性端到端测试"""
+    """E2E tests for data source symbol format unification"""
 
     def test_baostock_akshare_symbol_format_e2e(self) -> None:
-        """端到端测试：验证BaostockLoader和AkshareLoader的symbol格式统一�?""
+        """E2E test: verify symbol format unification of BaostockLoader and AkshareLoader"""
         with patch('trad_data.sources.baostock.baostock_loader.bs') as mock_bs, \
              patch('akshare.stock_zh_a_spot_em') as mock_spot, \
              patch('akshare.stock_zh_a_hist') as mock_hist:
 
-            # Mock BaostockLoader数据
+            # Mock BaostockLoader data
             mock_bs.login.return_value = Mock(error_code="0")
             mock_basic_result = Mock()
             mock_basic_result.error_code = "0"
@@ -35,17 +36,17 @@ class TestDataSourceSymbolUnificationE2E:
             })
             mock_bs.query_stock_basic.return_value = mock_basic_result
 
-            # Mock AkshareLoader数据
+            # Mock AkshareLoader data
             mock_spot.return_value = pd.DataFrame({
                 '代码': ['000001', '600000'],
                 '名称': ['平安银行', '浦发银行'],
                 '最新价': [10.5, 11.2],
-                '涨跌�?: [1.5, 2.1],
-                '成交�?: [1000, 2000],
-                '成交�?: [10500, 22400]
+                '涨跌幅': [1.5, 2.1],
+                '成交量': [1000, 2000],
+                '成交额': [10500, 22400]
             })
 
-            # Mock BaostockLoader历史数据查询
+            # Mock BaostockLoader historical data query
             mock_daily_result = Mock()
             mock_daily_result.error_code = "0"
             mock_daily_result.get_data.return_value = pd.DataFrame({
@@ -61,68 +62,71 @@ class TestDataSourceSymbolUnificationE2E:
 
             mock_hist.return_value = pd.DataFrame({
                 '日期': ['2024-01-01'],
-                '开�?: [10.0],
-                '最�?: [11.0],
-                '最�?: [9.0],
+                '开盘': [10.0],
+                '最高': [11.0],
+                '最低': [9.0],
                 '收盘': [10.5],
-                '成交�?: [1000]
+                '成交量': [1000]
             })
 
-            # 初始化数据源
+            # Initialize data sources
             baostock_loader = BaostockLoader()
             akshare_loader = AkshareLoader()
 
-            # 获取股票列表并验证symbol格式
+            # Get stock list and verify symbol format
             baostock_list = baostock_loader.load_stock_basic()
             akshare_list = akshare_loader.fetch_stock_list()
 
-            # 验证数据源返回有效数�?            assert baostock_list is not None and not baostock_list.empty, "BaostockLoader返回空数�?
-            assert akshare_list is not None and not akshare_list.empty, "AkshareLoader返回空数�?
+            # Verify data sources return valid data
+            assert baostock_list is not None and not baostock_list.empty, "BaostockLoader returns empty data"
+            assert akshare_list is not None and not akshare_list.empty, "AkshareLoader returns empty data"
 
-            # 验证symbol字段存在
-            assert 'symbol' in baostock_list.columns, "BaostockLoader缺少symbol字段"
-            assert 'symbol' in akshare_list.columns, "AkshareLoader缺少symbol字段"
+            # Verify symbol field exists
+            assert 'symbol' in baostock_list.columns, "BaostockLoader missing symbol field"
+            assert 'symbol' in akshare_list.columns, "AkshareLoader missing symbol field"
 
-            # 验证symbol格式统一�?            for symbol in baostock_list['symbol']:
-                assert '.' in symbol, f"BaostockLoader symbol缺少交易所后缀: {symbol}"
+            # Verify symbol format unification
+            for symbol in baostock_list['symbol']:
+                assert '.' in symbol, f"BaostockLoader symbol missing exchange suffix: {symbol}"
                 assert symbol.endswith(('.SH', '.SZ')), (
-                    f"BaostockLoader symbol交易所后缀格式错误: {symbol}"
+                    f"BaostockLoader symbol exchange suffix format error: {symbol}"
                 )
                 assert len(symbol.split('.')[0]) == 6, (
-                    f"BaostockLoader symbol代码部分长度错误: {symbol}"
+                    f"BaostockLoader symbol code part length error: {symbol}"
                 )
 
             for symbol in akshare_list['symbol']:
-                assert '.' in symbol, f"AkshareLoader symbol缺少交易所后缀: {symbol}"
+                assert '.' in symbol, f"AkshareLoader symbol missing exchange suffix: {symbol}"
                 assert symbol.endswith(('.SH', '.SZ')), (
-                    f"AkshareLoader symbol交易所后缀格式错误: {symbol}"
+                    f"AkshareLoader symbol exchange suffix format error: {symbol}"
                 )
                 assert len(symbol.split('.')[0]) == 6, (
-                    f"AkshareLoader symbol代码部分长度错误: {symbol}"
+                    f"AkshareLoader symbol code part length error: {symbol}"
                 )
 
-            # 验证历史数据的symbol格式
+            # Verify historical data symbol format
             test_symbol = "000001.SZ"
             baostock_data = baostock_loader.load_stock_daily(test_symbol, "20240101", "20240131")
             akshare_data = akshare_loader.fetch_stock_data(test_symbol)
 
-            # 验证历史数据包含symbol字段且格式正�?            if baostock_data is not None and not baostock_data.empty:
-                assert 'symbol' in baostock_data.columns, "BaostockLoader历史数据缺少symbol字段"
+            # Verify historical data contains symbol field and format is correct
+            if baostock_data is not None and not baostock_data.empty:
+                assert 'symbol' in baostock_data.columns, "BaostockLoader historical data missing symbol field"
                 for symbol in baostock_data['symbol']:
-                    assert symbol == test_symbol, f"BaostockLoader历史数据symbol格式错误: {symbol}"
+                    assert symbol == test_symbol, f"BaostockLoader historical data symbol format error: {symbol}"
 
             if akshare_data is not None and not akshare_data.empty:
-                assert 'symbol' in akshare_data.columns, "AkshareLoader历史数据缺少symbol字段"
+                assert 'symbol' in akshare_data.columns, "AkshareLoader historical data missing symbol field"
                 for symbol in akshare_data['symbol']:
-                    assert symbol == test_symbol, f"AkshareLoader历史数据symbol格式错误: {symbol}"
+                    assert symbol == test_symbol, f"AkshareLoader historical data symbol format error: {symbol}"
 
     def test_symbol_format_consistency_across_methods(self) -> None:
-        """端到端测试：验证同一数据源不同方法间的symbol格式一致�?""
+        """E2E test: verify symbol format consistency across different methods of the same data source"""
         with patch('trad_data.sources.baostock.baostock_loader.bs') as mock_bs, \
              patch('akshare.stock_zh_a_spot_em') as mock_spot, \
              patch('akshare.stock_zh_a_hist') as mock_hist:
 
-            # Mock数据设置
+            # Mock data setup
             mock_bs.login.return_value = Mock(error_code="0")
             mock_basic_result = Mock()
             mock_basic_result.error_code = "0"
@@ -153,21 +157,22 @@ class TestDataSourceSymbolUnificationE2E:
                 '代码': ['000001'],
                 '名称': ['平安银行'],
                 '最新价': [10.5],
-                '涨跌�?: [1.5],
-                '成交�?: [1000],
-                '成交�?: [10500]
+                '涨跌幅': [1.5],
+                '成交量': [1000],
+                '成交额': [10500]
             })
 
             mock_hist.return_value = pd.DataFrame({
                 '日期': ['2024-01-01'],
-                '开�?: [10.0],
-                '最�?: [11.0],
-                '最�?: [9.0],
+                '开盘': [10.0],
+                '最高': [11.0],
+                '最低': [9.0],
                 '收盘': [10.5],
-                '成交�?: [1000]
+                '成交量': [1000]
             })
 
-            # 测试BaostockLoader方法间一致�?            baostock_loader = BaostockLoader()
+            # Test BaostockLoader method consistency
+            baostock_loader = BaostockLoader()
             list_result = baostock_loader.load_stock_basic()
             data_result = baostock_loader.load_stock_daily("000001.SZ", "20240101", "20240131")
 
@@ -178,11 +183,12 @@ class TestDataSourceSymbolUnificationE2E:
                 list_symbol = list_result['symbol'].iloc[0]
                 data_symbol = data_result['symbol'].iloc[0]
                 assert list_symbol == data_symbol, (
-                    f"BaostockLoader方法间symbol格式不一�? "
+                    f"BaostockLoader method symbol format inconsistent: "
                     f"{list_symbol} vs {data_symbol}"
                 )
 
-            # 测试AkshareLoader方法间一致�?            akshare_loader = AkshareLoader()
+            # Test AkshareLoader method consistency
+            akshare_loader = AkshareLoader()
             list_result = akshare_loader.fetch_stock_list()
             data_result = akshare_loader.fetch_stock_data("000001.SZ")
 
@@ -190,16 +196,16 @@ class TestDataSourceSymbolUnificationE2E:
                 list_symbol = list_result['symbol'].iloc[0]
                 data_symbol = data_result['symbol'].iloc[0]
                 assert list_symbol == data_symbol, (
-                    f"AkshareLoader方法间symbol格式不一�? "
+                    f"AkshareLoader method symbol format inconsistent: "
                     f"{list_symbol} vs {data_symbol}"
                 )
 
     def test_symbol_format_regression_prevention(self) -> None:
-        """端到端回归测试：防止symbol格式回退�?位数字格�?""
+        """E2E regression test: prevent symbol format regression to 6-digit format"""
         with patch('trad_data.sources.baostock.baostock_loader.bs') as mock_bs, \
              patch('akshare.stock_zh_a_spot_em') as mock_spot:
 
-            # Mock数据设置
+            # Mock data setup
             mock_bs.login.return_value = Mock(error_code="0")
             mock_basic_result = Mock()
             mock_basic_result.error_code = "0"
@@ -217,36 +223,37 @@ class TestDataSourceSymbolUnificationE2E:
                 '代码': ['000001', '600000', '000002'],
                 '名称': ['平安银行', '浦发银行', '万科A'],
                 '最新价': [10.5, 11.2, 25.8],
-                '涨跌�?: [1.5, 2.1, -0.5],
-                '成交�?: [1000, 2000, 1500],
-                '成交�?: [10500, 22400, 38700]
+                '涨跌幅': [1.5, 2.1, -0.5],
+                '成交量': [1000, 2000, 1500],
+                '成交额': [10500, 22400, 38700]
             })
 
-            # 获取数据
+            # Get data
             baostock_loader = BaostockLoader()
             akshare_loader = AkshareLoader()
-            # 获取当前股票列表
+            # Get current stock list
             baostock_list = baostock_loader.load_stock_basic()
             akshare_list = akshare_loader.fetch_stock_list()
 
-            # 验证数据源返回有效数�?            assert baostock_list is not None and not baostock_list.empty, "BaostockLoader返回空数�?
-            assert akshare_list is not None and not akshare_list.empty, "AkshareLoader返回空数�?
+            # Verify data sources return valid data
+            assert baostock_list is not None and not baostock_list.empty, "BaostockLoader returns empty data"
+            assert akshare_list is not None and not akshare_list.empty, "AkshareLoader returns empty data"
 
-            # 回归验证：确保没�?位数字格式的symbol
+            # Regression verification: ensure no 6-digit format symbols
             for symbol in baostock_list['symbol']:
-                assert not symbol.isdigit(), f"BaostockLoader回退�?位数字格�? {symbol}"
-                assert len(symbol) > 6, f"BaostockLoader symbol长度不足: {symbol}"
+                assert not symbol.isdigit(), f"BaostockLoader regression to 6-digit format: {symbol}"
+                assert len(symbol) > 6, f"BaostockLoader symbol length insufficient: {symbol}"
 
             for symbol in akshare_list['symbol']:
-                assert not symbol.isdigit(), f"AkshareLoader回退�?位数字格�? {symbol}"
-                assert len(symbol) > 6, f"AkshareLoader symbol长度不足: {symbol}"
+                assert not symbol.isdigit(), f"AkshareLoader regression to 6-digit format: {symbol}"
+                assert len(symbol) > 6, f"AkshareLoader symbol length insufficient: {symbol}"
 
-            # 验证特定格式要求
+            # Verify specific format requirements
             expected_symbols = {'000001.SZ', '600000.SH', '000002.SZ'}
             actual_baostock_symbols = set(baostock_list['symbol'])
             actual_akshare_symbols = set(akshare_list['symbol'])
 
             assert expected_symbols.issubset(actual_baostock_symbols), \
-                f"BaostockLoader缺少预期symbol: {expected_symbols - actual_baostock_symbols}"
+                f"BaostockLoader missing expected symbols: {expected_symbols - actual_baostock_symbols}"
             assert expected_symbols.issubset(actual_akshare_symbols), \
-                f"AkshareLoader缺少预期symbol: {expected_symbols - actual_akshare_symbols}"
+                f"AkshareLoader missing expected symbols: {expected_symbols - actual_akshare_symbols}"

@@ -236,7 +236,7 @@ class StabilityBasedStrategy:
 
 class ModelSelector(UnifiedBaseManager):
     """模型选择器
-    
+
     提供统一的模型选择和管理功能，包括：
     - 模型候选池管理
     - 多种选择策略
@@ -252,7 +252,7 @@ class ModelSelector(UnifiedBaseManager):
         **kwargs,
     ):
         """初始化模型选择器
-        
+
         Args:
             config: 配置字典
             config_manager: 配置管理器
@@ -321,14 +321,14 @@ class ModelSelector(UnifiedBaseManager):
         status: ModelStatus = ModelStatus.CANDIDATE,
     ) -> bool:
         """注册模型到候选池
-        
+
         Args:
             model_id: 模型ID
             model_instance: 模型实例
             metadata: 元数据
             performance_metrics: 性能指标
             status: 模型状态
-            
+
         Returns:
             是否注册成功
 
@@ -359,7 +359,7 @@ class ModelSelector(UnifiedBaseManager):
         strategy: SelectionStrategy,
     ) -> None:
         """注册选择策略
-        
+
         Args:
             strategy_name: 策略名称
             strategy: 策略实例
@@ -375,12 +375,12 @@ class ModelSelector(UnifiedBaseManager):
         candidate_filter: dict[str, Any] | None = None,
     ) -> ModelInfo | None:
         """选择最佳模型
-        
+
         Args:
             criteria: 选择标准
             strategy_name: 策略名称
             candidate_filter: 候选者过滤条件
-            
+
         Returns:
             选中的模型信息
 
@@ -433,10 +433,10 @@ class ModelSelector(UnifiedBaseManager):
 
     def _get_candidates(self, filter_criteria: dict[str, Any] | None = None) -> list[ModelInfo]:
         """获取候选模型列表
-        
+
         Args:
             filter_criteria: 过滤条件
-            
+
         Returns:
             候选模型列表
 
@@ -473,10 +473,10 @@ class ModelSelector(UnifiedBaseManager):
 
     def activate_model(self, model_id: str) -> bool:
         """激活模型
-        
+
         Args:
             model_id: 模型ID
-            
+
         Returns:
             是否激活成功
 
@@ -501,10 +501,10 @@ class ModelSelector(UnifiedBaseManager):
 
     def deactivate_model(self, model_id: str) -> bool:
         """停用模型
-        
+
         Args:
             model_id: 模型ID
-            
+
         Returns:
             是否停用成功
 
@@ -537,11 +537,11 @@ class ModelSelector(UnifiedBaseManager):
         performance_metrics: dict[str, float],
     ) -> bool:
         """更新模型性能指标
-        
+
         Args:
             model_id: 模型ID
             performance_metrics: 性能指标
-            
+
         Returns:
             是否更新成功
 
@@ -575,10 +575,10 @@ class ModelSelector(UnifiedBaseManager):
 
     def get_model_info(self, model_id: str) -> dict[str, Any] | None:
         """获取模型信息
-        
+
         Args:
             model_id: 模型ID
-            
+
         Returns:
             模型信息字典
 
@@ -589,7 +589,7 @@ class ModelSelector(UnifiedBaseManager):
 
     def get_active_models(self) -> list[dict[str, Any]]:
         """获取活跃模型列表
-        
+
         Returns:
             活跃模型信息列表
 
@@ -602,11 +602,11 @@ class ModelSelector(UnifiedBaseManager):
         limit: int | None = None,
     ) -> list[dict[str, Any]]:
         """获取模型排名
-        
+
         Args:
             metric: 排名指标
             limit: 限制返回数量
-            
+
         Returns:
             排名列表
 
@@ -640,10 +640,10 @@ class ModelSelector(UnifiedBaseManager):
 
     def cleanup_old_models(self, force: bool = False) -> int:
         """清理旧模型
-        
+
         Args:
             force: 是否强制清理
-            
+
         Returns:
             清理的模型数量
 
@@ -672,10 +672,10 @@ class ModelSelector(UnifiedBaseManager):
 
     def get_selection_history(self, limit: int | None = None) -> list[dict[str, Any]]:
         """获取选择历史
-        
+
         Args:
             limit: 限制返回数量
-            
+
         Returns:
             选择历史列表
 
@@ -687,7 +687,7 @@ class ModelSelector(UnifiedBaseManager):
 
     def get_selection_statistics(self) -> dict[str, Any]:
         """获取选择统计信息
-        
+
         Returns:
             统计信息字典
 

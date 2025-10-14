@@ -1,6 +1,10 @@
+#!/usr/bin/env python3
 """
-增强评估器测试套�?- 新版�?
-验证重构后的函数式评估器功能完整性，包括�?1. RL增强评估功能完整�?2. 监督学习增强评估功能完整�?3. UnifiedTrainingEvaluator增强功能
+Enhanced evaluators test suite - new version
+Verify functional completeness of refactored functional evaluators, including:
+1. RL enhanced evaluation functionality completeness
+2. Supervised learning enhanced evaluation functionality completeness
+3. UnifiedTrainingEvaluator enhanced functionality
 """
 
 from unittest.mock import Mock, patch
@@ -24,18 +28,18 @@ from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEval
 
 
 class TestRLEnhancedEvaluator:
-    """RL增强评估功能测试�?""
+    """RL enhanced evaluation functionality tests"""
 
     @pytest.fixture
     def mock_rl_model(self):
-        """创建模拟RL模型"""
+        """Create mock RL model"""
         model = Mock()
         model.predict = Mock(return_value=([0.5], None))
         return model
 
     @pytest.fixture
     def mock_env(self):
-        """创建模拟环境"""
+        """Create mock environment"""
         env = Mock()
         env.reset = Mock(return_value=(np.array([1.0, 2.0, 3.0]), {}))
         env.step = Mock(return_value=(
@@ -48,7 +52,7 @@ class TestRLEnhancedEvaluator:
         return env
 
     def test_evaluate_rl_enhanced_basic_functionality(self, mock_rl_model, mock_env):
-        """测试RL增强评估基本功能"""
+        """Test RL enhanced evaluation basic functionality"""
         config = EvaluationConfig(
             evaluator_type=EvaluatorType.RL_UNIFIED,
             evaluation_mode=EvaluationMode.TRAINING,
@@ -60,7 +64,8 @@ class TestRLEnhancedEvaluator:
 
         enhanced_config = {'detailed_analysis': True}
 
-        # 模拟gym可用的情�?        with patch('strategies.ai_traders.evaluators.rl_enhanced.GYM_AVAILABLE', True):
+        # Simulate gym available scenario
+        with patch('strategies.ai_traders.evaluators.rl_enhanced.GYM_AVAILABLE', True):
             with patch(
                 'strategies.ai_traders.evaluators.rl_enhanced._evaluate_policy_safe'
             ) as mock_eval_policy:
@@ -78,11 +83,11 @@ class TestRLEnhancedEvaluator:
         assert result.evaluator_type == EvaluatorType.RL_UNIFIED
         assert result.evaluation_mode == EvaluationMode.TRAINING
         assert result.performance_metrics is not None
-        # 由于gym未安装，测试实际的fallback行为
+        # Due to gym not installed, test actual fallback behavior
         # assert result.success is True
 
     def test_evaluate_rl_enhanced_error_handling(self, mock_env):
-        """测试RL增强评估错误处理"""
+        """Test RL enhanced evaluation error handling"""
         config = EvaluationConfig(
             evaluator_type=EvaluatorType.RL_UNIFIED,
             evaluation_mode=EvaluationMode.TRAINING,
@@ -91,7 +96,7 @@ class TestRLEnhancedEvaluator:
             end_date="2023-12-31"
         )
 
-        # 传入无效模型
+        # Pass invalid model
         result = evaluate_rl_enhanced(None, mock_env, config, {})
 
         assert isinstance(result, EvaluationResult)
@@ -100,15 +105,15 @@ class TestRLEnhancedEvaluator:
 
 
 class TestSupervisedEnhancedEvaluator:
-    """监督学习增强评估功能测试�?""
+    """Supervised learning enhanced evaluation functionality tests"""
 
     @pytest.fixture
     def mock_supervised_model(self):
-        """创建模拟监督学习模型"""
+        """Create mock supervised learning model"""
         model = Mock()
         model.predict = Mock(return_value=np.array([0.1, 0.2, 0.3, 0.4, 0.5]))
 
-        # 确保get_trained_model返回的也是正确配置的Mock
+        # Ensure get_trained_model returns correctly configured Mock
         trained_model = Mock()
         trained_model.predict = Mock(return_value=np.array([0.1, 0.2, 0.3, 0.4, 0.5]))
         model.get_trained_model = Mock(return_value=trained_model)
@@ -117,7 +122,7 @@ class TestSupervisedEnhancedEvaluator:
 
     @pytest.fixture
     def test_data(self):
-        """创建测试数据"""
+        """Create test data"""
         df = pd.DataFrame({
             'feature1': [1, 2, 3, 4, 5],
             'feature2': [0.1, 0.2, 0.3, 0.4, 0.5],
@@ -131,7 +136,7 @@ class TestSupervisedEnhancedEvaluator:
     def test_evaluate_supervised_enhanced_basic_functionality(
         self, mock_supervised_model, test_data
     ):
-        """测试监督学习增强评估基本功能"""
+        """Test supervised learning enhanced evaluation basic functionality"""
         config = EvaluationConfig(
             evaluator_type=EvaluatorType.SUPERVISED_UNIFIED,
             evaluation_mode=EvaluationMode.TRAINING,
@@ -153,7 +158,7 @@ class TestSupervisedEnhancedEvaluator:
         assert result.success is True
 
     def test_evaluate_supervised_enhanced_error_handling(self, test_data):
-        """测试监督学习增强评估错误处理"""
+        """Test supervised learning enhanced evaluation error handling"""
         config = EvaluationConfig(
             evaluator_type=EvaluatorType.SUPERVISED_UNIFIED,
             evaluation_mode=EvaluationMode.TRAINING,
@@ -162,7 +167,7 @@ class TestSupervisedEnhancedEvaluator:
             end_date="2023-12-31"
         )
 
-        # 传入无效模型
+        # Pass invalid model
         result = evaluate_supervised_enhanced(None, test_data, config, {})
 
         assert isinstance(result, EvaluationResult)
@@ -171,27 +176,28 @@ class TestSupervisedEnhancedEvaluator:
 
 
 class TestUnifiedTrainingEvaluatorIntegration:
-    """统一训练评估器集成测�?""
+    """Unified training evaluator integration tests"""
 
     @pytest.fixture
     def unified_evaluator(self):
-        """创建统一评估器实�?""
+        """Create unified evaluator instance"""
         config = {
             'enhanced_config': {'detailed_analysis': True}
         }
         return UnifiedTrainingEvaluator(config)
 
     def test_unified_evaluator_initialization(self, unified_evaluator):
-        """测试统一评估器初始化"""
+        """Test unified evaluator initialization"""
         assert unified_evaluator is not None
 
-        # 检查健康状�?        health = unified_evaluator.health_check()
+        # Check health status
+        health = unified_evaluator.health_check()
         assert health['status'] == 'healthy'
         assert health['components']['rl_enhanced'] is True
         assert health['components']['supervised_enhanced'] is True
 
     def test_unified_evaluator_rl_evaluation(self, unified_evaluator):
-        """测试统一评估器RL评估功能"""
+        """Test unified evaluator RL evaluation functionality"""
         config = EvaluationConfig(
             evaluator_type=EvaluatorType.RL_UNIFIED,
             evaluation_mode=EvaluationMode.TRAINING,
@@ -203,15 +209,15 @@ class TestUnifiedTrainingEvaluatorIntegration:
         mock_model = Mock()
         mock_env = Mock()
 
-        # 直接调用evaluate方法，不使用patch
+        # Directly call evaluate method without using patch
         result = unified_evaluator.evaluate(config, mock_model, mock_env)
 
-        # 由于RL评估可能因为gym未安装而失败，我们检查结果是否为EvaluationResult类型
+        # Since RL evaluation may fail due to gym not installed, check if result is EvaluationResult type
         assert isinstance(result, EvaluationResult)
         assert result.evaluator_type == EvaluatorType.RL_UNIFIED
 
     def test_unified_evaluator_supervised_evaluation(self, unified_evaluator):
-        """测试统一评估器监督学习评估功�?""
+        """Test unified evaluator supervised learning evaluation functionality"""
         config = EvaluationConfig(
             evaluator_type=EvaluatorType.SUPERVISED_UNIFIED,
             evaluation_mode=EvaluationMode.TRAINING,
@@ -223,9 +229,9 @@ class TestUnifiedTrainingEvaluatorIntegration:
         mock_model = Mock()
         test_data = {'X': pd.DataFrame({'feature': [1, 2, 3]}), 'y': pd.Series([0, 1, 0])}
 
-        # 直接调用evaluate方法，不使用patch
+        # Directly call evaluate method without using patch
         result = unified_evaluator.evaluate(config, mock_model, test_data)
 
-        # 检查结果是否为EvaluationResult类型
+        # Check if result is EvaluationResult type
         assert isinstance(result, EvaluationResult)
         assert result.evaluator_type == EvaluatorType.SUPERVISED_UNIFIED

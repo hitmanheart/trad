@@ -1,6 +1,6 @@
 """可视化管理器工厂模块
 
-提供可视化管理器的单例创建和配置管理�?
+提供可视化管理器的单例创建和配置管理。
 """
 
 from typing import TYPE_CHECKING, Any
@@ -20,17 +20,20 @@ else:
 
 class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
     """可视化管理器工厂
-    
+
     继承自SingletonFactory，提供可视化管理器的单例创建，支持：
-    - 配置驱动的管理器初始�?    - 依赖注入和配置管�?    - 管理器实例的生命周期管理
+    - 配置驱动的管理器初始化
+    - 依赖注入和配置管理
+    - 管理器实例的生命周期管理
     """
 
     def get_config(self, key: str, default: Any = None) -> Any:
-        """获取配置�?
+        """获取配置值
         Args:
-            key: 配置�?            default: 默认�?            
+            key: 配置键
+            default: 默认值
         Returns:
-            配置�?
+            配置值
         """
         if not hasattr(self, "_config") or self._config is None:
             return default
@@ -38,16 +41,17 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
 
     def _create_instance(self, **kwargs: Any) -> "VisualizationManager":
         """创建可视化管理器实例
-        
+
         Args:
             **kwargs: 创建参数，支持：
                 - config: 直接配置字典
-                - config_manager: 配置管理器实�?                - 其他初始化参�?                
+                - config_manager: 配置管理器实例
+                - 其他初始化参数
         Returns:
             可视化管理器实例
-            
+
         Raises:
-            Exception: 创建失败时抛出异�?
+            Exception: 创建失败时抛出异常
 
         """
         from .visualization_manager import VisualizationManager
@@ -90,7 +94,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
 
     def get_manager_config(self) -> dict[str, Any]:
         """获取管理器配置
-        
+
         Returns:
             Dict[str, Any]: 管理器配置
 
@@ -107,10 +111,10 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
             return self._get_default_manager_config()
 
     def validate_manager_config(self, config: dict[str, Any]) -> bool:
-        """验证管理器配�?
+        """验证管理器配置
         Args:
             config: 要验证的配置
-            
+
         Returns:
             bool: 配置是否有效
 
@@ -134,7 +138,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
 
     def reset_manager(self, clear_cache: bool = True) -> None:
         """重置管理器
-        
+
         Args:
             clear_cache: 是否清理缓存
 
@@ -153,7 +157,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
             raise
 
     def _get_default_manager_config(self) -> dict[str, Any]:
-        """获取默认管理器配�?
+        """获取默认管理器配置
         Returns:
             Dict[str, Any]: 默认配置
         """
@@ -187,7 +191,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
 # 便捷函数
 def get_visualization_manager_factory() -> "VisualizationManagerFactory":
     """获取可视化管理器工厂实例
-    
+
     Returns:
         可视化管理器工厂单例
 
@@ -202,10 +206,11 @@ def get_visualization_manager(
     **kwargs: Any,
 ) -> "VisualizationManager":
     """获取可视化管理器实例
-    
+
     Args:
         config: 直接配置字典
-        config_manager: 配置管理器实�?        **kwargs: 其他初始化参�?        
+        config_manager: 配置管理器实例
+        **kwargs: 其他初始化参数
     Returns:
         可视化管理器实例
 

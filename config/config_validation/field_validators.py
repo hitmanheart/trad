@@ -11,11 +11,11 @@ class ConfigFieldValidator:
 
     def validate_required_fields(self, config: dict[str, Any], required_fields: list[str]) -> list[str]:
         """验证必填字段
-        
+
         Args:
             config: 配置数据
             required_fields: 必填字段列表
-            
+
         Returns:
             错误信息列表
 
@@ -32,11 +32,11 @@ class ConfigFieldValidator:
 
     def validate_field_types(self, config: dict[str, Any], type_rules: dict[str, type]) -> list[str]:
         """验证字段类型
-        
+
         Args:
             config: 配置数据
             type_rules: 类型规则字典 {字段名: 期望类型}
-            
+
         Returns:
             错误信息列表
 
@@ -56,11 +56,11 @@ class ConfigFieldValidator:
     def validate_numeric_ranges(self, config: dict[str, Any],
                               range_rules: dict[str, dict[str, float]]) -> list[str]:
         """验证数值范围
-        
+
         Args:
             config: 配置数据
             range_rules: 范围规则字典 {字段名: {"min": 最小值, "max": 最大值}}
-            
+
         Returns:
             错误信息列表
 
@@ -88,11 +88,11 @@ class ConfigFieldValidator:
     def validate_enum_values(self, config: dict[str, Any],
                            enum_rules: dict[str, list[Any]]) -> list[str]:
         """验证枚举值
-        
+
         Args:
             config: 配置数据
             enum_rules: 枚举规则字典 {字段名: [允许的值列表]}
-            
+
         Returns:
             错误信息列表
 
@@ -111,11 +111,11 @@ class ConfigFieldValidator:
     def validate_string_patterns(self, config: dict[str, Any],
                                pattern_rules: dict[str, str]) -> list[str]:
         """验证字符串模式
-        
+
         Args:
             config: 配置数据
             pattern_rules: 模式规则字典 {字段名: 正则表达式}
-            
+
         Returns:
             错误信息列表
 

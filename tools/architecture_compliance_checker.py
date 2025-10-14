@@ -28,7 +28,9 @@ class ArchitectureGuidanceChecker:
                 content = f.read()
                 # Use a broad regex pattern to find technology stack sections
                 tech_stack_match = re.search(
-                    r"技术栈.*?(.*?)架构", content, re.DOTALL | re.IGNORECASE,
+                    r"技术栈.*?(.*?)架构",
+                    content,
+                    re.DOTALL | re.IGNORECASE,
                 )
                 if not tech_stack_match:
                     return tech_stack
@@ -56,16 +58,17 @@ class ArchitectureGuidanceChecker:
                     content = f.read()
                     if "redis" not in content.lower():
                         suggestions.append(
-                            "建议: trad_data/data_cache.py 可以引入 Redis 来实现分布式缓存，"
-                            "提升缓存的灵活性和扩展性。",
+                            "Suggestion: trad_data/data_cache.py can introduce Redis to implement "
+                            "distributed caching, improving cache flexibility and scalability.",
                         )
                     if "mongo" not in content.lower():
                         suggestions.append(
-                            "建议: trad_data/data_cache.py 可以进一步整合 MongoDB 作为备选，"
-                            "提供更多样化的查询和管理功能。",
+                            "Suggestion: trad_data/data_cache.py can further integrate MongoDB "
+                            "as an alternative, providing more diverse query and management "
+                            "functions.",
                         )
             except Exception as e:
-                suggestions.append(f"警告: 无法读取 trad_data/data_cache.py: {e}")
+                suggestions.append(f"Warning: Unable to read trad_data/data_cache.py: {e}")
         return suggestions
 
     def check_config_compliance(self, tech_stack: dict[str, list[str]]) -> list[str]:
@@ -78,13 +81,17 @@ class ArchitectureGuidanceChecker:
                     compose_data = yaml.safe_load(f)
                     services = compose_data.get("services", {})
                     if "mongodb" in tech_stack["required_services"] and "mongo" not in services:
-                        violations.append("错误: docker-compose.yml 缺少 MongoDB 服务定义")
+                        violations.append(
+                            "Error: docker-compose.yml missing MongoDB service definition"
+                        )
                     if "redis" in tech_stack["required_services"] and "redis" not in services:
-                        violations.append("错误: docker-compose.yml 缺少 Redis 服务定义")
+                        violations.append(
+                            "Error: docker-compose.yml missing Redis service definition"
+                        )
             except Exception as e:
-                violations.append(f"警告: 无法解析 docker-compose.yml: {e}")
+                violations.append(f"Warning: Unable to parse docker-compose.yml: {e}")
         else:
-            violations.append("错误: 未找到 docker-compose.yml 文件")
+            violations.append("Error: docker-compose.yml file not found")
 
         config_path = self.project_root / "config" / "config.json"
         if config_path.exists():
@@ -92,13 +99,13 @@ class ArchitectureGuidanceChecker:
                 with open(config_path, encoding="utf-8") as f:
                     config_data = json.load(f)
                     if "mongodb" in tech_stack["database"] and "mongo" not in config_data:
-                        violations.append("错误: config.json 缺少 MongoDB 配置")
+                        violations.append("Error: config.json missing MongoDB configuration")
                     if "redis" in tech_stack["cache"] and "redis" not in config_data:
-                        violations.append("错误: config.json 缺少 Redis 配置")
+                        violations.append("Error: config.json missing Redis configuration")
             except Exception as e:
-                violations.append(f"警告: 无法解析 config.json: {e}")
+                violations.append(f"Warning: Unable to parse config.json: {e}")
         else:
-            violations.append("错误: 未找到 config/config.json 文件")
+            violations.append("Error: config/config.json file not found")
 
         return violations
 
@@ -108,23 +115,27 @@ class ArchitectureGuidanceChecker:
         required_dirs = ["trad_data/cache"]
         for rel_dir in required_dirs:
             if not (self.project_root / rel_dir).exists():
-                violations.append(f"错误: 缺少目录: {rel_dir}")
+                violations.append(f"Error: Missing directory: {rel_dir}")
         return violations
 
     def check_unused_directories(self) -> list[str]:
         """Check for unused directories"""
         warnings = []
         if (self.project_root / "cache").exists():
-            warnings.append("警告: 顶级 cache/ 目录可能已废弃，建议清理")
+            warnings.append(
+                "Warning: Top-level cache/ directory may be deprecated, consider cleaning up"
+            )
         if (self.project_root / "data_cache").exists():
-            warnings.append("警告: 顶级 data_cache/ 目录可能已废弃，建议清理")
+            warnings.append(
+                "Warning: Top-level data_cache/ directory may be deprecated, consider cleaning up"
+            )
         return warnings
 
     def run_guidance_check(self) -> dict[str, list[str]]:
         """Run architecture design compliance check"""
-        print("开始架构设计合规检查...")
+        print("Starting architecture design compliance check...")
         tech_stack = self.extract_tech_stack_from_readme()
-        print(f"从 README 提取技术栈: {tech_stack}")
+        print(f"Extracted tech stack from README: {tech_stack}")
 
         config_violations = self.check_config_compliance(tech_stack)
         dir_violations = self.check_directory_structure_compliance()
@@ -143,16 +154,21 @@ class ArchitectureGuidanceChecker:
         """Generate improvement recommendations"""
         recommendations = []
         if suggestions:
-            recommendations.append("设计改进建议:")
+            recommendations.append("Design improvement suggestions:")
             recommendations.extend([f"   - {s}" for s in suggestions])
         if warnings:
-            recommendations.append("清理/维护建议:")
+            recommendations.append("Cleanup/maintenance suggestions:")
             recommendations.extend([f"   - {w}" for w in warnings])
 
         if not recommendations:
-            recommendations.append("架构设计符合规范，无改进建议。")
+            recommendations.append(
+                "Architecture design complies with specifications, no improvement suggestions."
+            )
 
-        recommendations.append("\n注: README为设计依据，但允许讨论和在PR中说明差异和改进方案。")
+        recommendations.append(
+            "\nNote: README is the design basis, but discussions and explanations of differences "
+            "and improvements are allowed in PRs."
+        )
         return recommendations
 
 
@@ -164,28 +180,28 @@ def main():
         result = checker.run_guidance_check()
 
         print("\n" + "=" * 60)
-        print("架构设计合规检查报告")
+        print("Architecture Design Compliance Check Report")
         print("=" * 60)
 
         if result["violations"]:
-            print(f"\n发现 {len(result['violations'])} 项强制规范违反")
+            print(f"\nFound {len(result['violations'])} mandatory specification violations")
             for v in result["violations"]:
                 print(f"  - {v}")
         else:
-            print("\n未发现强制规范违反。")
+            print("\nNo mandatory specification violations found.")
 
         if result["recommendations"]:
-            print("\n建议改进:")
+            print("\nImprovement suggestions:")
             for rec in result["recommendations"]:
                 print(rec)
 
         return 0 if not result["violations"] else 1
 
     except FileNotFoundError as e:
-        print(f"\n错误: {e}")
+        print(f"\nError: {e}")
         return 1
     except Exception as e:
-        print(f"\n发生未知错误: {e}")
+        print(f"\nUnknown error occurred: {e}")
         return 1
 
 

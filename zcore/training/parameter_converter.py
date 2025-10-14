@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 class ParameterConverter:
     """参数转换工具
-    
+
     支持现有参数格式到统一格式的转换，提供向后兼容性。
     """
 
@@ -77,11 +77,11 @@ class ParameterConverter:
         algorithm_hint: str | None = None,
     ) -> tuple[TrainingConfig, ParameterMigrationInfo]:
         """将遗留配置转换为统一格式
-        
+
         Args:
             legacy_config: 遗留配置字典
             algorithm_hint: 算法类型提示
-            
+
         Returns:
             转换后的TrainingConfig和迁移信息
 
@@ -159,11 +159,11 @@ class ParameterConverter:
         algorithm: str | None = None,
     ) -> dict[str, Any]:
         """从统一配置中提取特定算法参数
-        
+
         Args:
             config: 统一训练配置
             algorithm: 目标算法类型（可选）
-            
+
         Returns:
             算法特定参数字典
 
@@ -369,10 +369,10 @@ class ParameterConverter:
     @staticmethod
     def validate_converted_config(config: TrainingConfig) -> list[str]:
         """验证转换后的配置
-        
+
         Args:
             config: 转换后的配置
-            
+
         Returns:
             验证警告列表
 
@@ -410,11 +410,11 @@ def convert_legacy_training_config(
     algorithm_hint: str | None = None,
 ) -> TrainingConfig:
     """便捷的遗留配置转换函数
-    
+
     Args:
         legacy_config: 遗留配置
         algorithm_hint: 算法提示
-        
+
     Returns:
         转换后的统一配置
 
@@ -439,11 +439,11 @@ def extract_algorithm_specific_params(
     algorithm: str | None = None,
 ) -> dict[str, Any]:
     """便捷的算法参数提取函数
-    
+
     Args:
         config: 统一配置
         algorithm: 目标算法
-        
+
     Returns:
         算法特定参数
 

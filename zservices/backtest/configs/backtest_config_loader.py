@@ -7,7 +7,8 @@ from zservices.monitoring.logging.log_config import get_logger
 
 
 class BacktestConfigLoader:
-    """Backtest configuration loader, responsible for loading and validating backtest configurations.
+    """Backtest configuration loader, responsible for loading and
+    validating backtest configurations.
     """
 
     def __init__(self, config_dir=None):
@@ -27,6 +28,7 @@ class BacktestConfigLoader:
 
         """
         if config_path is None:
+            config_path = self.default_config_path
             self.logger.info(f"Using default configuration: {config_path}")
         else:
             self.logger.info(f"Loading configuration: {config_path}")

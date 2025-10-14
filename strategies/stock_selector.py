@@ -8,10 +8,12 @@
 # 保持向后兼容的警告
 import warnings
 
-from .stock_selector_moe import *
+from .stock_selector_moe import StockSelector, create_stock_selector
 
 warnings.warn(
     "stock_selector.py 已重命名为 stock_selector_moe.py，请更新导入语句",
     DeprecationWarning,
     stacklevel=2,
 )
+
+__all__ = ["StockSelector", "create_stock_selector"]

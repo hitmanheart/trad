@@ -1,7 +1,7 @@
 {
   "training_config_examples": {
     "description": "训练配置示例 - 展示不同场景下的配置使用方法",
-    
+
     "basic_ppo_training": {
       "description": "基础PPO训练配置",
       "training": {
@@ -38,7 +38,7 @@
         }
       }
     },
-    
+
     "supervised_learning": {
       "description": "监督学习配置示例",
       "training": {
@@ -72,7 +72,7 @@
         }
       }
     },
-    
+
     "sac_training": {
       "description": "SAC算法训练配置",
       "training": {
@@ -107,7 +107,7 @@
         }
       }
     },
-    
+
     "parameter_conversion_example": {
       "description": "参数转换功能示例 - 展示如何使用别名和映射",
       "training": {
@@ -150,7 +150,7 @@
         }
       }
     },
-    
+
     "multi_algorithm_config": {
       "description": "多算法配置示例 - 包含所有算法的参数",
       "training": {
@@ -204,7 +204,7 @@
         }
       }
     },
-    
+
     "production_config": {
       "description": "生产环境配置示例 - 包含完整的日志和保存配置",
       "training": {
@@ -279,7 +279,7 @@
         }
       }
     },
-    
+
     "debug_config": {
       "description": "调试配置示例 - 快速验证和调试",
       "training": {
@@ -330,7 +330,7 @@
       }
     }
   },
-  
+
   "usage_instructions": {
     "description": "使用说明",
     "steps": [

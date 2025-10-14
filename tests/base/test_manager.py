@@ -11,7 +11,7 @@ from .test_mixins import TestSetupMixin
 
 class TestManager(TestSetupMixin):
     """测试管理器
-    
+
     负责管理整个测试会话的生命周期，提供统一的测试环境管理功能
     """
 
@@ -28,9 +28,11 @@ class TestManager(TestSetupMixin):
             return
 
         try:
-            # 调用父类的环境设�?            super().setup_test_environment()
+            # 调用父类的环境设置
+            super().setup_test_environment()
 
-            # 初始化测试结果记�?            self.test_results.clear()
+            # 初始化测试结果记录
+            self.test_results.clear()
             self.failed_tests.clear()
 
             self.setup_complete = True
@@ -43,7 +45,8 @@ class TestManager(TestSetupMixin):
     def cleanup_test_environment(self) -> None:
         """清理测试环境"""
         try:
-            # 调用父类的环境清�?            super().cleanup_test_environment()
+            # 调用父类的环境清理
+            super().cleanup_test_environment()
 
             # 清理测试结果
             self.test_results.clear()
@@ -55,9 +58,11 @@ class TestManager(TestSetupMixin):
         except Exception as e:
             self.logger.error(f"测试环境清理失败: {e}")
 
-    def record_test_result(self, test_name: str, result: str, duration: float = 0.0, **kwargs) -> None:
+    def record_test_result(
+        self, test_name: str, result: str, duration: float = 0.0, **kwargs
+    ) -> None:
         """记录测试结果
-        
+
         Args:
             test_name: 测试名称
             result: 测试结果 (passed/failed/skipped)
@@ -80,7 +85,7 @@ class TestManager(TestSetupMixin):
 
     def handle_test_failure(self, test_name: str, error: Exception, traceback_info: str) -> None:
         """处理测试失败
-        
+
         Args:
             test_name: 失败的测试名称
             error: 异常对象
@@ -101,15 +106,19 @@ class TestManager(TestSetupMixin):
 
     def get_test_summary(self) -> dict[str, Any]:
         """获取测试摘要
-        
+
         Returns:
             Dict: 包含测试统计信息的字典
 
         """
         total_tests = len(self.test_results)
-        passed_tests = sum(1 for result in self.test_results.values() if result["result"] == "passed")
+        passed_tests = sum(
+            1 for result in self.test_results.values() if result["result"] == "passed"
+        )
         failed_tests = len(self.failed_tests)
-        skipped_tests = sum(1 for result in self.test_results.values() if result["result"] == "skipped")
+        skipped_tests = sum(
+            1 for result in self.test_results.values() if result["result"] == "skipped"
+        )
 
         return {
             "total": total_tests,
@@ -121,16 +130,17 @@ class TestManager(TestSetupMixin):
 
     def create_test_instance(self, test_class_name: str) -> BaseTestCase | None:
         """创建测试实例
-        
+
         Args:
             test_class_name: 测试类名称
-            
+
         Returns:
             BaseTestCase: 测试实例，如果创建失败返回None
 
         """
         try:
-            # 这里可以根据需要动态创建测试实�?            # 目前返回基础测试实例
+            # 这里可以根据需要动态创建测试实例
+            # 目前返回基础测试实例
             return BaseTestCase()
         except Exception as e:
             self.logger.error(f"创建测试实例失败: {test_class_name}, 错误: {e}")
@@ -138,7 +148,7 @@ class TestManager(TestSetupMixin):
 
     def is_setup_complete(self) -> bool:
         """检查测试环境是否已设置完成
-        
+
         Returns:
             bool: 如果环境已设置完成返回True, 否则返回False
 

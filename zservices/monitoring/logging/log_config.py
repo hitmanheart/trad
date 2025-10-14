@@ -31,7 +31,7 @@ class JsonFormatter(logging.Formatter):
 
 
 class LogConfig:
-    """统一日志配置（小巧可扩展级别�?""
+    """统一日志配置（小巧可扩展级别）"""
 
     def __init__(self) -> None:
         self.log_dir = os.path.join(os.getcwd(), "logs")
@@ -53,7 +53,8 @@ class LogConfig:
         console_handler.setFormatter(console_formatter)
         root_logger.addHandler(console_handler)
 
-        # 文件处理程序（结构化JSON格式�?        try:
+        # 文件处理程序（结构化JSON格式）
+        try:
             log_file = os.path.join(self.log_dir, "app.log")
             file_handler = RotatingFileHandler(
                 log_file,
@@ -85,7 +86,7 @@ def get_logger(name: str) -> logging.Logger:
 
 
 def get_decision_logger() -> logging.Logger:
-    """获取决策日志记录�? 用于记录策略决策过程"""
+    """获取决策日志记录器，用于记录策略决策过程"""
     return get_logger("decision")
 
 

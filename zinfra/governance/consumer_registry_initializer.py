@@ -298,10 +298,10 @@ class ConsumerRegistryInitializer:
 
     def initialize_consumer(self, consumer_id: str) -> bool:
         """Initialize specified consumer
-        
+
         Args:
             consumer_id: Consumer ID
-            
+
         Returns:
             Whether initialization was successful
 
@@ -339,10 +339,10 @@ class ConsumerRegistryInitializer:
 
     def get_consumer_definition(self, consumer_id: str) -> DataConsumerMapping | None:
         """Get consumer definition by ID
-        
+
         Args:
             consumer_id: Consumer ID
-            
+
         Returns:
             Consumer definition or None if not exists
 

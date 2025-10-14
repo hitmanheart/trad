@@ -1,7 +1,11 @@
 """
-增强评估管道端到端测�?
-验证从模型输入到指标产出的完整评估流程，确保�?1. RL和监督学习评估管道完整�?2. 40字段指标体系正确产出
-3. 评估结果持久化和可追溯�?"""
+E2E tests for enhanced evaluation pipeline
+
+Verify the complete evaluation process from model input to metric output, ensuring:
+1. Completeness of RL and supervised learning evaluation pipelines
+2. Correct output of 40-field metric system
+3. Persistence and traceability of evaluation results
+"""
 
 import json
 import os
@@ -19,11 +23,11 @@ from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEval
 
 
 class TestEnhancedEvaluationPipeline:
-    """增强评估管道端到端测�?""
+    """E2E tests for enhanced evaluation pipeline"""
 
     @pytest.fixture
     def temp_artifacts_dir(self):
-        """创建临时工件目录"""
+        """Create temporary artifacts directory"""
         with tempfile.TemporaryDirectory() as temp_dir:
             artifacts_dir = os.path.join(temp_dir, "artifacts", "evaluation", datetime.now().strftime("%Y%m%d"))
             os.makedirs(artifacts_dir, exist_ok=True)
@@ -31,7 +35,7 @@ class TestEnhancedEvaluationPipeline:
 
     @pytest.fixture
     def enhanced_evaluator_config(self):
-        """增强评估器配�?""
+        """Enhanced evaluator configuration"""
         return {
             "enable_rl_evaluation": True,
             "enable_supervised_evaluation": True,
@@ -44,7 +48,7 @@ class TestEnhancedEvaluationPipeline:
 
     @pytest.fixture
     def mock_rl_model(self):
-        """创建模拟RL模型"""
+        """Create mock RL model"""
         model = Mock()
         model.predict = Mock(return_value=([np.random.uniform(-1, 1)], None))
         model.__class__.__name__ = "MockRLModel"
@@ -52,15 +56,16 @@ class TestEnhancedEvaluationPipeline:
 
     @pytest.fixture
     def mock_supervised_model(self):
-        """创建模拟监督学习模型"""
+        """Create mock supervised learning model"""
         model = Mock()
-        # 模拟预测结果：价格变化方�?        model.predict = Mock(return_value=np.random.uniform(-0.1, 0.1, 20))
+        # Mock prediction result: price change direction
+        model.predict = Mock(return_value=np.random.uniform(-0.1, 0.1, 20))
         model.__class__.__name__ = "MockSupervisedModel"
         return model
 
     @pytest.fixture
     def mock_trading_env(self):
-        """创建模拟交易环境"""
+        """Create mock trading environment"""
         env = Mock()
 
         def reset_side_effect():
@@ -69,7 +74,7 @@ class TestEnhancedEvaluationPipeline:
         def step_side_effect(action):
             observation = np.random.normal(0, 1, 10)
             reward = np.random.normal(0, 10)
-            done = np.random.random() < 0.1  # 10%概率结束
+            done = np.random.random() < 0.1  # 10% probability of ending
             truncated = False
             info = {
                 "portfolio_value": 10000 + np.random.normal(0, 500),
@@ -84,12 +89,12 @@ class TestEnhancedEvaluationPipeline:
 
     @pytest.fixture
     def test_market_data(self):
-        """创建测试市场数据"""
+        """Create test market data"""
         dates = pd.date_range("2024-01-01", periods=100, freq="D")
-        np.random.seed(42)  # 固定随机种子
+        np.random.seed(42)  # Fix random seed
 
-        # 生成模拟价格数据
-        returns = np.random.normal(0.001, 0.02, 100)  # 日收益率
+        # Generate simulated price data
+        returns = np.random.normal(0.001, 0.02, 100)  # Daily returns
         prices = [100.0]
         for ret in returns:
             prices.append(prices[-1] * (1 + ret))
@@ -105,11 +110,11 @@ class TestEnhancedEvaluationPipeline:
         return market_data
 
     def test_end_to_end_rl_evaluation_pipeline(self, enhanced_evaluator_config, mock_rl_model, mock_trading_env, temp_artifacts_dir):
-        """端到端RL评估管道测试"""
-        # 初始化增强评估器
+        """End-to-end RL evaluation pipeline test"""
+        # Initialize enhanced evaluator
         evaluator = UnifiedTrainingEvaluator(config=enhanced_evaluator_config)
 
-        # 执行RL评估
+        # Execute RL evaluation
         if evaluator.rl_evaluator is not None:
             result = evaluator.evaluate_rl_enhanced(
                 model=mock_rl_model,
@@ -117,35 +122,37 @@ class TestEnhancedEvaluationPipeline:
                 episodes=5
             )
 
-            # 验证评估结果结构
+            # Verify evaluation result structure
             assert isinstance(result, EvaluationResult)
             assert result.success is True
             assert result.evaluator_type == EvaluatorType.SSOT
             assert result.evaluation_mode == EvaluationMode.TRAINING
 
-            # 验证指标完整�?            assert isinstance(result.metrics, PerformanceMetrics)
+            # Verify metric completeness
+            assert isinstance(result.metrics, PerformanceMetrics)
             metrics_dict = result.metrics.to_dict()
-            assert len(metrics_dict) == 40, f"指标数量应为40，实际为{len(metrics_dict)}"
+            assert len(metrics_dict) == 40, f"Metric count should be 40, actual is {len(metrics_dict)}"
 
-            # 验证RL专用指标
+            # Verify RL-specific metrics
             assert result.metrics.mean_reward is not None
             assert result.metrics.std_reward is not None
             assert isinstance(result.metrics.mean_reward, float)
             assert isinstance(result.metrics.std_reward, float)
 
-            # 验证核心交易指标
+            # Verify core trading metrics
             assert result.metrics.total_return is not None
             assert result.metrics.volatility is not None
             assert result.metrics.sharpe_ratio is not None
             assert result.metrics.max_drawdown is not None
 
-            # 验证交易统计一致�?            if result.metrics.total_trades > 0:
+            # Verify trading statistics consistency
+            if result.metrics.total_trades > 0:
                 assert result.metrics.total_trades == (result.metrics.winning_trades + result.metrics.losing_trades)
                 assert 0 <= result.metrics.win_rate <= 1
 
     def test_end_to_end_supervised_evaluation_pipeline(self, enhanced_evaluator_config, mock_supervised_model, test_market_data, temp_artifacts_dir):
-        """端到端监督学习评估管道测�?""
-        # 准备测试数据
+        """End-to-end supervised learning evaluation pipeline test"""
+        # Prepare test data
         X_test = test_market_data[["close", "volume"]].values[-20:]
         y_test = test_market_data["close"].pct_change().dropna().values[-20:]
 
@@ -155,54 +162,55 @@ class TestEnhancedEvaluationPipeline:
             "price_data": test_market_data.tail(20)
         }
 
-        # 初始化增强评估器
+        # Initialize enhanced evaluator
         evaluator = UnifiedTrainingEvaluator(config=enhanced_evaluator_config)
 
-        # 执行监督学习评估
+        # Execute supervised learning evaluation
         if evaluator.supervised_evaluator is not None:
             result = evaluator.evaluate_supervised_enhanced(
                 model=mock_supervised_model,
                 test_data=test_data
             )
 
-            # 验证评估结果结构
+            # Verify evaluation result structure
             assert isinstance(result, EvaluationResult)
             assert result.success is True
 
-            # 验证指标完整�?            assert isinstance(result.metrics, PerformanceMetrics)
+            # Verify metric completeness
+            assert isinstance(result.metrics, PerformanceMetrics)
             metrics_dict = result.metrics.to_dict()
-            assert len(metrics_dict) == 40, f"指标数量应为40，实际为{len(metrics_dict)}"
+            assert len(metrics_dict) == 40, f"Metric count should be 40, actual is {len(metrics_dict)}"
 
-            # 验证预测准确性指标（通过metadata传递）
+            # Verify prediction accuracy metrics (passed through metadata)
             if hasattr(result, 'metadata') and result.metadata:
                 prediction_metrics = result.metadata.get('prediction_accuracy', {})
                 assert 'mse' in prediction_metrics or 'mae' in prediction_metrics
 
-            # 验证交易模拟指标
+            # Verify trading simulation metrics
             assert result.metrics.total_return is not None
             assert result.metrics.volatility is not None
             assert isinstance(result.metrics.total_return, float)
             assert isinstance(result.metrics.volatility, float)
 
     def test_end_to_end_model_comparison_pipeline(self, enhanced_evaluator_config, mock_rl_model, mock_supervised_model, test_market_data, temp_artifacts_dir):
-        """端到端模型比较管道测�?""
-        # 准备多个模型
+        """End-to-end model comparison pipeline test"""
+        # Prepare multiple models
         models = [mock_rl_model, mock_supervised_model]
 
-        # 准备测试数据
+        # Prepare test data
         test_data = {
             "X_test": test_market_data[["close", "volume"]].values[-20:],
             "y_test": test_market_data["close"].pct_change().dropna().values[-20:],
             "price_data": test_market_data.tail(20)
         }
 
-        # 初始化增强评估器
+        # Initialize enhanced evaluator
         evaluator = UnifiedTrainingEvaluator(config=enhanced_evaluator_config)
 
-        # 执行模型比较
+        # Execute model comparison
         if evaluator.model_comparator is not None:
             with patch.object(evaluator, 'evaluate') as mock_eval:
-                # 模拟评估结果
+                # Mock evaluation results
                 def mock_evaluation(config, model_or_engine, test_data):
                     return EvaluationResult(
                         evaluator_type=EvaluatorType.SSOT,
@@ -220,16 +228,17 @@ class TestEnhancedEvaluationPipeline:
 
                 comparison_results = evaluator.compare_models(models, test_data)
 
-                # 验证比较结果结构
+                # Verify comparison result structure
                 assert isinstance(comparison_results, dict)
                 assert len(comparison_results) == len(models)
 
-                # 验证每个模型的评估结�?                for _model_name, result in comparison_results.items():
+                # Verify evaluation results for each model
+                for _model_name, result in comparison_results.items():
                     assert isinstance(result, EvaluationResult)
                     assert result.success is True
                     assert isinstance(result.performance_metrics, PerformanceMetrics)
 
-                # 获取评估摘要
+                # Get evaluation summary
                 summary = evaluator.get_evaluation_summary(comparison_results)
                 assert isinstance(summary, pd.DataFrame)
                 assert len(summary) == len(models)
@@ -237,21 +246,21 @@ class TestEnhancedEvaluationPipeline:
                 assert "sharpe_ratio" in summary.columns
 
     def test_evaluation_result_persistence(self, enhanced_evaluator_config, mock_rl_model, mock_trading_env, temp_artifacts_dir):
-        """测试评估结果持久�?""
+        """Test evaluation result persistence"""
         evaluator = UnifiedTrainingEvaluator(config=enhanced_evaluator_config)
 
         if evaluator.rl_evaluator is not None:
-            # 执行评估
+            # Execute evaluation
             result = evaluator.evaluate_rl_enhanced(
                 model=mock_rl_model,
                 env=mock_trading_env,
                 episodes=3
             )
 
-            # 模拟保存评估结果
+            # Mock saving evaluation results
             result_file = os.path.join(temp_artifacts_dir, "rl_evaluation_result.json")
 
-            # 保存结果
+            # Save results
             result_data = {
                 "timestamp": datetime.now().isoformat(),
                 "model_type": "RL",
@@ -264,10 +273,10 @@ class TestEnhancedEvaluationPipeline:
             with open(result_file, 'w', encoding='utf-8') as f:
                 json.dump(result_data, f, indent=2, ensure_ascii=False)
 
-            # 验证文件存在
+            # Verify file exists
             assert os.path.exists(result_file)
 
-            # 验证文件内容
+            # Verify file content
             with open(result_file, encoding='utf-8') as f:
                 loaded_data = json.load(f)
 
@@ -277,30 +286,32 @@ class TestEnhancedEvaluationPipeline:
             assert len(loaded_data["metrics"]) == 40
 
     def test_evaluation_traceability(self, enhanced_evaluator_config, mock_rl_model, mock_trading_env):
-        """测试评估可追溯�?""
+        """Test evaluation traceability"""
         evaluator = UnifiedTrainingEvaluator(config=enhanced_evaluator_config)
 
         if evaluator.rl_evaluator is not None:
-            # 执行评估
+            # Execute evaluation
             result = evaluator.evaluate_rl_enhanced(
                 model=mock_rl_model,
                 env=mock_trading_env,
                 episodes=3
             )
 
-            # 验证评估结果包含可追溯信�?            assert result.timestamp is not None
+            # Verify evaluation result contains traceability information
+            assert result.timestamp is not None
             assert isinstance(result.timestamp, datetime)
 
-            # 验证缓存中存储了结果
+            # Verify results are stored in cache
             cached_results = evaluator.get_cached_results()
             assert isinstance(cached_results, dict)
 
     def test_performance_metrics_accuracy_validation(self, enhanced_evaluator_config):
-        """测试性能指标计算准确性验�?""
+        """Test performance metrics calculation accuracy validation"""
         evaluator = UnifiedTrainingEvaluator(config=enhanced_evaluator_config)
 
         if evaluator.rl_evaluator is not None:
-            # 创建已知结果的测试数�?            portfolio_values = [10000, 10100, 10200, 10150, 10300, 10250]
+            # Create test data with known results
+            portfolio_values = [10000, 10100, 10200, 10150, 10300, 10250]
             portfolio_history = pd.DataFrame({
                 "portfolio_value": portfolio_values,
                 "timestamp": pd.date_range("2024-01-01", periods=len(portfolio_values), freq="D")
@@ -312,14 +323,15 @@ class TestEnhancedEvaluationPipeline:
                 {"action": "buy", "quantity": 50, "price": 51.0, "profit": -50},
             ]
 
-            # 计算指标
+            # Calculate metrics
             metrics = evaluator.rl_evaluator.calculate_rl_metrics(portfolio_history, trade_history)
 
-            # 验证总收益率
+            # Verify total return
             expected_total_return = (portfolio_values[-1] - portfolio_values[0]) / portfolio_values[0]
             assert abs(metrics.total_return - expected_total_return) < 1e-6
 
-            # 验证最大回�?            peak = portfolio_values[0]
+            # Verify maximum drawdown
+            peak = portfolio_values[0]
             max_dd = 0
             for value in portfolio_values:
                 if value > peak:
@@ -330,17 +342,18 @@ class TestEnhancedEvaluationPipeline:
 
             assert abs(metrics.max_drawdown - max_dd) < 1e-6
 
-            # 验证交易统计
+            # Verify trading statistics
             assert metrics.total_trades == len(trade_history)
             winning_trades = sum(1 for trade in trade_history if trade["profit"] > 0)
             assert metrics.winning_trades == winning_trades
             assert metrics.losing_trades == len(trade_history) - winning_trades
 
     def test_error_handling_and_recovery(self, enhanced_evaluator_config, mock_rl_model):
-        """测试错误处理和恢复机�?""
+        """Test error handling and recovery mechanism"""
         evaluator = UnifiedTrainingEvaluator(config=enhanced_evaluator_config)
 
-        # 测试无效环境的处�?        invalid_env = None
+        # Test handling of invalid environment
+        invalid_env = None
 
         if evaluator.rl_evaluator is not None:
             try:
@@ -349,13 +362,15 @@ class TestEnhancedEvaluationPipeline:
                     env=invalid_env,
                     episodes=1
                 )
-                # 应该返回失败结果而不是抛出异�?                assert isinstance(result, EvaluationResult)
+                # Should return failure result instead of throwing exception
+                assert isinstance(result, EvaluationResult)
                 assert result.success is False
             except Exception as e:
-                # 如果抛出异常，应该是预期的类�?                assert isinstance(e, (ValueError, TypeError, AttributeError))
+                # If exception is thrown, it should be of expected type
+                assert isinstance(e, (ValueError, TypeError, AttributeError))
 
     def test_concurrent_evaluation_safety(self, enhanced_evaluator_config, mock_rl_model, mock_trading_env):
-        """测试并发评估安全�?""
+        """Test concurrent evaluation safety"""
         import threading
 
         evaluator = UnifiedTrainingEvaluator(config=enhanced_evaluator_config)
@@ -374,63 +389,69 @@ class TestEnhancedEvaluationPipeline:
             except Exception as e:
                 errors.append(e)
 
-        # 启动多个并发评估
+        # Start multiple concurrent evaluations
         threads = []
         for _ in range(3):
             thread = threading.Thread(target=run_evaluation)
             threads.append(thread)
             thread.start()
 
-        # 等待所有线程完�?        for thread in threads:
+        # Wait for all threads to complete
+        for thread in threads:
             thread.join(timeout=10)
 
-        # 验证结果
-        assert len(errors) == 0, f"并发评估出现错误: {errors}"
+        # Verify results
+        assert len(errors) == 0, f"Concurrent evaluation errors: {errors}"
         if len(results) > 0:
             for result in results:
                 assert isinstance(result, EvaluationResult)
 
 
 class TestEvaluationQualityGates:
-    """评估质量闸门测试"""
+    """Evaluation quality gates tests"""
 
     def test_metrics_completeness_gate(self):
-        """测试指标完整性闸�?""
+        """Test metrics completeness gate"""
         metrics = PerformanceMetrics()
 
-        # 验证40字段完整�?        metrics_dict = metrics.to_dict()
-        assert len(metrics_dict) == 40, "指标完整性闸门失败：字段数量不足40�?
+        # Verify 40-field completeness
+        metrics_dict = metrics.to_dict()
+        assert len(metrics_dict) == 40, "Metrics completeness gate failed: insufficient field count"
 
-        # 验证关键指标组存�?        required_groups = [
-            ["total_return", "annualized_return", "cumulative_return"],  # 收益指标
-            ["volatility", "max_drawdown", "sharpe_ratio"],  # 风险指标
-            ["win_rate", "total_trades", "winning_trades"],  # 交易统计
-            ["mean_reward", "std_reward", "policy_entropy"],  # RL专用
+        # Verify existence of key metric groups
+        required_groups = [
+            ["total_return", "annualized_return", "cumulative_return"],  # Return metrics
+            ["volatility", "max_drawdown", "sharpe_ratio"],  # Risk metrics
+            ["win_rate", "total_trades", "winning_trades"],  # Trading statistics
+            ["mean_reward", "std_reward", "policy_entropy"],  # RL-specific
         ]
 
         for group in required_groups:
             for field in group:
-                assert hasattr(metrics, field), f"缺少关键指标: {field}"
+                assert hasattr(metrics, field), f"Missing key metric: {field}"
 
     def test_calculation_accuracy_gate(self):
-        """测试计算准确性闸�?""
-        # 使用已知数据验证计算准确�?        portfolio_values = [10000, 10500, 9800, 11000]
+        """Test calculation accuracy gate"""
+        # Use known data to verify calculation accuracy
+        portfolio_values = [10000, 10500, 9800, 11000]
         returns = np.diff(portfolio_values) / portfolio_values[:-1]
 
-        # 手工计算预期�?        expected_total_return = (portfolio_values[-1] - portfolio_values[0]) / portfolio_values[0]
+        # Manually calculate expected values
+        expected_total_return = (portfolio_values[-1] - portfolio_values[0]) / portfolio_values[0]
         expected_volatility = np.std(returns, ddof=1)
 
-        # 创建指标实例
+        # Create metrics instance
         metrics = PerformanceMetrics(
             total_return=expected_total_return,
             volatility=expected_volatility
         )
 
-        # 验证计算准确性（容差1e-6�?        assert abs(metrics.total_return - expected_total_return) < 1e-6
+        # Verify calculation accuracy (tolerance 1e-6)
+        assert abs(metrics.total_return - expected_total_return) < 1e-6
         assert abs(metrics.volatility - expected_volatility) < 1e-6
 
     def test_business_logic_consistency_gate(self):
-        """测试业务逻辑一致性闸�?""
+        """Test business logic consistency gate"""
         metrics = PerformanceMetrics(
             total_trades=100,
             winning_trades=65,
@@ -438,11 +459,13 @@ class TestEvaluationQualityGates:
             win_rate=0.65
         )
 
-        # 验证交易统计一致�?        assert metrics.total_trades == metrics.winning_trades + metrics.losing_trades
+        # Verify trading statistics consistency
+        assert metrics.total_trades == metrics.winning_trades + metrics.losing_trades
         expected_win_rate = metrics.winning_trades / metrics.total_trades
         assert abs(metrics.win_rate - expected_win_rate) < 1e-6
 
-        # 验证风险指标合理�?        metrics.max_drawdown = 0.15
+        # Verify reasonableness of risk metrics
+        metrics.max_drawdown = 0.15
         metrics.volatility = 0.20
         assert 0 <= metrics.max_drawdown <= 1
         assert metrics.volatility >= 0

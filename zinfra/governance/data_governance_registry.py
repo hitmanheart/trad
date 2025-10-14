@@ -77,7 +77,7 @@ class TushareApiInfo:
 @dataclass(frozen=True)
 class DataRegistryEntry:
     """Data registry entry
-    
+
     Defines complete information for a data type including API interface,
     field mapping, quality rules, etc.
     """
@@ -134,7 +134,7 @@ class DataConsumerInfo:
 @dataclass(frozen=True)
 class DataConsumerMapping:
     """Data consumer relationship mapping entry
-    
+
     Defines the relationship between data consumers and data types,
     including usage patterns, access frequency, performance requirements, etc.
     """
@@ -157,7 +157,7 @@ class DataConsumerMapping:
 
 class DataGovernanceManager:
     """Data governance manager
-    
+
     Core class for data governance system, responsible for:
     - Data type registration and management
     - Consumer relationship management
@@ -189,7 +189,7 @@ class DataGovernanceManager:
 
     def register_tushare_data_type(self, registry_entry: DataRegistryEntry) -> None:
         """Register Tushare data type
-        
+
         Args:
             registry_entry: Tushare data registry entry
 
@@ -218,7 +218,7 @@ class DataGovernanceManager:
 
     def register_data_consumer(self, consumer_mapping: DataConsumerMapping) -> None:
         """Register data consumption relationship
-        
+
         Args:
             consumer_mapping: Data consumption relationship mapping
 
@@ -244,10 +244,10 @@ class DataGovernanceManager:
 
     def get_tushare_registry_entry(self, data_type: DataType) -> DataRegistryEntry | None:
         """Get Tushare data registration information
-        
+
         Args:
             data_type: Data type
-            
+
         Returns:
             Tushare data registry entry or None if not exists
 
@@ -256,10 +256,10 @@ class DataGovernanceManager:
 
     def get_consumers_by_data_type(self, data_type: DataType) -> list[DataConsumerMapping]:
         """Get all consumers using specified data type
-        
+
         Args:
             data_type: Data type
-            
+
         Returns:
             Consumer mapping list
 
@@ -271,7 +271,7 @@ class DataGovernanceManager:
 
     def get_all_consumer_mappings(self) -> list[DataConsumerMapping]:
         """Get all consumer mappings
-        
+
         Returns:
             All consumer mapping list
 
@@ -284,7 +284,7 @@ class DataGovernanceManager:
 
     def get_data_governance_summary(self) -> dict[str, Any]:
         """Get data governance overview information
-        
+
         Returns:
             Dictionary containing registration statistics and consumer relationship statistics
 
@@ -324,10 +324,10 @@ class DataGovernanceManager:
 
     def validate_data_coverage(self) -> dict[str, Any]:
         """Validate data coverage
-        
+
         Check if there are data types needed by consumers but not registered,
         or registered data types with no consumers
-        
+
         Returns:
             Validation result dictionary
 
@@ -388,7 +388,7 @@ class DataGovernanceManager:
         permissions: set[str],
     ) -> None:
         """Configure data access permissions
-        
+
         Args:
             consumer_id: Consumer ID
             data_type: Data type
@@ -424,12 +424,12 @@ class DataGovernanceManager:
         operation: str,
     ) -> bool:
         """Check data access permissions
-        
+
         Args:
             consumer_id: Consumer ID
             data_type: Data type
             operation: Operation type (read, write, delete, admin)
-            
+
         Returns:
             Whether permission exists
 
@@ -487,7 +487,7 @@ class DataGovernanceManager:
 
     def configure_audit_rule(self, data_type: DataType, rule_config: dict[str, Any]) -> None:
         """Configure audit rules
-        
+
         Args:
             data_type: Data type
             rule_config: Audit rule configuration
@@ -510,10 +510,10 @@ class DataGovernanceManager:
 
     def get_audit_rules(self, data_type: DataType) -> dict[str, Any]:
         """Get audit rules
-        
+
         Args:
             data_type: Data type
-            
+
         Returns:
             Audit rule configuration
 
@@ -522,7 +522,7 @@ class DataGovernanceManager:
 
     def monitor_data_access_patterns(self) -> dict[str, Any]:
         """Monitor data access patterns
-        
+
         Returns:
             Access pattern analysis report
 
@@ -565,7 +565,7 @@ class DataGovernanceManager:
 
     def get_access_permission_overview(self) -> dict[str, Any]:
         """Get access permission overview
-        
+
         Returns:
             Access permission overview information
 

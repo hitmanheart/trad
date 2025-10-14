@@ -31,14 +31,14 @@ class IMarketEnvJudge(Protocol):
         timestamp: datetime | None = None,
     ) -> MarketEnvironmentScore:
         """判断市场状态
-        
+
         Args:
             index_data: 指数数据
             concept_data: 概念板块数据
             macro_data: 宏观数据
             industry_data: 行业数据
             timestamp: 时间戳
-            
+
         Returns:
             市场环境评分结果
 
@@ -52,12 +52,12 @@ class IMarketEnvJudge(Protocol):
         timestamp: datetime | None = None,
     ) -> TraderEnvironmentAdaptation:
         """获取交易员环境适应性评分
-        
+
         Args:
             trader_type: 交易员类型
             environment: 市场环境（可选，不提供则使用当前环境）
             timestamp: 时间戳
-            
+
         Returns:
             交易员环境适应性评分
 
@@ -70,11 +70,11 @@ class IMarketEnvJudge(Protocol):
         lookback_period: int = 20,
     ) -> list[ConceptHeatInfo]:
         """分析概念板块热度
-        
+
         Args:
             concept_data: 概念板块数据
             lookback_period: 回看期间
-            
+
         Returns:
             概念热度信息列表
 
@@ -88,12 +88,12 @@ class IMarketEnvJudge(Protocol):
         macro_data: pd.DataFrame | None = None,
     ) -> MarketStateFeatures:
         """提取市场状态特征
-        
+
         Args:
             index_data: 指数数据
             concept_data: 概念板块数据
             macro_data: 宏观数据
-            
+
         Returns:
             市场状态特征
 
@@ -107,12 +107,12 @@ class IMarketEnvJudge(Protocol):
         **kwargs,
     ) -> bool:
         """训练市场环境分类模型
-        
+
         Args:
             training_data: 训练数据
             features: 特征列表
             **kwargs: 其他训练参数
-            
+
         Returns:
             训练是否成功
 
@@ -121,11 +121,11 @@ class IMarketEnvJudge(Protocol):
 
     def save_model(self, model_path: str, version: str | None = None) -> bool:
         """保存模型
-        
+
         Args:
             model_path: 模型保存路径
             version: 模型版本
-            
+
         Returns:
             保存是否成功
 
@@ -134,11 +134,11 @@ class IMarketEnvJudge(Protocol):
 
     def load_model(self, model_path: str, version: str | None = None) -> bool:
         """加载模型
-        
+
         Args:
             model_path: 模型路径
             version: 模型版本
-            
+
         Returns:
             加载是否成功
 
@@ -147,7 +147,7 @@ class IMarketEnvJudge(Protocol):
 
     def get_model_info(self) -> dict[str, Any]:
         """获取模型信息
-        
+
         Returns:
             模型信息字典
 
@@ -156,7 +156,7 @@ class IMarketEnvJudge(Protocol):
 
     def is_model_trained(self) -> bool:
         """检查模型是否已训练
-        
+
         Returns:
             模型是否已训练
 
@@ -174,12 +174,12 @@ class IMarketEnvJudgeFactory(Protocol):
         entity_extractor: Any | None = None,
     ) -> IMarketEnvJudge:
         """创建市场环境判断器实例
-        
+
         Args:
             config: 配置参数
             news_loader: 新闻加载器
             entity_extractor: 实体提取器
-            
+
         Returns:
             市场环境判断器实例
 
@@ -196,11 +196,11 @@ class IMarketStateProvider(Protocol):
         timestamp: datetime | None = None,
     ) -> MarketEnvironmentScore:
         """获取当前市场状态
-        
+
         Args:
             symbol: 股票代码（可选）
             timestamp: 时间戳
-            
+
         Returns:
             市场环境评分
 
@@ -214,12 +214,12 @@ class IMarketStateProvider(Protocol):
         symbol: str | None = None,
     ) -> list[MarketEnvironmentScore]:
         """获取历史市场状态
-        
+
         Args:
             start_date: 开始日期
             end_date: 结束日期
             symbol: 股票代码（可选）
-            
+
         Returns:
             历史市场环境评分列表
 
@@ -232,11 +232,11 @@ class IMarketStateProvider(Protocol):
         timestamp: datetime | None = None,
     ) -> list[ConceptHeatInfo]:
         """获取概念热度排行
-        
+
         Args:
             top_n: 返回前N个
             timestamp: 时间戳
-            
+
         Returns:
             概念热度信息列表
 

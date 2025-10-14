@@ -9,18 +9,18 @@
 
 from typing import Any
 
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 
 class ComponentRegistry(UnifiedBaseManager):
     """组件注册表
-    
+
     管理所有UI组件的注册、实例化和生命周期
     """
 
     def _initialize(self, **kwargs) -> None:
         """初始化组件注册表
-        
+
         Args:
             **kwargs: 初始化参数
 
@@ -31,7 +31,7 @@ class ComponentRegistry(UnifiedBaseManager):
 
     def register_component(self, name: str, component_class: type, dependencies: list[str] = None):
         """注册组件
-        
+
         Args:
             name: 组件名称
             component_class: 组件类
@@ -48,7 +48,7 @@ class ComponentRegistry(UnifiedBaseManager):
 
     def unregister_component(self, name: str):
         """注销组件
-        
+
         Args:
             name: 组件名称
 
@@ -69,11 +69,11 @@ class ComponentRegistry(UnifiedBaseManager):
 
     def get_component(self, name: str, **kwargs) -> Any | None:
         """获取组件实例
-        
+
         Args:
             name: 组件名称
             **kwargs: 组件初始化参数
-            
+
         Returns:
             组件实例，如果不存在则返回None
 
@@ -111,10 +111,10 @@ class ComponentRegistry(UnifiedBaseManager):
 
     def _resolve_dependencies(self, name: str) -> dict[str, Any]:
         """解析组件依赖
-        
+
         Args:
             name: 组件名称
-            
+
         Returns:
             依赖实例字典
 
@@ -133,7 +133,7 @@ class ComponentRegistry(UnifiedBaseManager):
 
     def list_components(self) -> list[str]:
         """获取所有已注册的组件名称
-        
+
         Returns:
             组件名称列表
 
@@ -142,10 +142,10 @@ class ComponentRegistry(UnifiedBaseManager):
 
     def has_component(self, name: str) -> bool:
         """检查组件是否已注册
-        
+
         Args:
             name: 组件名称
-            
+
         Returns:
             bool: 组件是否存在
 
@@ -166,10 +166,10 @@ class ComponentRegistry(UnifiedBaseManager):
 
     def get_component_info(self, name: str) -> dict[str, Any] | None:
         """获取组件信息
-        
+
         Args:
             name: 组件名称
-            
+
         Returns:
             组件信息字典
 
@@ -187,7 +187,7 @@ class ComponentRegistry(UnifiedBaseManager):
 
     def get_registry_status(self) -> dict[str, Any]:
         """获取注册表状态信息
-        
+
         Returns:
             dict: 注册表状态信息
 
@@ -200,7 +200,7 @@ class ComponentRegistry(UnifiedBaseManager):
 
     def _get_default_config(self) -> dict[str, Any]:
         """获取组件注册表的默认配置
-        
+
         Returns:
             dict: 默认配置
 
@@ -223,7 +223,7 @@ _component_registry = None
 
 def get_component_registry() -> ComponentRegistry:
     """获取全局组件注册表实例
-    
+
     Returns:
         ComponentRegistry: 组件注册表实例
 
@@ -236,7 +236,7 @@ def get_component_registry() -> ComponentRegistry:
 
 def register_component(name: str, component_class: type, dependencies: list[str] = None):
     """注册组件的便捷函数
-    
+
     Args:
         name: 组件名称
         component_class: 组件类
@@ -249,11 +249,11 @@ def register_component(name: str, component_class: type, dependencies: list[str]
 
 def get_component(name: str, **kwargs) -> Any | None:
     """获取组件实例的便捷函数
-    
+
     Args:
         name: 组件名称
         **kwargs: 组件初始化参数
-        
+
     Returns:
         组件实例
 

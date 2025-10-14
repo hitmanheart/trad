@@ -17,7 +17,7 @@ class MarketStateProvider:
 
     def __init__(self, market_env_judge: MarketEnvJudge | None = None):
         """初始化市场状态提供器
-        
+
         Args:
             market_env_judge: 市场状态实例,如果为None则创建新实例
 
@@ -49,7 +49,7 @@ class MarketStateProvider:
 
     def _convert_to_market_data(self, index_data: pd.DataFrame) -> np.ndarray:
         """将DataFrame转换为MarketEnvJudge需要的numpy数组格式
-        
+
         Args:
             index_data: 指数数据DataFrame
         Returns:
@@ -78,7 +78,7 @@ class MarketStateProvider:
         use_cache: bool = True,
     ) -> str:
         """获取当前市场状态(新闻模块格式)
-        
+
         Args:
             index_data: 指数数据
             concept_data: 概念板块数据
@@ -114,7 +114,7 @@ class MarketStateProvider:
         industry_data: pd.DataFrame | None = None,
     ) -> str:
         """获取统一格式的市场状态
-        
+
         Returns:
             str: 统一格式的市场状态
 
@@ -138,7 +138,7 @@ class MarketStateProvider:
         industry_data: pd.DataFrame | None = None,
     ) -> dict[str, Any]:
         """获取详细的市场状态信息
-        
+
         Returns:
             Dict: 包含原始状态、统一状态、新闻状态、置信度等信息
 

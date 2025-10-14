@@ -7,6 +7,10 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
+# 任务8：并行优化组件
+from cache.safe_parallel_data_loader import SafeParallelDataLoader
+from cache.safe_parallel_feature_calculator import SafeParallelFeatureCalculator
+from cache.training_data_cache import TrainingDataCache
 from indicators import (
     DataPreprocessing,
     FeatureEngineering,
@@ -106,6 +110,16 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         self.fund_analyzer = FundBehaviorAnalyzer()
         self.data_manager = get_unified_data_manager()
 
+        # 任务8：初始化并行优化组件（2线程/2进程，稳健模式）
+        self.parallel_loader = SafeParallelDataLoader()
+        logger.info("已初始化并行数据加载器（2线程，稳健模式）")
+
+        self.parallel_feature_calc = SafeParallelFeatureCalculator()
+        logger.info("已初始化并行特征计算器（2进程，loky后端，稳健模式）")
+
+        self.data_cache = TrainingDataCache()
+        logger.info("已初始化训练数据缓存（2GB上限，500项，TTL=1天，LRU策略）")
+
         # 模型相关
         self.transformer_model = None
         self.rl_model = None
@@ -147,26 +161,93 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         logger.info("支持动态IR评估，根据市场环境、策略成熟度、仓位体量动态调整目标")
 
     def prepare_training_data(
-        self, symbols: list[str] = None, start_date: str = None, end_date: str = None, **kwargs,
+        self,
+        symbols: list[str] = None,
+        start_date: str = None,
+        end_date: str = None,
+        use_parallel: bool = True,
+        use_parallel_feature: bool = True,
+        **kwargs,
     ) -> pd.DataFrame | tuple[DataLoader, DataLoader]:
-        """准备训练数据
+        """准备训练数据（任务8优化版）
 
         根据训练模式返回不同格式的数据：
         - 监督学习：返回(train_loader, val_loader)
         - 强化学习：返回DataFrame用于创建环境
         - 混合模式：返回两种格式的元组
+
+        Args:
+            symbols: 股票代码列表
+            start_date: 开始日期
+            end_date: 结束日期
+            use_parallel: 是否使用并行数据加载（默认True）
+            use_parallel_feature: 是否使用并行特征计算（默认True）
         """
-        logger.info(f"准备训练数据，模式: {self.config.mode.value}")
+        logger.info(
+            f"准备训练数据，模式: {self.config.mode.value}，"
+            f"并行加载: {use_parallel}，并行特征: {use_parallel_feature}"
+        )
 
         # 获取资金数据
         if symbols is None:
             symbols = ["000001", "000002", "600000", "600036"]  # 默认测试股票
 
+        # 任务8：使用并行加载器（可选）
+        if use_parallel and hasattr(self, "parallel_loader"):
+            logger.info(f"使用并行加载器加载{len(symbols)}只股票数据")
+            try:
+                combined_data, failed_symbols = self.parallel_loader.load_data_parallel(
+                    symbols=symbols,
+                    load_func=self.data_manager.get_fund_data,
+                    start_date=start_date,
+                    end_date=end_date,
+                )
+                if failed_symbols:
+                    logger.warning(f"并行加载失败的股票: {len(failed_symbols)}只")
+                if combined_data.empty:
+                    raise ValueError("并行加载未获取到任何数据")
+                logger.info(
+                    f"并行加载完成：成功{len(symbols) - len(failed_symbols)}只，"
+                    f"失败{len(failed_symbols)}只，共{len(combined_data)}条记录"
+                )
+            except Exception as e:
+                logger.error(f"并行加载失败: {e}，回退到顺序加载")
+                combined_data = self._load_data_sequential(symbols, start_date, end_date)
+        else:
+            logger.info(f"使用顺序加载器加载{len(symbols)}只股票数据")
+            combined_data = self._load_data_sequential(symbols, start_date, end_date)
+
+        # 任务8：特征工程（可选并行）
+        if use_parallel_feature and hasattr(self, "parallel_feature_calc"):
+            logger.info("使用并行特征计算")
+            try:
+                processed_data = self._feature_engineering_parallel(combined_data)
+            except Exception as e:
+                logger.error(f"并行特征计算失败: {e}，回退到顺序计算")
+                processed_data = self._feature_engineering(combined_data)
+        else:
+            logger.info("使用顺序特征计算")
+            processed_data = self._feature_engineering(combined_data)
+
+        if self.config.mode == TrainingMode.SUPERVISED_LEARNING:
+            return self._prepare_supervised_data(processed_data)
+        if self.config.mode == TrainingMode.REINFORCEMENT_LEARNING:
+            return processed_data
+        if self.config.mode == TrainingMode.HYBRID:
+            # 混合模式：返回两种格式
+            sl_data = self._prepare_supervised_data(processed_data)
+            return (sl_data, processed_data)
+        raise ValueError(f"不支持的训练模式: {self.config.mode}")
+
+    def _load_data_sequential(
+        self, symbols: list[str], start_date: str = None, end_date: str = None
+    ) -> pd.DataFrame:
+        """顺序加载数据（降级方案）"""
         all_fund_data = []
         for symbol in symbols:
             try:
                 fund_data = self.data_manager.get_fund_data(
-                    symbol=symbol, start_date=start_date, end_date=end_date,
+                    symbol=symbol, start_date=start_date, end_date=end_date
                 )
                 if not fund_data.empty:
                     fund_data["symbol"] = symbol
@@ -178,22 +259,210 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         if not all_fund_data:
             raise ValueError("未能获取到任何资金数据")
 
-        # 合并所有数据
         combined_data = pd.concat(all_fund_data, ignore_index=True)
-        logger.info(f"成功获取{len(symbols)}只股票的资金数据，共{len(combined_data)}条记录")
+        logger.info(f"顺序加载完成：成功{len(all_fund_data)}只，共{len(combined_data)}条记录")
+        return combined_data
 
-        # 特征工程
-        processed_data = self._feature_engineering(combined_data)
+    @log_execution_time
+    def _feature_engineering_parallel(self, data: pd.DataFrame) -> pd.DataFrame:
+        """并行特征工程（稳健版，2进程）
 
-        if self.config.mode == TrainingMode.SUPERVISED_LEARNING:
-            return self._prepare_supervised_data(processed_data)
-        if self.config.mode == TrainingMode.REINFORCEMENT_LEARNING:
-            return processed_data
-        if self.config.mode == TrainingMode.HYBRID:
-            # 混合模式：返回两种格式
-            sl_data = self._prepare_supervised_data(processed_data)
-            return (sl_data, processed_data)
-        raise ValueError(f"不支持的训练模式: {self.config.mode}")
+        将数据按symbol分组，对每只股票并行计算特征，然后合并结果。
+
+        Args:
+            data: 合并后的资金数据DataFrame
+
+        Returns:
+            计算完特征的DataFrame
+        """
+        logger.info("开始并行特征工程")
+
+        # 确保数据按时间排序
+        if "date" in data.columns:
+            data = data.sort_values(["symbol", "date"]).reset_index(drop=True)
+
+        # 按symbol分组
+        if "symbol" not in data.columns:
+            logger.warning("数据中缺少symbol列，回退到顺序计算")
+            return self._feature_engineering(data)
+
+        grouped_data = []
+        symbols = data["symbol"].unique()
+        logger.info(f"将数据分组：{len(symbols)}只股票")
+
+        # 检查缓存并分组
+        cached_results = []
+        need_calc_data = []
+        need_calc_symbols = []
+
+        for symbol in symbols:
+            symbol_data = data[data["symbol"] == symbol].copy()
+
+            # 尝试从缓存获取（基于symbol和日期范围）
+            if hasattr(self, "data_cache") and self.data_cache.enabled:
+                if "date" in symbol_data.columns and not symbol_data.empty:
+                    start_date = str(symbol_data["date"].min())
+                    end_date = str(symbol_data["date"].max())
+
+                    cached = self.data_cache.get(
+                        symbol=symbol,
+                        start_date=start_date,
+                        end_date=end_date,
+                        feature_config={"version": "v1"},  # 简化的配置标识
+                    )
+
+                    if cached is not None and not cached.empty:
+                        cached_results.append(cached)
+                        logger.debug(f"缓存命中: {symbol}")
+                        continue
+
+            # 未命中缓存，需要计算
+            need_calc_data.append(symbol_data)
+            need_calc_symbols.append(symbol)
+
+        logger.info(f"缓存命中: {len(cached_results)}只，需要计算: {len(need_calc_data)}只")
+
+        # 并行计算未缓存的数据
+        try:
+            calculated_results = []
+            if need_calc_data:
+                calculated_results = self.parallel_feature_calc.calculate_features_parallel(
+                    data_list=need_calc_data,
+                    feature_configs=[],
+                    feature_func=self._calculate_features_single_stock,
+                )
+
+                # 保存计算结果到缓存
+                if hasattr(self, "data_cache") and self.data_cache.enabled:
+                    for i, result in enumerate(calculated_results):
+                        if i < len(need_calc_symbols) and not result.empty:
+                            symbol = need_calc_symbols[i]
+                            if "date" in result.columns:
+                                start_date = str(result["date"].min())
+                                end_date = str(result["date"].max())
+
+                                self.data_cache.set(
+                                    symbol=symbol,
+                                    start_date=start_date,
+                                    end_date=end_date,
+                                    feature_config={"version": "v1"},
+                                    data=result,
+                                )
+
+            # 合并缓存结果和计算结果
+            processed_groups = cached_results + calculated_results
+
+            # 合并结果
+            if processed_groups:
+                processed_data = pd.concat(processed_groups, ignore_index=True)
+                logger.info(f"并行特征工程完成，特征维度: {processed_data.shape[1]}")
+
+                # 打印缓存统计
+                if hasattr(self, "data_cache"):
+                    stats = self.data_cache.get_stats()
+                    logger.info(
+                        f"缓存统计: 命中率{stats['hit_rate']:.2%}，"
+                        f"{stats['cache_items']}项，{stats['cache_size_mb']:.1f}MB"
+                    )
+
+                return processed_data
+            else:
+                logger.warning("并行特征计算无结果，回退到顺序计算")
+                return self._feature_engineering(data)
+
+        except Exception as e:
+            logger.error(f"并行特征工程失败: {e}，回退到顺序计算")
+            return self._feature_engineering(data)
+
+    def _calculate_features_single_stock(
+        self, data: pd.DataFrame, feature_configs: list = None
+    ) -> pd.DataFrame:
+        """为单只股票计算特征（在子进程中执行）
+
+        这个方法复制了_feature_engineering的逻辑，但针对单只股票。
+
+        Args:
+            data: 单只股票的DataFrame
+            feature_configs: 特征配置（未使用，保持接口兼容）
+
+        Returns:
+            计算完特征的DataFrame
+        """
+        # 确保数据按时间排序
+        if "date" in data.columns:
+            data = data.sort_values("date").reset_index(drop=True)
+
+        # 1. 基础资金流向特征
+        if "net_flow" in data.columns:
+            rolling_features = FeatureEngineering.create_rolling_features(
+                data["net_flow"], windows=[5, 10, 20], features=["mean", "std", "sum"]
+            )
+            for col in rolling_features.columns:
+                data[f"flow_{col}"] = rolling_features[col]
+
+        # 2. 融资融券特征
+        if "margin_balance" in data.columns:
+            rolling_features = FeatureEngineering.create_rolling_features(
+                data["margin_balance"],
+                windows=[10],
+            )
+            data["margin_ma10"] = rolling_features.get(
+                "ma_10", pd.Series(index=data.index, dtype=float)
+            )
+
+        # 3. 大宗交易特征
+        if "block_trade_volume" in data.columns:
+            rolling_features = FeatureEngineering.create_rolling_features(
+                data["block_trade_volume"],
+                windows=[5],
+            )
+            data["block_ma5"] = rolling_features.get(
+                "ma_5", pd.Series(index=data.index, dtype=float)
+            )
+
+        # 4. 股东户数变化
+        if "shareholder_count" in data.columns:
+            data["shareholder_change"] = data["shareholder_count"].pct_change()
+
+        # 5. 技术指标（如果有收盘价）
+        if "close" in data.columns:
+            data["rsi"] = TechnicalIndicators.calculate_rsi(data["close"], period=14)
+            macd_line, signal_line, histogram = TechnicalIndicators.calculate_macd(data["close"])
+            data["macd"] = macd_line
+            data["macd_signal"] = signal_line
+            data["macd_hist"] = histogram
+
+            upper_band, middle_band, lower_band = TechnicalIndicators.calculate_bollinger_bands(
+                data["close"], window=20, num_std=2
+            )
+            data["bb_upper"] = upper_band
+            data["bb_middle"] = middle_band
+            data["bb_lower"] = lower_band
+            data["bb_width"] = safe_divide(upper_band - lower_band, middle_band)
+            data["bb_position"] = safe_divide(data["close"] - lower_band, upper_band - lower_band)
+
+        # 6. 波动率特征
+        if "close" in data.columns:
+            data["volatility_10"] = data["close"].pct_change().rolling(10).std()
+            data["volatility_20"] = data["close"].pct_change().rolling(20).std()
+
+        # 7. 成交量特征
+        if "volume" in data.columns:
+            volume_features = FeatureEngineering.create_rolling_features(
+                data["volume"],
+                windows=[5, 10, 20],
+            )
+            for col in volume_features.columns:
+                data[f"volume_{col}"] = volume_features[col]
+
+        # 8. 资金流向强度
+        if "net_flow" in data.columns and "volume" in data.columns:
+            data["flow_intensity"] = safe_divide(data["net_flow"], data["volume"])
+
+        # 9. 清理NaN
+        data = data.fillna(0)
+
+        return data
 
     @log_execution_time
     def _feature_engineering(self, data: pd.DataFrame) -> pd.DataFrame:
@@ -215,7 +484,10 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         if "net_flow" in data.columns:
             # 使用FeatureEngineering创建滚动特征
             rolling_features = FeatureEngineering.create_rolling_features(
-                data, columns=["net_flow"], windows=[5, 20], functions=["mean", "std"],
+                data,
+                columns=["net_flow"],
+                windows=[5, 20],
+                functions=["mean", "std"],
             )
             # 合并滚动特征
             for col in rolling_features.columns:
@@ -229,7 +501,8 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
 
             # 使用共享工具函数创建移动平均
             ma_features = TechnicalIndicators.calculate_moving_averages(
-                data["margin_balance"], windows=[10],
+                data["margin_balance"],
+                windows=[10],
             )
             data["margin_ma10"] = ma_features.get("ma_10", pd.Series(index=data.index, dtype=float))
 
@@ -242,28 +515,39 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
 
             # 使用共享工具函数创建滚动特征
             block_rolling = FeatureEngineering.create_rolling_features(
-                data, columns=["block_trade_volume"], windows=[5], functions=["mean"],
+                data,
+                columns=["block_trade_volume"],
+                windows=[5],
+                functions=["mean"],
             )
             data["block_trade_ma5"] = block_rolling.get(
-                "block_trade_volume_rolling_5_mean", pd.Series(index=data.index, dtype=float),
+                "block_trade_volume_rolling_5_mean",
+                pd.Series(index=data.index, dtype=float),
             )
 
         # 4. 北向资金特征 - 使用共享工具函数
         if "north_flow" in data.columns:
             # 创建滚动平均和动量特征
             north_rolling = FeatureEngineering.create_rolling_features(
-                data, columns=["north_flow"], windows=[3], functions=["mean"],
+                data,
+                columns=["north_flow"],
+                windows=[3],
+                functions=["mean"],
             )
             data["north_flow_ma3"] = north_rolling.get(
-                "north_flow_rolling_3_mean", pd.Series(index=data.index, dtype=float),
+                "north_flow_rolling_3_mean",
+                pd.Series(index=data.index, dtype=float),
             )
 
             # 创建滞后特征（动量）
             lag_features = FeatureEngineering.create_lag_features(
-                data, columns=["north_flow"], lags=[1],
+                data,
+                columns=["north_flow"],
+                lags=[1],
             )
             data["north_flow_momentum"] = data["north_flow"] - lag_features.get(
-                "north_flow_lag_1", pd.Series(index=data.index, dtype=float),
+                "north_flow_lag_1",
+                pd.Series(index=data.index, dtype=float),
             )
 
         # 5. 技术指标特征 - 使用共享工具函数
@@ -290,7 +574,9 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         # 6. 波动率特征 - 使用共享工具函数
         if "close" in data.columns:
             volatility_features = TechnicalIndicators.calculate_volatility(
-                data["close"], windows=[5, 20], method="std",
+                data["close"],
+                windows=[5, 20],
+                method="std",
             )
             for vol_col, vol_series in volatility_features.items():
                 data[vol_col] = vol_series
@@ -309,7 +595,10 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         # 8. 异常值检测 - 使用共享工具函数
         if "net_flow" in data.columns:
             data["net_flow_anomaly"] = FeatureEngineering.detect_anomalies(
-                data["net_flow"], method="zscore", threshold=3.0, window=20,
+                data["net_flow"],
+                method="zscore",
+                threshold=3.0,
+                window=20,
             )
 
         # 9. 生成标签（用于监督学习）
@@ -413,7 +702,11 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         """
         if self.config.mode == TrainingMode.SUPERVISED_LEARNING:
             self.transformer_model = FundFlowTransformer(
-                input_dim=self.feature_dim, hidden_dim=128, num_heads=8, num_layers=4, output_dim=3,
+                input_dim=self.feature_dim,
+                hidden_dim=128,
+                num_heads=8,
+                num_layers=4,
+                output_dim=3,
             )
             return self.transformer_model
 
@@ -424,7 +717,11 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         if self.config.mode == TrainingMode.HYBRID:
             # 混合模式：创建Transformer模型，PPO模型后续创建
             self.transformer_model = FundFlowTransformer(
-                input_dim=self.feature_dim, hidden_dim=128, num_heads=8, num_layers=4, output_dim=3,
+                input_dim=self.feature_dim,
+                hidden_dim=128,
+                num_heads=8,
+                num_layers=4,
+                output_dim=3,
             )
             return self.transformer_model
 
@@ -440,7 +737,10 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         logger.info("强化学习环境创建功能待实现")
 
     def _execute_sl_training(
-        self, train_loader: DataLoader, val_loader: DataLoader, **kwargs,
+        self,
+        train_loader: DataLoader,
+        val_loader: DataLoader,
+        **kwargs,
     ) -> TrainingResult:
         """执行监督学习训练
 
@@ -453,7 +753,8 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
 
         # 设置优化器和损失函数
         optimizer = torch.optim.Adam(
-            self.transformer_model.parameters(), lr=self.config.learning_rate,
+            self.transformer_model.parameters(),
+            lr=self.config.learning_rate,
         )
         criterion = nn.CrossEntropyLoss()
 

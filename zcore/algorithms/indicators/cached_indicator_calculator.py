@@ -608,11 +608,11 @@ class SimpleIndicatorCalculator:
 
     def calculate_single_indicator(self, data: Any, config: dict[str, Any]) -> Any:
         """计算单个技术指标
-        
+
         Args:
             data: 股票数据
             config: 指标配置
-            
+
         Returns:
             指标计算结果
 
@@ -626,7 +626,7 @@ class SimpleIndicatorCalculator:
 
     def get_available_indicators(self) -> list[str]:
         """获取可用的技术指标列表
-        
+
         Returns:
             可用指标名称列表
 
@@ -635,10 +635,10 @@ class SimpleIndicatorCalculator:
 
     def validate_indicator_config(self, config) -> bool:
         """验证指标配置是否有效
-        
+
         Args:
             config: 指标配置
-            
+
         Returns:
             配置是否有效
 
@@ -647,7 +647,7 @@ class SimpleIndicatorCalculator:
 
     def health_check(self) -> dict[str, Any]:
         """健康检查
-        
+
         Returns:
             健康检查结果字典
 
@@ -667,14 +667,14 @@ class SimpleIndicatorCalculator:
         max_workers: int = 4,
     ) -> dict[str, dict[str, Any]]:
         """批量计算多个标的的技术指标
-        
+
         Args:
             symbols: 股票代码列表
             configs: 指标配置列表
             start_date: 开始日期
             end_date: 结束日期
             max_workers: 最大并行工作线程数
-            
+
         Returns:
             {symbol: {indicator_name: IndicatorResult}} 嵌套字典
 
@@ -683,10 +683,10 @@ class SimpleIndicatorCalculator:
 
     def get_indicator_info(self, indicator_name: str) -> dict[str, Any]:
         """获取指标详细信息
-        
+
         Args:
             indicator_name: 指标名称
-            
+
         Returns:
             指标信息字典
 
@@ -701,13 +701,13 @@ class SimpleIndicatorCalculator:
         default_params = None,
     ) -> bool:
         """注册自定义技术指标
-        
+
         Args:
             name: 指标名称
             calculator_func: 计算函数
             description: 指标描述
             default_params: 默认参数
-            
+
         Returns:
             注册是否成功
 
@@ -716,11 +716,11 @@ class SimpleIndicatorCalculator:
 
     def validate_indicator_params(self, indicator_name: str, params) -> bool:
         """验证指标参数有效性
-        
+
         Args:
             indicator_name: 指标名称
             params: 参数字典
-            
+
         Returns:
             参数是否有效
 

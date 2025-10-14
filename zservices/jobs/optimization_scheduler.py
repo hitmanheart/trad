@@ -1,5 +1,5 @@
 """
-优化任务调度�?集成现有任务调度体系，提供参数优化任务的调度和管理功�?"""
+优化任务调度器集成现有任务调度体系，提供参数优化任务的调度和管理功能"""
 
 import uuid
 from collections import deque
@@ -29,7 +29,7 @@ class OptimizationTaskType(Enum):
 
 
 class OptimizationTaskStatus(Enum):
-    """优化任务状�?""
+    """优化任务状态"""
     PENDING = "pending"
     RUNNING = "running"
     COMPLETED = "completed"
@@ -38,7 +38,7 @@ class OptimizationTaskStatus(Enum):
 
 
 class OptimizationTaskPriority(Enum):
-    """优化任务优先�?""
+    """优化任务优先级"""
     EMERGENCY = "emergency"
     HIGH = "high"
     NORMAL = "normal"
@@ -47,7 +47,7 @@ class OptimizationTaskPriority(Enum):
 
 @dataclass
 class OptimizationTask:
-    """优化任务数据�?""
+    """优化任务数据结构"""
     task_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     task_type: OptimizationTaskType = OptimizationTaskType.PARAMETER_OPTIMIZATION
     trader_type: TraderType = TraderType.STABLE
@@ -66,7 +66,7 @@ class OptimizationTask:
 
 
 class OptimizationScheduler:
-    """优化任务调度�?
+    """优化任务调度器
     集成现有任务调度体系，提供参数优化任务的调度、执行和管理功能
     """
 
@@ -81,14 +81,16 @@ class OptimizationScheduler:
 
         # 获取服务依赖
         service_locator = get_service_locator()
-        # 尝试获取AI框架服务，如果不存在则创建模拟实�?        try:
+        # 尝试获取AI框架服务，如果不存在则创建模拟实例
+        try:
             self.ai_framework = service_locator.try_get("ai_evolutionary_framework")
             if self.ai_framework is None:
                 # 创建模拟的AI框架实例用于测试
                 from zservices.ai.ai_evolutionary_framework import AIEvolutionaryFramework
                 self.ai_framework = AIEvolutionaryFramework()
         except Exception:
-            # 如果服务获取失败，创建模拟实�?            from zservices.ai.ai_evolutionary_framework import AIEvolutionaryFramework
+            # 如果服务获取失败，创建模拟实例
+            from zservices.ai.ai_evolutionary_framework import AIEvolutionaryFramework
             self.ai_framework = AIEvolutionaryFramework()
 
         # 配置管理
@@ -105,18 +107,20 @@ class OptimizationScheduler:
         self.running_tasks: dict[str, OptimizationTask] = {}
         self.completed_tasks: dict[str, OptimizationTask] = {}
 
-        # 调度器和线程�?        self.scheduler = BackgroundScheduler()
+        # 调度器和线程池
+        self.scheduler = BackgroundScheduler()
         self.executor = ThreadPoolExecutor(
             max_workers=self.scheduler_config.get("max_workers", 4),
             thread_name_prefix="optimization_worker"
         )
 
-        # 启动调度�?        self._initialize_scheduler()
+        # 启动调度器
+        self._initialize_scheduler()
 
         self.logger.info(f"优化任务调度器初始化完成，最大工作线程数: {self.executor._max_workers}")
 
     def _load_scheduler_config(self) -> dict[str, Any]:
-        """加载调度器配�?""
+        """加载调度器配置"""
         try:
             config = self.config_manager.get_config("optimization_scheduler", {})
 
@@ -134,7 +138,7 @@ class OptimizationScheduler:
             return {**default_config, **config}
 
         except Exception as e:
-            self.logger.error(f"加载调度器配置失�? {e}")
+            self.logger.error(f"加载调度器配置失败: {e}")
             return {
                 "max_workers": 4,
                 "task_timeout": 3600,
@@ -150,7 +154,8 @@ class OptimizationScheduler:
             # 添加定期清理任务
             self.scheduler.add_job(
                 func=self._cleanup_completed_tasks,
-                trigger=CronTrigger(hour=2, minute=0),  # 每天凌晨2点清�?                id="cleanup_completed_tasks",
+                trigger=CronTrigger(hour=2, minute=0),  # 每天凌晨2点清理
+                id="cleanup_completed_tasks",
                 name="清理已完成的优化任务",
                 replace_existing=True
             )
@@ -159,20 +164,21 @@ class OptimizationScheduler:
             self.scheduler.add_job(
                 func=self._process_task_queue,
                 trigger="interval",
-                seconds=30,  # �?0秒检查一次队�?                id="process_task_queue",
+                seconds=30,  # 30秒检查一次队列
+                id="process_task_queue",
                 name="处理优化任务队列",
                 replace_existing=True
             )
 
             self.scheduler.start()
-            self.logger.info("优化任务调度器启动成�?)
+            self.logger.info("优化任务调度器启动成功")
 
         except Exception as e:
             self.logger.error(f"初始化调度器失败: {e}")
             raise
 
     def schedule_optimization_task(
-        self, 
+        self,
         trader_type: TraderType,
         param_space: dict[str, Any],
         schedule_time: datetime | None = None,
@@ -184,9 +190,12 @@ class OptimizationScheduler:
         调度优化任务
 
         Args:
-            trader_type: 交易员类�?            param_space: 参数空间定义
-            schedule_time: 调度时间，如果为None则立即执�?            optimization_config: 优化配置
-            priority: 任务优先�?            metadata: 任务元数�?
+            trader_type: 交易员类型
+            param_space: 参数空间定义
+            schedule_time: 调度时间，如果为None则立即执行
+            optimization_config: 优化配置
+            priority: 任务优先级
+            metadata: 任务元数据
         Returns:
             str: 任务ID
 
@@ -196,10 +205,10 @@ class OptimizationScheduler:
         try:
             # 参数验证
             if not isinstance(param_space, dict) or not param_space:
-                raise ValueError("参数空间必须为非空字�?)
+                raise ValueError("参数空间必须为非空字典")
 
             if not isinstance(trader_type, TraderType):
-                raise ValueError(f"交易员类型必须为TraderType枚举，当前类�? {type(trader_type)}")
+                raise ValueError(f"交易员类型必须为TraderType枚举，当前类型: {type(trader_type)}")
 
             # 创建任务
             task = OptimizationTask(
@@ -220,7 +229,7 @@ class OptimizationScheduler:
                 # 立即加入队列
                 self.task_queue.append(task)
                 self.logger.info(
-                    f"优化任务已加入队�? {task.task_id}, 交易员类�? {trader_type.value}"
+                    f"优化任务已加入队列 {task.task_id}, 交易员类型: {trader_type.value}"
                 )
             else:
                 # 定时调度
@@ -233,7 +242,7 @@ class OptimizationScheduler:
                     name=f"调度优化任务 {task.task_id}",
                     replace_existing=True
                 )
-                self.logger.info(f"优化任务已调�? {task.task_id}, 执行时间: {schedule_time}")
+                self.logger.info(f"优化任务已调度 {task.task_id}, 执行时间: {schedule_time}")
 
             return task.task_id
 
@@ -242,14 +251,14 @@ class OptimizationScheduler:
             raise
 
     def run_batch_optimization(
-        self, 
+        self,
         optimization_configs: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
         """
         批量运行优化
 
         Args:
-            optimization_configs: 优化配置列表，每个配置包含trader_type、param_space�?
+            optimization_configs: 优化配置列表，每个配置包含trader_type、param_space等
         Returns:
             list: 优化结果列表
 
@@ -258,7 +267,7 @@ class OptimizationScheduler:
         """
         try:
             if not isinstance(optimization_configs, list) or not optimization_configs:
-                raise ValueError("优化配置必须为非空列�?)
+                raise ValueError("优化配置必须为非空列表")
 
             task_ids = []
             results = []
@@ -285,7 +294,8 @@ class OptimizationScheduler:
                     self.logger.error(f"创建批量任务 {i} 失败: {e}")
                     results.append({"error": str(e), "config_index": i})
 
-            # 等待所有任务完�?            self.logger.info(f"批量优化任务创建完成，共 {len(task_ids)} 个任�?)
+            # 等待所有任务完成
+            self.logger.info(f"批量优化任务创建完成，共 {len(task_ids)} 个任务")
 
             # 收集结果
             for task_id in task_ids:
@@ -308,17 +318,20 @@ class OptimizationScheduler:
         获取优化历史
 
         Args:
-            trader_type: 交易员类�?            limit: 返回记录数限�?
+            trader_type: 交易员类型
+            limit: 返回记录数限制
         Returns:
             list: 优化历史记录列表
         """
         try:
-            # 筛选指定交易员类型的任�?            filtered_tasks = [
+            # 筛选指定交易员类型的任务
+            filtered_tasks = [
                 task for task in self.completed_tasks.values()
                 if task.trader_type == trader_type
             ]
 
-            # 按完成时间排序（最新的在前�?            filtered_tasks.sort(
+            # 按完成时间排序（最新的在前）
+            filtered_tasks.sort(
                 key=lambda x: x.completed_at or datetime.min,
                 reverse=True
             )
@@ -326,7 +339,8 @@ class OptimizationScheduler:
             # 限制返回数量
             limited_tasks = filtered_tasks[:limit]
 
-            # 转换为字典格�?            history = []
+            # 转换为字典格式
+            history = []
             for task in limited_tasks:
                 task_dict = asdict(task)
                 # 转换datetime为字符串
@@ -340,7 +354,7 @@ class OptimizationScheduler:
                 history.append(task_dict)
 
             self.logger.info(
-                f"获取优化历史完成，交易员类型: {trader_type.value}, 记录�? {len(history)}"
+                f"获取优化历史完成，交易员类型: {trader_type.value}, 记录数: {len(history)}"
             )
 
             return history
@@ -351,7 +365,7 @@ class OptimizationScheduler:
 
     def get_task_status(self, task_id: str) -> dict[str, Any] | None:
         """
-        获取任务状�?
+        获取任务状态
         Args:
             task_id: 任务ID
 
@@ -376,7 +390,7 @@ class OptimizationScheduler:
             return task_dict
 
         except Exception as e:
-            self.logger.error(f"获取任务状态失�? {e}")
+            self.logger.error(f"获取任务状态失败: {e}")
             return None
 
     def get_task_result(self, task_id: str, wait_for_completion: bool = False,
@@ -387,7 +401,7 @@ class OptimizationScheduler:
         Args:
             task_id: 任务ID
             wait_for_completion: 是否等待任务完成
-            timeout: 等待超时时间（秒�?
+            timeout: 等待超时时间（秒）
         Returns:
             dict: 任务结果，如果任务不存在或未完成则返回None
         """
@@ -443,20 +457,21 @@ class OptimizationScheduler:
                 try:
                     self.task_queue.remove(task)
                 except ValueError:
-                    pass  # 任务可能已经被处�?
+                    pass  # 任务可能已经被处理
                 task.status = OptimizationTaskStatus.CANCELLED
                 task.completed_at = datetime.now()
 
-                self.logger.info(f"任务 {task_id} 已取�?)
+                self.logger.info(f"任务 {task_id} 已取消")
                 return True
 
             elif task.status == OptimizationTaskStatus.RUNNING:
-                # 标记为取消，由执行线程检�?                task.status = OptimizationTaskStatus.CANCELLED
+                # 标记为取消，由执行线程检查
+                task.status = OptimizationTaskStatus.CANCELLED
                 self.logger.info(f"运行中的任务 {task_id} 已标记为取消")
                 return True
 
             else:
-                self.logger.warning(f"任务 {task_id} 状态为 {task.status.value}，无法取�?)
+                self.logger.warning(f"任务 {task_id} 状态为 {task.status.value}，无法取消")
                 return False
 
         except Exception as e:
@@ -469,14 +484,15 @@ class OptimizationScheduler:
             task = self.tasks.get(task_id)
             if task and task.status == OptimizationTaskStatus.PENDING:
                 self.task_queue.append(task)
-                self.logger.info(f"定时任务 {task_id} 已加入队�?)
+                self.logger.info(f"定时任务 {task_id} 已加入队列")
         except Exception as e:
-            self.logger.error(f"添加任务到队列失�? {e}")
+            self.logger.error(f"添加任务到队列失败: {e}")
 
     def _process_task_queue(self) -> None:
         """处理任务队列"""
         try:
-            # 检查是否有可用的工作线�?            if len(self.running_tasks) >= self.executor._max_workers:
+            # 检查是否有可用的工作线程
+            if len(self.running_tasks) >= self.executor._max_workers:
                 return
 
             # 按优先级排序队列
@@ -495,12 +511,13 @@ class OptimizationScheduler:
                     # 修复：移除未使用的future变量
                     # future = self.executor.submit(self._execute_optimization_task, task)
                     self.executor.submit(self._execute_optimization_task, task)
-                    # 记录任务提交状�?                    self.logger.debug(f"任务 {task.task_id} 已提交到线程�?)
+                    # 记录任务提交状态
+                    self.logger.debug(f"任务 {task.task_id} 已提交到线程池")
                     task.status = OptimizationTaskStatus.RUNNING
                     task.started_at = datetime.now()
                     self.running_tasks[task.task_id] = task
 
-                    self.logger.info(f"任务 {task.task_id} 开始执�?)
+                    self.logger.info(f"任务 {task.task_id} 开始执行")
 
         except Exception as e:
             self.logger.error(f"处理任务队列失败: {e}")
@@ -508,7 +525,7 @@ class OptimizationScheduler:
     def _execute_optimization_task(self, task: OptimizationTask) -> None:
         """执行优化任务"""
         try:
-            self.logger.info(f"开始执行优化任�? {task.task_id}")
+            self.logger.info(f"开始执行优化任务 {task.task_id}")
 
             # 检查任务是否被取消
             if task.status == OptimizationTaskStatus.CANCELLED:
@@ -535,7 +552,8 @@ class OptimizationScheduler:
                 context=context
             )
 
-            # 更新任务状�?            task.result = result
+            # 更新任务状态
+            task.result = result
             task.status = OptimizationTaskStatus.COMPLETED
             task.completed_at = datetime.now()
 
@@ -572,31 +590,35 @@ class OptimizationScheduler:
                 # 保留最新的任务
                 tasks_to_keep = sorted_tasks[:max_history]
                 tasks_to_remove = sorted_tasks[max_history:]
-                # 记录保留的任务数�?                self.logger.debug(f"将保�?{len(tasks_to_keep)} 个历史任�?)
+                # 记录保留的任务数
+                self.logger.debug(f"将保留 {len(tasks_to_keep)} 个历史任务")
 
-                # 清理旧任�?                for task in tasks_to_remove:
+                # 清理旧任务
+                for task in tasks_to_remove:
                     self.completed_tasks.pop(task.task_id, None)
                     self.tasks.pop(task.task_id, None)
 
-                self.logger.info(f"清理�?{len(tasks_to_remove)} 个历史任�?)
+                self.logger.info(f"清理了 {len(tasks_to_remove)} 个历史任务")
 
         except Exception as e:
-            self.logger.error(f"清理已完成任务失�? {e}")
+            self.logger.error(f"清理已完成任务失败: {e}")
 
     def shutdown(self) -> None:
-        """关闭调度�?""
+        """关闭调度器"""
         try:
-            self.logger.info("正在关闭优化任务调度�?..")
+            self.logger.info("正在关闭优化任务调度器..")
 
-            # 关闭调度�?            if self.scheduler.running:
+            # 关闭调度器
+            if self.scheduler.running:
                 self.scheduler.shutdown(wait=True)
 
-            # 关闭线程�?            self.executor.shutdown(wait=True)
+            # 关闭线程池
+            self.executor.shutdown(wait=True)
 
             self.logger.info("优化任务调度器已关闭")
 
         except Exception as e:
-            self.logger.error(f"关闭调度器失�? {e}")
+            self.logger.error(f"关闭调度器失败: {e}")
 
     def __del__(self):
         """析构函数"""

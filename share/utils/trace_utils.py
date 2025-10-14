@@ -11,10 +11,10 @@ from datetime import datetime
 
 def generate_trace_id(prefix: str | None = None) -> str:
     """生成唯一的跟踪ID
-    
+
     Args:
         prefix: 可选的前缀
-        
+
     Returns:
         str: 格式为 [PREFIX_]YYYYMMDD_HHMMSS_PID 的唯一跟踪ID
 
@@ -29,7 +29,7 @@ def generate_trace_id(prefix: str | None = None) -> str:
 
 def generate_uuid_trace_id() -> str:
     """生成基于UUID的跟踪ID
-    
+
     Returns:
         str: UUID格式的跟踪ID
 
@@ -39,7 +39,7 @@ def generate_uuid_trace_id() -> str:
 
 def generate_short_trace_id() -> str:
     """生成短格式的跟踪ID
-    
+
     Returns:
         str: 格式为 HHMMSS_PID 的短跟踪ID
 
@@ -51,10 +51,10 @@ def generate_short_trace_id() -> str:
 
 def validate_trace_id(trace_id: str) -> bool:
     """验证跟踪ID格式是否有效
-    
+
     Args:
         trace_id: 要验证的跟踪ID
-        
+
     Returns:
         bool: 是否为有效格式
 

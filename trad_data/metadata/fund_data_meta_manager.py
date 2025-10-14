@@ -35,7 +35,8 @@ class FundDataMetaManager(DataMetaManager):
 
         # 支持的文件模式
         self.file_patterns = config.get(
-            "file_patterns", ["*.csv", "*fund*.csv", "*capital*.csv", "*money*.csv"],
+            "file_patterns",
+            ["*.csv", "*fund*.csv", "*capital*.csv", "*money*.csv"],
         )
 
         # 日期列名候选
@@ -46,9 +47,15 @@ class FundDataMetaManager(DataMetaManager):
 
         # 资金数据类型 - 扩展支持新的资金数据类型
         self.fund_data_types = config.get(
-            "fund_data_types", [
-                "moneyflow", "capital_flow", "main_money", "retail_money",
-                "dragon_tiger_list", "enhanced_money_flow", "institutional_flow",
+            "fund_data_types",
+            [
+                "moneyflow",
+                "capital_flow",
+                "main_money",
+                "retail_money",
+                "dragon_tiger_list",
+                "enhanced_money_flow",
+                "institutional_flow",
             ],
         )
 
@@ -234,7 +241,10 @@ class FundDataMetaManager(DataMetaManager):
 
         for col in df.columns:
             # 检查列名是否包含日期相关关键词
-            if any(name in str(col).lower() for name in ["date", "time", "日期", "时间"]) or col in common_date_names:
+            if (
+                any(name in str(col).lower() for name in ["date", "time", "日期", "时间"])
+                or col in common_date_names
+            ):
                 date_columns.append(col)
             # 检查列的内容是否像日期
             else:

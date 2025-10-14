@@ -21,7 +21,7 @@ class ComponentStatus(Enum):
 @dataclass
 class ComponentMetadata:
     """组件元数据
-    
+
     包含组件的基本信息和依赖声明
     """
 
@@ -46,7 +46,7 @@ class ComponentMetadata:
 @dataclass
 class RenderContext:
     """渲染上下文
-    
+
     包含渲染组件所需的上下文信息
     """
 

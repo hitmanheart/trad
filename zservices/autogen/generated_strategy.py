@@ -11,6 +11,7 @@ class GeneratedStrategy(BaseTrader):
     生成的交易策略类
     这个类继承自BaseTrader并实现了动态策略生成的功能
     """
+
     parameters: dict[str, Any] = field(default_factory=dict)
     symbols: list[str] = field(default_factory=list)
     strategy_id: str = field(default="")
@@ -19,13 +20,16 @@ class GeneratedStrategy(BaseTrader):
     env_affinity: dict[str, Any] = field(default_factory=dict)
     creation_timestamp: Any = field(default=None)
     last_updated_timestamp: Any = field(default=None)
+
     def __init__(self, config=None, **kwargs):
-        """"
+        """ "
         初始化GeneratedStrategy
         Args:
-            config: 配置对象或字?            **kwargs: 其他参数
+            config: 配置对象或字典
+            **kwargs: 其他参数
         """
-        # 如果config对象有to_dict方法,转换为字�?        if hasattr(config, "to_dict"):
+        # 如果config对象有to_dict方法,转换为字典
+        if hasattr(config, "to_dict"):
             config_dict = config.to_dict()
             # 从配置中提取参数
             self.parameters = config_dict.get("parameters", {})
@@ -37,7 +41,7 @@ class GeneratedStrategy(BaseTrader):
             self.creation_timestamp = kwargs.get("creation_timestamp", None)
             self.last_updated_timestamp = kwargs.get("last_updated_timestamp", None)
         elif isinstance(config, dict):
-            # 如果config是字�?直接使用
+            # 如果config是字典,直接使用
             self.parameters = config.get("parameters", {})
             self.symbols = config.get("symbols", [])
             self.strategy_id = config.get("strategy_id", "")
@@ -62,7 +66,8 @@ class GeneratedStrategy(BaseTrader):
             "parameters": self.parameters,
         }
         super().__init__(base_config)
-        # 保存原始配置对象,在super().__init__之后,避免被覆�?        self.config = config
+        # 保存原始配置对象,在super().__init__之后,避免被覆盖
+        self.config = config
         # 初始化indicators容器
         self.indicators = {}
         self.buy_logic = self.parameters.get("buy_logic", {})
@@ -71,9 +76,11 @@ class GeneratedStrategy(BaseTrader):
     def initialize(self):
         """根据策略配置初始化指标和规则"""
         super().initialize()
-        # 构建并初始化在策略中定义的指标实�?        for indicator_config in self.parameters.get("indicators", []):
+        # 构建并初始化在策略中定义的指标实例
+        for indicator_config in self.parameters.get("indicators", []):
             indicator_id = indicator_config.get("id")
             self.indicators[indicator_id] = self._create_indicator(indicator_config)
+
     def _create_indicator(self, config: dict):
         """根据配置创建指标实例"""
         class_path = config.get("indicator_class")
@@ -92,8 +99,7 @@ class GeneratedStrategy(BaseTrader):
             module = importlib.import_module(module_path)
             indicator_class = getattr(module, class_name)
         except (ImportError, AttributeError, ValueError) as e:
-            self.logger.error(f"无法从路�?'{class_path}' 加载指标: {e}")
-            return None
+            self.logger.error(f"无法从路径'{class_path}' 加载指标: {e}")
             return None
         try:
             return indicator_class(**indicator_params)
@@ -115,7 +121,8 @@ class GeneratedStrategy(BaseTrader):
         for instance_id, indicator in self.indicators.items():
             if indicator is not None:
                 try:
-                    # 计算指标�?                    indicator_values[instance_id] = indicator.calculate(data)
+                    # 计算指标值
+                    indicator_values[instance_id] = indicator.calculate(data)
                 except Exception as e:
                     self.logger.warning(f"指标 {instance_id} 计算失败: {e}")
                     indicator_values[instance_id] = None
@@ -171,9 +178,12 @@ class GeneratedStrategy(BaseTrader):
 
     def _apply_decision_logic(self, indicator_values):
         """
-        应用决策逻辑,基于指标值生成决�?        Args:
-            indicator_values: 指标值字�?        Returns:
-            dict: 决策字典,包含action等字�?        """
+        应用决策逻辑,基于指标值生成决策
+        Args:
+            indicator_values: 指标值字典
+        Returns:
+            dict: 决策字典,包含action等字段
+        """
         # 评估买入和卖出逻辑
         symbol_for_eval = self.symbols[0] if self.symbols else "DEFAULT"
         buy_signal = self._evaluate_logic(self.buy_logic, indicator_values, symbol_for_eval)
@@ -196,29 +206,32 @@ class GeneratedStrategy(BaseTrader):
         }
 
     def _pre_decision_hooks(self, data):
-        """子类方法:在核心决策之�?""
+        """子类方法:在核心决策之前"""
         # 可以在这里添加预处理逻辑,如数据验证、过滤等
         pass
 
     def _post_decision_hooks(self, data, decision):
-        """子类方法:在核心决策之�?""
-        # 可以在这里添加后处理逻辑,如决策记录、通知�?        pass
+        """子类方法:在核心决策之后"""
+        # 可以在这里添加后处理逻辑,如决策记录、通知等
+        pass
+
     def _update_state(self, trade_decision):
-        """子类方法:更新内部状�?""
-        # 可以在这里更新策略的内部状�?如持仓信息、统计数据等
+        """子类方法:更新内部状态"""
+        # 可以在这里更新策略的内部状态,如持仓信息、统计数据等
         pass
 
     def generate_signals(self, timestamp=None, market_snapshot=None, market_data=None, **kwargs):
         """
         生成交易信号,兼容BaseStrategy接口
         Args:
-            timestamp: 时间�?            market_snapshot: 市场快照
+            timestamp: 时间戳
+            market_snapshot: 市场快照
             market_data: 市场数据
             **kwargs: 其他参数
         Returns:
             dict: 交易信号字典,键为股票代码,值为持仓
         """
-        # 如果传入了多个参�?使用market_data作为主要数据
+        # 如果传入了多个参数,使用market_data作为主要数据
         if market_data is not None:
             data = market_data
         elif market_snapshot is not None:
@@ -228,7 +241,8 @@ class GeneratedStrategy(BaseTrader):
             data = timestamp if timestamp is not None else {}
         # 调用核心决策逻辑
         decision = self._core_decision_logic(data)
-        # 转换决策为信号格�?        if decision is None:
+        # 转换决策为信号格式
+        if decision is None:
             return {}
         # 返回信号字典
         return {decision["symbol"]: decision["position_size"]}
@@ -248,10 +262,11 @@ class GeneratedStrategy(BaseTrader):
 
     @classmethod
     def from_dict(cls, config_dict):
-        """从字典创建策略实�?""
+        """从字典创建策略实例"""
         return cls(config_dict)
+
     def __str__(self):
-        """字符串表�?""
+        """字符串表示"""
         return f"GeneratedStrategy(id={self.strategy_id}, symbols={self.symbols})"
 
     def __repr__(self):

@@ -38,7 +38,7 @@ class ConfigValidator:
     def validate_backtest_config(self, config: dict[str, Any]) -> bool:
         """专用于回测配置的轻量校验，匹配 backtest_config_template.json 结构。
         仅返回布尔值以兼容调用方。
-        
+
         使用回测配置验证器处理复杂的验证逻辑，降低认知复杂度。
         """
         from .config_validation import BacktestConfigValidator

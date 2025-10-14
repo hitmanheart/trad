@@ -12,16 +12,16 @@ from torch import nn
 
 class ConvLSTMFeatureExtractor(BaseFeaturesExtractor):
     """时序数据的卷积-LSTM特征提取器
-    
+
     融合111目录中TrendTrader的ConvLSTMFeatureExtractor设计，
     结合1D卷积层和LSTM层来捕获局部模式和时序依赖关系。
-    
+
     主要特性：
     1. 支持多维度观测空间（1D/2D/3D）
     2. 1D卷积捕获局部特征模式
     3. LSTM捕获长期时序依赖
     4. 自适应处理不同输入维度
-    
+
     Args:
         observation_space: 环境的观测空间
         features_dim: 提取的特征维度
@@ -87,13 +87,13 @@ class ConvLSTMFeatureExtractor(BaseFeaturesExtractor):
 
     def forward(self, observations: torch.Tensor) -> torch.Tensor:
         """前向传播
-        
+
         Args:
             observations: 输入观测数据
                 - 1D: (batch_size, feature_dim) 或 (feature_dim,)
                 - 2D: (batch_size, window_size, feature_dim) 或 (window_size, feature_dim)
                 - 3D: (batch_size, window_size, feature_dim)
-        
+
         Returns:
             提取的特征张量: (batch_size, features_dim)
 
@@ -131,10 +131,10 @@ class ConvLSTMFeatureExtractor(BaseFeaturesExtractor):
 
 class MultiScaleFeatureExtractor(BaseFeaturesExtractor):
     """多尺度特征提取器
-    
+
     使用多个不同尺度的卷积核来捕获不同时间范围的特征，
     适用于需要同时关注短期和长期模式的交易场景。
-    
+
     Args:
         observation_space: 环境的观测空间
         features_dim: 提取的特征维度
@@ -216,10 +216,10 @@ class MultiScaleFeatureExtractor(BaseFeaturesExtractor):
 
 class AttentionFeatureExtractor(BaseFeaturesExtractor):
     """注意力机制特征提取器
-    
+
     使用自注意力机制来动态关注重要的时间步和特征，
     适用于需要灵活关注不同时间点的交易策略。
-    
+
     Args:
         observation_space: 环境的观测空间
         features_dim: 提取的特征维度
@@ -301,13 +301,13 @@ FEATURE_EXTRACTOR_REGISTRY = {
 
 def get_feature_extractor_class(name: str) -> type[BaseFeaturesExtractor]:
     """根据名称获取特征提取器类
-    
+
     Args:
         name: 特征提取器名称
-        
+
     Returns:
         特征提取器类
-        
+
     Raises:
         ValueError: 如果特征提取器名称不存在
 
@@ -326,13 +326,13 @@ def create_feature_extractor(
     **kwargs,
 ) -> BaseFeaturesExtractor:
     """创建特征提取器实例
-    
+
     Args:
         name: 特征提取器名称
         observation_space: 观测空间
         features_dim: 特征维度
         **kwargs: 其他参数
-        
+
     Returns:
         特征提取器实例
 

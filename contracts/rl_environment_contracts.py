@@ -34,10 +34,10 @@ class RLAlgorithmType(Enum):
 @dataclass
 class RLEnvironmentConfig:
     """RL环境配置契约
-    
+
     定义创建RL环境所需的标准化配置参数。
     支持不同类型的交易环境和自定义参数。
-    
+
     Attributes:
         env_type: 环境类型
         market_data: 市场数据DataFrame
@@ -96,10 +96,10 @@ class RLEnvironmentConfig:
 @dataclass
 class RLModelConfig:
     """RL模型配置契约
-    
+
     定义RL模型创建和管理所需的标准化配置参数。
     支持不同算法类型和超参数配置。
-    
+
     Attributes:
         algorithm: RL算法类型
         policy: 策略网络类型
@@ -164,49 +164,49 @@ class RLModelConfig:
 @dataclass
 class EnhancedRLModelConfig:
     """增强RL模型配置契约 - 融合111目录标准
-    
+
     基于111目录的优秀设计，提供更强大的RL模型配置能力。
     支持多算法配置、自定义网络架构、高级训练参数等。
-    
+
     主要增强功能：
     1. 支持多模型并行训练和比较（如111目录中的两个PPO模型对比）
     2. 集成ConvLSTMFeatureExtractor等自定义网络架构
     3. 支持111目录的policy_kwargs标准（features_extractor_class等）
     4. 兼容111目录的配置格式和参数命名
     5. 支持基本面数据集成和多维特征提取
-    
+
     Attributes:
         # 核心算法配置
         algorithm: RL算法类型（PPO/A2C/SAC/DQN等）
         policy: 策略网络类型（MlpPolicy/CnnPolicy等）
         model_name: 模型名称标识
-        
+
         # 训练超参数（111目录标准）
         learning_rate: 学习率
         batch_size: 批次大小
         total_timesteps: 总训练步数
         n_steps: PPO/A2C每次更新的步数
         n_epochs: PPO训练轮数
-        
+
         # 网络架构配置（111目录增强）
         policy_kwargs: 策略网络参数，支持features_extractor_class
         network_arch: 网络架构配置（隐藏层等）
         features_extractor_class: 自定义特征提取器类名
         features_extractor_kwargs: 特征提取器参数
-        
+
         # 高级训练配置
         algorithm_kwargs: 算法特定参数
         train_params: 训练参数字典（111目录格式）
         verbose: 训练日志详细程度
-        
+
         # 多模型支持
         model_comparison: 是否启用多模型比较
         comparison_models: 对比模型配置列表
-        
+
         # 环境和数据配置
         env_config: 环境配置参数
         data_config: 数据配置参数
-        
+
         # 系统配置
         device: 计算设备
         seed: 随机种子
@@ -308,10 +308,10 @@ class EnhancedRLModelConfig:
     @classmethod
     def from_111_config(cls, config_dict: dict[str, Any]) -> "EnhancedRLModelConfig":
         """从111目录格式的配置创建EnhancedRLModelConfig
-        
+
         Args:
             config_dict: 111目录格式的配置字典
-            
+
         Returns:
             EnhancedRLModelConfig实例
 
@@ -339,7 +339,7 @@ class EnhancedRLModelConfig:
 
     def to_stable_baselines3_kwargs(self) -> dict[str, Any]:
         """转换为stable_baselines3模型初始化参数
-        
+
         Returns:
             适用于stable_baselines3模型的参数字典
 
@@ -373,10 +373,10 @@ class EnhancedRLModelConfig:
 @dataclass
 class RLTrainingConfig:
     """RL训练配置契约
-    
+
     定义RL模型训练过程的标准化配置参数。
     包含训练步数、评估频率、保存策略等。
-    
+
     Attributes:
         total_timesteps: 总训练步数
         eval_freq: 评估频率

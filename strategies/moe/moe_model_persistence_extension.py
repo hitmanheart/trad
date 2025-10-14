@@ -32,9 +32,9 @@ class MoEModelFormat(Enum):
     """MoE模型格式枚举"""
 
     MOE_COORDINATOR = "moe_coordinator"  # MoE协调器完整模型
-    GATING_NETWORK = "gating_network"    # 门控网络独立模型
+    GATING_NETWORK = "gating_network"  # 门控网络独立模型
     EXPERT_ENSEMBLE = "expert_ensemble"  # 专家模型集合
-    MOE_COMPONENTS = "moe_components"    # MoE组件分离存储
+    MOE_COMPONENTS = "moe_components"  # MoE组件分离存储
 
 
 @dataclass
@@ -79,7 +79,7 @@ class MoEModelMetadata:
 
 class MoEModelPersistenceExtension:
     """MoE模型持久化扩展
-    
+
     为现有ModelPersistenceManager添加MoE特有的序列化能力：
     - 支持MoE组件的独立和整体序列化
     - 提供MoE特有的元数据管理
@@ -88,7 +88,7 @@ class MoEModelPersistenceExtension:
 
     def __init__(self, base_manager: ModelPersistenceManager):
         """初始化MoE持久化扩展
-        
+
         Args:
             base_manager: 基础模型持久化管理器
 
@@ -108,7 +108,7 @@ class MoEModelPersistenceExtension:
         **kwargs,
     ) -> str:
         """保存MoE协调器模型
-        
+
         Args:
             coordinator: MoE协调器实例
             model_id: 模型ID
@@ -117,7 +117,7 @@ class MoEModelPersistenceExtension:
             moe_metadata: MoE专用元数据
             storage_mode: 存储模式（unified=整体存储，separated=组件分离）
             **kwargs: 额外参数
-            
+
         Returns:
             str: 保存路径或标识符
 
@@ -127,11 +127,21 @@ class MoEModelPersistenceExtension:
 
             if storage_mode == "unified":
                 return self._save_unified_coordinator(
-                    coordinator, model_id, trainer_id, training_config, moe_metadata, **kwargs,
+                    coordinator,
+                    model_id,
+                    trainer_id,
+                    training_config,
+                    moe_metadata,
+                    **kwargs,
                 )
             if storage_mode == "separated":
                 return self._save_separated_coordinator(
-                    coordinator, model_id, trainer_id, training_config, moe_metadata, **kwargs,
+                    coordinator,
+                    model_id,
+                    trainer_id,
+                    training_config,
+                    moe_metadata,
+                    **kwargs,
                 )
             raise ValueError(f"不支持的存储模式: {storage_mode}")
 
@@ -146,11 +156,11 @@ class MoEModelPersistenceExtension:
         device: str | None = None,
     ) -> tuple[MoECoordinator, MoEModelMetadata]:
         """加载MoE协调器模型
-        
+
         Args:
             model_id: 模型ID
             device: 设备（用于PyTorch模型）
-            
+
         Returns:
             Tuple[MoECoordinator, MoEModelMetadata]: 协调器实例和元数据
 
@@ -193,14 +203,14 @@ class MoEModelPersistenceExtension:
         **kwargs,
     ) -> str:
         """独立保存门控网络
-        
+
         Args:
             gating_network: 门控网络实例
             model_id: 模型ID
             trainer_id: 训练器ID
             training_config: 训练配置
             **kwargs: 额外参数
-            
+
         Returns:
             str: 保存路径或标识符
 
@@ -248,11 +258,11 @@ class MoEModelPersistenceExtension:
         device: str | None = None,
     ) -> tuple[GatingNetwork, dict[str, Any]]:
         """独立加载门控网络
-        
+
         Args:
             model_id: 模型ID
             device: 设备
-            
+
         Returns:
             Tuple[GatingNetwork, dict]: 门控网络实例和元数据
 
@@ -278,6 +288,97 @@ class MoEModelPersistenceExtension:
             logger.error(error_msg, exc_info=True)
             raise ModelPersistenceError(error_msg) from e
 
+    def save_expert_model(
+        self,
+        expert: Any,
+        expert_id: str,
+        model_id: str,
+        trainer_id: str,
+        training_config: dict[str, Any],
+        training_metrics: dict[str, float] | None = None,
+        **kwargs,
+    ) -> str:
+        """独立保存专家模型
+
+        Args:
+            expert: 专家模型实例
+            expert_id: 专家ID（如"expert_0", "stable"等）
+            model_id: 模型ID
+            trainer_id: 训练器ID
+            training_config: 训练配置
+            training_metrics: 训练指标
+            **kwargs: 额外参数
+
+        Returns:
+            str: 保存路径或标识符
+
+        """
+        try:
+            logger.info(f"开始保存专家模型: {expert_id} (model_id={model_id})")
+
+            # 创建专家专用元数据
+            expert_metadata = {
+                "expert_id": expert_id,
+                "expert_type": getattr(expert, "expert_name", expert_id),
+                "model_architecture": type(expert).__name__,
+            }
+
+            # 使用基础管理器保存
+            return self.base_manager.save_model(
+                model=expert,
+                model_id=model_id,
+                trainer_id=trainer_id,
+                trainer_class=f"{expert_id.title()}Expert",
+                training_config={**training_config, "expert_metadata": expert_metadata},
+                training_metrics=training_metrics,
+                tags=["expert", "moe_component", expert_id],
+                description=f"MoE专家模型: {expert_id}",
+                **kwargs,
+            )
+
+        except Exception as e:
+            error_msg = f"专家模型保存失败: {expert_id}, 错误: {e}"
+            logger.error(error_msg, exc_info=True)
+            raise ModelPersistenceError(error_msg) from e
+
+    def load_expert_model(
+        self,
+        model_id: str,
+        expert_class: Any | None = None,
+        device: str | None = None,
+    ) -> tuple[Any, dict[str, Any]]:
+        """独立加载专家模型
+
+        Args:
+            model_id: 模型ID
+            expert_class: 专家类（可选）
+            device: 设备
+
+        Returns:
+            Tuple[Any, dict]: 专家模型实例和元数据
+
+        """
+        try:
+            logger.info(f"开始加载专家模型: {model_id}")
+
+            # 使用基础管理器加载
+            expert_model, base_metadata = self.base_manager.load_model(
+                model_id=model_id,
+                model_class=expert_class,
+                device=device,
+            )
+
+            # 提取专家专用元数据
+            expert_metadata = base_metadata.training_config.get("expert_metadata", {})
+
+            logger.info(f"专家模型加载成功: {model_id}")
+            return expert_model, expert_metadata
+
+        except Exception as e:
+            error_msg = f"专家模型加载失败: {model_id}, 错误: {e}"
+            logger.error(error_msg, exc_info=True)
+            raise ModelPersistenceError(error_msg) from e
+
     def list_moe_models(
         self,
         trainer_id: str | None = None,
@@ -285,12 +386,12 @@ class MoEModelPersistenceExtension:
         **kwargs,
     ) -> dict[str, dict[str, Any]]:
         """列出MoE模型
-        
+
         Args:
             trainer_id: 训练器ID过滤
             model_format: MoE模型格式过滤
             **kwargs: 其他过滤条件
-            
+
         Returns:
             Dict[str, dict]: 模型ID到信息的映射
 
@@ -440,7 +541,8 @@ class MoEModelPersistenceExtension:
         # 加载门控网络
         if moe_metadata.gating_model_path:
             gating_network, _ = self.load_gating_network(
-                moe_metadata.gating_model_path, device,
+                moe_metadata.gating_model_path,
+                device,
             )
         else:
             raise ModelPersistenceError("分离存储模式下门控网络路径缺失")
@@ -462,6 +564,7 @@ class MoEModelPersistenceExtension:
 
         # 创建新的协调器实例
         from strategies.moe.moe_coordinator import create_moe_coordinator
+
         coordinator = create_moe_coordinator(
             config=coordinator_config.get("config", {}),
             gating_network=gating_network,
@@ -473,10 +576,10 @@ class MoEModelPersistenceExtension:
     def _is_moe_model(self, metadata: ModelMetadata) -> bool:
         """检查是否为MoE模型"""
         return (
-            "moe" in metadata.tags or
-            "moe_component" in metadata.tags or
-            metadata.trainer_class == "MoETrainingEngine" or
-            "moe_metadata" in metadata.training_config
+            "moe" in metadata.tags
+            or "moe_component" in metadata.tags
+            or metadata.trainer_class == "MoETrainingEngine"
+            or "moe_metadata" in metadata.training_config
         )
 
     def _detect_moe_format(self, metadata: ModelMetadata) -> MoEModelFormat:
@@ -501,16 +604,17 @@ def create_moe_persistence_extension(
     base_manager: ModelPersistenceManager | None = None,
 ) -> MoEModelPersistenceExtension:
     """创建MoE模型持久化扩展
-    
+
     Args:
         base_manager: 基础持久化管理器，如果为None则使用全局实例
-        
+
     Returns:
         MoEModelPersistenceExtension: MoE持久化扩展实例
 
     """
     if base_manager is None:
         from strategies.ai_traders.model_persistence_manager import get_model_persistence_manager
+
         base_manager = get_model_persistence_manager()
 
     return MoEModelPersistenceExtension(base_manager)
@@ -522,7 +626,7 @@ _global_moe_persistence_extension: MoEModelPersistenceExtension | None = None
 
 def get_moe_persistence_extension() -> MoEModelPersistenceExtension:
     """获取全局MoE持久化扩展实例
-    
+
     Returns:
         MoEModelPersistenceExtension: 全局扩展实例
 

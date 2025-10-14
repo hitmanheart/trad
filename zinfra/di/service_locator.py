@@ -19,7 +19,7 @@ class ServiceLocator:
     def __init__(self, container: Container):
         self._container = container
         self._cache = {}
-        
+
         # 为缓存统一契约测试提供兼容性
         try:
             # 动态导入缓存策略管理器
@@ -28,7 +28,7 @@ class ServiceLocator:
             from zinfra.cache_compatibility_adapter import CacheCompatibilityAdapter
             cache_module = importlib.import_module("zinfra.persistence.cache_strategy_manager")
             get_cache_strategy_manager = cache_module.get_cache_strategy_manager
-            
+
             cache_strategy_manager = get_cache_strategy_manager()
             cache_manager = cache_strategy_manager.get_cache_manager("service_locator")
             self._cache_manager = CacheCompatibilityAdapter(cache_manager)

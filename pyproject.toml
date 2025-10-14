@@ -4,7 +4,7 @@ target-version = "py310"
 fix = true
 exclude = [
   "data",
-  "datasets", 
+  "datasets",
   "build",
   "dist",
   "docs/_build",
@@ -111,7 +111,7 @@ name = "Layered Architecture"
 type = "layers"
 layers = [
     "zui",
-    "zservices", 
+    "zservices",
     "zcore",
     "zinfra"
 ]

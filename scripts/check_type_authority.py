@@ -160,4 +160,3 @@ def check_type_authority(root_dir: Path = Path()) -> bool:
 if __name__ == "__main__":
     success = check_type_authority()
     sys.exit(0 if success else 1)
-

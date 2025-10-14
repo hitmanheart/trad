@@ -184,10 +184,10 @@ if "torch" not in sys.modules:
 
 
 import pytest
-
 import zservices.services.gap_analysis_service as gap_module
-from zinfra.exceptions import GapAnalysisException
 from zservices.services.gap_analysis_service import GapAnalysisService, GapDataType
+
+from zinfra.exceptions import GapAnalysisException
 
 
 def _make_service_for_tests() -> GapAnalysisService:
@@ -255,7 +255,7 @@ def test_baseline_calculation_failure_raises_exception(monkeypatch) -> None:
     service.universe_resolver = mock_universe_resolver
 
     mock_catalog_service = Mock()
-    # 注意：CatalogService的覆盖率方法已迁移到GapAnalysisService
+    # Note: CatalogService coverage methods have been migrated to GapAnalysisService
     service.catalog_service = mock_catalog_service
 
     # Mock AccurateCoverageAnalyzer for new coverage analysis
@@ -281,7 +281,7 @@ def test_baseline_calculation_failure_raises_exception(monkeypatch) -> None:
     gap_module.unified_data_type_manager = mock_unified_data_type_manager
 
     # Test that exception is raised instead of using fallback
-    with pytest.raises(GapAnalysisException, match="基线数据计算失败"):
+    with pytest.raises(GapAnalysisException, match="Baseline data calculation failed"):
         service._analyze_gaps_for_symbols(
             symbols=["000001.SZ", "000002.SZ"],
             data_type=GapDataType.STOCK,
@@ -299,7 +299,7 @@ def test_target_symbols_resolution_failure_raises_exception(monkeypatch) -> None
     )
 
     # Test that exception is raised instead of using fallback
-    with pytest.raises(GapAnalysisException, match="解析目标股票时发生错�?):
+    with pytest.raises(GapAnalysisException, match="Target symbol resolution error"):
         service._resolve_target_symbols(
             symbols=None,
             data_type=GapDataType.STOCK,
@@ -325,15 +325,17 @@ def test_date_range_calculation_failure_raises_exception(monkeypatch) -> None:
         print(f"Mock calculate_date_range called with args={args}, kwargs={kwargs}")
         raise RuntimeError("time window calculation failed")
 
-    # 直接在gap_analysis_service模块中mock，因为它是从那里导入�?    monkeypatch.setattr(gap_module, "calculate_date_range", mock_calculate_date_range)
+    # Mock directly in gap_analysis_service module since it's imported from there
+    monkeypatch.setattr(gap_module, "calculate_date_range", mock_calculate_date_range)
 
-    # 基于业务逻辑分析，基线数据计算失败不应该阻止整个缺口分析流程
-    # 因此修改测试期望：测试应该成功完成，而不是抛出异�?    result = service.analyze_gaps(
+    # Based on business logic analysis, baseline data calculation failure should not block the entire gap analysis process
+    # Therefore modify test expectation: test should complete successfully instead of throwing exception
+    result = service.analyze_gaps(
         symbols=["000001.SZ"],
         data_type=GapDataType.STOCK,
         trace_id="test-trace-id"
     )
 
-    # 验证结果不为空，表明分析流程继续执行
+    # Verify result is not empty, indicating analysis process continues execution
     assert result is not None
-    assert result.data_type == "stock"  # 修正期望值为小写
+    assert result.data_type == "stock"  # Correct expected value to lowercase

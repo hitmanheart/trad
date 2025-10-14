@@ -19,10 +19,10 @@ class BacktestConfigValidator:
 
     def validate_basic_fields(self, config: dict[str, Any]) -> list[str]:
         """验证基础必填字段
-        
+
         Args:
             config: 回测配置数据
-            
+
         Returns:
             错误信息列表
 
@@ -35,10 +35,10 @@ class BacktestConfigValidator:
 
     def validate_field_types(self, config: dict[str, Any]) -> list[str]:
         """验证字段类型
-        
+
         Args:
             config: 回测配置数据
-            
+
         Returns:
             错误信息列表
 
@@ -67,10 +67,10 @@ class BacktestConfigValidator:
 
     def validate_numeric_ranges(self, config: dict[str, Any]) -> list[str]:
         """验证数值范围
-        
+
         Args:
             config: 回测配置数据
-            
+
         Returns:
             错误信息列表
 
@@ -87,10 +87,10 @@ class BacktestConfigValidator:
 
     def validate_enum_values(self, config: dict[str, Any]) -> list[str]:
         """验证枚举值
-        
+
         Args:
             config: 回测配置数据
-            
+
         Returns:
             错误信息列表
 
@@ -105,10 +105,10 @@ class BacktestConfigValidator:
 
     def validate_dates(self, config: dict[str, Any]) -> list[str]:
         """验证日期相关字段
-        
+
         Args:
             config: 回测配置数据
-            
+
         Returns:
             错误信息列表
 
@@ -127,10 +127,10 @@ class BacktestConfigValidator:
 
     def validate_risk_management(self, config: dict[str, Any]) -> list[str]:
         """验证风险管理配置
-        
+
         Args:
             config: 回测配置数据
-            
+
         Returns:
             错误信息列表
 
@@ -154,10 +154,10 @@ class BacktestConfigValidator:
 
     def validate_strategy_params(self, config: dict[str, Any]) -> list[str]:
         """验证策略参数
-        
+
         Args:
             config: 回测配置数据
-            
+
         Returns:
             错误信息列表
 
@@ -180,10 +180,10 @@ class BacktestConfigValidator:
 
     def validate_reporting_config(self, config: dict[str, Any]) -> list[str]:
         """验证报告配置
-        
+
         Args:
             config: 回测配置数据
-            
+
         Returns:
             错误信息列表
 

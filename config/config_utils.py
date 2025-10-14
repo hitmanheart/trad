@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 def load_env() -> dict[str, Any]:
     """加载环境配置，兼容原 env_loader 接口
-    
+
     Returns:
         dict: 包含环境配置的字典，结构与原 env_loader 兼容
 
@@ -77,13 +77,13 @@ def load_env() -> dict[str, Any]:
 def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
     """加载、验证并返回配置。
     如果配置文件不存在，会尝试从统一配置系统加载并创建一个默认的。
-    
+
     Args:
         config_file (str): 配置文件的路径。
-        
+
     Returns:
         dict: 加载并验证后的配置字典。
-        
+
     Raises:
         IOError: 如果无法创建默认配置文件。
         ValueError: 如果配置无效。
@@ -147,11 +147,11 @@ def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
 
 def save_config(config_data: dict[str, Any], config_file: str = "config/config.json") -> bool:
     """将配置字典保存到JSON文件。
-    
+
     Args:
         config_data (dict): 要保存的配置数据。
         config_file (str): 目标配置文件路径。
-        
+
     Returns:
         bool: 保存成功返回True，否则返回False。
 

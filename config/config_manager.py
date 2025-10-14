@@ -27,14 +27,14 @@ logger = logging.getLogger(__name__)
 
 class ConfigManager:
     """旧版配置管理器
-    
+
     为保持向后兼容而保留的配置管理器。
     提供基本的配置加载、访问和更新功能。
     """
 
     def __init__(self, config_file: str | Path | None = None):
         """初始化配置管理器
-        
+
         Args:
             config_file: 配置文件路径，默认为 config/config.json
 
@@ -88,7 +88,7 @@ class ConfigManager:
 
     def get(self, key: str, default: Any = None) -> Any:
         """获取配置项
-        
+
         Args:
             key: 配置键，支持点分隔的嵌套键如 'database.host'
             default: 默认值
@@ -133,7 +133,7 @@ class ConfigManager:
 
     def set(self, key: str, value: Any) -> None:
         """设置配置项
-        
+
         Args:
             key: 配置键，支持点分隔的嵌套键
             value: 配置值
@@ -157,7 +157,7 @@ class ConfigManager:
 
     def update(self, config_dict: dict[str, Any]) -> None:
         """批量更新配置
-        
+
         Args:
             config_dict: 配置字典
 
@@ -179,7 +179,7 @@ class ConfigManager:
 
     def save(self, config_file: str | Path | None = None) -> None:
         """保存配置到文件
-        
+
         Args:
             config_file: 配置文件路径，默认使用初始化时的路径
 
@@ -207,7 +207,7 @@ class ConfigManager:
 
     def get_all(self) -> dict[str, Any]:
         """获取所有配置
-        
+
         Returns:
             完整配置字典
 
@@ -216,7 +216,7 @@ class ConfigManager:
 
     def has(self, key: str) -> bool:
         """检查配置项是否存在
-        
+
         Args:
             key: 配置键
         Returns:
@@ -240,7 +240,7 @@ class ConfigManager:
 
     def remove(self, key: str) -> bool:
         """删除配置项
-        
+
         Args:
             key: 配置键
         Returns:
@@ -272,7 +272,7 @@ class ConfigManager:
 
     def validate(self) -> bool:
         """验证配置完整性
-        
+
         Returns:
             配置是否有效
 
@@ -310,7 +310,7 @@ class ConfigManager:
 
     def get_moe_config(self) -> dict[str, Any]:
         """获取MoE配置
-        
+
         Returns:
             MoE配置字典
 
@@ -323,11 +323,11 @@ class ConfigManager:
         config_updates: dict[str, Any],
     ) -> bool:
         """动态更新MoE角色配置
-        
+
         Args:
             role_type: 角色类型 (stable, trend, opportunistic)
             config_updates: 配置更新内容
-            
+
         Returns:
             更新是否成功
 
@@ -409,7 +409,7 @@ _config_manager_instance: ConfigManager | None = None
 
 def get_config_manager() -> ConfigManager:
     """获取全局配置管理器实例
-    
+
     Returns:
         ConfigManager实例
 

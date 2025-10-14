@@ -56,7 +56,6 @@ from .i_validation_framework import (
     ValidationIssue,
     ValidationLevel,
     ValidationReport,
-    ValidationResult,
 )
 
 __all__ = [
@@ -99,7 +98,6 @@ __all__ = [
     "ValidationCacheStats",
     "IValidationFramework",
     "ValidationLevel",
-    "ValidationResult",
     "ValidationIssue",
     "ValidationReport",
     # 业务服务接口

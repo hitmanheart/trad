@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-测试UniverseResolver模块
-验证股票数据获取和资产统计功�?"""
+Test UniverseResolver module
+Verify stock data retrieval and asset statistics functionality
+"""
 
 import sys
 import traceback
@@ -18,86 +19,112 @@ logger = get_logger(__name__)
 
 
 def test_universe_resolver():
-    """测试UniverseResolver获取股票数据"""
+    """Test UniverseResolver stock data retrieval"""
 
     try:
-        print("=== 测试UniverseResolver ===\n")
+        print("=== Testing UniverseResolver ===\n")
 
-        # 创建UniverseResolver实例
-
+        # Create UniverseResolver instance
         resolver = UniverseResolver()
 
-        # 获取所有股票数�?
-        print("1. 获取所有股票数�?..")
-
+        # Get all stock data
+        print("1. Getting all stock data...")
         stocks = resolver.get_all_stocks()
 
-        print(f"   股票数量: {len(stocks)}")
+        print(f"   Stock count: {len(stocks)}")
 
         if stocks:
-            print("   前几只股�?")
-
+            print("   First few stocks:")
             for i, stock in enumerate(stocks[:5]):
                 print(f"   {i + 1}. {stock.symbol} - {stock.name} ({stock.exchange})")
 
-        # 获取资产统计摘要
-
-        print("\n2. 获取资产统计摘要...")
-
+        # Get asset statistics summary
+        print("\n2. Getting asset statistics summary...")
         summary = resolver.get_asset_count_summary()
 
         for key, value in summary.items():
             print(f"   {key}: {value}")
 
-        # 检查StockPoolManager状�?
-        print("\n3. 检查StockPoolManager状�?..")
-
-        if resolver.stock_pool_manager:
-            print("   StockPoolManager已初始化")
-
-            # 获取所有股票完整数�?
-            all_stocks_df = resolver.stock_pool_manager.get_all_stocks_full()
-
-            print(f"   get_all_stocks_full获取数据条数: {len(all_stocks_df)}")
-
-            if not all_stocks_df.empty:
-                print(f"   数据包含�? {list(all_stocks_df.columns)}")
-
-                print("   前几条数�?")
-
-                for i, (_, row) in enumerate(all_stocks_df.head(3).iterrows()):
-                    symbol = row.get("code", row.get("symbol", "N/A"))
-
-                    name = row.get("name", "N/A")
-
-                    print(f"     {i + 1}. {symbol} - {name}")
-
-            # 检查DataLoader状�?
-            if resolver.stock_pool_manager.data_loader:
-                print("   DataLoader已初始化")
-
-                try:
-                    basic_data = resolver.stock_pool_manager.data_loader.get_stock_basic()
-
-                    print(
-                        f"   DataLoader.get_stock_basic()获取数据条数: "
-                        f"{len(basic_data) if basic_data is not None else 0}"
-                    )
-
-                except Exception as e:
-                    print(f"   DataLoader.get_stock_basic()获取失败: {e}")
-
+        # Test specific stock lookup
+        print("\n3. Testing specific stock lookup...")
+        if stocks:
+            test_symbol = stocks[0].symbol
+            stock_info = resolver.get_stock_by_symbol(test_symbol)
+            if stock_info:
+                print(f"   Found stock: {stock_info.symbol} - {stock_info.name}")
             else:
-                print("   DataLoader未初始化")
+                print(f"   Stock not found: {test_symbol}")
 
-        else:
-            print("   StockPoolManager未初始化")
+        # Test filtering functionality
+        print("\n4. Testing filtering functionality...")
+        filtered_stocks = resolver.get_stocks_by_exchange("SZ")
+        print(f"   SZ exchange stocks: {len(filtered_stocks)}")
+
+        filtered_stocks = resolver.get_stocks_by_exchange("SH")
+        print(f"   SH exchange stocks: {len(filtered_stocks)}")
+
+        print("\n=== Test completed successfully ===")
+        return True
 
     except Exception as e:
-        print(f"测试失败: {e}")
-
+        print(f"\nError during testing: {str(e)}")
+        print("Traceback:")
         traceback.print_exc()
+        return False
+
+
+def test_universe_resolver_edge_cases():
+    """Test UniverseResolver edge cases and error handling"""
+
+    try:
+        print("=== Testing UniverseResolver Edge Cases ===\n")
+
+        resolver = UniverseResolver()
+
+        # Test with invalid symbol
+        print("1. Testing invalid symbol lookup...")
+        invalid_stock = resolver.get_stock_by_symbol("INVALID_SYMBOL")
+        assert invalid_stock is None, "Invalid symbol should return None"
+        print("   Invalid symbol test passed")
+
+        # Test with empty exchange filter
+        print("2. Testing empty exchange filter...")
+        empty_exchange_stocks = resolver.get_stocks_by_exchange("")
+        print(f"   Empty exchange filter returned: {len(empty_exchange_stocks)} stocks")
+
+        # Test with non-existent exchange
+        print("3. Testing non-existent exchange...")
+        nonexistent_stocks = resolver.get_stocks_by_exchange("NONEXISTENT")
+        assert len(nonexistent_stocks) == 0, "Non-existent exchange should return empty list"
+        print("   Non-existent exchange test passed")
+
+        print("\n=== Edge case tests completed ===")
+        return True
+
+    except Exception as e:
+        print(f"\nError during edge case testing: {str(e)}")
+        traceback.print_exc()
+        return False
 
 
 if __name__ == "__main__":
-    test_universe_resolver()
+    print("Starting UniverseResolver tests...\n")
+
+    # Run main functionality tests
+    main_test_result = test_universe_resolver()
+
+    # Run edge case tests
+    edge_case_result = test_universe_resolver_edge_cases()
+
+    # Summary
+    print(f"\n{'='*50}")
+    print("Test Results Summary:")
+    print(f"Main functionality tests: {'PASSED' if main_test_result else 'FAILED'}")
+    print(f"Edge case tests: {'PASSED' if edge_case_result else 'FAILED'}")
+
+    if main_test_result and edge_case_result:
+        print("All tests PASSED!")
+        sys.exit(0)
+    else:
+        print("Some tests FAILED!")
+        sys.exit(1)

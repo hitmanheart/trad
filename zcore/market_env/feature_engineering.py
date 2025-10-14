@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""市场环境特征工程模块 - ZCore层
-实现市场环境判断所需的特征提取、预处理和特征选择功能
+"""Market environment feature engineering module - ZCore layer
+Implements feature extraction, preprocessing and feature selection functionality
+required for market environment judgment
 """
 
 import logging
@@ -10,7 +11,6 @@ from datetime import datetime
 
 import numpy as np
 import pandas as pd
-from loguru import logger
 
 from share.types.market_environment_types import (
     FeatureCacheConfig,
@@ -23,84 +23,84 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class FeatureConfig:
-    """特征工程配置"""
+    """Feature engineering configuration"""
 
-    # 技术指标参数
-    ma_short_period: int = 5            # 短期均线周期
-    ma_long_period: int = 20            # 长期均线周期
-    rsi_period: int = 14                # RSI周期
-    macd_fast: int = 12                 # MACD快线
-    macd_slow: int = 26                 # MACD慢线
-    macd_signal: int = 9                # MACD信号线
+    # Technical indicator parameters
+    ma_short_period: int = 5            # Short-term MA period
+    ma_long_period: int = 20            # Long-term MA period
+    rsi_period: int = 14                # RSI period
+    macd_fast: int = 12                 # MACD fast line
+    macd_slow: int = 26                 # MACD slow line
+    macd_signal: int = 9                # MACD signal line
 
-    # 波动率参数
-    volatility_window: int = 20         # 波动率计算窗口
-    parkinson_window: int = 20          # Parkinson波动率窗口
+    # Volatility parameters
+    volatility_window: int = 20         # Volatility calculation window
+    parkinson_window: int = 20          # Parkinson volatility window
 
-    # 成交量参数
-    volume_ma_period: int = 20          # 成交量均线周期
-    volume_ratio_threshold: float = 1.5 # 放量阈值
+    # Volume parameters
+    volume_ma_period: int = 20          # Volume MA period
+    volume_ratio_threshold: float = 1.5 # Volume surge threshold
 
-    # 概念板块参数
-    concept_top_n: int = 10             # 热门概念数量
-    concept_heat_window: int = 5        # 概念热度计算窗口
+    # Concept sector parameters
+    concept_top_n: int = 10             # Number of hot concepts
+    concept_heat_window: int = 5        # Concept heat calculation window
 
-    # 特征选择参数
-    feature_selection_threshold: float = 0.05  # 特征重要性阈值
-    max_features: int = 50              # 最大特征数量
+    # Feature selection parameters
+    feature_selection_threshold: float = 0.05  # Feature importance threshold
+    max_features: int = 50              # Maximum number of features
 
 
 class IFeatureExtractor(ABC):
-    """特征提取器接口"""
+    """Feature extractor interface"""
 
     @abstractmethod
     def extract_features(self, data: pd.DataFrame) -> dict[str, float]:
-        """提取特征"""
+        """Extract features"""
 
     @abstractmethod
     def get_feature_names(self) -> list[str]:
-        """获取特征名称列表"""
+        """Get feature name list"""
 
 
 class TechnicalIndicatorExtractor(IFeatureExtractor):
-    """技术指标特征提取器"""
+    """Technical indicator feature extractor"""
 
     def __init__(self, config: FeatureConfig):
         self.config = config
 
     def extract_features(self, data: pd.DataFrame) -> dict[str, float]:
-        """提取技术指标特征"""
+        """Extract technical indicator features"""
         features = {}
 
         if len(data) < max(self.config.ma_long_period, self.config.rsi_period):
-            logger.warning("数据长度不足，无法计算技术指标")
+            logger.warning("Insufficient data length, cannot calculate technical indicators")
             return self._get_default_features()
 
         try:
-            # 移动平均线特征
+            # Moving average features
             ma_features = self._extract_ma_features(data)
             features.update(ma_features)
 
-            # RSI特征
+            # RSI features
             rsi_features = self._extract_rsi_features(data)
             features.update(rsi_features)
 
-            # MACD特征
+            # MACD features
             macd_features = self._extract_macd_features(data)
             features.update(macd_features)
 
-            # 价格动量特征
+            # Price momentum features
             momentum_features = self._extract_momentum_features(data)
             features.update(momentum_features)
 
         except Exception as e:
-            logger.error(f"技术指标特征提取失败: {e}")
+            logger.error(f"Technical indicator feature extraction failed: {e}")
             return self._get_default_features()
 
         return features
 
     def _extract_ma_features(self, data: pd.DataFrame) -> dict[str, float]:
-        """提取移动平均线特征"""
+        """Extract moving average line features"""
         close = data["close"]
 
         ma_short = close.rolling(window=self.config.ma_short_period).mean()
@@ -118,7 +118,7 @@ class TechnicalIndicatorExtractor(IFeatureExtractor):
         }
 
     def _extract_rsi_features(self, data: pd.DataFrame) -> dict[str, float]:
-        """提取RSI特征"""
+        """Extract RSI features"""
         close = data["close"]
         delta = close.diff()
 
@@ -138,7 +138,7 @@ class TechnicalIndicatorExtractor(IFeatureExtractor):
         }
 
     def _extract_macd_features(self, data: pd.DataFrame) -> dict[str, float]:
-        """提取MACD特征"""
+        """Extract MACD features"""
         close = data["close"]
 
         ema_fast = close.ewm(span=self.config.macd_fast).mean()
@@ -156,10 +156,10 @@ class TechnicalIndicatorExtractor(IFeatureExtractor):
         }
 
     def _extract_momentum_features(self, data: pd.DataFrame) -> dict[str, float]:
-        """提取价格动量特征"""
+        """Extract price momentum features"""
         close = data["close"]
 
-        # 不同周期的收益率
+        # Different periods' returns
         returns_1d = close.pct_change(1).iloc[-1]
         returns_3d = close.pct_change(3).iloc[-1] if len(close) > 3 else 0
         returns_5d = close.pct_change(5).iloc[-1] if len(close) > 5 else 0
@@ -174,11 +174,11 @@ class TechnicalIndicatorExtractor(IFeatureExtractor):
         }
 
     def _get_default_features(self) -> dict[str, float]:
-        """获取默认特征值"""
+        """Get default features"""
         return dict.fromkeys(self.get_feature_names(), 0.0)
 
     def get_feature_names(self) -> list[str]:
-        """获取特征名称列表"""
+        """Get feature name list"""
         return [
             "ma_short_ratio", "ma_long_ratio", "ma_cross_signal", "ma_divergence",
             "rsi", "rsi_overbought", "rsi_oversold", "rsi_momentum",
@@ -188,55 +188,55 @@ class TechnicalIndicatorExtractor(IFeatureExtractor):
 
 
 class VolatilityExtractor(IFeatureExtractor):
-    """波动率特征提取器"""
+    """Volatility feature extractor"""
 
     def __init__(self, config: FeatureConfig):
         self.config = config
 
     def extract_features(self, data: pd.DataFrame) -> dict[str, float]:
-        """提取波动率特征"""
+        """Extract volatility features"""
         features = {}
 
         if len(data) < self.config.volatility_window:
-            logger.warning("数据长度不足，无法计算波动率")
+            logger.warning("Data length insufficient, cannot calculate volatility")
             return self._get_default_features()
 
         try:
-            # 历史波动率
+            # Historical volatility
             historical_vol = self._calculate_historical_volatility(data)
             features["historical_volatility"] = historical_vol
 
-            # Parkinson波动率
+            # Parkinson volatility
             parkinson_vol = self._calculate_parkinson_volatility(data)
             features["parkinson_volatility"] = parkinson_vol
 
-            # 波动率比率
+            # Volatility ratio
             features["volatility ratio"] = (
                 parkinson_vol / historical_vol
                 if historical_vol > 0 else 1
             )
 
-            # 波动率趋势
+            # Volatility trend
             vol_trend = self._calculate_volatility_trend(data)
             features["volatility_trend"] = vol_trend
 
-            # 波动率分位数
+            # Volatility percentile
             vol_percentile = self._calculate_volatility_percentile(data)
             features["volatility_percentile"] = vol_percentile
 
         except Exception as e:
-            logger.error(f"波动率特征提取失败: {e}")
+            logger.error(f"Volatility feature extraction failed: {e}")
             return self._get_default_features()
 
         return features
 
     def _calculate_historical_volatility(self, data: pd.DataFrame) -> float:
-        """计算历史波动率"""
+        """Calculate historical volatility"""
         returns = data["close"].pct_change().dropna()
         return returns.rolling(window=self.config.volatility_window).std().iloc[-1] * np.sqrt(252)
 
     def _calculate_parkinson_volatility(self, data: pd.DataFrame) -> float:
-        """计算Parkinson波动率"""
+        """Calculate Parkinson volatility"""
         high = data["high"]
         low = data["low"]
 
@@ -249,7 +249,7 @@ class VolatilityExtractor(IFeatureExtractor):
         return parkinson_vol
 
     def _calculate_volatility_trend(self, data: pd.DataFrame) -> float:
-        """计算波动率趋势"""
+        """Calculate volatility trend"""
         returns = data["close"].pct_change().dropna()
         vol_series = returns.rolling(window=self.config.volatility_window).std()
 
@@ -259,7 +259,7 @@ class VolatilityExtractor(IFeatureExtractor):
         return (vol_series.iloc[-1] - vol_series.iloc[-2]) / vol_series.iloc[-2]
 
     def _calculate_volatility_percentile(self, data: pd.DataFrame) -> float:
-        """计算波动率分位数"""
+        """Calculate volatility percentile"""
         returns = data["close"].pct_change().dropna()
         vol_series = returns.rolling(window=self.config.volatility_window).std()
 
@@ -272,11 +272,11 @@ class VolatilityExtractor(IFeatureExtractor):
         return (historical_vols < current_vol).mean()
 
     def _get_default_features(self) -> dict[str, float]:
-        """获取默认特征值"""
+        """Get default features"""
         return dict.fromkeys(self.get_feature_names(), 0.0)
 
     def get_feature_names(self) -> list[str]:
-        """获取特征名称列表"""
+        """Get feature name list"""
         return [
             "historical_volatility", "parkinson_volatility", "volatility_ratio",
             "volatility_trend", "volatility_percentile",
@@ -284,23 +284,23 @@ class VolatilityExtractor(IFeatureExtractor):
 
 
 class VolumeExtractor(IFeatureExtractor):
-    """成交量特征提取器"""
+    """Volume feature extractor"""
 
     def __init__(self, config: FeatureConfig):
         self.config = config
 
     def extract_features(self, data: pd.DataFrame) -> dict[str, float]:
-        """提取成交量特征"""
+        """Extract volume features"""
         features = {}
 
         if len(data) < self.config.volume_ma_period:
-            logger.warning("数据长度不足，无法计算成交量特征")
+            logger.warning("Data length insufficient, cannot calculate volume")
             return self._get_default_features()
 
         try:
             volume = data["volume"]
 
-            # 成交量均线
+            # Volume MA
             volume_ma = volume.rolling(window=self.config.volume_ma_period).mean()
             current_volume = volume.iloc[-1]
             current_volume_ma = volume_ma.iloc[-1]
@@ -313,22 +313,22 @@ class VolumeExtractor(IFeatureExtractor):
                 1 if features["volume_ratio"] > self.config.volume_ratio_threshold else 0
             )
 
-            # 成交量趋势
+            # Volume trend
             volume_trend = self._calculate_volume_trend(data)
             features["volume_trend"] = volume_trend
 
-            # 价量关系
+            # Price volume correlation
             price_volume_corr = self._calculate_price_volume_correlation(data)
             features["price_volume_correlation"] = price_volume_corr
 
         except Exception as e:
-            logger.error(f"成交量特征提取失败: {e}")
+            logger.error(f"Volume feature extraction failed: {e}")
             return self._get_default_features()
 
         return features
 
     def _calculate_volume_trend(self, data: pd.DataFrame) -> float:
-        """计算成交量趋势"""
+        """Calculate volume trend"""
         volume = data["volume"]
         volume_ma = volume.rolling(window=self.config.volume_ma_period).mean()
 
@@ -338,7 +338,7 @@ class VolumeExtractor(IFeatureExtractor):
         return (volume_ma.iloc[-1] - volume_ma.iloc[-2]) / volume_ma.iloc[-2]
 
     def _calculate_price_volume_correlation(self, data: pd.DataFrame) -> float:
-        """计算价量相关性"""
+        """Calculate price volume correlation"""
         returns = data["close"].pct_change()
         volume_change = data["volume"].pct_change()
 
@@ -350,65 +350,65 @@ class VolumeExtractor(IFeatureExtractor):
         return correlation if not np.isnan(correlation) else 0
 
     def _get_default_features(self) -> dict[str, float]:
-        """获取默认特征值"""
+        """Get default features"""
         return dict.fromkeys(self.get_feature_names(), 0.0)
 
     def get_feature_names(self) -> list[str]:
-        """获取特征名称列表"""
+        """Get feature name list"""
         return [
             "volume_ratio", "volume_surge", "volume_trend", "price_volume_correlation",
         ]
 
 
 class ConceptHeatExtractor(IFeatureExtractor):
-    """概念热度特征提取器"""
+    """Concept heat feature extractor"""
 
     def __init__(self, config: FeatureConfig):
         self.config = config
 
     def extract_features(self, data: pd.DataFrame) -> dict[str, float]:
-        """提取概念热度特征"""
-        # 重命名参数以匹配基类方法签名
+        """Extract concept heat features"""
+        # Rename parameters to match base class method signature
         concept_data = data
         features = {}
 
         if concept_data is None or concept_data.empty:
-            logger.warning("概念数据为空，无法计算概念热度特征")
+            logger.warning("Concept data is empty, cannot calculate concept heat features")
             return self._get_default_features()
 
         try:
-            # 热门概念数量
+            # Hot concepts count
             hot_concepts = self._count_hot_concepts(concept_data)
             features["hot_concept_count"] = hot_concepts
 
-            # 概念涨跌分布
+            # Concept change distribution
             concept_distribution = self._calculate_concept_distribution(concept_data)
             features.update(concept_distribution)
 
-            # 概念轮动强度
+            # Concept rotation strength
             rotation_strength = self._calculate_rotation_strength(concept_data)
             features["concept_rotation_strength"] = rotation_strength
 
-            # 概念集中度
+            # Concept concentration
             concentration = self._calculate_concept_concentration(concept_data)
             features["concept_concentration"] = concentration
 
         except Exception as e:
-            logger.error(f"概念热度特征提取失败: {e}")
+            logger.error(f"Concept heat feature extraction failed: {e}")
             return self._get_default_features()
 
         return features
 
     def _count_hot_concepts(self, concept_data: pd.DataFrame) -> float:
-        """统计热门概念数量"""
-        # 按涨跌幅排序，取前N个作为热门概念
+        """Count hot concepts"""
+        # Sort by change in pct_chg, take top N as hot concepts
         hot_threshold = concept_data["pct_chg"].quantile(0.8)
         hot_count = (concept_data["pct_chg"] > hot_threshold).sum()
 
         return min(hot_count, self.config.concept_top_n)
 
     def _calculate_concept_distribution(self, concept_data: pd.DataFrame) -> dict[str, float]:
-        """计算概念涨跌分布"""
+        """Calculate concept change distribution"""
         pct_chg = concept_data["pct_chg"]
 
         return {
@@ -419,12 +419,12 @@ class ConceptHeatExtractor(IFeatureExtractor):
         }
 
     def _calculate_rotation_strength(self, concept_data: pd.DataFrame) -> float:
-        """计算概念轮动强度"""
-        # 使用涨跌幅的标准差作为轮动强度的代理指标
+        """Calculate concept rotation strength"""
+        # Use change in pct_chg as a proxy for rotation strength
         return concept_data["pct_chg"].std()
 
     def _calculate_concept_concentration(self, concept_data: pd.DataFrame) -> float:
-        """计算概念集中度（基尼系数）"""
+        """Calculate concept concentration (Gini coefficient)"""
         pct_chg = concept_data["pct_chg"].abs().sort_values()
         n = len(pct_chg)
 
@@ -438,11 +438,11 @@ class ConceptHeatExtractor(IFeatureExtractor):
         return gini if not np.isnan(gini) else 0
 
     def _get_default_features(self) -> dict[str, float]:
-        """获取默认特征值"""
+        """Get default features"""
         return dict.fromkeys(self.get_feature_names(), 0.0)
 
     def get_feature_names(self) -> list[str]:
-        """获取特征名称列表"""
+        """Get feature name list"""
         return [
             "hot_concept_count", "concept_up_ratio", "concept_down_ratio",
             "concept_avg_change", "concept_change_std", "concept_rotation_strength",
@@ -451,20 +451,25 @@ class ConceptHeatExtractor(IFeatureExtractor):
 
 
 class UnifiedMarketFeatureEngineer:
-    """统一市场特征工程主类 - 支持所有市场环境特征的提取、缓存和管理"""
+    """Unified market feature engineer"""
 
-    def __init__(self, config: FeatureConfig | None = None, cache_config: FeatureCacheConfig | None = None):
+    def __init__(
+        self,
+        config: FeatureConfig | None = None,
+        cache_config: FeatureCacheConfig | None = None
+    ):
         self.config = config or FeatureConfig()
         self.cache_config = cache_config or FeatureCacheConfig()
 
-        # 初始化特征提取器
+        # Initialize feature extractor
         self.technical_extractor = TechnicalIndicatorExtractor(self.config)
         self.volatility_extractor = VolatilityExtractor(self.config)
         self.volume_extractor = VolumeExtractor(self.config)
         self.concept_extractor = ConceptHeatExtractor(self.config)
-        # 注意：这里没有初始化macro_extractor和industry_extractor，因为它们是通过内部方法实现的
+        # Note: here has no macro_extractor and industry_extractor
+        # because they are implemented internally
 
-        # 初始化缓存
+        # Initialize cache
         self._feature_cache: dict[str, UnifiedMarketFeatures] = {}
         self._cache_timestamps: dict[str, datetime] = {}
 
@@ -478,52 +483,43 @@ class UnifiedMarketFeatureEngineer:
         policy_impact_score: float | None = None,
         timestamp: datetime | None = None,
     ) -> UnifiedMarketFeatures:
-        """提取统一标准化特征"""
+        """Extract unified standardized features"""
         timestamp = timestamp or datetime.now()
 
-        # 检查缓存
+        # Check cache
         cache_key = self._generate_cache_key(
             index_data, concept_data, macro_data, industry_data, timestamp,
         )
         if self.cache_config.enable_cache and cache_key in self._feature_cache:
             cached_features = self._feature_cache[cache_key]
             cache_time = self._cache_timestamps[cache_key]
-            cache_age = (timestamp - cache_time).total_seconds() / 60  # 转换为分钟
+            cache_age = (timestamp - cache_time).total_seconds() / 60  # Convert to minutes
 
             if cache_age < self.cache_config.cache_ttl_minutes:
-                logger.debug(f"使用缓存特征，缓存年龄: {cache_age:.1f}分钟")
+                logger.debug(f"Using cached features, cache age: {cache_age:.1f} minutes")
                 return cached_features
 
-        # 数据完整性检查
-        data_completeness = {
-            "index": index_data is not None and not index_data.empty,
-            "concept": concept_data is not None and not concept_data.empty,
-            "macro": macro_data is not None and not macro_data.empty,
-            "industry": industry_data is not None and not industry_data.empty,
-            "news": news_sentiment_score is not None,
-        }
-
-        # 提取基础特征
+        # Extract base features
         technical_features = self.technical_extractor.extract_features(index_data)
         volatility_features = self.volatility_extractor.extract_features(index_data)
         volume_features = self.volume_extractor.extract_features(index_data)
 
-        # 初始化特征变量
+        # Initialize feature variables
         concept_features = {}
         macro_features = {}
         industry_features = {}
 
-        # 提取概念特征（如果有）
+        # Extract concept features (if any)
         if concept_data is not None and not concept_data.empty:
             concept_features = self.concept_extractor.extract_features(concept_data)
 
-        # 提取宏观特征（如果有）
+        # Extract macro features (if any)
         if macro_data is not None and not macro_data.empty:
-            macro_features = self._extract_macro_features(macro_data)
+            self._extract_macro_features(macro_data)
 
-        # 提取行业特征（如果有）
+        # Extract industry features (if any)
         if industry_data is not None and not industry_data.empty:
-            industry_features = self._extract_industry_features(industry_data)
+            self._extract_industry_features(industry_data)
 
         return UnifiedMarketFeatures(
             technical_indicators=technical_features,
@@ -551,27 +547,27 @@ class UnifiedMarketFeatureEngineer:
         industry_data: pd.DataFrame | None,
         timestamp: datetime,
     ) -> str:
-        """生成缓存键"""
-        # 使用数据的哈希值和时间戳生成缓存键
+        """Generate cache key"""
+        # Use data's hash value and timestamp to generate cache key
         index_hash = hash(str(index_data.iloc[-1].to_dict()) if not index_data.empty else "empty")
         concept_hash = hash(
             str(concept_data.iloc[-1].to_dict())
             if concept_data is not None and not concept_data.empty else "empty",
         )
 
-        # 按分钟级别缓存
+        # Minute level cache
         time_key = timestamp.strftime("%Y%m%d_%H%M")
 
         return f"features_{index_hash}_{concept_hash}_{time_key}"
 
     def _cache_features(self, cache_key: str, features: UnifiedMarketFeatures, timestamp: datetime):
-        """缓存特征"""
-        # 清理过期缓存
+        """Cache features"""
+        # Cleanup expired cache
         self._cleanup_expired_cache(timestamp)
 
-        # 限制缓存大小
+        # Limit cache size
         if len(self._feature_cache) >= self.cache_config.max_cache_size:
-            # 删除最旧的缓存项
+            # Delete oldest cached features
             oldest_key = min(self._cache_timestamps.keys(), key=lambda k: self._cache_timestamps[k])
             del self._feature_cache[oldest_key]
             del self._cache_timestamps[oldest_key]
@@ -580,7 +576,7 @@ class UnifiedMarketFeatureEngineer:
         self._cache_timestamps[cache_key] = timestamp
 
     def _cleanup_expired_cache(self, current_time: datetime):
-        """清理过期缓存"""
+        """Cleanup expired cache"""
         expired_keys = []
         for key, cache_time in self._cache_timestamps.items():
             cache_age = (current_time - cache_time).total_seconds() / 60
@@ -592,15 +588,15 @@ class UnifiedMarketFeatureEngineer:
             del self._cache_timestamps[key]
 
     def _calculate_rotation_strength(self, concept_data: pd.DataFrame) -> float:
-        """计算概念轮动强度"""
+        """Calculate concept rotation strength"""
         try:
             return concept_data["pct_chg"].std()
         except Exception as e:
-            logger.error(f"计算轮动强度失败: {e}")
+            logger.error(f"Calculate rotation strength failed: {e}")
             return 0.0
 
     def _calculate_concept_concentration(self, concept_data: pd.DataFrame) -> float:
-        """计算概念集中度（基尼系数）"""
+        """Calculate concept concentration (Gini coefficient)"""
         try:
             pct_chg = concept_data["pct_chg"].abs().sort_values()
             n = len(pct_chg)
@@ -614,46 +610,46 @@ class UnifiedMarketFeatureEngineer:
 
             return gini if not np.isnan(gini) else 0
         except Exception as e:
-            logger.error(f"计算概念集中度失败: {e}")
+            logger.error(f"Calculate concept concentration failed: {e}")
             return 0.0
 
     def _extract_macro_features(self, macro_data: pd.DataFrame) -> dict[str, float]:
-        """提取宏观特征"""
+        """Extract macro features"""
         features = {}
 
         try:
-            # 按指标名称分组，取最新值
+            # Group indicators by indicator name, get latest value
             for indicator in macro_data["indicator_name"].unique():
                 indicator_data = macro_data[macro_data["indicator_name"] == indicator]
                 latest_value = indicator_data.iloc[-1]["value"]
                 features[f'macro_{indicator.lower().replace(" ", "_")}'] = latest_value
         except Exception as e:
-            logger.error(f"宏观特征提取失败: {e}")
+            logger.error(f"Macro feature extraction failed: {e}")
 
         return features
 
     def _extract_industry_features(self, industry_data: pd.DataFrame) -> dict[str, float]:
-        """提取行业特征"""
+        """Extract industry features"""
         features = {}
 
         try:
-            # 行业涨跌分布
+            # Industry change distribution
             pct_chg = industry_data["pct_chg"]
             features["industry_up_ratio"] = (pct_chg > 0).mean()
             features["industry_avg_change"] = pct_chg.mean()
             features["industry_change_std"] = pct_chg.std()
 
         except Exception as e:
-            logger.error(f"行业特征提取失败: {e}")
+            logger.error(f"Industry feature extraction failed: {e}")
 
         return features
 
     def get_cache_stats(self) -> dict[str, object]:
-        """获取缓存统计信息"""
-        # 格式化时间戳，避免行过长
+        """Get cache statistics"""
+        # Format timestamp to avoid line overflow
         formatted_timestamps = {}
         for k, v in self._cache_timestamps.items():
-            # 直接使用datetime对象的strftime方法
+            # Use datetime object's strftime method
             formatted_timestamps[k] = v.strftime("%Y-%m-%d %H:%M:%S")
 
         return {
@@ -664,19 +660,19 @@ class UnifiedMarketFeatureEngineer:
 
 
 class MarketFeatureEngineer:
-    """市场特征工程主类"""
+    """Market feature engineer"""
 
     def __init__(self, config: FeatureConfig | None = None):
         self.config = config or FeatureConfig()
 
-        # 初始化特征提取器
+        # Initialize feature extractor
         self.technical_extractor = TechnicalIndicatorExtractor(self.config)
         self.volatility_extractor = VolatilityExtractor(self.config)
         self.volume_extractor = VolumeExtractor(self.config)
         self.concept_extractor = ConceptHeatExtractor(self.config)
 
     def _convert_to_int(self, value: float | None) -> int | None:
-        """将浮点数转换为整数"""
+        """Convert float to integer"""
         if value is None:
             return None
         return int(value)
@@ -688,40 +684,38 @@ class MarketFeatureEngineer:
         macro_data: pd.DataFrame | None = None,
         industry_data: pd.DataFrame | None = None,
     ) -> MarketStateFeatures:
-        """提取所有特征"""
-        # 初始化特征变量
+        """Extract all features"""
+        # Initialize feature variables
         technical_features = {}
         volatility_features = {}
         volume_features = {}
         concept_features = {}
-        macro_features = {}
-        industry_features = {}
 
-        # 提取技术指标特征
+        # Extract technical indicators features
         if index_data is not None and not index_data.empty:
             technical_features = self.technical_extractor.extract_features(index_data)
 
-        # 提取波动率特征
+        # Extract volatility features
         if index_data is not None and not index_data.empty:
             volatility_features = self.volatility_extractor.extract_features(index_data)
 
-        # 提取成交量特征
+        # Extract volume features
         if index_data is not None and not index_data.empty:
             volume_features = self.volume_extractor.extract_features(index_data)
 
-        # 提取概念热度特征
+        # Extract concept heat features
         if concept_data is not None and not concept_data.empty:
             concept_features = self.concept_extractor.extract_features(concept_data)
 
-        # 提取宏观特征（如果有）
+        # Extract macro features (if any)
         if macro_data is not None and not macro_data.empty:
-            macro_features = self._extract_macro_features(macro_data)
+            self._extract_macro_features(macro_data)
 
-        # 提取行业特征（如果有）
+        # Extract industry features (if any)
         if industry_data is not None and not industry_data.empty:
-            industry_features = self._extract_industry_features(industry_data)
+            self._extract_industry_features(industry_data)
 
-        # 分行处理长参数列表，避免行过长
+        # Break line to avoid line overflow
         market_state_features = MarketStateFeatures(
             rsi=technical_features.get("rsi"),
             macd=technical_features.get("macd_line"),
@@ -731,48 +725,60 @@ class MarketFeatureEngineer:
             parkinson_volatility=volatility_features.get("parkinson_volatility"),
             realized_volatility=volatility_features.get("realized_volatility"),
             volume_ratio=volume_features.get("volume_ratio"),
-            volume_trend=str(volume_features.get("volume_trend")) if volume_features.get("volume_trend") is not None else None,
-            concept_heat_avg=concept_features.get("concept_heat_avg") if concept_data is not None else None,
-            hot_concept_count=self._convert_to_int(concept_features.get("hot_concept_count")) if concept_data is not None else None,
+            volume_trend=(
+                str(volume_features.get("volume_trend"))
+                if volume_features.get("volume_trend") is not None
+                else None
+            ),
+            concept_heat_avg=(
+                concept_features.get("concept_heat_avg")
+                if concept_data is not None
+                else None
+            ),
+            hot_concept_count=(
+                self._convert_to_int(concept_features.get("hot_concept_count"))
+                if concept_data is not None
+                else None
+            ),
         )
 
         return market_state_features
 
     def _extract_macro_features(self, macro_data: pd.DataFrame) -> dict[str, float]:
-        """提取宏观特征"""
-        # 简化实现，后续可扩展
+        """Extract macro features"""
+        # Simplified implementation, to be extended
         features = {}
 
         try:
-            # 按指标名称分组，取最新值
+            # Group indicators by indicator name, get latest value
             for indicator in macro_data["indicator_name"].unique():
                 indicator_data = macro_data[macro_data["indicator_name"] == indicator]
                 latest_value = indicator_data.iloc[-1]["value"]
                 features[f'macro_{indicator.lower().replace(" ", "_")}'] = latest_value
         except Exception as e:
-            logger.error(f"宏观特征提取失败: {e}")
+            logger.error(f"Macro feature extraction failed: {e}")
 
         return features
 
     def _extract_industry_features(self, industry_data: pd.DataFrame) -> dict[str, float]:
-        """提取行业特征"""
-        # 简化实现，后续可扩展
+        """Extract industry features"""
+        # Simplified implementation, to be extended
         features = {}
 
         try:
-            # 行业涨跌分布
+            # Industry change distribution
             pct_chg = industry_data["pct_chg"]
             features["industry_up_ratio"] = (pct_chg > 0).mean()
             features["industry_avg_change"] = pct_chg.mean()
             features["industry_change_std"] = pct_chg.std()
 
         except Exception as e:
-            logger.error(f"行业特征提取失败: {e}")
+            logger.error(f"Industry feature extraction failed: {e}")
 
         return features
 
     def get_all_feature_names(self) -> list[str]:
-        """获取所有特征名称"""
+        """Get all feature names"""
         all_names = []
         all_names.extend(self.technical_extractor.get_feature_names())
         all_names.extend(self.volatility_extractor.get_feature_names())
@@ -786,11 +792,11 @@ class MarketFeatureEngineer:
         features: dict[str, float],
         importance_scores: dict[str, float] | None = None,
     ) -> dict[str, float]:
-        """特征选择"""
+        """Feature selection"""
         if importance_scores is None:
             return features
 
-        # 根据重要性分数筛选特征
+        # Select features by importance score
         selected_features = {}
         sorted_features = sorted(
             importance_scores.items(),

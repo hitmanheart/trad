@@ -467,4 +467,3 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         assert max_config.learning_rate == 1.0
         assert max_config.validation_split == 0.5
         assert max_config.evaluation_episodes == 10000
-

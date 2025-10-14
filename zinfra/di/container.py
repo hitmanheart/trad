@@ -47,10 +47,8 @@ class CircularDependencyError(Exception):
     """循环依赖异常"""
 
 
-
 class DependencyResolutionError(Exception):
     """依赖解析异常"""
-
 
 
 class IDependencyScope:

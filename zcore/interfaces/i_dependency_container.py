@@ -204,4 +204,3 @@ class DependencyResolutionError(Exception):
 
 class CircularDependencyError(DependencyResolutionError):
     """循环依赖异常"""
-

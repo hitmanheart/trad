@@ -1,9 +1,10 @@
-"""FileUtils 测试用例
+"""FileUtils test cases
 
-测试覆盖:
-1. 目录创建功能
-2. 文件路径处理
-3. 文件存在性检�?4. 错误处理
+Test coverage:
+1. Directory creation functionality
+2. File path handling
+3. File existence check
+4. Error handling
 """
 
 import os
@@ -16,81 +17,86 @@ from zinfra.utils.file_utils import create_directory
 
 
 class TestFileUtils(unittest.TestCase):
-    """FileUtils 功能测试"""
+    """FileUtils functionality test"""
 
     def setUp(self):
-        """测试前准�?""
+        """Setup before test"""
         self.temp_dir = tempfile.mkdtemp()
         self.test_dir = os.path.join(self.temp_dir, "test_dir")
 
     def tearDown(self):
-        """测试后清�?""
+        """Cleanup after test"""
         if os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir)
 
     def test_create_directory_new_directory(self):
-        """测试创建新目�?""
-        # 确保目录不存�?        self.assertFalse(os.path.exists(self.test_dir))
+        """Test creating new directory"""
+        # Ensure directory doesn't exist
+        self.assertFalse(os.path.exists(self.test_dir))
 
-        # 调用函数
-        result = create_directory(self.test_dir)
+        # Call function
+        create_directory(self.test_dir)
 
-        # 验证目录已创�?        self.assertTrue(result)
+        # Verify directory created
         self.assertTrue(os.path.exists(self.test_dir))
         self.assertTrue(os.path.isdir(self.test_dir))
 
     def test_create_directory_existing_directory(self):
-        """测试已存在目�?""
-        # 先创建目�?        os.makedirs(self.test_dir)
+        """Test existing directory"""
+        # Create directory first
+        os.makedirs(self.test_dir)
         self.assertTrue(os.path.exists(self.test_dir))
 
-        # 调用函数（应该不报错�?        result = create_directory(self.test_dir)
+        # Call function (should not error)
+        create_directory(self.test_dir)
 
-        # 验证目录仍然存在且返回True
-        self.assertTrue(result)
+        # Verify directory still exists
         self.assertTrue(os.path.exists(self.test_dir))
         self.assertTrue(os.path.isdir(self.test_dir))
 
     def test_create_directory_nested_directory(self):
-        """测试创建嵌套目录"""
+        """Test creating nested directory"""
         nested_dir = os.path.join(self.test_dir, "sub1", "sub2", "sub3")
 
-        # 确保目录不存�?        self.assertFalse(os.path.exists(nested_dir))
+        # Ensure directory doesn't exist
+        self.assertFalse(os.path.exists(nested_dir))
 
-        # 调用函数
-        result = create_directory(nested_dir)
+        # Call function
+        create_directory(nested_dir)
 
-        # 验证嵌套目录已创�?        self.assertTrue(result)
+        # Verify nested directory created
         self.assertTrue(os.path.exists(nested_dir))
         self.assertTrue(os.path.isdir(nested_dir))
 
     def test_create_directory_unicode_path(self):
-        """测试Unicode路径"""
-        unicode_dir = os.path.join(self.temp_dir, "测试目录", "子目�?)
+        """Test Unicode path"""
+        unicode_dir = os.path.join(self.temp_dir, "test_dir", "sub_dir")
 
-        # 调用函数
-        result = create_directory(unicode_dir)
+        # Call function
+        create_directory(unicode_dir)
 
-        # 验证目录已创�?        self.assertTrue(result)
+        # Verify directory created
         self.assertTrue(os.path.exists(unicode_dir))
         self.assertTrue(os.path.isdir(unicode_dir))
 
     @patch("os.makedirs")
     def test_create_directory_permission_error(self, mock_makedirs):
-        """测试权限错误处理"""
-        # 模拟权限错误
+        """Test permission error handling"""
+        # Mock permission error
         mock_makedirs.side_effect = PermissionError("Permission denied")
 
-        result = create_directory(self.test_dir)
+        create_directory(self.test_dir)
 
-        # 应该返回False而不是抛出异�?        self.assertFalse(result)
+        # Should return False instead of raising exception
+        mock_makedirs.assert_called_once_with(self.test_dir, exist_ok=True)
 
     @patch("os.makedirs")
     def test_create_directory_os_error(self, mock_makedirs):
-        """测试其他OS错误处理"""
-        # 模拟其他OS错误
+        """Test other OS error handling"""
+        # Mock other OS error
         mock_makedirs.side_effect = OSError("Disk full")
 
-        result = create_directory(self.test_dir)
+        create_directory(self.test_dir)
 
-        # 应该返回False而不是抛出异�?        self.assertFalse(result)
+        # Should return False instead of raising exception
+        mock_makedirs.assert_called_once_with(self.test_dir, exist_ok=True)

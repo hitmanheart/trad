@@ -41,16 +41,16 @@ class IFundDataProvider(ABC):
         **kwargs,
     ) -> dict[str, pd.DataFrame]:
         """获取资金数据契约
-        
+
         Args:
             start_date: 开始日期，格式YYYYMMDD
-            end_date: 结束日期，格式YYYYMMDD  
+            end_date: 结束日期，格式YYYYMMDD
             data_types: 数据类型列表 ['margin', 'block_trade', 'moneyflow', 'hsgt_flow']
             **kwargs: 扩展参数
-            
+
         Returns:
             Dict[str, pd.DataFrame]: 各类资金数据字典
-            
+
         Raises:
             RateLimitError: 频率限制错误
             DataFetchError: 数据获取错误
@@ -74,7 +74,7 @@ class IGapAnalysisService(ABC):
         end_date: str | None = None,
     ) -> Any:  # GapAnalysisResult
         """缺口分析契约
-        
+
         Args:
             symbols: 标的代码列表
             data_type: 数据类型枚举
@@ -83,10 +83,10 @@ class IGapAnalysisService(ABC):
             trace_id: 追踪ID
             start_date: 开始日期 YYYY-MM-DD
             end_date: 结束日期 YYYY-MM-DD
-            
+
         Returns:
             GapAnalysisResult: 标准化缺口分析结果
-            
+
         Raises:
             GapAnalysisException: 缺口分析异常
 
@@ -107,24 +107,24 @@ class IStockDataLoader(ABC):
         **kwargs,
     ) -> pd.DataFrame | None:
         """股票日线数据加载契约
-        
+
         Args:
             symbol: 股票代码，6位数字格式
             start_date: 开始日期，YYYYMMDD格式
             end_date: 结束日期，YYYYMMDD格式
             adjust: 复权类型，默认'qfq'前复权
             **kwargs: 扩展参数
-            
+
         Returns:
             Optional[pd.DataFrame]: 标准化股票数据或None
-            
+
         Schema:
             - symbol: str, 股票代码
             - trade_date: str, 交易日期YYYYMMDD
             - open/high/low/close: float, OHLC价格
             - vol: int, 成交量
             - amount: float, 成交额
-            
+
         Raises:
             RateLimitError: 频率限制错误
             ValidationError: 数据验证错误

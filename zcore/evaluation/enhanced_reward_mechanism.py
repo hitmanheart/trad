@@ -114,7 +114,9 @@ class EnhancedRewardMechanism:
                 func_name = func.__name__
                 reward = 0.0
 
-                if ("risk_adjusted_return" in func_name and "returns" in metrics) or ("sharpe_ratio" in func_name and "returns" in metrics):
+                if ("risk_adjusted_return" in func_name and "returns" in metrics) or (
+                    "sharpe_ratio" in func_name and "returns" in metrics
+                ):
                     reward = func(metrics["returns"])
                 elif "max_drawdown" in func_name and "max_drawdown" in metrics:
                     reward = func(metrics["max_drawdown"])
@@ -148,7 +150,8 @@ class EnhancedRewardMechanism:
 
         if self.trader_type:
             self.registry = RewardFunctionFactory.create_trader_type_registry(
-                self.trader_type, preset,
+                self.trader_type,
+                preset,
             )
         else:
             self.registry = RewardFunctionFactory.create_registry_with_preset(preset)
@@ -208,7 +211,9 @@ class EnhancedRewardMechanism:
             trader_type = self.trader_type
 
         context = RewardCalculationContext(
-            trader_type=trader_type, performance_metrics=metrics, historical_data={},
+            trader_type=trader_type,
+            performance_metrics=metrics,
+            historical_data={},
         )
 
         return self.registry.calculate_aggregated_reward(context)
@@ -309,7 +314,9 @@ class EnhancedRewardMechanism:
         if breakdown["new_system"]["enabled"]:
             trader_type = self.trader_type or TraderType.STABLE
             context = RewardCalculationContext(
-                trader_type=trader_type, performance_metrics=metrics, historical_data={},
+                trader_type=trader_type,
+                performance_metrics=metrics,
+                historical_data={},
             )
 
             results = self.registry.calculate_total_reward(context)

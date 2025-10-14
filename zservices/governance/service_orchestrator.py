@@ -345,38 +345,23 @@ class ServiceOrchestrator(IServiceOrchestrator):
             任务ID
 
         """
-        task_id = self._generate_task_id()
-
-        task = OrchestrationTask(
-            task_id=task_id,
+        task = self._enqueue_task(
             action=OrchestrationAction.START,
             service_name=service_name,
-            created_time=datetime.now(),
-            timeout=timeout or self.config.default_timeout,
-            dependencies=self._get_service_dependencies(service_name)
-            if wait_for_dependencies
-            else [],
-            metadata={"wait_for_dependencies": wait_for_dependencies},
+            timeout=timeout,
+            wait_for_dependencies=wait_for_dependencies,
+            audit_event="service_start_requested",
         )
 
-        self._enqueue_task(task)
+        self.logger.info(f"请求启动服务: {service_name} (任务ID: {task.task_id})")
+        return task.task_id
 
-        # 审计服务启动请求
-        audit_logger.info(
-            stage="service_orchestrator",
-            event="service_start_requested",
-            data={
-                "service_name": service_name,
-                "task_id": task_id,
-                "wait_for_dependencies": wait_for_dependencies,
-                "dependencies": task.dependencies,
-            },
-        )
-
-        self.logger.info(f"请求启动服务: {service_name} (任务ID: {task_id})")
-        return task_id
-
-    def stop_service(self, service_name: str, force: bool = False, timeout: int | None = None) -> str:
+    def stop_service(
+        self,
+        service_name: str,
+        force: bool = False,
+        timeout: int | None = None
+    ) -> str:
         """停止服务
 
         Args:
@@ -388,28 +373,16 @@ class ServiceOrchestrator(IServiceOrchestrator):
             任务ID
 
         """
-        task_id = self._generate_task_id()
-
-        task = OrchestrationTask(
-            task_id=task_id,
+        task = self._enqueue_task(
             action=OrchestrationAction.STOP,
             service_name=service_name,
-            created_time=datetime.now(),
-            timeout=timeout or self.config.default_timeout,
-            metadata={"force": force},
+            timeout=timeout,
+            force=force,
+            audit_event="service_stop_requested",
         )
 
-        self._enqueue_task(task)
-
-        # 审计服务停止请求
-        audit_logger.info(
-            stage="service_orchestrator",
-            event="service_stop_requested",
-            data={"service_name": service_name, "task_id": task_id, "force": force},
-        )
-
-        self.logger.info(f"请求停止服务: {service_name} (任务ID: {task_id})")
-        return task_id
+        self.logger.info(f"请求停止服务: {service_name} (任务ID: {task.task_id})")
+        return task.task_id
 
     def restart_service(self, service_name: str, timeout: int | None = None) -> str:
         """重启服务
@@ -422,28 +395,15 @@ class ServiceOrchestrator(IServiceOrchestrator):
             任务ID
 
         """
-        task_id = self._generate_task_id()
-
-        task = OrchestrationTask(
-            task_id=task_id,
+        task = self._enqueue_task(
             action=OrchestrationAction.RESTART,
             service_name=service_name,
-            created_time=datetime.now(),
-            timeout=timeout or self.config.default_timeout * 2,  # 重启需要更长时间
-            dependencies=self._get_service_dependencies(service_name),
+            timeout=timeout,
+            audit_event="service_restart_requested",
         )
 
-        self._enqueue_task(task)
-
-        # 审计服务重启请求
-        audit_logger.info(
-            stage="service_orchestrator",
-            event="service_restart_requested",
-            data={"service_name": service_name, "task_id": task_id},
-        )
-
-        self.logger.info(f"请求重启服务: {service_name} (任务ID: {task_id})")
-        return task_id
+        self.logger.info(f"请求重启服务: {service_name} (任务ID: {task.task_id})")
+        return task.task_id
 
     def start_all_services(self, timeout: int | None = None) -> list[str]:
         """按依赖顺序启动所有服务
@@ -474,11 +434,15 @@ class ServiceOrchestrator(IServiceOrchestrator):
                 )
                 task_ids.append(task_id)
 
-        # 审计批量启动
+        # 标准化审计日志记录
         audit_logger.info(
             stage="service_orchestrator",
             event="batch_start_requested",
-            data={"services": services_to_start, "task_ids": task_ids},
+            data={
+                "services": services_to_start,
+                "task_ids": task_ids,
+                "service_count": len(task_ids),
+            },
         )
 
         self.logger.info(f"请求启动所有服务 生成 {len(task_ids)} 个任务")
@@ -501,11 +465,15 @@ class ServiceOrchestrator(IServiceOrchestrator):
                 task_id = self.stop_service(service_name=service_name, timeout=timeout)
                 task_ids.append(task_id)
 
-        # 审计批量停止
+        # 标准化审计日志记录
         audit_logger.info(
             stage="service_orchestrator",
             event="batch_stop_requested",
-            data={"services": list(reversed(self._service_start_order)), "task_ids": task_ids},
+            data={
+                "services": list(reversed(self._service_start_order)),
+                "task_ids": task_ids,
+                "service_count": len(task_ids),
+            },
         )
 
         self.logger.info(f"请求停止所有服务 生成 {len(task_ids)} 个任务")
@@ -914,13 +882,87 @@ class ServiceOrchestrator(IServiceOrchestrator):
             self._task_counter += 1
             return f"task_{self._task_counter}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
 
-    def _enqueue_task(self, task: OrchestrationTask):
-        """将任务加入队列
+    def _enqueue_task(
+        self,
+        action: OrchestrationAction,
+        service_name: str,
+        *,
+        timeout: int | None = None,
+        force: bool = False,
+        wait_for_dependencies: bool = False,
+        audit_event: str,
+        extra_metadata: dict[str, Any] | None = None,
+    ) -> OrchestrationTask:
+        """创建任务并加入队列的辅助函数
+
         Args:
-            task: 编排任务
+            action: 编排动作
+            service_name: 服务名称
+            timeout: 超时时间，默认使用配置的默认超时
+            force: 是否强制执行（用于停止操作）
+            wait_for_dependencies: 是否等待依赖服务（用于启动操作）
+            audit_event: 审计事件名称
+            extra_metadata: 额外的元数据
+
+        Returns:
+            创建的编排任务
         """
+        task_id = self._generate_task_id()
+
+        # 构建基础元数据
+        metadata = {}
+        if force:
+            metadata["force"] = force
+        if wait_for_dependencies is not None:
+            metadata["wait_for_dependencies"] = wait_for_dependencies
+        if extra_metadata:
+            metadata.update(extra_metadata)
+
+        # 确定超时时间
+        if timeout is None:
+            if action == OrchestrationAction.RESTART:
+                timeout = self.config.default_timeout * 2  # 重启需要更长时间
+            else:
+                timeout = self.config.default_timeout
+
+        # 确定依赖关系
+        dependencies = []
+        if wait_for_dependencies or action == OrchestrationAction.RESTART:
+            dependencies = self._get_service_dependencies(service_name)
+
+        # 创建任务
+        task = OrchestrationTask(
+            task_id=task_id,
+            action=action,
+            service_name=service_name,
+            created_time=datetime.now(),
+            timeout=timeout,
+            dependencies=dependencies,
+            metadata=metadata,
+        )
+
+        # 加入队列
         with self._lock:
             self._task_queue.append(task)
+
+        # 记录审计日志
+        audit_data = {
+            "service_name": service_name,
+            "task_id": task_id,
+        }
+        if force:
+            audit_data["force"] = force
+        if wait_for_dependencies:
+            audit_data["wait_for_dependencies"] = wait_for_dependencies
+            audit_data["dependencies"] = dependencies
+
+        audit_logger.info(
+            stage="service_orchestrator",
+            event=audit_event,
+            data=audit_data,
+        )
+
+        return task
 
     def _get_service_dependencies(self, service_name: str) -> list[str]:
         """获取服务依赖列表

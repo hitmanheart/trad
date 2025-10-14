@@ -2,7 +2,8 @@
 """
 进化监控模块契约测试
 
-测试进化监控相关的数据契约、接口签名和字段完整�?"""
+测试进化监控相关的数据契约、接口签名和字段完整性
+"""
 
 from datetime import datetime
 
@@ -22,14 +23,14 @@ class TestEvolutionMonitoringContracts:
     """进化监控契约测试"""
 
     def test_evolution_visualization_type_enum(self):
-        """测试进化可视化类型枚�?""
-        # 验证枚举值存�?        assert hasattr(EvolutionVisualizationType, 'FITNESS_TREND')
+        """测试进化可视化类型枚举"""
+        # 验证枚举值存在        assert hasattr(EvolutionVisualizationType, 'FITNESS_TREND')
         assert hasattr(EvolutionVisualizationType, 'GENERATION_COMPARISON')
         assert hasattr(EvolutionVisualizationType, 'TRIBE_PERFORMANCE')
         assert hasattr(EvolutionVisualizationType, 'CONVERGENCE_ANALYSIS')
         assert hasattr(EvolutionVisualizationType, 'DIVERSITY_TRACKING')
-        
-        # 验证枚举值类�?        assert isinstance(EvolutionVisualizationType.FITNESS_TREND, EvolutionVisualizationType)
+
+        # 验证枚举值类型        assert isinstance(EvolutionVisualizationType.FITNESS_TREND, EvolutionVisualizationType)
         assert isinstance(EvolutionVisualizationType.GENERATION_COMPARISON, EvolutionVisualizationType)
         assert isinstance(EvolutionVisualizationType.TRIBE_PERFORMANCE, EvolutionVisualizationType)
         assert isinstance(EvolutionVisualizationType.CONVERGENCE_ANALYSIS, EvolutionVisualizationType)
@@ -37,13 +38,13 @@ class TestEvolutionMonitoringContracts:
 
     def test_evolution_time_range_enum(self):
         """测试进化时间范围枚举"""
-        # 验证枚举值存�?        assert hasattr(EvolutionTimeRange, 'LAST_10_GENERATIONS')
+        # 验证枚举值存在        assert hasattr(EvolutionTimeRange, 'LAST_10_GENERATIONS')
         assert hasattr(EvolutionTimeRange, 'LAST_50_GENERATIONS')
         assert hasattr(EvolutionTimeRange, 'LAST_100_GENERATIONS')
         assert hasattr(EvolutionTimeRange, 'ALL_GENERATIONS')
         assert hasattr(EvolutionTimeRange, 'CUSTOM_RANGE')
-        
-        # 验证枚举值类�?        assert isinstance(EvolutionTimeRange.LAST_10_GENERATIONS, EvolutionTimeRange)
+
+        # 验证枚举值类型        assert isinstance(EvolutionTimeRange.LAST_10_GENERATIONS, EvolutionTimeRange)
         assert isinstance(EvolutionTimeRange.LAST_50_GENERATIONS, EvolutionTimeRange)
         assert isinstance(EvolutionTimeRange.LAST_100_GENERATIONS, EvolutionTimeRange)
         assert isinstance(EvolutionTimeRange.ALL_GENERATIONS, EvolutionTimeRange)
@@ -67,7 +68,7 @@ class TestEvolutionMonitoringContracts:
             volatility=0.15,
             novelty_score=0.7
         )
-        
+
         # 验证字段存在性和类型
         assert hasattr(record, 'generation')
         assert hasattr(record, 'strategy_name')
@@ -83,7 +84,7 @@ class TestEvolutionMonitoringContracts:
         assert hasattr(record, 'volatility')
         assert hasattr(record, 'novelty_score')
         assert hasattr(record, 'timestamp')
-        
+
         # 验证字段类型
         assert isinstance(record.generation, int)
         assert isinstance(record.strategy_name, str)
@@ -113,7 +114,7 @@ class TestEvolutionMonitoringContracts:
             improvement_rate=0.15,
             stability_score=0.85
         )
-        
+
         # 验证字段存在性和类型
         assert hasattr(kpi, 'trader_type')
         assert hasattr(kpi, 'avg_fitness')
@@ -123,7 +124,7 @@ class TestEvolutionMonitoringContracts:
         assert hasattr(kpi, 'generations_tracked')
         assert hasattr(kpi, 'improvement_rate')
         assert hasattr(kpi, 'stability_score')
-        
+
         # 验证字段类型
         assert isinstance(kpi.trader_type, str)
         assert isinstance(kpi.avg_fitness, float)
@@ -135,7 +136,7 @@ class TestEvolutionMonitoringContracts:
         assert isinstance(kpi.stability_score, float)
 
     def test_evolution_summary_stats_structure(self):
-        """测试进化汇总统计数据结�?""
+        """测试进化汇总统计数据结构"""
         # 创建测试数据
         stats = EvolutionSummaryStats(
             total_generations=100,
@@ -146,7 +147,7 @@ class TestEvolutionMonitoringContracts:
             diversity_index=0.68,
             last_update=datetime.now()
         )
-        
+
         # 验证字段存在性和类型
         assert hasattr(stats, 'total_generations')
         assert hasattr(stats, 'active_tribes')
@@ -155,7 +156,7 @@ class TestEvolutionMonitoringContracts:
         assert hasattr(stats, 'convergence_status')
         assert hasattr(stats, 'diversity_index')
         assert hasattr(stats, 'last_update')
-        
+
         # 验证字段类型
         assert isinstance(stats.total_generations, int)
         assert isinstance(stats.active_tribes, list)
@@ -166,7 +167,7 @@ class TestEvolutionMonitoringContracts:
         assert isinstance(stats.last_update, datetime)
 
     def test_evolution_visualization_request_structure(self):
-        """测试进化可视化请求数据结�?""
+        """测试进化可视化请求数据结构"""
         # 创建测试数据
         request = EvolutionVisualizationRequest(
             visualization_type=EvolutionVisualizationType.FITNESS_TREND,
@@ -178,7 +179,7 @@ class TestEvolutionMonitoringContracts:
             show_annotations=True,
             interactive=True
         )
-        
+
         # 验证字段存在性和类型
         assert hasattr(request, 'visualization_type')
         assert hasattr(request, 'time_range')
@@ -188,7 +189,7 @@ class TestEvolutionMonitoringContracts:
         assert hasattr(request, 'metrics_filter')
         assert hasattr(request, 'show_annotations')
         assert hasattr(request, 'interactive')
-        
+
         # 验证字段类型
         assert isinstance(request.visualization_type, EvolutionVisualizationType)
         assert isinstance(request.time_range, EvolutionTimeRange)
@@ -198,8 +199,9 @@ class TestEvolutionMonitoringContracts:
         assert isinstance(request.metrics_filter, list)
         assert isinstance(request.show_annotations, bool)
         assert isinstance(request.interactive, bool)
-        
-        # 验证可选字段处�?        request_minimal = EvolutionVisualizationRequest(
+
+        # 验证可选字段处理
+        request_minimal = EvolutionVisualizationRequest(
             visualization_type=EvolutionVisualizationType.TRIBE_PERFORMANCE,
             time_range=EvolutionTimeRange.ALL_GENERATIONS
         )
@@ -209,7 +211,7 @@ class TestEvolutionMonitoringContracts:
         assert request_minimal.metrics_filter is None
 
     def test_evolution_visualization_response_structure(self):
-        """测试进化可视化响应数据结�?""
+        """测试进化可视化响应数据结构"""
         # 创建测试数据
         summary_stats = EvolutionSummaryStats(
             total_generations=50,
@@ -220,7 +222,7 @@ class TestEvolutionMonitoringContracts:
             diversity_index=0.7,
             last_update=datetime.now()
         )
-        
+
         response = EvolutionVisualizationResponse(
             chart_data={"x": [1, 2, 3], "y": [0.5, 0.6, 0.7]},
             chart_config={"type": "line", "title": "Fitness Trend"},
@@ -229,7 +231,7 @@ class TestEvolutionMonitoringContracts:
             generation_count=50,
             data_quality_score=0.95
         )
-        
+
         # 验证字段存在性和类型
         assert hasattr(response, 'chart_data')
         assert hasattr(response, 'chart_config')
@@ -237,7 +239,7 @@ class TestEvolutionMonitoringContracts:
         assert hasattr(response, 'metadata')
         assert hasattr(response, 'generation_count')
         assert hasattr(response, 'data_quality_score')
-        
+
         # 验证字段类型
         assert isinstance(response.chart_data, dict)
         assert isinstance(response.chart_config, dict)
@@ -268,8 +270,9 @@ class TestEvolutionMonitoringContracts:
         assert record.fitness == 0.5
 
     def test_contract_serialization_compatibility(self):
-        """测试契约序列化兼容�?""
-        # 创建完整的数据结�?        record = EvolutionGenerationRecord(
+        """测试契约序列化兼容性"""
+        # 创建完整的数据结构
+        record = EvolutionGenerationRecord(
             generation=1,
             strategy_name="test",
             trader_type="momentum",
@@ -284,7 +287,7 @@ class TestEvolutionMonitoringContracts:
             volatility=0.15,
             novelty_score=0.7
         )
-        
+
         # 验证可以转换为字典（用于JSON序列化）
         if hasattr(record, '__dict__'):
             record_dict = record.__dict__

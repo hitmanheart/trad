@@ -358,7 +358,10 @@ class UnifiedQueueProcessor:
                                 processor = self._processors[event_type]
                                 processor(recovered_events, batch_id)
                                 recovered_count += 1
-                                print(f"Recovered WAL entry: {batch_id} ({len(recovered_events)} events)")
+                                print(
+                                    f"Recovered WAL entry: {batch_id} "
+                                    f"({len(recovered_events)} events)"
+                                )
 
                     except Exception as entry_error:
                         print(f"WAL recovery entry failed: {entry_error}")

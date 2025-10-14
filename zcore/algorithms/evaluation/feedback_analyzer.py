@@ -405,10 +405,10 @@ class FeedbackAnalyzer:
         self, time_window: timedelta = timedelta(days=7),
     ) -> dict[str, Any]:
         """分析MoE性能趋势
-        
+
         Args:
             time_window: 分析时间窗口，默认7天
-            
+
         Returns:
             MoE性能趋势分析结果
 
@@ -460,10 +460,10 @@ class FeedbackAnalyzer:
 
     def extract_gating_decisions(self, time_window: timedelta) -> list[dict[str, Any]]:
         """提取指定时间窗口内的门控决策数据
-        
+
         Args:
             time_window: 时间窗口
-            
+
         Returns:
             门控决策数据列表
 
@@ -490,10 +490,10 @@ class FeedbackAnalyzer:
 
     def _calculate_expert_usage(self, decisions: list[dict[str, Any]]) -> dict[str, Any]:
         """计算专家使用频率
-        
+
         Args:
             decisions: 决策数据列表
-            
+
         Returns:
             专家使用频率统计
 
@@ -542,10 +542,10 @@ class FeedbackAnalyzer:
 
     def _calculate_accuracy_trend(self, decisions: list[dict[str, Any]]) -> dict[str, Any]:
         """计算决策准确性趋势
-        
+
         Args:
             decisions: 决策数据列表
-            
+
         Returns:
             决策准确性趋势分析
 
@@ -603,10 +603,10 @@ class FeedbackAnalyzer:
 
     def _track_feature_importance_changes(self, decisions: list[dict[str, Any]]) -> dict[str, Any]:
         """追踪特征重要性变化
-        
+
         Args:
             decisions: 决策数据列表
-            
+
         Returns:
             特征重要性变化分析
 

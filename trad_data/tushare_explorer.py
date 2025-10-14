@@ -348,7 +348,8 @@ class TushareExplorer:
         )
 
         report_content.append(
-            "| API Name | Total Official Fields | Available Fields | Availability | Error Message |",
+            "| API Name | Total Official Fields | "
+            "Available Fields | Availability | Error Message |",
         )
         report_content.append("| :--- | :--- | :--- | :--- | :--- |")
 

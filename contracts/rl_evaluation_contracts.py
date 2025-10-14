@@ -13,10 +13,10 @@ from contracts.evaluation_contracts import EvaluationConfig
 @dataclass
 class RLEvaluationConfig(EvaluationConfig):
     """RL评估专用配置
-    
+
     继承自EvaluationConfig，新增RL评估特有的配置参数。
     支持多轮评估、确定性策略、渲染控制等RL评估场景。
-    
+
     Attributes:
         n_eval_episodes: 评估轮数，默认10轮
         deterministic: 是否使用确定性策略，默认True
@@ -57,10 +57,10 @@ class RLEvaluationConfig(EvaluationConfig):
 @dataclass
 class EnhancedIndividualConfig:
     """增强版个体配置契约（融合111目录标准）
-    
+
     融合111目录的RL个体配置标准，支持更丰富的模型参数配置。
     保持与现有系统的兼容性，同时扩展111目录的高级特性。
-    
+
     Attributes:
         model_type: RL算法类型，如PPO、A2C、DQN等
         learning_rate: 学习率

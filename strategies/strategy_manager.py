@@ -13,7 +13,7 @@ import re
 from typing import TYPE_CHECKING, Any, Optional
 
 from zinfra.base.audit import audit_logger, generate_trace_id
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zinfra.logging.log_config import get_logger
 
 if TYPE_CHECKING:
@@ -132,7 +132,7 @@ class StrategyManager(UnifiedBaseManager):
 
     def _get_default_config(self) -> dict[str, Any]:
         """获取StrategyManager的默认配置
-        
+
         Returns:
             默认配置字典
 

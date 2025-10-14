@@ -103,7 +103,7 @@ class SSOTEvaluator:
 
     def get_latest_performance_summary(self) -> dict[str, Any]:
         """获取最新的性能摘要。
-        
+
         Returns:
             包含最新性能指标的字典。
 

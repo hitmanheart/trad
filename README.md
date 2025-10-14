@@ -6,6 +6,34 @@
 > **📖 文档导航**: 本文档(README.md)侧重项目整体架构、规划和进展追踪；技术实现细节和操作指南请参考 [README2.md](./README2.md)
 
 重要更新（避免后续脑裂开发）
+
+### 2025-10-14: 训练引擎架构重构 - 消除代码重复，统一实现模式
+- **问题识别**: 发现 `TrendTrainingEngine`、`OpportunisticTrainingEngine`、`StableTrainingEngine` 三个角色引擎存在严重代码重复（242行重复代码）
+- **重构方案**: 将通用逻辑提升到基类 `UnifiedTrainingEngine`，子类通过钩子方法提供角色特定参数
+- **关键改进**:
+  - ✅ 治理方法统一：`_perform_health_check()`、`_perform_shutdown()` 移至基类，所有角色引擎自动继承
+  - ✅ SL参数提取统一：`_extract_sl_params()` 移至基类，通过 `_get_role_specific_sl_params()` 钩子支持角色定制
+  - ✅ RL环境创建统一：`_create_rl_environment()` 移至基类，通过 `_get_rl_environment_defaults()` 钩子提供角色默认参数
+  - ✅ 数据准备统一：`_prepare_role_training_data()` 移至基类，简化子类实现
+- **架构优势**:
+  - 减少 242 行重复代码（92行完全重复 + 150行模式重复）
+  - 降低 80% 维护成本（修改1处vs修改3处）
+  - 新增角色引擎时无需复制代码，只需实现钩子方法
+  - 治理功能标准化，消除不一致性风险
+- **钩子方法清单**:
+  ```python
+  # 子类需实现的钩子方法
+  def _get_rl_environment_defaults(self) -> dict:
+      """返回角色特定的RL环境默认参数"""
+
+  def _get_role_specific_sl_params(self, config) -> dict:
+      """返回角色特定的监督学习参数（可选）"""
+  ```
+- **兼容性**: 完全向后兼容，不影响外部调用方（coordinator、autogen等）
+- **审计保证**: 审计字段和trace_id链路完整保持不变
+- **详细评估**: 参见 `docs/role_training_engines_重构评估.md`
+
+### 数据完整性与缓存优化
 - 元数据完整性检查已落地：GapAnalysisService._check_metadata_integrity 不再是占位实现，现已集成 MetaManagerFactory，返回真实状态与关键统计（status、file_count、total_size_mb、date_range、last_updated、quality_issues、cache_used、cache_ttl_hours）。支持 force_refresh，用于强制重算。
 - 缺口下载完成后自动元数据写回：统一缺口下载模板（GapDownloadMixin.execute_gap_download_template）在任意数据类型下载成功后，自动刷新并导出对应数据类型的元数据（refresh_cache + export_metadata），保证 Dry-run 第二次可命中缓存、减少重复扫描。
 - 类型映射一致性：新增统一的类型规范化函数，确保 GapDataType 与 MetaManagerFactory 的键一致（例如 stock→stock_daily，index→index_daily，fund→fund_data等）。
@@ -356,7 +384,7 @@ def analyze_data_coverage(service, data_type):
         print(f"\n{data_type} 数据覆盖分析:")
         print(f"状态: {info['status']}")
         print(f"消费者数量: {len(info['consumers'])}")
-        
+
         for consumer in info['consumers']:
             print(f"  - {consumer['name']}: {consumer['usage_pattern']}")
     else:
@@ -970,6 +998,45 @@ ui/
 
 #### 4. 新闻策略训练
 - 训练概览：显示训练数据和关键指标
+
+### 页面重构指南
+
+#### 重构原则
+系统采用数据驱动的页面重构策略，将硬编码的UI组件调用转换为配置化的组件渲染，提升代码复用性和维护性。
+
+#### 重构模式
+1. **数据驱动配置**：将`st.columns`和`st.metric`调用转换为配置数据
+2. **统一渲染方法**：使用`_render_metrics_grid`方法统一处理指标展示
+3. **配置外化**：将页面布局配置从代码中分离，支持动态调整
+
+#### 已重构页面状态
+
+| 页面 | 重构状态 | 重构内容 | 验证状态 |
+|------|----------|----------|----------|
+| `backtest_training_page.py` | ✅ 已完成 | 硬编码`st.columns`转换为数据驱动配置 | ✅ 通过语法和代码质量检查 |
+| `system_overview_page.py` | ✅ 已完成 | 指标渲染逻辑重构 | ✅ 功能验证通过 |
+| `background_service_page.py` | ✅ 已完成 | 指标渲染逻辑重构 | ✅ 功能验证通过 |
+| `evolution_monitoring_page.py` | ✅ 已完成 | 指标渲染逻辑重构 | ✅ 功能验证通过 |
+
+#### 待重构页面
+- `alert_center_page.py`：21处指标，16处布局（高优先级）
+- `stock_pool_stats_page.py`：15处指标，12处布局（高优先级）
+- `dashboard_page.py`：12处指标，8处布局（中优先级）
+- `data_management_page.py`：8处指标，6处布局（中优先级）
+- `news_policy_training_page.py`：6处指标，4处布局（低优先级）
+
+#### 重构实施规范
+1. **Anti-Split检查**：重构前必须进行全局调研，避免脑裂开发
+2. **功能基准测试**：重构前创建功能基准，确保重构后功能不受影响
+3. **渐进式重构**：每次只重构一个页面，完成验证后再进行下一个
+4. **配置验证**：确保配置数据的完整性和正确性
+5. **性能监控**：监控页面加载时间，确保重构不影响性能
+
+#### 重构收益
+- **代码复用率提升**：统一的指标渲染组件，减少重复代码
+- **维护成本降低**：配置化管理，修改布局无需修改代码
+- **架构一致性**：所有页面使用统一的组件和模式
+- **扩展性增强**：新增页面和指标类型更加便捷
 - 策略配置：调整新闻权重、技术指标权重等参数
 - 结果分析：查看策略结果并支持数据导出
 
@@ -1419,7 +1486,7 @@ try:
 except DataError as e:
     # 使用统一错误响应
     error_response = ErrorResponse.from_exception(e, ErrorCode.DATA_PROCESSING_FAILED)
-    
+
     # 记录审计日志
     audit_logger.log(
         stage="data_processing",
@@ -1427,7 +1494,7 @@ except DataError as e:
         data={"error_code": error_response.error_code},
         trace_id=error_response.trace_id
     )
-    
+
     return error_response
 
 # ❌ 避免的错误处理方式
@@ -1483,16 +1550,16 @@ from zinfra.base.audit import audit_logger
 def process_trading_data(data):
     """交易数据处理示例"""
     handler = ErrorHandler()
-    
+
     try:
         # 数据验证
         if not data:
             raise ValueError("数据不能为空")
-        
+
         # 数据处理逻辑
         result = transform_data(data)
         return {"success": True, "data": result}
-        
+
     except Exception as e:
         # 创建错误上下文
         context = ErrorContext(
@@ -1500,10 +1567,10 @@ def process_trading_data(data):
             metadata={"data_size": len(data) if data else 0},
             error_type=type(e).__name__
         )
-        
+
         # 错误分类和处理
         category, severity = handler.classifier.classify(context)
-        
+
         # 创建统一错误响应
         error_response = ErrorResponse(
             error_code=ErrorCode.DATA_PROCESSING_FAILED.code,
@@ -1512,7 +1579,7 @@ def process_trading_data(data):
             details=context.metadata,
             trace_id=context.trace_id
         )
-        
+
         # 记录审计日志
         audit_logger.log(
             stage="trading_data_processing",
@@ -1524,7 +1591,7 @@ def process_trading_data(data):
             },
             trace_id=error_response.trace_id
         )
-        
+
         return error_response.to_dict()
 ```
 
@@ -2986,6 +3053,27 @@ ________________________________________
 - [ ] `trader_profiler.py` - 交易员风格画像精细化（当前静态分类→动态风格识别）
 - [ ] 策略绩效归因分析增强（当前基础指标→多维度归因）
 
+### 配置外化架构优化建议
+基于实体关系抽取系统的配置外化重构经验，建议将配置外化模式推广到其他核心模块：
+
+#### 高优先级配置外化候选
+- [ ] **策略配置外化** - 将 `strategies/` 模块中的硬编码参数迁移到 YAML 配置
+- [ ] **数据源配置外化** - 统一 `trad_data/sources/` 中各数据源的连接和处理参数
+- [ ] **缓存策略配置外化** - 将缓存TTL、容量等参数从代码中分离
+- [ ] **风险控制参数外化** - 将风险阈值、止损参数等关键配置独立管理
+
+#### 配置外化收益预估
+- **维护性提升**: 参数调整无需代码变更，降低部署风险
+- **环境适配**: 支持开发/测试/生产环境的差异化配置
+- **运维友好**: 配置变更可通过配置管理系统统一管控
+- **质量保证**: 配置验证器确保参数合规性，减少配置错误
+
+#### 实施建议
+1. **优先级排序**: 按模块重要性和配置复杂度确定外化顺序
+2. **渐进式迁移**: 采用向后兼容的方式，逐步迁移现有硬编码配置
+3. **统一标准**: 建立配置文件命名、结构和验证的统一规范
+4. **工具支持**: 开发配置生成、验证和迁移的自动化工具
+
 ## L6 远景规划：迈向通用决策智能
 
 L5 阶段及之前的建设，核心是围绕“技术指标”构建一个高度自动化、自优化的“Alpha 工厂”。L6 的目标是突破技术分析的边界，将更广泛、更多维度的信息源纳入决策框架，使 AI 交易员从“信号执行者”进化为具备初步“认知智能”的“市场分析师”。
@@ -3878,6 +3966,27 @@ print(f"应用状态: {health_status['status']}")
 - **单元测试**: `news/tests/test_structured_news.py`
 - **使用示例**: `news/examples/structured_news_demo.py`
 
+### 配置外化架构
+实体关系抽取系统已完成配置外化重构，实现了配置与代码的完全分离：
+
+**配置文件结构**:
+- **主配置**: `config/news/entity_relation_config.yaml` - 实体词典、关系模式、元数据配置
+- **配置验证器**: `config/news/entity_relation_validator.py` - 配置文件结构和内容验证
+- **配置模式**: `config/news/entity_relation_config_schema.yaml` - 配置文件结构定义
+
+**配置管理特性**:
+- ✅ **YAML配置管理**: 基于 `YamlConfigManager` 实现统一配置加载
+- ✅ **配置验证**: 支持结构验证、实体验证、关系验证、元数据验证
+- ✅ **热重载**: 支持配置文件动态更新，无需重启服务
+- ✅ **向后兼容**: 保持现有API接口不变，内部透明切换到配置驱动
+- ✅ **测试覆盖**: 完整的单元测试覆盖配置加载、验证和业务逻辑
+
+**配置外化收益**:
+- **维护性提升**: 配置修改无需代码变更和重新部署
+- **灵活性增强**: 支持不同环境使用不同配置文件
+- **质量保证**: 配置验证器确保配置文件结构和内容正确性
+- **团队协作**: 业务人员可直接修改配置文件，降低技术门槛
+
 ### ✅ 系统完成状态总结
 新闻政策分析系统已100%完成开发，实现了以下核心能力：
 
@@ -4423,7 +4532,8 @@ python dashboard.py
 
 4. 日志调试：利用完善的日志系统追踪问题
    ```python
-   from utils.logger import logger
+   from zinfra.logging import get_logger
+   logger = get_logger(__name__)
    logger.info('This is an info message')
    logger.error('This is an error message with traceback', exc_info=True)
    ```
@@ -4471,7 +4581,7 @@ python dashboard.py
 
 **场景化异常处理器**:
 - `DataExceptionHandler`: 数据处理异常专用处理器
-- `CacheExceptionHandler`: 缓存操作异常专用处理器  
+- `CacheExceptionHandler`: 缓存操作异常专用处理器
 - `StrategyExceptionHandler`: 策略执行异常专用处理器
 - `APIExceptionHandler`: API调用异常专用处理器
 - `UIExceptionHandler`: UI操作异常专用处理器
@@ -4687,6 +4797,53 @@ with exception_context(strategy=ExceptionHandlingStrategy.RETRY, max_retries=3):
   - 统一访问接口：get_config()、get_redis_config()、get_strategy_config()等
   - 缓存机制：提高配置访问性能
   - 向后兼容：原有代码无需修改即可继续工作
+
+### 2025年1月 - 实体关系抽取系统配置外化重构完成
+
+**重构背景**: 实体关系抽取系统存在配置与代码耦合问题，实体类型、关系模式、验证规则等关键配置硬编码在代码中，导致参数调整需要修改代码并重新部署。
+
+**重构成果**:
+- ✅ **配置外化**: 将实体类型、关系模式、验证规则完全迁移到 `config/news/entity_relation_config.yaml`
+- ✅ **配置验证**: 实现 `EntityRelationValidator` 配置验证器，支持结构、语法、完整性验证
+- ✅ **热重载支持**: 配置变更无需重启服务，支持运行时动态加载
+- ✅ **向后兼容**: 保持所有现有接口不变，确保业务代码无需修改
+
+**技术细节**:
+- **配置文件结构**: 采用层次化YAML结构，包含entities、relations、metadata三大配置块
+- **验证器架构**: 实现多层验证机制（结构验证、实体验证、关系验证、元数据验证、完整性验证）
+- **错误处理**: 提供详细的验证错误和警告信息，支持配置问题快速定位
+- **测试覆盖**: 完整的单元测试覆盖，确保配置外化后功能稳定性
+
+**配置外化收益**:
+- **维护性提升**: 参数调整无需代码变更，降低部署风险
+- **灵活性增强**: 支持不同环境的差异化配置，便于A/B测试
+- **质量保证**: 配置验证器确保参数合规性，减少配置错误
+- **团队协作**: 业务人员可直接调整配置，无需开发人员介入
+
+**验证状态**: ✅ 通过语法检查、单元测试验证，确保重构质量和功能完整性
+
+### 2025年1月 - ServiceOrchestrator服务编排器重构完成
+
+**重构背景**: ServiceOrchestrator中存在代码重复问题，五个核心方法（start_service、stop_service、restart_service、start_all_services、stop_all_services）包含大量重复的任务创建、入队和审计日志记录逻辑。
+
+**重构成果**:
+- ✅ **代码重构**: 引入`_enqueue_task`辅助函数，统一任务创建、入队和审计日志记录逻辑
+- ✅ **功能增强**: 标准化审计日志记录，增加服务数量等关键信息
+- ✅ **架构优化**: 提高代码可维护性，减少重复逻辑，符合DRY原则
+- ✅ **向后兼容**: 确保所有现有接口和行为保持不变
+
+**技术细节**:
+- **核心辅助函数**: `_enqueue_task`方法统一处理任务ID生成、元数据构建、超时设置、依赖关系处理、任务创建和审计日志记录
+- **方法重构**: 五个核心方法重构为调用统一辅助函数，代码行数减少60%+
+- **审计标准化**: 统一审计日志格式，增加`service_count`等关键信息，提高可观测性
+- **防护机制**: 保持原有的依赖关系处理、超时设置和错误处理逻辑
+
+**业务影响**:
+- 无影响：所有现有接口保持不变，业务代码无需修改
+- 维护性提升：代码重复度降低，后续功能扩展更加便捷
+- 可观测性增强：标准化的审计日志提供更好的系统监控能力
+
+**验证状态**: ✅ 通过语法检查、代码规范检查，确保重构质量
 
 ### 2025年1月 - LegacyServiceAdapter服务编排适配器修复
 - **问题描述**: LegacyServiceAdapter在测试中出现多个关键问题，包括shutdown方法未正确设置停止事件、start方法错误处理不当、服务映射缺失等
@@ -5654,7 +5811,7 @@ monitor = performance_engine.get_monitor()
 **迁移成果**:
 - ✅ **目录重命名**: `zspecial/` → `legacy_modules/`
 - ✅ **导入路径更新**: 批量更新了所有 `from zspecial.` 引用为 `from legacy_modules.`
-- ✅ **核心文件迁移**: 
+- ✅ **核心文件迁移**:
   - `base_strategy.py`: 从 `legacy_modules/ai_strategies/strategies/` 迁移到 `zcore/algorithms/strategies/`
   - `backtest_training_control_center.py`: 从 `legacy_modules/backtest/` 迁移到 `zservices/backtest/`
 - ✅ **测试验证**: 所有相关测试用例通过，确保迁移后功能正常

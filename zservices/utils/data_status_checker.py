@@ -21,10 +21,10 @@ class DataStatusChecker:
     @error_handler
     def check_data_status(self, symbol: str) -> dict[str, Any]:
         """检查股票数据状态
-        
+
         Args:
             symbol: 股票代码
-            
+
         Returns:
             数据状态字典
 
@@ -88,7 +88,7 @@ class DataStatusChecker:
     @error_handler
     def check(self) -> dict[str, Any]:
         """检查数据目录状态
-        
+
         Returns:
             整体数据状态
 

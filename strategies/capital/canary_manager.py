@@ -4,7 +4,7 @@ from typing import Any
 
 import pandas as pd
 
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 
 # Mock objects for standalone execution and testing
@@ -34,7 +34,6 @@ class MockMarketEnvJudge:
 # Conditional import for actual implementation
 try:
     from zservices.governance.canary_policy import BaseCanaryPolicy
-    from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 except ImportError:
     logging.warning("Could not import actual policy or market judge. Using mock objects.")
     BaseCanaryPolicy = MockBaseCanaryPolicy
@@ -113,7 +112,8 @@ class CanaryManager(UnifiedBaseManager):
 
         """
         if not isinstance(champion_performance, pd.DataFrame) or not isinstance(
-            challenger_performance, pd.DataFrame,
+            challenger_performance,
+            pd.DataFrame,
         ):
             raise ValueError("Performance data must be pandas DataFrames.")
 
@@ -121,7 +121,9 @@ class CanaryManager(UnifiedBaseManager):
 
         self.logger.info("Running canary evaluation...")
         evaluation_result = self.policy.evaluate(
-            champion_performance, challenger_performance, market_context=market_context,
+            champion_performance,
+            challenger_performance,
+            market_context=market_context,
         )
 
         decision_details = {

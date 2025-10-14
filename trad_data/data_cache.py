@@ -354,7 +354,7 @@ class DataCache:
         if elapsed_time > 0.1:  # 只记录超过100ms的操作
             with self._stats_lock:
                 self._performance_history.append(
-                    {"operation": operation, "elapsed_time": elapsed_time, "timestamp": time.time()},
+                    {"operation": operation, "elapsed_time": elapsed_time, "timestamp": time.time()}
                 )
                 # 保持历史记录在合理范围内
                 if len(self._performance_history) > 1000:

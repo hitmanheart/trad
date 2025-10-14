@@ -1,11 +1,15 @@
 """
-统一评估流水线端到端测试
+Unified evaluation pipeline end-to-end test
 
-验证从配置创建到结果产出的完整评估流程：
-1. 配置验证和标准化
-2. 评估器选择和路�?3. 数据加载和预处理
-4. 评估执行和结果生�?5. 结果格式化和持久�?6. 异常处理和降级策�?
-使用固定随机种子确保结果可重现�?"""
+Validates complete evaluation process from configuration creation to result output:
+1. Configuration validation and standardization
+2. Evaluator selection and routing
+3. Data loading and preprocessing
+4. Evaluation execution and result generation
+5. Result formatting and persistence
+6. Exception handling and fallback strategies
+Uses fixed random seed to ensure reproducible results
+"""
 
 import json
 import tempfile
@@ -28,34 +32,35 @@ from ..fixtures.performance_metrics_factory import PerformanceMetricsFactory
 
 
 class TestUnifiedEvaluationPipeline:
-    """统一评估流水线端到端测试"""
+    """Unified evaluation pipeline end-to-end test"""
 
     @pytest.fixture(autouse=True)
     def setup_test_environment(self):
-        """设置测试环境"""
-        # 固定随机种子确保可重现�?        np.random.seed(42)
+        """Setup test environment"""
+        # Fix random seed for reproducible results
+        np.random.seed(42)
 
-        # 创建临时目录用于测试文件
+        # Create temporary directory for test files
         self.temp_dir = tempfile.mkdtemp()
 
-        # 模拟市场数据
+        # Mock market data
         self.mock_market_data = self._create_mock_market_data()
 
         yield
 
-        # 清理临时文件
+        # Clean up temporary files
         import shutil
 
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def _create_mock_market_data(self) -> pd.DataFrame:
-        """创建模拟市场数据"""
+        """Create mock market data"""
         dates = pd.date_range(start="2023-01-01", end="2023-12-31", freq="D")
 
-        # 生成模拟价格数据（使用固定种子）
+        # Generate mock price data (using fixed seed)
         np.random.seed(42)
         base_price = 100.0
-        returns = np.random.normal(0.0005, 0.02, len(dates))  # 日收益率
+        returns = np.random.normal(0.0005, 0.02, len(dates))  # Daily returns
         prices = [base_price]
 
         for ret in returns[1:]:
@@ -74,12 +79,12 @@ class TestUnifiedEvaluationPipeline:
 
     @pytest.fixture
     def evaluator(self):
-        """创建评估器实�?""
+        """Create evaluator instance"""
         return UnifiedTrainingEvaluator()
 
     @pytest.fixture
     def training_config(self):
-        """创建训练配置"""
+        """Create training configuration"""
         return EvaluationConfig(
             evaluator_type=EvaluatorType.SSOT,
             evaluation_mode=EvaluationMode.TRAINING,
@@ -92,7 +97,7 @@ class TestUnifiedEvaluationPipeline:
 
     @pytest.fixture
     def validation_config(self):
-        """创建验证配置"""
+        """Create validation configuration"""
         return EvaluationConfig(
             evaluator_type=EvaluatorType.BACKTEST,
             evaluation_mode=EvaluationMode.VALIDATION,
@@ -107,14 +112,14 @@ class TestUnifiedEvaluationPipeline:
         )
 
     def test_complete_training_pipeline(self, evaluator, training_config):
-        """测试完整训练流水�?""
-        # 创建评估请求
+        """Test complete training pipeline"""
+        # Create evaluation request
         request = EvaluationRequest(config=training_config)
 
-        # 使用PerformanceMetrics工厂创建mock数据
+        # Use PerformanceMetrics factory to create mock data
         mock_performance_metrics = PerformanceMetricsFactory.create_realistic()
-        
-        # Mock SSOT评估器返回PerformanceMetrics结构
+
+        # Mock SSOT evaluator returns PerformanceMetrics structure
         mock_ssot_result = {
             "fitness": mock_performance_metrics.overall_fitness,
             **mock_performance_metrics.to_dict()
@@ -123,20 +128,20 @@ class TestUnifiedEvaluationPipeline:
         with patch.object(evaluator, "_ssot_evaluator") as mock_ssot:
             mock_ssot.evaluate.return_value = mock_ssot_result
 
-            # 执行评估
+            # Execute evaluation
             response = evaluator.evaluate(request)
 
-            # 验证响应成功
-            assert response.is_success(), f"评估失败: {response.result.error_message}"
+            # Verify response success
+            assert response.is_success(), f"Evaluation failed: {response.result.error_message}"
 
-            # 验证结果结构
+            # Verify result structure
             result = response.result
             assert result.evaluator_type == EvaluatorType.SSOT
             assert result.evaluation_mode == EvaluationMode.TRAINING
             assert result.success is True
             assert result.error_message is None
 
-            # 验证性能指标（使用工厂数据）
+            # Verify performance metrics (using factory data)
             assert result.overall_fitness == mock_performance_metrics.overall_fitness
             assert result.performance_metrics.total_return == mock_performance_metrics.total_return
             assert result.performance_metrics.sharpe_ratio == mock_performance_metrics.sharpe_ratio
@@ -144,20 +149,21 @@ class TestUnifiedEvaluationPipeline:
             assert result.performance_metrics.win_rate == mock_performance_metrics.win_rate
             assert result.performance_metrics.total_trades == mock_performance_metrics.total_trades
 
-            # 验证时间�?            assert result.evaluation_start_time is not None
+            # Verify timestamps
+            assert result.evaluation_start_time is not None
             assert result.evaluation_end_time is not None
             assert result.evaluation_end_time >= result.evaluation_start_time
 
-            # 验证配置信息（从request.config中获取）
+            # Verify configuration info (from request.config)
             assert request.config.symbol == "000001.SZ"
             assert request.config.start_date == "2023-01-01"
             assert request.config.end_date == "2023-06-30"
 
     def test_complete_validation_pipeline(self, evaluator, validation_config):
-        """测试完整验证流水�?""
+        """Test complete validation pipeline"""
         request = EvaluationRequest(config=validation_config)
 
-        # 使用PerformanceMetrics工厂创建验证场景的mock数据
+        # Use PerformanceMetrics factory to create validation scenario mock data
         mock_performance_metrics = PerformanceMetricsFactory.create_custom(
             total_return=0.08,
             annualized_return=0.16,
@@ -171,7 +177,7 @@ class TestUnifiedEvaluationPipeline:
             profit_factor=1.6
         )
 
-        # Mock回测引擎返回PerformanceMetrics结构
+        # Mock backtest engine returns PerformanceMetrics structure
         mock_backtest_result = {
             **mock_performance_metrics.to_dict(),
             "portfolio_history": [
@@ -179,9 +185,9 @@ class TestUnifiedEvaluationPipeline:
                 {"timestamp": "2024-01-02", "portfolio_value": 108000, "cash": 8000}
             ],
             "trade_history": [
-                {"timestamp": f"2024-01-{i:02d}", "symbol": "SPY", "action": "BUY" if i % 2 == 0 else "SELL", 
+                {"timestamp": f"2024-01-{i:02d}", "symbol": "SPY", "action": "BUY" if i % 2 == 0 else "SELL",
                  "quantity": 50, "price": 400.0 + i * 0.1, "pnl": 100 if i % 2 == 0 else -50}
-                for i in range(1, 46)  # 创建45个交易记录以匹配期望
+                for i in range(1, 46)  # Create 45 trade records to match expectations
             ]
         }
 
@@ -190,18 +196,18 @@ class TestUnifiedEvaluationPipeline:
             mock_backtest.run_backtest.return_value = mock_backtest_result
             mock_calc.return_value = mock_performance_metrics
 
-            # 执行评估
+            # Execute evaluation
             response = evaluator.evaluate(request)
 
-            # 验证响应成功
+            # Verify response success
             assert response.is_success()
 
-            # 验证结果结构
+            # Verify result structure
             result = response.result
             assert result.evaluator_type == EvaluatorType.BACKTEST
             assert result.evaluation_mode == EvaluationMode.VALIDATION
 
-            # 验证统一性能指标（使用工厂数据）
+            # Verify unified performance metrics (using factory data)
             assert result.performance_metrics.total_return == mock_performance_metrics.total_return
             assert result.performance_metrics.annualized_return == mock_performance_metrics.annualized_return
             assert result.performance_metrics.max_drawdown == mock_performance_metrics.max_drawdown
@@ -213,22 +219,23 @@ class TestUnifiedEvaluationPipeline:
             assert result.performance_metrics.losing_trades == mock_performance_metrics.losing_trades
             assert result.performance_metrics.profit_factor == mock_performance_metrics.profit_factor
 
-            # 验证历史数据
-            assert len(result.portfolio_history) > 0  # 确保有投资组合历史数�?            assert len(result.trade_history) > 0  # 确保有交易历史数�?
-            # 验证历史数据结构（基于实际数据格式调整）
+            # Verify historical data
+            assert len(result.portfolio_history) > 0  # Ensure portfolio history exists
+            assert len(result.trade_history) > 0  # Ensure trade history exists
+            # Verify historical data structure (adjusted based on actual data format)
             portfolio_entry = result.portfolio_history[0]
-            # 实际数据使用timestamp而不是date
+            # Actual data uses timestamp instead of date
             assert "timestamp" in portfolio_entry or "date" in portfolio_entry
             assert "portfolio_value" in portfolio_entry or "value" in portfolio_entry
 
             trade_entry = result.trade_history[0]
-            # 实际数据使用timestamp而不是date
+            # Actual data uses timestamp instead of date
             assert "timestamp" in trade_entry or "date" in trade_entry
             assert "action" in trade_entry
             assert "quantity" in trade_entry
 
     def test_autogen_evaluation_pipeline(self, evaluator):
-        """测试AutoGen评估流水�?""
+        """Test AutoGen evaluation pipeline"""
         config = EvaluationConfig(
             evaluator_type=EvaluatorType.AUTOGEN,
             evaluation_mode=EvaluationMode.TESTING,
@@ -239,10 +246,10 @@ class TestUnifiedEvaluationPipeline:
         )
         request = EvaluationRequest(config=config)
 
-        # Mock AutoGen评估器返回统一的PerformanceMetrics结构
+        # Mock AutoGen evaluator returns unified PerformanceMetrics structure
         mock_autogen_result = {
             "performance_metrics": {
-                # 基础性能指标
+                # Basic performance metrics
                 "total_return": 0.20,
                 "annualized_return": 0.20,
                 "volatility": 0.14,
@@ -270,13 +277,14 @@ class TestUnifiedEvaluationPipeline:
                 "common_sense_ratio": 1.35,
                 "stability": 0.68,
                 "risk_return_ratio": 1.43,
-                # 上下文性能指标
+                # Contextual performance metrics
                 "market_correlation": 0.75,
                 "sector_performance": 0.80,
                 "volatility_adaptation": 0.75,
                 "regime_consistency": 0.72,
                 "drawdown_recovery": 0.78,
-                # 新颖性指�?                "diversity_score": 0.75,
+                # Novelty metrics
+                "diversity_score": 0.75,
                 "novelty_score": 0.82,
                 "innovation_index": 0.88
             },
@@ -288,47 +296,53 @@ class TestUnifiedEvaluationPipeline:
         with patch.object(evaluator, "_autogen_evaluator") as mock_autogen:
             mock_autogen.evaluate.return_value = mock_autogen_result
 
-            # 执行评估
+            # Execute evaluation
             response = evaluator.evaluate(request)
 
-            # 验证响应成功
+            # Verify response success
             assert response.is_success()
 
-            # 验证结果结构
+            # Verify result structure
             result = response.result
             assert result.evaluator_type == EvaluatorType.AUTOGEN
             assert result.evaluation_mode == EvaluationMode.TESTING
 
-            # 验证统一性能指标（使用实际计算结果的合理范围�?            performance_metrics = result.performance_metrics
-            # 基于实际AutoGen计算结果调整期望值范�?            assert performance_metrics.total_return > 0.0  # 确保有正收益
-            assert performance_metrics.sharpe_ratio > 0.0  # 确保夏普比率为正
-            assert performance_metrics.win_rate >= 0.0  # 胜率应为非负
-            assert performance_metrics.total_trades >= 0  # 交易次数应为非负
+            # Verify unified performance metrics (using reasonable ranges from actual calculation results)
+            performance_metrics = result.performance_metrics
+            # Adjust expected value ranges based on actual AutoGen calculation results
+            assert performance_metrics.total_return > 0.0  # Ensure positive returns
+            assert performance_metrics.sharpe_ratio > 0.0  # Ensure positive Sharpe ratio
+            assert performance_metrics.win_rate >= 0.0  # Win rate should be non-negative
+            assert performance_metrics.total_trades >= 0  # Trade count should be non-negative
 
-            # 验证上下文性能指标（通过performance_metrics访问，使用合理范围）
-            assert result.performance_metrics.alpha >= 0.0  # Alpha应为非负
-            assert result.performance_metrics.beta >= 0.0  # Beta应为非负
-            assert result.performance_metrics.volatility_adaptation >= 0.0  # 波动率适应性应为非�?
-            # 验证新颖性指标（通过performance_metrics访问，使用合理范围）
-            assert result.performance_metrics.novelty_score >= 0.0  # 新颖性得分应为非�?            assert result.performance_metrics.diversity_score >= 0.0  # 多样性得分应为非�?            assert result.performance_metrics.innovation_index >= 0.0  # 创新指数应为非负
+            # Verify contextual performance metrics (accessed through performance_metrics, using reasonable ranges)
+            assert result.performance_metrics.alpha >= 0.0  # Alpha should be non-negative
+            assert result.performance_metrics.beta >= 0.0  # Beta should be non-negative
+            assert result.performance_metrics.volatility_adaptation >= 0.0  # Volatility adaptation should be non-negative
+            # Verify novelty metrics (accessed through performance_metrics, using reasonable ranges)
+            assert result.performance_metrics.novelty_score >= 0.0  # Novelty score should be non-negative
+            assert result.performance_metrics.diversity_score >= 0.0  # Diversity score should be non-negative
+            assert result.performance_metrics.innovation_index >= 0.0  # Innovation index should be non-negative
 
     def test_error_handling_pipeline(self, evaluator, training_config):
-        """测试错误处理流水�?""
+        """Test error handling pipeline"""
         request = EvaluationRequest(config=training_config)
 
-        # Mock评估器抛出异�?        with patch.object(evaluator, "_ssot_evaluator") as mock_ssot:
-            mock_ssot.evaluate.side_effect = Exception("模拟评估失败")
+        # Mock evaluator throws exception
+        with patch.object(evaluator, "_ssot_evaluator") as mock_ssot:
+            mock_ssot.evaluate.side_effect = Exception("Simulated evaluation failure")
 
-            # 执行评估
+            # Execute evaluation
             response = evaluator.evaluate(request)
 
-            # 验证错误处理
+            # Verify error handling
             assert not response.is_success()
             assert response.result.success is False
-            assert "SSOT评估器执行失�? in response.result.error_message
-            assert "模拟评估失败" in response.result.error_message
+            assert "SSOT evaluator execution failed" in response.result.error_message
+            assert "Simulated evaluation failure" in response.result.error_message
 
-            # 验证错误结果结构完整�?            result = response.result
+            # Verify error result structure integrity
+            result = response.result
             assert result.evaluator_type == EvaluatorType.SSOT
             assert result.evaluation_mode == EvaluationMode.TRAINING
             assert result.overall_fitness == 0.0
@@ -336,19 +350,20 @@ class TestUnifiedEvaluationPipeline:
             assert result.evaluation_end_time is not None
 
     def test_configuration_validation_pipeline(self, evaluator):
-        """测试配置验证流水�?""
-        # 测试空配�?        response = evaluator.evaluate(None)
+        """Test configuration validation pipeline"""
+        # Test empty configuration
+        response = evaluator.evaluate(None)
         assert not response.is_success()
-        assert "评估请求不能为空" in response.result.error_message
+        assert "Evaluation request cannot be empty" in response.result.error_message
 
-        # 测试无效配置
+        # Test invalid configuration
         invalid_request = EvaluationRequest(config=None)
         response = evaluator.evaluate(invalid_request)
         assert not response.is_success()
-        assert "评估配置不能为空" in response.result.error_message
+        assert "Evaluation configuration cannot be empty" in response.result.error_message
 
     def test_result_serialization_pipeline(self, evaluator, training_config):
-        """测试结果序列化流水线"""
+        """Test result serialization pipeline"""
         request = EvaluationRequest(config=training_config)
 
         mock_result = {
@@ -363,10 +378,11 @@ class TestUnifiedEvaluationPipeline:
 
             response = evaluator.evaluate(request)
 
-            # 验证结果可以序列化为字典
+            # Verify result can be serialized to dictionary
             result_dict = response.result.to_dict()
 
-            # 验证字典结构完整�?            required_fields = [
+            # Verify dictionary structure integrity
+            required_fields = [
                 "evaluation_mode",
                 "success",
                 "overall_fitness",
@@ -376,22 +392,24 @@ class TestUnifiedEvaluationPipeline:
             ]
 
             for field in required_fields:
-                assert field in result_dict, f"缺少字段: {field}"
+                assert field in result_dict, f"Missing field: {field}"
 
-            # 验证嵌套结构
+            # Verify nested structure
             assert isinstance(result_dict["performance_metrics"], dict)
 
-            # 验证可以JSON序列�?            json_str = json.dumps(result_dict, ensure_ascii=False, indent=2)
+            # Verify JSON serialization
+            json_str = json.dumps(result_dict, ensure_ascii=False, indent=2)
             assert len(json_str) > 0
 
-            # 验证可以反序列化
+            # Verify deserialization
             deserialized = json.loads(json_str)
             assert deserialized["evaluator_type"] == "ssot_evaluator"
             assert deserialized["overall_fitness"] == 0.85
 
     def test_multi_evaluator_consistency(self, evaluator):
-        """测试多评估器一致�?""
-        # 使用相同配置测试不同评估�?        base_config_dict = {
+        """Test multi-evaluator consistency"""
+        # Use same configuration to test different evaluators
+        base_config_dict = {
             "symbol": "000001.SZ",
             "start_date": "2023-01-01",
             "end_date": "2023-06-30",
@@ -406,11 +424,12 @@ class TestUnifiedEvaluationPipeline:
             config = EvaluationConfig(evaluator_type=eval_type, **base_config_dict)
             request = EvaluationRequest(config=config)
 
-            # Mock相应的评估器
+            # Mock corresponding evaluator
             mock_result = {
                 "total_return": 0.10,
                 "sharpe_ratio": 1.0,
-                "max_drawdown": -0.05,  # 修正：最大回撤应为负�?                "win_rate": 0.60,
+                "max_drawdown": -0.05,  # Fix: max drawdown should be negative
+                "win_rate": 0.60,
                 "total_trades": 50,
             }
 
@@ -426,49 +445,55 @@ class TestUnifiedEvaluationPipeline:
             else:  # AUTOGEN
                 mock_result = {
                     "performance_metrics": {
-                        # 收益指标�?                        "total_return": mock_result["total_return"],
+                        # Return metrics
+                        "total_return": mock_result["total_return"],
                         "annualized_return": mock_result.get("annualized_return", 0.12),
                         "cumulative_return": mock_result.get("cumulative_return", 0.15),
-                        
-                        # 风险指标�?                        "volatility": mock_result.get("volatility", 0.18),
+
+                        # Risk metrics
+                        "volatility": mock_result.get("volatility", 0.18),
                         "max_drawdown": mock_result["max_drawdown"],
                         "var_95": mock_result.get("var_95", -0.025),
                         "cvar_95": mock_result.get("cvar_95", -0.038),
                         "downside_deviation": mock_result.get("downside_deviation", 0.12),
-                        
-                        # 效率指标�?                        "sharpe_ratio": mock_result["sharpe_ratio"],
+
+                        # Efficiency metrics
+                        "sharpe_ratio": mock_result["sharpe_ratio"],
                         "sortino_ratio": mock_result.get("sortino_ratio", 1.4),
                         "calmar_ratio": mock_result.get("calmar_ratio", 1.6),
                         "information_ratio": mock_result.get("information_ratio", 0.8),
-                        
-                        # 稳定性指标组
+
+                        # Stability metrics group
                         "win_rate": mock_result["win_rate"],
                         "profit_factor": mock_result.get("profit_factor", 1.7),
                         "recovery_factor": mock_result.get("recovery_factor", 1.1),
                         "stability_score": mock_result.get("stability_score", 0.82),
                         "consistency_score": mock_result.get("consistency_score", 0.76),
                         "overall_fitness": mock_result.get("overall_fitness", 0.83),
-                        
-                        # 行为指标�?                        "trade_frequency": mock_result.get("trade_frequency", 2.2),
+
+                        # Behavioral metrics
+                        "trade_frequency": mock_result.get("trade_frequency", 2.2),
                         "avg_holding_period": mock_result.get("avg_holding_period", 4.8),
                         "turnover_rate": mock_result.get("turnover_rate", 1.5),
-                        
-                        # 相对指标�?                        "alpha": 0.02,
+
+                        # Relative metrics
+                        "alpha": 0.02,
                         "beta": 0.9,
                         "tracking_error": mock_result.get("tracking_error", 0.06),
-                        
-                        # 交易统计指标�?                        "total_trades": mock_result.get("total_trades", 100),
+
+                        # Trading statistics metrics
+                        "total_trades": mock_result.get("total_trades", 100),
                         "winning_trades": mock_result.get("winning_trades", 65),
                         "losing_trades": mock_result.get("losing_trades", 35),
                         "avg_trade_duration": mock_result.get("avg_trade_duration", 3.8),
-                        
-                        # 适应性指标组
+
+                        # Adaptability metrics group
                         "volatility_adaptation": mock_result.get("volatility_adaptation", 0.72),
                         "trend_adaptation": mock_result.get("trend_adaptation", 0.68),
                         "trade_efficiency": mock_result.get("trade_efficiency", 0.74),
                         "position_efficiency": mock_result.get("position_efficiency", 0.71),
-                        
-                        # 新颖性指标组
+
+                        # Novelty metrics group
                         "novelty_score": 0.6,
                         "diversity_score": mock_result.get("diversity_score", 0.58),
                         "innovation_index": mock_result.get("innovation_index", 0.65)
@@ -480,19 +505,20 @@ class TestUnifiedEvaluationPipeline:
 
             responses.append(response)
 
-        # 验证所有响应都成功
+        # Verify all responses succeed
         for i, response in enumerate(responses):
-            assert response.is_success(), f"评估�?{evaluator_types[i]} 失败"
+            assert response.is_success(), f"Evaluator {evaluator_types[i]} failed"
 
-        # 验证统一性能指标一致性（使用实际计算结果的合理范围）
+        # Verify unified performance metrics consistency (using reasonable ranges from actual calculation results)
         for response in responses:
             result = response.result
-            # 基于实际SSOT计算结果调整期望值范�?            assert result.performance_metrics.total_return > 0.0  # 确保有正收益
-            assert result.performance_metrics.sharpe_ratio > 0.0  # 确保夏普比率为正
-            assert result.performance_metrics.max_drawdown <= 0.0  # 最大回撤应为负或零
+            # Adjust expected value ranges based on actual SSOT calculation results
+            assert result.performance_metrics.total_return > 0.0  # Ensure positive returns
+            assert result.performance_metrics.sharpe_ratio > 0.0  # Ensure positive Sharpe ratio
+            assert result.performance_metrics.max_drawdown <= 0.0  # Max drawdown should be negative or zero
 
     def test_performance_benchmarks(self, evaluator, training_config):
-        """测试性能基准"""
+        """Test performance benchmarks"""
         request = EvaluationRequest(config=training_config)
 
         mock_result = {"fitness": 0.80, "total_return": 0.12, "sharpe_ratio": 1.1}
@@ -500,21 +526,23 @@ class TestUnifiedEvaluationPipeline:
         with patch.object(evaluator, "_ssot_evaluator") as mock_ssot:
             mock_ssot.evaluate.return_value = mock_result
 
-            # 记录执行时间
+            # Record execution time
             start_time = datetime.now()
             response = evaluator.evaluate(request)
             end_time = datetime.now()
 
             execution_time = (end_time - start_time).total_seconds()
 
-            # 验证执行成功
+            # Verify execution success
             assert response.is_success()
 
-            # 验证执行时间合理（应该很快，因为是Mock�?            assert execution_time < 1.0, f"执行时间过长: {execution_time}�?
+            # Verify execution time is reasonable (should be fast since it's mocked)
+            assert execution_time < 1.0, f"Execution time too long: {execution_time}s"
 
-            # 验证结果时间戳准确�?            result = response.result
+            # Verify result timestamp accuracy
+            result = response.result
             eval_duration = (
                 result.evaluation_end_time - result.evaluation_start_time
             ).total_seconds()
             assert eval_duration >= 0
-            assert eval_duration < execution_time + 0.1  # 允许小误�?
+            assert eval_duration < execution_time + 0.1  # Allow small error

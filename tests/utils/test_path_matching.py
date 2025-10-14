@@ -4,15 +4,17 @@ from pathlib import Path
 
 
 def main():
-    # 模拟我们的项目根目录和文件路�?    project_root = Path("g:/gp/trad")
+    # Simulate project root directory and file path
+    project_root = Path("g:/gp/trad")
     file_path = Path("g:/gp/trad/news/config/ml_config.py")
 
-    # 计算相对路径
+    # Calculate relative path
     relative_path = file_path.relative_to(project_root)
-    print(f"文件相对路径: {relative_path}")
-    print(f"文件相对路径字符�? {str(relative_path)}")
+    print(f"File relative path: {relative_path}")
+    print(f"File relative path string: {str(relative_path)}")
 
-    # 我们的包含目录列�?    include_dirs = {
+    # Include directories list
+    include_dirs = {
         "config",
         "docs",
         "scripts",
@@ -23,12 +25,13 @@ def main():
         "news/config",
     }
 
-    # 检查是否匹�?    for include_dir in include_dirs:
+    # Check for matches
+    for include_dir in include_dirs:
         if str(relative_path).startswith(include_dir):
-            print(f"匹配包含目录: {include_dir}")
+            print(f"Matched include directory: {include_dir}")
             break
     else:
-        print("没有匹配的包含目�?)
+        print("No matching include directory found")
 
 
 if __name__ == "__main__":

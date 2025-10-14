@@ -1,7 +1,7 @@
 """
-测试固定装置
+Test fixtures
 
-提供可重用的测试数据和Mock对象
+Provide reusable test data and Mock objects
 """
 
 from datetime import datetime, timedelta
@@ -11,41 +11,43 @@ import pytest
 
 
 class MockDataService:
-    """Mock数据服务"""
+    """Mock data service"""
 
     def __init__(self):
         self.market_data = {}
         self.signals = []
         self.positions = {}
 
-    def get_market_data(self, symbol: str, start_date: datetime = None, end_date: datetime = None):
-        """获取市场数据"""
+    def get_market_data(
+        self, symbol: str, start_date: datetime | None = None, end_date: datetime | None = None
+    ):
+        """Get market data"""
         return self.market_data.get(symbol, [])
 
     def save_market_data(self, symbol: str, data: list[dict]):
-        """保存市场数据"""
+        """Save market data"""
         self.market_data[symbol] = data
         return True
 
-    def get_signals(self, symbol: str = None):
-        """获取信号"""
+    def get_signals(self, symbol: str | None = None):
+        """Get signals"""
         if symbol:
             return [s for s in self.signals if s.get("symbol") == symbol]
         return self.signals
 
     def save_signals(self, signals: list[dict]):
-        """保存信号"""
+        """Save signals"""
         self.signals.extend(signals)
         return True
 
-    def get_positions(self, symbol: str = None):
-        """获取持仓"""
+    def get_positions(self, symbol: str | None = None):
+        """Get positions"""
         if symbol:
             return self.positions.get(symbol)
         return list(self.positions.values())
 
     def update_position(self, position: dict):
-        """更新持仓"""
+        """Update position"""
         symbol = position.get("symbol")
         if symbol:
             self.positions[symbol] = position
@@ -53,7 +55,7 @@ class MockDataService:
 
 
 class MockTradingService:
-    """Mock交易服务"""
+    """Mock trading service"""
 
     def __init__(self):
         self.orders = {}
@@ -62,7 +64,7 @@ class MockTradingService:
         self.available_balance = Decimal("50000")
 
     def place_order(self, order: dict):
-        """下单"""
+        """Place order"""
         order_id = f"ORDER_{self.order_counter}"
         self.order_counter += 1
 
@@ -76,18 +78,18 @@ class MockTradingService:
         return {"order_id": order_id, "status": "filled"}
 
     def cancel_order(self, order_id: str):
-        """撤单"""
+        """Cancel order"""
         if order_id in self.orders:
             self.orders[order_id]["status"] = "cancelled"
             return True
         return False
 
     def get_order_status(self, order_id: str):
-        """获取订单状�?""
+        """Get order status"""
         return self.orders.get(order_id, {})
 
     def get_account_info(self):
-        """获取账户信息"""
+        """Get account information"""
         return {
             "balance": float(self.account_balance),
             "available": float(self.available_balance),
@@ -96,7 +98,7 @@ class MockTradingService:
 
 
 class MockRiskService:
-    """Mock风险管理服务"""
+    """Mock risk management service"""
 
     def __init__(self):
         self.risk_rules = {
@@ -106,8 +108,8 @@ class MockRiskService:
         }
 
     def check_risk(self, order: dict):
-        """风险检�?""
-        # 简单的风险检查逻辑
+        """Risk check"""
+        # Simple risk check logic
         quantity = order.get("quantity", 0)
         if quantity > 10000:
             return {"status": "block", "reason": "Position size too large"}
@@ -115,16 +117,16 @@ class MockRiskService:
         return {"status": "pass", "risk_score": 0.3}
 
     def calculate_position_size(self, symbol: str, risk_params: dict):
-        """计算仓位大小"""
+        """Calculate position size"""
         max_risk = risk_params.get("max_risk", 0.02)
         volatility = risk_params.get("volatility", 0.15)
 
-        # 简化的仓位计算
+        # Simplified position calculation
         position_size = int(max_risk / volatility * 100000)
         return min(position_size, 10000)
 
     def validate_order(self, order: dict):
-        """验证订单"""
+        """Validate order"""
         required_fields = ["symbol", "quantity", "side"]
         for field in required_fields:
             if field not in order:
@@ -138,31 +140,31 @@ class MockRiskService:
 
 @pytest.fixture
 def mock_data_service():
-    """Mock数据服务fixture"""
+    """Mock data service fixture"""
     return MockDataService()
 
 
 @pytest.fixture
 def mock_trading_service():
-    """Mock交易服务fixture"""
+    """Mock trading service fixture"""
     return MockTradingService()
 
 
 @pytest.fixture
 def mock_risk_service():
-    """Mock风险管理服务fixture"""
+    """Mock risk management service fixture"""
     return MockRiskService()
 
 
 @pytest.fixture
 def sample_market_data():
-    """示例市场数据"""
+    """Sample market data"""
     base_price = Decimal("100.0")
     data = []
 
     for i in range(30):
         date = datetime.now() - timedelta(days=30 - i)
-        price_change = Decimal(str((i % 10 - 5) * 0.01))  # ±5%波动
+        price_change = Decimal(str((i % 10 - 5) * 0.01))  # ±5% fluctuation
 
         open_price = base_price + price_change
         high_price = open_price * Decimal("1.02")
@@ -188,7 +190,7 @@ def sample_market_data():
 
 @pytest.fixture
 def sample_signals():
-    """示例信号数据"""
+    """Sample signal data"""
     signals = []
     signal_types = ["BUY", "SELL", "HOLD"]
     symbols = ["000001.SZ", "600000.SH", "000858.SZ"]
@@ -209,13 +211,13 @@ def sample_signals():
 
 @pytest.fixture
 def sample_positions():
-    """示例持仓数据"""
+    """Sample position data"""
     positions = []
     symbols = ["000001.SZ", "600000.SH", "000858.SZ"]
 
     for i, symbol in enumerate(symbols):
         avg_cost = Decimal("100.0") + i * Decimal("10.0")
-        current_price = avg_cost * Decimal("1.05")  # 5%盈利
+        current_price = avg_cost * Decimal("1.05")  # 5% profit
         quantity = 1000 * (i + 1)
 
         positions.append(
@@ -234,7 +236,7 @@ def sample_positions():
 
 @pytest.fixture
 def sample_config():
-    """示例配置数据"""
+    """Sample config data"""
     return {
         "trading": {
             "max_position_size": 0.1,
@@ -250,7 +252,7 @@ def sample_config():
 
 @pytest.fixture
 def integration_services(mock_data_service, mock_trading_service, mock_risk_service):
-    """集成服务fixture"""
+    """Integration services fixture"""
     return {"data": mock_data_service, "trading": mock_trading_service, "risk": mock_risk_service}
 
 
@@ -258,17 +260,17 @@ def integration_services(mock_data_service, mock_trading_service, mock_risk_serv
 def populated_test_environment(
     integration_services, sample_market_data, sample_signals, sample_positions, sample_config
 ):
-    """填充测试数据的测试环�?""
-    # 填充测试数据
+    """Populated test data"""
+    # Populated test data
     data_service = integration_services["data"]
 
-    # 添加市场数据
+    # Add market data
     data_service.save_market_data("000001.SZ", sample_market_data)
 
-    # 添加信号数据
+    # Add signal data
     data_service.save_signals(sample_signals)
 
-    # 添加持仓数据
+    # Add position data
     for position in sample_positions:
         data_service.update_position(position)
 
@@ -284,11 +286,11 @@ def populated_test_environment(
 
 
 class TestDataValidator:
-    """测试数据验证�?""
+    """Test data validator"""
 
     @staticmethod
     def validate_market_data(data: list[dict]) -> bool:
-        """验证市场数据格式"""
+        """Validate market data format"""
         required_fields = ["symbol", "timestamp", "open", "high", "low", "close", "volume"]
 
         for item in data:
@@ -302,14 +304,15 @@ class TestDataValidator:
             if not (item["low"] <= item["close"] <= item["high"]):
                 return False
 
-            # 验证数值类�?            if item["volume"] < 0:
+            # 验证数值类型
+            if item["volume"] < 0:
                 return False
 
         return True
 
     @staticmethod
     def validate_signal_data(signals: list[dict]) -> bool:
-        """验证信号数据格式"""
+        """Validate signal data format"""
         required_fields = ["symbol", "signal_type", "strength", "timestamp"]
         valid_signal_types = ["BUY", "SELL", "HOLD"]
 
@@ -328,7 +331,7 @@ class TestDataValidator:
 
     @staticmethod
     def validate_position_data(positions: list[dict]) -> bool:
-        """验证持仓数据格式"""
+        """Validate position data format"""
         required_fields = ["symbol", "quantity", "avg_cost", "current_price"]
 
         for position in positions:
@@ -350,5 +353,5 @@ class TestDataValidator:
 
 @pytest.fixture
 def test_data_validator():
-    """测试数据验证器fixture"""
+    """Test data validator fixture"""
     return TestDataValidator()

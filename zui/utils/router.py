@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 class PageRouter:
     """页面路由器
-    
+
     负责管理页面之间的导航和状态传递
     """
 
@@ -23,7 +23,7 @@ class PageRouter:
 
     def register_route(self, route_name: str, page_class: type):
         """注册路由
-        
+
         Args:
             route_name: 路由名称
             page_class: 页面类
@@ -34,7 +34,7 @@ class PageRouter:
 
     def navigate_to(self, route_name: str, **kwargs: Any):
         """导航到指定路由
-        
+
         Args:
             route_name: 路由名称
             **kwargs: 传递给页面的参数

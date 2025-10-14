@@ -256,11 +256,11 @@ class ArchitectureMonitor:
     )
     def _handle_architecture_exception(self, e: Exception, operation_context: str) -> ErrorResponse:
         """统一架构监控异常处理
-        
+
         Args:
             e: 捕获的异常
             operation_context: 操作上下文描述
-            
+
         Returns:
             ErrorResponse: 统一错误响应对象
 

@@ -97,12 +97,14 @@ class CompatibilityChecker:
         try:
             self._load_interface_definitions()
         except Exception as e:
-            issues.append(CompatibilityIssue(
-                severity="error",
-                category="dependency",
-                description=f"无法加载接口定义: {e}",
-                suggestion="检查模块导入路径和依赖关系",
-            ))
+            issues.append(
+                CompatibilityIssue(
+                    severity="error",
+                    category="dependency",
+                    description=f"无法加载接口定义: {e}",
+                    suggestion="检查模块导入路径和依赖关系",
+                )
+            )
             return CompatibilityReport(
                 total_checks=1,
                 passed_checks=0,
@@ -162,7 +164,8 @@ class CompatibilityChecker:
                 if hasattr(old_module, _interface_name):
                     old_interface = getattr(old_module, _interface_name)
                     self.old_interfaces[_interface_name] = self._extract_interface_signature(
-                        old_interface, _interface_name,
+                        old_interface,
+                        _interface_name,
                     )
 
                 # 加载新接口
@@ -171,7 +174,8 @@ class CompatibilityChecker:
                 if hasattr(new_module, new_interface_name):
                     new_interface = getattr(new_module, new_interface_name)
                     self.new_interfaces[_interface_name] = self._extract_interface_signature(
-                        new_interface, new_interface_name,
+                        new_interface,
+                        new_interface_name,
                     )
 
             except ImportError as e:
@@ -245,26 +249,30 @@ class CompatibilityChecker:
                 "new_methods": len(new_sig.methods) if new_sig else 0,
                 "method_changes": [],
                 "missing_methods": [],
-                "new_methods": [],
+                "added_methods": [],
                 "signature_changes": [],
             }
 
             if not old_sig:
-                issues.append(CompatibilityIssue(
-                    severity="warning",
-                    category="signature",
-                    description=f"无法加载旧接口 {interface_name}",
-                    suggestion="检查旧接口模块是否存在",
-                ))
+                issues.append(
+                    CompatibilityIssue(
+                        severity="warning",
+                        category="signature",
+                        description=f"无法加载旧接口 {interface_name}",
+                        suggestion="检查旧接口模块是否存在",
+                    )
+                )
                 continue
 
             if not new_sig:
-                issues.append(CompatibilityIssue(
-                    severity="error",
-                    category="signature",
-                    description=f"无法加载新接口 {interface_name}",
-                    suggestion="检查新接口模块是否正确实现",
-                ))
+                issues.append(
+                    CompatibilityIssue(
+                        severity="error",
+                        category="signature",
+                        description=f"无法加载新接口 {interface_name}",
+                        suggestion="检查新接口模块是否正确实现",
+                    )
+                )
                 continue
 
             # 检查方法兼容性
@@ -274,19 +282,21 @@ class CompatibilityChecker:
             # 缺失的方法
             missing_methods = old_methods - new_methods
             for method in missing_methods:
-                issues.append(CompatibilityIssue(
-                    severity="error",
-                    category="signature",
-                    description=f"接口 {interface_name} 缺少方法 {method}",
-                    old_value=method,
-                    suggestion="在新接口中实现缺失的方法或提供兼容性包装器",
-                ))
+                issues.append(
+                    CompatibilityIssue(
+                        severity="error",
+                        category="signature",
+                        description=f"接口 {interface_name} 缺少方法 {method}",
+                        old_value=method,
+                        suggestion="在新接口中实现缺失的方法或提供兼容性包装器",
+                    )
+                )
                 comparison["missing_methods"].append(method)
 
             # 新增的方法
             added_methods = new_methods - old_methods
             for method in added_methods:
-                comparison["new_methods"].append(method)
+                comparison["added_methods"].append(method)
 
             # 检查共同方法的签名变化
             common_methods = old_methods & new_methods
@@ -295,15 +305,20 @@ class CompatibilityChecker:
                 new_method = new_sig.methods[method]
 
                 signature_issues = self._compare_method_signatures(
-                    interface_name, method, old_method, new_method,
+                    interface_name,
+                    method,
+                    old_method,
+                    new_method,
                 )
                 issues.extend(signature_issues)
 
                 if signature_issues:
-                    comparison["signature_changes"].append({
-                        "method": method,
-                        "issues": [issue.description for issue in signature_issues],
-                    })
+                    comparison["signature_changes"].append(
+                        {
+                            "method": method,
+                            "issues": [issue.description for issue in signature_issues],
+                        }
+                    )
 
             comparisons[interface_name] = comparison
 
@@ -329,26 +344,30 @@ class CompatibilityChecker:
         # 缺失的参数
         missing_params = old_param_names - new_param_names
         for param in missing_params:
-            issues.append(CompatibilityIssue(
-                severity="error",
-                category="signature",
-                description=f"方法 {interface_name}.{method_name} 缺少参数 {param}",
-                old_value=param,
-                suggestion="保持参数兼容性或提供默认值",
-            ))
+            issues.append(
+                CompatibilityIssue(
+                    severity="error",
+                    category="signature",
+                    description=f"方法 {interface_name}.{method_name} 缺少参数 {param}",
+                    old_value=param,
+                    suggestion="保持参数兼容性或提供默认值",
+                )
+            )
 
         # 新增的参数
         added_params = new_param_names - old_param_names
         for param in added_params:
             param_info = new_params[param]
             if param_info.get("default") == inspect.Parameter.empty:
-                issues.append(CompatibilityIssue(
-                    severity="warning",
-                    category="signature",
-                    description=f"方法 {interface_name}.{method_name} 新增必需参数 {param}",
-                    new_value=param,
-                    suggestion="为新参数提供默认值以保持向后兼容性",
-                ))
+                issues.append(
+                    CompatibilityIssue(
+                        severity="warning",
+                        category="signature",
+                        description=f"方法 {interface_name}.{method_name} 新增必需参数 {param}",
+                        new_value=param,
+                        suggestion="为新参数提供默认值以保持向后兼容性",
+                    )
+                )
 
         # 检查共同参数的类型变化
         common_params = old_param_names & new_param_names
@@ -357,28 +376,34 @@ class CompatibilityChecker:
             new_param = new_params[param]
 
             if old_param.get("annotation") != new_param.get("annotation"):
-                issues.append(CompatibilityIssue(
-                    severity="warning",
-                    category="signature",
-                    description=f"方法 {interface_name}.{method_name} 参数 {param} 类型发生变化",
-                    old_value=str(old_param.get("annotation")),
-                    new_value=str(new_param.get("annotation")),
-                    suggestion="确保类型变化不会破坏现有代码",
-                ))
+                issues.append(
+                    CompatibilityIssue(
+                        severity="warning",
+                        category="signature",
+                        description=(
+                            f"方法 {interface_name}.{method_name} 参数 {param} 类型发生变化"
+                        ),
+                        old_value=str(old_param.get("annotation")),
+                        new_value=str(new_param.get("annotation")),
+                        suggestion="确保类型变化不会破坏现有代码",
+                    )
+                )
 
         # 检查返回类型变化
         old_return = old_method.get("return_annotation")
         new_return = new_method.get("return_annotation")
 
         if old_return != new_return:
-            issues.append(CompatibilityIssue(
-                severity="warning",
-                category="signature",
-                description=f"方法 {interface_name}.{method_name} 返回类型发生变化",
-                old_value=str(old_return),
-                new_value=str(new_return),
-                suggestion="确保返回类型变化不会破坏现有代码",
-            ))
+            issues.append(
+                CompatibilityIssue(
+                    severity="warning",
+                    category="signature",
+                    description=f"方法 {interface_name}.{method_name} 返回类型发生变化",
+                    old_value=str(old_return),
+                    new_value=str(new_return),
+                    suggestion="确保返回类型变化不会破坏现有代码",
+                )
+            )
 
         return issues
 
@@ -412,19 +437,27 @@ class CompatibilityChecker:
                 if check["check_function"]():
                     logger.info(f"行为检查通过: {check['interface']}.{check['method']}")
                 else:
-                    issues.append(CompatibilityIssue(
-                        severity="warning",
-                        category="behavior",
-                        description=f"方法 {check['interface']}.{check['method']} 行为可能发生变化",
-                        suggestion="运行完整的测试套件验证行为一致性",
-                    ))
+                    issues.append(
+                        CompatibilityIssue(
+                            severity="warning",
+                            category="behavior",
+                            description=(
+                                f"方法 {check['interface']}.{check['method']} 行为可能发生变化"
+                            ),
+                            suggestion="运行完整的测试套件验证行为一致性",
+                        )
+                    )
             except Exception as e:
-                issues.append(CompatibilityIssue(
-                    severity="error",
-                    category="behavior",
-                    description=f"无法检查方法 {check['interface']}.{check['method']} 的行为: {e}",
-                    suggestion="检查方法实现和测试用例",
-                ))
+                issues.append(
+                    CompatibilityIssue(
+                        severity="error",
+                        category="behavior",
+                        description=(
+                            f"无法检查方法 {check['interface']}.{check['method']} 的行为: {e}"
+                        ),
+                        suggestion="检查方法实现和测试用例",
+                    )
+                )
 
         return issues
 
@@ -447,22 +480,26 @@ class CompatibilityChecker:
         # 检查循环依赖
         circular_deps = self._detect_circular_dependencies()
         for dep in circular_deps:
-            issues.append(CompatibilityIssue(
-                severity="error",
-                category="dependency",
-                description=f"检测到循环依赖: {' -> '.join(dep)}",
-                suggestion="重构代码以消除循环依赖",
-            ))
+            issues.append(
+                CompatibilityIssue(
+                    severity="error",
+                    category="dependency",
+                    description=f"检测到循环依赖: {' -> '.join(dep)}",
+                    suggestion="重构代码以消除循环依赖",
+                )
+            )
 
         # 检查缺失的依赖
         missing_deps = self._check_missing_dependencies()
         for dep in missing_deps:
-            issues.append(CompatibilityIssue(
-                severity="error",
-                category="dependency",
-                description=f"缺失依赖: {dep}",
-                suggestion="安装缺失的依赖或更新导入路径",
-            ))
+            issues.append(
+                CompatibilityIssue(
+                    severity="error",
+                    category="dependency",
+                    description=f"缺失依赖: {dep}",
+                    suggestion="安装缺失的依赖或更新导入路径",
+                )
+            )
 
         return issues
 
@@ -498,7 +535,7 @@ class CompatibilityChecker:
                 "name": "data_manager_get_performance",
                 "description": "数据管理器获取数据性能",
                 "baseline": 0.1,  # 秒
-                "current": 0.12,   # 模拟当前性能
+                "current": 0.12,  # 模拟当前性能
             },
             {
                 "name": "cache_manager_set_performance",
@@ -512,14 +549,16 @@ class CompatibilityChecker:
             metrics[test["name"]] = test["current"]
 
             if test["current"] > test["baseline"] * 1.2:  # 性能下降超过20%
-                issues.append(CompatibilityIssue(
-                    severity="warning",
-                    category="performance",
-                    description=f"性能回归: {test['description']}",
-                    old_value=f"{test['baseline']}s",
-                    new_value=f"{test['current']}s",
-                    suggestion="优化新实现的性能",
-                ))
+                issues.append(
+                    CompatibilityIssue(
+                        severity="warning",
+                        category="performance",
+                        description=f"性能回归: {test['description']}",
+                        old_value=f"{test['baseline']}s",
+                        new_value=f"{test['current']}s",
+                        suggestion="优化新实现的性能",
+                    )
+                )
 
         return issues, metrics
 
@@ -533,7 +572,7 @@ class CompatibilityChecker:
         lines.append("## 概览")
         lines.append(f"- 总检查项: {report.total_checks}")
         lines.append(f"- 通过检查: {report.passed_checks}")
-        lines.append(f"- 成功率: {report.passed_checks/report.total_checks*100:.1f}%")
+        lines.append(f"- 成功率: {report.passed_checks / report.total_checks * 100:.1f}%")
         lines.append(f"- 发现问题: {len(report.issues)}")
         lines.append("")
 

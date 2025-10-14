@@ -13,13 +13,13 @@ logger = logging.getLogger(__name__)
 
 class NewsDataQualityMonitor:
     """新闻数据质量监控器
-    
+
     评估新闻数据质量，包括完整性、时效性和相关性检查
     """
 
     def __init__(self, config: dict[str, Any]):
         """初始化质量监控器
-        
+
         Args:
             config: 配置字典，包含质量阈值等参数
 
@@ -40,10 +40,10 @@ class NewsDataQualityMonitor:
 
     def assess_news_quality(self, news_data: dict[str, Any]) -> float:
         """评估新闻数据质量
-        
+
         Args:
             news_data: 新闻数据字典
-            
+
         Returns:
             质量评分 (0.0-1.0)
 
@@ -76,10 +76,10 @@ class NewsDataQualityMonitor:
 
     def should_use_news_data(self, news_data: dict[str, Any]) -> bool:
         """判断是否应该使用新闻数据
-        
+
         Args:
             news_data: 新闻数据字典
-            
+
         Returns:
             是否使用该新闻数据
 
@@ -97,10 +97,10 @@ class NewsDataQualityMonitor:
 
     def batch_assess_quality(self, news_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """批量评估新闻数据质量
-        
+
         Args:
             news_list: 新闻数据列表
-            
+
         Returns:
             包含质量评分的新闻数据列表
 
@@ -121,10 +121,10 @@ class NewsDataQualityMonitor:
 
     def _check_completeness(self, news_data: dict[str, Any]) -> float:
         """检查数据完整性
-        
+
         Args:
             news_data: 新闻数据字典
-            
+
         Returns:
             完整性评分 (0.0-1.0)
 
@@ -165,10 +165,10 @@ class NewsDataQualityMonitor:
 
     def _check_timeliness(self, news_data: dict[str, Any]) -> float:
         """检查数据时效性
-        
+
         Args:
             news_data: 新闻数据字典
-            
+
         Returns:
             时效性评分 (0.0-1.0)
 
@@ -217,10 +217,10 @@ class NewsDataQualityMonitor:
 
     def _check_relevance(self, news_data: dict[str, Any]) -> float:
         """检查数据相关性
-        
+
         Args:
             news_data: 新闻数据字典
-            
+
         Returns:
             相关性评分 (0.0-1.0)
 
@@ -260,10 +260,10 @@ class NewsDataQualityMonitor:
 
     def get_quality_report(self, news_list: list[dict[str, Any]]) -> dict[str, Any]:
         """生成质量报告
-        
+
         Args:
             news_list: 新闻数据列表
-            
+
         Returns:
             质量报告字典
 

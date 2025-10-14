@@ -318,7 +318,7 @@ def get_performance_config() -> TestPerformanceConfig:
 
 def get_performance_monitor() -> PerformanceMonitor:
     """获取全局性能监控器（向后兼容接口）
-    
+
     注意：此函数返回旧版本的PerformanceMonitor以保持兼容性
     新代码应使用 get_unified_performance_engine().get_monitor()
     """
@@ -330,7 +330,7 @@ def get_performance_monitor() -> PerformanceMonitor:
 
 def get_container_optimizer() -> ContainerOptimizer:
     """获取全局容器优化器（向后兼容接口）
-    
+
     注意：此函数返回旧版本的ContainerOptimizer以保持兼容性
     新代码应使用 get_unified_performance_engine().get_optimizer()
     """

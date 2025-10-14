@@ -1,181 +1,333 @@
-"""配置管理�?负责应用程序配置的加载、验证和访问. 从core.app_config中分离出的配置管理职�?"""
+"""配置管理器
+
+提供统一的配置管理功能，支持多种配置源和动态配置更新。
+"""
 
 import logging
+from abc import ABC, abstractmethod
 from typing import Any
-
-from zinfra.interfaces.i_config_manager import IConfigManager
-
-
-# 定义本地异常类，避免对zcore的直接依�?class ConfigurationError(Exception):
-    """配置错误"""
-    pass
-
-class ValidationError(Exception):
-    """验证错误"""
-    pass
 
 logger = logging.getLogger(__name__)
 
 
-class ConfigManager:
-    """配置管理�?    职责:
-    - 配置加载和验�?    - 配置访问接口
-    - 配置变更通知
+class IConfigManager(ABC):
+    """配置管理器接口
+
+    定义配置管理器的基本操作接口。
     """
 
-    def __init__(self, config: dict[str, Any] | None = None):
+    @abstractmethod
+    def get(self, key: str, default: Any = None) -> Any:
+        """获取配置值
+
+        Args:
+            key: 配置键
+            default: 默认值
+
+        Returns:
+            Any: 配置值
+        """
+        pass
+
+    @abstractmethod
+    def set(self, key: str, value: Any) -> None:
+        """设置配置值
+
+        Args:
+            key: 配置键
+            value: 配置值
+        """
+        pass
+
+    @abstractmethod
+    def has(self, key: str) -> bool:
+        """检查配置是否存在
+
+        Args:
+            key: 配置键
+
+        Returns:
+            bool: 是否存在
+        """
+        pass
+
+    @abstractmethod
+    def delete(self, key: str) -> bool:
+        """删除配置
+
+        Args:
+            key: 配置键
+
+        Returns:
+            bool: 是否删除成功
+        """
+        pass
+
+    @abstractmethod
+    def get_all(self) -> dict[str, Any]:
+        """获取所有配置
+
+        Returns:
+            Dict[str, Any]: 所有配置
+        """
+        pass
+
+    @abstractmethod
+    def reload(self) -> None:
+        """重新加载配置
+        """
+        pass
+
+    @abstractmethod
+    def save(self) -> None:
+        """保存配置
+        """
+        pass
+
+
+class ConfigManager(IConfigManager):
+    """配置管理器实现
+
+    提供基于内存的配置管理功能。
+    """
+
+    def __init__(self, initial_config: dict[str, Any] | None = None):
         """初始化配置管理器
 
         Args:
-            config: 初始配置字典
+            initial_config: 初始配置
         """
-        self._config = config or {}
-        self._validated = False
-        self._observers = []
+        self._config: dict[str, Any] = initial_config or {}
+        self._listeners: dict[str, list] = {}
 
-    def load_config(self, config: dict[str, Any]) -> None:
-        """加载配置
+    def get(self, key: str, default: Any = None) -> Any:
+        """获取配置值
 
         Args:
-            config: 配置字典
+            key: 配置键
+            default: 默认值
 
-        Raises:
-            ConfigurationError: 配置加载失败
+        Returns:
+            Any: 配置值
         """
-        try:
-            self._validate_config(config)
-            self._config = config.copy()
-            self._validated = True
-            self._notify_observers("config_loaded", config)
-            logger.info("配置加载完成")
-        except Exception as e:
-            raise ConfigurationError(f"配置加载失败: {e}") from e
-
-    def get_config(self, key: str, default: Any = None) -> Any:
-        """获取配置�?        Args:
-            key: 配置�? 支持点分隔的嵌套�?            default: 默认�?        Returns:
-            配置�?        """
-        keys = key.split(".")
-        value = self._config
-
-        try:
-            for k in keys:
-                value = value[k]
-            return value
-        except (KeyError, TypeError):
-            return default
-
-    def set_config(self, key: str, value: Any) -> None:
-        """设置配置�?        Args:
-            key: 配置�?            value: 配置�?        """
-        keys = key.split(".")
+        keys = key.split('.')
         config = self._config
 
-        # 导航到父�?        for k in keys[:-1]:
-            if k not in config:
+        for k in keys:
+            if isinstance(config, dict) and k in config:
+                config = config[k]
+            else:
+                return default
+
+        return config
+
+    def set(self, key: str, value: Any) -> None:
+        """设置配置值
+
+        Args:
+            key: 配置键
+            value: 配置值
+        """
+        keys = key.split('.')
+        config = self._config
+
+        # 遍历到最后一个键的父级
+        for k in keys[:-1]:
+            if k not in config or not isinstance(config[k], dict):
                 config[k] = {}
             config = config[k]
 
-        # 设置�?        config[keys[-1]] = value
-        self._notify_observers("config_changed", {key: value})
+        # 设置最终值
+        config[keys[-1]] = value
 
-    def get_service_config(self, service_name: str) -> dict[str, Any]:
-        """获取服务配置
+        # 触发监听器
+        self._notify_listeners(key, value)
 
-        Args:
-            service_name: 服务名称
-
-        Returns:
-            服务配置字典
-        """
-        return self.get_config(f"services.{service_name}", {})
-
-    def add_observer(self, observer) -> None:
-        """添加配置变更观察�?        Args:
-            observer: 观察者对�? 需要实现on_config_change方法
-        """
-        self._observers.append(observer)
-
-    def remove_observer(self, observer) -> None:
-        """移除配置变更观察�?        Args:
-            observer: 观察者对�?        """
-        if observer in self._observers:
-            self._observers.remove(observer)
-
-    def _validate_config(self, config: dict[str, Any]) -> None:
-        """验证配置
-
-        Args:
-            config: 配置字典
-
-        Raises:
-            ValidationError: 配置验证失败
-        """
-        if not isinstance(config, dict):
-            raise ValidationError("配置必须是字典类�?)
-
-        # 验证必需的配置节
-        required_sections = ["cache", "data", "services"]
-        for section in required_sections:
-            if section not in config:
-                logger.warning(f"缺少配置�?{section}, 将使用默认配�?)
-                config[section] = {}
-
-    def _notify_observers(self, event_type: str, data: Any) -> None:
-        """通知观察�?        Args:
-            event_type: 事件类型
-            data: 事件数据
-        """
-        for observer in self._observers:
-            try:
-                if hasattr(observer, "on_config_change"):
-                    observer.on_config_change(event_type, data)
-            except Exception as e:
-                logger.error(f"通知配置观察者失�? {e}")
-
-    @property
-    def is_validated(self) -> bool:
-        """检查配置是否已验证"""
-        return self._validated
-
-    def to_dict(self) -> dict[str, Any]:
-        """获取配置字典副本"""
-        return self._config.copy()
-
-
-class ConfigManagerAdapter(IConfigManager):
-    """配置管理器适配�?    适配现有的IConfigManager接口, 保持向后兼容�?
-    """
-
-    def __init__(self, config_manager: ConfigManager):
-        """初始化适配�?        Args:
-            config_manager: 配置管理器实�?        """
-        self._config_manager = config_manager
-
-    def get(self, key: str, default: Any = None) -> Any:
-        """获取配置�?""
-        return self._config_manager.get_config(key, default)
-
-    def set(self, key: str, value: Any) -> None:
-        """设置配置�?""
-        self._config_manager.set_config(key, value)
+        logger.debug(f"设置配置: {key} = {value}")
 
     def has(self, key: str) -> bool:
-        """检查配置键是否存在"""
-        return self._config_manager.get_config(key) is not None
+        """检查配置是否存在
 
-    def to_dict(self) -> dict[str, Any]:
-        """获取配置字典"""
-        return self._config_manager.to_dict()
+        Args:
+            key: 配置键
+
+        Returns:
+            bool: 是否存在
+        """
+        keys = key.split('.')
+        config = self._config
+
+        for k in keys:
+            if isinstance(config, dict) and k in config:
+                config = config[k]
+            else:
+                return False
+
+        return True
+
+    def delete(self, key: str) -> bool:
+        """删除配置
+
+        Args:
+            key: 配置键
+
+        Returns:
+            bool: 是否删除成功
+        """
+        keys = key.split('.')
+        config = self._config
+
+        # 遍历到最后一个键的父级
+        for k in keys[:-1]:
+            if isinstance(config, dict) and k in config:
+                config = config[k]
+            else:
+                return False
+
+        # 删除最终键
+        if keys[-1] in config:
+            del config[keys[-1]]
+            logger.debug(f"删除配置: {key}")
+            return True
+
+        return False
+
+    def get_all(self) -> dict[str, Any]:
+        """获取所有配置
+
+        Returns:
+            Dict[str, Any]: 所有配置
+        """
+        return self._config.copy()
+
+    def reload(self) -> None:
+        """重新加载配置
+
+        注意：内存配置管理器不支持重新加载
+        """
+        logger.warning("内存配置管理器不支持重新加载操作")
+
+    def save(self) -> None:
+        """保存配置
+
+        注意：内存配置管理器不支持保存
+        """
+        logger.warning("内存配置管理器不支持保存操作")
+
+    def add_listener(self, key: str, callback) -> None:
+        """添加配置变更监听器
+
+        Args:
+            key: 配置键
+            callback: 回调函数
+        """
+        if key not in self._listeners:
+            self._listeners[key] = []
+        self._listeners[key].append(callback)
+
+    def remove_listener(self, key: str, callback) -> None:
+        """移除配置变更监听器
+
+        Args:
+            key: 配置键
+            callback: 回调函数
+        """
+        if key in self._listeners and callback in self._listeners[key]:
+            self._listeners[key].remove(callback)
+
+    def _notify_listeners(self, key: str, value: Any) -> None:
+        """通知监听器配置变更
+
+        Args:
+            key: 配置键
+            value: 配置值
+        """
+        if key in self._listeners:
+            for callback in self._listeners[key]:
+                try:
+                    callback(key, value)
+                except Exception as e:
+                    logger.error(f"配置监听器执行失败: {e}")
 
 
-def create_config_manager(config: dict[str, Any] | None = None) -> ConfigManager:
-    """创建配置管理器实�?    Args:
-        config: 初始配置
+class ConfigManagerFactory:
+    """配置管理器工厂
+
+    提供配置管理器的创建功能。
+    """
+
+    @staticmethod
+    def create_memory_config_manager(initial_config: dict[str, Any] | None = None) -> ConfigManager:
+        """创建内存配置管理器
+
+        Args:
+            initial_config: 初始配置
+
+        Returns:
+            ConfigManager: 配置管理器实例
+        """
+        return ConfigManager(initial_config)
+
+    @staticmethod
+    def create_file_config_manager(file_path: str) -> IConfigManager:
+        """创建文件配置管理器
+
+        Args:
+            file_path: 配置文件路径
+
+        Returns:
+            IConfigManager: 配置管理器实例
+        """
+        try:
+            from zinfra.config.file_config_manager import FileConfigManager
+            return FileConfigManager(file_path)
+        except ImportError:
+            logger.warning("文件配置管理器不可用，使用内存配置管理器")
+            return ConfigManager()
+
+    @staticmethod
+    def create_environment_config_manager() -> IConfigManager:
+        """创建环境变量配置管理器
+
+        Returns:
+            IConfigManager: 配置管理器实例
+        """
+        try:
+            from zinfra.config.environment_config_manager import EnvironmentConfigManager
+            return EnvironmentConfigManager()
+        except ImportError:
+            logger.warning("环境变量配置管理器不可用，使用内存配置管理器")
+            return ConfigManager()
+
+
+# 全局配置管理器实例
+_global_config_manager: ConfigManager | None = None
+
+
+def get_global_config_manager() -> ConfigManager:
+    """获取全局配置管理器
 
     Returns:
-        配置管理器实�?    """
-    manager = ConfigManager(config)
-    if config:
-        manager.load_config(config)
-    return manager
+        ConfigManager: 全局配置管理器实例
+    """
+    global _global_config_manager
+    if _global_config_manager is None:
+        _global_config_manager = ConfigManager()
+    return _global_config_manager
+
+
+def set_global_config_manager(config_manager: ConfigManager) -> None:
+    """设置全局配置管理器
+
+    Args:
+        config_manager: 配置管理器实例
+    """
+    global _global_config_manager
+    _global_config_manager = config_manager
+
+
+def reset_global_config_manager() -> None:
+    """重置全局配置管理器
+    """
+    global _global_config_manager
+    _global_config_manager = None

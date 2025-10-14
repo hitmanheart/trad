@@ -36,7 +36,10 @@ class SectorRotationAnalyzer:
         )
 
     def analyze_sector_rotation(
-        self, returns: pd.DataFrame, market_returns: pd.Series, sector_data: dict[str, pd.DataFrame],
+        self,
+        returns: pd.DataFrame,
+        market_returns: pd.Series,
+        sector_data: dict[str, pd.DataFrame],
     ) -> dict[str, Any]:
         """分析行业轮动趋势
 
@@ -75,12 +78,16 @@ class SectorRotationAnalyzer:
 
             # 生成轮动信号
             rotation_signals = self._generate_rotation_signals(
-                relative_strength, volatility, market_returns,
+                relative_strength,
+                volatility,
+                market_returns,
             )
 
             # 生成投资建议
             recommendations = self._generate_recommendations(
-                relative_strength, volatility, sector_heat,
+                relative_strength,
+                volatility,
+                sector_heat,
             )
 
             return {
@@ -103,7 +110,9 @@ class SectorRotationAnalyzer:
             }
 
     def _calculate_relative_strength(
-        self, sector_returns: pd.DataFrame, market_returns: pd.Series,
+        self,
+        sector_returns: pd.DataFrame,
+        market_returns: pd.Series,
     ) -> pd.Series:
         """计算行业相对强度
 
@@ -184,7 +193,10 @@ class SectorRotationAnalyzer:
             return pd.Series(dtype=float)
 
     def _generate_rotation_signals(
-        self, relative_strength: pd.Series, volatility: pd.Series, market_returns: pd.Series,
+        self,
+        relative_strength: pd.Series,
+        volatility: pd.Series,
+        market_returns: pd.Series,
     ) -> dict[str, str]:
         """生成轮动信号
 
@@ -228,7 +240,10 @@ class SectorRotationAnalyzer:
         return signals
 
     def _generate_recommendations(
-        self, relative_strength: pd.Series, volatility: pd.Series, sector_heat: pd.Series,
+        self,
+        relative_strength: pd.Series,
+        volatility: pd.Series,
+        sector_heat: pd.Series,
     ) -> dict[str, str]:
         """生成投资建议
 

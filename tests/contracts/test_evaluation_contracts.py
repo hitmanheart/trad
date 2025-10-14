@@ -205,24 +205,28 @@ class TestContractConsistency:
     def test_evaluator_type_consistency(self):
         """测试评估器类型一致性"""
         # 验证所有评估器类型都有对应的字符串值
-        expected_types = {"ssot_evaluator", "backtest_engine", "autogen_evaluator", "unified_evaluator", "rl_unified_evaluator"}
+        expected_types = {
+            "ssot_evaluator",
+            "backtest_engine",
+            "autogen_evaluator",
+            "unified_evaluator",
+            "rl_unified_evaluator",
+        }
         actual_types = {e.value for e in EvaluatorType}
 
-        assert actual_types == expected_types, f"评估器类型不匹配: 期望 {expected_types}, 实际 {actual_types}"
+        assert actual_types == expected_types, (
+            f"评估器类型不匹配: 期望 {expected_types}, 实际 {actual_types}"
+        )
 
     def test_evaluation_mode_consistency(self):
         """测试评估模式一致性"""
         # 验证所有评估模式都有对应的字符串值
-        expected_modes = {
-            "training",
-            "validation",
-            "testing",
-            "production",
-            "backtesting"
-        }
+        expected_modes = {"training", "validation", "testing", "production", "backtesting"}
         actual_modes = {e.value for e in EvaluationMode}
 
-        assert actual_modes == expected_modes, f"评估模式不匹配: 期望 {expected_modes}, 实际 {actual_modes}"
+        assert actual_modes == expected_modes, (
+            f"评估模式不匹配: 期望 {expected_modes}, 实际 {actual_modes}"
+        )
 
     def test_metrics_field_consistency(self):
         """测试指标字段一致性"""
@@ -239,7 +243,6 @@ class TestContractConsistency:
             "annualized_return",
             "max_drawdown",
             "sharpe_ratio",
-
             # 风险指标
             "volatility",
             "downside_deviation",
@@ -247,21 +250,18 @@ class TestContractConsistency:
             "cvar_95",
             "beta",
             "alpha",
-
             # 效率指标
             "information_ratio",
             "treynor_ratio",
             "calmar_ratio",
             "sortino_ratio",
             "omega_ratio",
-
             # 稳定性指标
             "win_rate",
             "profit_factor",
             "recovery_factor",
             "ulcer_index",
             "sterling_ratio",
-
             # 行为指标
             "total_trades",
             "winning_trades",
@@ -271,38 +271,33 @@ class TestContractConsistency:
             "avg_loss_return",
             "largest_win",
             "largest_loss",
-
             # 时间序列指标
             "consecutive_wins",
             "consecutive_losses",
             "avg_trade_duration",
             "avg_win_duration",
             "avg_loss_duration",
-
             # 高级分析指标
             "tail_ratio",
             "common_sense_ratio",
             "skewness",
             "kurtosis",
-
             # 适应性指标
             "volatility_adaptation",
             "regime_detection_accuracy",
             "dynamic_correlation",
             "market_timing_ability",
-
             # 新颖性指标
             "novelty_score",
             "diversity_index",
-
             # RL 指标和综合得分
             "rl_reward_sum",
             "rl_episode_length",
-            "composite_score"
+            "composite_score",
         }
 
         actual_fields = set(PerformanceMetrics.field_names())
-        actual_fields_count = len(actual_fields)
+        _ = len(actual_fields)  # actual_fields_count
 
         # 检查缺失字段
         missing_fields = expected_fields - actual_fields

@@ -23,13 +23,13 @@ logger = get_logger(__name__)
 
 class EvolutionDataAdapterEnhanced:
     """进化数据适配器增强版
-    
+
     连接现有EvolutionMonitor与新可视化组件，提供统一的数据访问接口
     """
 
     def __init__(self, evolution_monitor: EvolutionMonitor):
         """初始化数据适配器
-        
+
         Args:
             evolution_monitor: 现有的进化监控器实例
 
@@ -53,7 +53,7 @@ class EvolutionDataAdapterEnhanced:
 
     def get_summary_stats(self) -> EvolutionSummaryStats:
         """获取进化概览统计，基于现有数据
-        
+
         Returns:
             进化概览统计数据
 
@@ -104,11 +104,11 @@ class EvolutionDataAdapterEnhanced:
     def get_fitness_trend_data(self, trader_types: list[TraderType],
                               time_range: EvolutionTimeRange) -> dict[str, Any]:
         """获取适应度趋势数据，使用现有历史档案
-        
+
         Args:
             trader_types: 交易员类型列表
             time_range: 时间范围
-            
+
         Returns:
             适应度趋势数据
 
@@ -145,10 +145,10 @@ class EvolutionDataAdapterEnhanced:
 
     def get_tribe_performance_data(self, generation_range: tuple[int, int]) -> dict[str, Any]:
         """获取部落性能数据，基于现有TraderType
-        
+
         Args:
             generation_range: 代际范围 (start, end)
-            
+
         Returns:
             部落性能数据
 
@@ -189,10 +189,10 @@ class EvolutionDataAdapterEnhanced:
 
     def get_convergence_data(self, trader_type: TraderType) -> dict[str, Any]:
         """获取收敛分析数据，使用现有监控数据
-        
+
         Args:
             trader_type: 交易员类型
-            
+
         Returns:
             收敛分析数据
 
@@ -227,10 +227,10 @@ class EvolutionDataAdapterEnhanced:
 
     def get_diversity_data(self, generations: int) -> dict[str, Any]:
         """获取多样性数据，集成现有监控体系
-        
+
         Args:
             generations: 分析的代数
-            
+
         Returns:
             多样性数据
 

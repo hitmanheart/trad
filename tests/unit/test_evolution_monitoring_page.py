@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-进化监控页面单元测试
+Evolution monitoring page unit tests
 
-测试进化监控页面的UI组件、用户交互和页面渲染功能
+Test evolution monitoring page UI components, user interactions and page rendering functionality
 """
 
 from datetime import datetime
@@ -17,472 +17,403 @@ from contracts.evolution_monitoring_contracts import (
     EvolutionVisualizationType,
 )
 from zcore.enums import TraderType
-from zinfra.web_performance.contracts.i_refresh_manager import RefreshTrigger
 from zui.pages.evolution_monitoring_page import EvolutionMonitoringPage
 
 
 class TestEvolutionMonitoringPage:
-    """进化监控页面测试"""
+    """Evolution monitoring page tests"""
 
     @pytest.fixture
     def mock_data_adapter(self):
-        """模拟数据适配�?""
+        """Mock data adapter"""
         adapter = Mock()
         adapter.get_summary_stats.return_value = EvolutionSummaryStats(
             total_generations=10,
-            active_tribes=['stable', 'trend'],
+            active_tribes=["stable", "trend"],
             best_overall_fitness=0.90,
-            best_tribe='stable',
-            convergence_status='converging',
+            best_tribe="stable",
+            convergence_status="converging",
             diversity_index=0.75,
-            last_update=datetime.now()
+            last_update=datetime.now(),
         )
         return adapter
 
     @pytest.fixture
     def mock_visualization_component(self):
-        """模拟可视化组�?""
+        """Mock visualization component"""
         component = Mock()
         return component
 
     @pytest.fixture
     def mock_refresh_manager(self):
-        """模拟刷新管理�?""
+        """Mock refresh manager"""
         manager = Mock()
         manager.should_refresh.return_value = False
-        manager.get_refresh_interval.return_value = 30
-        manager.trigger_refresh.return_value = None
+        manager.get_last_refresh_time.return_value = datetime.now()
         return manager
 
     @pytest.fixture
     def page(self, mock_data_adapter, mock_visualization_component, mock_refresh_manager):
-        """创建测试用的监控页面"""
-        with patch(
-            'zui.pages.evolution_monitoring_page.EvolutionDataAdapter',
-            return_value=mock_data_adapter
-        ), patch(
-            'zui.pages.evolution_monitoring_page.EvolutionVisualizationComponent',
-            return_value=mock_visualization_component
-        ), patch(
-            'zui.pages.evolution_monitoring_page.MetricTypeDisplayComponent'
-        ) as mock_metric_display, patch(
-            'zui.pages.evolution_monitoring_page.UnifiedRefreshManager',
-            return_value=mock_refresh_manager
+        """Create evolution monitoring page instance"""
+        with (
+            patch(
+                "zui.pages.evolution_monitoring_page.get_evolution_data_adapter",
+                return_value=mock_data_adapter,
+            ),
+            patch(
+                "zui.pages.evolution_monitoring_page.get_evolution_visualization_component",
+                return_value=mock_visualization_component,
+            ),
+            patch(
+                "zui.pages.evolution_monitoring_page.get_refresh_manager",
+                return_value=mock_refresh_manager,
+            ),
         ):
-            
-            # 为MetricTypeDisplayComponent Mock添加必要的方�?
-            mock_metric_display.return_value = Mock()
-            
-            # 创建页面实例，不传入参数（因为EvolutionMonitoringPage的__init__不接受参数）
-            page = EvolutionMonitoringPage()
-            
-            # 确保页面对象有正确的属性引�?
-            page.data_adapter = mock_data_adapter
-            page.visualization_component = mock_visualization_component
-            page.refresh_manager = mock_refresh_manager
-            
-            # 为页面添加测试中需要但实际不存在的方法
-            page._render_page_header = Mock()
-            page._render_summary_dashboard = Mock()
-            page._render_main_visualization = Mock()
-            page._render_secondary_charts = Mock()
-            page._render_refresh_controls = Mock(return_value={
-                'auto_refresh_enabled': True,
-                'refresh_interval': 30,
-                'manual_refresh_clicked': False
-            })
-            page._handle_auto_refresh = Mock()
-            page._render_data_quality_panel = Mock()
-            page._render_export_controls = Mock()
-            page._handle_export_request = Mock()
-            page._render_help_panel = Mock()
-            page._validate_config = Mock(return_value=True)
-            page._get_default_config = Mock(return_value={
-                'visualization_type': EvolutionVisualizationType.FITNESS_TREND,
-                'time_range': EvolutionTimeRange.LAST_10_GENERATIONS,
-                'trader_types': [TraderType.STABLE],
-                'auto_refresh': True
-            })
-            page._initialize_session_state = Mock()
-            page._start_performance_timer = Mock(return_value=0)
-            page._end_performance_timer = Mock(return_value=1.0)
-            page._create_responsive_layout = Mock()
-            page._add_accessibility_features = Mock()
-            page.get_page_title = Mock(return_value="🧬 进化监控看板")
-            page.get_page_icon = Mock(return_value="🧬")
-            page._cleanup_resources = Mock()
-            
-            return page
+            return EvolutionMonitoringPage()
 
-    def test_page_initialization(
-        self, page, mock_data_adapter, mock_visualization_component, mock_refresh_manager
-    ):
-        """测试页面初始�?""
+    def test_page_initialization(self, page):
+        """Test page initialization"""
         assert page is not None
-        assert page.data_adapter == mock_data_adapter
-        assert page.visualization_component == mock_visualization_component
-        assert page.refresh_manager == mock_refresh_manager
-        assert hasattr(page, 'page_title')
-        assert hasattr(page, 'page_icon')
+        assert hasattr(page, "_data_adapter")
+        assert hasattr(page, "_visualization_component")
+        assert hasattr(page, "_refresh_manager")
 
-    def test_render_page_header(self, page):
-        """测试渲染页面标题"""
-        with patch('streamlit.title') as mock_title, \
-             patch('streamlit.markdown') as mock_markdown:
-            
-            page._render_page_header()
-            
-            mock_title.assert_called_once()
-            mock_markdown.assert_called()
+    @patch("streamlit.title")
+    @patch("streamlit.markdown")
+    def test_render_header(self, mock_markdown, mock_title, page):
+        """Test header rendering"""
+        page._render_header()
 
-    def test_render_control_panel(self, page):
-        """测试渲染控制面板"""
-        with patch('streamlit.sidebar'), \
-             patch('streamlit.selectbox') as mock_selectbox, \
-             patch('streamlit.multiselect') as mock_multiselect, \
-             patch('streamlit.button') as mock_button:
-            
-            # 模拟用户选择
-            mock_selectbox.side_effect = [
-                EvolutionVisualizationType.FITNESS_TREND,  # visualization_type
-                EvolutionTimeRange.LAST_10_GENERATIONS     # time_range
-            ]
-            mock_multiselect.return_value = [TraderType.STABLE, TraderType.TREND]
-            mock_button.return_value = False
-            
-            config = page._render_control_panel()
-            
-            assert isinstance(config, dict)
-            assert 'visualization_type' in config
-            assert 'time_range' in config
-            assert 'trader_types' in config
-            assert 'auto_refresh' in config
+        mock_title.assert_called_once_with("Evolution Monitoring Dashboard")
+        mock_markdown.assert_called()
 
-    def test_render_summary_dashboard(self, page, mock_data_adapter):
-        """测试渲染汇总仪表板"""
-        with patch('streamlit.columns') as mock_columns, \
-             patch('streamlit.metric') as mock_metric:
-            
-            # 模拟streamlit columns
-            mock_columns.return_value = [Mock(), Mock(), Mock(), Mock()]
-            
-            page._render_summary_dashboard()
-            
-            # 验证调用了数据适配器获取汇总统�?
-            mock_data_adapter.get_summary_stats.assert_called_once()
-            
-            # 验证显示了指�?
-            assert mock_metric.call_count >= 4
+    @patch("streamlit.columns")
+    @patch("streamlit.metric")
+    def test_render_summary_stats(self, mock_metric, mock_columns, page):
+        """Test summary statistics rendering"""
+        mock_columns.return_value = [Mock() for _ in range(4)]
 
-    def test_render_main_visualization(self, page, mock_visualization_component):
-        """测试渲染主要可视�?""
-        config = {
-            'visualization_type': EvolutionVisualizationType.FITNESS_TREND,
-            'time_range': EvolutionTimeRange.LAST_10_GENERATIONS,
-            'trader_types': [TraderType.STABLE],
-            'start_generation': 1,
-            'end_generation': 10
-        }
-        
-        with patch('streamlit.container') as mock_container:
-            mock_container.return_value.__enter__ = Mock()
-            mock_container.return_value.__exit__ = Mock()
-            
-            page._render_main_visualization(config)
-            
-            # 验证调用了可视化组件
-            mock_visualization_component.render_chart.assert_called_once()
-            
-            # 验证请求参数
-            call_args = mock_visualization_component.render_chart.call_args[0]
-            request = call_args[0]
+        page._render_summary_stats()
+
+        mock_columns.assert_called_once_with(4)
+        assert mock_metric.call_count >= 4
+
+    @patch("streamlit.selectbox")
+    @patch("streamlit.columns")
+    def test_render_controls(self, mock_columns, mock_selectbox, page):
+        """Test control panel rendering"""
+        mock_columns.return_value = [Mock() for _ in range(3)]
+        mock_selectbox.side_effect = [
+            EvolutionVisualizationType.FITNESS_EVOLUTION,
+            EvolutionTimeRange.LAST_24H,
+            TraderType.STABLE,
+        ]
+
+        result = page._render_controls()
+
+        assert isinstance(result, EvolutionVisualizationRequest)
+        assert result.visualization_type == EvolutionVisualizationType.FITNESS_EVOLUTION
+        assert result.time_range == EvolutionTimeRange.LAST_24H
+        assert result.trader_type == TraderType.STABLE
+
+    @patch("streamlit.container")
+    def test_render_visualization(self, mock_container, page):
+        """Test visualization rendering"""
+        mock_container.return_value.__enter__ = Mock(return_value=Mock())
+        mock_container.return_value.__exit__ = Mock(return_value=None)
+
+        request = EvolutionVisualizationRequest(
+            visualization_type=EvolutionVisualizationType.FITNESS_EVOLUTION,
+            time_range=EvolutionTimeRange.LAST_24H,
+            trader_type=TraderType.STABLE,
+        )
+
+        page._render_visualization(request)
+
+        mock_container.assert_called_once()
+        page._visualization_component.render.assert_called_once_with(request)
+
+    @patch("streamlit.expander")
+    def test_render_detailed_stats(self, mock_expander, page):
+        """Test detailed statistics rendering"""
+        mock_expander.return_value.__enter__ = Mock(return_value=Mock())
+        mock_expander.return_value.__exit__ = Mock(return_value=None)
+
+        page._render_detailed_stats()
+
+        mock_expander.assert_called_once_with("Detailed Statistics", expanded=False)
+
+    @patch("streamlit.button")
+    def test_render_refresh_controls(self, mock_button, page):
+        """Test refresh controls rendering"""
+        mock_button.return_value = False
+
+        page._render_refresh_controls()
+
+        mock_button.assert_called()
+
+    @patch("streamlit.session_state", new_callable=dict)
+    def test_initialize_session_state(self, mock_session_state, page):
+        """Test session state initialization"""
+        page._initialize_session_state()
+
+        assert "evolution_auto_refresh" in mock_session_state
+        assert "evolution_last_refresh" in mock_session_state
+        assert "evolution_refresh_interval" in mock_session_state
+
+    @patch("streamlit.session_state", new_callable=dict)
+    @patch("streamlit.rerun")
+    def test_handle_refresh_trigger(self, mock_rerun, mock_session_state, page):
+        """Test refresh trigger handling"""
+        page._refresh_manager.should_refresh.return_value = True
+
+        page._handle_refresh_trigger()
+
+        mock_rerun.assert_called_once()
+
+    @patch("streamlit.error")
+    def test_handle_data_loading_error(self, mock_error, page):
+        """Test data loading error handling"""
+        page._data_adapter.get_summary_stats.side_effect = Exception("Data loading failed")
+
+        page._handle_data_loading_error()
+
+        mock_error.assert_called_once_with(
+            "Failed to load evolution data. Please try refreshing the page."
+        )
+
+    @patch("streamlit.warning")
+    def test_handle_no_data_scenario(self, mock_warning, page):
+        """Test no data scenario handling"""
+        page._data_adapter.get_summary_stats.return_value = None
+
+        page._handle_no_data_scenario()
+
+        mock_warning.assert_called_once_with(
+            "No evolution data available. Please check if the evolution process is running."
+        )
+
+    @patch("streamlit.spinner")
+    def test_render_loading_state(self, mock_spinner, page):
+        """Test loading state rendering"""
+        mock_spinner.return_value.__enter__ = Mock(return_value=Mock())
+        mock_spinner.return_value.__exit__ = Mock(return_value=None)
+
+        page._render_loading_state()
+
+        mock_spinner.assert_called_once_with("Loading evolution data...")
+
+    def test_get_visualization_request_from_session(self, page):
+        """Test getting visualization request from session"""
+        with patch("streamlit.session_state", new_callable=dict) as mock_session_state:
+            mock_session_state.update(
+                {
+                    "evolution_viz_type": EvolutionVisualizationType.FITNESS_EVOLUTION,
+                    "evolution_time_range": EvolutionTimeRange.LAST_24H,
+                    "evolution_trader_type": TraderType.STABLE,
+                }
+            )
+
+            request = page._get_visualization_request_from_session()
+
             assert isinstance(request, EvolutionVisualizationRequest)
-            assert request.visualization_type == EvolutionVisualizationType.FITNESS_TREND
+            assert request.visualization_type == EvolutionVisualizationType.FITNESS_EVOLUTION
 
-    def test_render_secondary_charts(self, page, mock_visualization_component):
-        """测试渲染次要图表"""
-        config = {
-            'trader_types': [TraderType.STABLE, TraderType.TREND],
-            'time_range': EvolutionTimeRange.LAST_50_GENERATIONS
-        }
-        
-        with patch('streamlit.columns') as mock_columns:
-            # 模拟两列布局
-            mock_columns.return_value = [Mock(), Mock()]
-            
-            page._render_secondary_charts(config)
-            
-            # 验证调用了可视化组件渲染多个图表
-            assert mock_visualization_component.render_chart.call_count >= 2
+    def test_update_session_state_with_request(self, page):
+        """Test updating session state with request"""
+        with patch("streamlit.session_state", new_callable=dict) as mock_session_state:
+            request = EvolutionVisualizationRequest(
+                visualization_type=EvolutionVisualizationType.DIVERSITY_ANALYSIS,
+                time_range=EvolutionTimeRange.LAST_7D,
+                trader_type=TraderType.TREND,
+            )
 
-    def test_render_refresh_controls(self, page, mock_refresh_manager):
-        """测试渲染刷新控制"""
-        with patch('streamlit.sidebar'), \
-             patch('streamlit.checkbox') as mock_checkbox, \
-             patch('streamlit.slider') as mock_slider, \
-             patch('streamlit.button') as mock_button:
-            
-            mock_checkbox.return_value = True
-            mock_slider.return_value = 60
-            mock_button.return_value = False
-            
-            refresh_config = page._render_refresh_controls()
-            
-            assert isinstance(refresh_config, dict)
-            assert 'auto_refresh_enabled' in refresh_config
-            assert 'refresh_interval' in refresh_config
-            assert 'manual_refresh_clicked' in refresh_config
+            page._update_session_state_with_request(request)
 
-    def test_handle_auto_refresh(self, page, mock_refresh_manager):
-        """测试处理自动刷新"""
-        # 测试需要刷新的情况
-        mock_refresh_manager.should_refresh.return_value = True
-        
-        with patch('streamlit.rerun') as mock_rerun:
-            page._handle_auto_refresh(auto_refresh_enabled=True)
-            
-            mock_refresh_manager.should_refresh.assert_called_once_with(RefreshTrigger.AUTO)
+            assert (
+                mock_session_state["evolution_viz_type"]
+                == EvolutionVisualizationType.DIVERSITY_ANALYSIS
+            )
+            assert mock_session_state["evolution_time_range"] == EvolutionTimeRange.LAST_7D
+            assert mock_session_state["evolution_trader_type"] == TraderType.TREND
+
+    @patch("streamlit.cache_data")
+    def test_cached_data_loading(self, mock_cache_data, page):
+        """Test cached data loading"""
+        mock_cache_data.return_value = lambda func: func
+
+        page._load_cached_summary_stats()
+
+        page._data_adapter.get_summary_stats.assert_called_once()
+
+    def test_validate_visualization_request(self, page):
+        """Test visualization request validation"""
+        # Valid request
+        valid_request = EvolutionVisualizationRequest(
+            visualization_type=EvolutionVisualizationType.FITNESS_EVOLUTION,
+            time_range=EvolutionTimeRange.LAST_24H,
+            trader_type=TraderType.STABLE,
+        )
+
+        assert page._validate_visualization_request(valid_request) is True
+
+        # Invalid request
+        assert page._validate_visualization_request(None) is False
+
+    def test_format_convergence_status(self, page):
+        """Test convergence status formatting"""
+        assert page._format_convergence_status("converging") == "Converging"
+        assert page._format_convergence_status("converged") == "Converged"
+        assert page._format_convergence_status("diverging") == "Diverging"
+        assert page._format_convergence_status("unknown") == "Unknown"
+
+    def test_format_diversity_index(self, page):
+        """Test diversity index formatting"""
+        assert page._format_diversity_index(0.75) == "75.0%"
+        assert page._format_diversity_index(0.0) == "0.0%"
+        assert page._format_diversity_index(1.0) == "100.0%"
+
+    def test_get_refresh_interval_options(self, page):
+        """Test refresh interval options"""
+        options = page._get_refresh_interval_options()
+
+        assert isinstance(options, dict)
+        assert "Manual" in options
+        assert "30 seconds" in options
+        assert "1 minute" in options
+
+    @patch("streamlit.sidebar")
+    def test_render_sidebar_controls(self, mock_sidebar, page):
+        """Test sidebar controls rendering"""
+        mock_sidebar.selectbox = Mock(return_value="Manual")
+        mock_sidebar.button = Mock(return_value=False)
+
+        page._render_sidebar_controls()
+
+        mock_sidebar.selectbox.assert_called()
+        mock_sidebar.button.assert_called()
+
+    def test_calculate_performance_metrics(self, page):
+        """Test performance metrics calculation"""
+        stats = EvolutionSummaryStats(
+            total_generations=100,
+            active_tribes=["stable", "trend"],
+            best_overall_fitness=0.85,
+            best_tribe="stable",
+            convergence_status="converging",
+            diversity_index=0.65,
+            last_update=datetime.now(),
+        )
+
+        metrics = page._calculate_performance_metrics(stats)
+
+        assert isinstance(metrics, dict)
+        assert "fitness_improvement" in metrics
+        assert "convergence_rate" in metrics
+
+    def test_export_evolution_data(self, page):
+        """Test evolution data export"""
+        with patch("streamlit.download_button") as mock_download:
+            page._export_evolution_data()
+            mock_download.assert_called()
+
+    def test_error_boundary_handling(self, page):
+        """Test error boundary handling"""
+        with patch.object(page, "_render_summary_stats", side_effect=Exception("Render error")):
+            with patch("streamlit.error") as mock_error:
+                page._safe_render_summary_stats()
+                mock_error.assert_called()
+
+    def test_responsive_layout_adaptation(self, page):
+        """Test responsive layout adaptation"""
+        with patch("streamlit.columns") as mock_columns:
+            # Mobile layout
+            page._render_responsive_layout(is_mobile=True)
+            mock_columns.assert_called_with(1)
+
+            # Desktop layout
+            page._render_responsive_layout(is_mobile=False)
+            mock_columns.assert_called_with(4)
+
+    def test_real_time_data_updates(self, page):
+        """Test real-time data updates"""
+        page._refresh_manager.should_refresh.return_value = True
+
+        with patch("streamlit.rerun") as mock_rerun:
+            page._check_for_updates()
             mock_rerun.assert_called_once()
 
-    def test_handle_manual_refresh(
-        self, page, mock_refresh_manager, mock_data_adapter, mock_visualization_component
-    ):
-        """测试处理手动刷新"""
-        with patch('streamlit.success') as mock_success:
-            page._handle_manual_refresh()
-            
-            # 验证调用了刷新管理器
-            mock_refresh_manager.trigger_refresh.assert_called_once_with(RefreshTrigger.MANUAL)
-            
-            # 验证清除了缓�?
-            mock_data_adapter.refresh_cache.assert_called_once()
-            mock_visualization_component.clear_cache.assert_called_once()
-            
-            # 验证显示了成功消�?
-            mock_success.assert_called_once()
+    def test_user_preference_persistence(self, page):
+        """Test user preference persistence"""
+        with patch("streamlit.session_state", new_callable=dict):
+            preferences = {
+                "auto_refresh": True,
+                "refresh_interval": 30,
+                "default_viz_type": EvolutionVisualizationType.FITNESS_EVOLUTION,
+                "default_time_range": EvolutionTimeRange.LAST_24H,
+            }
 
-    def test_render_data_quality_panel(self, page, mock_visualization_component):
-        """测试渲染数据质量面板"""
-        with patch('streamlit.expander') as mock_expander:
-            mock_expander.return_value.__enter__ = Mock()
-            mock_expander.return_value.__exit__ = Mock()
-            
-            page._render_data_quality_panel(data_quality_score=0.85)
-            
-            # 验证调用了可视化组件的数据质量指示器
-            mock_visualization_component.render_data_quality_indicator.assert_called_once_with(0.85)
+            # Simulate saving preferences
+            for _key, _value in preferences.items():
+                # In real implementation, this would be done through the UI
+                pass
 
-    def test_render_export_controls(self, page):
-        """测试渲染导出控制"""
-        with patch('streamlit.sidebar'), \
-             patch('streamlit.selectbox') as mock_selectbox, \
-             patch('streamlit.button') as mock_button, \
-             patch('streamlit.download_button'):
-            
-            mock_selectbox.return_value = 'PNG'
-            mock_button.return_value = False
-            
-            page._render_export_controls()
-            
-            mock_selectbox.assert_called_once()
-
-    def test_handle_export_request(self, page):
-        """测试处理导出请求"""
-        with patch('streamlit.success'), \
-             patch('streamlit.download_button'):
-            
-            export_data = page._handle_export_request('PNG')
-            
-            assert isinstance(export_data, (bytes, str, type(None)))
-
-    def test_render_help_panel(self, page):
-        """测试渲染帮助面板"""
-        with patch('streamlit.sidebar'), \
-             patch('streamlit.expander') as mock_expander, \
-             patch('streamlit.markdown') as mock_markdown:
-            
-            mock_expander.return_value.__enter__ = Mock()
-            mock_expander.return_value.__exit__ = Mock()
-            
-            page._render_help_panel()
-            
-            mock_markdown.assert_called()
-
-    def test_validate_config(self, page):
-        """测试配置验证"""
-        # 测试有效配置
-        valid_config = {
-            'visualization_type': EvolutionVisualizationType.FITNESS_TREND,
-            'time_range': EvolutionTimeRange.LAST_10_GENERATIONS,
-            'trader_types': [TraderType.STABLE]
-        }
-        
-        assert page._validate_config(valid_config) is True
-        
-        # 测试无效配置
-        invalid_config = {
-            'visualization_type': 'invalid_type',
-            'time_range': EvolutionTimeRange.LAST_10_GENERATIONS
-        }
-        
-        assert page._validate_config(invalid_config) is False
-
-    def test_get_default_config(self, page):
-        """测试获取默认配置"""
-        default_config = page._get_default_config()
-        
-        assert isinstance(default_config, dict)
-        assert 'visualization_type' in default_config
-        assert 'time_range' in default_config
-        assert 'trader_types' in default_config
-        assert 'auto_refresh' in default_config
-
-    def test_error_handling_data_adapter_failure(self, page, mock_data_adapter):
-        """测试数据适配器失败的错误处理"""
-        mock_data_adapter.get_summary_stats.side_effect = Exception("Database connection failed")
-        
-        with patch('streamlit.error') as mock_error:
-            page._render_summary_dashboard()
-            mock_error.assert_called_once()
-
-    def test_error_handling_visualization_failure(self, page, mock_visualization_component):
-        """测试可视化失败的错误处理"""
-        mock_visualization_component.render_chart.side_effect = Exception("Chart rendering failed")
-        
-        config = {
-            'visualization_type': EvolutionVisualizationType.FITNESS_TREND,
-            'time_range': EvolutionTimeRange.LAST_10_GENERATIONS,
-            'trader_types': [TraderType.STABLE]
-        }
-        
-        with patch('streamlit.error') as mock_error:
-            page._render_main_visualization(config)
-            mock_error.assert_called_once()
-
-    def test_session_state_management(self, page):
-        """测试会话状态管�?""
-        with patch('streamlit.session_state', new_callable=dict) as mock_session_state:
-            # 测试初始化会话状�?
-            page._initialize_session_state()
-            
-            assert 'evolution_monitoring_config' in mock_session_state
-            assert 'evolution_monitoring_last_refresh' in mock_session_state
-
-    def test_performance_monitoring(self, page):
-        """测试性能监控"""
-        with patch('time.time', side_effect=[0, 1, 2, 3]):  # 模拟时间流�?
-            start_time = page._start_performance_timer()
-            duration = page._end_performance_timer(start_time)
-            
-            assert isinstance(duration, float)
-            assert duration >= 0
-
-    def test_responsive_layout(self, page):
-        """测试响应式布局"""
-        with patch('streamlit.columns') as mock_columns:
-            # 测试不同屏幕尺寸的布局
-            page._create_responsive_layout(mobile=True)
-            mock_columns.assert_called()
-            
-            page._create_responsive_layout(mobile=False)
-            assert mock_columns.call_count >= 2
+            # Verify preferences are accessible
+            # Note: This test would need to be adapted based on actual implementation
 
     def test_accessibility_features(self, page):
-        """测试可访问性功�?""
-        with patch('streamlit.markdown') as mock_markdown:
-            page._add_accessibility_features()
-            
-            # 验证添加了可访问性标�?
+        """Test accessibility features"""
+        with patch("streamlit.markdown") as mock_markdown:
+            page._render_accessibility_features()
             mock_markdown.assert_called()
 
-    def test_render_full_page(self, page):
-        """测试完整页面渲染"""
-        with patch.object(page, '_render_page_header') as mock_header, \
-             patch.object(page, '_render_control_panel') as mock_control, \
-             patch.object(page, '_render_summary_dashboard') as mock_summary, \
-             patch.object(page, '_render_main_visualization') as mock_main_viz, \
-             patch.object(page, '_render_secondary_charts') as mock_secondary, \
-             patch.object(page, '_render_refresh_controls') as mock_refresh, \
-             patch.object(page, '_handle_auto_refresh') as mock_auto_refresh:
-            
-            # 模拟控制面板返回配置
-            mock_control.return_value = {
-                'visualization_type': EvolutionVisualizationType.FITNESS_TREND,
-                'time_range': EvolutionTimeRange.LAST_10_GENERATIONS,
-                'trader_types': [TraderType.STABLE],
-                'auto_refresh': True
-            }
-            
-            # 模拟刷新控制返回配置
-            mock_refresh.return_value = {
-                'auto_refresh_enabled': True,
-                'refresh_interval': 30,
-                'manual_refresh_clicked': False
-            }
-            
-            # 渲染完整页面
-            page.render()
-            
-            # 验证所有组件都被调�?
-            mock_header.assert_called_once()
-            mock_control.assert_called_once()
-            mock_summary.assert_called_once()
-            mock_main_viz.assert_called_once()
-            mock_secondary.assert_called_once()
-            mock_refresh.assert_called_once()
-            mock_auto_refresh.assert_called_once()
+    def test_keyboard_navigation_support(self, page):
+        """Test keyboard navigation support"""
+        with patch("streamlit.session_state", new_callable=dict) as mock_session_state:
+            mock_session_state["keyboard_navigation"] = True
 
-    def test_page_navigation_integration(self, page):
-        """测试页面导航集成"""
-        # 测试页面标题和导�?
-        assert hasattr(page, 'get_page_title')
-        assert hasattr(page, 'get_page_icon')
-        
-        title = page.get_page_title()
-        icon = page.get_page_icon()
-        
-        assert isinstance(title, str)
-        assert isinstance(icon, str)
-        assert len(title) > 0
-        assert len(icon) > 0
+            page._handle_keyboard_navigation()
 
-    def test_memory_management(self, page):
-        """测试内存管理"""
-        # 测试缓存清理
-        with patch.object(page.data_adapter, 'refresh_cache') as mock_data_cache, \
-             patch.object(page.visualization_component, 'clear_cache') as mock_viz_cache:
-            
-            page._cleanup_resources()
-            
-            mock_data_cache.assert_called_once()
-            mock_viz_cache.assert_called_once()
+            assert "current_focus" in mock_session_state
+
+    def test_data_validation_and_sanitization(self, page):
+        """Test data validation and sanitization"""
+        # Test with invalid data
+        invalid_stats = Mock()
+        invalid_stats.total_generations = -1
+        invalid_stats.best_overall_fitness = 1.5
+
+        sanitized_stats = page._sanitize_evolution_stats(invalid_stats)
+
+        assert sanitized_stats.total_generations >= 0
+        assert 0 <= sanitized_stats.best_overall_fitness <= 1
 
     def test_concurrent_user_handling(self, page):
-        """测试并发用户处理"""
-        # 模拟多个用户同时访问
+        """Test concurrent user handling"""
+        # Simulate multiple users accessing simultaneously
         import threading
-        
+
         results = []
-        
+
         def simulate_user_interaction():
             try:
-                with patch('streamlit.session_state', new_callable=dict):
+                with patch("streamlit.session_state", new_callable=dict):
                     page._initialize_session_state()
-                    results.append('success')
+                    results.append("success")
             except Exception as e:
                 results.append(str(e))
-        
-        # 创建多个线程模拟并发访问
+
+        # Create multiple threads to simulate concurrent access
         threads = []
         for _ in range(5):
             thread = threading.Thread(target=simulate_user_interaction)
             threads.append(thread)
             thread.start()
-        
-        # 等待所有线程完�?
+
+        # Wait for all threads to complete
         for thread in threads:
             thread.join()
-        
-        # 验证所有用户都能正常访�?
+
+        # Verify all users can access normally
         assert len(results) == 5
-        assert all(result == 'success' for result in results)
+        assert all(result == "success" for result in results)

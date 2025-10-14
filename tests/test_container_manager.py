@@ -1,6 +1,7 @@
-"""测试容器管理器
+"""Test container manager
 
-提供独立的测试容器管理,确保测试间的完全隔离.在Docker容器内运行时,使用现有的测试容器而非创建新容器.
+Provides isolated test container management, ensuring complete isolation between tests.
+When running within Docker containers, uses existing test containers instead of creating new ones.
 """
 
 import logging
@@ -10,48 +11,66 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import docker
-import pymongo
-import redis
 from docker.errors import DockerException
+
+# Optional imports - handle cases where these dependencies might not be available
+pymongo = None
+redis = None
+HAS_PYMONGO = False
+HAS_REDIS = False
+
+try:
+    import pymongo
+
+    HAS_PYMONGO = True
+except ImportError:
+    pass
+
+try:
+    import redis
+
+    HAS_REDIS = True
+except ImportError:
+    pass
 
 
 class IContainerManager(Protocol):
-    """容器管理器接口"""
+    """Container manager interface"""
 
-    def get_mongo_client(self) -> pymongo.MongoClient:
-        """获取MongoDB客户端"""
+    def get_mongo_client(self) -> Any:
+        """Get MongoDB client"""
         ...
 
-    def get_redis_client(self) -> redis.Redis:
-        """获取Redis客户端"""
+    def get_redis_client(self) -> Any:
+        """Get Redis client"""
         ...
 
     def setup_test_environment(self) -> None:
-        """设置测试环境"""
+        """Setup test environment"""
         ...
 
     def cleanup_test_environment(self) -> None:
-        """清理测试环境"""
+        """Cleanup test environment"""
         ...
 
     def reset_database(self, connection_string: str) -> None:
-        """重置数据库"""
+        """Reset database"""
         ...
 
 
-class TestContainerManager:
-    """测试容器管理器
+class BaseTestContainerManager:
+    """Test container manager
 
-    负责管理测试容器的生命周期,包括:
-    - 创建独立的测试容器(仅在非容器环境)
-    - 管理容器网络隔离
-    - 重置数据库状态
-    - 清理容器资源
+    Responsible for managing the lifecycle of test containers, including:
+    - Creating isolated test containers (only in non-container environments)
+    - Managing container network isolation
+    - Resetting database state
+    - Cleaning up container resources
 
-    在Docker容器内运行时,使用现有的测试容器.
+    When running within Docker containers, uses existing test containers.
     """
 
     def __init__(self, project_root: Path | None = None):
@@ -64,202 +83,217 @@ class TestContainerManager:
         self._is_in_container = self._detect_container_environment()
 
     def _detect_container_environment(self) -> bool:
-        """检测是否在容器环境中运行"""
+        """Detect if running in container environment"""
         return os.path.exists("/.dockerenv") or os.environ.get("DOCKER_CONTAINER") == "true"
 
-    def get_mongo_client(self) -> pymongo.MongoClient:
-        """获取MongoDB客户端"""
+    def get_mongo_client(self) -> Any:
+        """Get MongoDB client"""
         if self._mongo_client is None:
-            if self._is_in_container:
-                # 在容器内使用服务名连接
-                self._mongo_client = pymongo.MongoClient("mongodb://mongo:27017/")
+            if HAS_PYMONGO and pymongo:
+                if self._is_in_container:
+                    # Use service name to connect when in container
+                    self._mongo_client = pymongo.MongoClient("mongodb://mongo:27017/")
+                else:
+                    # Use localhost to connect when outside container
+                    self._mongo_client = pymongo.MongoClient("mongodb://localhost:27017/")
             else:
-                # 在容器外使用localhost连接
-                self._mongo_client = pymongo.MongoClient("mongodb://localhost:27017/")
+                raise RuntimeError("pymongo is not available")
         return self._mongo_client
 
-    def get_redis_client(self) -> redis.Redis:
-        """获取Redis客户端"""
+    def get_redis_client(self) -> Any:
+        """Get Redis client"""
         if self._redis_client is None:
-            if self._is_in_container:
-                # 在容器内使用服务名连接
-                self._redis_client = redis.Redis(host="redis", port=6379, db=0)
+            if HAS_REDIS and redis:
+                if self._is_in_container:
+                    # Use service name to connect when in container
+                    self._redis_client = redis.Redis(host="redis", port=6379, db=0)
+                else:
+                    # Use localhost to connect when outside container
+                    self._redis_client = redis.Redis(host="localhost", port=6379, db=0)
             else:
-                # 在容器外使用localhost连接
-                self._redis_client = redis.Redis(host="localhost", port=6379, db=0)
+                raise RuntimeError("redis is not available")
         return self._redis_client
 
     def setup_test_environment(self) -> None:
-        """设置测试环境"""
+        """Setup test environment"""
         if self._is_in_container:
-            self.logger.info("在容器环境中运行,使用现有服务")
+            self.logger.info("Running in container environment, using existing services")
             self._wait_for_services()
         else:
-            self.logger.info("在本地环境中运行,启动测试容器")
+            self.logger.info("Running in local environment, starting test containers")
             self._start_test_containers()
 
     def _wait_for_services(self) -> None:
-        """等待服务就绪"""
+        """Wait for services to be ready"""
         max_retries = 30
-        for service in ["mongo", "redis"]:
+        services = []
+        if HAS_PYMONGO:
+            services.append("mongo")
+        if HAS_REDIS:
+            services.append("redis")
+
+        for service in services:
             for i in range(max_retries):
                 try:
-                    if service == "mongo":
+                    if service == "mongo" and HAS_PYMONGO:
                         client = self.get_mongo_client()
                         client.admin.command("ping")
-                    elif service == "redis":
+                    elif service == "redis" and HAS_REDIS:
                         client = self.get_redis_client()
                         client.ping()
-                    self.logger.info(f"{service} 服务就绪")
+                    self.logger.info(f"{service} service ready")
                     break
                 except Exception as e:
                     if i == max_retries - 1:
-                        raise RuntimeError(f"等待 {service} 服务超时: {e}")
+                        raise RuntimeError(f"Timeout waiting for {service} service: {e}") from e
                     time.sleep(1)
 
     def _start_test_containers(self) -> None:
-        """启动测试容器"""
+        """Start test containers"""
         try:
             self._docker_client = docker.from_env()
 
-            # 启动MongoDB容器
-            mongo_container = self._docker_client.containers.run(
-                "mongo:latest",
-                detach=True,
-                ports={"27017/tcp": 27017},
-                name="test_mongo",
-                remove=True,
-            )
-            self._containers["mongo"] = mongo_container
+            # Start MongoDB container if pymongo is available
+            if HAS_PYMONGO and pymongo:
+                mongo_container = self._docker_client.containers.run(
+                    "mongo:latest",
+                    detach=True,
+                    ports={"27017/tcp": 27017},
+                    name="test_mongo",
+                    remove=True,
+                )
+                self._containers["mongo"] = mongo_container
 
-            # 启动Redis容器
-            redis_container = self._docker_client.containers.run(
-                "redis:latest",
-                detach=True,
-                ports={"6379/tcp": 6379},
-                name="test_redis",
-                remove=True,
-            )
-            self._containers["redis"] = redis_container
+            # Start Redis container if redis is available
+            if HAS_REDIS and redis:
+                redis_container = self._docker_client.containers.run(
+                    "redis:latest",
+                    detach=True,
+                    ports={"6379/tcp": 6379},
+                    name="test_redis",
+                    remove=True,
+                )
+                self._containers["redis"] = redis_container
 
-            # 等待容器启动
+            # Wait for containers to start
             time.sleep(5)
             self._wait_for_services()
 
         except DockerException as e:
-            self.logger.error(f"启动测试容器失败: {e}")
+            self.logger.error(f"Failed to start test containers: {e}")
             raise
 
     def cleanup_test_environment(self) -> None:
-        """清理测试环境"""
+        """Cleanup test environment"""
         if not self._is_in_container:
             self._stop_test_containers()
 
-        # 关闭客户端连接
-        if self._mongo_client:
+        # Close client connections
+        if self._mongo_client and HAS_PYMONGO and pymongo:
             self._mongo_client.close()
             self._mongo_client = None
 
-        if self._redis_client:
+        if self._redis_client and HAS_REDIS and redis:
             self._redis_client.close()
             self._redis_client = None
 
     def _stop_test_containers(self) -> None:
-        """停止测试容器"""
+        """Stop test containers"""
         for name, container in self._containers.items():
             try:
                 container.stop()
-                self.logger.info(f"已停止 {name} 容器")
+                self.logger.info(f"Stopped {name} container")
             except Exception as e:
-                self.logger.warning(f"停止 {name} 容器失败: {e}")
+                self.logger.warning(f"Failed to stop {name} container: {e}")
 
         self._containers.clear()
 
     def reset_database(self, connection_string: str) -> None:
-        """重置数据库"""
+        """Reset database"""
         try:
-            client = self.get_mongo_client()
-            # 删除所有测试数据库
-            for db_name in client.list_database_names():
-                if db_name.startswith("test_"):
-                    client.drop_database(db_name)
+            if HAS_PYMONGO and pymongo:
+                client = self.get_mongo_client()
+                # Drop all test databases
+                for db_name in client.list_database_names():
+                    if db_name.startswith("test_"):
+                        client.drop_database(db_name)
 
-            # 清理Redis
-            redis_client = self.get_redis_client()
-            redis_client.flushall()
+            if HAS_REDIS and redis:
+                # Clear Redis
+                redis_client = self.get_redis_client()
+                redis_client.flushall()
 
-            self.logger.info("数据库重置完成")
+            self.logger.info("Database reset completed")
         except Exception as e:
-            self.logger.error(f"数据库重置失败: {e}")
+            self.logger.error(f"Database reset failed: {e}")
             raise
 
 
 @dataclass
 class ContainerContext:
-    """容器上下文
+    """Container context
 
-    为单个测试提供隔离的数据库/缓存上下文。
+    Provides isolated database/cache context for individual tests.
 
-    属性:
-        test_name: 当前测试名称
-        mongo_client: MongoDB 客户端
-        redis_client: Redis 客户端
-        database_name: 为该测试建议使用的数据库名（以 test_ 开头）
+    Attributes:
+        test_name: Current test name
+        mongo_client: MongoDB client
+        redis_client: Redis client
+        database_name: Suggested database name for this test (starts with test_)
     """
 
     test_name: str
-    mongo_client: pymongo.MongoClient
-    redis_client: redis.Redis
+    mongo_client: Any
+    redis_client: Any
     database_name: str
 
 
 def _make_test_db_name(test_name: str) -> str:
-    safe = ''.join(c if c.isalnum() or c in ('_', '-') else '_' for c in test_name)
+    safe = "".join(c if c.isalnum() or c in ("_", "-") else "_" for c in test_name)
     return f"test_{safe}"
 
 
-class TestContainerManager(TestContainerManager):
-    @contextmanager
-    def create_isolated_container(self, test_name: str) -> Iterator[ContainerContext]:
-        """创建隔离的测试容器上下文
+@contextmanager
+def create_isolated_container(test_name: str) -> Iterator[ContainerContext]:
+    """Create isolated test container context
 
-        在容器环境中复用现有服务；在本地环境中启动临时容器。
-        每个测试提供独立的建议数据库名，并在测试结束后清理 test_ 前缀数据库与缓存。
-        """
-        # 启动或等待服务
-        self.setup_test_environment()
+    Reuses existing services in container environments; starts temporary containers in local environments.
+    Each test provides an independent suggested database name, and cleans up test_ prefix databases and caches after test ends.
+    """
+    # Create container manager instance
+    manager = BaseTestContainerManager()
 
-        # 生成建议的测试数据库名
-        db_name = _make_test_db_name(test_name)
+    # Start or wait for services
+    manager.setup_test_environment()
 
-        ctx = ContainerContext(
-            test_name=test_name,
-            mongo_client=self.get_mongo_client(),
-            redis_client=self.get_redis_client(),
-            database_name=db_name,
-        )
+    # Generate suggested test database name
+    db_name = _make_test_db_name(test_name)
+
+    ctx = ContainerContext(
+        test_name=test_name,
+        mongo_client=manager.get_mongo_client() if HAS_PYMONGO else None,
+        redis_client=manager.get_redis_client() if HAS_REDIS else None,
+        database_name=db_name,
+    )
+    try:
+        # Optional: Ensure database creation (Mongo needs to create on write, not forced here)
+        yield ctx
+    finally:
+        # Clean up database and cache
         try:
-            # 可选：确保创建数据库（Mongo 需在写入时创建，此处不强制）
-            yield ctx
+            manager.reset_database(connection_string="")
         finally:
-            # 清理数据库与缓存
-            try:
-                self.reset_database(connection_string="")
-            finally:
-                # 关闭/停止资源
-                self.cleanup_test_environment()
+            # Close/stop resources
+            manager.cleanup_test_environment()
 
 
-# 全局实例
+# Global instance
 _container_manager_instance = None
 
 
-def get_test_container_manager() -> TestContainerManager:
-    """获取测试容器管理器实例"""
+def get_test_container_manager() -> BaseTestContainerManager:
+    """Get test container manager instance"""
     global _container_manager_instance
     if _container_manager_instance is None:
-        _container_manager_instance = TestContainerManager()
+        _container_manager_instance = BaseTestContainerManager()
     return _container_manager_instance
-
-
-

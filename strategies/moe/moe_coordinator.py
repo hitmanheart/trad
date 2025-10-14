@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""MoE Coordinator - MoE协调器
+"""
+MoE Coordinator - MoE协调器
 
 协调门控网络和专家模型，实现加权选股结果合并
 提供统一的MoE选股接口，支持A/B测试和灰度发布
@@ -33,20 +34,20 @@ logger = get_logger(__name__)
 class MoEMode(Enum):
     """MoE运行模式"""
 
-    FULL_MOE = "full_moe"          # 完整MoE模式
+    FULL_MOE = "full_moe"  # 完整MoE模式
     SINGLE_EXPERT = "single_expert"  # 单专家模式
-    ENSEMBLE = "ensemble"          # 集成模式（均等权重）
-    ADAPTIVE = "adaptive"          # 自适应模式
+    ENSEMBLE = "ensemble"  # 集成模式（均等权重）
+    ADAPTIVE = "adaptive"  # 自适应模式
 
 
 @dataclass
 class MoEDecision:
     """MoE决策结果"""
 
-    final_action: int                           # 最终交易动作
-    final_confidence: float                     # 最终置信度
-    expected_return: float                      # 预期收益
-    risk_score: float                          # 风险评分
+    final_action: int  # 最终交易动作
+    final_confidence: float  # 最终置信度
+    expected_return: float  # 预期收益
+    risk_score: float  # 风险评分
 
     # 门控决策
     gating_decision: GatingDecision
@@ -58,16 +59,16 @@ class MoEDecision:
     final_weights: dict[str, float]
 
     # 决策过程
-    decision_process: str                       # 决策过程描述
-    mode_used: MoEMode                         # 使用的模式
+    decision_process: str  # 决策过程描述
+    mode_used: MoEMode  # 使用的模式
 
     # 审计信息
     trace_id: str
     timestamp: datetime
 
     # 性能指标
-    diversity_score: float                      # 专家多样性评分
-    consensus_score: float                      # 专家共识评分
+    diversity_score: float  # 专家多样性评分
+    consensus_score: float  # 专家共识评分
 
     # 调试信息
     debug_info: dict[str, Any] = field(default_factory=dict)
@@ -97,8 +98,9 @@ class MoEPerformanceMetrics:
 
 
 class MoECoordinator:
-    """MoE协调器
-    
+    """
+    MoE协调器
+
     整合门控网络和专家模型，提供统一的MoE选股接口
     支持多种运行模式和灰度发布
     """
@@ -110,14 +112,14 @@ class MoECoordinator:
         experts: dict[str, BaseExpert] | None = None,
         enable_audit: bool = True,
     ):
-        """初始化MoE协调器
-        
+        """
+        初始化MoE协调器
+
         Args:
             config: 可选的配置字典
             gating_network: 可选的门控网络实例
             experts: 可选的专家模型字典
             enable_audit: 是否启用审计追踪
-
         """
         self.config = config or {}
         self.enable_audit = enable_audit
@@ -147,8 +149,7 @@ class MoECoordinator:
         self.consensus_threshold = self.config.get("consensus_threshold", 0.7)
 
         logger.info(
-            f"MoE协调器初始化完成: 模式={self.current_mode.value}, "
-            f"专家数量={len(self.experts)}",
+            f"MoE协调器初始化完成: 模式={self.current_mode.value}, 专家数量={len(self.experts)}"
         )
 
     def _load_moe_config(self):
@@ -176,17 +177,17 @@ class MoECoordinator:
         stock_features: dict[str, Any],
         trace_id: str | None = None,
     ) -> MoEDecision:
-        """做出MoE决策
-        
+        """
+        做出MoE决策
+
         Args:
             market_data: 市场数据
             market_env: 市场环境
             stock_features: 股票特征
             trace_id: 审计追踪ID
-            
+
         Returns:
             MoE决策结果
-
         """
         if trace_id is None:
             trace_id = str(uuid.uuid4())
@@ -199,7 +200,7 @@ class MoECoordinator:
             # 灰度发布检查
             if not self._should_use_moe(trace_id):
                 decision = self._fallback_decision(
-                    market_data, market_env, stock_features, trace_id,
+                    market_data, market_env, stock_features, trace_id
                 )
 
                 # 记录回退决策指标
@@ -215,12 +216,12 @@ class MoECoordinator:
 
             # 获取门控决策
             gating_decision = self.gating_network.make_gating_decision(
-                market_env, stock_features, trace_id,
+                market_env, stock_features, trace_id
             )
 
             # 获取专家预测
             expert_predictions = get_expert_predictions(
-                self.experts, market_data, market_env, stock_features, trace_id,
+                self.experts, market_data, market_env, stock_features, trace_id
             )
 
             # 根据模式进行决策
@@ -228,7 +229,7 @@ class MoECoordinator:
                 decision = self._full_moe_decision(gating_decision, expert_predictions, trace_id)
             elif self.current_mode == MoEMode.SINGLE_EXPERT:
                 decision = self._single_expert_decision(
-                    gating_decision, expert_predictions, trace_id,
+                    gating_decision, expert_predictions, trace_id
                 )
             elif self.current_mode == MoEMode.ENSEMBLE:
                 decision = self._ensemble_decision(gating_decision, expert_predictions, trace_id)
@@ -248,8 +249,10 @@ class MoECoordinator:
             metrics_collector.record_selection_complete(
                 context=metrics_context,
                 selected_stocks=[],  # MoE决策没有选股信息，只有交易动作
-                expert_predictions={name: pred.to_dict() if hasattr(pred, "to_dict") else str(pred)
-                                  for name, pred in expert_predictions.items()},
+                expert_predictions={
+                    name: pred.to_dict() if hasattr(pred, "to_dict") else str(pred)
+                    for name, pred in expert_predictions.items()
+                },
                 moe_mode=decision.mode_used.value,
                 consensus_score=decision.consensus_score,
                 diversity_score=decision.diversity_score,
@@ -292,12 +295,14 @@ class MoECoordinator:
         trace_id: str,
     ) -> MoEDecision:
         """完整MoE决策"""
+
         # 使用门控权重加权专家预测
         final_weights = gating_decision.expert_weights.copy()
 
         # 过滤掉权重过小的专家
         final_weights = {
-            name: weight for name, weight in final_weights.items()
+            name: weight
+            for name, weight in final_weights.items()
             if weight >= self.min_expert_weight and name in expert_predictions
         }
 
@@ -359,10 +364,7 @@ class MoECoordinator:
             timestamp=datetime.now(),
             diversity_score=diversity_score,
             consensus_score=consensus_score,
-            debug_info={
-                "weighted_actions": weighted_actions,
-                "total_weight": total_weight,
-            },
+            debug_info={"weighted_actions": weighted_actions, "total_weight": total_weight},
         )
 
     def _single_expert_decision(
@@ -372,6 +374,7 @@ class MoECoordinator:
         trace_id: str,
     ) -> MoEDecision:
         """单专家决策"""
+
         # 选择权重最高的专家
         best_expert = max(gating_decision.expert_weights.items(), key=lambda x: x[1])
         expert_name, expert_weight = best_expert
@@ -396,8 +399,9 @@ class MoECoordinator:
                 consensus_score=1.0,
                 debug_info={"selected_expert": expert_name, "expert_weight": expert_weight},
             )
-        # 如果最佳专家不可用，回退到集成模式
-        return self._ensemble_decision(gating_decision, expert_predictions, trace_id)
+        else:
+            # 如果最佳专家不可用，回退到集成模式
+            return self._ensemble_decision(gating_decision, expert_predictions, trace_id)
 
     def _ensemble_decision(
         self,
@@ -406,13 +410,14 @@ class MoECoordinator:
         trace_id: str,
     ) -> MoEDecision:
         """集成决策（均等权重）"""
+
         valid_experts = list(expert_predictions.keys())
         if not valid_experts:
             return self._create_error_decision(trace_id, "没有可用的专家预测")
 
         # 均等权重
         equal_weight = 1.0 / len(valid_experts)
-        final_weights = dict.fromkeys(valid_experts, equal_weight)
+        final_weights = {name: equal_weight for name in valid_experts}
 
         # 计算平均结果
         actions = [pred.action for pred in expert_predictions.values()]
@@ -454,6 +459,7 @@ class MoECoordinator:
         trace_id: str,
     ) -> MoEDecision:
         """自适应决策"""
+
         # 根据专家共识程度选择决策模式
         consensus_score = self._calculate_consensus_score(expert_predictions)
 
@@ -471,11 +477,10 @@ class MoECoordinator:
         return decision
 
     def _calculate_weighted_action(
-        self,
-        weights: dict[str, float],
-        predictions: dict[str, ExpertPrediction],
+        self, weights: dict[str, float], predictions: dict[str, ExpertPrediction]
     ) -> int:
         """计算加权动作"""
+
         # 为每个动作计算加权投票
         action_votes = {0: 0.0, 1: 0.0, 2: 0.0}  # Hold, Buy, Sell
 
@@ -552,6 +557,7 @@ class MoECoordinator:
         trace_id: str,
     ) -> MoEDecision:
         """回退决策（不使用MoE）"""
+
         # 使用单一专家（通常是稳健型专家）
         fallback_expert_name = "stable"
         if fallback_expert_name in self.experts:
@@ -585,10 +591,12 @@ class MoECoordinator:
                 consensus_score=1.0,
                 debug_info={"fallback_reason": "灰度发布未启用或未命中"},
             )
-        return self._create_error_decision(trace_id, f"回退专家{fallback_expert_name}不可用")
+        else:
+            return self._create_error_decision(trace_id, f"回退专家{fallback_expert_name}不可用")
 
     def _create_error_decision(self, trace_id: str, error_msg: str) -> MoEDecision:
         """创建错误决策"""
+
         # 创建虚拟门控决策
         dummy_gating = GatingDecision(
             expert_weights={},
@@ -623,7 +631,7 @@ class MoECoordinator:
             f"MoE决策 [trace_id={decision.trace_id}]: "
             f"动作={decision.final_action}, 置信度={decision.final_confidence:.3f}, "
             f"预期收益={decision.expected_return:.3f}, 风险={decision.risk_score:.3f}, "
-            f"模式={decision.mode_used.value}",
+            f"模式={decision.mode_used.value}"
         )
 
         logger.debug(
@@ -631,14 +639,11 @@ class MoECoordinator:
             f"权重分配={decision.final_weights}, "
             f"多样性={decision.diversity_score:.3f}, "
             f"共识度={decision.consensus_score:.3f}, "
-            f"决策过程={decision.decision_process}",
+            f"决策过程={decision.decision_process}"
         )
 
     def _log_decision_enhanced(
-        self,
-        decision: MoEDecision,
-        context: dict[str, Any],
-        trace_id: str,
+        self, decision: MoEDecision, context: dict[str, Any], trace_id: str
     ) -> None:
         """增强版决策日志记录"""
         audit_data = {
@@ -661,10 +666,7 @@ class MoECoordinator:
 
         # 使用现有AuditLogger
         audit_logger.log(
-            stage="moe_decision",
-            event="moe_decision_made",
-            data=audit_data,
-            trace_id=trace_id,
+            stage="moe_decision", event="moe_decision_made", data=audit_data, trace_id=trace_id
         )
 
     def _get_aggregated_feature_importance(self) -> dict[str, float]:
@@ -760,18 +762,18 @@ class MoECoordinator:
         test_modes: list[MoEMode],
         trace_id: str | None = None,
     ) -> dict[str, MoEDecision]:
-        """运行A/B测试
-        
+        """
+        运行A/B测试
+
         Args:
             market_data: 市场数据
             market_env: 市场环境
             stock_features: 股票特征
             test_modes: 要测试的模式列表
             trace_id: 审计追踪ID
-            
+
         Returns:
             各模式的决策结果
-
         """
         if trace_id is None:
             trace_id = str(uuid.uuid4())
@@ -783,13 +785,13 @@ class MoECoordinator:
             for mode in test_modes:
                 self.current_mode = mode
                 decision = self.make_decision(
-                    market_data, market_env, stock_features, f"{trace_id}_{mode.value}",
+                    market_data, market_env, stock_features, f"{trace_id}_{mode.value}"
                 )
                 test_results[mode.value] = decision
 
                 logger.info(
                     f"A/B测试 {mode.value}: 动作={decision.final_action}, "
-                    f"置信度={decision.final_confidence:.3f}",
+                    f"置信度={decision.final_confidence:.3f}"
                 )
 
         finally:
@@ -800,14 +802,14 @@ class MoECoordinator:
 
 
 def create_moe_coordinator(config: dict[str, Any] | None = None) -> MoECoordinator:
-    """创建MoE协调器的工厂函数
-    
+    """
+    创建MoE协调器的工厂函数
+
     Args:
         config: 可选的配置字典
-        
+
     Returns:
         MoE协调器实例
-
     """
     return MoECoordinator(config)
 
@@ -820,18 +822,18 @@ def make_moe_decision(
     coordinator: MoECoordinator | None = None,
     trace_id: str | None = None,
 ) -> MoEDecision:
-    """便捷的MoE决策函数
-    
+    """
+    便捷的MoE决策函数
+
     Args:
         market_data: 市场数据
         market_env: 市场环境
         stock_features: 股票特征
         coordinator: 可选的MoE协调器实例
         trace_id: 审计追踪ID
-        
+
     Returns:
         MoE决策结果
-
     """
     if coordinator is None:
         coordinator = create_moe_coordinator()
@@ -847,8 +849,9 @@ def run_moe_ab_test(
     coordinator: MoECoordinator | None = None,
     trace_id: str | None = None,
 ) -> dict[str, MoEDecision]:
-    """便捷的MoE A/B测试函数
-    
+    """
+    便捷的MoE A/B测试函数
+
     Args:
         market_data: 市场数据
         market_env: 市场环境
@@ -856,10 +859,9 @@ def run_moe_ab_test(
         test_modes: 要测试的模式列表
         coordinator: 可选的MoE协调器实例
         trace_id: 审计追踪ID
-        
+
     Returns:
         各模式的决策结果
-
     """
     if coordinator is None:
         coordinator = create_moe_coordinator()

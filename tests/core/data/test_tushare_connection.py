@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Tushare连接测试脚本
-用于诊断数据加载问题
+Tushare connection test script
+Used for diagnosing data loading issues
 """
 
 import tushare as ts
@@ -10,14 +10,15 @@ from config.unified_config import get_config
 
 
 def test_tushare_connection():
-    """测试Tushare API连接和数据获�?""
-    print("=== Tushare连接测试 ===")
+    """Test Tushare API connection and data retrieval."""
+    print("=== Tushare Connection Test ===")
 
-    # 1. 检查配�?    try:
+    # 1. Check configuration
+    try:
         config = get_config()
         if config is None:
-            print("�?配置加载失败，config为None")
-            # 尝试直接读取配置文件
+            print("Configuration loading failed, config is None")
+            # Try to read configuration file directly
             import json
             from pathlib import Path
 
@@ -25,71 +26,73 @@ def test_tushare_connection():
             if config_path.exists():
                 with open(config_path, encoding="utf-8") as f:
                     config = json.load(f)
-                print("�?直接从文件加载配置成�?)
+                print("✓ Configuration loaded successfully from file")
             else:
-                print(f"�?配置文件不存�? {config_path}")
+                print(f"✗ Configuration file does not exist: {config_path}")
                 return False
         token = config.get("data_sources", {}).get("tushare", {}).get("token")
     except Exception as e:
-        print(f"�?配置加载异常: {e}")
+        print(f"✗ Configuration loading exception: {e}")
         return False
 
     if not token:
-        print("�?Token未配�?)
+        print("✗ Token not configured")
         return False
 
-    print(f"�?Token配置: {token[:10]}...{token[-10:]}")
+    print(f"✓ Token configured: {token[:10]}...{token[-10:]}")
 
-    # 2. 初始化API
+    # 2. Initialize API
     try:
         ts.set_token(token)
         pro = ts.pro_api()
-        print("�?API初始化成�?)
+        print("✓ API initialization successful")
     except Exception as e:
-        print(f"�?API初始化失�? {e}")
+        print(f"✗ API initialization failed: {e}")
         return False
 
-    # 3. 测试基础连接
+    # 3. Test basic connection
     try:
         result = pro.stock_basic(exchange="", list_status="L", fields="ts_code,symbol,name")
-        print(f"�?基础连接成功，获取到 {len(result)} 条股票信�?)
+        print(f"✓ Basic connection successful, retrieved {len(result)} stock records")
     except Exception as e:
-        print(f"�?基础连接失败: {e}")
+        print(f"✗ Basic connection failed: {e}")
         return False
 
-    # 4. 测试具体股票的历史数�?    test_cases = [
-        ("000001.SZ", "20240101", "20240131", "2024�?�?),
-        ("000001.SZ", "20241201", "20241231", "2024�?2�?),
-        ("000001.SZ", "20241101", "20241130", "2024�?1�?),
+    # 4. Test specific stock historical data
+    test_cases = [
+        ("000001.SZ", "20240101", "20240131", "January 2024"),
+        ("000001.SZ", "20241201", "20241231", "December 2024"),
+        ("000001.SZ", "20241101", "20241130", "November 2024"),
     ]
 
     for ts_code, start_date, end_date, desc in test_cases:
         try:
             daily_data = pro.daily(ts_code=ts_code, start_date=start_date, end_date=end_date)
             if len(daily_data) > 0:
-                print(f"�?{ts_code} {desc}: {len(daily_data)} 条记�?)
+                print(f"✓ {ts_code} {desc}: {len(daily_data)} records")
                 print(
-                    f"   日期范围: {daily_data['trade_date'].min()} - "
+                    f"   Date range: {daily_data['trade_date'].min()} - "
                     f"{daily_data['trade_date'].max()}"
                 )
             else:
-                print(f"⚠️  {ts_code} {desc}: 无数�?)
+                print(f"⚠️  {ts_code} {desc}: No data")
         except Exception as e:
-            print(f"�?{ts_code} {desc}: 查询失败 - {e}")
+            print(f"✗ {ts_code} {desc}: Query failed - {e}")
 
-    # 5. 检查交易日�?    try:
+    # 5. Check trading calendar
+    try:
         cal_data = pro.trade_cal(exchange="SSE", start_date="20240101", end_date="20240131")
         trading_days = cal_data[cal_data["is_open"] == 1]
-        print(f"�?2024�?月交易日: {len(trading_days)} �?)
+        print(f"✓ January 2024 trading days: {len(trading_days)} days")
         if len(trading_days) > 0:
-            print(f"   首个交易�? {trading_days['cal_date'].min()}")
-            print(f"   最后交易日: {trading_days['cal_date'].max()}")
+            print(f"   First trading day: {trading_days['cal_date'].min()}")
+            print(f"   Last trading day: {trading_days['cal_date'].max()}")
     except Exception as e:
-        print(f"�?交易日历查询失败: {e}")
+        print(f"✗ Trading calendar query failed: {e}")
 
     return True
 
 
 if __name__ == "__main__":
     success = test_tushare_connection()
-    print(f"\n测试结果: {'成功' if success else '失败'}")
+    print(f"\nTest result: {'Success' if success else 'Failed'}")

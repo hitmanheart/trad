@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""模块依赖关系分析工具
-分析项目中的模块导入关系，查找循环依赖
+"""Module dependency analysis tool
+Analyze module import relationships in the project and find circular dependencies
 """
 
 import ast
@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 class DependencyAnalyzer:
-    """模块依赖关系分析器"""
+    """Module dependency analyzer"""
 
     def __init__(self, project_root: str):
         self.project_root = Path(project_root)
@@ -20,7 +20,7 @@ class DependencyAnalyzer:
         self.modules: set[str] = set()
 
     def analyze_file(self, file_path: Path) -> list[str]:
-        """分析一个Python文件的导入依赖"""
+        """Analyze import dependencies of a Python file"""
         try:
             with open(file_path, encoding="utf-8") as f:
                 content = f.read()
@@ -42,25 +42,25 @@ class DependencyAnalyzer:
             return []
 
     def get_module_name(self, file_path: Path) -> str:
-        """获取文件对应的模块名"""
+        """Get the module name corresponding to the file"""
         relative_path = file_path.relative_to(self.project_root)
 
-        # 去除.py后缀
+        # Remove .py suffix
         if relative_path.suffix == ".py":
             relative_path = relative_path.with_suffix("")
 
-        # 路径转换为模块名
+        # Convert path to module name
         module_parts = list(relative_path.parts)
 
-        # 去除__init__.py，使其成为模块名
+        # Remove __init__.py to make it a module name
         if module_parts[-1] == "__init__":
             module_parts = module_parts[:-1]
 
         return ".".join(module_parts)
 
     def is_internal_module(self, module_name: str) -> bool:
-        """判断是否为项目内模块"""
-        # 作为内部模块的前缀
+        """Check if it's an internal project module"""
+        # Prefixes for internal modules
         internal_prefixes = [
             "core",
             "ui",
@@ -78,13 +78,13 @@ class DependencyAnalyzer:
         return any(module_name.startswith(prefix) for prefix in internal_prefixes)
 
     def scan_project(self):
-        """扫描整个项目的依赖关系"""
+        """Scan the entire project's dependencies"""
         print(f"Scanning project: {self.project_root}")
 
-        # 查找所有Python文件
+        # Find all Python files
         python_files = []
         for root, dirs, files in os.walk(self.project_root):
-            # 跳过隐藏目录
+            # Skip hidden directories
             dirs[:] = [
                 d for d in dirs if not d.startswith(".") and d not in ["__pycache__", "venv", "env"]
             ]
@@ -95,7 +95,7 @@ class DependencyAnalyzer:
 
         print(f"Found {len(python_files)} Python files")
 
-        # 分析每个文件
+        # Analyze each file
         for file_path in python_files:
             module_name = self.get_module_name(file_path)
             self.modules.add(module_name)
@@ -103,20 +103,20 @@ class DependencyAnalyzer:
             imports = self.analyze_file(file_path)
 
             for import_name in imports:
-                # 注册内部模块
+                # Register internal modules
                 if self.is_internal_module(import_name):
                     self.dependencies[module_name].add(import_name)
                     self.reverse_dependencies[import_name].add(module_name)
 
     def find_cycles(self) -> list[list[str]]:
-        """使用DFS查找循环依赖"""
+        """Find circular dependencies using DFS"""
         visited = set()
         rec_stack = set()
         cycles = []
 
         def dfs(node: str, path: list[str]) -> bool:
             if node in rec_stack:
-                # 找到循环依赖，记录循环
+                # Found circular dependency, record the cycle
                 cycle_start = path.index(node)
                 cycle = path[cycle_start:] + [node]
                 cycles.append(cycle)
@@ -130,7 +130,7 @@ class DependencyAnalyzer:
             path.append(node)
 
             for neighbor in self.dependencies.get(node, set()):
-                if neighbor in self.modules:  # 只考虑项目内模块
+                if neighbor in self.modules:  # Only consider internal modules
                     dfs(neighbor, path)
 
             rec_stack.remove(node)
@@ -144,7 +144,7 @@ class DependencyAnalyzer:
         return cycles
 
     def get_dependency_stats(self) -> dict[str, int]:
-        """获取依赖统计信息"""
+        """Get dependency statistics"""
         stats = {
             "total_modules": len(self.modules),
             "total_dependencies": sum(len(deps) for deps in self.dependencies.values()),
@@ -155,13 +155,13 @@ class DependencyAnalyzer:
         return stats
 
     def get_top_dependent_modules(self, top_n: int = 10) -> list[tuple[str, int]]:
-        """获取依赖最多的模块"""
+        """Get modules with the most dependencies"""
         module_dep_counts = [(module, len(deps)) for module, deps in self.dependencies.items()]
         module_dep_counts.sort(key=lambda x: x[1], reverse=True)
         return module_dep_counts[:top_n]
 
     def get_top_depended_modules(self, top_n: int = 10) -> list[tuple[str, int]]:
-        """获取被依赖最多的模块"""
+        """Get modules that are depended on the most"""
         module_rdep_counts = [
             (module, len(deps)) for module, deps in self.reverse_dependencies.items()
         ]
@@ -169,42 +169,42 @@ class DependencyAnalyzer:
         return module_rdep_counts[:top_n]
 
     def print_analysis_report(self):
-        """打印分析报告"""
+        """Print analysis report"""
         print("\n" + "=" * 60)
-        print("模块依赖关系分析报告")
+        print("Module Dependency Analysis Report")
         print("=" * 60)
 
-        # 基本统计
+        # Basic statistics
         stats = self.get_dependency_stats()
-        print("\n📊 基本统计:")
-        print(f"  总模块数: {stats['total_modules']}")
-        print(f"  总依赖数: {stats['total_dependencies']}")
-        print(f"  有依赖的模块数: {stats['modules_with_dependencies']}")
-        print(f"  最大依赖数: {stats['max_dependencies']}")
+        print("\n📊 Basic Statistics:")
+        print(f"  Total modules: {stats['total_modules']}")
+        print(f"  Total dependencies: {stats['total_dependencies']}")
+        print(f"  Modules with dependencies: {stats['modules_with_dependencies']}")
+        print(f"  Maximum dependencies: {stats['max_dependencies']}")
 
-        # 循环依赖检查
+        # Circular dependency check
         cycles = self.find_cycles()
-        print("\n🔄 循环依赖检查:")
+        print("\n🔄 Circular Dependency Check:")
         if cycles:
-            print(f"  发现 {len(cycles)} 个循环依赖:")
+            print(f"  Found {len(cycles)} circular dependencies:")
             for i, cycle in enumerate(cycles, 1):
                 print(f"    {i}. {' -> '.join(cycle)}")
         else:
-            print("  ✅ 未发现循环依赖")
+            print("  ✅ No circular dependencies found")
 
-        # 依赖最多的模块
-        print("\n📈 依赖最多的模块 (Top 10):")
+        # Modules with the most dependencies
+        print("\n📈 Modules with Most Dependencies (Top 10):")
         top_dependent = self.get_top_dependent_modules(10)
         for module, count in top_dependent:
             if count > 0:
-                print(f"  {module}: {count} 个依赖")
+                print(f"  {module}: {count} dependencies")
 
-        # 被依赖最多的模块
-        print("\n📉 被依赖最多的模块 (Top 10):")
+        # Modules that are depended on the most
+        print("\n📉 Most Depended Modules (Top 10):")
         top_depended = self.get_top_depended_modules(10)
         for module, count in top_depended:
             if count > 0:
-                print(f"  {module}: 被 {count} 个模块依赖")
+                print(f"  {module}: depended by {count} modules")
 
         print("\n" + "=" * 60)
 
@@ -212,7 +212,7 @@ class DependencyAnalyzer:
 
 
 def analyze_dependencies(project_root: str) -> bool:
-    """分析项目依赖关系的主函数"""
+    """Main function to analyze project dependencies"""
     analyzer = DependencyAnalyzer(project_root)
     analyzer.scan_project()
     return analyzer.print_analysis_report()

@@ -26,7 +26,7 @@ class ProgressRenderer:
     def render_download_progress(self, task_name: str, progress: float,
                                status: str = "进行中", details: dict | None = None) -> None:
         """渲染下载进度
-        
+
         Args:
             task_name: 任务名称
             progress: 进度值 (0.0-1.0)
@@ -73,7 +73,7 @@ class ProgressRenderer:
     def render_batch_progress(self, batch_name: str, completed: int,
                             total: int, current_item: str | None = None) -> None:
         """渲染批处理进度
-        
+
         Args:
             batch_name: 批处理名称
             completed: 已完成数量
@@ -111,7 +111,7 @@ class ProgressRenderer:
 
     def render_multi_task_progress(self, tasks: list[dict[str, Any]]) -> None:
         """渲染多任务进度
-        
+
         Args:
             tasks: 任务列表，每个任务包含name, progress, status等字段
 
@@ -171,7 +171,7 @@ class ProgressRenderer:
 
     def render_system_status(self, status_data: dict[str, Any]) -> None:
         """渲染系统状态
-        
+
         Args:
             status_data: 系统状态数据
 
@@ -228,7 +228,7 @@ class ProgressRenderer:
                                       processed_count: int, total_count: int,
                                       current_file: str | None = None) -> None:
         """渲染数据处理进度
-        
+
         Args:
             stage: 处理阶段
             progress: 进度值
@@ -269,7 +269,7 @@ class ProgressRenderer:
 
     def update_progress(self, task_name: str, progress: float) -> None:
         """更新指定任务的进度
-        
+
         Args:
             task_name: 任务名称
             progress: 新的进度值
@@ -283,7 +283,7 @@ class ProgressRenderer:
 
     def clear_progress(self, task_name: str) -> None:
         """清除指定任务的进度显示
-        
+
         Args:
             task_name: 任务名称
 
@@ -298,7 +298,7 @@ class ProgressRenderer:
 
     def render_loading_spinner(self, message: str = "加载中...") -> None:
         """渲染加载动画
-        
+
         Args:
             message: 加载消息
 

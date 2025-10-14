@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-迁移后的股票数据处理�?使用DataServiceCoordinator 基础股票数据服务, 保证向后兼容的接�?这是从旧StockDataHandler 版本升级过来的过渡版�?
+Migrated stock data handler. Uses DataServiceCoordinator based stock data service, ensuring backward compatibility.
+This is a transition version upgraded from the old StockDataHandler.
 """
 import logging
 from datetime import datetime
@@ -12,8 +13,9 @@ from zservices.data.data_download_adapter import DataDownloadAdapter
 
 
 class MigratedStockDataHandler:
-    """迁移后的股票数据处理�?""
-    """使用DataServiceCoordinator 状态下的基础数据服务, 与原StockDataHandler 相同的接�?    这是一个过渡版�? 逐步替换原有实现
+    """Migrated stock data handler"""
+    """Uses DataServiceCoordinator based data service with the same interface as original StockDataHandler.
+    This is a transition version that gradually replaces the original implementation.
     """
 
     def __init__(
@@ -21,53 +23,56 @@ class MigratedStockDataHandler:
         validation_level: ValidationLevel = ValidationLevel.NORMAL,
         integrity_level: IntegrityLevel = IntegrityLevel.STANDARD,
     ):
-        """初始化迁移后的股票数据服�?""
+        """Initialize migrated stock data handler"""
         """
         Args:
-            validation_level: 数据验证级别
-            integrity_level: 数据完整性级�?        """
+            validation_level: Data validation level
+            integrity_level: Data integrity level
+        """
         self.logger = logging.getLogger(__name__)
-        # 使用新的适配器替代原有的实现
+        # Use new adapter to replace original implementation
         self.adapter = DataDownloadAdapter()
-        # 保持与原版本相同的属�? 便于兼容
+        # Keep same attributes as original version for compatibility
         self.stock_data_dir = "/app/trad_data/unified/raw/stock"
-        self.logger.info("迁移后的股票数据处理器初始化完成")
+        self.logger.info("Migrated stock data handler initialized")
 
     async def download_data(
         self, symbols: list[str], start_date: datetime, end_date: datetime, **kwargs
     ) -> dict[str, Any]:
-        """下载股票数据"""
+        """Download stock data"""
         """
         Args:
-            symbols: 股票代码列表
-            start_date: 开始日�?            end_date: 结束日期
-            **kwargs: 其他参数
+            symbols: List of stock symbols
+            start_date: Start date
+            end_date: End date
+            **kwargs: Other parameters
         Returns:
-            Dict[str, Any]: 下载结果
+            Dict[str, Any]: Download result
         """
         try:
-            self.logger.info(f"开始下载股票数�? {len(symbols)} 只股�? 时间范围: {start_date} �?{end_date}")
-            # 使用新的下载方法
-            # 通过getattr调用方法以避免类型检查错�?            download_method = self.adapter.download_stock_data
+            self.logger.info(f"Starting stock data download: {len(symbols)} stocks, time range: {start_date} to {end_date}")
+            # Use new download method
+            # Call method via getattr to avoid type checking errors
+            download_method = self.adapter.download_stock_data
             result = await download_method(symbols, start_date, end_date, **kwargs)
-            self.logger.info(f"股票数据下载完成: {result.get('status', 'unknown')}")
+            self.logger.info(f"Stock data download completed: {result.get('status', 'unknown')}")
             return result
         except Exception as e:
-            self.logger.error(f"股票数据下载失败: {e}")
+            self.logger.error(f"Stock data download failed: {e}")
             raise
 
     def validate_data(self, data_path: str = "") -> dict[str, Any]:
-        """验证股票数据"""
+        """Validate stock data"""
         """
         Args:
-            data_path: 数据路径 (可�? 默认使用配置的路�?
+            data_path: Data path (optional, uses configured path by default)
         Returns:
-            Dict[str, Any]: 验证结果
+            Dict[str, Any]: Validation result
         """
         try:
-            self.logger.info(f"开始验证股票数�? {data_path or self.stock_data_dir}")
-            # 使用新的验证方法
-            # 这里需要实现验证逻辑
+            self.logger.info(f"Starting stock data validation: {data_path or self.stock_data_dir}")
+            # Use new validation method
+            # Validation logic needs to be implemented here
             result = {
                 "total_files": 0,
                 "passed_files": 0,
@@ -81,11 +86,12 @@ class MigratedStockDataHandler:
                 "issues": [],
                 "summary": {},
             }
-            self.logger.info(f"股票数据验证完成: 成功, 通过�? {result.get('success_rate', 0):.2%}")
+            self.logger.info(f"Stock data validation completed: success, pass rate: {result.get('success_rate', 0):.2%}")
             return result
         except Exception as e:
-            self.logger.error(f"股票数据验证失败: {e}")
-            # 返回与原版本兼容的错误格�?            return {
+            self.logger.error(f"Stock data validation failed: {e}")
+            # Return error format compatible with original version
+            return {
                 "total_files": 0,
                 "passed_files": 0,
                 "warning_files": 0,
@@ -99,7 +105,7 @@ class MigratedStockDataHandler:
                     {
                         "level": "error",
                         "category": "validation",
-                        "message": f"验证股票失败: {str(e)}",
+                        "message": f"Stock data validation failed: {str(e)}",
                         "file_path": None,
                         "details": None,
                     }
@@ -110,38 +116,42 @@ class MigratedStockDataHandler:
     def get_data_gaps(
         self, symbols: list[str], start_date: datetime, end_date: datetime
     ) -> dict[str, list[tuple]]:
-        """获取股票数据缺口"""
+        """Get stock data gaps"""
         """
         Args:
-            symbols: 股票代码列表
-            start_date: 开始日�?            end_date: 结束日期
+            symbols: List of stock symbols
+            start_date: Start date
+            end_date: End date
         Returns:
-            Dict[str, List[tuple]]: 每只股票的缺口列�?(start_date, end_date)
+            Dict[str, List[tuple]]: Gap list for each stock (start_date, end_date)
         """
         try:
-            self.logger.info(f"开始获取股票数据缺�? {len(symbols)} 只股�?")
-            # 返回空缺口列�?            gaps = {symbol: [] for symbol in symbols}
+            self.logger.info(f"Starting stock data gap analysis: {len(symbols)} stocks")
+            # Return empty gap list
+            gaps = {symbol: [] for symbol in symbols}
             total_gaps = sum(len(symbol_gaps) for symbol_gaps in gaps.values())
-            self.logger.info(f"股票数据缺口分析完成: 发现 {total_gaps} 个缺�?")
+            self.logger.info(f"Stock data gap analysis completed: found {total_gaps} gaps")
             return gaps
         except Exception as e:
-            self.logger.error(f"股票数据缺口分析失败: {e}")
-            # 返回空缺�? 表示无法分析
+            self.logger.error(f"Stock data gap analysis failed: {str(e)}")
             return {symbol: [] for symbol in symbols}
 
     def get_coverage_status(
         self, symbols: list[str], start_date: datetime, end_date: datetime
     ) -> dict[str, dict[str, Any]]:
-        """获取股票数据覆盖�?""
+        """Get stock data coverage status"""
         """
         Args:
-            symbols: 股票代码列表
-            start_date: 开始日�?            end_date: 结束日期
+            symbols: List of stock symbols
+            start_date: Start date
+            end_date: End date
         Returns:
-            Dict[str, Dict[str, Any]]: 每只股票的覆盖率状�?        """
+            Dict[str, Dict[str, Any]]: Coverage status for each stock
+        """
         try:
-            self.logger.info(f"开始获取股票数据覆盖率: {len(symbols)} 只股�?")
-            # 返回默认覆盖率状�?            coverage_status = {
+            self.logger.info(f"Starting stock data coverage analysis: {len(symbols)} stocks")
+            # Return default coverage status
+            coverage_status = {
                 symbol: {
                     "has_data": True,
                     "coverage_days": 0,
@@ -153,10 +163,10 @@ class MigratedStockDataHandler:
                 }
                 for symbol in symbols
             }
-            self.logger.info("股票数据覆盖率获取完�?)
+            self.logger.info("Stock data coverage analysis completed")
             return coverage_status
         except Exception as e:
-            self.logger.error(f"股票数据覆盖率获取失�? {e}")
+            self.logger.error(f"Stock data coverage analysis failed: {e}")
             return {
                 symbol: {
                     "has_data": False,
@@ -171,14 +181,14 @@ class MigratedStockDataHandler:
             }
 
     def get_data_summary(self) -> dict[str, Any]:
-        """获取股票数据概要信息"""
+        """Get stock data summary"""
         """
         Returns:
-            Dict[str, Any]: 数据概要
+            Dict[str, Any]: Data summary
         """
         try:
-            self.logger.info("开始获取股票数据概�?)
-            # 返回默认数据概要
+            self.logger.info("Starting stock data summary retrieval")
+            # Return default data summary
             summary = {
                 "total_files": 0,
                 "total_symbols": 0,
@@ -189,11 +199,11 @@ class MigratedStockDataHandler:
                 "status": "available",
             }
             self.logger.info(
-                f"股票数据概要获取完成: {summary.get('total_files', 0)} 个文�? {summary.get('data_size_mb', 0)} MB"
+                f"Stock data summary retrieval completed: {summary.get('total_files', 0)} files, {summary.get('data_size_mb', 0)} MB"
             )
             return summary
         except Exception as e:
-            self.logger.error(f"获取股票数据概要失败: {e}")
+            self.logger.error(f"Stock data summary retrieval failed: {e}")
             return {
                 "total_files": 0,
                 "total_symbols": 0,
@@ -205,78 +215,98 @@ class MigratedStockDataHandler:
                 "error": str(e),
             }
 
-    # 为了实现兼容, 提供兼容版本方法
+    # Compatibility methods to ensure backward compatibility
     async def download_stock_data(
         self, symbols: list[str], start_date: datetime, end_date: datetime, **kwargs
     ) -> dict[str, Any]:
-        """下载股票数据 - 兼容方法, 保证向后兼容"""
+        """Download stock data - compatibility method for backward compatibility"""
         return await self.download_data(symbols, start_date, end_date, **kwargs)
 
     def validate_stock_data(self, data_path: str = "") -> dict[str, Any]:
-        """验证股票数据 - 兼容方法, 保证向后兼容"""
+        """Validate stock data - compatibility method for backward compatibility"""
         return self.validate_data(data_path)
 
     def analyze_stock_gaps(
         self, symbols: list[str], start_date: datetime, end_date: datetime
     ) -> dict[str, list[tuple]]:
-        """分析股票数据缺口 - 兼容方法, 保证向后兼容"""
+        """Analyze stock data gaps - compatibility method for backward compatibility"""
         return self.get_data_gaps(symbols, start_date, end_date)
 
     def get_stock_coverage_status(
         self, symbols: list[str], start_date: datetime, end_date: datetime
     ) -> dict[str, dict[str, Any]]:
-        """获取股票覆盖率信�?- 兼容方法, 保证向后兼容"""
+        """Get stock coverage status - compatibility method for backward compatibility"""
         return self.get_coverage_status(symbols, start_date, end_date)
 
     def get_stock_data_summary(self) -> dict[str, Any]:
-        """获取股票数据概要 - 兼容方法, 保证向后兼容"""
+        """Get stock data summary - compatibility method for backward compatibility"""
         return self.get_data_summary()
 
-    # 提供底层数据访问的便捷方�?    def get_adapter(self) -> DataDownloadAdapter:
-        """获取底层数据服务适配�?""
+    # Convenient methods for accessing underlying data
+    def get_adapter(self) -> DataDownloadAdapter:
+        """Get underlying data service adapter"""
         """
         Returns:
-            DataDownloadAdapter: 数据服务适配�?        """
+            DataDownloadAdapter: Data service adapter
+        """
         return self.adapter
 
     def get_coordinator(self):
-        """获取底层数据服务协调�?""
+        """Get underlying data service coordinator"""
         """
         Returns:
-            DataServiceCoordinator: 数据服务协调�?        """
-        # 返回适配器中的统一服务
+            DataServiceCoordinator: Data service coordinator
+        """
+        # Return unified service from adapter
         return getattr(self.adapter, 'unified_service', None)
 
-# 为了便于使用, 提供工厂函数
+# Factory function for convenience
 def create_migrated_stock_handler(
     validation_level: ValidationLevel = ValidationLevel.NORMAL,
     integrity_level: IntegrityLevel = IntegrityLevel.STANDARD,
 ) -> MigratedStockDataHandler:
-    """创建迁移后的股票数据处理�?""
+    """Create migrated stock data handler"""
     """
     Args:
-        validation_level: 数据验证级别
-        integrity_level: 数据完整性级�?    Returns:
-        MigratedStockDataHandler: 迁移后的股票数据处理�?    """
+        validation_level: Data validation level
+        integrity_level: Data integrity level
+    Returns:
+        MigratedStockDataHandler: Migrated stock data handler
+    """
     return MigratedStockDataHandler(validation_level, integrity_level)
 
-# 迁移指南
+# Migration guide
 """
-迁移指南:
-1. 替换旧版本有StockDataHandler:
-   # 旧版�?   from zservices.data.handlers.stock_data_handler import StockDataHandler
+Migration Guide:
+1. Replace old StockDataHandler:
+   # Old version
+   from zservices.data.handlers.stock_data_handler import StockDataHandler
    handler = StockDataHandler()
-   # 迁移替换
+   # Migration replacement
    from zservices.data.handlers.migrated_stock_data_handler import MigratedStockDataHandler
    handler = MigratedStockDataHandler()
-   # 或者使用工厂方�?   from zservices.data.handlers.migrated_stock_data_handler import create_migrated_stock_handler
+   # Or use factory method
+   from zservices.data.handlers.migrated_stock_data_handler import create_migrated_stock_handler
    handler = create_migrated_stock_handler()
-2. 接口实现兼容
-   - 原有方法名保持不�?   - 数据返回格式完全一�?   - 错误处理格式保持一�?3. 功能增强
-   - 统一的缓存机�?   - 更好的资源管�?   - 减少不必要的组件初始�?4. 底层访问
-   - 通过get_adapter()访问底层适配�?   - 通过get_coordinator()访问底层协调�?   - 更灵活的配置管理
-5. 逐步迁移覆盖
-   - 第一阶段: 使用MigratedStockDataHandler 替换StockDataHandler
-   - 第二阶段: 逐步使用新功�?   - 第三阶段: 完全使用DataServiceCoordinator
-   - 第四阶段: 移除旧的Handler
+
+2. Interface compatibility:
+   - Original method names remain unchanged
+   - Data return format is completely consistent
+   - Error handling format remains consistent
+
+3. Feature enhancements:
+   - Unified caching mechanism
+   - Better resource management
+   - Reduced unnecessary component initialization
+
+4. Low-level access:
+   - Access underlying adapter via get_adapter()
+   - Access underlying coordinator via get_coordinator()
+   - More flexible configuration management
+
+5. Gradual migration coverage:
+   - Phase 1: Use MigratedStockDataHandler to replace StockDataHandler
+   - Phase 2: Gradually use new features
+   - Phase 3: Fully use DataServiceCoordinator
+   - Phase 4: Remove old Handler
 """

@@ -12,7 +12,7 @@ from .coverage_analysis_contract import CoverageAccuracy
 @dataclass
 class CoverageAnalysisConfig:
     """覆盖率分析配置类
-    
+
     定义覆盖率分析服务的配置参数，包括准确性级别、缓存设置、
     性能参数等。
     """
@@ -100,7 +100,7 @@ class CoverageAnalysisConfig:
 
     def validate(self) -> list[str]:
         """验证配置的有效性
-        
+
         Returns:
             验证错误列表，空列表表示配置有效
 
@@ -141,10 +141,10 @@ class CoverageAnalysisConfig:
         overrides: dict[str, Any] | None = None,
     ) -> "CoverageAnalysisConfig":
         """获取应用覆盖参数后的有效配置
-        
+
         Args:
             overrides: 覆盖参数字典
-            
+
         Returns:
             应用覆盖参数后的新配置实例
 

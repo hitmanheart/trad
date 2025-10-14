@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """
-后台服务管理器测�?
-测试BackgroundServiceManager的核心功�?
-1. 单例模式实现
-2. 服务注册和配置管�?3. 服务生命周期控制(启动、停止、重�?
-4. 服务状态监控和健康检�?5. 服务依赖管理
-6. 自动重启和故障恢�?"""
+Background Service Manager Test Module
+Test BackgroundServiceManager core functionality:
+1. Singleton pattern implementation
+2. Service registration and configuration management; Service lifecycle control (start, stop, restart)
+3. Service status monitoring and health checks; Service dependency management
+4. Automatic restart and fault recovery
+"""
 
 import threading
 from unittest.mock import Mock, patch
@@ -21,70 +22,74 @@ from zservices.services.background_service_manager import (
 
 
 class TestBackgroundServiceManager:
-    """后台服务管理器测试类"""
+    """Background Service Manager Test Class"""
 
     def setup_method(self):
-        """测试前置设置"""
-        # 重置单例实例
+        """Test setup method"""
+        # Reset singleton instance
         BackgroundServiceManager._instance = None
 
     def teardown_method(self):
-        """测试后置清理"""
-        # 重置单例实例
+        """Test teardown method"""
+        # Reset singleton instance
         BackgroundServiceManager._instance = None
 
     def test_singleton_pattern(self):
-        """测试单例模式实现"""
+        """Test singleton pattern implementation"""
         with patch("zservices.services.background_service_manager.get_config"):
             manager1 = BackgroundServiceManager()
             manager2 = BackgroundServiceManager()
 
-            # 验证是同一个实�?            assert manager1 is manager2
+            # Verify same instance
+            assert manager1 is manager2
             assert id(manager1) == id(manager2)
 
     def test_thread_safe_singleton(self):
-        """测试线程安全的单例实�?""
+        """Test thread-safe singleton instance"""
         instances = []
 
         def create_instance():
             with patch("zservices.services.background_service_manager.get_config"):
                 instances.append(BackgroundServiceManager())
 
-        # 创建多个线程同时创建实例
+        # Create multiple threads to create instances simultaneously
         threads = []
         for _ in range(5):
             thread = threading.Thread(target=create_instance)
             threads.append(thread)
             thread.start()
 
-        # 等待所有线程完�?        for thread in threads:
+        # Wait for all threads to complete
+        for thread in threads:
             thread.join()
 
-        # 验证所有实例都是同一�?        first_instance = instances[0]
+        # Verify all instances are the same instance
+        first_instance = instances[0]
         for instance in instances[1:]:
             assert instance is first_instance
 
     @patch("zservices.services.background_service_manager.get_config")
     def test_initialization_with_default_config(self, mock_get_config):
-        """测试使用默认配置初始�?""
+        """Test initialization with default configuration"""
         mock_get_config.return_value = {}
 
         with patch.object(BackgroundServiceManager, "_register_default_services") as mock_register:
             with patch.object(BackgroundServiceManager, "_start_monitor") as mock_start_monitor:
                 manager = BackgroundServiceManager()
 
-                # 验证默认服务被注�?                mock_register.assert_called_once()
+                # Verify default services are registered
+                mock_register.assert_called_once()
                 mock_start_monitor.assert_called_once()
                 assert hasattr(manager, "_services")
                 assert hasattr(manager, "_monitor_thread")
 
     def test_service_config_creation(self):
-        """测试服务配置创建"""
+        """Test service configuration creation"""
         config = ServiceConfig(
             service_id="test_service",
             service_type=ServiceType.DATA_UPDATE_SCHEDULER,
-            display_name="测试服务",
-            description="测试服务描述",
+            display_name="Test Service",
+            description="Test service description",
             auto_start=True,
             restart_policy=RestartPolicy.UNLESS_STOPPED,
             max_restart_attempts=3,
@@ -98,11 +103,11 @@ class TestBackgroundServiceManager:
         assert config.restart_policy == RestartPolicy.UNLESS_STOPPED
 
     def test_service_info_creation(self):
-        """测试服务信息创建"""
+        """Test service information creation"""
         config = ServiceConfig(
             service_id="test_service",
             service_type=ServiceType.DATA_UPDATE_SCHEDULER,
-            display_name="测试服务",
+            display_name="Test Service",
         )
 
         service_info = ServiceInfo(config)
@@ -114,7 +119,7 @@ class TestBackgroundServiceManager:
 
     @patch("zservices.services.background_service_manager.get_config")
     def test_register_service(self, mock_get_config):
-        """测试服务注册"""
+        """Test service registration"""
         mock_get_config.return_value = {}
 
         with patch.object(BackgroundServiceManager, "_start_monitor"):
@@ -123,49 +128,50 @@ class TestBackgroundServiceManager:
             config = ServiceConfig(
                 service_id="test_service",
                 service_type=ServiceType.DATA_UPDATE_SCHEDULER,
-                display_name="测试服务",
+                display_name="Test Service",
             )
 
             manager.register_service(config)
 
-            # 验证服务被注�?            assert "test_service" in manager._services
+            # Verify service is registered
+            assert "test_service" in manager._services
             assert manager._services["test_service"].config == config
 
     @patch("zservices.services.background_service_manager.get_config")
     def test_start_service_success(self, mock_get_config):
-        """测试成功启动服务"""
+        """Test successful service startup"""
         mock_get_config.return_value = {}
 
         with patch.object(BackgroundServiceManager, "_start_monitor"):
             manager = BackgroundServiceManager()
 
-            # 注册测试服务
+            # Register test service
             config = ServiceConfig(
                 service_id="test_service",
                 service_type=ServiceType.DATA_UPDATE_SCHEDULER,
-                display_name="测试服务",
+                display_name="Test Service",
             )
             manager.register_service(config)
 
-            # Mock服务实例创建
+            # Mock service instance creation
             mock_service = Mock()
             with patch.object(manager, "_create_service_instance", return_value=mock_service):
                 with patch.object(manager, "_run_service"):
-                    # Mock服务状态变化为RUNNING
+                    # Mock service status change to RUNNING
                     def mock_status_change(*args):
                         manager._services["test_service"].status = ServiceStatus.RUNNING
 
                     with patch("time.sleep", side_effect=mock_status_change):
                         result = manager.start_service("test_service")
 
-                        # 验证启动成功
+                        # Verify startup success
                         assert result is True
                         service_info = manager._services["test_service"]
                         assert service_info._service_instance == mock_service
 
     @patch("zservices.services.background_service_manager.get_config")
     def test_start_service_not_exists(self, mock_get_config):
-        """测试启动不存在的服务"""
+        """Test starting non-existent service"""
         mock_get_config.return_value = {}
 
         with patch.object(BackgroundServiceManager, "_start_monitor"):
@@ -173,42 +179,44 @@ class TestBackgroundServiceManager:
 
             result = manager.start_service("non_existent_service")
 
-            # 验证启动失败
+            # Verify startup failure
             assert result is False
 
     @patch("zservices.services.background_service_manager.get_config")
     def test_start_service_already_running(self, mock_get_config):
-        """测试启动已运行的服务"""
+        """Test starting already running service"""
         mock_get_config.return_value = {}
 
         with patch.object(BackgroundServiceManager, "_start_monitor"):
             manager = BackgroundServiceManager()
 
-            # 注册并设置服务为运行状�?            config = ServiceConfig(
+            # Register and set service to running status
+            config = ServiceConfig(
                 service_id="test_service",
                 service_type=ServiceType.DATA_UPDATE_SCHEDULER,
-                display_name="测试服务",
+                display_name="Test Service",
             )
             manager.register_service(config)
             manager._services["test_service"].status = ServiceStatus.RUNNING
 
             result = manager.start_service("test_service")
 
-            # 验证返回True(已运�?
+            # Verify return True (already running)
             assert result is True
 
     @patch("zservices.services.background_service_manager.get_config")
     def test_stop_service_success(self, mock_get_config):
-        """测试成功停止服务"""
+        """Test successful service stop"""
         mock_get_config.return_value = {}
 
         with patch.object(BackgroundServiceManager, "_start_monitor"):
             manager = BackgroundServiceManager()
 
-            # 注册并设置服务为运行状�?            config = ServiceConfig(
+            # Register and set service to running status
+            config = ServiceConfig(
                 service_id="test_service",
                 service_type=ServiceType.DATA_UPDATE_SCHEDULER,
-                display_name="测试服务",
+                display_name="Test Service",
             )
             manager.register_service(config)
             service_info = manager._services["test_service"]
@@ -218,36 +226,37 @@ class TestBackgroundServiceManager:
 
             result = manager.stop_service("test_service")
 
-            # 验证停止成功
+            # Verify stop success
             assert result is True
             assert service_info.status == ServiceStatus.STOPPED
 
     @patch("zservices.services.background_service_manager.get_config")
     def test_get_service_status(self, mock_get_config):
-        """测试获取服务状�?""
+        """Test getting service status"""
         mock_get_config.return_value = {}
 
         with patch.object(BackgroundServiceManager, "_start_monitor"):
             manager = BackgroundServiceManager()
 
-            # 注册测试服务
+            # Register test service
             config = ServiceConfig(
                 service_id="test_service",
                 service_type=ServiceType.DATA_UPDATE_SCHEDULER,
-                display_name="测试服务",
+                display_name="Test Service",
             )
             manager.register_service(config)
 
             status = manager.get_service_status("test_service")
 
-            # 验证状态信�?            assert status is not None
+            # Verify status information
+            assert status is not None
             assert "service_id" in status
             assert "status" in status
             assert status["service_id"] == "test_service"
 
     @patch("zservices.services.background_service_manager.get_config")
     def test_get_service_status_not_exists(self, mock_get_config):
-        """测试获取不存在服务的状�?""
+        """Test getting non-existent service status"""
         mock_get_config.return_value = {}
 
         with patch.object(BackgroundServiceManager, "_start_monitor"):
@@ -255,45 +264,46 @@ class TestBackgroundServiceManager:
 
             status = manager.get_service_status("non_existent_service")
 
-            # 验证返回None
+            # Verify return None
             assert status is None
 
     @patch("zservices.services.background_service_manager.get_config")
     def test_get_all_services_status(self, mock_get_config):
-        """测试获取所有服务状�?""
+        """Test getting all services status"""
         mock_get_config.return_value = {}
 
         with patch.object(BackgroundServiceManager, "_start_monitor"):
             manager = BackgroundServiceManager()
 
-            # 注册多个测试服务
+            # Register multiple test services
             for i in range(3):
                 config = ServiceConfig(
                     service_id=f"test_service_{i}",
                     service_type=ServiceType.DATA_UPDATE_SCHEDULER,
-                    display_name=f"测试服务{i}",
+                    display_name=f"Test Service{i}",
                 )
                 manager.register_service(config)
 
             all_status = manager.get_all_services_status()
 
-            # 验证返回所有服务状�?            assert len(all_status) >= 3  # 可能包含默认服务
+            # Verify return all services status
+            assert len(all_status) >= 3  # May contain default service
             for i in range(3):
                 assert f"test_service_{i}" in all_status
 
     @patch("zservices.services.background_service_manager.get_config")
     def test_restart_service(self, mock_get_config):
-        """测试重启服务"""
+        """Test restart service"""
         mock_get_config.return_value = {}
 
         with patch.object(BackgroundServiceManager, "_start_monitor"):
             manager = BackgroundServiceManager()
 
-            # 注册测试服务
+            # Register test service
             config = ServiceConfig(
                 service_id="test_service",
                 service_type=ServiceType.DATA_UPDATE_SCHEDULER,
-                display_name="测试服务",
+                display_name="Test Service",
             )
             manager.register_service(config)
 
@@ -301,30 +311,30 @@ class TestBackgroundServiceManager:
                 with patch.object(manager, "start_service", return_value=True) as mock_start:
                     result = manager.restart_service("test_service")
 
-                    # 验证重启成功
+                    # Verify restart success
                     assert result is True
                     mock_stop.assert_called_once_with("test_service")
                     mock_start.assert_called_once_with("test_service")
 
     @patch("zservices.services.background_service_manager.get_config")
     def test_start_all_auto_services(self, mock_get_config):
-        """测试启动所有自动启动服�?""
+        """Test start all auto services"""
         mock_get_config.return_value = {}
 
         with patch.object(BackgroundServiceManager, "_start_monitor"):
             manager = BackgroundServiceManager()
 
-            # 注册自动启动和非自动启动服务
+            # Register auto service and manual service
             auto_config = ServiceConfig(
                 service_id="auto_service",
                 service_type=ServiceType.DATA_UPDATE_SCHEDULER,
-                display_name="自动服务",
+                display_name="Auto Service",
                 auto_start=True,
             )
             manual_config = ServiceConfig(
                 service_id="manual_service",
                 service_type=ServiceType.TRAINING_SCHEDULER,
-                display_name="手动服务",
+                display_name="Manual Service",
                 auto_start=False,
             )
 
@@ -334,64 +344,65 @@ class TestBackgroundServiceManager:
             with patch.object(manager, "start_service", return_value=True):
                 results = manager.start_all_auto_services()
 
-                # 验证只启动自动启动服�?                assert "auto_service" in results
+                # Verify only auto services are started
+                assert "auto_service" in results
                 assert results["auto_service"] is True
 
     @patch("zservices.services.background_service_manager.get_config")
     def test_stop_all_services(self, mock_get_config):
-        """测试停止所有服�?""
+        """Test stop all services"""
         mock_get_config.return_value = {}
 
         with patch.object(BackgroundServiceManager, "_start_monitor"):
             manager = BackgroundServiceManager()
 
-            # 注册测试服务
+            # Register test service
             config = ServiceConfig(
                 service_id="test_service",
                 service_type=ServiceType.DATA_UPDATE_SCHEDULER,
-                display_name="测试服务",
+                display_name="Test Service",
             )
             manager.register_service(config)
 
             with patch.object(manager, "stop_service", return_value=True):
                 results = manager.stop_all_services()
 
-                # 验证所有服务被停止
+                # Verify all services are stopped
                 assert "test_service" in results
                 assert results["test_service"] is True
 
     @patch("zservices.services.background_service_manager.get_config")
     def test_service_dependency_check(self, mock_get_config):
-        """测试服务依赖检�?""
+        """Test service dependency check"""
         mock_get_config.return_value = {}
 
         with patch.object(BackgroundServiceManager, "_start_monitor"):
             manager = BackgroundServiceManager()
 
-            # 注册依赖服务
+            # Register dependency service
             dep_config = ServiceConfig(
                 service_id="dependency_service",
                 service_type=ServiceType.DATA_UPDATE_SCHEDULER,
-                display_name="依赖服务",
+                display_name="Dependency Service",
             )
             main_config = ServiceConfig(
                 service_id="main_service",
                 service_type=ServiceType.TRAINING_SCHEDULER,
-                display_name="主服�?,
+                display_name="Main Service",
                 dependencies=["dependency_service"],
             )
 
             manager.register_service(dep_config)
             manager.register_service(main_config)
 
-            # 尝试启动主服�?依赖服务未启�?
+            # Try to start main service (dependency service not started)
             result = manager.start_service("main_service")
 
-            # 验证启动失败(依赖未满�?
+            # Verify start failure (dependency not met)
             assert result is False
 
     def test_service_status_enum(self):
-        """测试服务状态枚�?""
+        """Test service status enum"""
         assert ServiceStatus.STOPPED.value == "stopped"
         assert ServiceStatus.STARTING.value == "starting"
         assert ServiceStatus.RUNNING.value == "running"
@@ -399,13 +410,13 @@ class TestBackgroundServiceManager:
         assert ServiceStatus.ERROR.value == "error"
 
     def test_service_type_enum(self):
-        """测试服务类型枚举"""
+        """Test service type enum"""
         assert ServiceType.DATA_UPDATE_SCHEDULER.value == "data_update_scheduler"
         assert ServiceType.TRAINING_SCHEDULER.value == "training_scheduler"
         assert ServiceType.SYSTEM_MONITOR.value == "system_monitor"
 
     def test_restart_policy_enum(self):
-        """测试重启策略枚举"""
+        """Test restart policy enum"""
         assert RestartPolicy.NEVER.value == "never"
         assert RestartPolicy.ON_FAILURE.value == "on_failure"
         assert RestartPolicy.UNLESS_STOPPED.value == "unless_stopped"

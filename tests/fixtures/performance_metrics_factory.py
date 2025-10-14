@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-PerformanceMetrics测试数据工厂
+PerformanceMetrics test data factory
 
-提供统一�?0字段PerformanceMetrics测试数据创建和验证功能：
-1. 预设场景数据（默认、真实、高性能、低性能�?
-2. 自定义数据创�?
-3. 批量数据生成
-4. 数据验证功能
+Provide unified 40-field PerformanceMetrics test data creation and validation functions:
+1. Preset scenario data (default, realistic, high performance, low performance)
+2. Custom data creation
+3. Batch data generation
+4. Data validation functions
 """
 
 from collections.abc import Mapping
@@ -16,60 +16,60 @@ from contracts.unified_evaluator_schema import PerformanceMetrics
 
 
 class PerformanceMetricsFactory:
-    """PerformanceMetrics测试数据工厂"""
+    """PerformanceMetrics test data factory"""
 
     REQUIRED_FIELDS = list(PerformanceMetrics.field_names())
 
-    # 默认值配�?
+    # Default value configuration
     DEFAULT_VALUES = {
-        # 基础收益指标
+        # Basic return metrics
         "total_return": 0.0,
         "annualized_return": 0.0,
         "max_drawdown": 0.0,
         "sharpe_ratio": 0.0,
-        # 风险指标
+        # Risk metrics
         "volatility": 0.0,
         "downside_deviation": 0.0,
         "var_95": 0.0,
         "cvar_95": 0.0,
         "beta": 0.0,
         "alpha": 0.0,
-        # 比率指标
+        # Ratio metrics
         "information_ratio": 0.0,
         "calmar_ratio": 0.0,
         "sortino_ratio": 0.0,
-        # 交易指标
+        # Trading metrics
         "win_rate": 0.0,
         "profit_factor": 0.0,
         "stability_score": 0.0,
         "consistency_score": 0.0,
-        # 交易统计
+        # Trading statistics
         "total_trades": 0,
         "winning_trades": 0,
         "losing_trades": 0,
         "avg_trade_duration": 0.0,
-        # 跟踪指标
+        # Tracking metrics
         "tracking_error": 0.0,
-        # 适应性指�?
+        # Adaptation metrics
         "volatility_adaptation": 0.0,
         "trend_adaptation": 0.0,
         "trade_efficiency": 0.0,
         "position_efficiency": 0.0,
-        # 创新指标
+        # Innovation metrics
         "novelty_score": 0.0,
         "diversity_score": 0.0,
         "innovation_index": 0.0,
-        # 强化学习指标
+        # Reinforcement learning metrics
         "mean_reward": 0.0,
         "std_reward": 0.0,
         "policy_entropy": 0.0,
         "value_loss": 0.0,
         "policy_loss": 0.0,
-        # 综合指标
+        # Comprehensive metrics
         "overall_fitness": 0.0,
     }
 
-    # 真实市场表现的典型�?
+    # Typical values for realistic market performance
     REALISTIC_VALUES = {
         "total_return": 0.15,
         "annualized_return": 0.12,
@@ -108,7 +108,7 @@ class PerformanceMetricsFactory:
         "overall_fitness": 0.72,
     }
 
-    # 高性能策略的典型�?
+    # Typical values for high-performance strategies
     HIGH_PERFORMANCE_VALUES = {
         "total_return": 0.35,
         "annualized_return": 0.28,
@@ -149,30 +149,30 @@ class PerformanceMetricsFactory:
 
     @classmethod
     def create_from_dict(cls, values: Mapping[str, Any]) -> PerformanceMetrics:
-        """从字典创建PerformanceMetrics实例"""
-        # 使用默认值填充缺失字�?
+        """Create PerformanceMetrics instance from dictionary"""
+        # Use default values to fill missing fields
         complete_values = cls.DEFAULT_VALUES.copy()
         complete_values.update(values)
         return PerformanceMetrics(**complete_values)
 
     @classmethod
     def create_default(cls) -> PerformanceMetrics:
-        """创建默认值实�?""
+        """Create default value instance"""
         return PerformanceMetrics(**cls.DEFAULT_VALUES)
 
     @classmethod
     def create_realistic(cls) -> PerformanceMetrics:
-        """创建真实场景实例"""
+        """Create realistic scenario instance"""
         return PerformanceMetrics(**cls.REALISTIC_VALUES)
 
     @classmethod
     def create_high_performance(cls) -> PerformanceMetrics:
-        """创建高性能场景实例"""
+        """Create high performance scenario instance"""
         return PerformanceMetrics(**cls.HIGH_PERFORMANCE_VALUES)
 
     @classmethod
     def create_low_performance(cls) -> PerformanceMetrics:
-        """创建低性能场景实例"""
+        """Create low performance scenario instance"""
         low_values = cls.DEFAULT_VALUES.copy()
         low_values.update({
             "total_return": -0.15,
@@ -187,23 +187,23 @@ class PerformanceMetricsFactory:
 
     @classmethod
     def create_batch(cls, count: int, scenario: str = "realistic") -> list[PerformanceMetrics]:
-        """批量创建实例"""
+        """Batch create instances"""
         scenario_map = {
             "default": cls.create_default,
             "realistic": cls.create_realistic,
             "high_performance": cls.create_high_performance,
             "low_performance": cls.create_low_performance,
         }
-        
+
         if scenario not in scenario_map:
-            raise ValueError(f"未知场景: {scenario}")
-        
+            raise ValueError(f"Unknown scenario: {scenario}")
+
         creator = scenario_map[scenario]
         return [creator() for _ in range(count)]
 
     @classmethod
     def validate_completeness(cls, metrics: PerformanceMetrics) -> bool:
-        """验证字段完整�?""
+        """Validate field completeness"""
         for field in cls.REQUIRED_FIELDS:
             if not hasattr(metrics, field):
                 return False
@@ -211,43 +211,43 @@ class PerformanceMetricsFactory:
 
     @classmethod
     def get_field_names(cls) -> list[str]:
-        """获取所有字段名"""
+        """Get all field names"""
         return cls.REQUIRED_FIELDS.copy()
 
     @classmethod
     def get_int_fields(cls) -> set[str]:
-        """获取整数类型字段"""
+        """Get integer type fields"""
         return {
             "total_trades",
-            "winning_trades", 
+            "winning_trades",
             "losing_trades"
         }
 
     @classmethod
     def get_float_fields(cls) -> set[str]:
-        """获取浮点数类型字�?""
+        """Get float type fields"""
         return set(cls.REQUIRED_FIELDS) - cls.get_int_fields()
 
-    # 预定义测试场�?
+    # Predefined test scenarios
     TEST_SCENARIOS = [
         {
             "name": "default",
-            "description": "默认零值场�?,
+            "description": "Default zero value scenario",
             "creator": lambda: PerformanceMetricsFactory.create_default(),
         },
         {
             "name": "realistic",
-            "description": "真实市场表现场景",
+            "description": "Realistic market performance scenario",
             "creator": lambda: PerformanceMetricsFactory.create_realistic(),
         },
         {
             "name": "high_performance",
-            "description": "高性能策略场景",
+            "description": "High performance strategy scenario",
             "creator": lambda: PerformanceMetricsFactory.create_high_performance(),
         },
         {
-            "name": "low_performance", 
-            "description": "低性能策略场景",
+            "name": "low_performance",
+            "description": "Low performance strategy scenario",
             "creator": lambda: PerformanceMetricsFactory.create_low_performance(),
         },
     ]

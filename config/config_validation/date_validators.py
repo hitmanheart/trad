@@ -12,7 +12,7 @@ class DateValidator:
 
     def __init__(self, default_format: str = "%Y-%m-%d"):
         """初始化日期验证器
-        
+
         Args:
             default_format: 默认日期格式
 
@@ -23,12 +23,12 @@ class DateValidator:
                            date_fields: list[str],
                            date_format: str | None = None) -> list[str]:
         """验证日期格式
-        
+
         Args:
             config: 配置数据
             date_fields: 日期字段列表
             date_format: 日期格式，默认使用初始化时的格式
-            
+
         Returns:
             错误信息列表
 
@@ -52,12 +52,12 @@ class DateValidator:
                           date_pairs: list[tuple[str, str]],
                           date_format: str | None = None) -> list[str]:
         """验证日期先后顺序
-        
+
         Args:
             config: 配置数据
             date_pairs: 日期对列表 [(开始日期字段, 结束日期字段), ...]
             date_format: 日期格式，默认使用初始化时的格式
-            
+
         Returns:
             错误信息列表
 
@@ -93,14 +93,14 @@ class DateValidator:
                           max_date: str | None = None,
                           date_format: str | None = None) -> list[str]:
         """验证日期范围
-        
+
         Args:
             config: 配置数据
             field: 日期字段名
             min_date: 最小日期（字符串格式）
             max_date: 最大日期（字符串格式）
             date_format: 日期格式，默认使用初始化时的格式
-            
+
         Returns:
             错误信息列表
 
@@ -134,12 +134,12 @@ class DateValidator:
                              date_fields: list[str],
                              date_format: str | None = None) -> list[str]:
         """验证是否为工作日
-        
+
         Args:
             config: 配置数据
             date_fields: 需要验证的日期字段列表
             date_format: 日期格式，默认使用初始化时的格式
-            
+
         Returns:
             错误信息列表
 

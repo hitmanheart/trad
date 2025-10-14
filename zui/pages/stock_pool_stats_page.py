@@ -53,18 +53,56 @@ class StockPoolStatsPage(BasePage):
         # 模拟数据管理器
         _ = self._get_mock_data_manager()
 
+    def _render_metrics_grid(
+        self,
+        title: str | None,
+        metrics_data: list[dict[str, Any]],
+        num_columns: int = 4,
+    ) -> None:
+        """渲染数据驱动的指标网格
+
+        Args:
+            title: 网格标题，为None时不显示标题
+            metrics_data: 指标数据列表，每个元素包含label、value等字段
+            num_columns: 列数
+        """
+        if title:
+            st.subheader(title)
+
+        # 创建列布局
+        cols = st.columns(num_columns)
+
+        for i, metric in enumerate(metrics_data):
+            col_index = i % num_columns
+            with cols[col_index]:
+                # 支持metric类型的指标
+                if metric.get("type") == "metric" or "type" not in metric:
+                    st.metric(
+                        label=metric["label"],
+                        value=metric["value"],
+                        delta=metric.get("delta"),
+                        help=metric.get("help"),
+                    )
+                # 支持chart类型的指标
+                elif metric.get("type") == "chart":
+                    st.subheader(metric["label"])
+                    if "chart_data" in metric:
+                        st.plotly_chart(metric["chart_data"], use_container_width=True)
+
     def render_content(self) -> None:
         """渲染股票池统计主界面"""
         try:
             st.title(self.title)
 
             # 创建标签页
-            tab1, tab2, tab3, tab4 = st.tabs([
-                "📈 基础统计",
-                "🔍 行业分析",
-                "📊 性能分析",
-                "⚙️ 池管理",
-            ])
+            tab1, tab2, tab3, tab4 = st.tabs(
+                [
+                    "📈 基础统计",
+                    "🔍 行业分析",
+                    "📊 性能分析",
+                    "⚙️ 池管理",
+                ]
+            )
 
             with tab1:
                 self._render_basic_stats()
@@ -87,51 +125,80 @@ class StockPoolStatsPage(BasePage):
         try:
             st.subheader("📈 股票池基础统计")
 
-            # 总体概览
-            col1, col2, col3, col4 = st.columns(4)
+            # 总体概览 - 使用数据驱动的指标网格
+            overview_data = [
+                {
+                    "label": "股票总数",
+                    "value": "1,256",
+                    "delta": "↗️ 23",
+                    "help": "股票池中的股票总数量",
+                },
+                {
+                    "label": "活跃股票",
+                    "value": "1,089",
+                    "delta": "↗️ 15",
+                    "help": "当前活跃交易的股票数量",
+                },
+                {
+                    "label": "平均市值",
+                    "value": "125.6亿",
+                    "delta": "↗️ 8.5%",
+                    "help": "股票池中股票的平均市值",
+                },
+                {
+                    "label": "总市值",
+                    "value": "15.8万亿",
+                    "delta": "↗️ 12.3%",
+                    "help": "股票池总市值",
+                },
+            ]
 
-            with col1:
-                st.metric("股票总数", "1,256", "↗️ 23")
-
-            with col2:
-                st.metric("活跃股票", "1,089", "↗️ 15")
-
-            with col3:
-                st.metric("平均市值", "125.6亿", "↗️ 8.5%")
-
-            with col4:
-                st.metric("总市值", "15.8万亿", "↗️ 12.3%")
+            self._render_metrics_grid(
+                title=None,  # 已在上级容器中有标题
+                metrics_data=overview_data,
+                num_columns=4,
+            )
 
             # 股票池选择
-            col_left, col_right = st.columns([1, 2])
+            pool_selection_config = {
+                "columns": [1, 2],
+                "left_content": {
+                    "pool_options": [
+                        "全部股票池",
+                        "主板股票池",
+                        "创业板股票池",
+                        "科创板股票池",
+                        "北交所股票池",
+                        "自定义股票池",
+                    ],
+                    "time_range_default": (datetime.now() - timedelta(days=30), datetime.now()),
+                    "stat_dimensions": {
+                        "options": ["市值", "行业", "地区", "概念", "风格"],
+                        "default": ["市值", "行业"],
+                    },
+                },
+            }
 
-            with col_left:
-                pool_options = [
-                    "全部股票池",
-                    "主板股票池",
-                    "创业板股票池",
-                    "科创板股票池",
-                    "北交所股票池",
-                    "自定义股票池",
-                ]
+            selection_cols = st.columns(pool_selection_config["columns"])
 
-                st.selectbox("选择股票池", pool_options)
+            with selection_cols[0]:
+                st.selectbox("选择股票池", pool_selection_config["left_content"]["pool_options"])
 
                 # 时间范围选择
                 st.date_input(
                     "统计时间范围",
-                    value=(datetime.now() - timedelta(days=30), datetime.now()),
+                    value=pool_selection_config["left_content"]["time_range_default"],
                     max_value=datetime.now(),
                 )
 
                 # 统计维度
                 stat_dimensions = st.multiselect(
                     "统计维度",
-                    ["市值", "行业", "地区", "概念", "风格"],
-                    default=["市值", "行业"],
+                    pool_selection_config["left_content"]["stat_dimensions"]["options"],
+                    default=pool_selection_config["left_content"]["stat_dimensions"]["default"],
                 )
 
-            with col_right:
+            with selection_cols[1]:
                 # 市值分布图
                 market_cap_data = {
                     "市值区间": ["<50亿", "50-100亿", "100-500亿", "500-1000亿", ">1000亿"],
@@ -201,9 +268,15 @@ class StockPoolStatsPage(BasePage):
 
                 market_cap_stats = pd.DataFrame(market_cap_data)
 
-                col1, col2 = st.columns(2)
+                market_cap_layout_config = {
+                    "columns": 2,
+                    "left_content": "bar_chart",
+                    "right_content": "data_table",
+                }
 
-                with col1:
+                market_cap_cols = st.columns(market_cap_layout_config["columns"])
+
+                with market_cap_cols[0]:
                     # 柱状图
                     fig_bar = px.bar(
                         market_cap_stats,
@@ -213,7 +286,7 @@ class StockPoolStatsPage(BasePage):
                     )
                     st.plotly_chart(fig_bar, use_container_width=True)
 
-                with col2:
+                with market_cap_cols[1]:
                     # 数据表格
                     _ = st.dataframe(market_cap_stats, use_container_width=True)
 
@@ -250,9 +323,18 @@ class StockPoolStatsPage(BasePage):
             with col1:
                 industries = [
                     "全部行业",
-                    "电子", "医药生物", "化工", "机械设备",
-                    "计算机", "电力设备", "汽车", "食品饮料",
-                    "银行", "非银金融", "房地产", "建筑材料",
+                    "电子",
+                    "医药生物",
+                    "化工",
+                    "机械设备",
+                    "计算机",
+                    "电力设备",
+                    "汽车",
+                    "食品饮料",
+                    "银行",
+                    "非银金融",
+                    "房地产",
+                    "建筑材料",
                 ]
 
                 selected_industry = st.selectbox("选择行业", industries)
@@ -295,9 +377,15 @@ class StockPoolStatsPage(BasePage):
                 st.subheader(f"📊 {selected_industry} 行业详细分析")
 
                 # 行业内股票排行
-                col_left, col_right = st.columns(2)
+                industry_ranking_config = {
+                    "columns": 2,
+                    "left_content": "market_cap_ranking",
+                    "right_content": "gain_ranking"
+                }
 
-                with col_left:
+                industry_cols = st.columns(industry_ranking_config["columns"])
+
+                with industry_cols[0]:
                     st.subheader("🏆 市值排行榜")
 
                     top_stocks = [
@@ -338,7 +426,7 @@ class StockPoolStatsPage(BasePage):
                         st.write(f"{i}. **{stock['股票名称']}** ({stock['股票代码']})")
                         st.write(f"   市值: {stock['市值']} {change_color} {stock['涨跌幅']}")
 
-                with col_right:
+                with industry_cols[1]:
                     st.subheader("📈 涨幅排行榜")
 
                     top_gainers = [
@@ -401,28 +489,53 @@ class StockPoolStatsPage(BasePage):
         try:
             st.subheader("📊 股票池性能分析")
 
-            # 性能概览
-            col1, col2, col3, col4 = st.columns(4)
+            # 性能概览 - 使用数据驱动的指标网格
+            performance_data = [
+                {
+                    "label": "累计收益率",
+                    "value": "15.6%",
+                    "delta": "↗️ 2.3%",
+                    "help": "股票池累计收益率",
+                },
+                {
+                    "label": "年化收益率",
+                    "value": "18.9%",
+                    "delta": "↗️ 1.8%",
+                    "help": "年化收益率",
+                },
+                {
+                    "label": "最大回撤",
+                    "value": "-8.2%",
+                    "delta": "↘️ 0.5%",
+                    "help": "历史最大回撤",
+                },
+                {
+                    "label": "夏普比率",
+                    "value": "1.45",
+                    "delta": "↗️ 0.12",
+                    "help": "风险调整后收益指标",
+                },
+            ]
 
-            with col1:
-                st.metric("累计收益率", "15.6%", "↗️ 2.3%")
-
-            with col2:
-                st.metric("年化收益率", "18.9%", "↗️ 1.8%")
-
-            with col3:
-                st.metric("最大回撤", "-8.2%", "↘️ 0.5%")
-
-            with col4:
-                st.metric("夏普比率", "1.45", "↗️ 0.12")
+            self._render_metrics_grid(
+                title=None,  # 已在上级容器中有标题
+                metrics_data=performance_data,
+                num_columns=4,
+            )
 
             # 性能图表
-            col_left, col_right = st.columns(2)
+            performance_chart_config = {
+                "columns": 2,
+                "left_content": "nav_curve",
+                "right_content": "risk_return_scatter",
+            }
 
-            with col_left:
+            perf_chart_cols = st.columns(performance_chart_config["columns"])
+
+            with perf_chart_cols[0]:
                 # 净值曲线
                 dates = pd.date_range(
-                    start=datetime.now()-timedelta(days=365),
+                    start=datetime.now() - timedelta(days=365),
                     end=datetime.now(),
                     freq="D",
                 )
@@ -444,11 +557,23 @@ class StockPoolStatsPage(BasePage):
                 )
                 st.plotly_chart(fig_nav, use_container_width=True)
 
-            with col_right:
+            with perf_chart_cols[1]:
                 # 收益分布
                 monthly_returns = np.random.normal(0.015, 0.05, 12)
-                months = ["1月", "2月", "3月", "4月", "5月", "6月",
-                         "7月", "8月", "9月", "10月", "11月", "12月"]
+                months = [
+                    "1月",
+                    "2月",
+                    "3月",
+                    "4月",
+                    "5月",
+                    "6月",
+                    "7月",
+                    "8月",
+                    "9月",
+                    "10月",
+                    "11月",
+                    "12月",
+                ]
 
                 fig_returns = px.bar(
                     x=months,
@@ -479,7 +604,7 @@ class StockPoolStatsPage(BasePage):
                 # 回撤分析
                 drawdown_data = np.random.uniform(-0.1, 0, 100)
                 drawdown_dates = pd.date_range(
-                    start=datetime.now()-timedelta(days=100),
+                    start=datetime.now() - timedelta(days=100),
                     end=datetime.now(),
                     freq="D",
                 )
@@ -616,10 +741,19 @@ class StockPoolStatsPage(BasePage):
                 # 统计信息
                 st.subheader("📊 统计信息")
 
-                st.metric("总股票池数", "4")
-                st.metric("活跃股票池", "3")
-                st.metric("总股票数", "1,256")
-                st.metric("去重股票数", "1,089")
+                # 管理统计 - 使用数据驱动的指标网格
+                management_stats_data = [
+                    {"label": "总股票池数", "value": "4"},
+                    {"label": "活跃股票池", "value": "3"},
+                    {"label": "总股票数", "value": "1,256"},
+                    {"label": "去重股票数", "value": "1,089"},
+                ]
+
+                self._render_metrics_grid(
+                    title=None,  # 已在上级容器中有标题
+                    metrics_data=management_stats_data,
+                    num_columns=1,
+                )
 
             # 股票池详情
             st.subheader("🔍 股票池详情")
@@ -734,6 +868,7 @@ class StockPoolStatsPage(BasePage):
 
     def _get_mock_data_manager(self):
         """获取模拟数据管理器"""
+
         class MockDataManager:
             def get_pool_stats(self):
                 return {
@@ -757,8 +892,7 @@ class StockPoolStatsPage(BasePage):
 
 # 兼容旧入口的股票池统计渲染函数
 def render_stock_pool_stats() -> None:
-    """兼容旧入口的股票池统计渲染函数
-    """
+    """兼容旧入口的股票池统计渲染函数"""
     page = StockPoolStatsPage()
     page.render()
 

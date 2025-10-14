@@ -1,9 +1,12 @@
-"""DataLoaderFactory单元测试
+"""DataLoaderFactory unit tests
 
-测试数据加载器工厂模式的核心功能:
-- 单例模式实现
-- 加载器类注册和管�?- 实例创建和缓�?- 配置管理
-- 线程安全�?"""
+Test core functionality of data loader factory pattern:
+- Singleton pattern implementation
+- Loader class registration and management
+- Instance creation and caching
+- Configuration management
+- Thread safety
+"""
 
 import threading
 import unittest
@@ -21,7 +24,7 @@ from zinfra.persistence.data_loader_factory import (
 
 
 class MockDataLoader(BaseDataLoader):
-    """模拟数据加载器，用于测试"""
+    """Mock data loader for testing"""
 
     def __init__(self, config: dict[str, Any] | None = None, **kwargs: Any) -> None:
         super().__init__(config=config, **kwargs)
@@ -35,28 +38,28 @@ class MockDataLoader(BaseDataLoader):
         end_date: str | None = None,
         **kwargs: Any,
     ) -> pd.DataFrame:
-        """模拟数据加载"""
+        """Mock data loading"""
         return pd.DataFrame({"symbol": [symbol], "price": [100.0]})
 
     def _initialize(self, **kwargs: Any) -> None:
-        """初始化方法实�?""
+        """Initialize method implementation"""
         pass
 
     def _validate_config_impl(self) -> None:
-        """配置验证实现"""
+        """Config validation implementation"""
         pass
 
     def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
-        """配置更新处理实现"""
+        """Config update handler implementation"""
         pass
 
     def _perform_health_check(self) -> dict[str, Any]:
-        """健康检查实�?""
+        """Health check implementation"""
         return {"status": "ok"}
 
 
 class AnotherMockDataLoader(BaseDataLoader):
-    """另一个模拟数据加载器，用于测试多类型注册"""
+    """Another mock data loader for testing multi-type registration"""
 
     def __init__(self, config: dict[str, Any] | None = None, **kwargs: Any) -> None:
         super().__init__(config=config, **kwargs)
@@ -70,214 +73,230 @@ class AnotherMockDataLoader(BaseDataLoader):
         end_date: str | None = None,
         **kwargs: Any,
     ) -> pd.DataFrame:
-        """模拟数据加载"""
+        """Mock data loading"""
         return pd.DataFrame({"symbol": [symbol], "price": [200.0]})
 
     def _initialize(self, **kwargs: Any) -> None:
-        """初始化方法实�?""
+        """Initialize method implementation"""
         pass
 
     def _validate_config_impl(self) -> None:
-        """配置验证实现"""
+        """Config validation implementation"""
         pass
 
     def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
-        """配置更新处理实现"""
+        """Config update handler implementation"""
         pass
 
     def _perform_health_check(self) -> dict[str, Any]:
-        """健康检查实�?""
+        """Health check implementation"""
         return {"status": "ok"}
 
 
 class TestDataLoaderFactory(unittest.TestCase):
-    """DataLoaderFactory测试�?""
+    """DataLoaderFactory test suite"""
 
     def setUp(self) -> None:
-        """测试前准�?""
-        # 重置工厂实例以确保测试隔�?        DataLoaderFactory._instance = None
+        """Test setup"""
+        # Reset factory instance to ensure test isolation
+        DataLoaderFactory._instance = None
 
-        # 清理全局实例
+        # Clear global instance
         import zinfra.persistence.data_loader_factory as factory_module
 
         factory_module._factory_instance = None
 
-        # 获取工厂实例并清理内部状�?        factory = get_data_loader_factory()
+        # Get factory instance and clear internal state
+        factory = get_data_loader_factory()
         factory._loaders.clear()
         factory._loader_classes.clear()
         factory._default_configs.clear()
-        
-        # 重新注册默认加载器（因为清理了_loader_classes�?        factory._register_default_loaders()
+
+        # Re-register default loaders (since we cleared _loader_classes)
+        factory._register_default_loaders()
 
     def tearDown(self) -> None:
-        """测试后清�?""
-        # 获取工厂实例并清理内部状�?        try:
+        """Test cleanup"""
+        # Get factory instance and clear internal state
+        try:
             factory = get_data_loader_factory()
             factory._loaders.clear()
             factory._loader_classes.clear()
             factory._default_configs.clear()
         except Exception:
-            # 忽略清理过程中的异常
+            # Ignore exceptions during cleanup
             pass
 
-        # 重置工厂实例
+        # Reset factory instance
         DataLoaderFactory._instance = None
 
-        # 清理全局实例
+        # Clear global instance
         import zinfra.persistence.data_loader_factory as factory_module
 
         factory_module._factory_instance = None
 
     def test_singleton_pattern(self) -> None:
-        """测试单例模式"""
+        """Test singleton pattern"""
         factory1 = get_data_loader_factory()
         factory2 = get_data_loader_factory()
 
-        # 验证是同一个实�?        self.assertIs(factory1, factory2)
+        # Verify same instance
+        self.assertIs(factory1, factory2)
         self.assertEqual(id(factory1), id(factory2))
 
     def test_singleton_thread_safety(self) -> None:
-        """测试单例模式的线程安全�?""
+        """Test thread safety of singleton pattern"""
         instances = []
 
         def create_factory() -> None:
             instances.append(get_data_loader_factory())
 
-        # 创建多个线程同时创建工厂实例
+        # Create multiple threads to create factory instances simultaneously
         threads = []
         for _ in range(10):
             thread = threading.Thread(target=create_factory)
             threads.append(thread)
             thread.start()
 
-        # 等待所有线程完�?        for thread in threads:
+        # Wait for all threads to complete
+        for thread in threads:
             thread.join()
 
-        # 验证所有实例都是同一�?        first_instance = instances[0]
+        # Verify all instances are the same
+        first_instance = instances[0]
         for instance in instances[1:]:
             self.assertIs(instance, first_instance)
 
     def test_register_loader_class(self) -> None:
-        """测试注册加载器类"""
+        """Test loader class registration"""
         factory = get_data_loader_factory()
 
-        # 注册加载器类
+        # Register loader class
         config = {"test": "config"}
         factory.register_loader_class("mock", MockDataLoader, config)
 
-        # 验证注册成功
+        # Verify registration success
         self.assertIn("mock", factory._loader_classes)
         self.assertEqual(factory._loader_classes["mock"], MockDataLoader)
         self.assertEqual(factory._default_configs["mock"], config)
 
     def test_register_loader_class_without_config(self) -> None:
-        """测试注册加载器类（不提供默认配置�?""
+        """Test loader class registration without default config"""
         factory = get_data_loader_factory()
 
-        # 注册不带默认配置的加载器
+        # Register loader without default config
         factory.register_loader_class("test", MockDataLoader)
 
-        # 验证注册成功
+        # Verify registration success
         self.assertIn("test", factory._loader_classes)
 
-        # 验证默认配置为空
+        # Verify default config is empty
         default_config = factory.get_default_config("test")
         self.assertEqual(default_config, {})
 
     def test_get_loader_new_instance(self) -> None:
-        """测试获取新的加载器实�?""
+        """Test getting new loader instance"""
         factory = get_data_loader_factory()
         factory.register_loader_class("mock", MockDataLoader)
 
-        # 获取加载器实�?        loader = factory.get_loader("mock")
+        # Get loader instance
+        loader = factory.get_loader("mock")
 
-        # 验证实例类型
+        # Verify instance type
         self.assertIsInstance(loader, MockDataLoader)
         self.assertIsInstance(loader, BaseDataLoader)
 
     def test_get_loader_with_config(self) -> None:
-        """测试使用配置获取加载器实�?""
+        """Test getting loader instance with config"""
         factory = get_data_loader_factory()
         factory.register_loader_class("mock", MockDataLoader)
 
-        # 使用配置获取实例
+        # Get instance with config
         config = {"custom": "value"}
         loader = factory.get_loader("mock", config)
 
-        # 验证配置传�?        self.assertIsNotNone(loader)
+        # Verify config passed
+        self.assertIsNotNone(loader)
         self.assertIsInstance(loader, MockDataLoader)
-        # 类型断言确保loader不为None且是MockDataLoader类型
+        # Type assertion to ensure loader is not None and is MockDataLoader type
         assert isinstance(loader, MockDataLoader)
         self.assertEqual(loader.init_config, config)
 
     def test_get_loader_cached_instance(self) -> None:
-        """测试获取缓存的加载器实例"""
+        """Test getting cached loader instance"""
         factory = get_data_loader_factory()
         factory.register_loader_class("mock", MockDataLoader)
 
-        # 第一次获�?        loader1 = factory.get_loader("mock")
+        # First get
+        loader1 = factory.get_loader("mock")
 
-        # 第二次获取（应该返回缓存实例�?        loader2 = factory.get_loader("mock")
+        # Second get (should return cached instance)
+        loader2 = factory.get_loader("mock")
 
-        # 验证是同一个实�?        self.assertIs(loader1, loader2)
+        # Verify same instance
+        self.assertIs(loader1, loader2)
 
     def test_get_loader_force_new_instance(self) -> None:
-        """测试强制创建新实�?""
+        """Test forcing new instance creation"""
         factory = get_data_loader_factory()
         factory.register_loader_class("mock", MockDataLoader)
 
-        # 第一次获�?        loader1 = factory.get_loader("mock")
+        # First get
+        loader1 = factory.get_loader("mock")
 
-        # 强制创建新实�?        loader2 = factory.get_loader("mock", force_new=True)
+        # Force create new instance
+        loader2 = factory.get_loader("mock", force_new=True)
 
-        # 验证是不同的实例
+        # Verify different instances
         self.assertIsNot(loader1, loader2)
         self.assertIsInstance(loader2, MockDataLoader)
 
     def test_get_loader_unregistered_class(self) -> None:
-        """测试获取未注册的加载器类"""
+        """Test getting unregistered loader class"""
         factory = get_data_loader_factory()
 
-        # 尝试获取未注册的加载�?        loader = factory.get_loader("nonexistent")
+        # Try to get unregistered loader
+        loader = factory.get_loader("nonexistent")
 
-        # 应该返回None
+        # Should return None
         self.assertIsNone(loader)
 
     def test_get_loader_with_default_config(self) -> None:
-        """测试使用默认配置获取加载�?""
+        """Test getting loader with default config"""
         factory = get_data_loader_factory()
         default_config = {"default": "value"}
         factory.register_loader_class("mock", MockDataLoader, default_config)
 
-        # 获取实例（不提供配置�?        loader = factory.get_loader("mock")
+        # Get instance (without providing config)
+        loader = factory.get_loader("mock")
 
-        # 验证默认配置
+        # Verify default config
         self.assertIsNotNone(loader)
         self.assertIsInstance(loader, MockDataLoader)
-        # 类型断言确保loader不为None且是MockDataLoader类型
+        # Type assertion to ensure loader is not None and is MockDataLoader type
         assert isinstance(loader, MockDataLoader)
         self.assertEqual(loader.init_config, default_config)
 
     def test_get_loader_config_override(self) -> None:
-        """测试配置覆盖"""
+        """Test config override"""
         factory = get_data_loader_factory()
         default_config = {"key1": "default", "key2": "default"}
         factory.register_loader_class("mock", MockDataLoader, default_config)
 
-        # 使用部分覆盖配置
+        # Use partial override config
         override_config = {"key1": "override"}
         loader = factory.get_loader("mock", override_config)
 
-        # 验证配置合并
+        # Verify config merge
         expected_config = {"key1": "override", "key2": "default"}
         self.assertIsNotNone(loader)
         self.assertIsInstance(loader, MockDataLoader)
-        # 类型断言确保loader不为None且是MockDataLoader类型
+        # Type assertion to ensure loader is not None and is MockDataLoader type
         assert isinstance(loader, MockDataLoader)
         self.assertEqual(loader.init_config, expected_config)
 
     def test_list_registered_loaders(self) -> None:
-        """测试获取已注册加载器列表"""
+        """Test getting registered loader list"""
         factory = get_data_loader_factory()
         factory.register_loader_class("test1", MockDataLoader)
         factory.register_loader_class("test2", AnotherMockDataLoader)
@@ -288,73 +307,77 @@ class TestDataLoaderFactory(unittest.TestCase):
         self.assertIn("test2", available_loaders)
 
     def test_clear_cache(self) -> None:
-        """测试清除所有缓�?""
+        """Test clearing all cache"""
         factory = get_data_loader_factory()
         factory.register_loader_class("test1", MockDataLoader)
         factory.register_loader_class("test2", AnotherMockDataLoader)
 
-        # 创建多个加载器实�?        factory.get_loader("test1")
+        # Create multiple loader instances
+        factory.get_loader("test1")
         factory.get_loader("test2")
 
-        # 验证实例存在
+        # Verify instances exist
         self.assertEqual(len(factory._loaders), 2)
 
-        # 清除所有缓存（通过重新初始化）
+        # Clear all cache (by re-initialization)
         factory._loaders.clear()
 
-        # 验证缓存已清�?        self.assertEqual(len(factory._loaders), 0)
+        # Verify cache cleared
+        self.assertEqual(len(factory._loaders), 0)
 
     def test_clear_cache_specific_loader(self) -> None:
-        """测试清除特定加载器的缓存"""
+        """Test clearing specific loader cache"""
         factory = get_data_loader_factory()
         factory.register_loader_class("test", MockDataLoader)
 
-        # 创建一个加载器实例
+        # Create a loader instance
         loader = factory.get_loader("test")
         self.assertIsNotNone(loader)
 
-        # 验证实例存在
+        # Verify instance exists
         self.assertIn("test", factory._loaders)
 
-        # 强制创建新实例（相当于清除缓存）
+        # Force create new instance (equivalent to clearing cache)
         new_loader = factory.get_loader("test", force_new=True)
 
-        # 验证是新实例
+        # Verify new instance
         self.assertIsNot(loader, new_loader)
 
     def test_get_data_loader_factory_global_function(self) -> None:
-        """测试全局工厂获取函数"""
+        """Test global factory get function"""
         factory1 = get_data_loader_factory()
         factory2 = get_data_loader_factory()
 
-        # 验证返回同一个实�?        self.assertIs(factory1, factory2)
+        # Verify same instance returned
+        self.assertIs(factory1, factory2)
         self.assertIsInstance(factory1, DataLoaderFactory)
 
     def test_get_loader_global_function(self) -> None:
-        """测试全局加载器获取函�?""
-        # 先注册加载器
+        """Test global loader get function"""
+        # First register loader
         register_loader("mock", MockDataLoader)
 
-        # 使用工厂获取加载�?        factory = get_data_loader_factory()
+        # Get loader using factory
+        factory = get_data_loader_factory()
         loader = factory.get_loader("mock")
 
-        # 验证实例类型
+        # Verify instance type
         self.assertIsInstance(loader, MockDataLoader)
 
     def test_register_loader_global_function(self) -> None:
-        """测试全局加载器注册函�?""
+        """Test global loader registration function"""
         config = {"global": "config"}
 
-        # 使用全局函数注册
+        # Register using global function
         register_loader("mock", MockDataLoader, config)
 
-        # 验证注册成功
+        # Verify registration success
         factory = get_data_loader_factory()
         self.assertIn("mock", factory._loader_classes)
         self.assertEqual(factory._default_configs["mock"], config)
 
     def test_thread_safety_of_loader_creation(self) -> None:
-        """测试加载器创建的线程安全�?""
+        """Test thread safety of loader creation"""
         factory = get_data_loader_factory()
         factory.register_loader_class("mock", MockDataLoader)
 
@@ -364,78 +387,85 @@ class TestDataLoaderFactory(unittest.TestCase):
             loader = factory.get_loader("mock")
             loaders.append(loader)
 
-        # 创建多个线程同时创建加载�?        threads = []
+        # Create multiple threads to create loaders simultaneously
+        threads = []
         for _ in range(10):
             thread = threading.Thread(target=create_loader)
             threads.append(thread)
             thread.start()
 
-        # 等待所有线程完�?        for thread in threads:
+        # Wait for all threads to complete
+        for thread in threads:
             thread.join()
 
-        # 验证所有加载器都是同一个实例（缓存机制�?        first_loader = loaders[0]
+        # Verify all loaders are same instance (caching mechanism)
+        first_loader = loaders[0]
         for loader in loaders[1:]:
             self.assertIs(loader, first_loader)
 
     def test_error_handling_in_loader_creation(self) -> None:
-        """测试加载器创建中的错误处�?""
+        """Test error handling in loader creation"""
         factory = get_data_loader_factory()
 
-        # 注册一个会抛出异常的加载器�?        class FailingLoader(BaseDataLoader):
-            """会在创建时失败的加载�?""
-            
+        # Register a loader class that throws exception
+        class FailingLoader(BaseDataLoader):
+            """Loader that fails during creation"""
+
             def __init__(self, config: dict[str, Any] | None = None) -> None:
                 super().__init__(config or {})
-                raise ValueError("创建失败")
-                
+                raise ValueError("Creation failed")
+
             def _load_from_source(self, symbol: str, start_date: str | None = None, end_date: str | None = None, **kwargs: Any) -> pd.DataFrame:
-                 """模拟数据加载"""
+                 """Mock data loading"""
                  return pd.DataFrame()
-                
+
             def _get_default_config(self) -> dict[str, Any]:
-                """获取默认配置"""
+                """Get default config"""
                 return {}
-                
+
             def _initialize(self, **kwargs: Any) -> None:
-                """执行子类特定的初始化"""
+                """Execute subclass-specific initialization"""
                 pass
-                
+
             def _validate_config_impl(self) -> None:
-                """配置验证的具体实�?""
+                """Specific implementation of config validation"""
                 pass
-                
+
             def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
-                """配置更新回调"""
+                """Config update callback"""
                 pass
-                
+
             def _perform_health_check(self) -> dict[str, Any]:
-                """执行子类特定的健康检�?""
+                """Execute subclass-specific health check"""
                 return {"status": "ok"}
 
         factory.register_loader_class("failing", FailingLoader)
 
-        # 尝试创建加载器（应该处理异常�?        loader = factory.get_loader("failing")
+        # Try to create loader (should handle exception)
+        loader = factory.get_loader("failing")
 
-        # 应该返回None或处理异�?        self.assertIsNone(loader)
+        # Should return None or handle exception
+        self.assertIsNone(loader)
 
     @patch("logging.getLogger")
     def test_logging_functionality(self, mock_get_logger: Mock) -> None:
-        """测试日志功能"""
+        """Test logging functionality"""
         mock_logger = Mock()
         mock_get_logger.return_value = mock_logger
 
-        # 创建新的工厂实例来触发__init__中的getLogger调用
+        # Create new factory instance to trigger getLogger call in __init__
         factory = DataLoaderFactory()
 
-        # 验证日志记录器被创建
+        # Verify logger was created
         mock_get_logger.assert_called_with("DataLoaderFactory")
 
-        # 执行一些操作（应该产生日志�?        factory.register_loader_class("mock", MockDataLoader)
+        # Execute some operations (should produce logs)
+        factory.register_loader_class("mock", MockDataLoader)
         factory.get_loader("mock")
 
-        # 验证日志方法被调�?        self.assertTrue(mock_logger.info.called or mock_logger.debug.called)
+        # Verify log methods were called
+        self.assertTrue(mock_logger.info.called or mock_logger.debug.called)
 
 
 if __name__ == "__main__":
     unittest.main()
-

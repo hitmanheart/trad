@@ -8,7 +8,8 @@ from create_backup import ProjectBackup
 def main():
     backup = ProjectBackup()
 
-    # 测试一些目�?    test_dirs = [
+    # Test some directories
+    test_dirs = [
         Path("trad_data"),
         Path("trad_data/unified"),
         Path("trad_data/metadata"),
@@ -21,7 +22,7 @@ def main():
     for test_dir in test_dirs:
         full_path = Path(__file__).parent / test_dir
         should_exclude = backup.should_exclude_dir(full_path)
-        print(f"{test_dir}: {'排除' if should_exclude else '包含'}")
+        print(f"{test_dir}: {'Exclude' if should_exclude else 'Include'}")
 
 
 if __name__ == "__main__":

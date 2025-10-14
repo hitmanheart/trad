@@ -108,9 +108,9 @@ class DataLoader(BaseDataLoader):
 
     def _get_data_sources_config(self) -> dict:
         """获取数据源配置
-        
+
         优先使用注入的配置，如果没有则从 unified_config_v2 获取
-        
+
         Returns:
             数据源配置字典
 

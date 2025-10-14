@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 class ValidationServiceFactory(ThreadSafeFactory[IUnifiedDataValidationService]):
     """验证服务工厂
-    
+
     负责创建验证服务实例，提供缓存和性能监控能力
     继承ThreadSafeFactory以提供线程安全的单例模式
     """
@@ -43,7 +43,7 @@ class ValidationServiceFactory(ThreadSafeFactory[IUnifiedDataValidationService])
         self, service_type: str = "default", **kwargs,
     ) -> IUnifiedDataValidationService:
         """创建验证服务实例
-        
+
         Args:
             service_type: 服务类型
             **kwargs: 额外参数
@@ -169,7 +169,7 @@ class ValidationServiceFactory(ThreadSafeFactory[IUnifiedDataValidationService])
 
     def get_slow_queries(self, slow_ms: int = 1000, very_slow_ms: int = 5000) -> dict[str, Any]:
         """获取慢查询统计
-        
+
         Args:
             slow_ms: 慢查询阈值（毫秒）
             very_slow_ms: 非常慢查询阈值（毫秒）

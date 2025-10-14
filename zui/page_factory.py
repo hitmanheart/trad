@@ -51,12 +51,13 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         # Dynamically import page render functions
         from zui.pages import (
             render_alert_center,
-            render_background_service_page,
+            render_background_service as render_background_service_page,
             render_backtest_training,
             render_dashboard,
             render_data_management,
             render_evolution_monitoring,
             render_news_policy_training,
+            render_opponent_analyzer_dashboard,
             render_stock_pool_stats,
             render_system_overview,
         )
@@ -71,9 +72,15 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         self.register_page("background_service", render_background_service_page)
         self.register_page("alert_center", render_alert_center)
         self.register_page("evolution_monitoring", render_evolution_monitoring)
+        self.register_page("opponent_analyzer", render_opponent_analyzer_dashboard)
+        # System introspection page
+        from zui.pages.system_introspection_page import render_system_introspection_page
 
-    def _register_optional_page(self, key: str, module_path: str, func_name: str,
-                               title: str, icon: str) -> None:
+        self.register_page("system_introspection", render_system_introspection_page)
+
+    def _register_optional_page(
+        self, key: str, module_path: str, func_name: str, title: str, icon: str
+    ) -> None:
         """Gracefully register optional pages
         - Only register if function exists
         - Avoid crashes during import errors
@@ -205,14 +212,16 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         """Get available pages"""
         return {
             "dashboard": {"title": "Dashboard", "icon": "🏠"},
-        "data_management": {"title": "Data Management", "icon": "📊"},
-        "stock_pool_stats": {"title": "Stock Pool Stats", "icon": "📈"},
-        "news_policy_training": {"title": "News Policy Training", "icon": "📰"},
-        "backtest_training": {"title": "Backtest Training Center", "icon": "🔬"},
-        "system_overview": {"title": "System Overview", "icon": "🖥️"},
-        "background_service": {"title": "Background Service Management", "icon": "⚙️"},
-        "alert_center": {"title": "Alert Center", "icon": "🔔"},
-        "evolution_monitoring": {"title": "Evolution Monitoring Dashboard", "icon": "🧬"},
+            "data_management": {"title": "Data Management", "icon": "📊"},
+            "stock_pool_stats": {"title": "Stock Pool Stats", "icon": "📈"},
+            "news_policy_training": {"title": "News Policy Training", "icon": "📰"},
+            "backtest_training": {"title": "Backtest Training Center", "icon": "🔬"},
+            "system_overview": {"title": "System Overview", "icon": "🖥️"},
+            "background_service": {"title": "Background Service Management", "icon": "⚙️"},
+            "alert_center": {"title": "Alert Center", "icon": "🔔"},
+            "evolution_monitoring": {"title": "Evolution Monitoring Dashboard", "icon": "🧬"},
+            "opponent_analyzer": {"title": "Opponent Analyzer", "icon": "🎯"},
+            "system_introspection": {"title": "System Introspection", "icon": "🔍"},
         }
 
     def render_navigation(self) -> None:

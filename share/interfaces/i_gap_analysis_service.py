@@ -21,14 +21,14 @@ class IGapAnalysisService(ABC):
         **kwargs,
     ) -> dict[str, Any]:
         """分析数据缺口
-        
+
         Args:
             symbols: 股票代码列表
             data_type: 数据类型
             start_date: 开始日期
             end_date: 结束日期
             **kwargs: 其他参数
-            
+
         Returns:
             Dict[str, Any]: 缺口分析结果
 
@@ -43,13 +43,13 @@ class IGapAnalysisService(ABC):
         end_date: datetime,
     ) -> list[dict[str, Any]]:
         """获取缺失数据范围
-        
+
         Args:
             symbol: 股票代码
             data_type: 数据类型
             start_date: 开始日期
             end_date: 结束日期
-            
+
         Returns:
             List[Dict[str, Any]]: 缺失数据范围列表
 
@@ -63,12 +63,12 @@ class IGapAnalysisService(ABC):
         date_range: tuple[datetime, datetime],
     ) -> dict[str, bool]:
         """验证数据完整性
-        
+
         Args:
             symbols: 股票代码列表
             data_type: 数据类型
             date_range: 日期范围
-            
+
         Returns:
             Dict[str, bool]: 每个股票的完整性状态
 
@@ -82,12 +82,12 @@ class IGapAnalysisService(ABC):
         **kwargs,
     ) -> dict[str, Any]:
         """获取数据质量报告
-        
+
         Args:
             symbols: 股票代码列表
             data_type: 数据类型
             **kwargs: 其他参数
-            
+
         Returns:
             Dict[str, Any]: 数据质量报告
 

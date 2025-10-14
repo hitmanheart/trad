@@ -1,9 +1,10 @@
-"""RandomUtils 测试用例
+"""RandomUtils test cases
 
-测试覆盖:
-1. 随机字符串生�?2. 随机ID生成
-3. 全局种子设置
-4. 可重现性验�?"""
+Test coverage:
+1. Random string generation
+2. Random ID generation
+3. Global seed setting
+4. Reproducibility verification"""
 
 import random
 import string
@@ -14,26 +15,28 @@ from zcore.utils.random_utils import generate_random_id, generate_random_string,
 
 
 class TestRandomUtils(unittest.TestCase):
-    """RandomUtils 功能测试"""
+    """RandomUtils functionality test"""
 
     def setUp(self):
-        """测试前准�?""
-        # 保存原始随机状�?        self.original_state = random.getstate()
+        """Setup before test"""
+        # Save original random state
+        self.original_state = random.getstate()
 
     def tearDown(self):
-        """测试后恢�?""
-        # 恢复原始随机状�?        random.setstate(self.original_state)
+        """Cleanup after test"""
+        # Restore original random state
+        random.setstate(self.original_state)
 
     def test_generate_random_string_default_length(self):
-        """测试默认长度随机字符串生�?""
+        """Test default length random string generation"""
         result = generate_random_string()
 
-        # 验证长度和字符集
-        self.assertEqual(len(result), 8)  # 默认长度
+        # Verify length and character set
+        self.assertEqual(len(result), 8)  # Default length
         self.assertTrue(all(c in string.ascii_letters + string.digits for c in result))
 
     def test_generate_random_string_custom_length(self):
-        """测试自定义长度随机字符串生成"""
+        """Test custom length random string generation"""
         lengths = [1, 5, 10, 20, 50]
 
         for length in lengths:
@@ -43,97 +46,107 @@ class TestRandomUtils(unittest.TestCase):
                 self.assertTrue(all(c in string.ascii_letters + string.digits for c in result))
 
     def test_generate_random_string_zero_length(self):
-        """测试零长度字符串"""
+        """Test zero length string"""
         result = generate_random_string(0)
         self.assertEqual(result, "")
 
     def test_generate_random_string_uniqueness(self):
-        """测试随机字符串的唯一�?""
+        """Test uniqueness of random strings"""
         results = set()
 
-        # 生成多个字符串，应该都不相同
+        # Generate multiple strings, should all be different
         for _ in range(100):
             result = generate_random_string(10)
             self.assertNotIn(result, results)
             results.add(result)
 
     def test_generate_random_id_format(self):
-        """测试随机ID格式"""
+        """Test random ID format"""
         result = generate_random_id()
 
-        # 验证格式：应该是UUID格式或特定格�?        self.assertIsInstance(result, str)
+        # Verify format: should be UUID format or specific format
+        self.assertIsInstance(result, str)
         self.assertGreater(len(result), 0)
 
     def test_generate_random_id_uniqueness(self):
-        """测试随机ID的唯一�?""
+        """Test uniqueness of random IDs"""
         results = set()
 
-        # 生成多个ID，应该都不相�?        for _ in range(100):
+        # Generate multiple IDs, should all be different
+        for _ in range(100):
             result = generate_random_id()
             self.assertNotIn(result, results)
             results.add(result)
 
     def test_set_global_seed_reproducibility(self):
-        """测试全局种子设置的可重现�?""
+        """Test reproducibility of global seed setting"""
         seed = 12345
 
-        # 设置种子并生成随机数�?        set_global_seed(seed)
+        # Set seed and generate random data
+        set_global_seed(seed)
         first_string = generate_random_string(10)
         first_id = generate_random_id()
 
-        # 重新设置相同种子并生成随机数�?        set_global_seed(seed)
+        # Reset same seed and generate random data
+        set_global_seed(seed)
         second_string = generate_random_string(10)
         second_id = generate_random_id()
 
-        # 验证结果相同
+        # Verify results are the same
         self.assertEqual(first_string, second_string)
         self.assertEqual(first_id, second_id)
 
     def test_set_global_seed_different_seeds(self):
-        """测试不同种子产生不同结果"""
+        """Test different seeds produce different results"""
         seed1, seed2 = 12345, 67890
 
-        # 使用第一个种�?        set_global_seed(seed1)
+        # Use first seed
+        set_global_seed(seed1)
         result1 = generate_random_string(10)
 
-        # 使用第二个种�?        set_global_seed(seed2)
+        # Use second seed
+        set_global_seed(seed2)
         result2 = generate_random_string(10)
 
-        # 验证结果不同
+        # Verify results are different
         self.assertNotEqual(result1, result2)
 
     @patch("os.environ")
     def test_set_global_seed_environment_variable(self, mock_environ):
-        """测试设置环境变量"""
+        """Test setting environment variable"""
         seed = 12345
 
         set_global_seed(seed)
 
-        # 验证PYTHONHASHSEED被设�?        mock_environ.__setitem__.assert_called_with("PYTHONHASHSEED", str(seed))
+        # Verify PYTHONHASHSEED is set
+        mock_environ.__setitem__.assert_called_with("PYTHONHASHSEED", str(seed))
 
     def test_set_global_seed_calls_random_seed(self):
-        """测试set_global_seed调用random.seed"""
+        """Test set_global_seed calls random.seed"""
         with patch("random.seed") as mock_random_seed, patch.dict("os.environ", {}, clear=True):
             set_global_seed(42)
             mock_random_seed.assert_called_once_with(42)
 
     def test_generate_random_string_character_distribution(self):
-        """测试字符分布的合理�?""
-        # 生成大量字符串并统计字符分布
+        """Test reasonableness of character distribution"""
+        # Generate large number of strings and count character distribution
         all_chars = ""
         for _ in range(1000):
             all_chars += generate_random_string(10)
 
-        # 验证包含字母和数�?        has_letters = any(c.isalpha() for c in all_chars)
+        # Verify contains letters and digits
+        has_letters = any(c.isalpha() for c in all_chars)
         has_digits = any(c.isdigit() for c in all_chars)
 
         self.assertTrue(has_letters)
         self.assertTrue(has_digits)
 
     def test_generate_random_string_negative_length(self):
-        """测试负数长度处理"""
-        # 负数长度应该返回空字符串或抛出异�?        try:
+        """Test negative length handling"""
+        # Negative length should return empty string or raise exception
+        try:
             result = generate_random_string(-1)
             self.assertEqual(result, "")
         except ValueError:
-            # 如果抛出异常也是合理�?            pass
+            # Raising exception is also reasonable
+            pass

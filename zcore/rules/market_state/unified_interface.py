@@ -388,7 +388,7 @@ class UnifiedMarketStateInterface:
 
     def get_cache_stats(self) -> dict[str, Any]:
         """获取缓存统计信息
-        
+
         Returns:
             缓存统计信息字典
 

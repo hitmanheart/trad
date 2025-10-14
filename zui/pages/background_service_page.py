@@ -58,14 +58,15 @@ class BackgroundServicePage(BasePage):
     def render_content(self) -> None:
         """渲染后台服务管理主界面"""
         try:
-
             # 创建标签页
-            tab1, tab2, tab3, tab4 = st.tabs([
-                "🔍 服务监控",
-                "⚙️ 服务管理",
-                "📊 性能监控",
-                "📋 日志管理",
-            ])
+            tab1, tab2, tab3, tab4 = st.tabs(
+                [
+                    "🔍 服务监控",
+                    "⚙️ 服务管理",
+                    "📊 性能监控",
+                    "📋 日志管理",
+                ]
+            )
 
             with tab1:
                 self._render_service_monitoring()
@@ -103,20 +104,40 @@ class BackgroundServicePage(BasePage):
                 cache_type="service_status",
             )
 
-            # 服务总览
-            col1, col2, col3, col4 = st.columns(4)
+            # 服务总览 - 使用数据驱动的指标网格
+            service_overview_data = [
+                {
+                    "label": "运行中服务",
+                    "value": str(service_overview["running"]),
+                    "delta": "↗️ 1",
+                    "help": "当前正在运行的服务数量",
+                },
+                {
+                    "label": "停止服务",
+                    "value": str(service_overview["stopped"]),
+                    "delta": "↘️ 1",
+                    "help": "当前已停止的服务数量",
+                },
+                {
+                    "label": "异常服务",
+                    "value": str(service_overview["error"]),
+                    "delta": "⚠️",
+                    "help": "当前异常状态的服务数量",
+                },
+                {
+                    "label": "总服务数",
+                    "value": str(service_overview["total"]),
+                    "delta": "→",
+                    "help": "系统中所有服务的总数量",
+                },
+            ]
 
-            with col1:
-                st.metric("运行中服务", str(service_overview["running"]), "↗️ 1")
-
-            with col2:
-                st.metric("停止服务", str(service_overview["stopped"]), "↘️ 1")
-
-            with col3:
-                st.metric("异常服务", str(service_overview["error"]), "⚠️")
-
-            with col4:
-                st.metric("总服务数", str(service_overview["total"]), "→")
+            # 使用数据驱动的指标网格渲染
+            self._render_metrics_grid(
+                title=None,  # 不需要标题，因为已有上下文
+                metrics_data=service_overview_data,
+                num_columns=4,
+            )
 
             # 服务列表
             st.subheader("📋 服务详情")
@@ -182,26 +203,26 @@ class BackgroundServicePage(BasePage):
                     return "🟡"
                 return "⚪"
 
+            # 服务详情表格配置
+            def format_service_name(s):
+                return f"{get_status_color(s['状态'])} **{s['服务名称']}**"
+
+            service_table_config = [
+                {"key": "服务名称", "width": 3, "format": format_service_name},
+                {"key": "状态", "width": 1, "format": lambda s: s["状态"]},
+                {"key": "CPU使用率", "width": 1, "format": lambda s: s["CPU使用率"]},
+                {"key": "内存使用", "width": 1, "format": lambda s: s["内存使用"]},
+                {"key": "运行时长", "width": 2, "format": lambda s: s["运行时长"]},
+            ]
+
             # 显示服务表格
             for service in services_data:
                 with st.container():
-                    col1, col2, col3, col4, col5 = st.columns([3, 1, 1, 1, 2])
+                    cols = st.columns([config["width"] for config in service_table_config])
 
-                    with col1:
-                        status_icon = get_status_color(service["状态"])
-                        st.write(f"{status_icon} **{service['服务名称']}**")
-
-                    with col2:
-                        st.write(service["状态"])
-
-                    with col3:
-                        st.write(service["CPU使用率"])
-
-                    with col4:
-                        st.write(service["内存使用"])
-
-                    with col5:
-                        st.write(service["运行时长"])
+                    for i, config in enumerate(service_table_config):
+                        with cols[i]:
+                            st.write(config["format"](service))
 
                     st.divider()
 
@@ -218,10 +239,15 @@ class BackgroundServicePage(BasePage):
         try:
             st.subheader("⚙️ 服务管理控制")
 
-            # 服务控制面板
-            col1, col2 = st.columns([2, 1])
+            # 服务控制面板配置
+            service_control_config = [
+                {"width": 2, "content": "service_selection"},
+                {"width": 1, "content": "quick_actions"},
+            ]
 
-            with col1:
+            cols = st.columns([config["width"] for config in service_control_config])
+
+            with cols[0]:
                 # 服务选择
                 service_options = [
                     "数据下载服务",
@@ -236,20 +262,30 @@ class BackgroundServicePage(BasePage):
 
                 selected_service = st.selectbox("选择服务", service_options)
 
-                # 服务操作按钮
-                col_start, col_stop, col_restart = st.columns(3)
+                # 服务操作按钮配置
+                service_action_config = [
+                    {
+                        "label": "▶️ 启动服务",
+                        "type": "primary",
+                        "action": lambda: self._start_service(selected_service),
+                    },
+                    {
+                        "label": "⏹️ 停止服务",
+                        "type": "secondary",
+                        "action": lambda: self._stop_service(selected_service),
+                    },
+                    {
+                        "label": "🔄 重启服务",
+                        "type": None,
+                        "action": lambda: self._restart_service(selected_service),
+                    },
+                ]
 
-                with col_start:
-                    if st.button("▶️ 启动服务", type="primary"):
-                        self._start_service(selected_service)
-
-                with col_stop:
-                    if st.button("⏹️ 停止服务", type="secondary"):
-                        self._stop_service(selected_service)
-
-                with col_restart:
-                    if st.button("🔄 重启服务"):
-                        self._restart_service(selected_service)
+                action_cols = st.columns(len(service_action_config))
+                for i, config in enumerate(service_action_config):
+                    with action_cols[i]:
+                        if st.button(config["label"], type=config["type"]):
+                            config["action"]()
 
                 # 批量操作
                 st.subheader("📦 批量操作")
@@ -261,17 +297,25 @@ class BackgroundServicePage(BasePage):
                 )
 
                 if batch_services:
-                    col_batch_start, col_batch_stop = st.columns(2)
+                    # 批量操作按钮配置
+                    batch_action_config = [
+                        {
+                            "label": "▶️ 批量启动",
+                            "action": lambda: self._batch_start_services(batch_services),
+                        },
+                        {
+                            "label": "⏹️ 批量停止",
+                            "action": lambda: self._batch_stop_services(batch_services),
+                        },
+                    ]
 
-                    with col_batch_start:
-                        if st.button("▶️ 批量启动"):
-                            self._batch_start_services(batch_services)
+                    batch_cols = st.columns(len(batch_action_config))
+                    for i, config in enumerate(batch_action_config):
+                        with batch_cols[i]:
+                            if st.button(config["label"]):
+                                config["action"]()
 
-                    with col_batch_stop:
-                        if st.button("⏹️ 批量停止"):
-                            self._batch_stop_services(batch_services)
-
-            with col2:
+            with cols[1]:
                 # 快速操作
                 st.subheader("⚡ 快速操作")
 
@@ -331,35 +375,50 @@ class BackgroundServicePage(BasePage):
                 cache_type="system_metrics",
             )
 
-            # 系统资源使用情况
-            col1, col2, col3, col4 = st.columns(4)
+            # 系统资源使用情况配置
+            system_metrics_config = [
+                {"label": "CPU使用率", "value": f"{system_metrics['cpu_usage']}%", "delta": "↗️ 5%"},
+                {
+                    "label": "内存使用率",
+                    "value": f"{system_metrics['memory_usage']}%",
+                    "delta": "↗️ 8%",
+                },
+                {
+                    "label": "磁盘使用率",
+                    "value": f"{system_metrics['disk_usage']}%",
+                    "delta": "↗️ 2%",
+                },
+                {
+                    "label": "网络流量",
+                    "value": f"{system_metrics['network_traffic']}MB/s",
+                    "delta": "↗️ 15MB/s",
+                },
+            ]
 
-            with col1:
-                st.metric("CPU使用率", f"{system_metrics['cpu_usage']}%", "↗️ 5%")
+            cols = st.columns(len(system_metrics_config))
+            for i, config in enumerate(system_metrics_config):
+                with cols[i]:
+                    st.metric(config["label"], config["value"], config["delta"])
 
-            with col2:
-                st.metric("内存使用率", f"{system_metrics['memory_usage']}%", "↗️ 8%")
+            # 性能图表配置
+            performance_charts_config = [
+                {"width": 1, "content": "cpu_chart"},
+                {"width": 1, "content": "memory_chart"},
+            ]
 
-            with col3:
-                st.metric("磁盘使用率", f"{system_metrics['disk_usage']}%", "↗️ 2%")
+            chart_cols = st.columns([config["width"] for config in performance_charts_config])
 
-            with col4:
-                st.metric("网络流量", f"{system_metrics['network_traffic']}MB/s", "↗️ 15MB/s")
-
-            # 性能图表
-            col_left, col_right = st.columns(2)
-
-            with col_left:
+            with chart_cols[0]:
                 # CPU使用率趋势
                 times = pd.date_range(
-                    start=datetime.now()-timedelta(hours=1),
+                    start=datetime.now() - timedelta(hours=1),
                     end=datetime.now(),
                     freq="5min",
                 )
                 cpu_usage = [30, 35, 42, 38, 45, 48, 52, 47, 45, 50, 48, 45, 42]
 
                 fig_cpu = px.line(
-                    x=times[:len(cpu_usage)],
+                    x=times[: len(cpu_usage)],
                     y=cpu_usage,
                     title="CPU使用率趋势",
                     labels={"x": "时间", "y": "CPU使用率 (%)"},
@@ -372,12 +431,12 @@ class BackgroundServicePage(BasePage):
                 )
                 st.plotly_chart(fig_cpu, use_container_width=True)
 
-            with col_right:
+            with chart_cols[1]:
                 # 内存使用率趋势
                 memory_usage = [60, 62, 65, 68, 70, 72, 68, 65, 68, 70, 72, 68, 65]
 
                 fig_memory = px.line(
-                    x=times[:len(memory_usage)],
+                    x=times[: len(memory_usage)],
                     y=memory_usage,
                     title="内存使用率趋势",
                     labels={"x": "时间", "y": "内存使用率 (%)"},
@@ -459,22 +518,40 @@ class BackgroundServicePage(BasePage):
         try:
             st.subheader("📋 日志管理")
 
-            # 日志过滤器
-            col1, col2, col3 = st.columns(3)
+            # 日志过滤器配置
+            log_filter_config = [
+                {
+                    "label": "选择服务",
+                    "options": [
+                        "全部",
+                        "数据下载服务",
+                        "策略执行服务",
+                        "风险监控服务",
+                        "报告生成服务",
+                    ],
+                },
+                {
+                    "label": "日志级别",
+                    "options": ["全部", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
+                },
+                {"label": "日期", "type": "date"},
+            ]
 
-            with col1:
+            filter_cols = st.columns(len(log_filter_config))
+
+            with filter_cols[0]:
                 log_service = st.selectbox(
-                    "选择服务",
-                    ["全部", "数据下载服务", "策略执行服务", "风险监控服务", "报告生成服务"],
+                    log_filter_config[0]["label"],
+                    log_filter_config[0]["options"],
                 )
 
-            with col2:
+            with filter_cols[1]:
                 log_level = st.selectbox(
-                    "日志级别",
-                    ["全部", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
+                    log_filter_config[1]["label"],
+                    log_filter_config[1]["options"],
                 )
 
-            with col3:
+            with filter_cols[2]:
                 _ = st.date_input("日期", datetime.now())
             # 日志搜索
             search_keyword = st.text_input("搜索关键词", placeholder="输入关键词搜索日志...")
@@ -524,8 +601,7 @@ class BackgroundServicePage(BasePage):
                 filtered_logs = [log for log in filtered_logs if log["级别"] == log_level]
             if search_keyword:
                 filtered_logs = [
-                    log for log in filtered_logs
-                    if search_keyword.lower() in log["消息"].lower()
+                    log for log in filtered_logs if search_keyword.lower() in log["消息"].lower()
                 ]
 
             # 显示日志
@@ -540,20 +616,18 @@ class BackgroundServicePage(BasePage):
 
                 st.write(f"{level_color} **{log['时间']}** [{log['服务']}] {log['消息']}")
 
-            # 日志操作
-            col1, col2, col3 = st.columns(3)
+            # 日志操作配置
+            log_operation_config = [
+                {"label": "📥 导出日志", "action": lambda: st.success("日志已导出到本地文件")},
+                {"label": "🧹 清理旧日志", "action": lambda: st.success("7天前的日志已清理")},
+                {"label": "🔄 刷新日志", "action": lambda: st.rerun()},
+            ]
 
-            with col1:
-                if st.button("📥 导出日志"):
-                    st.success("日志已导出到本地文件")
-
-            with col2:
-                if st.button("🧹 清理旧日志"):
-                    st.success("7天前的日志已清理")
-
-            with col3:
-                if st.button("🔄 刷新日志"):
-                    st.rerun()
+            operation_cols = st.columns(len(log_operation_config))
+            for i, config in enumerate(log_operation_config):
+                with operation_cols[i]:
+                    if st.button(config["label"]):
+                        config["action"]()
 
         except Exception as e:
             self.logger.error(f"渲染日志管理失败: {e}")
@@ -605,7 +679,8 @@ class BackgroundServicePage(BasePage):
             st.success(f"✅ 批量启动完成: {', '.join(service_names)}")
             # 使用统一刷新管理器，避免频繁刷新
             self.refresh_manager.refresh_component(
-                "batch_start_services", RefreshTrigger.USER_ACTION,
+                "batch_start_services",
+                RefreshTrigger.USER_ACTION,
             )
             self.logger.info(f"批量启动服务: {service_names}")
 
@@ -620,7 +695,8 @@ class BackgroundServicePage(BasePage):
             st.success(f"⏹️ 批量停止完成: {', '.join(service_names)}")
             # 使用统一刷新管理器，避免频繁刷新
             self.refresh_manager.refresh_component(
-                "batch_stop_services", RefreshTrigger.USER_ACTION,
+                "batch_stop_services",
+                RefreshTrigger.USER_ACTION,
             )
             self.logger.info(f"批量停止服务: {service_names}")
 
@@ -661,7 +737,8 @@ class BackgroundServicePage(BasePage):
             st.success("🔄 所有服务重启完成")
             # 使用统一刷新管理器，避免频繁刷新
             self.refresh_manager.refresh_component(
-                "restart_all_services", RefreshTrigger.USER_ACTION,
+                "restart_all_services",
+                RefreshTrigger.USER_ACTION,
             )
             self.logger.info("重启所有服务")
 
@@ -671,7 +748,7 @@ class BackgroundServicePage(BasePage):
 
     def _show_batch_operation_results(self, operation_type: str, results: dict[str, bool]) -> None:
         """显示批量操作结果
-        
+
         Args:
             operation_type: 操作类型（如 'maintenance'）
             results: 操作结果字典，键为服务名，值为操作是否成功
@@ -690,8 +767,7 @@ class BackgroundServicePage(BasePage):
             elif success_count > 0:
                 # 部分成功
                 st.warning(
-                    f"⚠️ {operation_type}操作部分完成，"
-                    f"{success_count}/{total_count} 个服务成功",
+                    f"⚠️ {operation_type}操作部分完成，{success_count}/{total_count} 个服务成功",
                 )
                 if failed_services:
                     with st.expander("查看失败的服务"):
@@ -705,8 +781,7 @@ class BackgroundServicePage(BasePage):
                         st.write(f"❌ {service}")
 
             self.logger.info(
-                f"批量操作结果显示完成: {operation_type}, "
-                f"成功率: {success_count}/{total_count}",
+                f"批量操作结果显示完成: {operation_type}, 成功率: {success_count}/{total_count}",
             )
 
         except Exception as e:
@@ -715,10 +790,10 @@ class BackgroundServicePage(BasePage):
 
     def _format_uptime(self, seconds: int) -> str:
         """格式化运行时间
-        
+
         Args:
             seconds: 运行时间（秒）
-            
+
         Returns:
             格式化的时间字符串
 
@@ -739,10 +814,10 @@ class BackgroundServicePage(BasePage):
 
     def _generate_sample_logs(self, count: int) -> list[str]:
         """生成示例日志
-        
+
         Args:
             count: 生成日志条数
-            
+
         Returns:
             日志列表
 
@@ -773,7 +848,7 @@ class BackgroundServicePage(BasePage):
 
     def _generate_performance_chart_data(self) -> dict[str, pd.DataFrame]:
         """生成性能图表数据
-        
+
         Returns:
             包含CPU和内存使用率数据的字典
 
@@ -789,15 +864,19 @@ class BackgroundServicePage(BasePage):
         # 生成内存使用率数据（0-100%）
         memory_data = [random.randint(20, 80) for _ in hours]
 
-        cpu_df = pd.DataFrame({
-            "hour": hours,
-            "cpu_usage": cpu_data,
-        }).set_index("hour")
+        cpu_df = pd.DataFrame(
+            {
+                "hour": hours,
+                "cpu_usage": cpu_data,
+            }
+        ).set_index("hour")
 
-        memory_df = pd.DataFrame({
-            "hour": hours,
-            "memory_usage": memory_data,
-        }).set_index("hour")
+        memory_df = pd.DataFrame(
+            {
+                "hour": hours,
+                "memory_usage": memory_data,
+            }
+        ).set_index("hour")
 
         return {
             "cpu_usage": cpu_df,
@@ -806,6 +885,7 @@ class BackgroundServicePage(BasePage):
 
     def _get_mock_service_manager(self):
         """获取模拟服务管理器"""
+
         class MockServiceManager:
             def get_service_status(self):
                 return {
@@ -828,8 +908,7 @@ class BackgroundServicePage(BasePage):
 
 # 兼容旧入口的后台服务渲染函数
 def render_background_service() -> None:
-    """兼容旧入口的后台服务渲染函数
-    """
+    """兼容旧入口的后台服务渲染函数"""
     page = BackgroundServicePage()
     page.render()
 

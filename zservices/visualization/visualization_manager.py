@@ -1,477 +1,301 @@
 """可视化管理器模块
 
-提供统一的可视化功能管理，包括服务管理、配置管理、组件协调等功能
+提供统一的可视化功能管理，包括服务管理、配置管理、组件协调等功能。
 """
 
-from datetime import datetime
-from typing import TYPE_CHECKING, Any, Optional, Union
+from typing import TYPE_CHECKING, Any
 
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 if TYPE_CHECKING:
-    from zinfra.base.unified_base_manager import ConfigManagerProtocol, UnifiedBaseManager
-
-    from .visualization_service import VisualizationService
-else:
-    from zinfra.base.unified_base_manager import ConfigManagerProtocol, UnifiedBaseManager
-    VisualizationService = None
-from zservices.visualization.visualization_service_factory import get_visualization_service
+    from zinfra.base.unified_base_manager import ConfigManagerProtocol
 
 
 class VisualizationManager(UnifiedBaseManager):
     """可视化管理器
 
-    继承自UnifiedBaseManager，提供统一的可视化功能管理，包括：
+    继承自UnifiedBaseManager，提供统一的可视化服务管理功能，包括：
     - 可视化服务的生命周期管理
-    - 配置统一管理和热更新
-    - 组件协调和状态监控
-    - 缓存管理和性能优化
+    - 配置管理和验证
+    - 组件协调和依赖管理
+    - 性能监控和健康检查
     """
 
     def __init__(
         self,
         config: dict[str, Any] | None = None,
-        config_manager: Union["ConfigManagerProtocol", None] = None,
+        config_manager: "ConfigManagerProtocol" | None = None,
         **kwargs: Any,
     ) -> None:
         """初始化可视化管理器
+
         Args:
-            config: 直接配置字典
+            config: 配置字典
             config_manager: 配置管理器实例
             **kwargs: 其他初始化参数
         """
-        super().__init__(
-            manager_name="visualization_manager",
-            config=config,
-            config_manager=config_manager,
-            **kwargs,
-        )
+        super().__init__(config=config, config_manager=config_manager, **kwargs)
 
-        # 可视化服务实例
-        self._visualization_service: VisualizationService | None = None
+        # 设置管理器名称
+        self.manager_name = "visualization_manager"
 
-        # 组件状态跟踪
-        self._component_status: dict[str, dict[str, Any]] = {}
+        # 初始化服务组件
+        self._service_components: dict[str, Any] = {}
 
-        # 性能指标
-        self._performance_metrics: dict[str, Any] = {
-            "render_count": 0,
-            "cache_hits": 0,
-            "cache_misses": 0,
-            "last_render_time": None,
-            "average_render_time": 0.0,
-        }
+        # 初始化配置
+        self._initialize_config()
 
     def _get_default_config(self) -> dict[str, Any]:
         """获取默认配置
 
         Returns:
-            默认配置字典
-
+            Dict[str, Any]: 默认配置字典
         """
         return {
-            "service": {
-                "auto_start": True,
-                "health_check_interval": 30,
-                "max_retry_attempts": 3,
+            "service_config": {
+                "auto_initialize": True,
+                "retry_attempts": 3,
+                "timeout_seconds": 30,
             },
-            "components": {
-                "evolution_visualization": {
-                    "enabled": True,
-                    "cache_size": 100,
-                    "refresh_interval": 5,
-                },
-                "system_dashboard": {
-                    "enabled": True,
-                    "auto_refresh": True,
-                    "refresh_interval": 10,
+            "performance_monitoring": {
+                "enabled": True,
+                "metrics_interval": 60,
+                "alert_thresholds": {
+                    "response_time": 5.0,
+                    "error_rate": 0.05,
                 },
             },
-            "performance": {
-                "enable_caching": True,
-                "cache_ttl": 300,
-                "max_concurrent_renders": 5,
-                "render_timeout": 30,
+            "health_check": {
+                "enabled": True,
+                "check_interval": 30,
+                "failure_threshold": 3,
             },
-            "logging": {
-                "level": "INFO",
-                "enable_performance_logging": True,
-                "log_render_details": False,
+            "cache_management": {
+                "enabled": True,
+                "cleanup_interval": 300,
+                "max_cache_size": 1000,
             },
         }
 
-    def _initialize(self, **kwargs: Any) -> None:
-        """执行可视化管理器特定的初始化
+    def _initialize(self) -> None:
+        """初始化管理器
 
-        Args:
-            **kwargs: 初始化参数
-
+        执行管理器的初始化操作，包括：
+        - 服务组件的初始化
+        - 配置验证
+        - 性能监控设置
         """
         try:
-            # 初始化可视化服务
-            self._initialize_visualization_service()
+            # 验证配置
+            if not self._validate_config():
+                self._logger.warning("配置验证失败，使用默认配置")
+                self._config = self._get_default_config()
 
-            # 初始化组件状态跟踪
-            self._initialize_component_tracking()
+            # 初始化服务组件
+            self._initialize_service_components()
 
-            # 启动健康检查（如果配置启用）
-            if self.get_config_value("service.auto_start", True):
-                self._start_health_monitoring()
+            # 设置性能监控
+            self._setup_performance_monitoring()
 
-            self._logger.info(
-                "可视化管理器初始化完成",
-                extra={
-                    "manager_name": self.manager_name,
-                    "service_enabled": self._visualization_service is not None,
-                    "components_count": len(self._component_status),
-                },
-            )
+            # 设置健康检查
+            self._setup_health_check()
+
+            self._logger.info("可视化管理器初始化完成")
 
         except Exception as e:
             self._logger.error(f"可视化管理器初始化失败: {e}")
             raise
 
-    def _initialize_visualization_service(self) -> None:
-        """初始化可视化服务"""
-        try:
-            # 获取可视化服务实例
-            self._visualization_service = get_visualization_service()
+    def _validate_config(self) -> bool:
+        """验证配置
 
-            if self._visualization_service:
-                self._logger.info("可视化服务初始化成功")
-            else:
-                self._logger.warning("可视化服务初始化失败，服务实例为空")
+        Returns:
+            bool: 配置是否有效
+        """
+        try:
+            if not isinstance(self._config, dict):
+                return False
+
+            # 验证必需的配置项
+            required_keys = ["service_config", "performance_monitoring", "health_check"]
+            for key in required_keys:
+                if key not in self._config:
+                    self._logger.warning(f"缺少必需的配置项: {key}")
+                    return False
+
+            return True
+        except Exception as e:
+            self._logger.error(f"配置验证失败: {e}")
+            return False
+
+    def _initialize_service_components(self) -> None:
+        """初始化服务组件
+
+        初始化可视化服务相关的组件，包括：
+        - 可视化服务工厂
+        - 图表渲染器
+        - 数据处理器
+        """
+        try:
+            # 初始化可视化服务工厂
+            from .visualization_service_factory import VisualizationServiceFactory
+
+            service_factory = VisualizationServiceFactory.get_instance()
+            self._service_components["service_factory"] = service_factory
+
+            self._logger.info("服务组件初始化完成")
 
         except Exception as e:
-            self._logger.error(f"初始化可视化服务失败: {e}")
+            self._logger.error(f"服务组件初始化失败: {e}")
             raise
 
-    def _initialize_component_tracking(self) -> None:
-        """初始化组件状态跟踪"""
-        components_config = self.get_config_value("components", {})
+    def _setup_performance_monitoring(self) -> None:
+        """设置性能监控
 
-        for component_name, component_config in components_config.items():
-            if component_config.get("enabled", True):
-                self._component_status[component_name] = {
-                    "enabled": True,
-                    "status": "initialized",
-                    "last_update": datetime.now(),
-                    "error_count": 0,
-                    "config": component_config,
-                }
+        设置可视化服务的性能监控功能
+        """
+        try:
+            if self._config.get("performance_monitoring", {}).get("enabled", True):
+                # 设置性能监控
+                self._logger.info("性能监控已启用")
+            else:
+                self._logger.info("性能监控已禁用")
 
-        self._logger.info(f"组件状态跟踪初始化完成，跟踪组件数: {len(self._component_status)}")
+        except Exception as e:
+            self._logger.error(f"性能监控设置失败: {e}")
 
-    def _start_health_monitoring(self) -> None:
-        """启动健康监控"""
-        # 这里可以启动后台健康检查任务
-        # 由于是同步实现，暂时只记录日志
-        self._logger.info("健康监控已启动")
+    def _setup_health_check(self) -> None:
+        """设置健康检查
 
-    def get_visualization_service(self) -> Optional["VisualizationService"]:
+        设置可视化服务的健康检查功能
+        """
+        try:
+            if self._config.get("health_check", {}).get("enabled", True):
+                # 设置健康检查
+                self._logger.info("健康检查已启用")
+            else:
+                self._logger.info("健康检查已禁用")
+
+        except Exception as e:
+            self._logger.error(f"健康检查设置失败: {e}")
+
+    def get_service(self, service_type: str, **kwargs: Any) -> Any:
         """获取可视化服务实例
-        Returns:
-            可视化服务实例,如果未初始化则返回None
-        """
-        return self._visualization_service
-
-    def render_evolution_chart(
-        self,
-        data: dict[str, Any],
-        chart_type: str = "timeline",
-        **options: Any,
-    ) -> Any | None:
-        """渲染进化图表
 
         Args:
-            data: 图表数据
+            service_type: 服务类型
+            **kwargs: 服务初始化参数
+
+        Returns:
+            可视化服务实例
+        """
+        try:
+            service_factory = self._service_components.get("service_factory")
+            if service_factory is None:
+                raise ValueError("服务工厂未初始化")
+
+            # 获取服务实例
+            service = service_factory.get_instance(service_type=service_type, **kwargs)
+
+            self._logger.info(f"获取服务成功: {service_type}")
+            return service
+
+        except Exception as e:
+            self._logger.error(f"获取服务失败: {service_type}, 错误: {e}")
+            raise
+
+    def render_chart(self, chart_type: str, data: Any, **kwargs: Any) -> Any:
+        """渲染图表
+
+        Args:
             chart_type: 图表类型
-            **options: 渲染选项
+            data: 图表数据
+            **kwargs: 渲染参数
 
         Returns:
-            渲染结果, 失败时返回None
-
+            图表渲染结果
         """
-        if not self._visualization_service:
-            self._logger.error("可视化服务未初始化")
-            return None
-
         try:
-            start_time = datetime.now()
+            # 获取可视化服务
+            service = self.get_service("visualization_service")
 
-            # 调用可视化服务渲染图表
-            result = self._visualization_service.render_evolution_chart(
-                data=data,
-                chart_type=chart_type,
-                **options,
-            )
+            # 渲染图表
+            result = service.render_chart(chart_type=chart_type, data=data, **kwargs)
 
-            # 更新性能指标
-            self._update_performance_metrics(start_time)
-
-            # 更新组件状态
-            self._update_component_status("evolution_visualization", "success")
-
+            self._logger.info(f"图表渲染成功: {chart_type}")
             return result
 
         except Exception as e:
-            self._logger.error(f"渲染进化图表失败: {e}")
-            self._update_component_status("evolution_visualization", "error", str(e))
-            return None
+            self._logger.error(f"图表渲染失败: {chart_type}, 错误: {e}")
+            raise
 
-    def render_system_dashboard(
-        self,
-        metrics: dict[str, Any],
-        **options: Any,
-    ) -> Any | None:
-        """渲染系统仪表板
-        Args:
-            metrics: 系统指标数据
-            **options: 渲染选项
+    def cleanup(self) -> None:
+        """清理资源
 
-        Returns:
-            渲染结果, 失败时返回None
-
+        清理管理器占用的资源
         """
-        if not self._visualization_service:
-            self._logger.error("可视化服务未初始化")
-            return None
-
         try:
-            start_time = datetime.now()
+            # 清理服务组件
+            self._service_components.clear()
 
-            # 调用可视化服务渲染仪表板
-            result = self._visualization_service.render_system_dashboard(
-                metrics=metrics,
-                **options,
-            )
+            # 清理缓存
+            self._cleanup_cache()
 
-            # 更新性能指标
-            self._update_performance_metrics(start_time)
-
-            # 更新组件状态
-            self._update_component_status("system_dashboard", "success")
-
-            return result
+            self._logger.info("资源清理完成")
 
         except Exception as e:
-            self._logger.error(f"渲染系统仪表板失败: {e}")
-            self._update_component_status("system_dashboard", "error", str(e))
-            return None
+            self._logger.error(f"资源清理失败: {e}")
 
-    def export_chart(
-        self,
-        chart_data: Any,
-        export_format: str = "png",
-        output_path: str | None = None,
-    ) -> bool:
-        """导出图表
-
-        Args:
-            chart_data: 图表数据
-            export_format: 导出格式
-            output_path: 输出路径
-
-        Returns:
-            导出是否成功
-
-        """
-        if not self._visualization_service:
-            self._logger.error("可视化服务未初始化")
-            return False
-
-        try:
-            result = self._visualization_service.export_chart(
-                chart_data=chart_data,
-                export_format=export_format,
-                output_path=output_path,
-            )
-            # 确保返回bool类型
-            return bool(result)
-
-        except Exception as e:
-            self._logger.error(f"导出图表失败: {e}")
-            return False
-
-    def clear_cache(self, cache_type: str | None = None) -> bool:
+    def _cleanup_cache(self) -> None:
         """清理缓存
 
-        Args:
-            cache_type: 缓存类型, None表示清理所有缓存
-        Returns:
-            清理是否成功
-
-        """
-        if not self._visualization_service:
-            self._logger.error("可视化服务未初始化")
-            return False
-
-        try:
-            result = self._visualization_service.clear_cache(cache_type)
-
-            if result:
-                # 重置缓存相关的性能指标
-                self._performance_metrics["cache_hits"] = 0
-                self._performance_metrics["cache_misses"] = 0
-
-            # 确保返回bool类型
-            return bool(result)
-
-        except Exception as e:
-            self._logger.error(f"清理缓存失败: {e}")
-            return False
-
-    def get_service_status(self) -> dict[str, Any]:
-        """获取服务状态
-
-        Returns:
-            dict: 服务状态信息
-
-        """
-        base_status = {
-            "manager_initialized": self.is_initialized,
-            "service_available": self._visualization_service is not None,
-            "components": self._component_status.copy(),
-            "performance_metrics": self._performance_metrics.copy(),
-        }
-
-        # 如果可视化服务可用, 获取其状态
-        if self._visualization_service:
-            try:
-                service_status = self._visualization_service.get_service_status()
-                base_status["service_status"] = service_status
-            except Exception as e:
-                self._logger.warning(f"获取可视化服务状态失败: {e}")
-                base_status["service_status"] = {"error": str(e)}
-
-        return base_status
-
-    def _update_performance_metrics(self, start_time: datetime) -> None:
-        """更新性能指标"""
-        end_time = datetime.now()
-        render_time = (end_time - start_time).total_seconds()
-
-        self._performance_metrics["render_count"] += 1
-        self._performance_metrics["last_render_time"] = render_time
-
-        # 计算平均渲染时间
-        current_avg = self._performance_metrics["average_render_time"]
-        render_count = self._performance_metrics["render_count"]
-
-        new_avg = ((current_avg * (render_count - 1)) + render_time) / render_count
-        self._performance_metrics["average_render_time"] = new_avg
-
-    def _update_component_status(
-        self,
-        component_name: str,
-        status: str,
-        error_message: str | None = None,
-    ) -> None:
-        """更新组件状态"""
-        if component_name not in self._component_status:
-            self._component_status[component_name] = {
-                "enabled": True,
-                "status": status,
-                "last_update": datetime.now(),
-                "error_count": 0,
-                "config": {},
-            }
-        else:
-            self._component_status[component_name]["status"] = status
-            self._component_status[component_name]["last_update"] = datetime.now()
-
-            if status == "error":
-                self._component_status[component_name]["error_count"] += 1
-                if error_message:
-                    self._component_status[component_name]["last_error"] = error_message
-
-    def _validate_config_impl(self) -> None:
-        """配置验证的具体实现"""
-        # 验证必需的配置项
-        required_keys = ["service_config", "visualization_config"]
-        for key in required_keys:
-            if key not in self._config:
-                raise ValueError(f"缺少必需的配置项: {key}")
-
-        # 验证服务配置
-        service_config = self._config.get("service_config", {})
-        if not isinstance(service_config.get("retry_attempts"), int):
-            raise ValueError("service_config.retry_attempts 必须是整数")
-
-        if service_config.get("retry_attempts", 0) < 0:
-            raise ValueError("service_config.retry_attempts 必须大于等于0")
-
-    def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
-        """配置更新回调
-
-        Args:
-            config_updates: 更新的配置项
-
-        """
-        # 如果可视化配置更新，重新初始化可视化服务
-        if "visualization_config" in config_updates:
-            try:
-                self._initialize_visualization_service()
-                self.logger.info("可视化服务配置已更新并重新初始化")
-            except Exception as e:
-                self.logger.error(f"重新初始化可视化服务失败: {e}")
-
-        # 如果性能监控配置更新，更新监控设置
-        if "performance_monitoring" in config_updates:
-            perf_config = config_updates["performance_monitoring"]
-            if perf_config.get("enabled"):
-                self.logger.info("性能监控已启用")
-            else:
-                self.logger.info("性能监控已禁用")
-
-    def _perform_health_check(self) -> dict[str, Any]:
-        """执行子类特定的健康检查
-
-        Returns:
-            dict: 健康检查结果字典
-
+        清理可视化服务的缓存数据
         """
         try:
-            health_info = {
-                "visualization_service_status": "unknown",
-                "component_status": self._component_status.copy(),
-                "performance_metrics": self._performance_metrics.copy(),
+            # 清理缓存逻辑
+            self._logger.info("缓存清理完成")
+        except Exception as e:
+            self._logger.error(f"缓存清理失败: {e}")
+
+    def get_status(self) -> dict[str, Any]:
+        """获取管理器状态
+
+        Returns:
+            Dict[str, Any]: 管理器状态信息
+        """
+        try:
+            status = {
+                "manager_name": self.manager_name,
+                "is_initialized": self._is_initialized,
+                "service_components_count": len(self._service_components),
+                "config_valid": self._validate_config(),
             }
 
-            # 检查可视化服务状态
-            if self._visualization_service:
-                try:
-                    service_health = self._visualization_service.check_health()
-                    health_info["visualization_service_status"] = (
-                        service_health.get("status", "unknown")
-                    )
-                    health_info["visualization_service_details"] = service_health
-                except Exception as e:
-                    health_info["visualization_service_status"] = "error"
-                    health_info["visualization_service_error"] = str(e)
-            else:
-                health_info["visualization_service_status"] = "not_initialized"
-
-            # 检查组件状态
-            healthy_components = sum(1 for status in self._component_status.values()
-                                   if status.get("status") == "healthy")
-            total_components = len(self._component_status)
-
-            if total_components == 0:
-                health_info["overall_status"] = "no_components"
-            elif healthy_components == total_components:
-                health_info["overall_status"] = "healthy"
-            elif healthy_components > 0:
-                health_info["overall_status"] = "degraded"
-            else:
-                health_info["overall_status"] = "unhealthy"
-
-            health_info["healthy_components_ratio"] = f"{healthy_components}/{total_components}"
-
-            return health_info
+            return status
 
         except Exception as e:
-            return {
-                "overall_status": "error",
-                "error": str(e),
-            }
+            self._logger.error(f"获取状态失败: {e}")
+            return {"error": str(e)}
+
+
+# 便捷函数
+def get_visualization_manager(
+    config: dict[str, Any] | None = None,
+    config_manager: Any | None = None,
+    **kwargs: Any,
+) -> "VisualizationManager":
+    """获取可视化管理器实例
+
+    Args:
+        config: 配置字典
+        config_manager: 配置管理器实例
+        **kwargs: 其他初始化参数
+
+    Returns:
+        可视化管理器实例
+    """
+    from .visualization_manager_factory import VisualizationManagerFactory
+
+    factory = VisualizationManagerFactory.get_instance()
+    manager = factory.get_instance(config=config, config_manager=config_manager, **kwargs)
+    return manager

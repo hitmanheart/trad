@@ -20,12 +20,12 @@ class ConstraintValidator:
     def validate_unique_fields(self, data: dict[str, Any], unique_fields: list[str],
                              existing_data: list[dict[str, Any]]) -> list[str]:
         """验证唯一字段约束
-        
+
         Args:
             data: 待验证数据
             unique_fields: 唯一字段列表
             existing_data: 已存在的数据列表
-            
+
         Returns:
             错误信息列表
 
@@ -49,11 +49,11 @@ class ConstraintValidator:
     def validate_conditional_required_fields(self, data: dict[str, Any],
                                            conditional_rules: list[dict[str, Any]]) -> list[str]:
         """验证条件必需字段
-        
+
         Args:
             data: 待验证数据
             conditional_rules: 条件规则列表
-            
+
         Returns:
             错误信息列表
 
@@ -83,11 +83,11 @@ class ConstraintValidator:
     def validate_cross_field_constraints(self, data: dict[str, Any],
                                        cross_field_rules: list[dict[str, Any]]) -> list[str]:
         """验证跨字段约束
-        
+
         Args:
             data: 待验证数据
             cross_field_rules: 跨字段规则列表
-            
+
         Returns:
             错误信息列表
 
@@ -109,11 +109,11 @@ class ConstraintValidator:
     def validate_business_rules(self, data: dict[str, Any],
                               business_rules: list[dict[str, Any]]) -> list[str]:
         """验证业务规则
-        
+
         Args:
             data: 待验证数据
             business_rules: 业务规则列表
-            
+
         Returns:
             错误信息列表
 
@@ -122,7 +122,7 @@ class ConstraintValidator:
 
     def register_custom_validator(self, name: str, validator) -> None:
         """注册自定义验证器
-        
+
         Args:
             name: 验证器名称
             validator: 验证器函数

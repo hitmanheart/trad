@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """
-统一服务注册表接口定�?
-本模块定义了服务注册表分层架构的核心抽象接口, 为不同类型的服务注册�?提供统一的操作规范和生命周期管理.
-
-设计原则:
-1. 接口隔离: 不同层次的服务注册表实现不同的接�?2. 依赖倒置: 高层模块依赖抽象接口, 不依赖具体实�?3. 单一职责: 每个接口只负责特定层次的服务注册功能
-4. 开闭原�? 对扩展开�? 对修改封�?
-Author: AI Assistant
-Date: 2024-12-19
-"""
+Unified Service Registry Interface
+Define core interfaces for unified service registry, responsible for service registration,
+discovery and management.
+Core functions: 1. Service Registration - Register various data services
+2. Service Discovery - Discover available service instances
+3. Service Management - Manage service lifecycle
+4. Service Monitoring - Monitor service health status
+Design principles: - Support multiple service types
+- Provide configurable registration rules
+- Integrate with service governance framework
+- Ensure reliability and consistency of service registration"""
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -16,12 +18,12 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Generic, TypeVar
 
-# 泛型类型定义
+# Generic type definition
 T = TypeVar("T")
 
 
 class ServiceLifecycleState(Enum):
-    """服务生命周期状态枚�?""
+    """Service lifecycle state enumeration"""
 
     UNKNOWN = "unknown"
     INITIALIZING = "initializing"
@@ -34,7 +36,7 @@ class ServiceLifecycleState(Enum):
 
 
 class ServiceType(Enum):
-    """服务类型枚举"""
+    """Service type enumeration"""
 
     DATA_SERVICE = "data_service"
     UI_SERVICE = "ui_service"
@@ -46,7 +48,7 @@ class ServiceType(Enum):
 
 @dataclass
 class ServiceMetadata:
-    """服务元数�?""
+    """Service metadata"""
 
     service_id: str
     service_type: ServiceType
@@ -66,7 +68,7 @@ class ServiceMetadata:
 
 @dataclass
 class ServiceRegistration(Generic[T]):
-    """服务注册信息"""
+    """Service registration information"""
 
     metadata: ServiceMetadata
     service_instance: T
@@ -77,46 +79,49 @@ class ServiceRegistration(Generic[T]):
 
 
 class IUnifiedServiceRegistry(ABC, Generic[T]):
-    """统一服务注册表抽象接�?
-    定义了服务注册表的核心操作规�? 支持泛型以适应不同类型的服务实�?
-    所有具体的服务注册表实现都应该继承此接�?
+    """Unified Service Registry Abstract Interface
+    Define core operation specifications for service registry, support generics to adapt
+    to different service instance types
+    All concrete service registry implementations should inherit this interface
     """
 
     @abstractmethod
     def register_service(self, registration: ServiceRegistration[T]) -> bool:
-        """注册服务
+        """Register service
 
         Args:
-            registration: 服务注册信息
+            registration: Service registration information
 
         Returns:
-            bool: 注册是否成功
+            bool: Whether registration was successful
 
         Raises:
-            ServiceRegistrationError: 服务注册失败时抛�?        """
+            ServiceRegistrationError: Raised when service registration fails
+        """
         pass
 
     @abstractmethod
     def unregister_service(self, service_id: str) -> bool:
-        """注销服务
+        """Unregister service
 
         Args:
-            service_id: 服务ID
+            service_id: Service ID
 
         Returns:
-            bool: 注销是否成功
+            bool: Whether unregistration was successful
         """
         pass
 
     @abstractmethod
     def get_service(self, service_id: str) -> ServiceRegistration[T] | None:
-        """获取服务注册信息
+        """Get service registration information
 
         Args:
-            service_id: 服务ID
+            service_id: Service ID
 
         Returns:
-            Optional[ServiceRegistration[T]]: 服务注册信息, 不存在时返回None
+            Optional[ServiceRegistration[T]]: Service registration information,
+            returns None if not exists
         """
         pass
 
@@ -124,86 +129,87 @@ class IUnifiedServiceRegistry(ABC, Generic[T]):
     def list_services(
         self, service_type: ServiceType | None = None
     ) -> list[ServiceRegistration[T]]:
-        """列出所有服�?
+        """List all services
         Args:
-            service_type: 可选的服务类型过滤条件
+            service_type: Optional service type filter condition
 
         Returns:
-            List[ServiceRegistration[T]]: 服务注册信息列表
+            List[ServiceRegistration[T]]: Service registration information list
         """
         pass
 
     @abstractmethod
     def update_service_state(self, service_id: str, state: ServiceLifecycleState) -> bool:
-        """更新服务状�?
+        """Update service state
         Args:
-            service_id: 服务ID
-            state: 新的服务状�?
+            service_id: Service ID
+            state: New service state
         Returns:
-            bool: 更新是否成功
+            bool: Whether update was successful
         """
         pass
 
     @abstractmethod
     def health_check(self, service_id: str) -> bool:
-        """服务健康检�?
+        """Service health check
         Args:
-            service_id: 服务ID
+            service_id: Service ID
 
         Returns:
-            bool: 服务是否健康
+            bool: Whether service is healthy
         """
         pass
 
     @abstractmethod
     def clear_all(self) -> bool:
-        """清空所有服务注册信�?
+        """Clear all service registration information
         Returns:
-            bool: 清空是否成功
+            bool: Whether clear was successful
         """
         pass
 
     @abstractmethod
     def get_service_count(self) -> int:
-        """获取已注册服务数�?
+        """Get number of registered services
         Returns:
-            int: 服务数量
+            int: Service count
         """
         pass
 
 
 class IServiceRegistryFacade(ABC):
-    """服务注册表门面接�?
-    为应用层提供统一的服务注册表访问入口, 屏蔽底层实现细节.
-    支持多种服务类型的统一管理和跨服务类型的操�?
+    """Service Registry Facade Interface
+    Provide unified service registry access entry for application layer,
+    shield underlying implementation details.
+    Support unified management of multiple service types and cross-service type operations.
     """
 
     @abstractmethod
     def register_data_service(self, service_id: str, service_instance: Any, **kwargs) -> bool:
-        """注册数据服务"""
+        """Register data service"""
         pass
 
     @abstractmethod
     def register_ui_service(self, service_id: str, service_instance: Any, **kwargs) -> bool:
-        """注册UI服务"""
+        """Register UI service"""
         pass
 
     @abstractmethod
     def register_strategy_service(self, service_id: str, service_instance: Any, **kwargs) -> bool:
-        """注册策略服务"""
+        """Register strategy service"""
         pass
 
     @abstractmethod
     def get_service_by_type(self, service_type: ServiceType, service_id: str) -> Any | None:
-        """根据类型获取服务实例"""
+        """Get service instance by type"""
         pass
 
     @abstractmethod
     def list_all_services(self) -> dict[ServiceType, list[ServiceRegistration]]:
-        """列出所有类型的服务"""
+        """List all services"""
         pass
 
     @abstractmethod
     def health_check_all(self) -> dict[str, bool]:
-        """对所有服务进行健康检�?""
+        """Health check all services"""
         pass

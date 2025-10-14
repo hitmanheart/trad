@@ -2,11 +2,17 @@
 """
 MarketEnvJudge 准确性监控器
 
-专门为市场环境判断提供准确性评估和监控功能，复用现有性能监控基础设施�?
-核心功能�?1. 实时准确性监�?- 监控预测准确率、置信度分布�?2. 离线回测验证 - 基于历史数据验证模型准确�?3. 模型版本对比 - 对比不同版本模型的性能
-4. 自动回滚机制 - 当准确性下降时自动回滚到稳定版�?
-设计原则�?- 复用现有基础设施（性能监控引擎、模型版本管理）
-- 专用指标体系（market_env_judge_ 前缀避免混淆�?- 预留扩展性（支持新增指标和评估维度）
+专门为市场环境判断提供准确性评估和监控功能，复用现有性能监控基础设施。
+核心功能：
+1. 实时准确性监控 - 监控预测准确率、置信度分布
+2. 离线回测验证 - 基于历史数据验证模型准确性
+3. 模型版本对比 - 对比不同版本模型的性能
+4. 自动回滚机制 - 当准确性下降时自动回滚到稳定版本
+
+设计原则：
+- 复用现有基础设施（性能监控引擎、模型版本管理）
+- 专用指标体系（market_env_judge_ 前缀避免混淆）
+- 预留扩展性（支持新增指标和评估维度）
 - 自动化运维（自动回滚、告警、报告）
 """
 
@@ -34,13 +40,15 @@ logger = logging.getLogger(__name__)
 
 
 class AccuracyMetricType(Enum):
-    """准确性指标类�?""
-    # 基础准确性指�?    OVERALL_ACCURACY = "market_env_judge_overall_accuracy"
+    """准确性指标类型"""
+    # 基础准确性指标
+    OVERALL_ACCURACY = "market_env_judge_overall_accuracy"
     ENVIRONMENT_ACCURACY = "market_env_judge_environment_accuracy"
     TREND_ACCURACY = "market_env_judge_trend_accuracy"
     VOLATILITY_ACCURACY = "market_env_judge_volatility_accuracy"
 
-    # 置信度相关指�?    CONFIDENCE_DISTRIBUTION = "market_env_judge_confidence_distribution"
+    # 置信度相关指标
+    CONFIDENCE_DISTRIBUTION = "market_env_judge_confidence_distribution"
     HIGH_CONFIDENCE_ACCURACY = "market_env_judge_high_confidence_accuracy"
     LOW_CONFIDENCE_RATE = "market_env_judge_low_confidence_rate"
 
@@ -57,7 +65,7 @@ class AccuracyMetricType(Enum):
 
 @dataclass
 class AccuracyRecord:
-    """准确性记�?""
+    """准确性记录"""
     timestamp: datetime
     predicted_environment: MarketEnvironment
     actual_environment: MarketEnvironment
@@ -73,29 +81,34 @@ class AccuracyRecord:
 
 @dataclass
 class AccuracyReport:
-    """准确性报�?""
+    """准确性报告"""
     report_id: str
     period_start: datetime
     period_end: datetime
     total_predictions: int
 
-    # 准确性指�?    overall_accuracy: float
+    # 准确性指标
+    overall_accuracy: float
     environment_accuracy: float
     trend_accuracy: float
     volatility_accuracy: float
 
-    # 置信度分�?    avg_confidence: float
+    # 置信度分析
+    avg_confidence: float
     high_confidence_accuracy: float  # 高置信度预测的准确率
-    low_confidence_rate: float       # 低置信度预测的比�?
+    low_confidence_rate: float       # 低置信度预测的比例
     # 性能指标
     avg_prediction_latency_ms: float
     cache_hit_rate: float
     error_rate: float
 
     # 业务指标
-    market_coverage: float           # 市场覆盖�?    prediction_stability: float      # 预测稳定�?    model_drift_score: float         # 模型漂移得分
+    market_coverage: float           # 市场覆盖率
+    prediction_stability: float      # 预测稳定性
+    model_drift_score: float         # 模型漂移得分
 
-    # 分环境详细分�?    environment_breakdown: dict[str, dict[str, float]]
+    # 分环境详细分析
+    environment_breakdown: dict[str, dict[str, float]]
 
     # 时间序列数据
     accuracy_trend: list[dict[str, Any]]
@@ -127,19 +140,21 @@ class MarketEnvAccuracyMonitor:
         self.prediction_cache = {}
         self.model_performance_history = defaultdict(list)
 
-        # 状态管�?        self.is_monitoring = False
+        # 状态管理
+        self.is_monitoring = False
         self.current_model_version = None
         self.last_report_time = None
         self.lock = threading.Lock()
 
-        # 告警状�?        self.alert_cooldown = {}  # 告警冷却期管�?
-        logger.info("MarketEnvAccuracyMonitor 初始化完�?)
+        # 告警状态
+        self.alert_cooldown = {}  # 告警冷却期管理
+        logger.info("MarketEnvAccuracyMonitor 初始化完成")
 
     def start_monitoring(self) -> None:
         """启动监控"""
         with self.lock:
             if self.is_monitoring:
-                logger.warning("监控已在运行�?)
+                logger.warning("监控已在运行")
                 return
 
             self.is_monitoring = True
@@ -186,7 +201,8 @@ class MarketEnvAccuracyMonitor:
         if not self.is_monitoring:
             return
 
-        # 缓存预测结果，等待实际结果验�?        cache_key = f"{prediction.timestamp.isoformat()}_{market_session}"
+        # 缓存预测结果，等待实际结果验证
+        cache_key = f"{prediction.timestamp.isoformat()}_{market_session}"
         self.prediction_cache[cache_key] = {
             "prediction": prediction,
             "prediction_latency_ms": prediction_latency_ms,
@@ -197,7 +213,8 @@ class MarketEnvAccuracyMonitor:
         # 记录预测性能指标
         self._record_prediction_metrics(prediction, prediction_latency_ms, market_session)
 
-        # 清理过期缓存（超�?4小时�?        self._cleanup_prediction_cache()
+        # 清理过期缓存（超过4小时）
+        self._cleanup_prediction_cache()
 
     def record_actual_result(
         self,
@@ -207,7 +224,7 @@ class MarketEnvAccuracyMonitor:
         actual_volatility: VolatilityState,
         market_session: str = "regular"
     ) -> None:
-        """记录实际结果并计算准确�?""
+        """记录实际结果并计算准确性"""
         if not self.is_monitoring:
             return
 
@@ -220,7 +237,8 @@ class MarketEnvAccuracyMonitor:
         cached_data = self.prediction_cache.pop(cache_key)
         prediction = cached_data["prediction"]
 
-        # 创建准确性记�?        accuracy_record = AccuracyRecord(
+        # 创建准确性记录
+        accuracy_record = AccuracyRecord(
             timestamp=timestamp,
             predicted_environment=prediction.environment,
             actual_environment=actual_environment,
@@ -238,7 +256,8 @@ class MarketEnvAccuracyMonitor:
         with self.lock:
             self.accuracy_records.append(accuracy_record)
 
-        # 记录准确性指�?        self._record_accuracy_metrics(accuracy_record)
+        # 记录准确性指标
+        self._record_accuracy_metrics(accuracy_record)
 
         # 检查是否需要告警或回滚
         self._check_accuracy_alerts()
@@ -265,7 +284,8 @@ class MarketEnvAccuracyMonitor:
             tags=tags
         )
 
-        # 置信度分�?        confidence_bucket = self._get_confidence_bucket(prediction.confidence)
+        # 置信度分析
+        confidence_bucket = self._get_confidence_bucket(prediction.confidence)
         self.performance_monitor.increment_counter(
             name=AccuracyMetricType.CONFIDENCE_DISTRIBUTION.value,
             tags={**tags, "confidence_bucket": confidence_bucket}
@@ -278,14 +298,15 @@ class MarketEnvAccuracyMonitor:
         )
 
     def _record_accuracy_metrics(self, record: AccuracyRecord) -> None:
-        """记录准确性指�?""
+        """记录准确性指标"""
         tags = {
             "model_version": record.model_version,
             "market_session": record.market_session,
             "confidence_level": self._get_confidence_level(record.confidence)
         }
 
-        # 计算各维度准确�?        environment_correct = (1.0 if record.predicted_environment ==
+        # 计算各维度准确率
+        environment_correct = (1.0 if record.predicted_environment ==
             record.actual_environment else 0.0)
         trend_correct = 1.0 if record.predicted_trend == record.actual_trend else 0.0
         volatility_correct = 1.0 if record.predicted_volatility == record.actual_volatility else 0.0
@@ -293,7 +314,8 @@ class MarketEnvAccuracyMonitor:
             environment_correct and trend_correct and volatility_correct
         ) else 0.0
 
-        # 记录准确性指�?        self.performance_monitor.record_metric(
+        # 记录准确性指标
+        self.performance_monitor.record_metric(
             name=AccuracyMetricType.OVERALL_ACCURACY.value,
             value=overall_correct,
             metric_type=MetricType.GAUGE,
@@ -322,14 +344,16 @@ class MarketEnvAccuracyMonitor:
         )
 
     def _check_accuracy_alerts(self) -> None:
-        """检查准确性告�?""
+        """检查准确性告警"""
         if len(self.accuracy_records) < 50:  # 需要足够的样本
             return
 
-        # 计算最近的准确�?        recent_records = list(self.accuracy_records)[-50:]
+        # 计算最近的准确率
+        recent_records = list(self.accuracy_records)[-50:]
         recent_accuracy = self._calculate_accuracy_metrics(recent_records)
 
-        # 检查整体准确性告�?        if recent_accuracy["overall_accuracy"] < self.accuracy_alert_threshold:
+        # 检查整体准确性告警
+        if recent_accuracy["overall_accuracy"] < self.accuracy_alert_threshold:
             self._trigger_alert(
                 metric_name="overall_accuracy",
                 level=AlertLevel.WARNING,
@@ -338,7 +362,8 @@ class MarketEnvAccuracyMonitor:
                 message=f"整体准确性下降至 {recent_accuracy['overall_accuracy']:.2%}"
             )
 
-        # 检查是否需要自动回�?        if recent_accuracy["overall_accuracy"] < self.auto_rollback_threshold:
+        # 检查是否需要自动回滚
+        if recent_accuracy["overall_accuracy"] < self.auto_rollback_threshold:
             self._trigger_auto_rollback(recent_accuracy["overall_accuracy"])
 
     def _trigger_alert(
@@ -356,9 +381,11 @@ class MarketEnvAccuracyMonitor:
 
         if cooldown_key in self.alert_cooldown:
             last_alert_time = self.alert_cooldown[cooldown_key]
-            if (now - last_alert_time).total_seconds() < 300:  # 5分钟冷却�?                return
+            if (now - last_alert_time).total_seconds() < 300:  # 5分钟冷却期
+                return
 
-        # 更新冷却�?        self.alert_cooldown[cooldown_key] = now
+        # 更新冷却期
+        self.alert_cooldown[cooldown_key] = now
 
         # 记录告警指标
         self.performance_monitor.increment_counter(
@@ -375,17 +402,18 @@ class MarketEnvAccuracyMonitor:
     def _trigger_auto_rollback(self, current_accuracy: float) -> None:
         """触发自动回滚"""
         if not self.current_model_version:
-            logger.error("无法执行自动回滚：当前模型版本未�?)
+            logger.error("无法执行自动回滚：当前模型版本未知")
             return
 
-        # 查找最佳历史版�?        best_version = self.model_registry.get_best_version(
+        # 查找最佳历史版本
+        best_version = self.model_registry.get_best_version(
             model_type="KMeansTransformer",
             metric="accuracy",
             evaluation_type="production"
         )
 
         if not best_version or best_version.version_id == self.current_model_version:
-            logger.warning("未找到可回滚的更好版�?)
+            logger.warning("未找到可回滚的更好版本")
             return
 
         # 记录回滚事件
@@ -399,36 +427,34 @@ class MarketEnvAccuracyMonitor:
         )
 
         logger.critical(
-            f"MarketEnvJudge 自动回滚: 准确�?{current_accuracy:.2%} < "
-            f"{self.auto_rollback_threshold:.2%}, 从版�?{self.current_model_version} "
-            f"回滚�?{best_version.version_id}"
+            f"MarketEnvJudge 自动回滚: 准确率{current_accuracy:.2%} < "
+            f"{self.auto_rollback_threshold:.2%}, 从版本{self.current_model_version} "
+            f"回滚到{best_version.version_id}"
         )
 
         # 这里应该触发实际的模型回滚逻辑
         # 由于涉及到服务重启等操作，这里只记录事件
-        # 实际回滚需要外部系统配�?
-    def generate_accuracy_report(
-        self,
-        start_time: datetime | None = None,
-        end_time: datetime | None = None
-    ) -> AccuracyReport:
-        """生成准确性报�?""
-        if not start_time:
-            start_time = datetime.now() - timedelta(hours=24)
-        if not end_time:
-            end_time = datetime.now()
+        # 实际回滚需要外部系统配置
 
-        # 筛选时间范围内的记�?        filtered_records = [
-            record for record in self.accuracy_records
-            if start_time <= record.timestamp <= end_time
-        ]
+    def _generate_report(self, start_time: datetime, end_time: datetime) -> AccuracyReport:
+        """生成指定时间范围的准确性报告"""
+        with self.lock:
+            filtered_records = [
+                record for record in self.accuracy_records
+                if start_time <= record.timestamp <= end_time
+            ]
 
         if not filtered_records:
-            logger.warning("指定时间范围内无准确性记�?)
+            logger.warning("指定时间范围内无准确性记录")
             return self._create_empty_report(start_time, end_time)
 
         # 计算各项指标
-        metrics = self._calculate_accuracy_metrics(filtered_records)
+        base_metrics = self._calculate_accuracy_metrics(filtered_records)
+        environment_breakdown = self._calculate_environment_breakdown(filtered_records)
+        accuracy_trend = self._calculate_accuracy_trend(filtered_records)
+        confidence_distribution = self._calculate_confidence_distribution(filtered_records)
+        prediction_stability = float(self._calculate_prediction_stability(filtered_records))
+        model_drift_score = float(self._calculate_model_drift(filtered_records))
 
         # 生成报告
         report = AccuracyReport(
@@ -436,82 +462,141 @@ class MarketEnvAccuracyMonitor:
             period_start=start_time,
             period_end=end_time,
             total_predictions=len(filtered_records),
-            **metrics
+            overall_accuracy=base_metrics.get("overall_accuracy", 0.0),
+            environment_accuracy=base_metrics.get("environment_accuracy", 0.0),
+            trend_accuracy=base_metrics.get("trend_accuracy", 0.0),
+            volatility_accuracy=base_metrics.get("volatility_accuracy", 0.0),
+            avg_confidence=base_metrics.get("avg_confidence", 0.0),
+            high_confidence_accuracy=base_metrics.get("high_confidence_accuracy", 0.0),
+            low_confidence_rate=base_metrics.get("low_confidence_rate", 0.0),
+            avg_prediction_latency_ms=base_metrics.get("avg_prediction_latency_ms", 0.0),
+            cache_hit_rate=base_metrics.get("cache_hit_rate", 0.0),
+            error_rate=base_metrics.get("error_rate", 0.0),
+            market_coverage=base_metrics.get("market_coverage", 0.0),
+            prediction_stability=prediction_stability,
+            model_drift_score=model_drift_score,
+            environment_breakdown=environment_breakdown,
+            accuracy_trend=accuracy_trend,
+            confidence_distribution=confidence_distribution
         )
 
-        logger.info(f"生成准确性报�? {report.report_id}, 覆盖 {len(filtered_records)} 条记�?)
+        logger.info(f"生成准确性报告 {report.report_id}, 覆盖 {len(filtered_records)} 条记录")
         return report
 
-    def _calculate_accuracy_metrics(self, records: list[AccuracyRecord]) -> dict[str, Any]:
-        """计算准确性指�?""
+    def generate_accuracy_report(
+        self,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None
+    ) -> AccuracyReport:
+        """生成准确性报告"""
+        if not start_time:
+            start_time = datetime.now() - timedelta(hours=24)
+        if not end_time:
+            end_time = datetime.now()
+
+        return self._generate_report(start_time, end_time)
+
+    def _calculate_accuracy_metrics(self, records: list[AccuracyRecord]) -> dict[str, float]:
+        """计算准确性指标"""
         if not records:
             return {}
 
-        # 基础准确性计�?        environment_correct = sum(1 for r in records
-            if r.predicted_environment == r.actual_environment)
-        trend_correct = sum(1 for r in records if r.predicted_trend == r.actual_trend)
-        volatility_correct = sum(1 for r in records
-            if r.predicted_volatility == r.actual_volatility)
-        overall_correct = sum(1 for r in records if (
-            r.predicted_environment == r.actual_environment and
-            r.predicted_trend == r.actual_trend and
-            r.predicted_volatility == r.actual_volatility
-        ))
-
         total = len(records)
+        if total == 0:
+            return {}
 
-        # 置信度分�?        high_confidence_records = [r for r in records
-            if r.confidence >= self.high_confidence_threshold]
-        low_confidence_records = [r for r in records
-            if r.confidence < self.low_confidence_threshold]
+        # 基础准确性计算
+        environment_correct = sum(
+            1 for r in records if r.predicted_environment == r.actual_environment
+        )
+        trend_correct = sum(1 for r in records if r.predicted_trend == r.actual_trend)
+        volatility_correct = sum(
+            1 for r in records if r.predicted_volatility == r.actual_volatility
+        )
+        overall_correct = sum(
+            1 for r in records if (
+                r.predicted_environment == r.actual_environment and
+                r.predicted_trend == r.actual_trend and
+                r.predicted_volatility == r.actual_volatility
+            )
+        )
 
-        high_confidence_correct = sum(1 for r in high_confidence_records if (
-            r.predicted_environment == r.actual_environment and
-            r.predicted_trend == r.actual_trend and
-            r.predicted_volatility == r.actual_volatility
-        )) if high_confidence_records else 0
+        # 置信度分析
+        high_confidence_records = [
+            r for r in records if r.confidence >= self.high_confidence_threshold
+        ]
+        low_confidence_records = [
+            r for r in records if r.confidence <= self.low_confidence_threshold
+        ]
+
+        high_confidence_correct = sum(
+            1 for r in high_confidence_records if (
+                r.predicted_environment == r.actual_environment and
+                r.predicted_trend == r.actual_trend and
+                r.predicted_volatility == r.actual_volatility
+            )
+        )
 
         # 性能指标
-        avg_latency = np.mean([r.prediction_latency_ms for r in records])
+        latencies = [r.prediction_latency_ms for r in records]
+        avg_latency = float(np.mean(latencies)) if latencies else 0.0
 
-        # 分环境分�?        environment_breakdown = {}
-        for env in MarketEnvironment:
-            env_records = [r for r in records if r.actual_environment == env]
-            if env_records:
-                env_correct = sum(1 for r in env_records
-                    if r.predicted_environment == r.actual_environment)
-                environment_breakdown[env.value] = {
-                    "accuracy": env_correct / len(env_records),
-                    "count": len(env_records),
-                    "avg_confidence": np.mean([r.confidence for r in env_records])
-                }
-
-        return {
-            "overall_accuracy": overall_correct / total,
-            "environment_accuracy": environment_correct / total,
-            "trend_accuracy": trend_correct / total,
-            "volatility_accuracy": volatility_correct / total,
-            "avg_confidence": np.mean([r.confidence for r in records]),
-            "high_confidence_accuracy": (
+        # 返回基础指标（浮点数）
+        metrics = {
+            "overall_accuracy": float(overall_correct / total),
+            "environment_accuracy": float(environment_correct / total),
+            "trend_accuracy": float(trend_correct / total),
+            "volatility_accuracy": float(volatility_correct / total),
+            "avg_confidence": float(np.mean([r.confidence for r in records])) if records else 0.0,
+            "high_confidence_accuracy": float(
                 high_confidence_correct / len(high_confidence_records)
             ) if high_confidence_records else 0.0,
-            "low_confidence_rate": len(low_confidence_records) / total,
-            "avg_prediction_latency_ms": avg_latency,
+            "low_confidence_rate": float(len(low_confidence_records) / total),
+            "avg_prediction_latency_ms": float(avg_latency),
             "cache_hit_rate": 0.0,  # 需要从其他地方获取
             "error_rate": 0.0,      # 需要从其他地方获取
-            "market_coverage": 1.0,  # 假设全覆�?            "prediction_stability": self._calculate_prediction_stability(records),
-            "model_drift_score": self._calculate_model_drift(records),
-            "environment_breakdown": environment_breakdown,
-            "accuracy_trend": self._calculate_accuracy_trend(records),
-            "confidence_distribution": self._calculate_confidence_distribution(records)
+            "market_coverage": 1.0,  # 假设全覆盖
         }
 
+        return metrics
+
+    def _calculate_environment_breakdown(
+        self, records: list[AccuracyRecord]
+    ) -> dict[str, dict[str, float]]:
+        """计算分环境分析"""
+        if not records:
+            return {}
+
+        breakdown = {}
+
+        # 按预测环境分组
+        for record in records:
+            pred_env = record.predicted_environment.value
+            if pred_env not in breakdown:
+                breakdown[pred_env] = {
+                    "total": 0,
+                    "correct": 0,
+                    "accuracy": 0.0
+                }
+
+            breakdown[pred_env]["total"] += 1
+            if record.predicted_environment == record.actual_environment:
+                breakdown[pred_env]["correct"] += 1
+
+        # 计算准确率
+        for env_data in breakdown.values():
+            if env_data["total"] > 0:
+                env_data["accuracy"] = float(env_data["correct"] / env_data["total"])
+
+        return breakdown
+
     def _calculate_prediction_stability(self, records: list[AccuracyRecord]) -> float:
-        """计算预测稳定�?""
+        """计算预测稳定性"""
         if len(records) < 2:
             return 1.0
 
-        # 计算连续预测的一致�?        stability_scores = []
+        # 计算连续预测的一致性
+        stability_scores = []
         for i in range(1, len(records)):
             prev_record = records[i-1]
             curr_record = records[i]
@@ -523,7 +608,8 @@ class MarketEnvAccuracyMonitor:
             else:
                 stability_scores.append(0.0)
 
-        return np.mean(stability_scores) if stability_scores else 1.0
+        result = np.mean(stability_scores) if stability_scores else 1.0
+        return float(result)
 
     def _calculate_model_drift(self, records: list[AccuracyRecord]) -> float:
         """计算模型漂移得分"""
@@ -542,15 +628,16 @@ class MarketEnvAccuracyMonitor:
         ])
 
         # 漂移得分：负值表示性能下降
-        drift_score = recent_accuracy - early_accuracy
-        return drift_score
+        drift_score = float(recent_accuracy - early_accuracy)
+        return float(drift_score)
 
     def _calculate_accuracy_trend(self, records: list[AccuracyRecord]) -> list[dict[str, Any]]:
-        """计算准确性趋�?""
+        """计算准确性趋势"""
         if not records:
             return []
 
-        # 按小时分组计算准确�?        hourly_data = defaultdict(list)
+        # 按小时分组计算准确率
+        hourly_data = defaultdict(list)
         for record in records:
             hour_key = record.timestamp.replace(minute=0, second=0, microsecond=0)
             hourly_data[hour_key].append(record)
@@ -563,14 +650,14 @@ class MarketEnvAccuracyMonitor:
             ])
             trend_data.append({
                 "timestamp": hour.isoformat(),
-                "accuracy": accuracy,
+                "accuracy": float(accuracy),
                 "count": len(hour_records)
             })
 
         return trend_data
 
     def _calculate_confidence_distribution(self, records: list[AccuracyRecord]) -> dict[str, int]:
-        """计算置信度分�?""
+        """计算置信度分布"""
         distribution = defaultdict(int)
         for record in records:
             bucket = self._get_confidence_bucket(record.confidence)
@@ -578,7 +665,7 @@ class MarketEnvAccuracyMonitor:
         return dict(distribution)
 
     def _get_confidence_bucket(self, confidence: float) -> str:
-        """获取置信度区�?""
+        """获取置信度区间"""
         if confidence >= 0.9:
             return "very_high"
         elif confidence >= 0.8:
@@ -591,7 +678,7 @@ class MarketEnvAccuracyMonitor:
             return "very_low"
 
     def _get_confidence_level(self, confidence: float) -> str:
-        """获取置信度等�?""
+        """获取置信度等级"""
         if confidence >= self.high_confidence_threshold:
             return "high"
         elif confidence >= self.low_confidence_threshold:
@@ -600,7 +687,7 @@ class MarketEnvAccuracyMonitor:
             return "low"
 
     def _cleanup_prediction_cache(self) -> None:
-        """清理过期的预测缓�?""
+        """清理过期的预测缓存"""
         cutoff_time = datetime.now() - timedelta(hours=24)
         expired_keys = [
             key for key, data in self.prediction_cache.items()
@@ -611,10 +698,10 @@ class MarketEnvAccuracyMonitor:
             del self.prediction_cache[key]
 
         if expired_keys:
-            logger.debug(f"清理�?{len(expired_keys)} 个过期预测缓�?)
+            logger.debug(f"清理了 {len(expired_keys)} 个过期预测缓存")
 
     def _create_empty_report(self, start_time: datetime, end_time: datetime) -> AccuracyReport:
-        """创建空报�?""
+        """创建空报告"""
         return AccuracyReport(
             report_id=f"empty_report_{int(time.time())}",
             period_start=start_time,
@@ -638,8 +725,8 @@ class MarketEnvAccuracyMonitor:
             confidence_distribution={}
         )
 
-    def get_current_status(self) -> dict[str, Any]:
-        """获取当前监控状�?""
+    def get_monitor_status(self) -> dict[str, Any]:
+        """获取当前监控状态"""
         with self.lock:
             recent_records = list(self.accuracy_records)[-100:] if self.accuracy_records else []
 

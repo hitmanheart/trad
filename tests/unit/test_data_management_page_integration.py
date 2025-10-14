@@ -1,5 +1,8 @@
+#!/usr/bin/env python3
 """
-DataManagementPage与DownloadEntry组件集成的单元测�?"""
+DataManagementPage and DownloadEntry component integration unit tests
+"""
+
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -9,11 +12,11 @@ from zui.pages.data_management_page import DataManagementPage
 
 
 class TestDataManagementPageIntegration(unittest.TestCase):
-    """测试DataManagementPage与DownloadEntry组件的集�?""
+    """Test DataManagementPage and DownloadEntry component integration"""
 
     def setUp(self):
-        """测试前准�?""
-        # 清理session_state
+        """Test setup"""
+        # Clean session_state
         if hasattr(st, 'session_state'):
             for key in list(st.session_state.keys()):
                 del st.session_state[key]
@@ -24,8 +27,8 @@ class TestDataManagementPageIntegration(unittest.TestCase):
 
     @patch('zui.components.download_entry.DownloadEntry.start_background_download')
     def test_start_simplified_download_uses_download_entry(self, mock_start_bg):
-        """测试_start_simplified_download使用DownloadEntry组件启动后台下载"""
-        # 调用方法
+        """Test _start_simplified_download uses DownloadEntry component to start background download"""
+        # Call method
         self.page._start_simplified_download(
             stock_needs_download=True,
             fund_needs_download=False,
@@ -34,17 +37,19 @@ class TestDataManagementPageIntegration(unittest.TestCase):
             index_symbols=["000300", "000905"]
         )
 
-        # 验证DownloadEntry.start_background_download被调�?        mock_start_bg.assert_called_once()
+        # Verify DownloadEntry.start_background_download was called
+        mock_start_bg.assert_called_once()
         call_args = mock_start_bg.call_args
         self.assertEqual(call_args[1]["task_name"], "unified_download")
         self.assertEqual(call_args[1]["progress_key"], "download_task_running")
-        self.assertEqual(call_args[1]["data_name"], "统一数据下载")
+        self.assertEqual(call_args[1]["data_name"], "Unified data download")
         self.assertIsNotNone(call_args[1]["trace_id"])
 
     @patch('zui.pages.data_management_page.DataManagementPage._refresh_all_caches')
     def test_simplified_download_worker_function(self, mock_refresh_caches):
-        """测试简化下载的工作函数逻辑"""
-        # 模拟成功的下�?        self.page.data_adapter.trigger_unified_download.return_value = True
+        """Test simplified download worker function logic"""
+        # Simulate successful download
+        self.page.data_adapter.trigger_unified_download.return_value = True
 
         with patch(
             'zui.components.download_entry.DownloadEntry.start_background_download'
@@ -57,16 +62,18 @@ class TestDataManagementPageIntegration(unittest.TestCase):
                 index_symbols=[]
             )
 
-            # 获取传递给DownloadEntry的工作函�?            download_func = mock_start_bg.call_args[1]["download_func"]
+            # Get the download function passed to DownloadEntry
+            download_func = mock_start_bg.call_args[1]["download_func"]
 
-            # 执行工作函数
+            # Execute the worker function
             result = download_func()
 
-            # 验证结果
+            # Verify result
             self.assertTrue(result)
-            # 验证股票和基金下载被调用
+            # Verify stock and fund downloads were called
             self.assertEqual(self.page.data_adapter.trigger_unified_download.call_count, 2)
-            # 验证缓存刷新被调�?            mock_refresh_caches.assert_called_once()
+            # Verify cache refresh was called
+            mock_refresh_caches.assert_called_once()
 
 
 if __name__ == '__main__':

@@ -27,26 +27,30 @@ from .factory_base import BaseFactory, FactoryRegistry, SingletonFactory
 from .factory_testing import BaseFactoryTestCase, FactoryTestMixin
 
 # 统一基础管理器
-from .unified_base_manager import UnifiedBaseManager
+from .unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 __all__ = [
-    # 审计日志
+    # 审计相关
     "AuditLevel",
+    "AuditAction",
+    "AuditRecord",
     "AuditLogger",
-    "audit_logger",
+    "audit_log",
+    "get_audit_records",
+    "clear_audit_records",
+    "export_audit_records",
+    "get_audit_logger",
     "generate_trace_id",
-
+    "audit_logger",
     # 数据加载器
     "BaseDataLoader",
     "EnhancedBaseDataLoader",
     "EnhancedDataLoader",
-
     # 工厂和管理器
     "BaseFactory",
     "SingletonFactory",
     "FactoryRegistry",
     "UnifiedBaseManager",
-
     # 测试基础设施
     "FactoryTestMixin",
     "BaseFactoryTestCase",

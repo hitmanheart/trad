@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 from datetime import datetime, timedelta
 
-# æ¿¡å‚›ç‰ç¼‚å“„çš¯æ¸šæ¿Šç�?å î›�?pymongo å¤›ç´ç’ºå® ç�?î„æƒæµ å‰æ®‘å¨´å¬­ç˜�?pytest.importorskip("pymongo")
+import pytest
+
+# 跳过测试如果pymongo不可用
+pytest.importorskip("pymongo")
 from zservices.data.data_download_adapter import DataDownloadAdapter
 
 

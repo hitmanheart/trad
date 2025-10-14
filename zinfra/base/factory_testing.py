@@ -1,97 +1,422 @@
-"""Factory Testing Infrastructure - 工厂测试基础设施
-提供工厂类的标准化测试基类和混入，确保工厂实现的正确性和一致性
-"""
-import logging
-import unittest
-from abc import abstractmethod
-from typing import Any
+"""工厂测试模块
 
-from .factory_base import BaseFactory, SingletonFactory
+提供工厂类的测试工具和辅助功能，支持单元测试和集成测试。
+"""
+
+import logging
+from typing import Any, TypeVar
+from unittest.mock import MagicMock, Mock, patch
+
+from .factory_base import BaseFactory, FactoryError
+
+T = TypeVar("T")
+
+
+class MockFactory(BaseFactory[T]):
+    """模拟工厂类
+
+    用于测试的模拟工厂，支持创建模拟对象和预设行为。
+    """
+
+    def __init__(
+        self,
+        name: str = "mock_factory",
+        config: dict[str, Any] | None = None,
+        logger: logging.Logger | None = None,
+    ):
+        """初始化模拟工厂
+
+        Args:
+            name: 工厂名称，默认为"mock_factory"
+            config: 配置字典，默认为None
+            logger: 日志记录器，默认为None
+        """
+        super().__init__(name, config, logger)
+        self._mock_instances = {}
+        self._mock_behaviors = {}
+
+    def register_mock(self, key: str, mock_class: type | None = None, **mock_kwargs) -> Mock:
+        """注册模拟类型
+
+        Args:
+            key: 类型标识符
+            mock_class: 模拟类，如果为None则创建通用Mock
+            **mock_kwargs: Mock构造参数
+
+        Returns:
+            Mock: 创建的模拟对象
+        """
+        if mock_class is None:
+            mock_instance = Mock(**mock_kwargs)
+        else:
+            mock_instance = Mock(spec=mock_class, **mock_kwargs)
+
+        # 注册到工厂
+        self.register(key, type(mock_instance))
+
+        # 保存模拟实例
+        self._mock_instances[key] = mock_instance
+
+        return mock_instance
+
+    def set_mock_behavior(
+        self, key: str, method_name: str, return_value: Any = None, side_effect: Any | None = None
+    ) -> None:
+        """设置模拟行为
+
+        Args:
+            key: 类型标识符
+            method_name: 方法名称
+            return_value: 返回值，默认为None
+            side_effect: 副作用函数，默认为None
+        """
+        if key not in self._mock_instances:
+            raise FactoryError(f"未找到模拟实例: {key}")
+
+        mock_instance = self._mock_instances[key]
+
+        # 设置方法行为
+        method_mock = getattr(mock_instance, method_name)
+        if return_value is not None:
+            method_mock.return_value = return_value
+        if side_effect is not None:
+            method_mock.side_effect = side_effect
+
+        # 保存行为配置
+        if key not in self._mock_behaviors:
+            self._mock_behaviors[key] = {}
+        self._mock_behaviors[key][method_name] = {
+            "return_value": return_value,
+            "side_effect": side_effect,
+        }
+
+    def create(self, key: str, *args, **kwargs) -> T:
+        """创建模拟对象实例
+
+        Args:
+            key: 类型标识符
+            *args: 构造参数（忽略）
+            **kwargs: 构造关键字参数（忽略）
+
+        Returns:
+            T: 模拟对象实例
+
+        Raises:
+            FactoryError: 如果创建失败
+        """
+        if key not in self._mock_instances:
+            raise FactoryError(f"未注册的模拟类型: {key}")
+
+        return self._mock_instances[key]
+
+    def get_mock_instance(self, key: str) -> Mock:
+        """获取模拟实例
+
+        Args:
+            key: 类型标识符
+
+        Returns:
+            Mock: 模拟实例
+
+        Raises:
+            FactoryError: 如果实例不存在
+        """
+        if key not in self._mock_instances:
+            raise FactoryError(f"模拟实例不存在: {key}")
+
+        return self._mock_instances[key]
+
+    def reset_mock(self, key: str) -> None:
+        """重置模拟实例
+
+        Args:
+            key: 类型标识符
+        """
+        if key in self._mock_instances:
+            self._mock_instances[key].reset_mock()
+
+    def reset_all_mocks(self) -> None:
+        """重置所有模拟实例"""
+        for mock_instance in self._mock_instances.values():
+            mock_instance.reset_mock()
+
+    def _validate_type(self, cls: type[T]) -> None:
+        """验证类型
+
+        Args:
+            cls: 要验证的类型类
+
+        Raises:
+            FactoryError: 如果类型无效
+        """
+        # 模拟工厂接受任何类型
+        pass
+
+
+class TestFactoryHelper:
+    """测试工厂助手
+
+    提供工厂测试的辅助功能，包括上下文管理和断言。
+    """
+
+    def __init__(self, factory: BaseFactory):
+        """初始化测试助手
+
+        Args:
+            factory: 要测试的工厂实例
+        """
+        self.factory = factory
+        self._original_registry = {}
+        self._original_instances = {}
+
+    def __enter__(self):
+        """进入上下文
+
+        Returns:
+            TestFactoryHelper: 自身实例
+        """
+        # 保存原始状态
+        self._original_registry = self.factory._registry.copy()
+        self._original_instances = self.factory._instances.copy()
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        """退出上下文
+
+        Args:
+            exc_type: 异常类型
+            exc_val: 异常值
+            exc_tb: 异常追踪
+        """
+        # 恢复原始状态
+        self.factory._registry = self._original_registry
+        self.factory._instances = self._original_instances
+
+    def assert_registered(self, key: str) -> None:
+        """断言类型已注册
+
+        Args:
+            key: 类型标识符
+
+        Raises:
+            AssertionError: 如果类型未注册
+        """
+        assert self.factory.has_type(key), f"类型 {key} 未注册"
+
+    def assert_not_registered(self, key: str) -> None:
+        """断言类型未注册
+
+        Args:
+            key: 类型标识符
+
+        Raises:
+            AssertionError: 如果类型已注册
+        """
+        assert not self.factory.has_type(key), f"类型 {key} 已注册"
+
+    def assert_instance_created(self, key: str) -> None:
+        """断言实例已创建
+
+        Args:
+            key: 类型标识符
+
+        Raises:
+            AssertionError: 如果实例未创建
+        """
+        assert self.factory.has_instance(key), f"实例 {key} 未创建"
+
+    def assert_instance_not_created(self, key: str) -> None:
+        """断言实例未创建
+
+        Args:
+            key: 类型标识符
+
+        Raises:
+            AssertionError: 如果实例已创建
+        """
+        assert not self.factory.has_instance(key), f"实例 {key} 已创建"
+
+    def assert_instance_count(self, expected_count: int) -> None:
+        """断言实例数量
+
+        Args:
+            expected_count: 期望的实例数量
+
+        Raises:
+            AssertionError: 如果实例数量不匹配
+        """
+        actual_count = len(self.factory._instances)
+        assert actual_count == expected_count, (
+            f"实例数量不匹配: 期望 {expected_count}, 实际 {actual_count}"
+        )
+
+    def assert_registered_count(self, expected_count: int) -> None:
+        """断言注册类型数量
+
+        Args:
+            expected_count: 期望的注册类型数量
+
+        Raises:
+            AssertionError: 如果注册类型数量不匹配
+        """
+        actual_count = len(self.factory._registry)
+        assert actual_count == expected_count, (
+            f"注册类型数量不匹配: 期望 {expected_count}, 实际 {actual_count}"
+        )
 
 
 class FactoryTestMixin:
-    """工厂测试混入类"""
+    """工厂测试混入类
 
-    @abstractmethod
-    def get_factory_class(self) -> type[BaseFactory]:
-        """获取要测试的工厂类"""
+    为测试类提供工厂测试的通用功能。
+    """
 
-    @abstractmethod
-    def get_test_config(self) -> dict[str, Any]:
-        """获取测试配置"""
+    def create_mock_factory(
+        self, name: str = "test_factory", config: dict[str, Any] | None = None
+    ) -> MockFactory:
+        """创建模拟工厂
+
+        Args:
+            name: 工厂名称，默认为"test_factory"
+            config: 配置字典，默认为None
+
+        Returns:
+            MockFactory: 模拟工厂实例
+        """
+        return MockFactory(name, config)
+
+    def patch_factory_method(
+        self,
+        factory: BaseFactory,
+        method_name: str,
+        return_value: Any = None,
+        side_effect: Any | None = None,
+    ):
+        """修补工厂方法
+
+        Args:
+            factory: 工厂实例
+            method_name: 方法名称
+            return_value: 返回值，默认为None
+            side_effect: 副作用函数，默认为None
+
+        Returns:
+            Mock: 修补后的方法模拟
+        """
+        return patch.object(
+            factory, method_name, return_value=return_value, side_effect=side_effect
+        )
+
+    def assert_factory_initialized(self, factory: BaseFactory) -> None:
+        """断言工厂已正确初始化
+
+        Args:
+            factory: 工厂实例
+
+        Raises:
+            AssertionError: 如果工厂未正确初始化
+        """
+        assert hasattr(factory, "_registry"), "工厂缺少注册表"
+        assert hasattr(factory, "_instances"), "工厂缺少实例字典"
+        assert hasattr(factory, "_logger"), "工厂缺少日志记录器"
+        assert hasattr(factory, "_config"), "工厂缺少配置"
+
+    def test_factory_registration(self, factory: BaseFactory, key: str, cls: type) -> None:
+        """测试工厂注册功能
+
+        Args:
+            factory: 工厂实例
+            key: 类型标识符
+            cls: 要注册的类
+        """
+        # 注册类型
+        factory.register(key, cls)
+
+        # 验证注册
+        assert factory.has_type(key), "类型注册失败"
+        assert key in factory.list_registered_types(), "类型未在列表中"
+
+    def test_factory_creation(self, factory: BaseFactory, key: str, cls: type) -> None:
+        """测试工厂创建功能
+
+        Args:
+            factory: 工厂实例
+            key: 类型标识符
+            cls: 要创建的类
+        """
+        # 注册类型
+        factory.register(key, cls)
+
+        # 创建实例
+        instance = factory.create(key)
+
+        # 验证创建
+        assert isinstance(instance, cls), "实例类型不匹配"
+        assert factory.has_instance(key), "实例未保存"
+
+    def test_factory_singleton(self, factory: BaseFactory, key: str, cls: type) -> None:
+        """测试工厂单例功能
+
+        Args:
+            factory: 工厂实例
+            key: 类型标识符
+            cls: 要测试的类
+        """
+        # 注册类型
+        factory.register(key, cls)
+
+        # 获取实例两次
+        instance1 = factory.get_instance(key)
+        instance2 = factory.get_instance(key)
+
+        # 验证单例
+        assert instance1 is instance2, "单例模式失败"
+
+    def test_factory_error_handling(self, factory: BaseFactory) -> None:
+        """测试工厂错误处理
+
+        Args:
+            factory: 工厂实例
+        """
+        # 测试未注册类型创建
+        try:
+            factory.create("nonexistent")
+            raise AssertionError("应该抛出FactoryError")
+        except FactoryError:
+            pass  # 期望的异常
+
+        # 测试未注册类型获取实例
+        try:
+            factory.get_instance("nonexistent", create_if_not_exists=False)
+            raise AssertionError("应该返回None")
+        except FactoryError:
+            pass  # 期望的异常
 
 
-class BaseFactoryTestCase(unittest.TestCase, FactoryTestMixin):
-    """工厂基础测试用例"""
+def create_factory_test_suite(factory_class: type[BaseFactory]) -> dict[str, Any]:
+    """创建工厂测试套件
 
-    def setUp(self):
-        """测试初始化"""
-        super().setUp()
-        self.factory_class = self.get_factory_class()
-        self.test_config = self.get_test_config()
-        self.logger = logging.getLogger(self.__class__.__name__)
+    Args:
+        factory_class: 工厂类
 
-    def test_factory_instantiation(self):
-        """测试工厂实例化"""
-        factory = self.factory_class(**self.test_config)
-        self.assertIsNotNone(factory)
-        self.assertIsInstance(factory, self.factory_class)
-
-    def test_instance_creation(self):
-        """测试实例创建"""
-        factory = self.factory_class(**self.test_config)
-        instance1 = factory.get_instance()
-        instance2 = factory.get_instance()
-
-        self.assertIsNotNone(instance1)
-        self.assertIsNotNone(instance2)
-
-        # 测试缓存行为
-        if hasattr(factory, "_instances"):
-            instance3 = factory.get_instance()
-            self.assertIs(instance2, instance3)
-
-    def test_factory_reset(self):
-        """测试工厂重置"""
-        factory = self.factory_class(**self.test_config)
-
-        # 只有当工厂有reset方法时才测试
-        if hasattr(factory, "reset"):
-            reset_method = getattr(factory, "reset", None)
-            if callable(reset_method):
-                reset_method()
-                instance2 = factory.get_instance()
-                self.assertIsNotNone(instance2)
-
-    def test_singleton_behavior(self):
-        """测试单例行为"""
-        if issubclass(self.factory_class, SingletonFactory):
-            factory1 = self.factory_class(**self.test_config)
-            factory2 = self.factory_class(**self.test_config)
-            self.assertIs(factory1, factory2)
+    Returns:
+        Dict[str, Any]: 测试套件配置
+    """
+    return {
+        "factory_class": factory_class,
+        "test_cases": [
+            "test_initialization",
+            "test_registration",
+            "test_creation",
+            "test_singleton",
+            "test_error_handling",
+            "test_configuration",
+            "test_logging",
+        ],
+        "mock_classes": [Mock, MagicMock],
+        "helper_class": TestFactoryHelper,
+    }
 
 
-class TestSetupMixin:
-    """测试设置混入"""
-
-    def setup_method(self):
-        """测试方法前的设置"""
-
-    def teardown_method(self):
-        """测试方法后的清理"""
-
-
-class FactoryResetMixin:
-    """工厂重置混入"""
-
-    def reset_factories(self):
-        """重置所有工厂状态"""
-        # 实现工厂状态重置逻辑
-
-
-class ConfigResetMixin:
-    """配置重置混入"""
-
-    def reset_config(self):
-        """重置配置状态"""
-        # 实现配置重置逻辑
+# Backward compatibility alias
+BaseFactoryTestCase = FactoryTestMixin

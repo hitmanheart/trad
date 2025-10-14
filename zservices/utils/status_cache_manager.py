@@ -24,7 +24,7 @@ class CacheEntry:
 
 class StatusCacheManager:
     """状态缓存管理器
-    
+
     提供带TTL的缓存机制，以避免频繁调用底层服务获取状态信息。
     """
 
@@ -48,13 +48,13 @@ class StatusCacheManager:
         cache_type: str = "default",
     ) -> Any:
         """获取缓存数据或执行获取函数
-        
+
         Args:
             cache_key: 缓存键
             fetch_func: 数据获取函数
             ttl: 自定义TTL，若为None则使用默认值
             cache_type: 缓存类型，用于设定默认TTL
-            
+
         Returns:
             缓存数据或获取到的数据
 

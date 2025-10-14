@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-资金数据下载工作�?
+资金数据下载工作流
 专门处理资金数据的下载、验证和保存流程，从UnifiedDataDownloader中提取覆盖的资金相关逻辑
 """
 from typing import Any
@@ -15,23 +15,28 @@ from .validation import DataValidator
 
 
 class FundDownloadWorkflow(GapDownloadMixin):
-    """资金数据下载工作�?""
+    """基金数据下载工作流
+    负责基金数据的统一下载、处理和存储工作流。
+    核心功能：1. 数据下载 - 支持多种数据源和格式 2. 数据清洗 - 标准化数据格式
+    3. 数据验证 - 确保数据质量 4. 数据存储 - 统一存储到数据仓库
+    设计原则：- 支持增量更新和全量更新 - 提供数据质量监控 - 集成到统一数据下载器框架
+    - 确保数据的一致性和可靠性"""
 
     def __init__(self, config_manager):
         """初始化工作流
         Args:
-            config_manager: 配置管理�?
+            config_manager: 配置管理器
         """
         self.config_manager = config_manager
         self.data_loader = get_unified_data_manager_factory().get_instance().get_loader()
         self.validator = DataValidator(config_manager)
-        # 延迟数据管理�?
+        # 延迟数据管理器
         self._dsm = None
         # 错误处理配置
         self.fail_fast = config_manager.get_config_value("downloader.fail_fast", True)
 
     def _get_dsm(self):
-        """获得统一数据管理器（延迟加载�?""
+        """获得统一数据管理器（延迟加载）"""
         if self._dsm is None:
             self._dsm = get_unified_data_manager()
             self._dsm.set_data_loader(self.data_loader)
@@ -66,9 +71,9 @@ class FundDownloadWorkflow(GapDownloadMixin):
         )
 
     def download_specific_fund_data(
-        self, 
-        symbols: list[str], 
-        start_date: str = None, 
+        self,
+        symbols: list[str],
+        start_date: str = None,
         end_date: str = None
     ) -> bool:
         """下载基金数据
@@ -89,7 +94,7 @@ class FundDownloadWorkflow(GapDownloadMixin):
                     {"symbol": symbol, "date_range": {"start": start_date, "end": end_date}}
                     for symbol in symbols
                 ]
-                print(f"指定下载 {len(symbols)} 只股票的资金数据，日期范�? {start_date} �?{end_date}")
+                print(f"指定下载 {len(symbols)} 只股票的资金数据，日期范围 {start_date} 到 {end_date}")
                 # 生成trace_id
                 from zinfra.base.audit import generate_trace_id
                 trace_id = generate_trace_id()
@@ -105,13 +110,13 @@ class FundDownloadWorkflow(GapDownloadMixin):
         """下载单只基金数据
         Args:
             symbol: 股票代码
-            start_date: 开始日�?
+            start_date: 开始日期
             end_date: 结束日期
         Returns:
             资金数据DataFrame
         """
         try:
-            # 使用统一数据管理器下载数�?
+            # 使用统一数据管理器下载数据
             dsm = self._get_dsm()
             # 调用数据管理器的下载方法
             fund_data = dsm.download_fund_flow_data(

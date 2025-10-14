@@ -1,6 +1,7 @@
 """
-增强版奖励机制单元测�?
-测试EnhancedRewardMechanism的所有功能，包括向后兼容性�?混合模式、奖励分解等核心功能�?"""
+Enhanced reward mechanism unit tests
+Test all functionality of EnhancedRewardMechanism including backward compatibility, hybrid mode, reward decomposition and other core features
+"""
 
 import numpy as np
 import pytest
@@ -15,16 +16,16 @@ from zcore.evaluation.reward_functions import MaxDrawdownPenalty, SharpeRatioRew
 
 
 class TestEnhancedRewardMechanism:
-    """增强版奖励机制测试类"""
+    """Enhanced reward mechanism test class"""
 
     @pytest.fixture
     def mechanism(self):
-        """创建增强版奖励机制实�?""
+        """Create enhanced reward mechanism instance"""
         return EnhancedRewardMechanism()
 
     @pytest.fixture
     def sample_reward_function(self):
-        """创建示例奖励函数"""
+        """Create sample reward function"""
         config = RewardFunctionConfig(
             name="test_sharpe",
             function_type=RewardFunctionType.SHARPE_RATIO,
@@ -35,7 +36,7 @@ class TestEnhancedRewardMechanism:
 
     @pytest.fixture
     def sample_data(self):
-        """创建示例数据"""
+        """Create sample data"""
         return {
             "returns": [0.05, 0.03, -0.02, 0.08, 0.01],
             "prices": [100, 105, 108, 106, 114, 115],
@@ -45,48 +46,52 @@ class TestEnhancedRewardMechanism:
         }
 
     def test_initialization(self, mechanism):
-        """测试初始�?""
+        """Test initialization"""
         assert mechanism is not None
         assert hasattr(mechanism, "reward_functions")
         assert len(mechanism.reward_functions) == 0
 
     def test_register_reward_function_success(self, mechanism, sample_reward_function):
-        """测试成功注册奖励函数"""
-        # 注册函数
+        """Test successful reward function registration"""
+        # Register function
         mechanism.register_reward_function(sample_reward_function)
 
-        # 验证注册成功
+        # Verify registration success
         assert mechanism.registry is not None
-        # 注意：enable_new_system会预�?个函数，加上我们注册�?个，总共5�?        registered_functions = mechanism.registry.list_functions()
+        # Note: enable_new_system pre-registers functions, plus our registered one, total 5
+        registered_functions = mechanism.registry.list_functions()
         assert len(registered_functions) >= 1
         assert sample_reward_function.get_name() in registered_functions
 
     def test_register_reward_function_duplicate(self, mechanism, sample_reward_function):
-        """测试重复注册奖励函数"""
-        # 第一次注�?        mechanism.register_reward_function(sample_reward_function)
+        """Test duplicate reward function registration"""
+        # First registration
+        mechanism.register_reward_function(sample_reward_function)
 
-        # 第二次注册相同函数（应该覆盖或抛出异常）
+        # Second registration of same function (should override or throw exception)
         try:
             mechanism.register_reward_function(sample_reward_function)
-            # 如果没有抛出异常，验证函数仍然存�?            assert sample_reward_function.get_name() in mechanism.registry.list_functions()
+            # If no exception thrown, verify function still exists
+            assert sample_reward_function.get_name() in mechanism.registry.list_functions()
         except ValueError:
-            # 如果抛出异常，这是期望的行为
+            # If exception thrown, this is expected behavior
             pass
 
     def test_register_reward_function_invalid(self, mechanism):
-        """测试注册无效的奖励函�?""
-        # 尝试注册None
+        """Test registering invalid reward function"""
+        # Try to register None
         try:
             mechanism.register_reward_function(None)
-            # 如果没有抛出异常，检查是否有合理的处�?            raise AssertionError("Should have raised an exception for None input")
+            # If no exception thrown, check for reasonable handling
+            raise AssertionError("Should have raised an exception for None input")
         except (ValueError, TypeError, AttributeError):
-            # 抛出异常是期望的行为
+            # Throwing exception is expected behavior
             assert True
 
     def test_add_reward_backward_compatibility(self, mechanism):
-        """测试向后兼容的添加奖励函数方�?""
+        """Test backward compatible add reward function method"""
 
-        # 测试传统的函数式奖励
+        # Test traditional functional reward
         def traditional_reward(data):
             returns = data.get("returns", [])
             if not returns:
@@ -95,11 +100,12 @@ class TestEnhancedRewardMechanism:
 
         mechanism.add_reward_function(traditional_reward, weight=0.3)
 
-        # 验证传统函数已添�?        assert len(mechanism.reward_functions) == 1
+        # Verify traditional function added
+        assert len(mechanism.reward_functions) == 1
         assert mechanism.weights[0] == 0.3
 
     def test_add_reward_invalid_weight(self, mechanism):
-        """测试添加无效权重的奖励函�?""
+        """Test adding invalid weight reward function"""
 
         def dummy_reward(data):
             return 1.0
@@ -108,49 +114,55 @@ class TestEnhancedRewardMechanism:
             mechanism.add_reward_function(dummy_reward, weight=-0.1)
 
     def test_weight_adjustment_via_registry(self, mechanism, sample_reward_function):
-        """测试通过注册表调整权�?""
-        # 注册奖励函数
+        """Test weight adjustment via registry"""
+        # Register reward function
         mechanism.register_reward_function(sample_reward_function)
 
-        # 通过注册表调整权�?        if mechanism.registry:
-            # 获取当前权重配置
+        # Adjust weight via registry
+        if mechanism.registry:
+            # Get current weight config
             current_config = mechanism.registry.get_config(sample_reward_function.get_name())
             if current_config:
-                # 更新权重
+                # Update weight
                 mechanism.registry.update_weights({sample_reward_function.get_name(): 0.8})
-                
-                # 验证权重已更�?                updated_config = mechanism.registry.get_config(sample_reward_function.get_name())
+
+                # Verify weight updated
+                updated_config = mechanism.registry.get_config(sample_reward_function.get_name())
                 assert updated_config.weight == 0.8
 
     def test_traditional_function_weight_modification(self, mechanism):
-        """测试传统函数权重修改"""
+        """Test traditional function weight modification"""
 
         def traditional_reward(data):
             return 1.0
 
         mechanism.add_reward_function(traditional_reward, weight=0.3)
 
-        # 直接修改权重列表
+        # Directly modify weight list
         mechanism.weights[0] = 0.7
 
-        # 验证权重已修�?        assert mechanism.weights[0] == 0.7
+        # Verify weight updated
+        assert mechanism.weights[0] == 0.7
 
     def test_weight_update_error_handling(self, mechanism):
-        """测试权重更新错误处理"""
-        # 启用新系统以获得注册�?        mechanism.enable_new_system()
-        
-        # 测试更新不存在的函数权重
+        """Test weight update error handling"""
+        # Enable new system to get registry
+        mechanism.enable_new_system()
+
+        # Test update of non-existing function weight
         if mechanism.registry:
             try:
                 mechanism.registry.update_weights({"nonexistent": 0.5})
-                # 如果没有抛出异常，检查是否有合理的处�?                assert True  # 允许静默处理不存在的函数
+                # If no exception thrown, check for reasonable handling
+                assert True  # Allow silent handling of non-existing functions
             except (KeyError, ValueError):
-                # 抛出异常也是可接受的行为
+                # Throwing exception is expected behavior
                 assert True
 
     def test_calculate_total_reward_with_new_functions(self, mechanism, sample_data):
-        """测试使用新奖励函数计算总奖�?""
-        # 注册新奖励函�?        config1 = RewardFunctionConfig(
+        """Test calculating total reward with new functions"""
+        # Register new reward functions
+        config1 = RewardFunctionConfig(
             name="sharpe",
             function_type=RewardFunctionType.SHARPE_RATIO,
             weight=0.5,
@@ -169,17 +181,18 @@ class TestEnhancedRewardMechanism:
         mechanism.register_reward_function(func1)
         mechanism.register_reward_function(func2)
 
-        # 计算总奖�?        total_reward = mechanism.calculate_total_reward(sample_data)
+        # Calculate total reward
+        total_reward = mechanism.calculate_total_reward(sample_data)
 
-        # 验证结果
+        # Verify result
         assert isinstance(total_reward, float)
         assert not np.isnan(total_reward)
         assert not np.isinf(total_reward)
 
     def test_calculate_total_reward_with_traditional_functions(self, mechanism, sample_data):
-        """测试使用传统函数计算总奖�?""
+        """Test calculating total reward with traditional functions"""
 
-        # 添加传统函数
+        # Add traditional function
         def simple_return_reward(data):
             returns = data.get("returns", [])
             return sum(returns) if returns else 0.0
@@ -193,16 +206,18 @@ class TestEnhancedRewardMechanism:
         mechanism.add_reward_function(simple_return_reward, weight=0.6)
         mechanism.add_reward_function(volatility_penalty, weight=0.4)
 
-        # 计算总奖�?        total_reward = mechanism.calculate_total_reward(sample_data)
+        # Calculate total reward
+        total_reward = mechanism.calculate_total_reward(sample_data)
 
-        # 验证结果
+        # Verify result
         assert isinstance(total_reward, float)
         assert not np.isnan(total_reward)
         assert not np.isinf(total_reward)
 
     def test_calculate_total_reward_mixed_mode(self, mechanism, sample_data):
-        """测试混合模式计算总奖�?""
-        # 添加新奖励函�?        config = RewardFunctionConfig(
+        """Test calculating total reward in mixed mode"""
+        # Add new reward functions
+        config = RewardFunctionConfig(
             name="new_sharpe",
             function_type=RewardFunctionType.SHARPE_RATIO,
             weight=0.4,
@@ -211,30 +226,32 @@ class TestEnhancedRewardMechanism:
         new_func = SharpeRatioReward(config)
         mechanism.register_reward_function(new_func)
 
-        # 添加传统函数
+        # Add traditional function
         def traditional_reward(data):
             returns = data.get("returns", [])
             return np.mean(returns) if returns else 0.0
 
         mechanism.add_reward_function(traditional_reward, weight=0.3)
 
-        # 计算总奖�?        total_reward = mechanism.calculate_total_reward(sample_data)
+        # Calculate total reward
+        total_reward = mechanism.calculate_total_reward(sample_data)
 
-        # 验证结果
+        # Verify result
         assert isinstance(total_reward, float)
         assert not np.isnan(total_reward)
         assert not np.isinf(total_reward)
 
     def test_calculate_total_reward_empty_mechanism(self, mechanism, sample_data):
-        """测试空机制计算总奖�?""
+        """Test calculating total reward with empty mechanism"""
         total_reward = mechanism.calculate_total_reward(sample_data)
 
-        # 空机制应该返�?
+        # Empty mechanism should return
         assert total_reward == 0.0
 
     def test_get_reward_breakdown_with_new_functions(self, mechanism, sample_data):
-        """测试使用新奖励函数获取奖励分�?""
-        # 注册新奖励函�?        config = RewardFunctionConfig(
+        """Test getting reward breakdown with new functions"""
+        # Register new reward functions
+        config = RewardFunctionConfig(
             name="test_sharpe",
             function_type=RewardFunctionType.SHARPE_RATIO,
             weight=0.5,
@@ -243,39 +260,41 @@ class TestEnhancedRewardMechanism:
         func = SharpeRatioReward(config)
         mechanism.register_reward_function(func)
 
-        # 获取奖励分解
+        # Get reward breakdown
         breakdown = mechanism.get_reward_breakdown(sample_data)
 
-        # 验证分解结构
+        # Verify breakdown structure
         assert isinstance(breakdown, dict)
         assert "total_reward" in breakdown
         assert "new_system" in breakdown
         assert breakdown["new_system"]["enabled"] is True
 
     def test_get_reward_breakdown_with_traditional_functions(self, mechanism, sample_data):
-        """测试传统函数的奖励分�?""
-        # 添加传统函数
+        """Test getting reward breakdown with traditional functions"""
+        # Add traditional function
         def simple_reward(data):
             return 0.5
 
         mechanism.add_reward_function(simple_reward)
 
-        # 获取分解
+        # Get breakdown
         breakdown = mechanism.get_reward_breakdown(sample_data)
 
-        # 验证分解结构
+        # Verify breakdown structure
         assert isinstance(breakdown, dict)
         assert "total_reward" in breakdown
         assert "legacy_system" in breakdown
-        
-        # 验证legacy_system状�?        legacy_info = breakdown["legacy_system"]
+
+        # Verify legacy_system status
+        legacy_info = breakdown["legacy_system"]
         assert isinstance(legacy_info, dict)
         assert "enabled" in legacy_info
         assert legacy_info["enabled"] is True
 
     def test_get_reward_breakdown_mixed_mode(self, mechanism, sample_data):
-        """测试混合模式奖励分解"""
-        # 添加新奖励函�?        config = RewardFunctionConfig(
+        """Test getting reward breakdown in mixed mode"""
+        # Add new reward functions
+        config = RewardFunctionConfig(
             name="new_sharpe",
             function_type=RewardFunctionType.SHARPE_RATIO,
             weight=0.4,
@@ -284,17 +303,17 @@ class TestEnhancedRewardMechanism:
         new_func = SharpeRatioReward(config)
         mechanism.register_reward_function(new_func)
 
-        # 添加传统函数
+        # Add traditional function
         def traditional_reward(data):
             returns = data.get("returns", [])
             return np.mean(returns) if returns else 0.0
 
         mechanism.add_reward_function(traditional_reward, weight=0.3)
 
-        # 获取奖励分解
+        # Get reward breakdown
         breakdown = mechanism.get_reward_breakdown(sample_data)
 
-        # 验证分解结构
+        # Verify breakdown structure
         assert isinstance(breakdown, dict)
         assert "total_reward" in breakdown
         assert "legacy_system" in breakdown
@@ -303,10 +322,10 @@ class TestEnhancedRewardMechanism:
         assert breakdown["new_system"]["enabled"] is True
 
     def test_get_reward_breakdown_empty_mechanism(self, mechanism, sample_data):
-        """测试空机制获取奖励分�?""
+        """Test getting reward breakdown with empty mechanism"""
         breakdown = mechanism.get_reward_breakdown(sample_data)
 
-        # 验证分解结构
+        # Verify breakdown structure
         assert isinstance(breakdown, dict)
         assert "total_reward" in breakdown
         assert "legacy_system" in breakdown
@@ -315,27 +334,31 @@ class TestEnhancedRewardMechanism:
         assert breakdown["new_system"]["enabled"] is False
 
     def test_calculate_reward_with_invalid_data(self, mechanism, sample_reward_function):
-        """测试使用无效数据计算奖励"""
+        """Test calculating reward with invalid data"""
         mechanism.register_reward_function(sample_reward_function)
 
-        # 测试缺少必需字段的数�?        invalid_data = {
+        # Test missing required fields
+        invalid_data = {
             "returns": [0.05, 0.03],
-            # 缺少其他必需字段
+            # Missing other required fields
         }
 
-        # 应该能处理无效数据（可能返回默认值或抛出异常�?        try:
+        # Should be able to handle invalid data (may return default value or throw exception)
+        try:
             total_reward = mechanism.calculate_total_reward(invalid_data)
-            # 如果没有抛出异常，验证返回值是有效�?            assert isinstance(total_reward, float)
+            # If no exception thrown, verify returned value is valid
+            assert isinstance(total_reward, float)
             assert not np.isnan(total_reward)
             assert not np.isinf(total_reward)
         except (KeyError, ValueError):
-            # 抛出异常也是可接受的行为
+            # Throwing exception is expected behavior
             pass
 
     def test_mechanism_with_exception_handling(self, mechanism, sample_data):
-        """测试机制的异常处�?""
+        """Test mechanism with exception handling"""
 
-        # 创建一个会抛出异常的奖励函�?        class FaultyRewardFunction(SharpeRatioReward):
+        # Create a faulty reward function
+        class FaultyRewardFunction(SharpeRatioReward):
             def calculate(self, context):
                 raise ValueError("Simulated calculation error")
 
@@ -344,7 +367,8 @@ class TestEnhancedRewardMechanism:
         )
         faulty_func = FaultyRewardFunction(config)
 
-        # 注册正常函数和异常函�?        normal_config = RewardFunctionConfig(
+        # Register normal function and faulty function
+        normal_config = RewardFunctionConfig(
             name="normal", function_type=RewardFunctionType.SHARPE_RATIO, weight=0.5, parameters={}
         )
         normal_func = SharpeRatioReward(normal_config)
@@ -352,26 +376,28 @@ class TestEnhancedRewardMechanism:
         mechanism.register_reward_function(normal_func)
         mechanism.register_reward_function(faulty_func)
 
-        # 计算奖励（应该能处理异常�?        total_reward = mechanism.calculate_total_reward(sample_data)
+        # Calculate reward (should be able to handle exception)
+        total_reward = mechanism.calculate_total_reward(sample_data)
 
-        # 验证结果（正常函数应该仍然工作）
+        # Verify result (normal function should still work)
         assert isinstance(total_reward, float)
         assert not np.isnan(total_reward)
         assert not np.isinf(total_reward)
 
-        # 获取分解（应该包含正常函数的结果�?        breakdown = mechanism.get_reward_breakdown(sample_data)
-        # 检查分解结构而不是具体函数名
+        # Get breakdown (should include normal function result)
+        breakdown = mechanism.get_reward_breakdown(sample_data)
+        # Check breakdown structure instead of specific function name
         assert isinstance(breakdown, dict)
         assert "total_reward" in breakdown
         assert "new_system" in breakdown
 
     def test_weight_normalization(self, mechanism, sample_data):
-        """测试权重归一�?""
-        # 添加多个函数，权重总和不为1
+        """Test weight normalization"""
+        # Add multiple functions, weight sum not 1
         config1 = RewardFunctionConfig(
             name="func1",
             function_type=RewardFunctionType.SHARPE_RATIO,
-            weight=0.8,  # 权重较大
+            weight=0.8,  # Weight larger
             parameters={},
         )
         func1 = SharpeRatioReward(config1)
@@ -379,7 +405,7 @@ class TestEnhancedRewardMechanism:
         config2 = RewardFunctionConfig(
             name="func2",
             function_type=RewardFunctionType.MAX_DRAWDOWN,
-            weight=0.6,  # 权重较大
+            weight=0.6,  # Weight larger
             parameters={},
         )
         func2 = MaxDrawdownPenalty(config2)
@@ -387,25 +413,25 @@ class TestEnhancedRewardMechanism:
         mechanism.register_reward_function(func1)
         mechanism.register_reward_function(func2)
 
-        # 计算奖励
+        # Calculate reward
         total_reward = mechanism.calculate_total_reward(sample_data)
         breakdown = mechanism.get_reward_breakdown(sample_data)
 
-        # 验证结果有效
+        # Verify result valid
         assert isinstance(total_reward, float)
         assert not np.isnan(total_reward)
         assert not np.isinf(total_reward)
 
-        # 验证分解结构（而不是具体数量）
+        # Verify breakdown structure (instead of specific quantity)
         assert isinstance(breakdown, dict)
         assert "total_reward" in breakdown
         assert "new_system" in breakdown
 
     def test_mechanism_performance(self, mechanism):
-        """测试机制性能"""
+        """Test mechanism performance"""
         import time
 
-        # 注册多个奖励函数
+        # Register multiple reward functions
         for i in range(10):
             config = RewardFunctionConfig(
                 name=f"func_{i}",
@@ -416,7 +442,7 @@ class TestEnhancedRewardMechanism:
             func = SharpeRatioReward(config)
             mechanism.register_reward_function(func)
 
-        # 创建大量数据
+        # Create large data
         large_data = {
             "returns": np.random.normal(0.01, 0.02, 1000).tolist(),
             "prices": [100 * (1 + sum(np.random.normal(0.01, 0.02, i))) for i in range(1001)],
@@ -425,7 +451,7 @@ class TestEnhancedRewardMechanism:
             "risk_free_rate": 0.02,
         }
 
-        # 测试计算性能
+        # Test calculation performance
         start_time = time.time()
 
         total_reward = mechanism.calculate_total_reward(large_data)
@@ -434,21 +460,23 @@ class TestEnhancedRewardMechanism:
         end_time = time.time()
         calculation_time = end_time - start_time
 
-        # 验证结果
+        # Verify result
         assert isinstance(total_reward, float)
         assert not np.isnan(total_reward)
         assert not np.isinf(total_reward)
-        # 检查分解结构而不是具体数量（因为可能包含预设函数�?        assert isinstance(breakdown, dict)
+        # Check breakdown structure instead of specific quantity (because may contain preset functions)
+        assert isinstance(breakdown, dict)
         assert "total_reward" in breakdown
-        assert calculation_time < 5.0  # 应该�?秒内完成
+        assert calculation_time < 5.0  # Should be done in less than 5 seconds
 
         print(f"Performance test completed in {calculation_time:.2f} seconds")
 
     def test_mechanism_thread_safety(self, mechanism, sample_data):
-        """测试机制的线程安全�?""
+        """Test mechanism thread safety"""
         import threading
 
-        # 注册一些奖励函�?        for i in range(5):
+        # Register some reward functions
+        for i in range(5):
             config = RewardFunctionConfig(
                 name=f"thread_func_{i}",
                 function_type=RewardFunctionType.SHARPE_RATIO,
@@ -469,24 +497,26 @@ class TestEnhancedRewardMechanism:
             except Exception as e:
                 errors.append((thread_id, str(e)))
 
-        # 创建多个线程同时计算奖励
+        # Create multiple threads simultaneously calculating reward
         threads = []
         for i in range(10):
             thread = threading.Thread(target=calculate_reward, args=(i,))
             threads.append(thread)
 
-        # 启动所有线�?        for thread in threads:
+        # Start all threads
+        for thread in threads:
             thread.start()
 
-        # 等待所有线程完�?        for thread in threads:
+        # Wait for all threads to finish
+        for thread in threads:
             thread.join()
 
-        # 验证结果
+        # Verify result
         assert len(errors) == 0, f"Errors occurred: {errors}"
         assert len(results) == 10
 
-        # 验证所有结果都是一致的（相同输入应该产生相同输出）
+        # Verify all results are the same (same input should produce the same output)
         first_result = results[0]
         for _thread_id, total_reward, breakdown in results:
-            assert abs(total_reward - first_result[1]) < 1e-10  # 应该完全相同
+            assert abs(total_reward - first_result[1]) < 1e-10  # Should be completely the same
             assert len(breakdown) == len(first_result[2])

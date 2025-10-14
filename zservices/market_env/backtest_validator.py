@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """
-MarketEnvJudge 回测验证�?
-基于历史数据验证市场环境判断模型的准确性，支持多版本对比和性能评估�?
-核心功能�?1. 历史数据回测 - 使用历史市场数据验证模型准确�?2. 多版本对�?- 对比不同模型版本的性能表现
-3. 时间序列分析 - 分析模型在不同时间段的表�?4. 统计显著性检�?- 验证性能差异的统计显著�?
-设计原则�?- 复用现有回测基础设施
-- 支持多种验证策略（时间窗口、交叉验证等�?- 提供详细的性能分析报告
+MarketEnvJudge 回测验证器
+基于历史数据验证市场环境判断模型的准确性，支持多版本对比和性能评估。
+核心功能：1. 历史数据回测 - 使用历史市场数据验证模型准确性
+2. 多版本对比 - 对比不同模型版本的性能表现
+3. 时间序列分析 - 分析模型在不同时间段的表现
+4. 统计显著性检验 - 验证性能差异的统计显著性
+设计原则：- 复用现有回测基础设施
+- 支持多种验证策略（时间窗口、交叉验证等）- 提供详细的性能分析报告
 - 支持并行回测提升效率
 """
 
@@ -39,7 +41,8 @@ class BacktestConfig:
     time_window_hours: int = 24  # 验证时间窗口
     cross_validation_folds: int = 5  # 交叉验证折数
     monte_carlo_iterations: int = 1000  # 蒙特卡洛迭代次数
-    parallel_workers: int = 4  # 并行工作进程�?    confidence_level: float = 0.95  # 置信水平
+    parallel_workers: int = 4  # 并行工作进程数
+    confidence_level: float = 0.95  # 置信水平
     min_samples_per_fold: int = 100  # 每折最小样本数
 
 
@@ -68,7 +71,8 @@ class BacktestResult:
     # 分环境性能
     environment_performance: dict[str, dict[str, float]]
 
-    # 置信度分�?    confidence_vs_accuracy: dict[str, dict[str, float]]
+    # 置信度分析
+    confidence_vs_accuracy: dict[str, dict[str, float]]
 
     # 错误分析
     confusion_matrix: dict[str, dict[str, int]]
@@ -77,7 +81,8 @@ class BacktestResult:
     # 性能趋势
     performance_trend: list[dict[str, Any]]
 
-    # 统计检验结�?    statistical_tests: dict[str, Any]
+    # 统计检验结果
+    statistical_tests: dict[str, Any]
 
 
 @dataclass
@@ -101,12 +106,13 @@ class ModelComparisonResult:
 
 
 class MarketEnvBacktestValidator:
-    """MarketEnvJudge 回测验证�?""
+    """MarketEnvJudge 回测验证器"""
 
     def __init__(
         self,
         model_registry: ModelRegistry,
-        data_source: Any,  # 历史数据�?        config: dict[str, Any] | None = None
+        data_source: Any,  # 历史数据源
+        config: dict[str, Any] | None = None
     ):
         self.model_registry = model_registry
         self.data_source = data_source
@@ -117,15 +123,15 @@ class MarketEnvBacktestValidator:
         self.cache_dir = Path(self.config.get("cache_dir", "cache/backtest"))
         self.cache_dir.mkdir(parents=True, exist_ok=True)
 
-        logger.info("MarketEnvBacktestValidator 初始化完�?)
+        logger.info("MarketEnvBacktestValidator 初始化完成")
 
     def run_backtest(
         self,
         model_version: str,
         config: BacktestConfig
     ) -> BacktestResult:
-        """运行单个模型的回�?""
-        logger.info(f"开始回测模型版�? {model_version}")
+        """运行单个模型的回测"""
+        logger.info(f"开始回测模型版本 {model_version}")
 
         # 加载模型
         model = self._load_model(model_version)
@@ -152,7 +158,7 @@ class MarketEnvBacktestValidator:
 
         logger.info(
             f"回测完成: {model_version}, "
-            f"整体准确�? {backtest_result.overall_accuracy:.2%}"
+            f"整体准确性 {backtest_result.overall_accuracy:.2%}"
         )
         return backtest_result
 
@@ -163,15 +169,17 @@ class MarketEnvBacktestValidator:
         config: BacktestConfig
     ) -> ModelComparisonResult:
         """对比两个模型版本的性能"""
-        logger.info(f"开始模型对�? {baseline_version} vs {comparison_version}")
+        logger.info(f"开始模型对比 {baseline_version} vs {comparison_version}")
 
-        # 运行两个模型的回�?        baseline_result = self.run_backtest(baseline_version, config)
+        # 运行两个模型的回测
+        baseline_result = self.run_backtest(baseline_version, config)
         comparison_result = self.run_backtest(comparison_version, config)
 
         # 计算性能差异
         accuracy_improvement = comparison_result.overall_accuracy - baseline_result.overall_accuracy
 
-        # 统计显著性检�?        baseline_accuracies = list(baseline_result.daily_accuracy.values())
+        # 统计显著性检验
+        baseline_accuracies = list(baseline_result.daily_accuracy.values())
         comparison_accuracies = list(comparison_result.daily_accuracy.values())
 
         if len(baseline_accuracies) > 1 and len(comparison_accuracies) > 1:
@@ -227,15 +235,16 @@ class MarketEnvBacktestValidator:
         )
 
         logger.info(
-            f"模型对比完成: 准确率提�?{accuracy_improvement:.2%}, "
-            f"统计显著�? {statistical_significance}"
+            f"模型对比完成: 准确率提升{accuracy_improvement:.2%}, "
+            f"统计显著性 {statistical_significance}"
         )
         return comparison_result_obj
 
     def _load_model(self, model_version: str) -> Any | None:
-        """加载指定版本的模�?""
+        """加载指定版本的模型"""
         try:
-            # 这里应该调用模型注册表加载模�?            # 由于具体实现依赖于模型管理系统，这里返回模拟对象
+            # 这里应该调用模型注册表加载模型
+            # 由于具体实现依赖于模型管理系统，这里返回模拟对象
             logger.info(f"加载模型版本: {model_version}")
             return {"version": model_version, "loaded": True}
         except Exception as e:
@@ -247,7 +256,7 @@ class MarketEnvBacktestValidator:
         try:
             # 这里应该从数据源加载历史数据
             # 包括市场数据、实际环境标签等
-            logger.info(f"准备历史数据: {start_date} �?{end_date}")
+            logger.info(f"准备历史数据: {start_date} 到 {end_date}")
 
             # 模拟历史数据
             date_range = pd.date_range(start=start_date, end=end_date, freq='H')
@@ -275,7 +284,8 @@ class MarketEnvBacktestValidator:
 
         results = []
 
-        # 按时间窗口滑动验�?        for i in range(0, len(historical_data) -
+        # 按时间窗口滑动验证
+        for i in range(0, len(historical_data) -
             config.time_window_hours, config.time_window_hours):
             window_data = historical_data.iloc[i:i + config.time_window_hours]
 
@@ -308,7 +318,7 @@ class MarketEnvBacktestValidator:
         config: BacktestConfig
     ) -> list[AccuracyRecord]:
         """运行交叉验证"""
-        logger.info(f"执行 {config.cross_validation_folds} 折交叉验�?)
+        logger.info(f"执行 {config.cross_validation_folds} 折交叉验证")
 
         results = []
         fold_size = len(historical_data) // config.cross_validation_folds
@@ -321,10 +331,11 @@ class MarketEnvBacktestValidator:
             fold_data = historical_data.iloc[start_idx:end_idx]
 
             if len(fold_data) < config.min_samples_per_fold:
-                logger.warning(f"�?{fold + 1} 折样本数不足: {len(fold_data)}")
+                logger.warning(f"第{fold + 1} 折样本数不足: {len(fold_data)}")
                 continue
 
-            # 对折内数据进行预�?            for _, row in fold_data.iterrows():
+            # 对折内数据进行预测
+            for _, row in fold_data.iterrows():
                 prediction = self._predict_with_model(model, row)
 
                 accuracy_record = AccuracyRecord(
@@ -352,7 +363,7 @@ class MarketEnvBacktestValidator:
         config: BacktestConfig
     ) -> list[AccuracyRecord]:
         """运行蒙特卡洛验证"""
-        logger.info(f"执行蒙特卡洛验证: {config.monte_carlo_iterations} 次迭�?)
+        logger.info(f"执行蒙特卡洛验证: {config.monte_carlo_iterations} 次迭代")
 
         results = []
 
@@ -361,7 +372,8 @@ class MarketEnvBacktestValidator:
             sample_size = min(1000, len(historical_data))  # 限制样本大小
             sampled_data = historical_data.sample(n=sample_size, replace=True)
 
-            # 对采样数据进行预�?            for _, row in sampled_data.iterrows():
+            # 对采样数据进行预测
+            for _, row in sampled_data.iterrows():
                 prediction = self._predict_with_model(model, row)
 
                 accuracy_record = AccuracyRecord(
@@ -411,7 +423,7 @@ class MarketEnvBacktestValidator:
     ) -> BacktestResult:
         """生成回测结果报告"""
         if not accuracy_records:
-            raise ValueError("准确性记录为�?)
+            raise ValueError("准确性记录为空")
 
         # 计算基础性能指标
         total_predictions = len(accuracy_records)
@@ -455,7 +467,8 @@ class MarketEnvBacktestValidator:
         # 分环境性能
         environment_performance = self._calculate_environment_performance(accuracy_records)
 
-        # 置信度分�?        confidence_vs_accuracy = self._calculate_confidence_vs_accuracy(accuracy_records)
+        # 置信度分析
+        confidence_vs_accuracy = self._calculate_confidence_vs_accuracy(accuracy_records)
 
         # 混淆矩阵
         confusion_matrix = self._calculate_confusion_matrix(accuracy_records)
@@ -466,7 +479,8 @@ class MarketEnvBacktestValidator:
         # 性能趋势
         performance_trend = self._calculate_performance_trend(accuracy_records)
 
-        # 统计检�?        statistical_tests = self._run_statistical_tests(accuracy_records, config)
+        # 统计检验
+        statistical_tests = self._run_statistical_tests(accuracy_records, config)
 
         return BacktestResult(
             model_version=model_version,
@@ -490,7 +504,7 @@ class MarketEnvBacktestValidator:
         )
 
     def _calculate_daily_accuracies(self, records: list[AccuracyRecord]) -> dict[str, float]:
-        """计算每日准确�?""
+        """计算每日准确率"""
         daily_data = {}
         for record in records:
             date_key = record.timestamp.date().isoformat()
@@ -507,10 +521,11 @@ class MarketEnvBacktestValidator:
         return {date: np.mean(accuracies) for date, accuracies in daily_data.items()}
 
     def _calculate_weekly_accuracies(self, records: list[AccuracyRecord]) -> dict[str, float]:
-        """计算每周准确�?""
+        """计算每周准确率"""
         weekly_data = {}
         for record in records:
-            # 获取周的开始日�?            week_start = record.timestamp.date() - timedelta(days=record.timestamp.weekday())
+            # 获取周的开始日期
+            week_start = record.timestamp.date() - timedelta(days=record.timestamp.weekday())
             week_key = week_start.isoformat()
 
             if week_key not in weekly_data:
@@ -526,7 +541,7 @@ class MarketEnvBacktestValidator:
         return {week: np.mean(accuracies) for week, accuracies in weekly_data.items()}
 
     def _calculate_monthly_accuracies(self, records: list[AccuracyRecord]) -> dict[str, float]:
-        """计算每月准确�?""
+        """计算每月准确率"""
         monthly_data = {}
         for record in records:
             month_key = record.timestamp.strftime("%Y-%m")
@@ -648,12 +663,14 @@ class MarketEnvBacktestValidator:
                 "frequency": data["count"] / len(records)
             })
 
-        # 按频率排序，返回�?0�?        common_errors.sort(key=lambda x: x["count"], reverse=True)
+        # 按频率排序，返回前10个
+        common_errors.sort(key=lambda x: x["count"], reverse=True)
         return common_errors[:10]
 
     def _calculate_performance_trend(self, records: list[AccuracyRecord]) -> list[dict[str, Any]]:
         """计算性能趋势"""
-        # 按小时分�?        hourly_data = {}
+        # 按小时分组
+        hourly_data = {}
         for record in records:
             hour_key = record.timestamp.replace(minute=0, second=0, microsecond=0)
             if hour_key not in hourly_data:
@@ -686,10 +703,11 @@ class MarketEnvBacktestValidator:
     def _run_statistical_tests(
         self, records: list[AccuracyRecord], config: BacktestConfig
     ) -> dict[str, Any]:
-        """运行统计检�?""
+        """运行统计检验"""
         tests = {}
 
-        # 准确率的正态性检�?        daily_accuracies = list(self._calculate_daily_accuracies(records).values())
+        # 准确率的正态性检验
+        daily_accuracies = list(self._calculate_daily_accuracies(records).values())
         if len(daily_accuracies) > 3:
             shapiro_stat, shapiro_p = stats.shapiro(daily_accuracies)
             tests["normality_test"] = {
@@ -698,7 +716,8 @@ class MarketEnvBacktestValidator:
                 "is_normal": shapiro_p > 0.05
             }
 
-        # 置信度与准确率的相关�?        confidences = [r.confidence for r in records]
+        # 置信度与准确率的相关性
+        confidences = [r.confidence for r in records]
         accuracies = [
             1.0 if (r.predicted_environment == r.actual_environment
                     and r.predicted_trend == r.actual_trend
@@ -717,7 +736,7 @@ class MarketEnvBacktestValidator:
         return tests
 
     def _calculate_effect_size(self, baseline: list[float], comparison: list[float]) -> float:
-        """计算效应�?(Cohen's d)"""
+        """计算效应量(Cohen's d)"""
         if not baseline or not comparison:
             return 0.0
 
@@ -738,12 +757,12 @@ class MarketEnvBacktestValidator:
     ) -> str:
         """生成推荐结论"""
         if accuracy_improvement > 0.05 and statistical_significance and abs(effect_size) > 0.5:
-            return "强烈推荐升级：性能显著提升且统计显�?
+            return "强烈推荐升级：性能显著提升且统计显著"
         elif accuracy_improvement > 0.02 and statistical_significance:
             return "推荐升级：性能有提升且统计显著"
         elif accuracy_improvement > 0.01:
-            return "谨慎升级：性能略有提升但统计显著性不�?
+            return "谨慎升级：性能略有提升但统计显著性不足"
         elif abs(accuracy_improvement) < 0.01:
-            return "保持现状：性能差异不明�?
+            return "保持现状：性能差异不明显"
         else:
             return "不推荐升级：性能可能下降"

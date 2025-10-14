@@ -1,28 +1,29 @@
 """
-验证覆盖率字段格式一致性测�?
-验证 _convert_accurate_coverage_to_legacy_format �?_parse_actual_coverage_dates
-之间的字段格式一致性，确保遵循合约规范�?"""
+Verify coverage field format consistency tests.
+Verify field format consistency between _convert_accurate_coverage_to_legacy_format
+and _parse_actual_coverage_dates to ensure contract specification compliance.
+"""
 
 from datetime import datetime
 from unittest.mock import Mock
 
 import pytest
-
 from zservices.services.gap_analysis_service import GapAnalysisService
 
 
 class TestCoverageFieldConsistency:
-    """测试覆盖率字段格式一致�?""
+    """Test coverage field format consistency"""
 
     def setup_method(self):
-        """设置测试环境"""
+        """Setup test environment"""
         self.service = GapAnalysisService()
         self.service.logger = Mock()
 
     def test_field_format_consistency(self):
-        """测试字段格式一致性：转换生成的格式应该能被解析正确处�?""
+        """Test field format consistency: converted format should be correctly processed by parsing function"""
 
-        # 模拟 AccurateSymbolCoverage 返回的数�?        mock_coverage_ranges = [
+        # Mock AccurateSymbolCoverage returned data
+        mock_coverage_ranges = [
             Mock(
                 start_date="2024-01-01",
                 end_date="2024-01-03",
@@ -57,17 +58,19 @@ class TestCoverageFieldConsistency:
         mock_coverage.business_ready = True
         mock_coverage.last_updated = datetime.now()
 
-        # Step 1: 测试转换函数生成正确的字段格�?        legacy_format = self.service._convert_accurate_coverage_to_legacy_format(mock_coverage)
+        # Step 1: Test conversion function generates correct field format
+        legacy_format = self.service._convert_accurate_coverage_to_legacy_format(mock_coverage)
 
-        # 验证转换后使用合约规范的 start/end 字段
+        # Verify conversion uses contract specification start/end fields
         assert "covered_ranges" in legacy_format
         for range_info in legacy_format["covered_ranges"]:
-            assert "start" in range_info  # 合约规范字段
-            assert "end" in range_info  # 合约规范字段
-            assert "start_date" not in range_info  # 不应有非规范字段
-            assert "end_date" not in range_info  # 不应有非规范字段
+            assert "start" in range_info  # Contract specification field
+            assert "end" in range_info  # Contract specification field
+            assert "start_date" not in range_info  # Should not have non-standard fields
+            assert "end_date" not in range_info  # Should not have non-standard fields
 
-        # Step 2: 测试解析函数能正确处理转换后的格�?        baseline_active_days = [
+        # Step 2: Test parsing function can correctly handle converted format
+        baseline_active_days = [
             "2024-01-01",
             "2024-01-02",
             "2024-01-03",
@@ -79,14 +82,15 @@ class TestCoverageFieldConsistency:
 
         covered_dates = self.service._parse_actual_coverage_dates(legacy_format, baseline_active_days)
 
-        # 验证解析结果正确
+        # Verify parsing result is correct
         expected_dates = {"2024-01-01", "2024-01-02", "2024-01-03", "2024-01-05", "2024-01-06", "2024-01-07"}
         assert covered_dates == expected_dates
 
     def test_contract_compliance(self):
-        """测试合约合规性：确保使用合约定义的字段名"""
+        """Test contract compliance: ensure using contract-defined field names"""
 
-        # 创建最小化的测试数�?        mock_coverage_range = Mock(
+        # Create minimal test data
+        mock_coverage_range = Mock(
             start_date="2024-01-01",
             end_date="2024-01-01",
             trading_days=1,
@@ -111,14 +115,16 @@ class TestCoverageFieldConsistency:
         mock_coverage.business_ready = True
         mock_coverage.last_updated = datetime.now()
 
-        # 执行转换
+        # Execute conversion
         result = self.service._convert_accurate_coverage_to_legacy_format(mock_coverage)
 
-        # 验证遵循合约规范（contracts/coverage_analysis_contract.py DateRange 定义�?        covered_range = result["covered_ranges"][0]
-        assert covered_range["start"] == "2024-01-01"  # 合约�?DateRange.start
-        assert covered_range["end"] == "2024-01-01"  # 合约�?DateRange.end
+        # Verify contract specification compliance (DateRange definition in contracts/coverage_analysis_contract.py)
+        covered_range = result["covered_ranges"][0]
+        assert covered_range["start"] == "2024-01-01"  # Contract field DateRange.start
+        assert covered_range["end"] == "2024-01-01"  # Contract field DateRange.end
 
-        # 确保没有使用非规范字�?        assert "start_date" not in covered_range
+        # Ensure no non-standard fields are used
+        assert "start_date" not in covered_range
         assert "end_date" not in covered_range
 
 

@@ -181,7 +181,8 @@ class RebalancePolicy:
 
                 # 审计：记录再平衡后的状态
                 audit_logger.log(
-                    "rebalance_policy.adjust.after", {"adjusted_signals": adjusted_signals},
+                    "rebalance_policy.adjust.after",
+                    {"adjusted_signals": adjusted_signals},
                 )
                 return adjusted_signals
             return signals
@@ -194,7 +195,9 @@ class RebalancePolicy:
             return signals
 
     def calculate_rebalance(
-        self, portfolio: dict[str, float], market_env: str = "normal",
+        self,
+        portfolio: dict[str, float],
+        market_env: str = "normal",
     ) -> dict[str, float]:
         """计算再平衡调整量
 
@@ -254,7 +257,10 @@ class RebalancePolicy:
         return adjusted_target
 
     def execute_rebalance(
-        self, portfolio: dict[str, float], adjustments: dict[str, float], current_date: pd.Timestamp,
+        self,
+        portfolio: dict[str, float],
+        adjustments: dict[str, float],
+        current_date: pd.Timestamp,
     ) -> dict[str, float]:
         """执行再平衡操作
 

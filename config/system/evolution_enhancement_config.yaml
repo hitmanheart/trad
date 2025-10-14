@@ -13,7 +13,7 @@ evolution_enhancement:
     refresh_config:
       auto_refresh_enabled: true
       refresh_interval_seconds: 30
-  
+
   # 分区进化配置
   zoned_evolution:
     enabled: true
@@ -26,7 +26,7 @@ evolution_enhancement:
       enabled: true
       max_workers: 4
       timeout_seconds: 3600
-  
+
   # 参数优化配置
   parameter_optimization:
     enabled: false  # 默认关闭，可选功能

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""指数数据处理�?
-负责指数数据的下载、验证、缺口分析和覆盖状态检�?提供指数数据的统一管理功能
+"""指数数据处理器
+负责指数数据的下载、验证、缺口分析和覆盖状态检查
+提供指数数据的统一管理功能
 """
 
 import logging
@@ -10,21 +11,22 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+from zservices.trading.universe_resolver import UniverseResolver
 
 from share.interfaces.i_validation_framework import IValidationFramework
 from share.types.data_types import DataType as GapDataType
 from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
 from zservices.data.data_download_adapter import DataDownloadAdapter
 from zservices.data.gap_analysis_service import GapAnalysisService
-from zservices.trading.universe_resolver import UniverseResolver
 
 # 临时兼容接口，使用duck typing
 # from interfaces.data_type_handler import IDataTypeHandler
 
 
 class IndexDataHandler:
-    """指数数据处理�?
-    负责指数数据的下载、验证、缺口分析和覆盖状态检�?    """
+    """指数数据处理器
+    负责指数数据的下载、验证、缺口分析和覆盖状态检查
+    """
 
     def __init__(self):
         """初始化指数数据处理器"""
@@ -33,7 +35,8 @@ class IndexDataHandler:
         # 设置数据类型
         self.data_type = GapDataType.INDEX_DAILY
 
-        # 初始化依赖组�?        self.gap_analysis_service = GapAnalysisService()
+        # 初始化依赖组件
+        self.gap_analysis_service = GapAnalysisService()
         # 验证框架将通过依赖注入获取
         self.validation_framework: IValidationFramework = None
         self.universe_resolver = UniverseResolver()
@@ -59,7 +62,8 @@ class IndexDataHandler:
 
         Args:
             symbols: 指数代码列表
-            start_date: 开始日�?            end_date: 结束日期
+            start_date: 开始日期
+            end_date: 结束日期
             **kwargs: 其他参数
 
         Returns:
@@ -67,8 +71,8 @@ class IndexDataHandler:
         """
         try:
             self.logger.info(
-                f"开始下载指数数�? {len(symbols)} 个指�? "
-                f"{start_date.strftime('%Y-%m-%d')} �?{end_date.strftime('%Y-%m-%d')}"
+                f"开始下载指数数据: {len(symbols)} 个指数 "
+                f"{start_date.strftime('%Y-%m-%d')} 至 {end_date.strftime('%Y-%m-%d')}"
             )
 
             # 使用适配器的指数数据下载接口
@@ -79,13 +83,13 @@ class IndexDataHandler:
                 **kwargs,
             )
 
-            # 兼容性处理：适配器返�?success/message 时转换为 status 字段
+            # 兼容性处理：适配器返回 success/message 时转换为 status 字段
             if "status" not in adapted:
                 adapted["status"] = "completed" if adapted.get("success") else "failed"
 
             self.logger.info(
                 f"指数数据下载完成: {adapted.get('status', 'unknown')}, "
-                f"符号�? {adapted.get('symbols_count')}"
+                f"符号数: {adapted.get('symbols_count')}"
             )
             return adapted
 
@@ -106,7 +110,7 @@ class IndexDataHandler:
             }
 
     def _save_index_data(self, symbol: str, data: Any) -> None:
-        """保存指数数据到本地文�?
+        """保存指数数据到本地文件
         Args:
             symbol: 指数代码
             data: 指数数据DataFrame
@@ -120,7 +124,7 @@ class IndexDataHandler:
             file_path = symbol_dir / f"{symbol.replace('.', '_')}_daily.csv"
             data.to_csv(file_path, index=False, encoding="utf-8")
 
-            self.logger.debug(f"指数数据已保�? {file_path}")
+            self.logger.debug(f"指数数据已保存: {file_path}")
 
         except Exception as e:
             self.logger.error(f"保存指数数据失败 {symbol}: {e}")
@@ -130,7 +134,7 @@ class IndexDataHandler:
         """验证指数数据
 
         Args:
-            data_path: 数据路径 (可选，默认使用配置的路�?
+            data_path: 数据路径 (可选，默认使用配置的路径)
 
         Returns:
             Dict[str, Any]: 验证结果
@@ -138,14 +142,16 @@ class IndexDataHandler:
         try:
             # 使用配置的数据目录或指定路径
             target_dir = Path(data_path) if data_path else self.index_data_dir
-            self.logger.info(f"开始验证指数数�? {target_dir}")
+            self.logger.info(f"开始验证指数数据: {target_dir}")
 
             # 使用统一验证服务
             from zservices.validation.validation_service_factory import validation_service_factory
+
             validation_service = validation_service_factory.create_default_service()
             result = validation_service.validate_directory(str(target_dir), "index")
 
-            # 转换为字典格�?            result_dict = {
+            # 转换为字典格式
+            result_dict = {
                 "total_files": result.total_files,
                 "passed_files": result.passed_files,
                 "warning_files": result.warning_files,
@@ -168,7 +174,7 @@ class IndexDataHandler:
                 "summary": result.summary,
             }
 
-            self.logger.info(f"指数数据验证完成: 成功�?{result.success_rate:.2%}")
+            self.logger.info(f"指数数据验证完成: 成功率{result.success_rate:.2%}")
             return result_dict
 
         except Exception as e:
@@ -182,7 +188,8 @@ class IndexDataHandler:
 
         Args:
             symbols: 指数代码列表
-            start_date: 开始日�?            end_date: 结束日期
+            start_date: 开始日期
+            end_date: 结束日期
 
         Returns:
             Dict[str, List[tuple]]: 各指数的数据缺口
@@ -202,10 +209,11 @@ class IndexDataHandler:
                 symbol = gap_info.symbol
                 if symbol not in gaps_dict:
                     gaps_dict[symbol] = []
-                # 将缺口信息转为元组格�?                gap_tuple = (gap_info.start_date, gap_info.end_date, gap_info.gap_days)
+                # 将缺口信息转为元组格式
+                gap_tuple = (gap_info.start_date, gap_info.end_date, gap_info.gap_days)
                 gaps_dict[symbol].append(gap_tuple)
 
-            self.logger.info(f"获取指数数据缺口完成: {len(gaps_dict)}个指�?)
+            self.logger.info(f"获取指数数据缺口完成: {len(gaps_dict)}个指数")
             return gaps_dict
 
         except Exception as e:
@@ -215,26 +223,29 @@ class IndexDataHandler:
     def get_coverage_status(
         self, symbols: list[str], start_date: datetime, end_date: datetime, **kwargs
     ) -> dict[str, dict[str, Any]]:
-        """获取指数数据覆盖状�?
+        """获取指数数据覆盖状态
         Args:
             symbols: 指数代码列表
-            start_date: 开始日�?            end_date: 结束日期
+            start_date: 开始日期
+            end_date: 结束日期
             **kwargs: 其他参数
 
         Returns:
-            Dict[str, Dict[str, Any]]: 各指数的覆盖状�?        """
+            Dict[str, Dict[str, Any]]: 各指数的覆盖状态
+        """
         try:
             coverage_status = {}
             for symbol in symbols:
-                # 调用辅助方法获取单个指数覆盖状�?                coverage_status[symbol] = self._get_symbol_coverage_status(
+                # 调用辅助方法获取单个指数覆盖状态
+                coverage_status[symbol] = self._get_symbol_coverage_status(
                     symbol, start_date, end_date
                 )
 
-            self.logger.info(f"获取指数覆盖状态完�? {len(coverage_status)}个指�?)
+            self.logger.info(f"获取指数覆盖状态完成: {len(coverage_status)}个指数")
             return coverage_status
 
         except Exception as e:
-            self.logger.error(f"获取指数覆盖状态失�? {e}")
+            self.logger.error(f"获取指数覆盖状态失败: {e}")
             return {}
 
     def get_data_summary(self) -> dict[str, Any]:
@@ -259,7 +270,8 @@ class IndexDataHandler:
                 "last_updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             }
 
-            # 添加每个指数的统计信�?            index_summaries = {}
+            # 添加每个指数的统计信息
+            index_summaries = {}
             for asset in major_indices:
                 index_summaries[asset.symbol] = self._get_symbol_data_summary(asset.symbol)
 
@@ -273,15 +285,16 @@ class IndexDataHandler:
             return {"data_type": "index", "status": "error", "error": str(e)}
 
     def get_supported_symbols(self) -> list[str]:
-        """获取支持的指数列�?
+        """获取支持的指数列表
         Returns:
-            List[str]: 支持的指数列�?        """
+            List[str]: 支持的指数列表
+        """
         try:
             major_indices = self.universe_resolver.get_major_indices()
             return [asset.symbol for asset in major_indices]
 
         except Exception as e:
-            self.logger.error(f"获取支持的指数列表失�? {e}")
+            self.logger.error(f"获取支持的指数列表失败: {e}")
             return ["000001.SH", "399001.SZ", "000300.SH", "399006.SZ", "000905.SH"]
 
     def validate_data_format(self, data: pd.DataFrame) -> dict[str, Any]:
@@ -302,17 +315,19 @@ class IndexDataHandler:
                 validation_result["is_valid"] = False
                 validation_result["errors"].append(f"缺少必需字段: {missing_fields}")
 
-            # 检查数据类�?            numeric_fields = {"open", "high", "low", "close", "volume"}
+            # 检查数据类型
+            numeric_fields = {"open", "high", "low", "close", "volume"}
             for field in numeric_fields.intersection(data.columns):
                 if not pd.api.types.is_numeric_dtype(data[field]):
-                    validation_result["warnings"].append(f"字段 {field} 不是数值类�?)
+                    validation_result["warnings"].append(f"字段 {field} 不是数值类型")
 
             # 检查数据量
             if data.empty:
                 validation_result["is_valid"] = False
                 validation_result["errors"].append("数据为空")
 
-            # 价格合理性检�?            if "high" in data.columns and "low" in data.columns:
+            # 价格合理性检查
+            if "high" in data.columns and "low" in data.columns:
                 invalid_price = data["high"] < data["low"]
                 if invalid_price.any():
                     validation_result["warnings"].append(
@@ -342,13 +357,15 @@ class IndexDataHandler:
     def _get_symbol_coverage_status(
         self, symbol: str, start_date: datetime, end_date: datetime
     ) -> dict[str, Any]:
-        """获取单个指数数据覆盖状�?
+        """获取单个指数数据覆盖状态
         Args:
             symbol: 指数代码
-            start_date: 开始日�?            end_date: 结束日期
+            start_date: 开始日期
+            end_date: 结束日期
 
         Returns:
-            Dict[str, Any]: 覆盖状态信�?        """
+            Dict[str, Any]: 覆盖状态信息
+        """
         try:
             file_path_str = self._get_data_file_path(symbol)
             if not os.path.exists(file_path_str):
@@ -409,7 +426,7 @@ class IndexDataHandler:
             }
 
         except Exception as e:
-            self.logger.error(f"获取指数数据覆盖状态失�?{symbol}: {e}")
+            self.logger.error(f"获取指数数据覆盖状态失败{symbol}: {e}")
             return {
                 "has_data": False,
                 "coverage_ratio": 0.0,
@@ -420,7 +437,7 @@ class IndexDataHandler:
             }
 
     def save_data(self, symbol: str, data: pd.DataFrame) -> dict[str, Any]:
-        """保存指数数据到文�?
+        """保存指数数据到文件
         Args:
             symbol: 指数代码
             data: 指数数据DataFrame

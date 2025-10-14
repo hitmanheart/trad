@@ -44,12 +44,12 @@ class AtomicFileWriter:
     @contextmanager
     def open(self, mode="w", encoding="utf-8", **kwargs):
         """打开临时文件进行写入
-        
+
         Args:
             mode: 文件打开模式
             encoding: 文件编码
             **kwargs: 其他传递给open的参数
-            
+
         Yields:
             文件对象
 
@@ -119,7 +119,7 @@ class AtomicFileWriter:
     @staticmethod
     def write_text(file_path: str | Path, content: str, encoding="utf-8", backup: bool = False):
         """原子性写入文本文件
-        
+
         Args:
             file_path: 文件路径
             content: 文件内容
@@ -134,7 +134,7 @@ class AtomicFileWriter:
     @staticmethod
     def write_bytes(file_path: str | Path, content: bytes, backup: bool = False):
         """原子性写入二进制文件
-        
+
         Args:
             file_path: 文件路径
             content: 文件内容
@@ -148,7 +148,7 @@ class AtomicFileWriter:
     @staticmethod
     def write_csv(df, file_path: str | Path, backup: bool = False, **kwargs):
         """原子性写入CSV文件
-        
+
         Args:
             df: pandas DataFrame
             file_path: 文件路径

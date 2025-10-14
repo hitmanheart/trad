@@ -58,7 +58,7 @@ class AlertRule:
 
 class WebPerformanceMonitor(IPerformanceMonitor):
     """Web性能监控器实现
-    
+
     提供完整的性能监控功能：
     1. 多种指标类型的收集和存储
     2. 灵活的告警机制

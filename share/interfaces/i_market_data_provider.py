@@ -77,7 +77,7 @@ class MarketDataResponse:
 
 class IMarketDataProvider(ABC):
     """市场数据提供者接口
-    
+
     定义统一的市场数据获取接口，支持:
     - 多种金融产品数据获取
     - 多种数据频率和时间范围
@@ -88,10 +88,10 @@ class IMarketDataProvider(ABC):
     @abstractmethod
     def get_data(self, request: MarketDataRequest) -> MarketDataResponse:
         """获取市场数据
-        
+
         Args:
             request: 市场数据请求
-            
+
         Returns:
             市场数据响应
 
@@ -102,14 +102,14 @@ class IMarketDataProvider(ABC):
                       frequency: DataFrequency = DataFrequency.DAILY,
                       adjust: bool = True) -> pd.DataFrame:
         """获取股票数据
-        
+
         Args:
             symbols: 股票代码列表
             start_date: 开始日期
             end_date: 结束日期
             frequency: 数据频率
             adjust: 是否复权
-            
+
         Returns:
             股票数据DataFrame
 
@@ -119,13 +119,13 @@ class IMarketDataProvider(ABC):
     def get_index_data(self, symbols: list[str], start_date: str, end_date: str,
                       frequency: DataFrequency = DataFrequency.DAILY) -> pd.DataFrame:
         """获取指数数据
-        
+
         Args:
             symbols: 指数代码列表
             start_date: 开始日期
             end_date: 结束日期
             frequency: 数据频率
-            
+
         Returns:
             指数数据DataFrame
 
@@ -136,14 +136,14 @@ class IMarketDataProvider(ABC):
                     market_type: MarketType = MarketType.STOCK,
                     frequency: DataFrequency = DataFrequency.DAILY) -> pd.DataFrame:
         """获取所有类型数据
-        
+
         Args:
             symbols: 代码列表
             start_date: 开始日期
             end_date: 结束日期
             market_type: 市场类型
             frequency: 数据频率
-            
+
         Returns:
             市场数据DataFrame
 
@@ -152,11 +152,11 @@ class IMarketDataProvider(ABC):
     @abstractmethod
     def get_market_calendar(self, start_date: str, end_date: str) -> list[str]:
         """获取交易日历
-        
+
         Args:
             start_date: 开始日期
             end_date: 结束日期
-            
+
         Returns:
             交易日期列表
 
@@ -165,10 +165,10 @@ class IMarketDataProvider(ABC):
     @abstractmethod
     def get_symbol_info(self, symbols: list[str]) -> dict[str, dict[str, Any]]:
         """获取标的信息
-        
+
         Args:
             symbols: 标的代码列表
-            
+
         Returns:
             标的信息字典
 
@@ -177,11 +177,11 @@ class IMarketDataProvider(ABC):
     @abstractmethod
     def validate_symbols(self, symbols: list[str], market_type: MarketType) -> dict[str, bool]:
         """验证标的代码
-        
+
         Args:
             symbols: 标的代码列表
             market_type: 市场类型
-            
+
         Returns:
             验证结果字典
 
@@ -191,11 +191,11 @@ class IMarketDataProvider(ABC):
     def get_latest_data(self, symbols: list[str],
                        market_type: MarketType = MarketType.STOCK) -> pd.DataFrame:
         """获取最新数据
-        
+
         Args:
             symbols: 标的代码列表
             market_type: 市场类型
-            
+
         Returns:
             最新数据DataFrame
 
@@ -207,13 +207,13 @@ class IMarketDataProvider(ABC):
         market_type: MarketType = MarketType.STOCK,
     ) -> dict[str, dict[str, Any]]:
         """检查数据可用性
-        
+
         Args:
             symbols: 标的代码列表
             start_date: 开始日期
             end_date: 结束日期
             market_type: 市场类型
-            
+
         Returns:
             数据可用性信息
 
@@ -222,10 +222,10 @@ class IMarketDataProvider(ABC):
     @abstractmethod
     def get_supported_frequencies(self, market_type: MarketType) -> list[DataFrequency]:
         """获取支持的数据频率
-        
+
         Args:
             market_type: 市场类型
-            
+
         Returns:
             支持的频率列表
 

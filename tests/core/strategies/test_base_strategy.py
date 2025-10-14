@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """
-BaseStrategy 基础策略类单元测�?
+BaseStrategy 基础策略类单元测试
 测试策略基类的核心功能：
 1. 策略初始化和配置管理
-2. 抽象方法定义和继承机�?3. 配置参数解析和验�?4. 策略接口规范性测�?"""
+2. 抽象方法定义和继承机制
+3. 配置参数解析和验证
+4. 策略接口规范性测试
+"""
 
 from datetime import datetime
 from unittest.mock import Mock
@@ -14,7 +17,7 @@ from zcore.algorithms.strategies.base_strategy import BaseStrategy
 
 
 class ConcreteStrategy(BaseStrategy):
-    """具体策略实现，用于测试抽象基�?""
+    """具体策略实现，用于测试抽象基类"""
 
     def generate_signals(self, timestamp, market_snapshot, market_data):
         """实现抽象方法"""
@@ -29,7 +32,7 @@ class ConcreteStrategy(BaseStrategy):
 
 
 class TestBaseStrategy:
-    """BaseStrategy 基础策略类测�?""
+    """BaseStrategy 基础策略类测试"""
 
     @pytest.fixture
     def basic_config(self):
@@ -41,7 +44,7 @@ class TestBaseStrategy:
 
     @pytest.fixture
     def empty_config(self):
-        """空配�?""
+        """空配置"""
         return {}
 
     @pytest.fixture
@@ -67,12 +70,13 @@ class TestBaseStrategy:
         """测试空配置初始化"""
         strategy = ConcreteStrategy(empty_config)
 
-        # 验证默认值处�?        assert strategy.config == empty_config
+        # 验证默认值处理
+        assert strategy.config == empty_config
         assert strategy.params == {}
         assert strategy.symbols == []
 
     def test_strategy_initialization_with_partial_config(self):
-        """测试部分配置初始�?""
+        """测试部分配置初始化"""
         config = {"params": {"threshold": 0.5}}
         strategy = ConcreteStrategy(config)
 
@@ -146,14 +150,15 @@ class TestBaseStrategy:
         config = {"params": {"threshold": 0.0}, "symbols": []}
         strategy = ConcreteStrategy(config)
 
-        # 空符号列�?        signals = strategy.generate_signals(datetime.now(), {}, Mock())
+        # 空符号列表
+        signals = strategy.generate_signals(datetime.now(), {}, Mock())
         assert signals == {}
 
         # 缺失市场数据
         config["symbols"] = ["TEST"]
         strategy = ConcreteStrategy(config)
         signals = strategy.generate_signals(datetime.now(), {}, Mock())
-        assert signals["TEST"] == 0.0  # 默认价格100，阈�?
+        assert signals["TEST"] == 0.0  # 默认价格100，阈值0
 
     def test_strategy_parameter_access_patterns(self, concrete_strategy):
         """测试参数访问模式"""

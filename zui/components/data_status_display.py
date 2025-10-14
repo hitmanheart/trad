@@ -18,7 +18,7 @@ from zservices.data.unified_data_status_service import (
 
 class DataStatusDisplay:
     """数据状态显示组件
-    
+
     提供统一的数据状态展示界面，包括状态指示器、详细信息和操作建议
     """
 
@@ -32,7 +32,7 @@ class DataStatusDisplay:
         self, status_info: DataStatusInfo, title: str = "数据状态", show_details: bool = True,
     ) -> None:
         """渲染状态卡片
-        
+
         Args:
             status_info: 数据状态信息
             title: 卡片标题
@@ -209,12 +209,12 @@ class DataStatusDisplay:
         self, symbols: list[str], data_type: str = "stock_daily", container_key: str | None = None,
     ) -> DataStatusInfo | None:
         """渲染快速状态检查
-        
+
         Args:
             symbols: 股票代码列表
             data_type: 数据类型
             container_key: 容器键（用于避免重复渲染）
-            
+
         Returns:
             DataStatusInfo: 状态信息
 
@@ -272,7 +272,7 @@ class DataStatusDisplay:
         on_refresh_click: Callable | None = None,
     ) -> dict[str, bool]:
         """渲染操作按钮
-        
+
         Args:
             status_info: 状态信息
             on_download_click: 下载按钮点击回调
@@ -365,7 +365,7 @@ class DataStatusDisplay:
         self, gaps: list, sample_size: int = 20, total_gaps: int | None = None,
     ) -> None:
         """渲染缺失详细信息
-        
+
         Args:
             gaps: 缺失列表
             sample_size: 展示的样例数量

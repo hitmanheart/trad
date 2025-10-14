@@ -15,7 +15,7 @@ def validate_git_upload():
     print("=" * 50)
 
     # 获取应该上传的文件列表，基于备份脚本
-    backup_tool = ProjectBackup()
+    backup_tool = ProjectBackup(".")
     expected_files = set(backup_tool.get_files_to_backup())
 
     # 获取Git跟踪的文件
@@ -45,7 +45,9 @@ def get_git_tracked_files():
 
     try:
         # 获取Git跟踪的所有文件
-        result = subprocess.run(["git", "ls-files"], check=False, capture_output=True, text=True, cwd=".")
+        result = subprocess.run(
+            ["git", "ls-files"], check=False, capture_output=True, text=True, cwd="."
+        )
 
         if result.returncode == 0:
             files = result.stdout.strip().split("\n")

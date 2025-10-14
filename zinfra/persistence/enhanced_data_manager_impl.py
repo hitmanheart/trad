@@ -11,7 +11,7 @@ try:
 except ImportError:
     pd = None
 
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 try:
     from zinfra.interfaces.i_cache_manager import ICacheManager

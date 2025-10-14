@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""基线校验脚本
-在容器内执行 ruff 与 pytest,确保当前为绿
-用于重构前的基线确认
+"""Baseline validation script
+Run ruff and pytest in container to ensure current state is green
+Used for baseline confirmation before refactoring
 """
 
 import subprocess
@@ -9,97 +9,102 @@ import sys
 
 
 def run_command(cmd: str, description: str) -> tuple[bool, str]:
-    """执行命令并返回结果"""
+    """Execute command and return result"""
     print(f"🔍 {description}...")
     try:
         result = subprocess.run(
             cmd,
-            check=False, shell=True,
+            check=False,
+            shell=True,
             capture_output=True,
             text=True,
-            timeout=300,  # 5分钟超时
+            timeout=300,  # 5 minute timeout
         )
         return result.returncode == 0, result.stdout + result.stderr
     except subprocess.TimeoutExpired:
-        return False, "命令执行超时"
+        return False, "Command execution timeout"
     except Exception as e:
-        return False, f"执行失败: {e}"
+        return False, f"Execution failed: {e}"
 
 
 def check_ruff() -> tuple[bool, int, str]:
-    """检查 ruff 代码质量"""
+    """Check ruff code quality"""
     success, output = run_command(
-        "ruff check --select E,F,B,I,UP --output-format=concise", "Ruff 代码质量检查",
+        "ruff check --select E,F,B,I,UP --output-format=concise",
+        "Ruff code quality check",
     )
 
     if success:
-        return True, 0, "✅ Ruff 检查通过"
+        return True, 0, "✅ Ruff check passed"
 
-    # 统计错误数量
+    # Count errors
     error_count = len([line for line in output.split("\n") if line.strip()])
     return False, error_count, output
 
 
 def check_pytest() -> tuple[bool, str]:
-    """检查 pytest 测试"""
-    # 先检查是否有可收集的测试
-    success, output = run_command("pytest --collect-only -q", "收集测试用例")
+    """Check pytest tests"""
+    # First check if tests can be collected
+    success, output = run_command("pytest --collect-only -q", "Collecting test cases")
 
     if not success:
-        return False, f"测试收集失败:\n{output}"
+        return False, f"Test collection failed:\n{output}"
 
-    # 执行测试(限制失败数量和时间)
-    success, output = run_command("pytest -q --tb=short --maxfail=10 --timeout=60", "执行测试用例")
+    # Execute tests (limit failures and time)
+    success, output = run_command(
+        "pytest -q --tb=short --maxfail=10 --timeout=60",
+        "Executing test cases"
+    )
 
     return success, output
 
 
 def main():
-    """主函数"""
-    print("🎯 基线校验开始")
+    """Main function"""
+    print("🎯 Baseline validation started")
     print("=" * 50)
 
     all_passed = True
 
-    # 1. Ruff 检查
+    # 1. Ruff check
     ruff_passed, error_count, ruff_output = check_ruff()
     if ruff_passed:
-        print("✅ Ruff 检查: 通过")
+        print("✅ Ruff check: Passed")
     else:
-        print(f"❌ Ruff 检查: 发现 {error_count} 个问题")
-        if error_count <= 20:  # 少量错误时显示详情
-            print("详细信息:")
-            print(ruff_output[:1000])  # 限制输出长度
+        print(f"❌ Ruff check: Found {error_count} issues")
+        if error_count <= 20:  # Show details for few errors
+            print("Details:")
+            print(ruff_output[:1000])  # Limit output length
         all_passed = False
 
     print()
 
-    # 2. Pytest 检查
+    # 2. Pytest check
     pytest_passed, pytest_output = check_pytest()
     if pytest_passed:
-        print("✅ Pytest 检查: 通过")
+        print("✅ Pytest check: Passed")
     else:
-        print("❌ Pytest 检查: 失败")
-        print("详细信息:")
-        print(pytest_output[:1500])  # 限制输出长度
+        print("❌ Pytest check: Failed")
+        print("Details:")
+        print(pytest_output[:1500])  # Limit output length
         all_passed = False
 
     print()
     print("=" * 50)
 
     if all_passed:
-        print("🎉 基线校验通过,可以开始重构")
+        print("🎉 Baseline validation passed, ready to refactor")
         return 0
-    print("⚠️  基线校验未通过,建议先修复问题再重构")
-    print("\n💡 修复建议:")
+    print("⚠️  Baseline validation failed, fix issues before refactoring")
+    print("\n💡 Fix suggestions:")
     if not ruff_passed:
-        print("  - 运行 'ruff check --fix' 自动修复部分问题")
-        print("  - 手动修复剩余的代码质量问题")
+        print("  - Run 'ruff check --fix' to auto-fix some issues")
+        print("  - Manually fix remaining code quality issues")
     if not pytest_passed:
-        print("  - 检查测试环境和依赖")
-        print("  - 修复失败的测试用例")
+        print("  - Check test environment and dependencies")
+        print("  - Fix failed test cases")
 
-    print("\n🔄 修复后重新运行: python scripts/baseline_check.py")
+    print("\n🔄 Re-run after fix: python scripts/baseline_check.py")
     return 1
 
 

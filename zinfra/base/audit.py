@@ -1,172 +1,354 @@
-#!/usr/bin/env python3
-"""审计日志模块
+"""审计模块
 
-统一审计日志格式标准:
-1. 所有审计日志必须包含trace_id用于链路追踪
-2. 统一的日志结构: timestamp, trace_id, stage, event, data, level
-3. 支持不同级别的审计日志: INFO, WARN, ERROR
-4. 提供便捷方法用于异常审计和操作审计
+提供审计功能，包括操作日志记录、审计追踪、安全审计等功能。
 """
 
-import json
-import traceback
+import logging
+import uuid
 from datetime import datetime
 from enum import Enum
 from typing import Any
 
-
-class AuditLevel(Enum):
-    """审计日志级别"""
-
-    INFO = "INFO"
-    WARN = "WARN"
-    ERROR = "ERROR"
+from ..exceptions import AuditError
 
 
 def generate_trace_id() -> str:
-    """生成唯一的追踪ID"""
-    import uuid
+    """生成追踪ID
+
+    Returns:
+        str: 唯一的追踪ID
+    """
     return str(uuid.uuid4())
+
+
+class AuditLevel(Enum):
+    """审计级别枚举"""
+
+    INFO = "INFO"
+    WARNING = "WARNING"
+    ERROR = "ERROR"
+    CRITICAL = "CRITICAL"
+
+
+class AuditAction(Enum):
+    """审计操作枚举"""
+
+    CREATE = "CREATE"
+    READ = "READ"
+    UPDATE = "UPDATE"
+    DELETE = "DELETE"
+    EXECUTE = "EXECUTE"
+    LOGIN = "LOGIN"
+    LOGOUT = "LOGOUT"
+    ACCESS = "ACCESS"
+    MODIFY = "MODIFY"
+
+
+class AuditRecord:
+    """审计记录类
+
+    表示单个审计记录，包含审计相关的所有信息。
+    """
+
+    def __init__(
+        self,
+        action: AuditAction,
+        resource: str,
+        user_id: str | None = None,
+        level: AuditLevel = AuditLevel.INFO,
+        details: dict[str, Any] | None = None,
+        timestamp: datetime | None = None,
+    ):
+        """初始化审计记录
+
+        Args:
+            action: 审计操作
+            resource: 资源标识符
+            user_id: 用户ID，默认为None
+            level: 审计级别，默认为INFO
+            details: 详细信息，默认为None
+            timestamp: 时间戳，默认为当前时间
+        """
+        self.action = action
+        self.resource = resource
+        self.user_id = user_id
+        self.level = level
+        self.details = details or {}
+        self.timestamp = timestamp or datetime.now()
+
+    def to_dict(self) -> dict[str, Any]:
+        """转换为字典格式
+
+        Returns:
+            Dict[str, Any]: 字典格式的审计记录
+        """
+        return {
+            "action": self.action.value,
+            "resource": self.resource,
+            "user_id": self.user_id,
+            "level": self.level.value,
+            "details": self.details,
+            "timestamp": self.timestamp.isoformat(),
+        }
+
+    def __str__(self) -> str:
+        """字符串表示
+
+        Returns:
+            str: 字符串格式的审计记录
+        """
+        return (
+            f"[{self.timestamp}] {self.level.value}: {self.action.value} "
+            f"{self.resource} by {self.user_id}"
+        )
 
 
 class AuditLogger:
     """审计日志记录器
 
-    提供统一的审计日志记录功能，支持：
-    1. 结构化日志输出
-    2. 链路追踪
-    3. 异常审计
-    4. 操作审计
+    提供审计日志的记录和管理功能。
     """
 
-    def __init__(self, logger_name: str = "audit"):
-        self.logger_name = logger_name
-        self.trace_id = generate_trace_id()
+    def __init__(
+        self, logger_name: str = "audit", log_file: str | None = None, max_records: int = 10000
+    ):
+        """初始化审计日志记录器
 
-    def _format_log(self, level: AuditLevel, stage: str, event: str, data: Any = None) -> str:
-        """格式化日志消息"""
-        log_entry = {
-            "timestamp": datetime.now().isoformat(),
-            "trace_id": self.trace_id,
-            "logger": self.logger_name,
-            "level": level.value,
-            "stage": stage,
-            "event": event,
-            "data": data,
-        }
-        return json.dumps(log_entry, ensure_ascii=False, default=str)
+        Args:
+            logger_name: 日志记录器名称，默认为'audit'
+            log_file: 日志文件路径，默认为None
+            max_records: 最大记录数，默认为10000
+        """
+        self._logger = logging.getLogger(logger_name)
+        self._log_file = log_file
+        self._max_records = max_records
+        self._records = []
 
-    def info(self, stage: str, event: str, data: Any | None = None):
-        """记录信息级别审计日志"""
-        log_msg = self._format_log(AuditLevel.INFO, stage, event, data)
-        print(f"[AUDIT-INFO] {log_msg}")
+        # 配置日志记录器
+        self._setup_logger()
 
-    def warn(self, stage: str, event: str, data: Any | None = None):
-        """记录警告级别审计日志"""
-        log_msg = self._format_log(AuditLevel.WARN, stage, event, data)
-        print(f"[AUDIT-WARN] {log_msg}")
+    def log(
+        self,
+        action: AuditAction,
+        resource: str,
+        user_id: str | None = None,
+        level: AuditLevel = AuditLevel.INFO,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        """记录审计日志
 
-    def error(self, stage: str, event: str,
-              data: Any | None = None,
-              exception: Exception | None = None):
-        """记录错误级别审计日志"""
-        error_data = data or {}
-        if exception:
-            error_data.update({
-                "exception_type": type(exception).__name__,
-                "exception_message": str(exception),
-                "traceback": traceback.format_exc(),
-            })
+        Args:
+            action: 审计操作
+            resource: 资源标识符
+            user_id: 用户ID，默认为None
+            level: 审计级别，默认为INFO
+            details: 详细信息，默认为None
+        """
+        try:
+            record = AuditRecord(action, resource, user_id, level, details)
 
-        log_msg = self._format_log(AuditLevel.ERROR, stage, event, error_data)
-        print(f"[AUDIT-ERROR] {log_msg}")
+            # 添加到内存记录
+            self._add_record(record)
 
-    def audit_operation(self, operation: str, params: dict | None = None, result: Any = None):
-        """审计操作执行"""
-        audit_data = {
-            "operation": operation,
-            "parameters": params or {},
-            "result": result,
-        }
-        self.info("operation", "execute", audit_data)
+            # 记录到日志系统
+            self._log_to_system(record)
 
-    def audit_exception(self, stage: str, exception: Exception, context: dict | None = None):
-        """审计异常发生"""
-        self.error(stage, "exception_occurred", context, exception)
+        except Exception as e:
+            raise AuditError(f"记录审计日志失败: {e}") from e
 
-    def set_trace_id(self, trace_id: str):
-        """设置追踪ID"""
-        self.trace_id = trace_id
+    def get_records(
+        self,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+        action: AuditAction | None = None,
+        level: AuditLevel | None = None,
+        user_id: str | None = None,
+    ) -> list[AuditRecord]:
+        """获取审计记录
 
-    def get_trace_id(self) -> str:
-        """获取当前追踪ID"""
-        return self.trace_id
+        Args:
+            start_time: 开始时间，默认为None
+            end_time: 结束时间，默认为None
+            action: 审计操作，默认为None
+            level: 审计级别，默认为None
+            user_id: 用户ID，默认为None
+
+        Returns:
+            List[AuditRecord]: 审计记录列表
+        """
+        filtered_records = self._records.copy()
+
+        # 按时间过滤
+        if start_time:
+            filtered_records = [r for r in filtered_records if r.timestamp >= start_time]
+
+        if end_time:
+            filtered_records = [r for r in filtered_records if r.timestamp <= end_time]
+
+        # 按操作过滤
+        if action:
+            filtered_records = [r for r in filtered_records if r.action == action]
+
+        # 按级别过滤
+        if level:
+            filtered_records = [r for r in filtered_records if r.level == level]
+
+        # 按用户ID过滤
+        if user_id:
+            filtered_records = [r for r in filtered_records if r.user_id == user_id]
+
+        return filtered_records
+
+    def clear_records(self) -> None:
+        """清除所有审计记录"""
+        self._records.clear()
+
+    def export_records(self, file_path: str, format: str = "json") -> None:
+        """导出审计记录
+
+        Args:
+            file_path: 文件路径
+            format: 导出格式，默认为'json'
+
+        Raises:
+            AuditError: 如果导出失败
+        """
+        try:
+            records_data = [record.to_dict() for record in self._records]
+
+            if format == "json":
+                import json
+
+                with open(file_path, "w", encoding="utf-8") as f:
+                    json.dump(records_data, f, ensure_ascii=False, indent=2)
+            else:
+                raise ValueError(f"不支持的导出格式: {format}")
+
+        except Exception as e:
+            raise AuditError(f"导出审计记录失败: {e}") from e
+
+    def _add_record(self, record: AuditRecord) -> None:
+        """添加审计记录到内存
+
+        Args:
+            record: 审计记录
+        """
+        self._records.append(record)
+
+        # 检查记录数量限制
+        if len(self._records) > self._max_records:
+            # 移除最旧的记录
+            self._records.pop(0)
+
+    def _log_to_system(self, record: AuditRecord) -> None:
+        """记录到日志系统
+
+        Args:
+            record: 审计记录
+        """
+        log_message = str(record)
+
+        # 根据级别记录日志
+        if record.level == AuditLevel.INFO:
+            self._logger.info(log_message)
+        elif record.level == AuditLevel.WARNING:
+            self._logger.warning(log_message)
+        elif record.level == AuditLevel.ERROR:
+            self._logger.error(log_message)
+        elif record.level == AuditLevel.CRITICAL:
+            self._logger.critical(log_message)
+
+    def _setup_logger(self) -> None:
+        """配置日志记录器"""
+        # 如果日志记录器还没有处理器，添加默认处理器
+        if not self._logger.handlers:
+            # 创建控制台处理器
+            console_handler = logging.StreamHandler()
+            console_handler.setLevel(logging.INFO)
+
+            # 创建格式化器
+            formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+            console_handler.setFormatter(formatter)
+
+            # 添加处理器
+            self._logger.addHandler(console_handler)
+            self._logger.setLevel(logging.INFO)
+
+            # 如果指定了日志文件，添加文件处理器
+            if self._log_file:
+                file_handler = logging.FileHandler(self._log_file, encoding="utf-8")
+                file_handler.setLevel(logging.INFO)
+                file_handler.setFormatter(formatter)
+                self._logger.addHandler(file_handler)
 
 
-# 全局审计日志实例
-audit_logger = AuditLogger("global")
+# 全局审计日志记录器实例
+_default_audit_logger = AuditLogger()
+
+# 导出全局审计日志记录器实例，用于向后兼容
+audit_logger = _default_audit_logger
 
 
-def audit_stage(stage_name: str):
-    """阶段审计装饰器"""
-    def decorator(func):
-        def wrapper(*args, **kwargs):
-            trace_id = generate_trace_id()
-            audit_logger.set_trace_id(trace_id)
+def audit_log(
+    action: AuditAction,
+    resource: str,
+    user_id: str | None = None,
+    level: AuditLevel = AuditLevel.INFO,
+    details: dict[str, Any] | None = None,
+) -> None:
+    """全局审计日志记录函数
 
-            # 记录阶段开始
-            audit_logger.info(stage_name, "stage_start", {
-                "function": func.__name__,
-                "args": str(args)[:200],  # 限制参数长度
-                "kwargs": str(kwargs)[:200],
-            })
-
-            try:
-                result = func(*args, **kwargs)
-                # 记录阶段成功
-                audit_logger.info(stage_name, "stage_success", {
-                    "function": func.__name__,
-                    "result_type": type(result).__name__,
-                })
-                return result
-            except Exception as e:
-                # 记录阶段失败
-                audit_logger.audit_exception(stage_name, e, {
-                    "function": func.__name__,
-                    "args": str(args)[:200],
-                    "kwargs": str(kwargs)[:200],
-                })
-                raise
-
-        return wrapper
-    return decorator
+    Args:
+        action: 审计操作
+        resource: 资源标识符
+        user_id: 用户ID，默认为None
+        level: 审计级别，默认为INFO
+        details: 详细信息，默认为None
+    """
+    _default_audit_logger.log(action, resource, user_id, level, details)
 
 
-def audit_data_operation(operation_type: str):
-    """数据操作审计装饰器"""
-    def decorator(func):
-        def wrapper(*args, **kwargs):
-            # 记录数据操作开始
-            audit_logger.audit_operation(f"{operation_type}_{func.__name__}", {
-                "args_count": len(args),
-                "kwargs_keys": list(kwargs.keys()),
-            })
+def get_audit_records(
+    start_time: datetime | None = None,
+    end_time: datetime | None = None,
+    action: AuditAction | None = None,
+    level: AuditLevel | None = None,
+    user_id: str | None = None,
+) -> list[AuditRecord]:
+    """全局获取审计记录函数
 
-            try:
-                result = func(*args, **kwargs)
-                # 记录操作成功
-                audit_logger.info("data_operation", f"{operation_type}_success", {
-                    "function": func.__name__,
-                    "result_size": len(result) if hasattr(result, "__len__") else None,
-                })
-                return result
-            except Exception as e:
-                # 记录操作失败
-                audit_logger.audit_exception("data_operation", e, {
-                    "operation_type": operation_type,
-                    "function": func.__name__,
-                })
-                raise
+    Args:
+        start_time: 开始时间，默认为None
+        end_time: 结束时间，默认为None
+        action: 审计操作，默认为None
+        level: 审计级别，默认为None
+        user_id: 用户ID，默认为None
 
-        return wrapper
-    return decorator
+    Returns:
+        List[AuditRecord]: 审计记录列表
+    """
+    return _default_audit_logger.get_records(start_time, end_time, action, level, user_id)
+
+
+def clear_audit_records() -> None:
+    """全局清除审计记录函数"""
+    _default_audit_logger.clear_records()
+
+
+def export_audit_records(file_path: str, format: str = "json") -> None:
+    """全局导出审计记录函数
+
+    Args:
+        file_path: 文件路径
+        format: 导出格式，默认为'json'
+    """
+    _default_audit_logger.export_records(file_path, format)
+
+
+def get_audit_logger() -> AuditLogger:
+    """获取全局审计日志记录器
+
+    Returns:
+        AuditLogger: 审计日志记录器实例
+    """
+    return _default_audit_logger

@@ -3,9 +3,9 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 import streamlit as st
-from zui.base.page import ZBasePage
 
 from zinfra.logging import get_logger
+from zui.base import ZBasePage
 
 # 尝试导入真实服务，如果失败则使用模拟实现
 try:
@@ -22,8 +22,11 @@ except ImportError:
                 "data_service": {"healthy": True, "last_update": "2024-01-15 10:30:45"},
                 "trading_engine": {"healthy": True, "last_update": "2024-01-15 10:30:40"},
                 "strategy_executor": {"healthy": True, "last_update": "2024-01-15 10:30:35"},
-                "risk_manager": {"healthy": False, "error": "Connection timeout",
-                               "last_update": "2024-01-15 10:15:22"},
+                "risk_manager": {
+                    "healthy": False,
+                    "error": "Connection timeout",
+                    "last_update": "2024-01-15 10:15:22",
+                },
             }
 
     class BackgroundServiceManager:
@@ -34,6 +37,7 @@ except ImportError:
                     return True
 
             return MockService()
+
 
 logger = get_logger(__name__)
 
@@ -100,36 +104,52 @@ class SystemOverviewPage(ZBasePage):
         # 获取系统状态
         all_status = self.system_status.get_all_status()
 
-        # 系统运行状态
-        col1, col2, col3, col4 = st.columns(4)
+        # 系统运行状态 - 使用数据驱动的指标网格
+        is_running = True  # 模拟系统运行状态
+        status_text = "运行中" if is_running else "已停止"
+        uptime = "72小时15分钟"  # 模拟运行时间
+        active_connections = 25  # 模拟活跃连接数
 
-        with col1:
-            # 系统整体状态
-            is_running = True  # 模拟系统运行状态
-            status_text = "运行中" if is_running else "已停止"
-            st.metric("系统状态", status_text)
+        # 模块健康状态
+        if all_status:
+            healthy_modules = sum(
+                1 for status in all_status.values() if status.get("healthy", False)
+            )
+            total_modules = len(all_status)
+            module_status = f"{healthy_modules}/{total_modules}"
+        else:
+            module_status = "0/0"
 
-        with col2:
-            # 运行时间
-            uptime = "72小时15分钟"  # 模拟运行时间
-            st.metric("运行时间", uptime)
+        # 定义系统状态指标数据
+        system_status_data = [
+            {
+                "label": "系统状态",
+                "value": status_text,
+                "help": "系统整体运行状态",
+            },
+            {
+                "label": "运行时间",
+                "value": uptime,
+                "help": "系统连续运行时长",
+            },
+            {
+                "label": "模块状态",
+                "value": module_status,
+                "help": "健康模块数量/总模块数量",
+            },
+            {
+                "label": "活跃连接",
+                "value": str(active_connections),
+                "help": "当前活跃的网络连接数",
+            },
+        ]
 
-        with col3:
-            # 模块健康状态
-            if all_status:
-                healthy_modules = sum(
-                    1 for status in all_status.values()
-                    if status.get("healthy", False)
-                )
-                total_modules = len(all_status)
-                st.metric("模块状态", f"{healthy_modules}/{total_modules}")
-            else:
-                st.metric("模块状态", "0/0")
-
-        with col4:
-            # 活跃连接数
-            active_connections = 25  # 模拟活跃连接数
-            st.metric("活跃连接", active_connections)
+        # 使用数据驱动的指标网格渲染
+        self._render_metrics_grid(
+            title=None,  # 不需要标题，因为已在上级容器中
+            metrics_data=system_status_data,
+            num_columns=4,
+        )
 
         # 模块详细状态
         if all_status:
@@ -167,40 +187,60 @@ class SystemOverviewPage(ZBasePage):
         """渲染资源监控标签页"""
         st.subheader("📈 资源监控")
 
-        # 实时资源使用情况
-        col1, col2, col3, col4 = st.columns(4)
+        # 实时资源使用情况 - 使用数据驱动的指标网格
+        cpu_usage = 65.2
+        memory_usage = 78.5
+        disk_usage = 45.8
+        network_traffic = "125 MB/s"
 
-        with col1:
-            # CPU使用率
-            cpu_usage = 65.2
-            st.metric("CPU使用率", f"{cpu_usage}%", delta="+2.1%")
+        # 定义资源监控指标数据
+        resource_metrics_data = [
+            {
+                "label": "CPU使用率",
+                "value": f"{cpu_usage}%",
+                "delta": "+2.1%",
+                "help": "当前CPU使用率及变化趋势",
+            },
+            {
+                "label": "内存使用率",
+                "value": f"{memory_usage}%",
+                "delta": "+5.3%",
+                "help": "当前内存使用率及变化趋势",
+            },
+            {
+                "label": "磁盘使用率",
+                "value": f"{disk_usage}%",
+                "delta": "+1.2%",
+                "help": "当前磁盘使用率及变化趋势",
+            },
+            {
+                "label": "网络流量",
+                "value": network_traffic,
+                "delta": "+15 MB/s",
+                "help": "当前网络流量及变化趋势",
+            },
+        ]
 
-        with col2:
-            # 内存使用率
-            memory_usage = 78.5
-            st.metric("内存使用率", f"{memory_usage}%", delta="+5.3%")
-
-        with col3:
-            # 磁盘使用率
-            disk_usage = 45.8
-            st.metric("磁盘使用率", f"{disk_usage}%", delta="+1.2%")
-
-        with col4:
-            # 网络流量
-            network_traffic = "125 MB/s"
-            st.metric("网络流量", network_traffic, delta="+15 MB/s")
+        # 使用数据驱动的指标网格渲染
+        self._render_metrics_grid(
+            title=None,  # 不需要标题，因为已有子标题
+            metrics_data=resource_metrics_data,
+            num_columns=4,
+        )
 
         # 资源使用趋势图
         st.subheader("📊 资源使用趋势")
         time_data = pd.date_range(start="2024-01-15 00:00", periods=24, freq="H")
-        cpu_data = 50 + 20 * np.sin(np.linspace(0, 4*np.pi, 24)) + np.random.normal(0, 5, 24)
-        memory_data = 60 + 15 * np.cos(np.linspace(0, 4*np.pi, 24)) + np.random.normal(0, 3, 24)
+        cpu_data = 50 + 20 * np.sin(np.linspace(0, 4 * np.pi, 24)) + np.random.normal(0, 5, 24)
+        memory_data = 60 + 15 * np.cos(np.linspace(0, 4 * np.pi, 24)) + np.random.normal(0, 3, 24)
 
-        trend_df = pd.DataFrame({
-            "时间": time_data,
-            "CPU使用率": cpu_data,
-            "内存使用率": memory_data,
-        })
+        trend_df = pd.DataFrame(
+            {
+                "时间": time_data,
+                "CPU使用率": cpu_data,
+                "内存使用率": memory_data,
+            }
+        )
 
         st.line_chart(trend_df.set_index("时间"))
 
@@ -208,10 +248,15 @@ class SystemOverviewPage(ZBasePage):
         """渲染定时任务标签页"""
         st.subheader("⏰ 定时任务")
 
-        # 任务调度器状态
-        col1, col2 = st.columns(2)
+        # 任务调度器状态配置
+        scheduler_config = [
+            {"width": 1, "content": "scheduler_status"},
+            {"width": 1, "content": "task_configuration"},
+        ]
 
-        with col1:
+        cols = st.columns([config["width"] for config in scheduler_config])
+
+        with cols[0]:
             # 调度器状态显示
             st.subheader("📊 调度器状态")
 
@@ -225,7 +270,7 @@ class SystemOverviewPage(ZBasePage):
 
                 st.metric("调度器状态", "运行中" if scheduler_running else "已停止")
 
-        with col2:
+        with cols[1]:
             st.subheader("⏰ 定时任务配置")
 
             # 股本数据更新任务
@@ -343,10 +388,15 @@ class SystemOverviewPage(ZBasePage):
         """渲染系统配置标签页"""
         st.subheader("⚙️ 系统配置")
 
-        # 配置选项
-        col1, col2 = st.columns(2)
+        # 系统配置选项配置
+        system_config_layout = [
+            {"width": 1, "content": "basic_config"},
+            {"width": 1, "content": "security_config"},
+        ]
 
-        with col1:
+        config_cols = st.columns([config["width"] for config in system_config_layout])
+
+        with config_cols[0]:
             st.subheader("🔧 基础配置")
 
             # 系统语言
@@ -374,7 +424,7 @@ class SystemOverviewPage(ZBasePage):
                 value=5,
             )
 
-        with col2:
+        with config_cols[1]:
             st.subheader("🔐 安全配置")
 
             # 会话超时
@@ -408,8 +458,7 @@ class SystemOverviewPage(ZBasePage):
         col1, col2 = st.columns(2)
         with col1:
             st.text_input("数据库主机", "localhost", key="db_host")
-            st.number_input("数据库端口", min_value=1, max_value=65535,
-                          value=5432, key="db_port")
+            st.number_input("数据库端口", min_value=1, max_value=65535, value=5432, key="db_port")
             st.text_input("数据库名称", "trading_system", key="db_name")
 
         # 保存配置按钮
@@ -435,7 +484,6 @@ class SystemOverviewPage(ZBasePage):
 
 
 def render_system_overview() -> None:
-    """兼容旧入口的系统概览渲染函数
-    """
+    """兼容旧入口的系统概览渲染函数"""
     page = SystemOverviewPage()
     page.render()

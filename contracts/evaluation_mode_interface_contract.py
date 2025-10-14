@@ -21,13 +21,13 @@ from contracts.evaluation_contracts import EvaluationMode
 
 class EvaluationModeSupport(Protocol):
     """评估模式支持接口协议
-    
+
     所有评估器必须实现此协议，确保模式支持的一致性。
     """
 
     def get_supported_modes(self) -> list[EvaluationMode]:
         """获取支持的评估模式列表
-        
+
         Returns:
             list[EvaluationMode]: 支持的评估模式枚举列表
 
@@ -36,7 +36,7 @@ class EvaluationModeSupport(Protocol):
 
     def get_supported_mode_values(self) -> list[str]:
         """获取支持的评估模式值列表（字符串兼容性）
-        
+
         Returns:
             list[str]: 支持的评估模式值列表
 
@@ -45,10 +45,10 @@ class EvaluationModeSupport(Protocol):
 
     def validate_mode(self, mode: EvaluationMode | str) -> bool:
         """验证评估模式是否支持
-        
+
         Args:
             mode: 评估模式（枚举或字符串）
-            
+
         Returns:
             bool: 是否支持该模式
 
@@ -59,7 +59,7 @@ class EvaluationModeSupport(Protocol):
 @dataclass
 class EvaluationModeContract:
     """评估模式契约定义
-    
+
     定义每个评估模式的标准行为、输入输出要求和处理逻辑。
     """
 
@@ -457,13 +457,13 @@ STRING_TO_ENUM_MAPPING = {
 
 def convert_string_to_enum(mode_str: str) -> EvaluationMode:
     """将字符串模式转换为枚举
-    
+
     Args:
         mode_str: 字符串模式
-        
+
     Returns:
         EvaluationMode: 对应的枚举值
-        
+
     Raises:
         ValueError: 不支持的模式字符串
 
@@ -479,13 +479,13 @@ def convert_string_to_enum(mode_str: str) -> EvaluationMode:
 
 def get_mode_contract(mode: EvaluationMode) -> EvaluationModeContract:
     """获取评估模式的契约定义
-    
+
     Args:
         mode: 评估模式枚举
-        
+
     Returns:
         EvaluationModeContract: 模式契约定义
-        
+
     Raises:
         ValueError: 不支持的评估模式
 
@@ -501,11 +501,11 @@ def validate_evaluator_mode_support(
     mode: EvaluationMode,
 ) -> bool:
     """验证评估器是否支持指定模式
-    
+
     Args:
         evaluator_name: 评估器名称
         mode: 评估模式
-        
+
     Returns:
         bool: 是否支持
 

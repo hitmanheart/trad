@@ -10,7 +10,7 @@ class StrategyConfigManager:
 
     def __init__(self, config_path: str = "config/strategies.yml") -> None:
         """初始化配置管理器
-        
+
         Args:
             config_path: 配置文件路径
 

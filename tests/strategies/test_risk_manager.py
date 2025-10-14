@@ -1,9 +1,9 @@
-"""测试模块"""
+"""Test module"""
 
 
 class TestRiskManager:
-    """测试�?""
+    """Test class"""
 
     def test_placeholder(self):
-        """占位测试方法"""
+        """Placeholder test method"""
         assert True

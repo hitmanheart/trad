@@ -24,7 +24,7 @@ from config.unified_config import UnifiedConfigManager
 
 # 从share.governance.service_factory导入ServiceGovernanceFactory
 from share.governance.service_factory import ServiceGovernanceFactory
-from zinfra.base.audit import audit_logger, generate_trace_id
+from zinfra.base.audit import AuditAction, AuditLevel, audit_logger, generate_trace_id
 from zservices.governance.service_base import ServiceHealthStatus
 
 # 提取ServiceHealthStatus的属性值，避免类型检查问题
@@ -32,6 +32,7 @@ HEALTHY_STATUS = ServiceHealthStatus.HEALTHY
 DEGRADED_STATUS = ServiceHealthStatus.DEGRADED
 UNHEALTHY_STATUS = ServiceHealthStatus.UNHEALTHY
 UNKNOWN_STATUS = ServiceHealthStatus.UNKNOWN
+
 
 class HealthCheckStrategy(Enum):
     """健康检查策略"""
@@ -130,15 +131,19 @@ class ServiceHealthMonitor:
         self._monitor_trace_id = generate_trace_id()
 
         # 审计监控器初始化
-        audit_logger.info(
-            stage="health_monitor",
-            event="monitor_initialized",
-            data={
-                "initialization_time": datetime.now().isoformat(),
-                "config": {
-                    "check_interval": self.config.check_interval,
-                    "strategy": self.config.strategy.value,
-                    "enable_auto_recovery": self.config.enable_auto_recovery,
+        audit_logger.log(
+            action=AuditAction.EXECUTE,
+            resource="health_monitor",
+            level=AuditLevel.INFO,
+            details={
+                "event": "monitor_initialized",
+                "data": {
+                    "initialization_time": datetime.now().isoformat(),
+                    "config": {
+                        "check_interval": self.config.check_interval,
+                        "strategy": self.config.strategy.value,
+                        "enable_auto_recovery": self.config.enable_auto_recovery,
+                    },
                 },
             },
         )
@@ -146,8 +151,7 @@ class ServiceHealthMonitor:
         self.logger.info("服务健康监控器初始化完成")
 
     def start(self):
-        """启动健康监控
-        """
+        """启动健康监控"""
         if self._running:
             self.logger.warning("健康监控器已在运行")
             return
@@ -160,20 +164,23 @@ class ServiceHealthMonitor:
         self._monitor_thread.start()
 
         # 审计监控启动
-        audit_logger.info(
-            stage="health_monitor",
-            event="monitor_started",
-            data={
-                "start_time": datetime.now().isoformat(),
-                "check_interval": self.config.check_interval,
+        audit_logger.log(
+            action=AuditAction.EXECUTE,
+            resource="health_monitor",
+            level=AuditLevel.INFO,
+            details={
+                "event": "monitor_started",
+                "data": {
+                    "start_time": datetime.now().isoformat(),
+                    "check_interval": self.config.check_interval,
+                },
             },
         )
 
         self.logger.info("服务健康监控器已启动")
 
     def stop(self):
-        """停止健康监控
-        """
+        """停止健康监控"""
         if not self._running:
             return
 
@@ -185,20 +192,23 @@ class ServiceHealthMonitor:
             self._monitor_thread.join(timeout=10)
 
         # 审计监控停止
-        audit_logger.info(
-            stage="health_monitor",
-            event="monitor_stopped",
-            data={
-                "stop_time": datetime.now().isoformat(),
-                "final_metrics": self._monitor_metrics.copy(),
+        audit_logger.log(
+            action=AuditAction.EXECUTE,
+            resource="health_monitor",
+            level=AuditLevel.INFO,
+            details={
+                "event": "monitor_stopped",
+                "data": {
+                    "stop_time": datetime.now().isoformat(),
+                    "final_metrics": self._monitor_metrics.copy(),
+                },
             },
         )
 
         self.logger.info("服务健康监控器已停止")
 
     def _monitor_loop(self):
-        """监控主循环
-        """
+        """监控主循环"""
         while self._running and not self._stop_event.is_set():
             try:
                 # 执行健康检查
@@ -215,12 +225,16 @@ class ServiceHealthMonitor:
                 self.logger.error(f"监控循环异常: {e}")
 
                 # 审计监控异常
-                audit_logger.error(
-                    stage="health_monitor",
-                    event="monitor_loop_exception",
-                    data={
-                        "error_message": str(e),
-                        "error_type": type(e).__name__,
+                audit_logger.log(
+                    action=AuditAction.EXECUTE,
+                    resource="health_monitor",
+                    level=AuditLevel.ERROR,
+                    details={
+                        "event": "monitor_loop_exception",
+                        "data": {
+                            "error_message": str(e),
+                            "error_type": type(e).__name__,
+                        },
                     },
                 )
 
@@ -229,8 +243,7 @@ class ServiceHealthMonitor:
                     break
 
     def _perform_health_checks(self):
-        """执行健康检查
-        """
+        """执行健康检查"""
         check_time = datetime.now()
         services = self.service_factory.list_services()
 
@@ -354,7 +367,9 @@ class ServiceHealthMonitor:
                 self._attempt_recovery(result)
 
     def _determine_recovery_action(
-        self, service_name: str, result: HealthCheckResult,
+        self,
+        service_name: str,
+        result: HealthCheckResult,
     ) -> RecoveryAction:
         """确定恢复动作
 
@@ -413,14 +428,14 @@ class ServiceHealthMonitor:
 
         """
         service_name = result.service_name
-        recovery_trace_id = generate_trace_id()
 
         try:
             # 审计恢复开始
-            audit_logger.info(
-                stage="health_monitor",
-                event="recovery_attempt_start",
-                data={
+            audit_logger.log(
+                action=AuditAction.EXECUTE,
+                resource="recovery_attempt_start",
+                level=AuditLevel.INFO,
+                details={
                     "service_name": service_name,
                     "recovery_action": result.recovery_action.value,
                     "failure_count": self._failure_counts.get(service_name, 0),
@@ -452,10 +467,11 @@ class ServiceHealthMonitor:
                 self._monitor_metrics["failed_recoveries"] += 1
 
             # 审计恢复结果
-            audit_logger.info(
-                stage="health_monitor",
-                event="recovery_attempt_complete",
-                data={
+            audit_logger.log(
+                action=AuditAction.EXECUTE,
+                resource="recovery_attempt_complete",
+                level=AuditLevel.INFO,
+                details={
                     "service_name": service_name,
                     "recovery_action": result.recovery_action.value,
                     "success": success,
@@ -472,10 +488,11 @@ class ServiceHealthMonitor:
             self.logger.error(f"恢复服务 {service_name} 时出错: {e}")
 
             # 审计恢复异常
-            audit_logger.error(
-                stage="health_monitor",
-                event="recovery_attempt_exception",
-                data={
+            audit_logger.log(
+                action=AuditAction.EXECUTE,
+                resource="recovery_attempt_exception",
+                level=AuditLevel.ERROR,
+                details={
                     "service_name": service_name,
                     "error_message": str(e),
                     "error_type": type(e).__name__,
@@ -565,10 +582,14 @@ class ServiceHealthMonitor:
         }
 
         # 审计告警
-        audit_logger.warn(
-            stage="health_monitor",
-            event="service_alert",
-            data=alert_data,
+        audit_logger.log(
+            action=AuditAction.EXECUTE,
+            resource="health_monitor",
+            level=AuditLevel.WARNING,
+            details={
+                "event": "service_alert",
+                "data": alert_data,
+            },
         )
 
         self.logger.warning(f"服务告警: {result.service_name} - {result.error_message}")
@@ -586,10 +607,14 @@ class ServiceHealthMonitor:
             "check_time": datetime.now().isoformat(),
         }
 
-        audit_logger.info(
-            stage="health_monitor",
-            event="health_check_summary",
-            data=summary,
+        audit_logger.log(
+            action=AuditAction.EXECUTE,
+            resource="health_monitor",
+            level=AuditLevel.INFO,
+            details={
+                "event": "health_check_summary",
+                "data": summary,
+            },
         )
 
     def _update_monitor_metrics(self, results: list[HealthCheckResult]):
@@ -609,8 +634,7 @@ class ServiceHealthMonitor:
                 self._monitor_metrics["unhealthy_checks"] += 1
 
     def _cleanup_history(self):
-        """清理过期的历史记录
-        """
+        """清理过期的历史记录"""
         cutoff_time = datetime.now() - timedelta(days=self.config.history_retention_days)
 
         with self._lock:
@@ -626,7 +650,9 @@ class ServiceHealthMonitor:
                     del self._health_history[service_name]
 
     def register_custom_recovery_action(
-        self, service_name: str, recovery_func: Callable[[str], bool],
+        self,
+        service_name: str,
+        recovery_func: Callable[[str], bool],
     ):
         """注册自定义恢复动作
         Args:
@@ -657,7 +683,9 @@ class ServiceHealthMonitor:
             return summary
 
     def get_service_health_history(
-        self, service_name: str, limit: int = 100,
+        self,
+        service_name: str,
+        limit: int = 100,
     ) -> list[dict[str, Any]]:
         """获取服务健康历史
 

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from trad_data.data_type_definitions import DataType
-from zinfra.base.audit import audit_logger, generate_trace_id
+from zinfra.base.audit import AuditAction, audit_logger, generate_trace_id
 from zinfra.logging.log_config import get_logger
 
 # ============================================================================
@@ -52,7 +52,7 @@ class CompressionType(Enum):
 @dataclass
 class DataTypeConfig:
     """数据类型配置
-    
+
     包含数据类型的格式、压缩、验证规则等配置信息
     """
     data_type: DataType
@@ -81,7 +81,7 @@ class CoreTypeInfo:
     storage_key: str  # 用于文件存储和路径的标识符
     category: str  # 数据类别: stock/fund/index/other
     is_primary: bool = True  # 是否为主要类型（用于UI显示优先级）
-    
+
     # 新增：配置信息
     config: DataTypeConfig | None = None
 
@@ -117,28 +117,29 @@ class UnifiedDataTypeManager:
     def __init__(self):
         self.logger = get_logger(__name__)
         self._trace_id = generate_trace_id()
-        
+
         # 核心类型集合
         self._core_types: dict[DataType, CoreTypeInfo] = {}
-        
+
         # 配置管理
         self._configurations: dict[DataType, DataTypeConfig] = {}
-        
+
         # 路径管理器集成（延迟初始化）
         self._path_manager = None
-        
+
         # 初始化
         self._initialize_core_types()
         self._initialize_default_configs()
-        
+
         audit_logger.log(
-            stage="unified_data_type_manager_init",
-            event="initialization_completed",
-            data={
+            action=AuditAction.EXECUTE,
+            resource="unified_data_type_manager_init",
+            details={
+                "event": "initialization_completed",
                 "core_types_count": len(self._core_types),
-                "configurations_count": len(self._configurations)
-            },
-            trace_id=self._trace_id
+                "configurations_count": len(self._configurations),
+                "trace_id": self._trace_id
+            }
         )
 
     def _initialize_core_types(self):
@@ -175,7 +176,7 @@ class UnifiedDataTypeManager:
                 category = "index"
             else:
                 category = "other"
-                
+
             core_info = CoreTypeInfo(
                 data_type=data_type,
                 display_name=display_name,
@@ -186,16 +187,17 @@ class UnifiedDataTypeManager:
             self._core_types[data_type] = core_info
 
         self.logger.info(f"初始化了{len(self._core_types)}个核心数据类型")
-        
+
         # 审计日志
         audit_logger.log(
-            stage="unified_data_type_manager_init",
-            event="core_types_initialized", 
-            data={
+            action=AuditAction.EXECUTE,
+            resource="core_types_initialization",
+            details={
+                "event": "core_types_initialized",
                 "count": len(self._core_types),
-                "types": [dt.value for dt in self._core_types.keys()]
-            },
-            trace_id=self._trace_id
+                "types": [dt.value for dt in self._core_types.keys()],
+                "trace_id": self._trace_id
+            }
         )
 
     def _initialize_default_configs(self):
@@ -265,13 +267,17 @@ class UnifiedDataTypeManager:
                 self._core_types[data_type].config = config
 
         self.logger.info(f"初始化了{len(default_configs)}个默认配置")
-        
+
         # 审计日志
         audit_logger.log(
-            stage="unified_data_type_manager_init",
-            event="default_configs_initialized",
-            data={"count": len(default_configs), "configs": list(default_configs.keys())},
-            trace_id=self._trace_id
+            action=AuditAction.EXECUTE,
+            resource="default_configs_initialization",
+            details={
+                "event": "default_configs_initialized",
+                "count": len(default_configs),
+                "configs": list(default_configs.keys()),
+                "trace_id": self._trace_id
+            }
         )
 
     # ============================================================================
@@ -304,7 +310,7 @@ class UnifiedDataTypeManager:
 
     def register_config(self, config: DataTypeConfig, allow_override: bool = False):
         """注册数据类型配置
-        
+
         Args:
             config: 数据类型配置
             allow_override: 是否允许覆盖现有配置
@@ -313,13 +319,13 @@ class UnifiedDataTypeManager:
             raise ValueError(
                 f"数据类型 {config.data_type} 的配置已存在，使用 allow_override=True 强制覆盖"
             )
-        
+
         self._configurations[config.data_type] = config
-        
+
         # 更新核心类型信息中的配置
         if config.data_type in self._core_types:
             self._core_types[config.data_type].config = config
-        
+
         audit_logger.log(
             stage="unified_data_type_manager",
             event="register_data_type_config",
@@ -334,27 +340,27 @@ class UnifiedDataTypeManager:
 
     def update_config(self, data_type: DataType, **updates):
         """更新数据类型配置
-        
+
         Args:
             data_type: 数据类型
             **updates: 要更新的配置项
         """
         if data_type not in self._configurations:
             raise ValueError(f"数据类型 {data_type} 的配置不存在")
-        
+
         config = self._configurations[data_type]
-        
+
         # 更新配置项
         for key, value in updates.items():
             if hasattr(config, key):
                 setattr(config, key, value)
             else:
                 raise ValueError(f"配置项 {key} 不存在")
-        
+
         # 更新核心类型信息中的配置
         if data_type in self._core_types:
             self._core_types[data_type].config = config
-        
+
         audit_logger.log(
             stage="unified_data_type_manager",
             event="update_data_type_config",
@@ -371,34 +377,34 @@ class UnifiedDataTypeManager:
 
     def validate_config(self, data_type: DataType) -> list[str]:
         """验证数据类型配置
-        
+
         Returns:
             配置问题列表
         """
         issues = []
         config = self._configurations.get(data_type)
-        
+
         if not config:
             issues.append(f"数据类型 {data_type} 缺少配置")
             return issues
-        
+
         # 验证必要字段
         if not config.schema_version:
             issues.append(f"数据类型 {data_type} 缺少 schema_version")
-        
+
         if not config.validation_rules:
             issues.append(f"数据类型 {data_type} 缺少 validation_rules")
-        
+
         # 验证格式和压缩类型的兼容性
         if config.format == DataFormat.JSON and config.compression == CompressionType.SNAPPY:
             issues.append(f"数据类型 {data_type}: JSON格式不建议使用SNAPPY压缩")
-        
+
         return issues
 
     def export_configs(self) -> dict[str, Any]:
         """导出所有配置为字典格式"""
         export_data = {}
-        
+
         for data_type, config in self._configurations.items():
             export_data[data_type.name] = {
                 "format": config.format.value,
@@ -407,18 +413,18 @@ class UnifiedDataTypeManager:
                 "validation_rules": config.validation_rules,
                 "metadata": config.metadata
             }
-        
+
         return export_data
 
     def import_configs(self, config_data: dict[str, Any], allow_override: bool = False):
         """从字典格式导入配置
-        
+
         Args:
             config_data: 配置数据字典
             allow_override: 是否允许覆盖现有配置
         """
         imported_count = 0
-        
+
         for type_name, config_dict in config_data.items():
             try:
                 # 查找对应的DataType
@@ -427,11 +433,11 @@ class UnifiedDataTypeManager:
                     if dt.name == type_name:
                         data_type = dt
                         break
-                
+
                 if not data_type:
                     self.logger.warning(f"未找到数据类型: {type_name}")
                     continue
-                
+
                 # 创建配置对象
                 config = DataTypeConfig(
                     data_type=data_type,
@@ -441,14 +447,14 @@ class UnifiedDataTypeManager:
                     validation_rules=config_dict.get("validation_rules", {}),
                     metadata=config_dict.get("metadata", {})
                 )
-                
+
                 # 注册配置
                 self.register_config(config, allow_override=allow_override)
                 imported_count += 1
-                
+
             except Exception as e:
                 self.logger.error(f"导入配置失败 {type_name}: {e}")
-        
+
         audit_logger.log(
             stage="unified_data_type_manager",
             event="import_configs_from_dict",
@@ -475,8 +481,8 @@ class UnifiedDataTypeManager:
         return info.display_name if info else data_type.value
 
     def normalize_type(
-        self, 
-        input_type: DataType | str, 
+        self,
+        input_type: DataType | str,
         trace_id: str | None = None
     ) -> DataType | None:
         """标准化类型输入
@@ -532,7 +538,7 @@ class UnifiedDataTypeManager:
             # 使用类名检查避免循环导入问题
             infra_enum_mappings = {
                 "STOCK": DataType.STOCK,
-                "FUND": DataType.FUND_DATA, 
+                "FUND": DataType.FUND_DATA,
                 "INDEX": DataType.INDEX_DAILY,
                 "NEWS": DataType.NEWS,
                 "FINANCIAL": DataType.STOCK_FUNDAMENTAL,  # 预留财报数据映射

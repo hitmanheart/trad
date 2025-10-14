@@ -23,7 +23,7 @@ except (ImportError, AttributeError):
         return {}
 
 from config.time_window_config import TimeWindowConfigManager
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 # 对旧数据管理器的依赖
 # 延迟导入DataLoader以避免循环导入

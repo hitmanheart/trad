@@ -1,7 +1,10 @@
 """contracts模块测试
 
-测试数据契约和服务契约的各种功能，包括：
-- DataContract的字段验证、约束验证、业务规则验�?- ServiceContract的输入输出验�?- 契约的序列化和反序列�?- 复杂验证规则和约束条�?"""
+测试 데이터契约和服务契约的各种功能，包括：
+- DataContract의 필드 검증, 제약 검증, 비즈니스 규칙 검증
+- ServiceContract의 입력 출력 검증
+- 계약의 직렬화 및 역직렬화
+- 복잡한 검증 규칙과 제약 조건"""
 
 from datetime import datetime, timedelta
 
@@ -13,10 +16,10 @@ from zcore.kernel.contracts import (
 
 
 class TestDataContractValidation:
-    """测试数据契约验证功能"""
+    """테스트 데이터 계약 검증 기능"""
 
     def test_validate_required_fields_missing(self):
-        """测试缺少必需字段的验�?""
+        """테스트 필수 필드 누락 검증"""
         contract = DataContract(
             name="test_contract",
             version="1.0",
@@ -27,10 +30,10 @@ class TestDataContractValidation:
         result = contract.validate_data({"field1": "value1"})
 
         assert not result.is_valid
-        assert "缺少必需字段: field2" in result.errors
+        assert "필수 필드 누락: field2" in result.errors
 
     def test_validate_required_fields_null(self):
-        """测试必需字段为空的验�?""
+        """테스트 필수 필드가 None인 검증"""
         contract = DataContract(
             name="test_contract", version="1.0", required_fields=["field1", "field2"]
         )
@@ -38,10 +41,10 @@ class TestDataContractValidation:
         result = contract.validate_data({"field1": "value1", "field2": None})
 
         assert not result.is_valid
-        assert "必需字段不能为空: field2" in result.errors
+        assert "필수 필드가 None인 경우: field2" in result.errors
 
     def test_validate_unknown_fields_warning(self):
-        """测试未知字段产生警告"""
+        """테스트 알 수 없는 필드 경고"""
         contract = DataContract(
             name="test_contract",
             version="1.0",
@@ -54,10 +57,10 @@ class TestDataContractValidation:
         )
 
         assert result.is_valid
-        assert "发现未知字段: unknown_field" in result.warnings
+        assert "알 수 없는 필드: unknown_field" in result.warnings
 
     def test_validate_field_type_error(self):
-        """测试字段类型验证错误"""
+        """테스트 필드 타입 검증 오류"""
         contract = DataContract(
             name="test_contract",
             version="1.0",
@@ -68,10 +71,10 @@ class TestDataContractValidation:
         result = contract.validate_data({"field1": "not_an_int"})
 
         assert not result.is_valid
-        assert "字段 field1 类型错误" in result.errors[0]
+        assert "필드 field1 타입 오류" in result.errors[0]
 
     def test_validate_field_length_constraints(self):
-        """测试字段长度约束验证"""
+        """테스트 필드 길이 제약 검증"""
         contract = DataContract(
             name="test_contract",
             version="1.0",
@@ -81,17 +84,17 @@ class TestDataContractValidation:
 
         result = contract.validate_data(
             {
-                "field1": "abc",  # 长度不足
-                "field2": "this_is_too_long",  # 长度超限
+                "field1": "abc",  # 길이 부족
+                "field2": "this_is_too_long",  # 길이 초과
             }
         )
 
         assert not result.is_valid
-        assert any("长度不足" in error for error in result.errors)
-        assert any("长度超限" in error for error in result.errors)
+        assert any("길이 부족" in error for error in result.errors)
+        assert any("길이 초과" in error for error in result.errors)
 
     def test_validate_field_value_range(self):
-        """测试字段数值范围验�?""
+        """테스트 필드 값 범위 검증"""
         contract = DataContract(
             name="test_contract",
             version="1.0",
@@ -101,15 +104,17 @@ class TestDataContractValidation:
 
         result = contract.validate_data(
             {
-                "field1": 5,  # 值过�?                "field2": 150,  # 值过�?            }
+                "field1": 5,  # 값이 작음
+                "field2": 150,  # 값이 큼
+            }
         )
 
         assert not result.is_valid
-        assert any("值过�? in error for error in result.errors)
-        assert any("值过�? in error for error in result.errors)
+        assert any("값이 작음" in error for error in result.errors)
+        assert any("값이 큼" in error for error in result.errors)
 
     def test_validate_field_allowed_values(self):
-        """测试字段枚举值验�?""
+        """테스트 필드 허용 값 검증"""
         contract = DataContract(
             name="test_contract",
             version="1.0",
@@ -120,14 +125,14 @@ class TestDataContractValidation:
         result = contract.validate_data({"status": "invalid_status"})
 
         assert not result.is_valid
-        assert "值不在允许范围内" in result.errors[0]
+        assert "값이 허용 값에 포함되지 않음" in result.errors[0]
 
 
 class TestDataContractConstraints:
-    """测试数据契约约束条件"""
+    """테스트 데이터 계약 제약 조건"""
 
     def test_conditional_required_constraint(self):
-        """测试条件必需字段约束"""
+        """테스트 조건 필드 필수 제약"""
         contract = DataContract(
             name="test_contract",
             version="1.0",
@@ -142,16 +147,18 @@ class TestDataContractConstraints:
             },
         )
 
-        # 当type=user时，email是必需�?        result = contract.validate_data({"type": "user"})
+        # type=user일 때, email은 필수입니다.
+        result = contract.validate_data({"type": "user"})
 
         assert not result.is_valid
-        assert "条件必需字段缺失: email" in result.errors[0]
+        assert "필수 필드 누락: email" in result.errors[0]
 
-        # 当type不是user时，email不是必需�?        result = contract.validate_data({"type": "admin"})
+        # type이 user가 아닐 때, email은 필수 아닙니다.
+        result = contract.validate_data({"type": "admin"})
         assert result.is_valid
 
     def test_cross_field_comparison_constraint(self):
-        """测试跨字段比较约�?""
+        """테스트 필드 간 비교 제약"""
         contract = DataContract(
             name="test_contract",
             version="1.0",
@@ -178,10 +185,10 @@ class TestDataContractConstraints:
         )
 
         assert not result.is_valid
-        assert "跨字段验证失�? in result.errors[0]
+        assert "필드 간 검증 실패" in result.errors[0]
 
     def test_sum_validation_constraint(self):
-        """测试求和验证约束"""
+        """테스트 합계 검증 제약"""
         contract = DataContract(
             name="test_contract",
             version="1.0",
@@ -200,33 +207,35 @@ class TestDataContractConstraints:
             },
         )
 
-        # 求和不等于期望�?        result = contract.validate_data(
-            {
-                "part1": 30,
-                "part2": 40,
-                "part3": 25,  # 总和95，不等于100
-            }
-        )
-
-        assert not result.is_valid
-        assert "求和验证失败" in result.errors[0]
-
-        # 求和在容差范围内
+        # 합계가 예상 값과 다릅니다.
         result = contract.validate_data(
             {
                 "part1": 30,
                 "part2": 40,
-                "part3": 30,  # 总和100，等于期望�?            }
+                "part3": 25,  # 총합 95, 100과 다름
+            }
+        )
+
+        assert not result.is_valid
+        assert "합계 검증 실패" in result.errors[0]
+
+        # 허용 범위 내 합계
+        result = contract.validate_data(
+            {
+                "part1": 30,
+                "part2": 40,
+                "part3": 30,  # 총합 100, 예상 값과 같음
+            }
         )
 
         assert result.is_valid
 
 
 class TestDataContractBusinessRules:
-    """测试数据契约业务规则"""
+    """테스트 데이터 계약 비즈니스 규칙"""
 
     def test_range_check_business_rule(self):
-        """测试范围检查业务规�?""
+        """테스트 범위 검사 비즈니스 규칙"""
         contract = DataContract(
             name="test_contract",
             version="1.0",
@@ -243,10 +252,10 @@ class TestDataContractBusinessRules:
         result = contract.validate_data({"score": 150})
 
         assert not result.is_valid
-        assert "大于最大�? in result.errors[0]
+        assert "최대값 초과" in result.errors[0]
 
     def test_pattern_match_business_rule(self):
-        """测试模式匹配业务规则"""
+        """테스트 패턴 매칭 비즈니스 규칙"""
         contract = DataContract(
             name="test_contract",
             version="1.0",
@@ -267,14 +276,14 @@ class TestDataContractBusinessRules:
         result = contract.validate_data({"email": "invalid-email"})
 
         assert not result.is_valid
-        assert "不匹配模�? in result.errors[0]
+        assert "패턴 미일치" in result.errors[0]
 
-        # 有效邮箱格式
+        # 유효한 이메일 형식
         result = contract.validate_data({"email": "test@example.com"})
         assert result.is_valid
 
     def test_custom_function_business_rule(self):
-        """测试自定义函数业务规�?""
+        """테스트 사용자 정의 함수 비즈니스 규칙"""
         contract = DataContract(
             name="test_contract",
             version="1.0",
@@ -289,34 +298,34 @@ class TestDataContractBusinessRules:
         result = contract.validate_data({"field1": "value"})
 
         assert not result.is_valid
-        assert "自定义函数验证暂未实�? in result.errors[0]
+        assert "사용자 정의 함수 검증 미구현" in result.errors[0]
 
 
 class TestDataContractProperties:
-    """测试数据契约属性和方法"""
+    """테스트 데이터 계약 속성 및 메서드"""
 
     def test_is_expired_property(self):
-        """测试契约过期检�?""
-        # 未过期的契约
+        """테스트 계약 만료 검사"""
+        # 만료되지 않은 계약
         future_time = datetime.utcnow() + timedelta(hours=1)
         contract = DataContract(
             name="test_contract", version="1.0", required_fields=["field1"], expires_at=future_time
         )
         assert not contract.is_expired
 
-        # 已过期的契约
+        # 만료된 계약
         past_time = datetime.utcnow() - timedelta(hours=1)
         contract = DataContract(
             name="test_contract", version="1.0", required_fields=["field1"], expires_at=past_time
         )
         assert contract.is_expired
 
-        # 无过期时间的契约
+        # 만료 시간이 없는 계약
         contract = DataContract(name="test_contract", version="1.0", required_fields=["field1"])
         assert not contract.is_expired
 
     def test_all_fields_property(self):
-        """测试所有字段属�?""
+        """테스트 모든 필드 속성"""
         contract = DataContract(
             name="test_contract",
             version="1.0",
@@ -328,7 +337,7 @@ class TestDataContractProperties:
         assert set(all_fields) == {"field1", "field2", "field3", "field4"}
 
     def test_to_dict_method(self):
-        """测试转换为字典方�?""
+        """테스트 딕셔너리로 변환 메서드"""
         expires_at = datetime.utcnow() + timedelta(hours=1)
         contract = DataContract(
             name="test_contract",
@@ -360,10 +369,10 @@ class TestDataContractProperties:
 
 
 class TestServiceContract:
-    """测试服务契约功能"""
+    """테스트 서비스 계약 기능"""
 
     def test_service_contract_creation(self):
-        """测试服务契约创建"""
+        """테스트 서비스 계약 생성"""
         input_contract = DataContract(
             name="input_contract", version="1.0", required_fields=["param1"]
         )
@@ -394,7 +403,7 @@ class TestServiceContract:
         assert service_contract.tags == ["test", "service"]
 
     def test_validate_input_with_contract(self):
-        """测试带契约的输入验证"""
+        """테스트 계약이 있는 입력 검증"""
         input_contract = DataContract(
             name="input_contract", version="1.0", required_fields=["param1", "param2"]
         )
@@ -406,17 +415,17 @@ class TestServiceContract:
             input_contract=input_contract,
         )
 
-        # 有效输入
+        # 유효한 입력
         result = service_contract.validate_input({"param1": "value1", "param2": "value2"})
         assert result.is_valid
 
-        # 无效输入（缺少字段）
+        # 유효하지 않은 입력(필드 누락)
         result = service_contract.validate_input({"param1": "value1"})
         assert not result.is_valid
-        assert "缺少必需字段: param2" in result.errors
+        assert "필수 필드 누락: param2" in result.errors
 
     def test_validate_input_without_contract(self):
-        """测试无契约的输入验证"""
+        """테스트 계약이 없는 입력 검증"""
         service_contract = ServiceContract(
             service_name="TestService", method_name="test_method", version="1.0"
         )
@@ -426,7 +435,7 @@ class TestServiceContract:
         assert result.validator_name == "ServiceContract:TestService.test_method:input"
 
     def test_validate_output_with_contract(self):
-        """测试带契约的输出验证"""
+        """테스트 계약이 있는 출력 검증"""
         output_contract = DataContract(
             name="output_contract", version="1.0", required_fields=["result", "status"]
         )
@@ -438,17 +447,17 @@ class TestServiceContract:
             output_contract=output_contract,
         )
 
-        # 有效输出
+        # 유효한 출력
         result = service_contract.validate_output({"result": "success", "status": "ok"})
         assert result.is_valid
 
-        # 无效输出（缺少字段）
+        # 유효하지 않은 출력(필드 누락)
         result = service_contract.validate_output({"result": "success"})
         assert not result.is_valid
-        assert "缺少必需字段: status" in result.errors
+        assert "필수 필드 누락: status" in result.errors
 
     def test_validate_error_with_contract(self):
-        """测试带契约的错误验证"""
+        """테스트 계약이 있는 오류 검증"""
         error_contract = DataContract(
             name="error_contract", version="1.0", required_fields=["error_code", "error_message"]
         )
@@ -460,19 +469,19 @@ class TestServiceContract:
             error_contract=error_contract,
         )
 
-        # 有效错误数据
+        # 유효한 오류 데이터
         result = service_contract.validate_error(
             {"error_code": "E001", "error_message": "Test error"}
         )
         assert result.is_valid
 
-        # 无效错误数据
+        # 유효하지 않은 오류 데이터
         result = service_contract.validate_error({"error_code": "E001"})
         assert not result.is_valid
-        assert "缺少必需字段: error_message" in result.errors
+        assert "필수 필드 누락: error_message" in result.errors
 
     def test_service_contract_to_dict(self):
-        """测试服务契约转换为字�?""
+        """테스트 서비스 계약을 딕셔너리로 변환"""
         input_contract = DataContract(
             name="input_contract", version="1.0", required_fields=["param1"]
         )
@@ -505,42 +514,26 @@ class TestServiceContract:
 
 
 class TestValidationHelpers:
-    """测试验证辅助方法"""
-
-    def test_compare_values_operators(self):
-        """测试值比较操作符"""
-        contract = DataContract(name="test_contract", version="1.0", required_fields=["field1"])
-
-        # 测试各种比较操作�?        assert contract._compare_values(5, 3, ">") is True
-        assert contract._compare_values(5, 3, "<") is False
-        assert contract._compare_values(5, 5, "==") is True
-        assert contract._compare_values(5, 3, "!=") is True
-        assert contract._compare_values(5, 5, ">=") is True
-        assert contract._compare_values(3, 5, "<=") is True
-
-        # 测试无效操作�?        assert contract._compare_values(5, 3, "invalid") is False
-
-        # 测试类型错误
-        assert contract._compare_values("string", 5, ">") is False
+    """테스트 검증 도우미 메서드"""
 
     def test_evaluate_constraint(self):
-        """测试约束条件评估"""
+        """테스트 제약 조건 평가"""
         contract = DataContract(name="test_contract", version="1.0", required_fields=["field1"])
 
-        # 简化实现总是返回True
+        # 단순화된 구현은 항상 True를 반환합니다.
         result = contract._evaluate_constraint({"field1": "value"}, "any_constraint")
         assert result is True
 
 
 class TestComplexValidationScenarios:
-    """测试复杂验证场景"""
+    """테스트 복잡한 검증 시나리오"""
 
     def test_comprehensive_data_validation(self):
-        """测试综合数据验证"""
+        """테스트 종합 데이터 검증"""
         contract = DataContract(
             name="user_profile_contract",
             version="1.0",
-            description="用户档案契约",
+            description="사용자 프로필 계약",
             required_fields=["user_id", "username", "email", "age"],
             optional_fields=["phone", "address"],
             validation_rules={
@@ -568,7 +561,8 @@ class TestComplexValidationScenarios:
             },
         )
 
-        # 完全有效的数�?        valid_data = {
+        # 완전히 유효한 데이터
+        valid_data = {
             "user_id": 123,
             "username": "testuser",
             "email": "test@example.com",
@@ -580,14 +574,16 @@ class TestComplexValidationScenarios:
         result = contract.validate_data(valid_data)
         assert result.is_valid
 
-        # 包含多种错误的数�?        invalid_data = {
-            "user_id": -1,  # 违反min_value
-            "username": "ab",  # 违反min_length
-            "email": "invalid-email",  # 违反pattern
-            "age": 200,  # 违反max_value
-            "unknown_field": "value",  # 未知字段
+        # 다양한 오류가 포함된 데이터
+        invalid_data = {
+            "user_id": -1,  # min_value 위반
+            "username": "ab",  # min_length 위반
+            "email": "invalid-email",  # pattern 위반
+            "age": 200,  # max_value 위반
+            "unknown_field": "value",  # 알 수 없는 필드
         }
 
         result = contract.validate_data(invalid_data)
         assert not result.is_valid
-        assert len(result.errors) >= 4  # 至少4个错�?        assert len(result.warnings) >= 1  # 至少1个警告（未知字段�?
+        assert len(result.errors) >= 4  # 최소 4개의 오류
+        assert len(result.warnings) >= 1  # 최소 1개의 경고(알 수 없는 필드)

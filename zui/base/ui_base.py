@@ -16,13 +16,13 @@ import streamlit as st
 
 from share.interfaces.i_ui_component import IUIComponent
 from share.types.ui_types import ComponentMetadata, ComponentStatus, RenderContext
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zinfra.web_performance import get_web_performance_manager
 
 
 class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
     """UI组件基类
-    
+
     提供所有UI组件的基础功能：
     - 组件初始化和配置
     - 状态管理
@@ -37,7 +37,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
         metadata: ComponentMetadata | None = None,
     ):
         """初始化UI组件
-        
+
         Args:
             component_name: 组件名称（向后兼容）
             config_manager: 配置管理器
@@ -78,10 +78,10 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
     @abstractmethod
     def render(self, context: RenderContext | None = None) -> Any:
         """统一渲染接口
-        
+
         Args:
             context: 渲染上下文（统一架构）
-            
+
         Returns:
             渲染结果
 
@@ -91,7 +91,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
 
     def _render_with_context(self, context: RenderContext) -> Any:
         """使用上下文渲染（统一架构）
-        
+
         子类可以重写此方法以支持上下文渲染
         """
         # 默认实现：调用传统的render方法
@@ -99,14 +99,14 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
 
     def _render_legacy(self) -> Any:
         """传统渲染方法（向后兼容）
-        
+
         子类可以重写此方法以保持向后兼容
         """
         # 默认实现：什么都不做
 
     def validate_dependencies(self) -> bool:
         """验证组件依赖是否满足
-        
+
         Returns:
             True: 所有依赖已满足
             False: 存在未满足的依赖
@@ -125,7 +125,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
 
     def inject_service(self, service_name: str, service_instance: Any) -> None:
         """注入服务依赖
-        
+
         Args:
             service_name: 服务名称
             service_instance: 服务实例
@@ -135,13 +135,13 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
 
     def get_service(self, service_name: str) -> Any:
         """获取已注入的服务
-        
+
         Args:
             service_name: 服务名称
-            
+
         Returns:
             服务实例
-            
+
         Raises:
             KeyError: 服务未注册
 
@@ -162,7 +162,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
 
     def activate(self) -> bool:
         """激活组件
-        
+
         Returns:
             True: 激活成功
             False: 激活失败
@@ -180,7 +180,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
 
     def should_refresh(self) -> bool:
         """检查组件是否需要刷新
-        
+
         Returns:
             bool: 是否需要刷新
 
@@ -212,7 +212,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
 
     def get_component_state(self) -> dict[str, Any]:
         """获取组件状态
-        
+
         Returns:
             Dict[str, Any]: 组件状态信息
 
@@ -221,7 +221,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
 
     def update_component_state(self, updates: dict[str, Any]):
         """更新组件状态
-        
+
         Args:
             updates: 要更新的状态字典
 
@@ -231,7 +231,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
 
     def safe_render(self) -> bool:
         """安全渲染组件，包含错误处理
-        
+
         Returns:
             bool: 渲染是否成功
 
@@ -277,10 +277,10 @@ class UIUtils:
     @staticmethod
     def create_columns(ratios: list[float]):
         """创建列布局
-        
+
         Args:
             ratios: 列宽比例列表
-            
+
         Returns:
             列对象列表
 
@@ -290,24 +290,91 @@ class UIUtils:
     @staticmethod
     def create_tabs(tab_names: list[str]):
         """创建标签页
-        
+
         Args:
             tab_names: 标签页名称列表
-            
+
         Returns:
             标签页对象列表
 
         """
         return st.tabs(tab_names)
 
+    def _render_metrics_grid(
+        self,
+        title: str | None,
+        metrics_data: list[dict[str, Any]],
+        num_columns: int = 2,
+    ) -> None:
+        """Render metrics in a grid layout with data-driven configuration
+
+        Args:
+            title: Section title (optional)
+            metrics_data: List of metric configurations, each containing:
+                - label: Metric label
+                - value: Metric value
+                - delta: Delta value (optional)
+                - help: Help text (optional)
+                - format: Format string (optional)
+                - thresholds: List of (threshold, status, message) tuples (optional)
+            num_columns: Number of columns in grid
+        """
+        if title:
+            st.markdown(f"#### {title}")
+
+        cols = st.columns(num_columns)
+
+        for idx, metric_data in enumerate(metrics_data):
+            col = cols[idx % num_columns]
+
+            with col:
+                # Extract metric configuration
+                label = metric_data.get("label", "")
+                value = metric_data.get("value", "")
+                delta = metric_data.get("delta")
+                help_text = metric_data.get("help")
+
+                # Format value if format string provided
+                format_str = metric_data.get("format")
+                if format_str and isinstance(value, (int, float)):
+                    try:
+                        formatted_value = format_str.format(value)
+                    except (ValueError, TypeError):
+                        formatted_value = str(value)
+                else:
+                    formatted_value = str(value)
+
+                # Render metric
+                st.metric(
+                    label=label,
+                    value=formatted_value,
+                    delta=delta,
+                    help=help_text,
+                )
+
+                # Evaluate against thresholds if provided
+                thresholds = metric_data.get("thresholds", [])
+                if thresholds and isinstance(value, (int, float)):
+                    for threshold, status, message in thresholds:
+                        if value > threshold:
+                            if status == "success":
+                                st.success(message)
+                            elif status == "info":
+                                st.info(message)
+                            elif status == "warning":
+                                st.warning(message)
+                            elif status == "error":
+                                st.error(message)
+                            break
+
     @staticmethod
     def format_number(value: float, decimals: int = 2) -> str:
         """格式化数字显示
-        
+
         Args:
             value: 数值
             decimals: 小数位数
-            
+
         Returns:
             str: 格式化后的字符串
 
@@ -319,11 +386,11 @@ class UIUtils:
     @staticmethod
     def format_percentage(value: float, decimals: int = 2) -> str:
         """格式化百分比显示
-        
+
         Args:
             value: 数值（0-1之间）
             decimals: 小数位数
-            
+
         Returns:
             str: 格式化后的百分比字符串
 
@@ -335,11 +402,11 @@ class UIUtils:
     @staticmethod
     def format_datetime(dt: datetime, format_str: str = "%Y-%m-%d %H:%M:%S") -> str:
         """格式化日期时间显示
-        
+
         Args:
             dt: 日期时间对象
             format_str: 格式字符串
-            
+
         Returns:
             str: 格式化后的日期时间字符串
 
@@ -355,7 +422,7 @@ ui_utils = UIUtils()
 
 def get_ui_utils() -> UIUtils:
     """获取全局UI工具实例
-    
+
     Returns:
         UIUtils: UI工具实例
 

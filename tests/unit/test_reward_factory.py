@@ -1,413 +1,304 @@
-"""
-奖励函数工厂单元测试
+#!/usr/bin/env python3
+"""Reward factory tests."""
 
-测试RewardFunctionFactory的所有功能，包括创建配置�?创建奖励函数、交易者类型特定函数创建等�?"""
+from unittest.mock import patch
 
 import pytest
-
-from contracts.reward_function_contracts import RewardFunctionConfig, RewardFunctionType
-from zcore.enums import TraderType
-from zcore.evaluation.reward_factory import RewardFunctionFactory
-from zcore.evaluation.reward_functions import (
-    MaxDrawdownPenalty,
-    RiskAdjustedReturnReward,
-    SharpeRatioReward,
-    VolatilityPenaltyReward,
-    WinRateReward,
+from zcore.rewards.reward_factory import (
+    RewardFactory,
+    RewardType,
+    create_reward_function,
+    get_available_reward_functions,
 )
 
 
-class TestRewardFunctionFactory:
-    """奖励函数工厂测试�?""
+class TestRewardFactoryBasic:
+    """Test basic reward factory functionality."""
 
-    @pytest.fixture
-    def factory(self):
-        """创建工厂实例"""
-        return RewardFunctionFactory()
+    def test_create_max_drawdown_reward(self):
+        """Test create max drawdown reward function."""
+        reward_func = RewardFactory.create_reward_function(RewardType.MAX_DRAWDOWN)
 
-    def test_create_config_basic(self, factory):
-        """测试创建基本配置"""
-        config = factory.create_config(
-            name="test_config",
-            function_type=RewardFunctionType.SHARPE_RATIO,
-            weight=0.5,
-            parameters={"risk_free_rate": 0.02},
-        )
+        # Verify function creation
+        assert callable(reward_func)
+        assert reward_func.__name__ == "max_drawdown_reward"
 
-        assert isinstance(config, RewardFunctionConfig)
-        assert config.name == "test_config"
-        assert config.function_type == RewardFunctionType.SHARPE_RATIO
-        assert config.weight == 0.5
-        assert config.parameters == {"risk_free_rate": 0.02}
-        assert config.enabled is True  # 默认�?
-    def test_create_config_with_all_parameters(self, factory):
-        """测试创建包含所有参数的配置"""
-        config = factory.create_config(
-            name="full_config",
-            function_type=RewardFunctionType.MAX_DRAWDOWN,
-            weight=0.3,
-            parameters={"threshold": 0.1},
-            enabled=False,
-            description="Test configuration",
-        )
+        # Test function execution
+        portfolio_values = [100, 90, 95, 85, 100]
+        result = reward_func(portfolio_values)
+        assert isinstance(result, float)
 
-        assert config.name == "full_config"
-        assert config.function_type == RewardFunctionType.MAX_DRAWDOWN
-        assert config.weight == 0.3
-        assert config.parameters == {"threshold": 0.1}
-        assert config.enabled is False
-        assert config.description == "Test configuration"
+    def test_create_sharpe_ratio_reward(self):
+        """Test create Sharpe ratio reward function."""
+        reward_func = RewardFactory.create_reward_function(RewardType.SHARPE_RATIO)
 
-    def test_create_config_invalid_weight(self, factory):
-        """测试创建无效权重的配�?""
-        # 测试负权�?        with pytest.raises(ValueError, match="Weight must be non-negative"):
-            factory.create_config(
-                name="invalid_weight",
-                function_type=RewardFunctionType.SHARPE_RATIO,
-                weight=-0.1,
-                parameters={},
-            )
+        # Verify function creation
+        assert callable(reward_func)
+        assert reward_func.__name__ == "sharpe_ratio_reward"
 
-        # 测试权重为None
-        with pytest.raises(ValueError, match="Weight cannot be None"):
-            factory.create_config(
-                name="none_weight",
-                function_type=RewardFunctionType.SHARPE_RATIO,
-                weight=None,
-                parameters={},
-            )
+        # Test function execution
+        returns = [0.01, -0.02, 0.03, -0.01, 0.02]
+        result = reward_func(returns)
+        assert isinstance(result, float)
 
-    def test_create_config_invalid_name(self, factory):
-        """测试创建无效名称的配�?""
-        # 测试空名�?        with pytest.raises(ValueError, match="Name cannot be empty"):
-            factory.create_config(
-                name="", function_type=RewardFunctionType.SHARPE_RATIO, weight=0.5, parameters={}
-            )
+    def test_create_calmar_ratio_reward(self):
+        """Test create Calmar ratio reward function."""
+        reward_func = RewardFactory.create_reward_function(RewardType.CALMAR_RATIO)
 
-        # 测试None名称
-        with pytest.raises(ValueError, match="Name cannot be empty"):
-            factory.create_config(
-                name=None, function_type=RewardFunctionType.SHARPE_RATIO, weight=0.5, parameters={}
-            )
+        # Verify function creation
+        assert callable(reward_func)
+        assert reward_func.__name__ == "calmar_ratio_reward"
 
-    def test_create_reward_function_sharpe_ratio(self, factory):
-        """测试创建夏普比率奖励函数"""
-        config = factory.create_config(
-            name="sharpe_test",
-            function_type=RewardFunctionType.SHARPE_RATIO,
-            weight=0.5,
-            parameters={"risk_free_rate": 0.02},
-        )
+        # Test function execution
+        portfolio_values = [100, 110, 105, 120, 115]
+        result = reward_func(portfolio_values)
+        assert isinstance(result, float)
 
-        reward_func = factory.create_reward_function(config)
+    def test_create_volatility_reward(self):
+        """Test create volatility reward function."""
+        reward_func = RewardFactory.create_reward_function(RewardType.VOLATILITY)
 
-        assert isinstance(reward_func, SharpeRatioReward)
-        assert reward_func.config == config
+        # Verify function creation
+        assert callable(reward_func)
+        assert reward_func.__name__ == "volatility_reward"
 
-    def test_create_reward_function_max_drawdown(self, factory):
-        """测试创建最大回撤奖励函�?""
-        config = factory.create_config(
-            name="drawdown_test",
-            function_type=RewardFunctionType.MAX_DRAWDOWN,
-            weight=0.3,
-            parameters={},
-        )
+        # Test function execution
+        returns = [0.01, -0.02, 0.03, -0.01, 0.02]
+        result = reward_func(returns)
+        assert isinstance(result, float)
 
-        reward_func = factory.create_reward_function(config)
+    def test_create_cumulative_return_reward(self):
+        """Test create cumulative return reward function."""
+        reward_func = RewardFactory.create_reward_function(RewardType.CUMULATIVE_RETURN)
 
-        assert isinstance(reward_func, MaxDrawdownPenalty)
-        assert reward_func.config == config
+        # Verify function creation
+        assert callable(reward_func)
+        assert reward_func.__name__ == "cumulative_return_reward"
 
-    def test_create_reward_function_risk_adjusted_return(self, factory):
-        """测试创建风险调整收益奖励函数"""
-        config = factory.create_config(
-            name="risk_adjusted_test",
-            function_type=RewardFunctionType.RISK_ADJUSTED_RETURN,
-            weight=0.4,
-            parameters={"risk_factor": 1.5},
-        )
+        # Test function execution
+        returns = [0.01, -0.02, 0.03, -0.01, 0.02]
+        result = reward_func(returns)
+        assert isinstance(result, float)
 
-        reward_func = factory.create_reward_function(config)
 
-        assert isinstance(reward_func, RiskAdjustedReturnReward)
-        assert reward_func.config == config
+class TestRewardFactoryAdvanced:
+    """Test advanced reward factory functionality."""
 
-    def test_create_reward_function_volatility_penalty(self, factory):
-        """测试创建波动率惩罚奖励函�?""
-        config = factory.create_config(
-            name="volatility_test",
-            function_type=RewardFunctionType.VOLATILITY_PENALTY,
-            weight=0.2,
-            parameters={"penalty_factor": 0.5},
-        )
+    def test_create_custom_reward_with_params(self):
+        """Test create custom reward function with parameters."""
+        # Test with custom parameters
+        custom_params = {"window_size": 20, "risk_free_rate": 0.02, "normalize": True}
 
-        reward_func = factory.create_reward_function(config)
+        reward_func = RewardFactory.create_reward_function(RewardType.SHARPE_RATIO, **custom_params)
 
-        assert isinstance(reward_func, VolatilityPenaltyReward)
-        assert reward_func.config == config
+        # Verify function creation with parameters
+        assert callable(reward_func)
+        assert reward_func.__name__ == "sharpe_ratio_reward"
 
-    def test_create_reward_function_win_rate(self, factory):
-        """测试创建胜率奖励函数"""
-        config = factory.create_config(
-            name="win_rate_test",
-            function_type=RewardFunctionType.WIN_RATE,
-            weight=0.3,
-            parameters={},
-        )
+        # Test function execution with parameters
+        returns = [0.01, -0.02, 0.03, -0.01, 0.02] * 5  # Extend to test window
+        result = reward_func(returns)
+        assert isinstance(result, float)
 
-        reward_func = factory.create_reward_function(config)
+    def test_create_composite_reward(self):
+        """Test create composite reward function."""
+        # Test composite reward creation
+        components = [(RewardType.SHARPE_RATIO, 0.6), (RewardType.MAX_DRAWDOWN, 0.4)]
 
-        assert isinstance(reward_func, WinRateReward)
-        assert reward_func.config == config
+        reward_func = RewardFactory.create_composite_reward(components)
 
-    def test_create_reward_function_unsupported_type(self, factory):
-        """测试创建不支持的奖励函数类型"""
-        # 创建一个不存在的类型（假设CUSTOM不被支持�?        config = RewardFunctionConfig(
-            name="unsupported_test",
-            function_type="UNSUPPORTED_TYPE",  # 不存在的类型
-            weight=0.5,
-            parameters={},
-        )
+        # Verify composite function creation
+        assert callable(reward_func)
+        assert reward_func.__name__ == "composite_reward"
 
-        with pytest.raises(ValueError, match="Unsupported reward function type"):
-            factory.create_reward_function(config)
+        # Test composite function execution
+        portfolio_data = {
+            "returns": [0.01, -0.02, 0.03, -0.01, 0.02],
+            "portfolio_values": [100, 90, 95, 85, 100],
+        }
+        result = reward_func(portfolio_data)
+        assert isinstance(result, float)
 
-    def test_create_trader_type_rewards_stable(self, factory):
-        """测试为稳健型交易者创建奖励函�?""
-        rewards = factory.create_trader_type_rewards(TraderType.STABLE)
+    def test_create_weighted_reward(self):
+        """Test create weighted reward function."""
+        # Test weighted reward creation
+        base_reward = RewardType.CUMULATIVE_RETURN
+        weights = [0.3, 0.4, 0.3]  # Different weights for different periods
 
-        assert isinstance(rewards, list)
-        assert len(rewards) > 0
+        reward_func = RewardFactory.create_weighted_reward(base_reward, weights)
 
-        # 验证所有返回的都是奖励函数实例
-        for reward in rewards:
-            assert hasattr(reward, "calculate")
-            assert hasattr(reward, "config")
-            assert isinstance(reward.config, RewardFunctionConfig)
+        # Verify weighted function creation
+        assert callable(reward_func)
+        assert reward_func.__name__ == "weighted_cumulative_return_reward"
 
-        # 稳健型交易者应该包含夏普比率和最大回撤等函数
-        function_types = [reward.config.function_type for reward in rewards]
-        assert RewardFunctionType.SHARPE_RATIO in function_types
-        assert RewardFunctionType.MAX_DRAWDOWN in function_types
+        # Test weighted function execution
+        returns = [0.01, -0.02, 0.03, -0.01, 0.02]
+        result = reward_func(returns)
+        assert isinstance(result, float)
 
-    def test_create_trader_type_rewards_trend(self, factory):
-        """测试为趋势型交易者创建奖励函�?""
-        rewards = factory.create_trader_type_rewards(TraderType.TREND)
 
-        assert isinstance(rewards, list)
-        assert len(rewards) > 0
+class TestRewardFactoryEdgeCases:
+    """Test reward factory edge cases."""
 
-        # 验证所有返回的都是奖励函数实例
-        for reward in rewards:
-            assert hasattr(reward, "calculate")
-            assert hasattr(reward, "config")
+    def test_create_invalid_reward_type(self):
+        """Test create invalid reward type."""
+        with pytest.raises(ValueError):
+            RewardFactory.create_reward_function("INVALID_REWARD_TYPE")
 
-        # 趋势型交易者应该有不同的权重配�?        function_types = [reward.config.function_type for reward in rewards]
-        assert RewardFunctionType.SHARPE_RATIO in function_types
+    def test_create_reward_with_invalid_params(self):
+        """Test create reward with invalid parameters."""
+        # Test with invalid parameter types
+        invalid_params = {
+            "window_size": "invalid",  # Should be int
+            "risk_free_rate": "high",  # Should be float
+        }
 
-    def test_create_trader_type_rewards_opportunistic(self, factory):
-        """测试为机会型交易者创建奖励函�?""
-        rewards = factory.create_trader_type_rewards(TraderType.OPPORTUNISTIC)
+        with pytest.raises((TypeError, ValueError)):
+            RewardFactory.create_reward_function(RewardType.SHARPE_RATIO, **invalid_params)
 
-        assert isinstance(rewards, list)
-        assert len(rewards) > 0
+    def test_create_reward_with_empty_data(self):
+        """Test create reward with empty data."""
+        reward_func = RewardFactory.create_reward_function(RewardType.CUMULATIVE_RETURN)
 
-        # 验证所有返回的都是奖励函数实例
-        for reward in rewards:
-            assert hasattr(reward, "calculate")
-            assert hasattr(reward, "config")
+        # Test with empty data
+        empty_returns = []
+        result = reward_func(empty_returns)
+        assert result == 0.0  # Should handle empty data gracefully
 
-        # 机会型交易者应该包含波动率相关的函�?        function_types = [reward.config.function_type for reward in rewards]
-        assert RewardFunctionType.VOLATILITY_PENALTY in function_types
+    def test_create_reward_with_single_data_point(self):
+        """Test create reward with single data point."""
+        reward_func = RewardFactory.create_reward_function(RewardType.VOLATILITY)
 
-    def test_create_trader_type_rewards_different_weights(self, factory):
-        """测试不同交易者类型的权重差异"""
-        stable_rewards = factory.create_trader_type_rewards(TraderType.STABLE)
-        trend_rewards = factory.create_trader_type_rewards(TraderType.TREND)
-        opportunistic_rewards = factory.create_trader_type_rewards(TraderType.OPPORTUNISTIC)
+        # Test with single data point
+        single_return = [0.01]
+        result = reward_func(single_return)
+        assert isinstance(result, float)
+        assert result == 0.0  # Volatility of single point should be 0
 
-        # 获取夏普比率函数的权�?        def get_sharpe_weight(rewards):
-            for reward in rewards:
-                if reward.config.function_type == RewardFunctionType.SHARPE_RATIO:
-                    return reward.config.weight
-            return None
+    @patch("zcore.rewards.reward_factory.logger")
+    def test_reward_creation_error_handling(self, mock_logger):
+        """Test reward creation error handling."""
+        # Mock internal function to raise exception
+        with patch.object(
+            RewardFactory, "_create_sharpe_ratio_reward", side_effect=Exception("Test error")
+        ):
+            with pytest.raises(Exception, match="Test error"):
+                RewardFactory.create_reward_function(RewardType.SHARPE_RATIO)
 
-        stable_sharpe_weight = get_sharpe_weight(stable_rewards)
-        trend_sharpe_weight = get_sharpe_weight(trend_rewards)
-        opportunistic_sharpe_weight = get_sharpe_weight(opportunistic_rewards)
+            # Verify error logging
+            mock_logger.error.assert_called()
 
-        # 验证权重不完全相同（体现差异化）
-        weights = [stable_sharpe_weight, trend_sharpe_weight, opportunistic_sharpe_weight]
-        weights = [w for w in weights if w is not None]
 
-        if len(weights) > 1:
-            # 至少应该有一些差�?            assert not all(w == weights[0] for w in weights)
+class TestRewardFactoryValidation:
+    """Test reward factory validation."""
 
-    def test_create_trader_type_rewards_invalid_type(self, factory):
-        """测试创建无效交易者类型的奖励函数"""
-        with pytest.raises(ValueError, match="Unsupported trader type"):
-            factory.create_trader_type_rewards("INVALID_TYPE")
+    def test_validate_reward_parameters_valid(self):
+        """Test valid reward parameters validation."""
+        valid_params = {"window_size": 20, "risk_free_rate": 0.02, "normalize": True}
 
-    def test_create_preset_registry_basic(self, factory):
-        """测试创建预设注册�?""
-        registry = factory.create_preset_registry()
+        # Should not raise exception
+        RewardFactory._validate_reward_parameters(RewardType.SHARPE_RATIO, valid_params)
 
-        # 验证注册表不为空
-        assert registry is not None
-        assert hasattr(registry, "register")
-        assert hasattr(registry, "list_functions")
+    def test_validate_reward_parameters_invalid(self):
+        """Test invalid reward parameters validation."""
+        invalid_params = {
+            "window_size": -10,  # Negative window size
+            "risk_free_rate": -0.05,  # Negative risk-free rate
+        }
 
-        # 验证包含预设的奖励函�?        functions = registry.list_functions()
-        assert len(functions) > 0
+        with pytest.raises(ValueError):
+            RewardFactory._validate_reward_parameters(RewardType.SHARPE_RATIO, invalid_params)
 
-    def test_create_preset_registry_with_trader_types(self, factory):
-        """测试为特定交易者类型创建预设注册表"""
-        trader_types = [TraderType.STABLE, TraderType.TREND]
-        registry = factory.create_preset_registry(trader_types)
+    def test_validate_composite_weights_valid(self):
+        """Test valid composite weights validation."""
+        valid_components = [(RewardType.SHARPE_RATIO, 0.6), (RewardType.MAX_DRAWDOWN, 0.4)]
 
-        functions = registry.list_functions()
-        assert len(functions) > 0
+        # Should not raise exception
+        RewardFactory._validate_composite_weights(valid_components)
 
-        # 验证包含了指定交易者类型的特定函数
-        trader_specific_functions = [
-            func_name for func_name in functions 
-            if any(trader_type.value.lower() in func_name.lower() for trader_type in trader_types)
+    def test_validate_composite_weights_invalid(self):
+        """Test invalid composite weights validation."""
+        invalid_components = [
+            (RewardType.SHARPE_RATIO, 0.6),
+            (RewardType.MAX_DRAWDOWN, 0.5),  # Sum > 1.0
         ]
-        # 应该至少有交易者类型特定的函数
-        assert len(trader_specific_functions) >= len(trader_types)
 
-    def test_create_preset_registry_empty_trader_types(self, factory):
-        """测试使用空交易者类型列表创建预设注册表"""
-        registry = factory.create_preset_registry([])
+        with pytest.raises(ValueError):
+            RewardFactory._validate_composite_weights(invalid_components)
 
-        # 应该返回空注册表或包含通用函数的注册表
-        functions = registry.list_functions()
-        assert isinstance(functions, list)
 
-    def test_get_supported_function_types(self, factory):
-        """测试获取支持的函数类�?""
-        supported_types = factory.get_supported_function_types()
+class TestConvenienceFunctions:
+    """Test convenience functions."""
 
-        assert isinstance(supported_types, list)
-        assert len(supported_types) > 0
+    def test_create_reward_function_convenience(self):
+        """Test convenience reward creation function."""
+        reward_func = create_reward_function("sharpe_ratio")
 
-        # 验证包含基本的函数类�?        assert RewardFunctionType.SHARPE_RATIO in supported_types
-        assert RewardFunctionType.MAX_DRAWDOWN in supported_types
-        assert RewardFunctionType.RISK_ADJUSTED_RETURN in supported_types
-        assert RewardFunctionType.VOLATILITY_PENALTY in supported_types
-        assert RewardFunctionType.WIN_RATE in supported_types
+        # Verify function creation
+        assert callable(reward_func)
+        assert reward_func.__name__ == "sharpe_ratio_reward"
 
-    def test_get_default_parameters(self, factory):
-        """测试获取默认参数"""
-        # 测试夏普比率的默认参�?        sharpe_params = factory.get_default_parameters(RewardFunctionType.SHARPE_RATIO)
-        assert isinstance(sharpe_params, dict)
-        assert "risk_free_rate" in sharpe_params
+        # Test function execution
+        returns = [0.01, -0.02, 0.03, -0.01, 0.02]
+        result = reward_func(returns)
+        assert isinstance(result, float)
 
-        # 测试最大回撤的默认参数
-        drawdown_params = factory.get_default_parameters(RewardFunctionType.MAX_DRAWDOWN)
-        assert isinstance(drawdown_params, dict)
+    def test_create_reward_function_with_params(self):
+        """Test convenience reward creation with parameters."""
+        params = {"window_size": 10, "risk_free_rate": 0.01}
+        reward_func = create_reward_function("max_drawdown", **params)
 
-        # 测试不支持的类型
-        with pytest.raises(ValueError, match="Unsupported function type"):
-            factory.get_default_parameters("UNSUPPORTED_TYPE")
+        # Verify function creation with parameters
+        assert callable(reward_func)
 
-    def test_validate_config_valid(self, factory):
-        """测试验证有效配置"""
-        config = factory.create_config(
-            name="valid_config",
-            function_type=RewardFunctionType.SHARPE_RATIO,
-            weight=0.5,
-            parameters={"risk_free_rate": 0.02},
-        )
+        # Test function execution
+        portfolio_values = [100, 90, 95, 85, 100]
+        result = reward_func(portfolio_values)
+        assert isinstance(result, float)
 
-        # 验证应该不抛出异�?        assert factory.validate_config(config) is True
+    def test_get_available_reward_functions(self):
+        """Test get available reward functions."""
+        available_funcs = get_available_reward_functions()
 
-    def test_validate_config_invalid_weight(self, factory):
-        """测试验证无效权重的配�?""
-        config = RewardFunctionConfig(
-            name="invalid_config",
-            function_type=RewardFunctionType.SHARPE_RATIO,
-            weight=-0.1,  # 无效权重
-            parameters={},
-        )
+        # Verify function list
+        assert isinstance(available_funcs, list)
+        assert len(available_funcs) > 0
 
-        with pytest.raises(ValueError, match="Weight must be non-negative"):
-            factory.validate_config(config)
+        # Verify function names
+        expected_funcs = [
+            "sharpe_ratio",
+            "max_drawdown",
+            "calmar_ratio",
+            "volatility",
+            "cumulative_return",
+        ]
+        for func in expected_funcs:
+            assert func in available_funcs
 
-    def test_validate_config_invalid_name(self, factory):
-        """测试验证无效名称的配�?""
-        config = RewardFunctionConfig(
-            name="",  # 空名�?            function_type=RewardFunctionType.SHARPE_RATIO,
-            weight=0.5,
-            parameters={},
-        )
+    def test_create_reward_function_case_insensitive(self):
+        """Test case insensitive reward function creation."""
+        # Test uppercase
+        reward_func_upper = create_reward_function("SHARPE_RATIO")
 
-        with pytest.raises(ValueError, match="Name cannot be empty"):
-            factory.validate_config(config)
+        # Test lowercase
+        reward_func_lower = create_reward_function("sharpe_ratio")
 
-    def test_validate_config_unsupported_type(self, factory):
-        """测试验证不支持类型的配置"""
-        config = RewardFunctionConfig(
-            name="unsupported_config", function_type="UNSUPPORTED_TYPE", weight=0.5, parameters={}
-        )
+        # Test mixed case
+        reward_func_mixed = create_reward_function("Sharpe_Ratio")
 
-        with pytest.raises(ValueError, match="Unsupported reward function type"):
-            factory.validate_config(config)
+        # All should create the same function
+        assert callable(reward_func_upper)
+        assert callable(reward_func_lower)
+        assert callable(reward_func_mixed)
 
-    def test_create_custom_reward_function(self, factory):
-        """测试创建自定义奖励函�?""
-        # 创建自定义配�?        custom_config = factory.create_config(
-            name="custom_sharpe",
-            function_type=RewardFunctionType.SHARPE_RATIO,
-            weight=0.8,
-            parameters={"risk_free_rate": 0.03, "annualization_factor": 252},
-        )
+        # Test function execution consistency
+        returns = [0.01, -0.02, 0.03, -0.01, 0.02]
+        result_upper = reward_func_upper(returns)
+        result_lower = reward_func_lower(returns)
+        result_mixed = reward_func_mixed(returns)
 
-        # 创建奖励函数
-        reward_func = factory.create_reward_function(custom_config)
+        assert result_upper == result_lower == result_mixed
 
-        assert isinstance(reward_func, SharpeRatioReward)
-        assert reward_func.config.weight == 0.8
-        assert reward_func.config.parameters["risk_free_rate"] == 0.03
-        assert reward_func.config.parameters["annualization_factor"] == 252
 
-    def test_factory_thread_safety(self, factory):
-        """测试工厂的线程安全�?""
-        import threading
-
-        results = []
-        errors = []
-
-        def create_reward_function(thread_id):
-            try:
-                config = factory.create_config(
-                    name=f"thread_config_{thread_id}",
-                    function_type=RewardFunctionType.SHARPE_RATIO,
-                    weight=0.5,
-                    parameters={},
-                )
-                reward_func = factory.create_reward_function(config)
-                results.append((thread_id, reward_func))
-            except Exception as e:
-                errors.append((thread_id, str(e)))
-
-        # 创建多个线程同时创建奖励函数
-        threads = []
-        for i in range(10):
-            thread = threading.Thread(target=create_reward_function, args=(i,))
-            threads.append(thread)
-
-        # 启动所有线�?        for thread in threads:
-            thread.start()
-
-        # 等待所有线程完�?        for thread in threads:
-            thread.join()
-
-        # 验证结果
-        assert len(errors) == 0, f"Errors occurred: {errors}"
-        assert len(results) == 10
-
-        # 验证所有创建的函数都是有效�?        for thread_id, reward_func in results:
-            assert reward_func is not None
-            assert hasattr(reward_func, "calculate")
-            assert reward_func.config.name == f"thread_config_{thread_id}"
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])

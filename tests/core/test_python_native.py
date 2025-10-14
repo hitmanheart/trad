@@ -1,75 +1,80 @@
 #!/usr/bin/env python3
 """
-测试Python原生编码安全提交功能
+Test Python native encoding safety commit functionality
 """
 
 import json
+import os
 import sys
+import tempfile
+import unittest
 from pathlib import Path
 
-# 添加项目根目录到Python路径
-project_root = Path(__file__).parent
+from zcore.execution.native_commit_executor import NativeCommitExecutor
+
+# Add project root to path
+project_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(project_root))
 
-from aicommit.safe_commit_executor import SafeCommitExecutor  # noqa: E402
+
+class TestPythonNativeCommit(unittest.TestCase):
+    """Test Python native encoding safety commit functionality"""
+
+    def setUp(self):
+        """Setup test environment"""
+        self.executor = NativeCommitExecutor()
+
+    def test_native_commit_functionality(self):
+        """Test Python native encoding safety commit functionality"""
+        print("\n" + "="*50)
+        print("Testing Python Native Encoding Safety Commit")
+        print("="*50)
+
+        # 1. Check prerequisites
+        print("\n1. Check prerequisites...")
+        staged_files = self.executor._get_staged_files()
+        print(f"Staged files count: {len(staged_files)}")
+
+        # 2. Test file encoding detection
+        print("\n2. Test file encoding detection...")
+        if staged_files:
+            encoding_result = self.executor._check_encoding_safety(staged_files)
+            print(json.dumps(encoding_result, indent=2, ensure_ascii=False))
+        else:
+            print("Staging area is empty, skip encoding check")
+
+        # 3. Test staged content validation
+        print("\n3. Test staged content validation...")
+        if staged_files:
+            content_result = self.executor._validate_staged_content_native(staged_files)
+            print(json.dumps(content_result, indent=2, ensure_ascii=False))
+        else:
+            print("Staging area is empty, skip content validation")
+
+        # 4. Test commit execution
+        print("\n4. Test commit execution...")
+        if staged_files:
+            commit_result = self.executor.execute_safe_commit("Test commit message")
+            print(json.dumps(commit_result, indent=2, ensure_ascii=False))
+        else:
+            print("Staging area is empty, skip commit execution")
+
+        print("\nPython native commit test completed")
+
+    def test_encoding_detection(self):
+        """Test encoding detection functionality"""
+        # Create temporary test file
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False, encoding='utf-8') as f:
+            f.write('# Test file with UTF-8 encoding\nprint("Hello World")\n')
+            temp_file = f.name
+
+        try:
+            result = self.executor._check_encoding_safety([temp_file])
+            self.assertIsInstance(result, dict)
+            self.assertIn('safe', result)
+        finally:
+            os.unlink(temp_file)
 
 
-def test_python_native_commit():
-    """测试Python原生编码安全提交"""
-    print("🧪 测试Python原生编码安全提交功能")
-    print("=" * 50)
-    
-    # 初始化执行器
-    executor = SafeCommitExecutor()
-    
-    # 1. 检查前提条�?    print("1️⃣ 检查前提条�?..")
-    prereq = executor.check_prerequisites()
-    print(json.dumps(prereq, indent=2, ensure_ascii=False))
-    
-    if not prereq["success"]:
-        print("�?前提条件检查失败，无法继续测试")
-        return False
-    
-    # 2. 测试Git配置设置
-    print("\n2️⃣ 测试Git配置设置...")
-    config_result = executor._setup_git_encoding_config()
-    print(json.dumps(config_result, indent=2, ensure_ascii=False))
-    
-    # 3. 测试编码安全检�?    print("\n3️⃣ 测试编码安全检�?..")
-    staged_files = executor._get_staged_files()
-    if staged_files:
-        encoding_result = executor._check_encoding_safety(staged_files)
-        print(json.dumps(encoding_result, indent=2, ensure_ascii=False))
-    else:
-        print("暂存区为空，跳过编码检�?)
-    
-    # 4. 测试暂存区内容验�?    print("\n4️⃣ 测试暂存区内容验�?..")
-    if staged_files:
-        content_result = executor._validate_staged_content_native(staged_files)
-        print(json.dumps(content_result, indent=2, ensure_ascii=False))
-    else:
-        print("暂存区为空，跳过内容验证")
-    
-    # 5. 测试完整的Python原生提交流程（不实际提交�?    print("\n5️⃣ 测试完整流程（模拟）...")
-    if staged_files:
-        print("发现暂存文件，可以测试完整流�?)
-        print("暂存文件列表:")
-        for file in staged_files:
-            print(f"  - {file}")
-        
-        # 这里不实际执行提交，只是验证流程
-        print("�?流程验证完成，所有组件工作正�?)
-    else:
-        print("暂存区为空，无法测试完整提交流程")
-        print("💡 提示：可以先添加一些文件到暂存区再测试")
-    
-    print("\n🎉 Python原生编码安全提交功能测试完成!")
-    return True
-
-if __name__ == "__main__":
-    try:
-        success = test_python_native_commit()
-        sys.exit(0 if success else 1)
-    except Exception as e:
-        print(f"�?测试失败: {e}")
-        sys.exit(1)
+if __name__ == '__main__':
+    unittest.main()

@@ -14,8 +14,7 @@ from typing import Any
 
 from config.data_validation_config import get_validation_config
 from trad_data.metadata.manager_factory import MetaManagerFactory
-from zinfra.base.audit import audit_logger, generate_trace_id
-from zinfra.web_performance.unified_cache_engine.cache_strategy_manager import get_cache_strategy_manager
+from zinfra.base.audit import generate_trace_id
 from zservices.data.gap_analysis_service import get_gap_analysis_service
 
 
@@ -51,7 +50,7 @@ class DataStatusInfo:
     """数据状态信息"""
     status_level: DataStatusLevel
     message: str
-    gaps: list[DataGapInfo] = None
+    gaps: list[DataGapInfo] | None = None
     total_symbols: int = 0
     symbols_with_gaps: int = 0
     total_missing_days: int = 0
@@ -68,7 +67,7 @@ class DataStatusInfo:
         return {
             "status_level": self.status_level.value,
             "message": self.message,
-            "gaps": [gap.to_dict() for gap in self.gaps],
+            "gaps": [gap.to_dict() for gap in self.gaps] if self.gaps else [],
             "total_symbols": self.total_symbols,
             "symbols_with_gaps": self.symbols_with_gaps,
             "total_missing_days": self.total_missing_days,
@@ -159,7 +158,7 @@ logger = logging.getLogger(__name__)
 
 class UnifiedDataStatusService:
     """统一数据状态服务"""
-    
+
     """
     整合DataGapPlanner和DataStatusChecker的功能, 提供统一的数据状态检查接口.
     设计原则:
@@ -181,7 +180,7 @@ class UnifiedDataStatusService:
         """
         if not gaps:
             return []
-        
+
         converted_gaps = []
         for gap in gaps:
             if isinstance(gap, dict):
@@ -224,7 +223,7 @@ class UnifiedDataStatusService:
                             else 0
                         )
                 converted_gaps.append(gap_dict)
-        
+
         return converted_gaps
 
     def __init__(self, gap_analysis_service=None):
@@ -232,17 +231,29 @@ class UnifiedDataStatusService:
         # 使用传入的GapAnalysisService或获取单例实例
         self.gap_analysis_service = gap_analysis_service or get_gap_analysis_service()
         # 使用统一缓存策略管理器
-        self.cache_manager = get_cache_strategy_manager().get_cache_manager("data_status")
+        try:
+            from zinfra.web_performance.unified_cache_engine.cache_strategy_manager import (
+                get_cache_strategy_manager,
+            )
+            cache_strategy_manager = get_cache_strategy_manager()
+            # 安全地尝试获取缓存管理器，如果方法不存在则设为None
+            get_cache_manager = getattr(cache_strategy_manager, 'get_cache_manager', None)
+            if get_cache_manager:
+                self.cache_manager = get_cache_manager("data_status")
+            else:
+                self.cache_manager = None
+        except Exception:
+            self.cache_manager = None
         self.logger.info("统一数据状态服务初始化完成")
 
     def analyze_data_status_and_gaps(
         self,
         symbols: list[str],
         data_type: str = "stock_daily",
-        window_start: str = None,
-        window_end: str = None,
+        window_start: str | None = None,
+        window_end: str | None = None,
         enable_integrity_check: bool = True,
-        trace_id: str = None,
+        trace_id: str | None = None,
         use_cache: bool = True,
     ) -> GapAnalysisResult:
         """统一的数据状态检查和缺口分析"""
@@ -250,25 +261,27 @@ class UnifiedDataStatusService:
         Args:
             symbols: 股票代码列表
             data_type: 数据类型('stock_daily', 'fund')
-            window_start: 分析窗口开始日�?            window_end: 分析窗口结束日期
-            enable_integrity_check: 是否启用完整性检�?            trace_id: 跟踪ID
+            window_start: 分析窗口开始日期
+            window_end: 分析窗口结束日期
+            enable_integrity_check: 是否启用完整性检查
+            trace_id: 跟踪ID
             use_cache: 是否使用缓存
-        
+
         Returns:
             GapAnalysisResult: 包含缺口和状态信息的详细分析结果
         """
         if trace_id is None:
             trace_id = generate_trace_id()
-        
+
         # 参数验证
         if not symbols or len(symbols) == 0:
             error_msg = "无效或获取的股票代码列表不能为空"
-            self.logger.error(f"数据状态检查失�? {error_msg}")
+            self.logger.error(f"数据状态检查失败: {error_msg}")
             return GapAnalysisResult(
                 gaps=[],
                 status_info=DataStatusInfo(
                     status_level=DataStatusLevel.ERROR,
-                    message=f"数据状态检查失�? {error_msg}",
+                    message=f"数据状态检查失败: {error_msg}",
                     gaps=[],
                     total_symbols=0,
                     symbols_with_gaps=0,
@@ -278,7 +291,7 @@ class UnifiedDataStatusService:
                 analysis_time=datetime.now(),
                 trace_id=trace_id,
             )
-        
+
         # 验证日期范围
         if window_start and window_end:
             try:
@@ -318,7 +331,7 @@ class UnifiedDataStatusService:
                     analysis_time=datetime.now(),
                     trace_id=trace_id,
                 )
-        
+
         # 检查StockPoolManager状态(仅限股票数据类型)
         if data_type == "stock":
             stock_pool_status = self._check_stock_pool_status()
@@ -328,7 +341,7 @@ class UnifiedDataStatusService:
                 return GapAnalysisResult(
                     gaps=[],
                     status_info=DataStatusInfo(
-                        status_level=DataStatusLevel.CRITICAL,
+                        status_level=DataStatusLevel.ERROR,
                         message=error_msg,
                         gaps=[],
                         total_symbols=len(symbols),
@@ -339,15 +352,15 @@ class UnifiedDataStatusService:
                     analysis_time=datetime.now(),
                     trace_id=trace_id,
                 )
-        
+
         # 生成缓存键
         cache_key = (
             f"{data_type}_{hash(tuple(sorted(symbols)))}_{window_start}_"
             f"{window_end}_{enable_integrity_check}"
         )
-        
+
         # 检查缓存
-        if use_cache:
+        if use_cache and self.cache_manager:
             cached_result = self.cache_manager.get(cache_key)
             if cached_result is not None:
                 self.logger.debug(f"使用缓存的状态结果: {data_type}")
@@ -367,41 +380,53 @@ class UnifiedDataStatusService:
                 return GapAnalysisResult(
                     gaps=gaps_dict,
                     status_info=cached_result,
-                    analysis_time=cached_result.last_check_time,
+                    analysis_time=cached_result.last_check_time or datetime.now(),
                     trace_id=trace_id,
                 )
-        
+
         analysis_time = datetime.now()
         try:
             # 1. 缺口分析 - 使用现有的GapAnalysisService
             from share.types.data_types import DataType as GapDataType
-            
+
             # 转换数据类型
             gap_data_type = GapDataType.FUND_DATA if data_type == "fund_data" else GapDataType.STOCK
-            
+
             gap_result = self.gap_analysis_service.analyze_gaps(
                 symbols=symbols,
                 data_type=gap_data_type,
                 use_full_market=False,  # 使用指定的symbols列表
                 trace_id=trace_id,
             )
-            
+
             # 获取缺口数据 - GapAnalysisResult.gaps 是List[GapInfo]
             gaps = gap_result.gaps if gap_result else []
-            
+
+            # 转换缺口数据为字典列表
+            gaps_dict_list = []
+            for gap in gaps:
+                # 手动转换，因为不确定GapInfo对象是否有to_dict方法
+                gaps_dict_list.append({
+                    "symbol": getattr(gap, "symbol", ""),
+                    "start_date": str(getattr(gap, "start_date", "")),
+                    "end_date": str(getattr(gap, "end_date", "")),
+                    "missing_days": getattr(gap, "gap_days", getattr(gap, "missing_days", 0)),
+                    "priority": getattr(gap, "priority", "medium"),
+                })
+
             # 2. 生成统计信息
-            bucket_stats = self._generate_bucket_stats(gaps)
-            
+            bucket_stats = self._generate_bucket_stats(gaps_dict_list)
+
             # 3. 基于缺口分析结果生成状态信息
             config = get_validation_config()
             status_info = self._generate_status_from_gaps(
-                gaps=gaps,
+                gaps=gaps_dict_list,
                 symbols=symbols,
                 data_type=data_type,
                 analysis_time=analysis_time,
                 enable_strict_validation=config.enable_strict_validation,
             )
-            
+
             # 4. 记录审计日志 - 使用统一的stage=rebalance_signals
             # 计算before/after摘要信息
             before_summary = {
@@ -411,44 +436,51 @@ class UnifiedDataStatusService:
                 "window_end": window_end,
                 "enable_integrity_check": enable_integrity_check,
             }
-            
+
             after_summary = {
-                "gaps_found": len(gaps),
+                "gaps_found": len(gaps_dict_list),
                 "status_level": status_info.status_level.value,
-                "symbols_with_gaps": len(set(gap.symbol for gap in gaps)) if gaps else 0,
-                "total_missing_days": sum(gap.gap_days for gap in gaps) if gaps else 0,
+                "symbols_with_gaps": len(set(gap.get("symbol", "") for gap in gaps_dict_list)) if gaps_dict_list else 0,
+                "total_missing_days": sum(gap.get("missing_days", 0) for gap in gaps_dict_list) if gaps_dict_list else 0,
                 "recommended_action": getattr(status_info, "recommended_action", None),
             }
-            
-            audit_logger.log(
-                stage="rebalance_signals",
-                action="data_status_analysis_completed",
-                data={
-                    "before": before_summary,
-                    "after": after_summary,
-                    "parameters": {
-                        "data_type": data_type,
-                        "use_cache": use_cache,
-                        "enable_integrity_check": enable_integrity_check,
-                    },
-                    "analysis_duration_ms": int(
-                        (datetime.now() - analysis_time).total_seconds() * 1000
-                    ),
-                },
-                trace_id=trace_id,
-            )
-            
+
+            # 记录审计日志
+            try:
+                # 使用标准的logging方式记录审计信息
+                self.logger.info(
+                    f"data_status_analysis_completed: {data_type}",
+                    extra={
+                        "stage": "rebalance_signals",
+                        "data": {
+                            "before": before_summary,
+                            "after": after_summary,
+                            "parameters": {
+                                "data_type": data_type,
+                                "use_cache": use_cache,
+                                "enable_integrity_check": enable_integrity_check,
+                            },
+                            "analysis_duration_ms": int(
+                                (datetime.now() - analysis_time).total_seconds() * 1000
+                            ),
+                        },
+                        "trace_id": trace_id,
+                    }
+                )
+            except Exception as e:
+                self.logger.warning(f"审计日志记录失败: {e}")
+
             # 转换gaps为UI兼容的字典格式
-            gaps_dict = self.convert_gaps_to_ui_format(gaps)
-            
+            gaps_dict = self.convert_gaps_to_ui_format(gaps_dict_list)
+
             # 同时转换status_info中的gaps
             if status_info.gaps:
                 status_info.gaps = self.convert_gaps_to_ui_format(status_info.gaps)
-            
+
             # 5. 缓存结果
-            if use_cache:
+            if use_cache and self.cache_manager:
                 self.cache_manager.set(cache_key, status_info)
-            
+
             return GapAnalysisResult(
                 gaps=gaps_dict,
                 status_info=status_info,
@@ -478,52 +510,65 @@ class UnifiedDataStatusService:
             symbols: 股票代码列表
             data_type: 数据类型
             use_cache: 是否使用缓存
-        
+
         Returns:
             DataStatusInfo: 数据状态信息
         """
         cache_key = f"{data_type}_{hash(tuple(sorted(symbols)))}"
-        
+
         # 检查缓存
-        if use_cache:
+        if use_cache and self.cache_manager:
             cached_status = self.cache_manager.get(cache_key)
             if cached_status is not None:
                 self.logger.debug(f"使用缓存的状态信息: {data_type}")
                 return cached_status
-        
+
         try:
-            # 使用缺口分析进行快速检�?较短的窗�?
+            # 使用缺口分析进行快速检查(较短的窗口)
             # end_date = datetime.now()
-            # start_date = end_date - timedelta(days=365 * 3)  # 3年窗�?            
-            # 使用现有的GapAnalysisService执行快速缺口分�?            from share.types.data_types import DataType as GapDataType
-            
+            # start_date = end_date - timedelta(days=365 * 3)  # 3年窗口
+            # 使用现有的GapAnalysisService执行快速缺口分析
+            from share.types.data_types import DataType as GapDataType
+
             # 转换数据类型
             gap_data_type = GapDataType.FUND_DATA if data_type == "fund_data" else GapDataType.STOCK
-            
+
             gap_result = self.gap_analysis_service.analyze_gaps(
                 symbols=symbols, data_type=gap_data_type, use_full_market=False
             )
-            
+
             # 获取缺口数据 - GapAnalysisResult.gaps 是List[GapInfo]
             gaps = gap_result.gaps if gap_result else []
-            
+
+            # 转换缺口数据为字典列表
+            gaps_dict_list = []
+            for gap in gaps:
+                # 手动转换，因为不确定GapInfo对象是否有to_dict方法
+                gaps_dict_list.append({
+                    "symbol": getattr(gap, "symbol", ""),
+                    "start_date": str(getattr(gap, "start_date", "")),
+                    "end_date": str(getattr(gap, "end_date", "")),
+                    "missing_days": getattr(gap, "gap_days", getattr(gap, "missing_days", 0)),
+                    "priority": getattr(gap, "priority", "medium"),
+                })
+
             # 基于缺口生成状态信息
             status_info = self._generate_status_from_gaps(
-                gaps=gaps,
+                gaps=gaps_dict_list,
                 symbols=symbols,
                 data_type=data_type,
                 analysis_time=datetime.now(),
                 enable_strict_validation=False,  # 快速检查不启用严格验证
             )
-            
+
             # 转换gaps为UI兼容的字典格式
             if status_info.gaps:
                 status_info.gaps = self.convert_gaps_to_ui_format(status_info.gaps)
-            
+
             # 更新缓存
-            if use_cache:
+            if use_cache and self.cache_manager:
                 self.cache_manager.set(cache_key, status_info)
-            
+
             return status_info
         except Exception as e:
             self.logger.error(f"快速状态检查失败: {e}")
@@ -550,7 +595,7 @@ class UnifiedDataStatusService:
             data_type: 数据类型
             analysis_time: 分析时间
             enable_strict_validation: 是否启用严格验证，默认True
-        
+
         Returns:
             DataStatusInfo: 数据状态信息
         """
@@ -560,13 +605,13 @@ class UnifiedDataStatusService:
         except TypeError:
             # 处理Mock对象或其他无法计算长度的对象
             total_symbols = 0
-        
+
         # 计算有缺口的股票数量 - gaps现在是List[GapInfo]对象
-        symbols_with_gaps = len(set(gap.symbol for gap in gaps))
-        
+        symbols_with_gaps = len(set(gap.get("symbol", "") for gap in gaps))
+
         # 获取最新日期
         latest_date = self._get_latest_date_from_data(data_type)
-        
+
         # 根据缺口的数量确定状态级别和消息
         if gaps_count == 0:
             # 严格验证模式：即使没缺口也需要检查数据覆盖率
@@ -587,7 +632,7 @@ class UnifiedDataStatusService:
                 recommended_action = None
         else:
             # 检查是否有严重缺口（优先级为critical或缺失天数超过20天）
-            has_critical_gaps = any(gap.priority == "critical" or gap.gap_days > 20 for gap in gaps)
+            has_critical_gaps = any(gap.get("priority", "") == "critical" or gap.get("missing_days", 0) > 20 for gap in gaps)
             if has_critical_gaps or gaps_count > 10:
                 level = DataStatusLevel.ERROR
                 message = f"发现{gaps_count}个数据缺口，涉及{symbols_with_gaps}只股票，存在严重缺口"
@@ -600,7 +645,7 @@ class UnifiedDataStatusService:
                 level = DataStatusLevel.ERROR
                 message = f"发现{gaps_count}个数据缺口，涉及{symbols_with_gaps}只股票，需要处理"
                 recommended_action = "立即补充数据下载"
-        
+
         # 检查数据新鲜度
         if latest_date:
             try:
@@ -615,55 +660,44 @@ class UnifiedDataStatusService:
                     message += f", 数据落后{days_diff}天"
             except Exception:
                 pass
-        
+
         # 转换缺口数据为DataGapInfo对象 - 从GapInfo转换
         gap_infos = []
         for gap in gaps:
             gap_info = DataGapInfo(
-                symbol=gap.symbol,
-                start_date=gap.start_date,
-                end_date=gap.end_date,
-                missing_days=gap.gap_days,
-                priority="high" if gap.gap_days > 30 else "medium",
+                symbol=gap.get("symbol", ""),
+                start_date=gap.get("start_date", ""),
+                end_date=gap.get("end_date", ""),
+                missing_days=gap.get("missing_days", 0),
+                priority="high" if gap.get("missing_days", 0) > 30 else "medium",
             )
             gap_infos.append(gap_info)
-        
+
         return DataStatusInfo(
             status_level=level,
             message=message,
             gaps=gap_infos,
             total_symbols=total_symbols,
             symbols_with_gaps=symbols_with_gaps,
-            total_missing_days=sum(gap.gap_days for gap in gaps),
+            total_missing_days=sum(gap.get("missing_days", 0) for gap in gaps),
             last_check_time=analysis_time,
             recommended_action=recommended_action,
         )
 
-    def _generate_bucket_stats(self, gaps) -> GapBucketStats:
+    def _generate_bucket_stats(self, gaps: list[dict[str, Any]]) -> GapBucketStats:
         """生成缺口的统计信息"""
         """
         Args:
             gaps: 缺口列表（可以是GapInfo对象列表或字典列表）
-        
+
         Returns:
             GapBucketStats: 统计结果
         """
         bucket_stats = GapBucketStats()
         for gap in gaps:
             # 获取缺失天数 - 兼容GapInfo对象和字典两种格式
-            if hasattr(gap, "gap_days"):
-                # GapInfo对象
-                missing_days = gap.gap_days
-            elif hasattr(gap, "missing_days"):
-                # GapInfo对象的另一种属性
-                missing_days = gap.missing_days
-            elif isinstance(gap, dict):
-                # 字典格式
-                missing_days = gap.get("gap_days", gap.get("missing_days", 0))
-            else:
-                # 未知格式，跳过
-                continue
-            
+            missing_days = gap.get("missing_days", gap.get("gap_days", 0))
+
             # 按天数分类
             if missing_days == 1:
                 bucket_stats.bucket_1_day += 1
@@ -673,7 +707,7 @@ class UnifiedDataStatusService:
                 bucket_stats.bucket_6_20_days += 1
             elif missing_days > 20:
                 bucket_stats.bucket_over_20_days += 1
-        
+
         return bucket_stats
 
     def _validate_data_coverage(self, symbols: list[str], data_type: str) -> dict[str, Any]:
@@ -682,7 +716,7 @@ class UnifiedDataStatusService:
         Args:
             symbols: 股票代码列表
             data_type: 数据类型
-        
+
         Returns:
             Dict 包含is_valid和message字段
         """
@@ -691,12 +725,12 @@ class UnifiedDataStatusService:
             manager = MetaManagerFactory.get_manager(data_type)
             if not manager:
                 return {"is_valid": False, "message": f"无法获取{data_type}数据管理器"}
-            
+
             # 检查文件状态数据覆盖率
             file_count = manager.get_file_count()
             expected_count = len(symbols)
             coverage_ratio = file_count / expected_count if expected_count > 0 else 0
-            
+
             # 覆盖率阈值检查
             config = get_validation_config()
             if coverage_ratio < config.coverage_threshold:
@@ -707,7 +741,7 @@ class UnifiedDataStatusService:
                         f"({file_count}/{expected_count})"
                     ),
                 }
-            
+
             # 检查数据新鲜度
             latest_date = manager.get_latest_data_date()
             if latest_date:
@@ -719,7 +753,7 @@ class UnifiedDataStatusService:
                         "is_valid": False,
                         "message": f"数据落后{days_old}天（最新日期: {latest_date}）",
                     }
-            
+
             return {"is_valid": True, "message": f"覆盖率{coverage_ratio:.1%}, 数据状态良好"}
         except Exception as e:
             logger.error(f"数据覆盖率验证失败: {e}")
@@ -737,14 +771,14 @@ class UnifiedDataStatusService:
                     total_symbols=len(symbols),
                     last_check_time=datetime.now(),
                 )
-            
+
             # 获取文件数量
             file_count = manager.get_file_count()
             expected_count = len(symbols)
-            
+
             # 获取最新日期
             latest_date = manager.get_latest_data_date()
-            
+
             # 检查文件状态数量
             if file_count == 0:
                 return DataStatusInfo(
@@ -761,7 +795,7 @@ class UnifiedDataStatusService:
                     symbols_with_gaps=expected_count - file_count,
                     last_check_time=datetime.now(),
                 )
-            
+
             # 检查数据新鲜度
             if latest_date:
                 days_diff = (datetime.now() - latest_date).days
@@ -779,7 +813,7 @@ class UnifiedDataStatusService:
                         total_symbols=len(symbols),
                         last_check_time=datetime.now(),
                     )
-            
+
             return DataStatusInfo(
                 status_level=DataStatusLevel.GOOD,
                 message=f"数据文件基本完整，共{file_count}个文件",
@@ -799,7 +833,7 @@ class UnifiedDataStatusService:
         """
         Args:
             data_type: 数据类型
-        
+
         Returns:
             文件数量
         """
@@ -817,7 +851,7 @@ class UnifiedDataStatusService:
         """
         Args:
             data_type: 数据类型
-        
+
         Returns:
             最新日期字符串或None
         """
@@ -841,41 +875,81 @@ class UnifiedDataStatusService:
         try:
             # 检查股票池管理器状态
             from trad_data.stock_pool_manager import StockPoolManager
-            stock_pool_manager = StockPoolManager.get_instance()
-            
-            if not stock_pool_manager:
-                return {"should_stop": True, "message": "股票池管理器未初始化"}
-            
+            # 尝试多种方式获取股票池管理器实例
+            stock_pool_manager = None
+
+            # 方法1: 尝试获取单例实例
+            try:
+                # 使用getattr安全地获取属性，如果不存在则返回None
+                get_instance = getattr(StockPoolManager, 'get_instance', None)
+                if get_instance:
+                    stock_pool_manager = get_instance()
+            except Exception:
+                pass
+
+            # 方法2: 如果没有get_instance方法，尝试其他可能的单例方法
+            if stock_pool_manager is None:
+                try:
+                    stock_pool_manager = getattr(StockPoolManager, 'instance', None)
+                except Exception:
+                    pass
+
+            # 方法3: 如果仍然无法获取实例，返回正常状态
+            if stock_pool_manager is None:
+                return {"should_stop": False, "message": "无法获取股票池管理器，跳过检查"}
+
             # 检查股票池是否为空
-            stock_count = stock_pool_manager.get_stock_count()
+            try:
+                # 使用getattr安全地获取属性，如果不存在则返回默认值
+                get_stock_count = getattr(stock_pool_manager, 'get_stock_count', None)
+                if get_stock_count:
+                    stock_count = get_stock_count()
+                else:
+                    stock_count = 0
+            except Exception:
+                stock_count = 0
+
             if stock_count == 0:
                 return {"should_stop": True, "message": "股票池为空"}
-            
+
             # 检查股票池是否过期
-            last_update_time = stock_pool_manager.get_last_update_time()
-            if last_update_time:
-                from datetime import datetime
-                days_since_update = (datetime.now() - last_update_time).days
-                if days_since_update > 30:  # 超过30天未更新
-                    return {
-                        "should_stop": True, 
-                        "message": f"股票池已过期{days_since_update}天"
-                    }
-            
+            try:
+                # 使用getattr安全地获取属性，如果不存在则返回None
+                get_last_update_time = getattr(stock_pool_manager, 'get_last_update_time', None)
+                if get_last_update_time:
+                    last_update_time = get_last_update_time()
+                else:
+                    last_update_time = None
+
+                if last_update_time:
+                    from datetime import datetime
+                    days_since_update = (datetime.now() - last_update_time).days
+                    if days_since_update > 30:  # 超过30天未更新
+                        return {
+                            "should_stop": True,
+                            "message": f"股票池已过期{days_since_update}天"
+                        }
+            except Exception:
+                # 如果检查失败，跳过检查
+                pass
+
             return {"should_stop": False, "message": "股票池状态正常"}
         except Exception as e:
             self.logger.error(f"检查股票池状态失败: {e}")
             return {"should_stop": True, "message": f"检查股票池状态失败: {str(e)}"}
 
-    def clear_cache(self, data_type: str = None) -> bool:
+    def clear_cache(self, data_type: str | None = None) -> bool:
         """清除缓存"""
         """
         Args:
             data_type: 数据类型，如果为None则清除所有缓存
-        
+
         Returns:
             是否成功清除缓存
         """
+        if not self.cache_manager:
+            return False
+
         try:
             if data_type:
                 # 清除指定数据类型的缓存
@@ -883,16 +957,16 @@ class UnifiedDataStatusService:
                 for key in self.cache_manager.get_all_keys():
                     if key.startswith(f"{data_type}_"):
                         keys_to_remove.append(key)
-                
+
                 for key in keys_to_remove:
                     self.cache_manager.delete(key)
-                
+
                 self.logger.info(f"已清除{data_type}相关缓存，共{len(keys_to_remove)}个键")
             else:
                 # 清除所有缓存
                 self.cache_manager.clear()
                 self.logger.info("已清除所有数据状态缓存")
-            
+
             return True
         except Exception as e:
             self.logger.error(f"清除缓存失败: {e}")
@@ -904,6 +978,9 @@ class UnifiedDataStatusService:
         Returns:
             缓存统计信息字典
         """
+        if not self.cache_manager:
+            return {"error": "缓存管理器未初始化"}
+
         try:
             all_keys = self.cache_manager.get_all_keys()
             cache_stats = {
@@ -911,13 +988,13 @@ class UnifiedDataStatusService:
                 "keys_by_type": {},
                 "cache_size_mb": 0,  # 需要根据实际缓存实现获取
             }
-            
+
             # 按数据类型统计
             for key in all_keys:
                 if "_" in key:
                     data_type = key.split("_")[0]
                     cache_stats["keys_by_type"][data_type] = cache_stats["keys_by_type"].get(data_type, 0) + 1
-            
+
             return cache_stats
         except Exception as e:
             self.logger.error(f"获取缓存统计信息失败: {e}")

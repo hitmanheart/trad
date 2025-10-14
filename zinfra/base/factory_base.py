@@ -1,144 +1,410 @@
-"""Factory Base Classes - 工厂基类模块
-提供标准化的工厂基类、混入和接口，确保所有工厂类实现的一致性。包括单例模式、线程安全、配置注入和测试支持
+"""工厂基类模块
+
+提供工厂模式的基类实现，支持对象创建、注册和管理。
 """
+
+import logging
 from abc import ABC, abstractmethod
-from threading import RLock
-from typing import Any, Generic, Protocol, TypeVar, runtime_checkable
+from typing import Any, Generic, TypeVar
+
+from ..exceptions import FactoryError
 
 T = TypeVar("T")
 
 
-class FactoryError(Exception):
-    """工厂相关异常基类"""
-
-
-
-class InstanceCreationError(FactoryError):
-    """实例创建失败异常"""
-
-
-
-@runtime_checkable
-class IFactory(Protocol[T]):
-    """工厂接口协议"""
-
-    def get_instance(self, **kwargs) -> T:
-        """获取实例
-
-        Args:
-            **kwargs: 获取参数
-
-        Returns:
-            实例对象
-
-        Raises:
-            InstanceCreationError: 实例获取失败
-
-        """
-        ...
-
-
-class SingletonFactory(Generic[T]):
-    """单例工厂基类"""
-
-    _instance: Any | None = None
-    _lock: RLock = RLock()
-
-    def __init__(self, config: dict | None = None):
-        self._config = config or {}
-
-    def update_config(self, config: dict):
-        """更新配置"""
-        if self._config is None:
-            self._config = {}
-        self._config.update(config)
-
-    @classmethod
-    def get_instance(cls, **kwargs) -> T:
-        """获取单例实例
-
-        Args:
-            **kwargs: 传递给_create_instance的参数
-
-        Returns:
-            单例实例
-
-        Raises:
-            InstanceCreationError: 实例创建失败
-
-        """
-        if cls._instance is None:
-            with cls._lock:
-                if cls._instance is None:
-                    try:
-                        # 创建工厂实例并调用_create_instance
-                        factory = cls()
-                        cls._instance = factory._create_instance(**kwargs)
-                    except Exception as e:
-                        raise InstanceCreationError(f"创建实例失败: {e}") from e
-        return cls._instance
-
-    @abstractmethod
-    def _create_instance(self, **kwargs) -> T:
-        """创建实例的抽象方法
-
-        Args:
-            **kwargs: 创建参数
-
-        Returns:
-            创建的实例
-
-        """
-
-
 class BaseFactory(ABC, Generic[T]):
-    """基础工厂类"""
+    """基础工厂类
 
-    def __init__(self):
-        self._instances: dict[str, T] = {}
-        self._lock = RLock()
+    提供对象创建的基本功能，支持类型注册和实例管理。
+    """
 
-    def get_instance(self, instance_key: str | None = None, **kwargs) -> T:
-        """获取实例（支持缓存）"""
-        with self._lock:
-            if instance_key and instance_key in self._instances:
-                return self._instances[instance_key]
-            instance = self.create(**kwargs)
-            if instance_key:
-                self._instances[instance_key] = instance
+    def __init__(
+        self, name: str, config: dict[str, Any] | None = None, logger: logging.Logger | None = None
+    ):
+        """初始化基础工厂
+
+        Args:
+            name: 工厂名称
+            config: 配置字典，默认为None
+            logger: 日志记录器，默认为None
+        """
+        self._name = name
+        self._config = config or {}
+        self._logger = logger or logging.getLogger(name)
+        self._registry = {}
+        self._instances = {}
+
+    @property
+    def name(self) -> str:
+        """获取工厂名称
+
+        Returns:
+            str: 工厂名称
+        """
+        return self._name
+
+    @property
+    def config(self) -> dict[str, Any]:
+        """获取配置
+
+        Returns:
+            Dict[str, Any]: 配置字典
+        """
+        return self._config.copy()
+
+    def register(self, key: str, cls: type[T], *args, **kwargs) -> None:
+        """注册类型
+
+        Args:
+            key: 类型标识符
+            cls: 类型类
+            *args: 构造参数
+            **kwargs: 构造关键字参数
+
+        Raises:
+            FactoryError: 如果注册失败
+        """
+        try:
+            if key in self._registry:
+                self._logger.warning(f"类型 {key} 已存在，将被覆盖")
+
+            self._registry[key] = {"class": cls, "args": args, "kwargs": kwargs}
+            self._logger.info(f"注册类型 {key}: {cls.__name__}")
+
+        except Exception as e:
+            raise FactoryError(f"注册类型失败: {e}") from e
+
+    def unregister(self, key: str) -> None:
+        """注销类型
+
+        Args:
+            key: 类型标识符
+
+        Raises:
+            FactoryError: 如果注销失败
+        """
+        try:
+            if key not in self._registry:
+                self._logger.warning(f"类型 {key} 不存在")
+                return
+
+            cls_name = self._registry[key]["class"].__name__
+            del self._registry[key]
+
+            # 同时移除对应的实例
+            if key in self._instances:
+                del self._instances[key]
+
+            self._logger.info(f"注销类型 {key}: {cls_name}")
+
+        except Exception as e:
+            raise FactoryError(f"注销类型失败: {e}") from e
+
+    def create(self, key: str, *args, **kwargs) -> T:
+        """创建对象实例
+
+        Args:
+            key: 类型标识符
+            *args: 额外的构造参数
+            **kwargs: 额外的构造关键字参数
+
+        Returns:
+            T: 创建的对象实例
+
+        Raises:
+            FactoryError: 如果创建失败
+        """
+        try:
+            if key not in self._registry:
+                raise FactoryError(f"未注册的类型: {key}")
+
+            registry_info = self._registry[key]
+            cls = registry_info["class"]
+
+            # 合并参数
+            merged_args = registry_info["args"] + args
+            merged_kwargs = {**registry_info["kwargs"], **kwargs}
+
+            # 创建实例
+            instance = cls(*merged_args, **merged_kwargs)
+            self._logger.info(f"创建实例 {key}: {cls.__name__}")
+
             return instance
 
+        except Exception as e:
+            raise FactoryError(f"创建实例失败: {e}") from e
+
+    def get_instance(
+        self, key: str, create_if_not_exists: bool = True, *args, **kwargs
+    ) -> T | None:
+        """获取对象实例（单例模式）
+
+        Args:
+            key: 类型标识符
+            create_if_not_exists: 如果不存在是否创建，默认为True
+            *args: 构造参数
+            **kwargs: 构造关键字参数
+
+        Returns:
+            Optional[T]: 对象实例，如果不存在且不创建则返回None
+
+        Raises:
+            FactoryError: 如果获取失败
+        """
+        try:
+            if key in self._instances:
+                return self._instances[key]
+
+            if create_if_not_exists:
+                instance = self.create(key, *args, **kwargs)
+                self._instances[key] = instance
+                return instance
+
+            return None
+
+        except Exception as e:
+            raise FactoryError(f"获取实例失败: {e}") from e
+
+    def destroy_instance(self, key: str) -> None:
+        """销毁对象实例
+
+        Args:
+            key: 类型标识符
+
+        Raises:
+            FactoryError: 如果销毁失败
+        """
+        try:
+            if key not in self._instances:
+                self._logger.warning(f"实例 {key} 不存在")
+                return
+
+            # 调用实例的销毁方法（如果存在）
+            instance = self._instances[key]
+            if hasattr(instance, "destroy") and callable(instance.destroy):
+                instance.destroy()
+
+            del self._instances[key]
+            self._logger.info(f"销毁实例 {key}")
+
+        except Exception as e:
+            raise FactoryError(f"销毁实例失败: {e}") from e
+
+    def clear_instances(self) -> None:
+        """清除所有对象实例
+
+        销毁所有已创建的实例。
+        """
+        try:
+            keys = list(self._instances.keys())
+            for key in keys:
+                self.destroy_instance(key)
+
+            self._logger.info("清除所有实例")
+
+        except Exception as e:
+            raise FactoryError(f"清除实例失败: {e}") from e
+
+    def list_registered_types(self) -> dict[str, str]:
+        """列出所有已注册的类型
+
+        Returns:
+            Dict[str, str]: 类型标识符到类名的映射
+        """
+        return {key: info["class"].__name__ for key, info in self._registry.items()}
+
+    def list_instances(self) -> dict[str, str]:
+        """列出所有已创建的实例
+
+        Returns:
+            Dict[str, str]: 实例标识符到类名的映射
+        """
+        return {key: type(instance).__name__ for key, instance in self._instances.items()}
+
+    def has_type(self, key: str) -> bool:
+        """检查是否已注册类型
+
+        Args:
+            key: 类型标识符
+
+        Returns:
+            bool: 是否已注册
+        """
+        return key in self._registry
+
+    def has_instance(self, key: str) -> bool:
+        """检查是否已创建实例
+
+        Args:
+            key: 类型标识符
+
+        Returns:
+            bool: 是否已创建
+        """
+        return key in self._instances
+
+    def update_config(self, config: dict[str, Any]) -> None:
+        """更新配置
+
+        Args:
+            config: 新的配置字典
+        """
+        self._config.update(config)
+        self._logger.info(f"更新工厂 {self._name} 的配置")
+
     @abstractmethod
-    def create(self, **kwargs) -> T:
-        """创建实例的抽象方法"""
+    def _validate_type(self, cls: type[T]) -> None:
+        """验证类型
 
+        子类应该重写此方法来实现特定的类型验证逻辑。
 
-class ThreadSafeFactory(BaseFactory[T]):
-    """线程安全工厂类"""
+        Args:
+            cls: 要验证的类型类
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._instance_locks: dict[str, RLock] = {}
-        self._locks_lock = RLock()
+        Raises:
+            FactoryError: 如果类型无效
+        """
+        pass
+
+    def __str__(self) -> str:
+        """字符串表示
+
+        Returns:
+            str: 工厂的字符串表示
+        """
+        registered_count = len(self._registry)
+        instance_count = len(self._instances)
+        return f"{self._name} (注册类型: {registered_count}, 实例: {instance_count})"
+
+    def __repr__(self) -> str:
+        """表示形式
+
+        Returns:
+            str: 工厂的表示形式
+        """
+        return (
+            f"<{self.__class__.__name__} name={self._name} "
+            f"registered_types={len(self._registry)} "
+            f"instances={len(self._instances)}>"
+        )
 
 
 class FactoryRegistry:
-    """工厂注册器"""
+    """工厂注册表
 
-    _factories: dict[str, type] = {}
+    提供全局的工厂注册和管理功能。
+    """
 
-    @classmethod
-    def register(cls, name: str, factory_class: type):
+    _instance = None
+    _factories = {}
+
+    def __new__(cls):
+        """单例模式"""
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
+
+    def register_factory(self, name: str, factory: BaseFactory) -> None:
         """注册工厂
 
         Args:
             name: 工厂名称
-            factory_class: 工厂类
+            factory: 工厂实例
 
+        Raises:
+            FactoryError: 如果注册失败
         """
-        cls._factories[name] = factory_class
+        try:
+            if name in self._factories:
+                raise FactoryError(f"工厂 {name} 已存在")
 
-    @classmethod
-    def get_factory_names(cls) -> list[str]:
-        """获取所有注册的工厂名称"""
-        return list(cls._factories.keys())
+            self._factories[name] = factory
+
+        except Exception as e:
+            raise FactoryError(f"注册工厂失败: {e}") from e
+
+    def get_factory(self, name: str) -> BaseFactory:
+        """获取工厂
+
+        Args:
+            name: 工厂名称
+
+        Returns:
+            BaseFactory: 工厂实例
+
+        Raises:
+            FactoryError: 如果工厂不存在
+        """
+        if name not in self._factories:
+            raise FactoryError(f"工厂 {name} 不存在")
+
+        return self._factories[name]
+
+    def list_factories(self) -> dict[str, str]:
+        """列出所有工厂
+
+        Returns:
+            Dict[str, str]: 工厂名称到类型的映射
+        """
+        return {name: type(factory).__name__ for name, factory in self._factories.items()}
+
+    def has_factory(self, name: str) -> bool:
+        """检查是否存在工厂
+
+        Args:
+            name: 工厂名称
+
+        Returns:
+            bool: 是否存在
+        """
+        return name in self._factories
+
+
+class SingletonFactory(BaseFactory[T]):
+    """单例工厂类
+
+    提供单例模式的工厂实现，确保每个类型只有一个实例。
+    """
+
+    def __init__(
+        self, name: str, config: dict[str, Any] | None = None, logger: logging.Logger | None = None
+    ):
+        """初始化单例工厂
+
+        Args:
+            name: 工厂名称
+            config: 配置字典，默认为None
+            logger: 日志记录器，默认为None
+        """
+        super().__init__(name, config, logger)
+
+    def create(self, key: str, *args, **kwargs) -> T:
+        """创建对象实例（单例模式）
+
+        Args:
+            key: 类型标识符
+            *args: 构造参数
+            **kwargs: 构造关键字参数
+
+        Returns:
+            T: 单例对象实例
+
+        Raises:
+            FactoryError: 如果创建失败
+        """
+        instance = self.get_instance(key, True, *args, **kwargs)
+        if instance is None:
+            raise FactoryError(f"无法创建实例: {key}")
+        return instance
+
+    def _validate_type(self, cls: type[T]) -> None:
+        """验证类型
+
+        Args:
+            cls: 要验证的类型类
+
+        Raises:
+            FactoryError: 如果类型无效
+        """
+        # 单例工厂不需要特殊验证
+        pass

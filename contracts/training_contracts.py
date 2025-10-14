@@ -40,7 +40,7 @@ class TrainingMode(Enum):
 
 class TrainingConfig(BaseModel):
     """统一训练配置结构
-    
+
     提供标准化的训练参数结构，支持多种算法和训练模式。
     通过参数验证确保配置的正确性和完整性。
     """
@@ -133,7 +133,7 @@ class TrainingConfig(BaseModel):
 
 class EvaluationMetrics(BaseModel):
     """评估指标结构
-    
+
     标准化的训练评估指标，支持多种评估维度。
     """
 
@@ -171,7 +171,7 @@ class EvaluationMetrics(BaseModel):
 
 class TrainingResult(BaseModel):
     """统一训练结果结构
-    
+
     标准化的训练结果，包含模型、指标、评估等完整信息。
     """
 
@@ -211,7 +211,7 @@ class TrainingResult(BaseModel):
 
 class ParameterMigrationInfo(BaseModel):
     """参数迁移信息
-    
+
     记录参数转换和迁移的详细信息，用于审计和调试。
     """
 

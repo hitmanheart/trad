@@ -7,7 +7,7 @@ from zapi.models.evolution_models import EvolutionRun, Generation, Strategy
 
 router = APIRouter(prefix="/api/v1", tags=["evolution"])
 
-#  涘缓渚濊禆娉ㄥ叆绫诲�?悕
+# 创建依赖注入类型名
 DbDependency = Annotated[MongoPersistenceAdapter, Depends(get_db_adapter)]
 
 

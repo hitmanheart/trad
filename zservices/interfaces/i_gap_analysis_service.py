@@ -58,15 +58,12 @@ class GapAnalysisResult:
     cache_hit: bool = False
 
 class IGapAnalysisService(ABC):
-    """缺口分析服务接口"""
-
-    """定义统一的缺口分析抽象接口
-    - 多种数据类型缺口检测
-    - 智能缓存刷新策略
-    - Gate策略保护机制
-    - 标准的统计数据
-    - 完善的日志
-    """
+    """数据缺口分析服务接口
+    定义数据缺口分析服务的核心接口，负责分析数据的完整性和缺口情况。
+    核心功能：1. 缺口分析 - 分析数据的缺失情况 2. 完整性检查 - 检查数据的完整性
+    3. 数据质量 - 评估数据的质量指标 4. 修复建议 - 提供数据修复建议
+    设计原则：- 支持多种分析算法 - 提供可配置的分析阈值 - 集成到数据管理框架
+    - 确保分析结果的准确性和可靠性"""
 
     @abstractmethod
     def analyze_gaps(
@@ -169,7 +166,7 @@ class IGapAnalysisService(ABC):
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> dict[str, Any]:
-        """验证缺口参数
+        """验证分析参数
 
         Args:
             symbols: 标的代码列表

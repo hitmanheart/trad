@@ -7,7 +7,7 @@ import numpy as np
 
 class StrategyEvolutionMonitor:
     """
-    策略进化监控�?Strategy Evolution Monitor)
+    策略进化监控器 (Strategy Evolution Monitor)
     作为进化过程的监控与干预系统,解决早熟收敛、进化停滞和种群多样
     性丧失等问题
     """
@@ -16,13 +16,15 @@ class StrategyEvolutionMonitor:
         """
         初始化监控器
         Args:
-            config_path (str): 监控器配置文件路�?        """
+            config_path (str): 监控器配置文件路径
+        """
         self.config = self._load_config(config_path)
         # history 结构: List[Dict[str, Any]]
         # 每个 Dict 代表一代的数据, key 为部落名, value 为该部落监控指标
         self.history: list[dict[str, dict[str, Any]]] = []
+
     def _load_config(self, config_path: str) -> dict[str, Any]:
-        """ 加载配置文件 """""
+        """加载配置文件"""
         path = Path(config_path)
         if not path.exists():
             alt_path = Path("config/monitor_config.json")
@@ -36,7 +38,8 @@ class StrategyEvolutionMonitor:
 
     def _calculate_diversity(self, strategies: list[Any]) -> float:
         """
-        计算种群多样�?        通过计算种群中策略参数之间数值Jaccard距离的平均值来衡量
+        计算种群多样性
+        通过计算种群中策略参数之间数值Jaccard距离的平均值来衡量
         """
         if len(strategies) < 2:
             return 0.0
@@ -59,13 +62,17 @@ class StrategyEvolutionMonitor:
                 total_distance += jaccard_distance
                 num_pairs += 1
         return total_distance / num_pairs if num_pairs > 0 else 0.0
+
     def observe(
         self, generation: int, populations: dict[str, list[Any]], fitnesses: dict[str, list[float]]
     ):
         """
-        观察记录每个部落在当前代的指�?        Args:
+        观察记录每个部落在当前代的指标
+        Args:
             generation (int): 当前进化代数
-            populations (Dict[str, List[Any]]): 各部落的种群以交易者类型为�?            fitnesses (Dict[str, List[float]]): 每个部落每个策略的适应度得�?        """
+            populations (Dict[str, List[Any]]): 各部落的种群以交易者类型为键
+            fitnesses (Dict[str, List[float]]): 每个部落每个策略的适应度得分
+        """
         gen_data = {}
         for trader_type, pop in populations.items():
             pop_fitnesses = fitnesses.get(trader_type, [])
@@ -82,7 +89,8 @@ class StrategyEvolutionMonitor:
 
     def diagnose(self) -> dict[str, list[str]]:
         """
-        根据历史观察数据诊断进化过程中可能问�?        Returns:
+        根据历史观察数据诊断进化过程中可能问题
+        Returns:
             Dict[str, List[str]]: 每个部落诊断问题列表
         """
         if not self.history:
@@ -105,11 +113,13 @@ class StrategyEvolutionMonitor:
                     for i in range(1, stagnation_generations + 1)
                     if trader_type in self.history[-i]
                 ]
-                # 如果过去N代的适应度没有显著提�?                if (
+                # 如果过去N代的适应度没有显著提升
+                if (
                     len(recent_max_fitnesses) == stagnation_generations
                     and np.std(recent_max_fitnesses) < 1e-6
                 ):
                     diagnoses[trader_type].append("stagnation")
+
         return diagnoses
 
     def recommend_interventions(
@@ -134,7 +144,7 @@ class StrategyEvolutionMonitor:
                         recommendations[trader_type].append(
                             {"action": "increase_mutation_rate", "params": increase_mutation_config}
                         )
-                    # 如果停滞非常严重可以考虑触发"大灾�?
+                    # 如果停滞非常严重可以考虑触发"大灾变"
                     if problem == "stagnation":
                         interventions_config = self.config.get("interventions", {})
                         cataclysm_config = interventions_config.get("trigger_cataclysm", {})

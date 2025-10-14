@@ -7,7 +7,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 
 from trad_data.loader.data_loader import DataLoader
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 
 class StockPoolManager(UnifiedBaseManager):
@@ -87,7 +87,7 @@ class StockPoolManager(UnifiedBaseManager):
 
     def _get_default_config(self) -> dict[str, Any]:
         """获取股票池管理器的默认配置
-        
+
         Returns:
             默认配置字典
 

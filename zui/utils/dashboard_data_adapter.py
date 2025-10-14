@@ -91,7 +91,7 @@ class DashboardDataAdapter:
     @error_handler(default_value=DashboardMetrics())
     def get_dashboard_metrics(self) -> DashboardMetrics:
         """获取仪表盘核心指标
-        
+
         - 返回 DashboardMetrics，UI可通过 .to_display() 获取展示用文本
         """
         # 优先使用注入的数据获取器

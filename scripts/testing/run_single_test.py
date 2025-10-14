@@ -28,7 +28,10 @@ def run_test_in_docker(test_file):
         print(f"运行命令: {' '.join(cmd)}")
 
         # 执行命令
-        result = subprocess.run(cmd, check=False, cwd=os.getcwd(), capture_output=True, text=True, timeout=60)
+        result = subprocess.run(
+            cmd, check=False, cwd=os.getcwd(),
+            capture_output=True, text=True, timeout=60
+        )
 
         # 打印输出
         print("=" * 50)
